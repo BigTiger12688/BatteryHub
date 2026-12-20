@@ -9,6 +9,7 @@
 <p align="center"><strong>一个托盘图标，一眼看清哪台外设该充电。</strong></p>
 
 <p align="center">
+  BatteryHub 是一款免费开源的 Windows 无线外设电量监控工具，支持蓝牙和 2.4 GHz 接收器。<br>
   内置驱动收录 <a href="docs/devices.md"><strong>500+ 个设备型号与版本</strong></a>，覆盖键盘、鼠标、耳机、手柄和无线麦克风。<br>
   找不到型号？试试<a href="docs/custom-devices.md"><strong>自定义添加 USB 设备</strong></a>，不用写代码，也不用重装。
 </p>

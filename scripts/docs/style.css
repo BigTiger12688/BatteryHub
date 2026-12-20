@@ -88,8 +88,8 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .home a img { width:100% }
 .home p[align]:has(a[href$="/latest"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
 .home p[align] a[href$="/latest"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }
-footer { display:flex; justify-content:space-between; margin-top:48px; padding:18px 0; font-size:.9rem; border-top:1px solid var(--line); color:var(--muted) }
-.choose { text-align:center; padding-top:12vh }
+footer { display:flex; flex-wrap:wrap; gap:8px 14px; justify-content:space-between; margin-top:48px; padding:18px 0; font-size:.9rem; border-top:1px solid var(--line); color:var(--muted) }
+.choose { max-width:640px; margin:auto; text-align:center; padding:12vh 18px 0 }
 @media(max-width:850px) {
   aside { display:none }
   .top,.layout { padding-inline:20px }

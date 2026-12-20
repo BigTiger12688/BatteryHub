@@ -9,6 +9,7 @@
 <p align="center"><strong>One tray icon tells you which wireless device needs a charge.</strong></p>
 
 <p align="center">
+  BatteryHub is a free Windows battery monitor for Bluetooth and 2.4 GHz wireless devices.<br>
   Built-in drivers cover <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> across keyboards, mice, headphones, controllers and wireless microphones.<br>
   Can’t find yours? Try <a href="docs/custom-devices.en.md"><strong>adding a custom USB device</strong></a> without writing code or reinstalling.
 </p>

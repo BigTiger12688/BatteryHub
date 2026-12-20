@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { marked } from "marked"
 import Slugger from "github-slugger"
+import { entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
 const base = "https://bigtiger12688.github.io/BatteryHub/"
@@ -31,7 +32,7 @@ const write = (name, content) => {
 const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"')
 for (const item of pages) {
   for (const lang of locales) {
-    const [id, stem, cn, en] = item
+    const [id, stem] = item
     const source = id === "index"
       ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
       : stem + (lang === "zh" ? ".md" : ".en.md")
@@ -46,7 +47,7 @@ for (const item of pages) {
       headings.push({slug, level, label:label.replace(/<[^>]*>/g, "")})
       return `<h${level} id="${slug}" data-index="${headings.length-1}">${label}</h${level}>`
     })
-    docs.set(source, { source, lang, id, title:lang === "zh" ? cn : en, html, headings, url:lang+"/"+id+".html" })
+    docs.set(source, { source, lang, id, html, headings, url:lang+"/"+id+".html" })
   }
 }
 
@@ -75,7 +76,7 @@ function helpContents(doc, content) {
   return content.replace("</h1>", `</h1>\n${outline}\n<div class="help-text">`) + "</div>"
 }
 
-const assets = new Set(["icons/128x128.png"])
+const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 function link(doc, href) {
   if (/^https:\/\//.test(href)) return href
   const [file, anchor] = href.split("#")
@@ -85,7 +86,7 @@ function link(doc, href) {
   if (target) {
     if (anchor && !target.headings.some(h => h.slug === decodeURIComponent(anchor)))
       throw Error(doc.source + " missing heading " + href)
-    return (file ? "../"+target.url : "") + (anchor ? "#"+anchor : "")
+    return (file ? "../"+route(target.lang,target.id) : "") + (anchor ? "#"+anchor : "")
   }
   if (/^(icons|docs)\/.*\.png$/.test(local)) {
     assets.add(local)
@@ -94,15 +95,15 @@ function link(doc, href) {
   return repo + (fs.statSync(local).isDirectory() ? "/tree/main/" : "/blob/main/") + local + (anchor ? "#"+anchor : "")
 }
 const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-const url = (lang,id) => lang+"/"+(id === "index" ? "" : id+".html")
+write("sitemap.xml", sitemap(base, docs.values()))
 for (const [id] of pages) {
   const file = id+".html"
-  write(file, `<!doctype html><html lang="en"><head>${meta}<title>BatteryHub</title>
+  write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en")}
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
-<body><main class="choose"><h1>BatteryHub</h1><a href="en/${file}">English</a> · <a href="zh/${file}">简体中文</a></main></body></html>`)
+<body><main class="choose">${entrySummary(id)}<a href="${route("en", id)}">English</a> · <a lang="zh-Hans" href="${route("zh", id)}">简体中文</a> · <a href="${repo}">GitHub</a></main></body></html>`)
 }
 for (const doc of docs.values()) {
-  const {lang, id, title} = doc
+  const {lang, id} = doc
   const zh = lang === "zh"
   const other = zh ? "en" : "zh"
   const alt = [...docs.values()].find(d => d.id === id && d.lang === other)
@@ -111,32 +112,28 @@ for (const doc of docs.values()) {
   const content = doc.html.replace(/<p align="center">\s*<a href="https:\/\/github.com\/BigTiger12688\/BatteryHub\/releases\/latest">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
     .replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
     attr+'="'+link(doc,value)+'"').replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
-  const nav = pages.map(([page,,cn,en])=>`<a href="${page}.html"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
+  const nav = pages.map(([page,,cn,en])=>`<a href="${route("", page) || "./"}"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
   const home = id === "index"
   const guide = zh ? "文档目录" : "All guides"
   const locale = zh ? "zh-Hans" : "en"
   write(doc.url, `<!doctype html>
 <html lang="${locale}">
 <head>${meta}
-<title>${home?"BatteryHub":title+" · BatteryHub"}</title>
+${metadata(base, repo, id, lang)}
 <link rel="icon" href="../icons/128x128.png">
 <link rel="stylesheet" href="../style.css">
-<link rel="canonical" href="${base+url(lang,id)}">
-<link rel="alternate" hreflang="en" href="${base+url("en",id)}">
-<link rel="alternate" hreflang="zh" href="${base+url("zh",id)}">
-<link rel="alternate" hreflang="x-default" href="${base+(home?"":id+".html")}">
 <script defer src="../language.js"></script>
 </head>
 <body id="top">
 <header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
 <details><summary>${guide}</summary><nav>${nav}</nav></details>
 <a class="github" href="${repo}">GitHub ↗</a>
-<a id="language" lang="${other}" hreflang="${other}" href="../${alt.url}" data-anchors='${JSON.stringify(alt.headings.map(h=>h.slug))}'>${zh?"English":"简体中文"}</a>
+<a id="language" lang="${other}" hreflang="${other}" href="../${route(other,id)}" data-anchors='${JSON.stringify(alt.headings.map(h=>h.slug))}'>${zh?"English":"简体中文"}</a>
 </div></header>
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
 <main>${id === "help" ? helpContents(doc, content) : content}
-<footer><a href="${repo}/blob/main/${doc.source}">${zh?"在 GitHub 查看":"View on GitHub"} ↗</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+<footer><a href="${repo}/blob/main/${doc.source}">${zh?"在 GitHub 查看":"View on GitHub"} ↗</a><a href="../sitemap.xml">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`)
 }
 for (const name of assets) write(name, fs.readFileSync(name))
