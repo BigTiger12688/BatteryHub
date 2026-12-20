@@ -117,27 +117,27 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
                 variant={!full && i === active ? "secondary" : "ghost"}
                 size="sm"
                 aria-pressed={!full && active === i}
-                aria-label={t("预览") + " " + t(label)}
+                aria-label={t("查看") + " " + t(label)}
                 onPress={() => select(i)}
               >
                 <Eye size={15} />
-                {!compact && <span>{t("预览")}</span>}
+                {!compact && <span>{t("查看")}</span>}
               </Button>
-              <Tooltip.Content>{t("预览") + " " + t(label)}</Tooltip.Content>
+              <Tooltip.Content>{t("查看") + " " + t(label)}</Tooltip.Content>
             </Tooltip>
           </div>
         )
       })}
       {failed && (
         <p role="alert" className="text-sm">
-          {t("无法生成托盘预览，请重新打开设置。")}
+          {t("无法显示托盘图标，请重新打开设置。")}
         </p>
       )}
     </div>
   )
   const preview = (
     <div className="level-preview" aria-live="polite">
-      <div className="meter-contrast" aria-label={t("浅色和深色托盘预览")}>
+      <div className="meter-contrast" aria-label={t("浅色和深色托盘图标")}>
         {["light", "dark"].map((tone) => (
           <div key={tone} className={"tray-sample " + tone + "-sample"}>
             <Meter pixels={images?.[active]} size={compact ? 28 : 44} />
@@ -160,12 +160,12 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
               size="sm"
               variant="ghost"
               isIconOnly
-              aria-label={t("在桌面预览")}
+              aria-label={t("试发通知")}
               onPress={() => void action("previewAlert", { stage: example.stage, percent: example.percent })}
             >
               <Monitor size={16} />
             </Button>
-            <Tooltip.Content>{t("在桌面预览")}</Tooltip.Content>
+            <Tooltip.Content>{t("试发通知")}</Tooltip.Content>
           </Tooltip>
         </div>
       )}
@@ -201,7 +201,7 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
         {fields}
       </Card>
       <Card className="level-card">
-        <Card.Title>{t("预览效果")}</Card.Title>
+        <Card.Title>{t("提醒效果")}</Card.Title>
 
         {preview}
       </Card>

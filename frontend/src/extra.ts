@@ -26,8 +26,8 @@ export const extra: Record<string, string> = {
   已启用: "Enabled",
   已停用: "Disabled",
   自定义设备: "Custom devices",
-  "演示模式仅预览，不保存配置或访问硬件。":
-    "Preview only. Demo mode does not save changes or access hardware.",
+  "演示模式可试算，无法保存配置或访问硬件。":
+    "Demo mode can simulate readings without saving changes or accessing hardware.",
   添加设备: "Add device",
   配置内容: "Profile JSON",
   选择文件: "Choose file",

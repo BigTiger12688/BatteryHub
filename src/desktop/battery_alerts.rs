@@ -3,7 +3,7 @@
 use super::{Runtime, alert_placement, language, reveal};
 use batteryhub::{
     Device,
-    alerts::{Alert, Severity},
+    alerts::{Alert, Severity, fully_charged, part_reading},
     localize::translate,
     monitor::Settings,
 };
@@ -23,6 +23,7 @@ const WIDTH: u32 = 376;
 
 pub(super) struct Notice {
     key: String,
+    part: Option<String>,
     event: Alert,
     title: String,
     fallback: String,
@@ -33,8 +34,23 @@ pub(super) struct Notice {
 
 impl Notice {
     pub(super) fn new(locale: &str, settings: &Settings, device: &Device, event: Alert) -> Self {
-        let name = settings.name(device);
-        let (title, fallback) = event.notification(locale, name, device);
+        let part = match device.batteries.as_slice() {
+            [cell] if event != Alert::Today => Some(cell.name.clone()),
+            _ => None,
+        };
+        let alias = settings.name(device);
+        let name = if let Some(label) = part.as_deref() {
+            let part_name = match label {
+                "Left" => translate(locale, "左耳", "Left"),
+                "Right" => translate(locale, "右耳", "Right"),
+                "Case" => translate(locale, "充电盒", "Case"),
+                _ => label,
+            };
+            format!("{alias} · {part_name}")
+        } else {
+            alias.to_owned()
+        };
+        let (title, fallback) = event.notification(locale, &name, device);
         let stage = match event {
             Alert::Low => "low",
             Alert::Critical => "critical",
@@ -55,6 +71,7 @@ impl Notice {
         });
         Self {
             key: device.key.clone(),
+            part,
             event,
             title: title.into(),
             fallback,
@@ -64,21 +81,41 @@ impl Notice {
         }
     }
 
+    fn refreshed(&self, settings: &Settings, device: &Device) -> Option<Self> {
+        let selected;
+        let reading = if let Some(part) = &self.part {
+            let cell = device.batteries.iter().find(|cell| &cell.name == part)?;
+            selected = part_reading(device, cell);
+            &selected
+        } else if self.event == Alert::Today || device.batteries.is_empty() {
+            device
+        } else {
+            return None;
+        };
+        self.still_applies(settings, reading)
+            .then(|| Self::new(&language(settings), settings, reading, self.event))
+    }
+
     fn still_applies(&self, settings: &Settings, device: &Device) -> bool {
         if !device.live() || !settings.visible(device) {
             return false;
         }
         let pref = settings.pref(&device.key);
         match self.event {
-            Alert::Full => settings.full && device.charging && device.percent == 100,
+            Alert::Full => settings.full && fully_charged(device),
             Alert::ChargeLimit => {
                 device.charging
+                    && !fully_charged(device)
                     && (1..100).contains(&pref.charge_limit)
                     && device.percent >= pref.charge_limit
                     && device.percent < 100
             }
             event => {
-                if device.charging || !settings.low_alerts || pref.levels == Some([0; 3]) {
+                if device.charging
+                    || fully_charged(device)
+                    || !settings.low_alerts
+                    || pref.levels == Some([0; 3])
+                {
                     return false;
                 }
                 let severity = Severity::at(device.percent, settings.display_levels(&device.key));
@@ -132,11 +169,11 @@ pub(super) fn preview(app: &AppHandle, data: &Value) -> Result<(), String> {
     };
     let mut example = Notice::new(&locale, &m.settings, &sample, stage);
     drop(m);
-    example.card["preview"] = translate(&locale, "预览", "Preview").into();
+    example.card["preview"] = translate(&locale, "示例", "Sample").into();
     example.preview = true;
     example.system = false;
     if !alert_placement::allowed() {
-        return Err("无法生成托盘预览，请重新打开设置。".into());
+        return Err("无法显示通知示例，请重新打开设置。".into());
     }
     submit(app, example);
     Ok(())
@@ -149,18 +186,16 @@ struct Queue {
 
 fn priority(n: &Notice) -> u8 {
     if n.preview {
-        return 4;
-    }
-    match n.event {
-        Alert::Emergency => 0,
-        Alert::Critical => 1,
-        Alert::Low => 2,
-        _ => 3,
+        u8::MAX
+    } else {
+        n.event.priority()
     }
 }
+
 fn enqueue(waiting: &mut Vec<Notice>, new: Notice) -> Option<Notice> {
-    // A preview never consumes more than one slot. Real alerts supersede it.
-    waiting.retain(|n| !n.preview && (new.preview || n.key != new.key));
+    // Different parts can change while a previous alert is on screen. Keep
+    // each part's newest state until we know which one still applies.
+    waiting.retain(|n| !n.preview && (new.preview || n.key != new.key || n.part != new.part));
     if waiting.len() >= 32 {
         return Some(new);
     }
@@ -336,10 +371,17 @@ pub(super) fn start(app: &AppHandle) {
                         let Some(d) = m.devices.iter().find(|d| d.key == notice.key) else {
                             continue;
                         };
-                        if !notice.still_applies(&m.settings, d) {
+                        let Some(current) = notice.refreshed(&m.settings, d) else {
                             continue;
-                        }
-                        notice = Notice::new(&language(&m.settings), &m.settings, d, notice.event);
+                        };
+                        notice = current;
+                        // The queue is priority-sorted. Merge lower-priority
+                        // pending events only after validating the winner.
+                        app.state::<Queue>()
+                            .waiting
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .retain(|n| n.key != notice.key);
                     }
                     if notice.system || !alert_placement::allowed() {
                         notice.native(&app);
@@ -416,6 +458,103 @@ mod tests {
     }
 
     #[test]
+    fn queued_battery_notice_tracks_its_component_and_uses_parent_alias_and_key() {
+        let mut settings = Settings {
+            language: Some("zh-CN".into()),
+            ..Default::default()
+        };
+        let mut d = Device {
+            key: "custom:a".into(),
+            name: "Earbuds".into(),
+            percent: 1,
+            charging: true,
+            batteries: vec![
+                batteryhub::Component {
+                    name: "Left".into(),
+                    percent: 1,
+                    charging: true,
+                    ..Default::default()
+                },
+                batteryhub::Component {
+                    name: "Right".into(),
+                    percent: 5,
+                    ..Default::default()
+                },
+            ],
+            ..Device::default()
+        };
+        let right = part_reading(&d, &d.batteries[1]);
+        let n = Notice::new("en", &settings, &right, Alert::Emergency);
+        assert_eq!(n.card["name"], "Earbuds · Right");
+        assert_eq!(n.card["percent"], 5);
+        assert_eq!(n.key, d.key);
+        settings.edit(&d.key).alias = "耳机".into();
+        d.batteries[1].percent = 4;
+        d.batteries.reverse();
+        let current = n.refreshed(&settings, &d).unwrap();
+        assert_eq!(current.card["name"], "耳机 · 右耳");
+        assert_eq!(current.card["percent"], 4);
+        assert_eq!(current.fallback, "耳机 · 右耳 · 4%");
+        d.batteries[0].online = false;
+        assert!(n.refreshed(&settings, &d).is_none());
+        d.batteries[0].online = true;
+        d.batteries[0].charging = true;
+        assert!(n.refreshed(&settings, &d).is_none());
+        d.batteries[0].charging = false;
+        d.batteries[0].full = true;
+        d.batteries[0].percent = 99;
+        let done = Notice::new(
+            "en",
+            &settings,
+            &part_reading(&d, &d.batteries[0]),
+            Alert::Full,
+        );
+        assert_eq!(done.refreshed(&settings, &d).unwrap().card["percent"], 99);
+        d.batteries.remove(0);
+        assert!(n.refreshed(&settings, &d).is_none());
+        assert!(done.refreshed(&settings, &d).is_none());
+    }
+
+    #[test]
+    fn queued_parts_keep_the_most_urgent_valid_alert_first() {
+        let settings = Settings::default();
+        let mut d = Device {
+            key: "custom:b".into(),
+            percent: 2,
+            batteries: vec![
+                batteryhub::Component {
+                    name: "TX1".into(),
+                    percent: 2,
+                    ..Default::default()
+                },
+                batteryhub::Component {
+                    name: "TX2".into(),
+                    percent: 17,
+                    ..Default::default()
+                },
+            ],
+            ..Device::default()
+        };
+        let mut waiting = vec![];
+        for (part, event) in [(0, Alert::Emergency), (1, Alert::Low), (1, Alert::Low)] {
+            enqueue(
+                &mut waiting,
+                Notice::new(
+                    "en",
+                    &settings,
+                    &part_reading(&d, &d.batteries[part]),
+                    event,
+                ),
+            );
+        }
+        assert_eq!(waiting.len(), 2);
+        assert_eq!(waiting[0].part.as_deref(), Some("TX1"));
+        d.batteries[0].online = false;
+        assert!(waiting[0].refreshed(&settings, &d).is_none());
+        assert!(waiting[1].refreshed(&settings, &d).is_some());
+    }
+
+    #[test]
     fn charging_events_keep_the_actual_reading_and_their_distinct_status() {
         let s = Settings::default();
         let mut d = Device {
@@ -472,7 +611,7 @@ fn desktop_preview_roundtrip() {
                     };
                     let mut n = Notice::new("zh-CN", &s, &d, event);
                     n.preview = true;
-                    n.card["preview"] = "预览".into();
+                    n.card["preview"] = "示例".into();
                     let start = Instant::now();
                     // Verify on screen while display() waits for the close event.
                     let check = handle.clone();

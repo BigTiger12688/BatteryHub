@@ -1,0 +1,118 @@
+.multi-editor,
+.multi-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.multi-editor {
+  container-type: inline-size;
+}
+.multi-line,
+.multi-preview,
+.multi-readings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+}
+.multi-readings {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.multi-preview,
+.multi-editor p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.multi-preview strong {
+  color: var(--foreground);
+}
+.multi-main,
+.multi-tabs,
+.multi-numbers,
+.multi-flag {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.multi-tabs {
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  align-items: stretch;
+}
+.multi-tabs .button {
+  width: 100%;
+  height: auto;
+  padding: 12px;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+}
+.multi-tabs .button :is(span, strong) {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.multi-tabs .button span {
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.multi-main .button {
+  justify-self: start;
+}
+.multi-editor .disclosure {
+  border-block: 1px solid var(--separator);
+  padding-block: 6px;
+}
+.multi-editor .disclosure__trigger {
+  padding-block: 6px;
+}
+.multi-details {
+  padding-block: 8px 12px;
+}
+.multi-flag {
+  border-top: 1px solid var(--separator);
+  padding-top: 12px;
+  align-items: center;
+}
+.multi-flag .switch {
+  grid-column: 1/-1;
+}
+.multi-editor :is(.text-field, .select__trigger, .switch) {
+  min-width: 0;
+}
+.multi-editor :is(.input, .text-area, .select__trigger) {
+  box-shadow: none;
+  border: 1px solid var(--border);
+}
+.multi-editor :is(.input, .text-area, .select__trigger):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+@container (min-width: 420px) {
+  .multi-main {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) auto;
+  }
+}
+@container (min-width: 530px) {
+  .multi-numbers {
+    grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) repeat(2, minmax(0, 1fr));
+  }
+  .multi-flag {
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(135px, 1fr)) minmax(0, 0.75fr);
+  }
+  .multi-flag .switch {
+    grid-column: auto;
+  }
+}

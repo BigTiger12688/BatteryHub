@@ -24,7 +24,7 @@ Open **Settings → AI service**. You can also select **Built-in AI** after the 
 | [OpenAI Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` or a compatible provider’s base URL | `/chat/completions` | Bearer |
 | [OpenAI Responses](https://platform.openai.com/docs/api-reference/responses/create) | `https://api.openai.com/v1` | `/responses` | Bearer |
 | [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) | `https://api.anthropic.com/v1` | `/messages` | `x-api-key` |
-| [Gemini generateContent](https://ai.google.dev/api/generate-content) | `https://generativelanguage.googleapis.com/v1beta` | `/models/{model ID}:generateContent` | `x-goog-api-key` |
+| [Gemini generateContent](https://ai.google.dev/api/generate-content) | Use the default URL shown in Settings | `/models/{model ID}:generateContent` | `x-goog-api-key` |
 
 For example, if the documentation specifies `POST /v1/messages`, choose Anthropic Messages and enter a base URL ending in `/v1`. For Gemini, enter either `models/name` or just the model name. If you use an API gateway, keep any path prefix the provider specifies. Changing formats updates the default URL and clears the key you were typing. Double-check the URL before continuing.
 
@@ -55,6 +55,14 @@ Suppose BatteryHub does not recognize your wireless mouse. The numbers below ill
 
 If you have neither a reference reading nor a verifiable public protocol, the task may end with insufficient evidence. The current read-only rules cannot support devices that require a special write command, an encrypted handshake or a firmware operation first. Switching models cannot grant additional hardware access. See the [custom devices guide](custom-devices.en.md) for the two ways BatteryHub can read data.
 
+## How to check two earbuds and their charging case
+
+Suppose the left and right buds are both at 80%. A single comparison can match either side. In the manufacturer's app, check each part separately. In BatteryHub select the layout with two earbuds and a case. Enter the actual percentage for one part at a time, then repeat when its level changes. Two readings of 80% count as one level. Use the same procedure for TX1 and TX2 on a dual microphone.
+
+The comparison needs two distinct readings **for each selected part** and one unambiguous match per part in a single report. If the case does not report a level, select the layout with two earbuds only and collect fresh readings. Switching layouts starts a new comparison. Use the manual comparison for this workflow. The automatic window reader accepts a single clearly labelled battery level.
+
+AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. To check this workflow without hardware, see [the offline examples](../skills/batteryhub/SKILL.en.md#try-the-workflow-without-connecting-hardware).
+
 ## What the model can do
 
 | Tool | Permitted action |
@@ -62,6 +70,13 @@ If you have neither a reference reading nor a verifiable public protocol, the ta
 | `inspect` | View the authorized device’s model, readable reports, existing samples and an example of the rule format. The example illustrates the format only. |
 | `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
+| `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
+| `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
+| `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
+| `template` | Create an unverified draft for a single battery, earbuds, earbuds plus a case or two microphones at documented byte positions. |
+| `compose` | Combine named fields from a single report into one profile. |
+| `replay` | Decode up to eight public or synthetic examples, checking expected levels and states locally. This does not read the device. |
+| `audit` | Compare a proposed mapping with the independent evidence and identify missing test readings by part. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
 | `test` | Request one read-only test on the actual device after successfully proposing a rule. |

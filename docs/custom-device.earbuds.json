@@ -1,0 +1,77 @@
+{
+  "name": "Earbuds + case",
+  "kind": "headset",
+  "intervalSec": 10,
+  "source": {
+    "type": "feature",
+    "vid": 4660,
+    "pid": 49153,
+    "usagePage": 65281,
+    "usage": 1,
+    "reportId": 1,
+    "length": 8,
+    "prefix": [
+      170
+    ],
+    "connection": "2.4g",
+    "batteries": [
+      {
+        "name": "Left",
+        "offset": 2,
+        "mask": 255,
+        "min": 0,
+        "max": 100,
+        "online": {
+          "offset": 5,
+          "mask": 1
+        },
+        "charge": {
+          "offset": 6,
+          "mask": 1
+        },
+        "full": {
+          "offset": 7,
+          "mask": 1
+        }
+      },
+      {
+        "name": "Right",
+        "offset": 3,
+        "mask": 255,
+        "min": 0,
+        "max": 100,
+        "online": {
+          "offset": 5,
+          "mask": 2
+        },
+        "charge": {
+          "offset": 6,
+          "mask": 2
+        },
+        "full": {
+          "offset": 7,
+          "mask": 2
+        }
+      },
+      {
+        "name": "Case",
+        "offset": 4,
+        "mask": 255,
+        "min": 0,
+        "max": 100,
+        "online": {
+          "offset": 5,
+          "mask": 4
+        },
+        "charge": {
+          "offset": 6,
+          "mask": 4
+        },
+        "full": {
+          "offset": 7,
+          "mask": 4
+        }
+      }
+    ]
+  }
+}

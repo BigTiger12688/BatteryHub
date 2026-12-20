@@ -14,7 +14,7 @@ Devices sold under the same name may differ by production batch, receiver or fir
 
 | Family | Devices and scope | Implementation and limitations |
 | --- | --- | --- |
-| VGN / VXE | F2 Master, F2 Master+, F1 SE, Y2, Dragonfly 3, V87, V98, N75, V108, S87, N87, Neon and others | [vgn.rs](vgn.rs) matches 108 VID/PID pairs across ten protocol families using the VHUB 4.0.11 table. Some models cannot report battery levels while plugged in. |
+| VGN / VXE | F2 Master, F2 Master+, F1 SE, Y2, Dragonfly 3, V87, V98, N75, V108, S87, N87, Neon and others | [vgn.rs](vgn.rs) matches 108 VID/PID pairs across ten protocol families using the VHUB table. Some models cannot report battery levels while plugged in. |
 | Keychron | Link, Link-KM, Ultra-Link, TurboLink, selected M series mice, BM25, Nape Pro, Q10 Max, K5 Max, K8 Max, Q6 Ultra 8K | [keychron.rs](keychron.rs) uses 51 06, B2/A4, A7 31 or the Launcher protocol depending on the interface. Keyboard firmware must respond to battery requests. When the receiver confirms that a keyboard is online, it stays online even if the current scan yields no battery reading. |
 | Logitech | Selected Unifying, Bolt, LIGHTSPEED and Nano receivers and G series headsets | [logitech.rs](logitech.rs) reads HID++ 1.0 registers and HID++ 2.0 features 1004, 1000, 1001 and 1F20. Percentages calculated from voltage are estimates. |
 | Logitech / Sony headsets | G735, G321, G325, G522, PRO X 2, ASTRO A20 X, INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) supports the corresponding USB receivers. For INZONE Buds, the main reading is the lower available earbud level. Details show both earbuds and the charging case separately. |

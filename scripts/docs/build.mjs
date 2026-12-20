@@ -22,6 +22,16 @@ const pages = [
   ["drivers", "src/hid/README", "HID 驱动", "HID drivers"],
   ["languages", "src/lang/README", "语言包", "Language packs"],
 ]
+// Documentation should stay current when a release is published. Check local
+// help bundled with Windows as well as both languages served on GitHub Pages.
+function evergreen(source) {
+  const markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")
+  const version = /(?<![\d.])\bv?\d+\.\d+\.\d+\b(?!\.\d)|\/releases\/download\/v?\d|\b(?:beta|preview|pre-release|prerelease|release candidate)\b|预览|預覽|预发布|預釋出|测试版|測試版/iu
+  const line = markdown.split("\n").findIndex(s => version.test(s))
+  if (line >= 0) throw Error(source + ":" + (line + 1) + " — use evergreen wording and /releases/latest")
+  return markdown
+}
+for (const source of ["docs/help.zh-TW.md", "docs/faq.zh-TW.md"]) evergreen(source)
 const locales = ["zh", "en"]
 const docs = new Map()
 const write = (name, content) => {
@@ -36,7 +46,7 @@ for (const item of pages) {
     const source = id === "index"
       ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
       : stem + (lang === "zh" ? ".md" : ".en.md")
-    const markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")
+    const markdown = evergreen(source)
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/.*<\/p>$/m, "")
       .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")

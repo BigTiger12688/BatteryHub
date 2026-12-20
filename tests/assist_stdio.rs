@@ -92,7 +92,20 @@ fn initialize_and_list_match_local_tool_contract() {
     assert_eq!(
         names,
         BTreeSet::from([
-            "inspect", "sample", "compare", "validate", "propose", "test", "status"
+            "inspect",
+            "sample",
+            "compare",
+            "validate",
+            "propose",
+            "test",
+            "status",
+            "template",
+            "compose",
+            "schema",
+            "diff",
+            "replay",
+            "audit",
+            "candidates"
         ])
     );
 }

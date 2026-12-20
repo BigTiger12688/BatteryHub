@@ -24,7 +24,7 @@
 | [OpenAI Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` 或兼容服务的基础地址 | `/chat/completions` | Bearer |
 | [OpenAI Responses](https://platform.openai.com/docs/api-reference/responses/create) | `https://api.openai.com/v1` | `/responses` | Bearer |
 | [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) | `https://api.anthropic.com/v1` | `/messages` | `x-api-key` |
-| [Gemini generateContent](https://ai.google.dev/api/generate-content) | `https://generativelanguage.googleapis.com/v1beta` | `/models/{模型 ID}:generateContent` | `x-goog-api-key` |
+| [Gemini generateContent](https://ai.google.dev/api/generate-content) | 按设置页的默认地址填写 | `/models/{模型 ID}:generateContent` | `x-goog-api-key` |
 
 例如，服务文档里写着 `POST /v1/messages`，就选择 Anthropic Messages，将地址填到 `/v1`。Gemini 的模型 ID 可填 `models/名称` 或仅填名称。使用中转服务请保留服务商指定的路径前缀。切换格式会更新默认地址并清空正在输入的密钥，请再次核对地址。
 
@@ -55,6 +55,14 @@
 
 没有可参考的电量，也没有可核实的公开协议时，允许任务停在“缺少依据”。若厂商要求先写入专用命令、加密握手或固件操作，当前只读规则无法接入，换模型也不能增加硬件权限。了解两种读取方式可看 [自定义设备教程](custom-devices.md)。
 
+## 左右耳和充电盒怎么核对
+
+如果左耳和右耳都是 80%，单次比对可能会把两侧认反。先在厂商软件中查看每个部件的电量。在 BatteryHub 选择左右耳加充电盒的组合，每次指定一个部件并输入此时的实际读数，等它的电量变化后再比对一次。连续输入两次 80% 只算一个电量。双麦也可以按此方法分别比对 TX1 和 TX2。
+
+**每个选中的部件至少需要两个不同的实际电量**，并且全部部件在同一份报告中都要能唯一匹配。充电盒没有电量读数时，可切换为只含左右耳的组合重新比对。切换组合后要重新采集。请逐个部件手动比对，自动窗口读取只适用于有明确标签的单个电量值。
+
+AI 可以指出还缺哪个部件的证据。如果有公开协议，可在备注中写明报告 ID、字节偏移和状态位定义。模型可先用示例离线演算，再申请试读。请逐个核对部件名、连接状态和在线最低电量。即使最低值一直不变，也要核对其他部件。手头没有新设备时，可以先用[无硬件示例](../skills/batteryhub/SKILL.md#没有新设备时如何测试)验证。
+
 ## 模型能做什么
 
 | 工具 | 允许的操作 |
@@ -62,6 +70,13 @@
 | `inspect` | 查看当前授权设备的型号、可读取报告、已有样本与规则格式示例。示例仅说明格式。 |
 | `sample` | 请求一次受限的本机只读采样，只返回筛选后的候选字段。模型不能自行指定参考电量。 |
 | `compare` | 对照用户独立取得的参考读数。不同电量下仍有多个可能字段时，无法确认唯一规则。 |
+| `schema` | 查看规则结构、8 位和 16 位电量编码、掩码和每个部件可用的状态位。 |
+| `candidates` | 逐个部件列出剩余候选，指出证据不足、匹配不唯一或采样不完整的地方。 |
+| `diff` | 按报告位置比对最近两次过滤后的候选值，查看哪些读数发生了变化。 |
+| `template` | 按已知电量字节位置生成单电池、双耳、双耳加充电盒或双麦草稿。 |
+| `compose` | 将同一报告中已确认位置及名称的候选字段合并为一条规则。 |
+| `replay` | 本地演算最多 8 份公开或合成样例，可核对预期电量与状态。演算期间不读取设备。 |
+| `audit` | 比对提议的字段和独立证据，检查试读后仍缺少哪些部件的读数。 |
 | `validate` | 检查完整规则或候选序号是否符合格式和本次设备范围。候选从 0 开始编号。 |
 | `propose` | 附上依据并提交一条候选规则，仍需在本机核对。 |
 | `test` | 已成功提交候选后，申请一次真实的只读试读。 |

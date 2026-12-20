@@ -58,8 +58,8 @@
 
 | 下载 | 怎么用 |
 | --- | --- |
-| 📦 [安装版 · EXE](https://github.com/BigTiger12688/BatteryHub/releases/download/v0.6.1/BatteryHub-0.6.1-windows-x64-Setup.exe) | 双击运行安装向导，之后从开始菜单打开 BatteryHub。 |
-| 🗂️ [便携版 · ZIP](https://github.com/BigTiger12688/BatteryHub/releases/download/v0.6.1/BatteryHub-0.6.1-windows-x64.zip) | 解压到单独的文件夹，直接运行 `BatteryHub.exe`。 |
+| 📦 [安装版 · EXE](https://github.com/BigTiger12688/BatteryHub/releases/latest) | 下载以 `-Setup.exe` 结尾的文件，双击运行安装向导，之后从开始菜单打开 BatteryHub。 |
+| 🗂️ [便携版 · ZIP](https://github.com/BigTiger12688/BatteryHub/releases/latest) | 下载 `.zip` 文件并解压到单独的文件夹，直接运行 `BatteryHub.exe`。 |
 
 1. 在 Windows 中连接蓝牙设备，或插上 2.4 GHz 接收器。
 2. 启动 BatteryHub，唤醒外设，按 `F5` 刷新。
@@ -81,6 +81,10 @@
 
 ## 🧩 没收录的设备，自己添加
 
+**手边没有新设备也能试。** 打开 **自定义设备 → 试用示例设备**，切换左右耳、充电盒和双麦场景。看看左耳离线后托盘显示谁的电量，再点「用此模板编辑」查看配置。
+
+一份报告最多可以读取 **8 个部件**，每个部件都可以单独设置电量、在线、充电、充满和静音状态。
+
 打开 **自定义设备**，插入接收器，选择设备并点 **自动识别**。如果还不能确定哪个数字代表电量，可以按手头的条件继续。
 
 | 你有什么 | 选择哪个入口 | 下一步 |
@@ -91,19 +95,19 @@
 | 有能操作本机的 AI 客户端 | [我的 AI 客户端](docs/help.md#我的-ai-客户端) | 复制提示词给客户端，通过本机 CLI 或 MCP 完成验证。 |
 
 <p align="center">
-  <a href="docs/custom.png"><img src="docs/custom.png" width="49%" alt="浅色自定义设备页，使用厂商软件比对电量"></a>
-  <a href="docs/custom-dark.png"><img src="docs/custom-dark.png" width="49%" alt="深色自定义设备页，显示比对、内置 AI 和本机客户端三种入口"></a>
+  <a href="docs/custom.png"><img src="docs/custom.png" width="49%" alt="左右耳与充电盒的独立电量和充电状态"></a>
+  <a href="docs/custom-dark.png"><img src="docs/custom-dark.png" width="49%" alt="双麦克风的电量、静音和充电状态"></a>
 </p>
 
 核对实际电量后，点击 **确认并加入监测**。自定义规则适用于可读取的 USB HID 报告。若厂商软件也没有电量，先看[如何判断设备能否上报电量](docs/help.md#厂商软件不显示电量)，再考虑[固件方案](docs/help.md#编译固件)。
 
 ## 📊 提醒与续航
 
-**鼠标剩 30% 就提醒，键盘剩 10% 再提醒。** 点击设备卡片设置单独的低电阈值，或在「设置 → 低电提醒」修改全局三档，预览托盘图案和通知。
+**鼠标剩 30% 就提醒，键盘剩 10% 再提醒。** 点击设备卡片设置单独的低电阈值，或在「设置 → 低电提醒」修改全局三档，查看托盘图标并试发通知。
 
 <p align="center">
-  <a href="docs/levels.png"><img src="docs/levels.png" width="49%" alt="浅色低电提醒，三档阈值和图标预览"></a>
-  <a href="docs/levels-dark.png"><img src="docs/levels-dark.png" width="49%" alt="深色低电提醒，三档阈值和通知预览"></a>
+  <a href="docs/levels.png"><img src="docs/levels.png" width="49%" alt="浅色低电提醒，三档阈值和托盘图标"></a>
+  <a href="docs/levels-dark.png"><img src="docs/levels-dark.png" width="49%" alt="深色低电提醒，三档阈值和通知样式"></a>
 </p>
 
 **一次充电能用多久？** 在「电量历史」切换 24 小时、7 天或 30 天，查看充电前后的变化，也可以添加另一台设备一起对比。
@@ -113,13 +117,13 @@
   <a href="docs/history-dark.png"><img src="docs/history-dark.png" width="49%" alt="深色电量历史，剩余续航与满电续航估计"></a>
 </p>
 
-### 桌面通知 · 0.6.2 Beta 1 预览
+### 桌面通知
 
 低电时能一眼看到哪台设备需要充电，充满后也能收到提醒。点击卡片直接打开设备详情。卡片跟随软件的浅色或深色主题。
 
 ![低电和充满通知的明暗主题对照，左侧浅色，右侧深色](docs/notifications.png)
 
-在「设置 → 低电提醒」选择提醒档位或「已充满」，点击显示器图标即可在桌面预览。[查看通知设置](docs/help.md#低电和充满时的桌面通知)
+在「设置 → 低电提醒」选择提醒档位或「已充满」，点击显示器图标即可试发桌面通知。[查看通知设置](docs/help.md#低电和充满时的桌面通知)
 
 ## 📚 文档与支持
 

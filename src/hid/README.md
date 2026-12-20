@@ -14,7 +14,7 @@
 
 | 系列 | 设备和范围 | 实现与限制 |
 | --- | --- | --- |
-| VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等 | [vgn.rs](vgn.rs) 按 VHUB 4.0.11 表匹配 108 组 VID/PID 和十类协议。部分型号在插线时无法上报电量。 |
+| VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等 | [vgn.rs](vgn.rs) 按 VHUB 表匹配 108 组 VID/PID 和十类协议。部分型号在插线时无法上报电量。 |
 | Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。接收器确认键盘在线时，即使本轮未收到电量也保持在线状态。 |
 | Logitech | 部分 Unifying、Bolt、LIGHTSPEED、Nano 接收器及 G 系列耳机 | [logitech.rs](logitech.rs) 通过 HID++ 1.0 寄存器和 2.0 的 1004、1000、1001、1F20 特性读取。电压换算仅为估计。 |
 | Logitech / Sony 耳机 | G735、G321、G325、G522、PRO X 2、ASTRO A20 X、INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) 支持相应的 USB 接收器。INZONE Buds 展示可用左右耳中较低的值，明细保留左右耳和充电盒。 |

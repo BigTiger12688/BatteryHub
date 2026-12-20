@@ -8,7 +8,7 @@ BatteryHub updates the app and the device library independently. Installing an a
 | --- | --- |
 | Check for app updates automatically | BatteryHub checks GitHub at the interval you set and alerts you when a new version is available. |
 | Download installers automatically | BatteryHub downloads installers in advance only after verifying the signature. You still decide when to launch the installer. |
-| Stable and preview | BatteryHub checks stable releases, betas and release candidates (RCs). Switching back to Stable checks only stable releases and never downgrades the app. |
+| All public releases | Checks every public release channel. Some releases may be unstable. Switching back to Stable never downgrades the app. |
 | Check the library automatically | BatteryHub needs only the signed manifest to check the latest version number and rule count. |
 | Download and enable automatically | When an automatic check finds a new library, BatteryHub downloads, verifies and enables it. You can update manually when this setting is off. |
 
@@ -16,17 +16,17 @@ Update checks send HTTPS requests only to fixed GitHub addresses. They omit your
 
 ## App updates
 
-The stable channel uses the GitHub API to check the [latest stable release](https://github.com/BigTiger12688/BatteryHub/releases/latest). With previews enabled, BatteryHub chooses the highest eligible version among the 30 most recent public releases. Stable tags may use `vX.Y.Z` or `X.Y.Z`. Preview tags must use `vX.Y.Z-beta.N` or `vX.Y.Z-rc.N`. The release’s prerelease flag on GitHub must agree with the tag. Each number is either `0` or a positive decimal integer of up to 9 digits with no leading zeros. For the same base version, a beta precedes an RC, which precedes the stable release. BatteryHub will only install a newer version.
+The stable channel checks the [latest stable release](https://github.com/BigTiger12688/BatteryHub/releases/latest). All public releases selects the highest eligible version from the 30 most recent releases. The updater checks the tag against the release channel and only installs newer versions. See the [version checks](../src/update.rs) for tag formats.
 
 If GitHub returns 404 for the stable release query, BatteryHub reports that no release was found. It will neither launch nor automatically download an installer if the public key is missing or invalid, the signature is invalid, a required asset is missing or the architecture does not match. You can check the [GitHub releases page](https://github.com/BigTiger12688/BatteryHub/releases) manually.
 
-Each app update requires three files under the same tag. This example uses version `1.2.3` for x64.
+Each app update requires three files under the same tag. For x64, replace `{version}` with the version from the build.
 
 | File | Purpose |
 | --- | --- |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe` | Windows installer, up to 128 MiB |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe.sha256` | One line containing the hexadecimal SHA-256 digest, two spaces and the complete filename |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe.sha256.sig` | A 64-byte Ed25519 signature over the original bytes of the checksum file |
+| `BatteryHub-{version}-windows-x64-Setup.exe` | Windows installer, up to 128 MiB |
+| `BatteryHub-{version}-windows-x64-Setup.exe.sha256` | One line containing the hexadecimal SHA-256 digest, two spaces and the complete filename |
+| `BatteryHub-{version}-windows-x64-Setup.exe.sha256.sig` | A 64-byte Ed25519 signature over the original bytes of the checksum file |
 
 BatteryHub builds the download URL from the fixed repository name, version and architecture. It allows one redirect to a GitHub release asset host. The installer must pass checks for the filename, file length, file header and signed digest. BatteryHub caches the downloaded installer at `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`. At installation time, it verifies the installer again, then locks and rechecks the staged file before launching Windows Setup. If the cache is damaged, BatteryHub downloads the installer again. If the app closes during installation, the staging directory may remain until you remove it. The update signature is specific to BatteryHub. Windows Authenticode code signing is a separate process.
 
@@ -74,6 +74,6 @@ The [Prepare signed update](../.github/workflows/prepare-update.yml) workflow ru
 
 1. Choose `software` or `library`, run `build` and record the run ID. Check the commit and artifacts, then extract the downloaded unsigned artifact into an empty directory.
 2. On the signing machine, check out the same commit and run `$result = ./scripts/prepare-update.ps1 -Product library -Action sign -Directory ./pending`. For an app update, replace `library` with `software`. Read `$result.SignatureHex` to get the signature as 128 hexadecimal characters.
-3. Trigger the workflow again for the same product and supply the original run ID and signature. Select `verify` to check the original artifact and produce a verified artifact. Only an explicit `draft` action creates an unpublished prerelease draft after verification succeeds. BatteryHub cannot detect drafts. A library draft also leaves the separate library branch unchanged.
+3. Trigger the workflow again for the same product and supply the original run ID and signature. Select `verify` to check the original artifact and produce a verified artifact. Only an explicit `draft` action creates an unpublished release draft after verification succeeds. BatteryHub cannot detect drafts. A library draft also leaves the separate library branch unchanged.
 
 Run the offline unit tests with `cargo test --locked --lib update::`. They use fixed test identities and temporary directories to check version ordering, signatures and digests, cache corruption and version rollback. They never launch an installer.

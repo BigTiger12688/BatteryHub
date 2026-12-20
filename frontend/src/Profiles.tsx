@@ -25,6 +25,9 @@ import {
   Check,
   ChevronRight,
   FileJson,
+  Copy,
+  Headphones,
+  Mic,
   FlaskConical,
   Info,
   Pause,
@@ -40,17 +43,28 @@ import {
 import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 
-type Mode = "feature" | "input"
-type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
-type Report = Endpoint & { type: Mode; reportId: number; length: number }
-type Layout = Report & {
-  offset: number
-  mask: number
-  min: number
-  max: number
-  prefix: number[]
-  charge?: { offset: number; mask: number; inverted: boolean }
-}
+import { copy } from "./clipboard"
+import { MultiEditor, PartReadings } from "./MultiEditor"
+import {
+  browserPreview,
+  buildParts,
+  checkParts,
+  editParts,
+  local,
+  multiTitle,
+  partName,
+  templates,
+  templateKeys,
+  templateOf,
+  title,
+  type Endpoint,
+  type Mode,
+  type Profile,
+  type Reading,
+  type Report,
+  type Template,
+} from "./multiProfile"
+
 type Candidate = Endpoint & {
   name: string
   input: number
@@ -59,11 +73,9 @@ type Candidate = Endpoint & {
   featureIds: number[]
   ambiguous: boolean
 }
-type Profile = { name: string; kind: string; intervalSec: number; source: Layout }
 type RecordRow = { id: string; enabled: boolean; profile: Profile }
 type Match = { offset: number; mask: number; report: Report }
 type Sample = { percent: number; matches: Match[]; readable: Report[] }
-type Reading = { percent: number; charging: boolean }
 type Request = "sample" | "test" | "remove" | "pause" | "enable" | "save"
 const panel = "min-w-0 gap-4 p-5"
 const caption = "text-xs leading-5 text-muted"
@@ -159,8 +171,10 @@ function example(type: Mode): Profile {
 }
 
 function fields(p?: Profile) {
-  const s = p?.source
+  const s = p && !p.source.batteries ? p.source : undefined
   return {
+    batteries: p?.source.batteries ? editParts(p.source.batteries) : undefined,
+    connection: p?.source.connection,
     name: p?.name ?? "",
     kind: p?.kind ?? "other",
     interval: String(p?.intervalSec ?? 60),
@@ -168,7 +182,7 @@ function fields(p?: Profile) {
     mask: hex(s?.mask ?? 255),
     min: String(s?.min ?? 0),
     max: String(s?.max ?? 100),
-    prefix: s?.prefix.map((n) => hex(n)).join(" ") ?? "",
+    prefix: p?.source.prefix?.map((n) => hex(n)).join(" ") ?? "",
     charging: !!s?.charge,
     flag: s?.charge ? String(s.charge.offset) : "",
     bit: hex(s?.charge?.mask ?? 1),
@@ -190,33 +204,39 @@ function build(report: Report, d: Draft): Profile {
   if (intervalSec < 3 || intervalSec > 3600) throw Error(t("读取间隔须为 3 至 3600 秒。"))
   const { vid, pid, type, usagePage, usage, reportId, length } = report
   // Reconstruct only the declared layout. Imports cannot supply commands or approval state.
+  const source = {
+    vid,
+    pid,
+    type,
+    usagePage,
+    usage,
+    reportId,
+    length,
+    prefix: (prefix.match(/../g) ?? []).map((v) => parseInt(v, 16)),
+    ...(d.connection ? { connection: d.connection } : {}),
+  }
   return {
     name: d.name.trim(),
     kind: d.kind,
     intervalSec,
-    source: {
-      vid,
-      pid,
-      type,
-      usagePage,
-      usage,
-      reportId,
-      length,
-      offset: integer(d.offset, t("电量位置")),
-      mask: integer(d.mask, t("电量掩码"), 16),
-      min: integer(d.min, t("最小值")),
-      max: integer(d.max, t("最大值")),
-      prefix: (prefix.match(/../g) ?? []).map((v) => parseInt(v, 16)),
-      ...(d.charging
-        ? {
-            charge: {
-              offset: integer(d.flag, t("充电位置")),
-              mask: integer(d.bit, t("充电掩码"), 16),
-              inverted: d.inverted,
-            },
-          }
-        : {}),
-    },
+    source: d.batteries
+      ? { ...source, batteries: buildParts(d.batteries) }
+      : {
+          ...source,
+          offset: integer(d.offset, t("电量位置")),
+          mask: integer(d.mask, t("电量掩码"), 16),
+          min: integer(d.min, t("最小值")),
+          max: integer(d.max, t("最大值")),
+          ...(d.charging
+            ? {
+                charge: {
+                  offset: integer(d.flag, t("充电位置")),
+                  mask: integer(d.bit, t("充电掩码"), 16),
+                  inverted: d.inverted,
+                },
+              }
+            : {}),
+        },
   }
 }
 
@@ -307,34 +327,52 @@ function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; ch
     >
       <Icon size={18} aria-hidden />
       {simulated ? t("模拟结果") : t("实机读数")}
-      <strong className="text-base tabular-nums">{r.percent}%</strong>
-      {charging && (r.charging ? t("充电中") : t("未充电"))}
+      <strong className="text-base tabular-nums">{r.percent >= 0 ? r.percent + "%" : t("暂无读数")}</strong>
+      {r.batteries?.length ? (
+        <PartReadings cells={r.batteries} />
+      ) : (
+        charging && (r.charging ? t("充电中") : t("未充电"))
+      )}
     </div>
   )
 }
 
-export function Profiles({ demo = false, importFirst=false }: { demo?: boolean; importFirst?:boolean } = {}) {
-  return <Wizard key={String(demo)} demo={demo} importFirst={importFirst} />
+type ProfileProps = {
+  demo?: boolean
+  importFirst?: boolean
+  initialProfile?: unknown
+  initialPacket?: string
 }
-function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
+export function Profiles(props: ProfileProps = {}) {
+  return <Wizard key={String(props.demo)} {...props} />
+}
+function Wizard({ demo = false, importFirst = false, initialProfile, initialPacket }: ProfileProps) {
+  // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
+  const input = initialProfile as Profile | undefined
+  const presetKey = input && templateOf(input.source)
+  const seed =
+    input && presetKey && input.name === templates[presetKey].profile.name
+      ? { ...input, name: title(presetKey) }
+      : input
   const desktop = isTauri(),
     locked = demo || !desktop
   const [saved, setSaved] = useState<RecordRow[]>([])
   const [binding, setBinding] = useState("")
   const current = saved.find((row) => row.id === binding)
-  const [step, setStep] = useState(0)
-  const [draft, setDraft] = useState(fields())
+  const [step, setStep] = useState(seed ? 1 : 0)
+  const [draft, setDraft] = useState(() => fields(seed))
   const [candidates, setCandidates] = useState<Candidate[]>([])
-  const [report, setReport] = useState<Report>()
+  const [report, setReport] = useState<Report | undefined>(seed?.source)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [note, setNote] = useState("")
   const [samples, setSamples] = useState<Sample[]>([])
   const [reference, setReference] = useState("")
-  const [protocol, setProtocol] = useState(false)
+  const [protocol, setProtocol] = useState(!!seed)
   const [simulated, setSimulated] = useState(false)
   const [preview, setPreview] = useState<Reading>()
-  const [packet, setPacket] = useState("")
+  const [packet, setPacket] = useState(initialPacket ?? "")
+  const [problem, setProblem] = useState("")
   const [verified, setVerified] = useState<Reading>()
   const [confirm, setConfirm] = useState<Request>()
   const [importing, setImporting] = useState(importFirst)
@@ -344,7 +382,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
   useLayoutEffect(() => {
     wizard.current?.closest("main")?.scrollTo(0, 0)
   }, [step])
-  const [dirty, setDirty] = useState(false)
+  const [dirty, setDirty] = useState(!!seed)
   const channels = devices(candidates)
   const active = report && !simulated ? channels.find((c) => modelId(c) === modelId(report)) : undefined
   const options = active ? active.options : report ? [report] : []
@@ -352,6 +390,11 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
   const [single, setSingle] = useState(false)
   const tooMany = !single && options.length > 12
   const requests = samples[0]?.readable ?? (single && chosen ? [chosen] : options)
+  const multi = draft.batteries
+  const sampleId = multi && report && templateOf(report)
+  const availableReports = channels
+    .filter((c) => !c.ambiguous)
+    .flatMap((c) => c.options.map((r) => ({ label: c.name || t("未命名设备"), report: r })))
   const steps = [t("选择设备"), t("识别电量"), t("验证并启用")]
   const matches = samples.length === 2 ? common(samples[0], samples[1]) : []
   const allowed = protocol || matches.length === 1
@@ -414,6 +457,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
     setNote("")
     setVerified(undefined)
     setPreview(undefined)
+    setProblem("")
   }
   function change(diff: Partial<Draft>) {
     reset()
@@ -429,11 +473,45 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
     setDraft(fields(p))
     setReport(p?.source)
     setBinding(id)
-    setSimulated(sample)
-    setPacket(sample ? (p?.source.type === "input" ? "02 88" : "01 AA 4B 01") : "")
+    const k = p?.source.batteries && templateOf(p.source)
+    setSimulated(sample && !p?.source.batteries)
+    setPacket(k ? templates[k].packet : sample ? (p?.source.type === "input" ? "02 88" : "01 AA 4B 01") : "")
     setSingle(!!p)
-    setStep(sample ? 1 : p ? 2 : 0)
+    setStep(sample || (!id && p?.source.batteries) ? 1 : p ? 2 : 0)
   }
+  function preset(k: Template) {
+    const p = templates[k].profile
+    if (!report || sampleId) {
+      if (sampleId === k && multi) return
+      load({ ...p, name: title(k) }, "", true)
+      return
+    }
+    reset()
+    setProtocol(true)
+    setSamples([])
+    setSingle(true)
+    setReference("")
+    setDirty(true)
+    // On real hardware inherit the chosen report. Never assume the example
+    // receiver's status bits, prefix or command applies to another product.
+    const batteries = p.source.batteries!.map(({ name }, i) => ({
+      name,
+      offset: i + 1 < report.length ? String(i + 1) : "",
+      mask: "FF",
+      min: "0",
+      max: "100",
+    }))
+    setDraft({
+      ...fields(),
+      name: draft.name,
+      kind: p.kind,
+      interval: draft.interval,
+      connection: draft.connection ?? "2.4g",
+      batteries,
+    })
+    setPacket("")
+  }
+
   function pick(r: Report, c?: Candidate) {
     load()
     setReport(r)
@@ -463,8 +541,31 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
     if (!report) throw Error(t("请先选择设备。"))
     if (!draft.name.trim()) throw Error(t("请填写设备名称"))
     // An unfinished interval in step 3 must not block navigation from step 2.
-    return build(report, layoutOnly ? { ...draft, interval: "60" } : draft)
+    const p = build(report, layoutOnly ? { ...draft, interval: "60" } : draft)
+    if (p.source.batteries) checkParts(p.source)
+    return p
   }
+  useEffect(() => {
+    if (step !== 1 || !protocol || !multi) return
+    let stale = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const p = profile(true)
+        if (!p.source.batteries || !packet.trim()) return
+        const reading = desktop
+          ? await api<Reading>("preview", { profile: p, packet })
+          : browserPreview(p.source, packet)
+        if (!stale) setPreview(reading)
+      } catch (e) {
+        if (!stale) setProblem(errorMessage(e))
+      }
+    }, 160)
+    return () => {
+      stale = true
+      window.clearTimeout(timer)
+    }
+  }, [report, draft, protocol, step, packet, desktop])
+
   async function simulate() {
     const p = profile(true)
     setPreview(undefined)
@@ -473,6 +574,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
       // Browser-only preview for the included examples. Desktop validation,
       // verification and persistence are always performed by Rust.
       const src = p.source
+      if (src.batteries) return
       const text = packet.replace(/\s/g, "")
       const data = (text.match(/../g) ?? []).map((n) => parseInt(n, 16))
       if (
@@ -535,6 +637,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
         if (hits.length === 1) {
           setReport(hits[0].report)
           change({
+            batteries: undefined,
             offset: String(hits[0].offset),
             mask: hex(hits[0].mask),
             min: "0",
@@ -652,6 +755,22 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
         setStep(2)
       })
   }
+  const presets = templateKeys.map((k) => {
+    const Icon = k === "earbuds" ? Headphones : Mic
+    return (
+      <Button
+        key={k}
+        variant={sampleId === k && multi ? "primary" : "secondary"}
+        aria-pressed={sampleId === k && !!multi}
+        isDisabled={busy}
+        size="sm"
+        onPress={() => preset(k)}
+      >
+        <Icon size={15} />
+        {title(k)}
+      </Button>
+    )
+  })
   return (
     <section
       ref={wizard}
@@ -660,7 +779,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-48 flex-1 text-sm leading-6 text-muted">
-          {locked ? t("演示模式仅预览，不保存配置或访问硬件。") : t("为尚未识别的 USB 外设添加电量监测。")}
+          {locked ? t("演示模式可试算，无法保存配置或访问硬件。") : t("为尚未识别的 USB 外设添加电量监测。")}
         </p>
         <Button
           size="sm"
@@ -825,6 +944,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <FlaskConical size={16} aria-hidden className="text-muted" />
                   <span className="mr-auto text-sm font-medium">{t("试用示例")}</span>
+                  {presets}
                   {types.map((mode) => (
                     <Button
                       size="sm"
@@ -854,83 +974,208 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
               </div>
             ) : (
               <>
-                <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    isDisabled={busy || locked || !!current?.enabled}
-                    aria-pressed={!protocol}
-                    variant={protocol ? "ghost" : "secondary"}
-                    onPress={() => {
-                      if (!protocol) return
-                      setProtocol(false)
-                      setSingle(false)
-                      reset()
-                      setSamples([])
-                      setReference("")
-                    }}
-                  >
-                    {t("比对读数")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    isDisabled={busy}
-                    aria-pressed={protocol}
-                    variant={protocol ? "secondary" : "ghost"}
-                    onPress={() => {
-                      setProtocol(true)
-                      reset()
-                    }}
-                  >
-                    {t("高级设置")}
-                  </Button>
-                </div>
-                {report && (
-                  <details key={String(protocol)} open={protocol || single || tooMany} className="text-sm">
-                    <summary className="cursor-pointer text-muted">{t("指定报告（可选）")}</summary>
-                    <div className="mt-3 space-y-2">
-                      <SelectField
-                        label={t("电量报告")}
-                        value={keyOf(report)}
-                        options={options.map((r) => [keyOf(r), keyOf(r)])}
-                        hint={t(
-                          "Input 读取当前输入快照，Feature 读取功能报告。ID 区分报告，B 表示字节数。请按设备文档选择。",
-                        )}
-                        disabled={busy || (options.length < 2 && !!chosen)}
-                        change={(v) => {
-                          const option = options.find((r) => keyOf(r) === v)
-                          if (option && option !== chosen) {
-                            reset()
-                            setReport(option)
-                            setReference("")
-                            setSamples([])
-                            setSingle(true)
-                            setDirty(true)
-                            setDraft({
-                              ...fields(),
-                              name: draft.name,
-                              kind: draft.kind,
-                              interval: draft.interval,
-                            })
-                            setPacket("")
+                {multi ? (
+                  sampleId && !binding && <div className="flex flex-wrap gap-2">{presets}</div>
+                ) : (
+                  <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      isDisabled={busy || locked || !!current?.enabled}
+                      aria-pressed={!protocol}
+                      variant={protocol ? "ghost" : "secondary"}
+                      onPress={() => {
+                        if (!protocol) return
+                        setProtocol(false)
+                        setSingle(false)
+                        reset()
+                        setSamples([])
+                        setReference("")
+                      }}
+                    >
+                      {t("比对读数")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      isDisabled={busy}
+                      aria-pressed={protocol}
+                      variant={protocol ? "secondary" : "ghost"}
+                      onPress={() => {
+                        setProtocol(true)
+                        reset()
+                      }}
+                    >
+                      {t("高级设置")}
+                    </Button>
+                    {presets}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busy}
+                      onPress={() => {
+                        change({
+                          batteries: [
+                            {
+                              name: local("电池", "電池", "Battery"),
+                              offset: draft.offset || "1",
+                              mask: draft.mask,
+                              min: draft.min,
+                              max: draft.max,
+                              charge: draft.charging
+                                ? { offset: draft.flag, mask: draft.bit, inverted: draft.inverted }
+                                : undefined,
+                            },
+                          ],
+                        })
+                        setProtocol(true)
+                        setSamples([])
+                        setSingle(true)
+                        setReference("")
+                      }}
+                    >
+                      <Plus size={15} />
+                      {local("自定义部件", "自訂部件", "Custom parts")}
+                    </Button>
+                  </div>
+                )}
+                {multi && report ? (
+                  <>
+                    {sampleId && !locked && (
+                      <div className="flex items-start gap-2 rounded-xl bg-surface-secondary p-3 text-sm">
+                        <FlaskConical size={17} className="shrink-0 mt-0.5" />
+                        <span>
+                          {local(
+                            "当前使用示例标识，可保存为停用配置。实机测试前，请切换到自己的接收器并核对各部件位置。",
+                            "目前使用範例識別碼，可儲存為停用設定。實機測試前，請切換至自己的接收器並確認各部件位置。",
+                            "These are sample IDs. You can save a paused profile. Before testing, select your receiver and check each part’s byte position.",
+                          )}
+                        </span>
+                      </div>
+                    )}
+                    <details className="text-sm">
+                      <summary className="cursor-pointer text-muted">
+                        {local("接收器与报告", "接收器與報告", "Receiver and report")} · {modelId(report)}
+                      </summary>
+                      <div className="mt-3 flex flex-col gap-3">
+                        <SelectField
+                          label={t("电量报告")}
+                          value={keyOf(report)}
+                          options={[
+                            ...(!availableReports.some((o) => keyOf(o.report) === keyOf(report))
+                              ? [[keyOf(report), keyOf(report)] as [string, string]]
+                              : []),
+                            ...availableReports.map(
+                              (o) => [keyOf(o.report), o.label + " · " + keyOf(o.report)] as [string, string],
+                            ),
+                          ]}
+                          hint={
+                            sampleId
+                              ? local(
+                                  "切换至较短的报告时只保留部件名称。请按实机协议填写位置和状态位。",
+                                  "切換至較短的報告時只保留部件名稱。請依實機協定填寫位置及狀態位。",
+                                  "For a shorter report, only the part names carry over. Check the byte positions and flags against the device protocol.",
+                                )
+                              : local(
+                                  "更换报告会保留部件设置，请根据实际协议调整。",
+                                  "變更報告會保留部件設定，請依實際協定調整。",
+                                  "Switching reports keeps your fields. Adjust them to match your hardware.",
+                                )
                           }
-                        }}
-                      />
-                      {!protocol && (
+                          change={(key) => {
+                            const entry = availableReports.find((o) => keyOf(o.report) === key)
+                            if (!entry || key === keyOf(report)) return
+                            setReport(entry.report)
+                            const short = entry.report.length < report.length && !!sampleId
+                            change({
+                              ...(sampleId ? { name: entry.label.slice(0, 64) } : {}),
+                              ...(short
+                                ? {
+                                    prefix: "",
+                                    batteries: multi.map(({ name }, i) => ({
+                                      name,
+                                      offset: i + 1 < entry.report.length ? String(i + 1) : "",
+                                      mask: "FF",
+                                      min: "0",
+                                      max: "100",
+                                    })),
+                                  }
+                                : {}),
+                            })
+                            if (short)
+                              setNote(
+                                local(
+                                  "所选报告较短，已按部件顺序重排示例位置并清除示例状态位，请根据实际协议核对。",
+                                  "所選報告較短，已按部件順序重排範例位置並清除範例狀態位，請依實際協定核對。",
+                                  "The shorter report uses sequential sample positions with flags cleared. Check the actual layout before testing.",
+                                ),
+                              )
+                            setPacket("")
+                          }}
+                          disabled={busy || !availableReports.length}
+                        />
                         <Button
+                          className="self-start"
                           size="sm"
                           variant="outline"
-                          isDisabled={busy}
-                          onPress={() => {
-                            setSamples([])
-                            setSingle(!single)
-                            reset()
-                          }}
+                          isDisabled={busy || locked}
+                          onPress={() =>
+                            void run(async () => setCandidates(await api<Candidate[]>("candidates")))
+                          }
                         >
-                          {single ? t("恢复自动比对") : t("只比对所选报告")}
+                          <RefreshCw size={14} />
+                          {t("查找设备")}
                         </Button>
-                      )}
-                    </div>
-                  </details>
+                      </div>
+                    </details>
+                  </>
+                ) : (
+                  report && (
+                    <details key={String(protocol)} open={protocol || single || tooMany} className="text-sm">
+                      <summary className="cursor-pointer text-muted">{t("指定报告（可选）")}</summary>
+                      <div className="mt-3 space-y-2">
+                        <SelectField
+                          label={t("电量报告")}
+                          value={keyOf(report)}
+                          options={options.map((r) => [keyOf(r), keyOf(r)])}
+                          hint={t(
+                            "Input 读取当前输入快照，Feature 读取功能报告。ID 区分报告，B 表示字节数。请按设备文档选择。",
+                          )}
+                          disabled={busy || (options.length < 2 && !!chosen)}
+                          change={(v) => {
+                            const option = options.find((r) => keyOf(r) === v)
+                            if (option && option !== chosen) {
+                              reset()
+                              setReport(option)
+                              setReference("")
+                              setSamples([])
+                              setSingle(true)
+                              setDirty(true)
+                              setDraft({
+                                ...fields(),
+                                name: draft.name,
+                                kind: draft.kind,
+                                interval: draft.interval,
+                              })
+                              setPacket("")
+                            }
+                          }}
+                        />
+                        {!protocol && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            isDisabled={busy}
+                            onPress={() => {
+                              setSamples([])
+                              setSingle(!single)
+                              reset()
+                            }}
+                          >
+                            {single ? t("恢复自动比对") : t("只比对所选报告")}
+                          </Button>
+                        )}
+                      </div>
+                    </details>
+                  )
                 )}
               </>
             )}
@@ -946,7 +1191,11 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
                 {samples.length > 0 && (
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     {samples.map((sample) => (
-                      <Chip key={sample.percent} size="sm" color={sample.matches.length ? "accent" : "default"}>
+                      <Chip
+                        key={sample.percent}
+                        size="sm"
+                        color={sample.matches.length ? "accent" : "default"}
+                      >
                         {sample.percent}% · {sample.matches.length} {t("处匹配")}
                       </Chip>
                     ))}
@@ -1002,6 +1251,23 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
                   </p>
                 )}
               </div>
+            ) : multi && report ? (
+              <MultiEditor
+                key={keyOf(report)}
+                parts={multi}
+                change={(batteries) => change({ batteries })}
+                prefix={draft.prefix}
+                setPrefix={(prefix) => change({ prefix })}
+                length={report.length}
+                packet={packet}
+                setPacket={(value) => {
+                  reset()
+                  setPacket(value)
+                }}
+                reading={preview}
+                problem={problem}
+                busy={busy}
+              />
             ) : (
               <>
                 <div className="flex flex-wrap items-end gap-3">
@@ -1105,6 +1371,60 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
                 <p className={caption}>{t("测试读数与实际电量一致后，再启用自动读取。")}</p>
               </div>
             </div>
+            <div className={columns}>
+              <SelectField
+                value={draft.connection ?? "usb"}
+                label={local("连接方式", "連線方式", "Connection")}
+                options={[
+                  ["usb", "USB HID"],
+                  ["2.4g", t("2.4 GHz 接收器")],
+                ]}
+                disabled={busy}
+                hint={local(
+                  "仅影响连接方式显示，读取始终通过所选 USB 接口。",
+                  "僅影響連線方式顯示，讀取一律透過所選 USB 介面。",
+                  "Changes the connection label. Readings still use the selected USB interface.",
+                )}
+                change={(key) => change({ connection: key === "2.4g" ? key : "usb" })}
+              />
+              {multi && (
+                <div className="min-w-0 space-y-2 self-center">
+                  <strong className="text-sm">
+                    {multiTitle()} · {multi.length}
+                  </strong>
+                  <div className="text-sm break-words">{multi.map((c) => partName(c.name)).join(" · ")}</div>
+                  {sampleId && !locked && (
+                    <p>
+                      {local(
+                        "示例标识，仅支持停用保存。",
+                        "範例識別碼，僅支援停用儲存。",
+                        "Sample IDs. This profile stays paused.",
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+            {!sampleId && !active && !locked && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="mr-auto">
+                  {local(
+                    "未找到对应接收器。可以先保存，连接后重新查找。",
+                    "找不到對應接收器。可先儲存，連接後重新尋找。",
+                    "Receiver not found. Save now or connect it and rescan.",
+                  )}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  isDisabled={busy}
+                  onPress={() => void run(async () => setCandidates(await api<Candidate[]>("candidates")))}
+                >
+                  <RefreshCw size={14} />
+                  {t("查找设备")}
+                </Button>
+              </div>
+            )}
             {verified && <Result r={verified} simulated={false} charging={draft.charging} />}
             {current && (
               <div className="flex flex-wrap items-center gap-2">
@@ -1166,6 +1486,23 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
             )}
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {busy && <Spinner size="sm" />}
+              {step === 2 && desktop && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  isDisabled={busy}
+                  onPress={() =>
+                    void run(async () => {
+                      const checked = await api<Profile>("validate", { profile: profile() })
+                      await copy(JSON.stringify(checked))
+                      setNote(t("已复制设备配置，可在另一台电脑上导入。"))
+                    })
+                  }
+                >
+                  <Copy size={15} />
+                  {t("复制配置")}
+                </Button>
+              )}
               {step === 1 && !allowed ? null : step < 2 ? (
                 <Button
                   isDisabled={busy || !chosen || active?.ambiguous || (step === 1 && !allowed)}
@@ -1185,9 +1522,9 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
                       {t("仅保存")}
                     </Button>
                   )}
-                  {(!current?.enabled || dirty) && (
+                  {(!current?.enabled || dirty) && !sampleId && (
                     <Button
-                      isDisabled={busy || locked || active?.ambiguous || !chosen}
+                      isDisabled={busy || locked || active?.ambiguous || !chosen || !active}
                       variant={verified ? "secondary" : "primary"}
                       onPress={() => ask("test")}
                     >
@@ -1223,7 +1560,7 @@ function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
             </Modal.Header>
             <Modal.Body className="gap-3">
               <p className={caption}>
-                {t("选择或粘贴可信的 JSON 配置。导入后先预览，保存前不会自动读取设备。")}
+                {t("选择或粘贴可信的 JSON 配置。导入后先核对，保存前不会自动读取设备。")}
               </p>
               <input
                 ref={file}

@@ -1,8 +1,8 @@
 //! Notification rules adapted from BatteryHub's `alert_rules.h`.
 //! Keep latches in memory, independently of whether history is enabled.
 
-use crate::Device;
 use crate::localize::translate;
+use crate::{Component, Device};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,17 @@ pub enum Alert {
 }
 
 impl Alert {
+    pub fn priority(self) -> u8 {
+        match self {
+            Self::Emergency => 0,
+            Self::Critical => 1,
+            Self::Low => 2,
+            Self::Full => 3,
+            Self::ChargeLimit => 4,
+            Self::Today => 5,
+        }
+    }
+
     /// Translate fixed status labels only. The user's alias and hardware name
     /// are data and must never be interpreted as language-pack keys.
     pub fn notification(self, locale: &str, name: &str, device: &Device) -> (&'static str, String) {
@@ -91,12 +102,41 @@ struct State {
 }
 
 #[derive(Default)]
+struct DeviceState {
+    main: State,
+    parts: BTreeMap<String, State>,
+}
+
+#[derive(Default)]
 pub struct Alerts {
-    states: BTreeMap<String, State>,
+    states: BTreeMap<String, DeviceState>,
+}
+
+/// Select a single component for both threshold checks and the notification.
+/// Keep the parent's key so aliases, settings and clicks still address it.
+pub fn part_reading(device: &Device, cell: &Component) -> Device {
+    Device {
+        key: device.key.clone(),
+        name: device.name.clone(),
+        kind: device.kind.clone(),
+        via: device.via.clone(),
+        connected: device.connected && cell.online,
+        asleep: device.asleep,
+        cached_at: device.cached_at,
+        percent: cell.percent,
+        charging: cell.charging,
+        batteries: vec![cell.clone()],
+        ..Device::default()
+    }
+}
+
+/// Some devices drop the charging flag as soon as they finish charging.
+pub fn fully_charged(reading: &Device) -> bool {
+    (reading.charging && reading.percent == 100)
+        || matches!(reading.batteries.as_slice(), [c] if c.full)
 }
 
 impl Alerts {
-    /// A jump across multiple levels only emits the most urgent one.
     pub fn evaluate(
         &mut self,
         device: &Device,
@@ -106,58 +146,116 @@ impl Alerts {
         charge_limit: i32,
         hidden: bool,
     ) -> Option<Alert> {
+        self.evaluate_notice(device, levels, low_enabled, full, charge_limit, hidden)
+            .map(|(_, event)| event)
+    }
+
+    /// When several batteries cross a threshold in one poll, update every
+    /// latch but send only the most urgent notification for the receiver.
+    pub fn evaluate_notice(
+        &mut self,
+        device: &Device,
+        levels: [i32; 3],
+        low_enabled: bool,
+        full: bool,
+        charge_limit: i32,
+        hidden: bool,
+    ) -> Option<(Device, Alert)> {
         if device.key.is_empty() {
             return None;
         }
         if self.states.len() >= 256 && !self.states.contains_key(&device.key) {
             self.states.pop_first();
         }
-        let state = self.states.entry(device.key.clone()).or_default();
+        let group = self.states.entry(device.key.clone()).or_default();
+        // Bluetooth reports can omit a sleeping bud. A later return must
+        // neither manufacture a charge crossing nor re-arm a low warning.
+        for (name, state) in &mut group.parts {
+            if !device.batteries.iter().any(|cell| cell.name == *name) {
+                state.previous = None;
+            }
+        }
+        let check = |state: &mut State, reading: &Device| {
+            state.evaluate(reading, levels, low_enabled, full, charge_limit, hidden)
+        };
+        if device.batteries.is_empty() {
+            return check(&mut group.main, device).map(|event| (device.clone(), event));
+        }
+        group.main.previous = None;
+        // Bound stale names after repeated custom profile edits.
+        if group.parts.len() > 8 {
+            group
+                .parts
+                .retain(|name, _| device.batteries.iter().any(|c| &c.name == name));
+        }
+        device
+            .batteries
+            .iter()
+            .filter_map(|cell| {
+                let part = part_reading(device, cell);
+                let state = group.parts.entry(cell.name.clone()).or_default();
+                check(state, &part).map(|event| (part, event))
+            })
+            .min_by_key(|(part, event)| (event.priority(), part.percent))
+    }
+}
+
+impl State {
+    fn evaluate(
+        &mut self,
+        device: &Device,
+        levels: [i32; 3],
+        low_enabled: bool,
+        full: bool,
+        charge_limit: i32,
+        hidden: bool,
+    ) -> Option<Alert> {
         let limit_enabled = (1..100).contains(&charge_limit);
         if !low_enabled {
-            state.severity = Severity::Normal;
+            self.severity = Severity::Normal;
         }
         if !limit_enabled {
-            state.limit = false;
+            self.limit = false;
         }
 
         let level = device.percent;
         if !device.live() {
             // A missing reading cannot establish a charge crossing or re-arm a warning.
-            state.previous = None;
+            self.previous = None;
             return None;
         }
-        let previous = state.previous.replace(level);
+        let previous = self.previous.replace(level);
         if hidden {
             return None;
         }
-        if device.charging {
-            state.severity = Severity::Normal;
-            if level == 100 {
+        let charged = fully_charged(device);
+        if device.charging || charged {
+            self.severity = Severity::Normal;
+            if charged {
                 // A device already full on startup stays quiet until unplugged.
-                let notify = full && !state.full && previous.is_some_and(|p| p < 100);
-                state.full = true;
+                let notify = full && !self.full && previous.is_some_and(|p| p < 100);
+                self.full = true;
                 return notify.then_some(Alert::Full);
             }
             if limit_enabled {
                 if level < charge_limit - 5 {
-                    state.limit = false;
+                    self.limit = false;
                 }
-                if !state.limit
+                if !self.limit
                     && level >= charge_limit
                     && previous.is_some_and(|p| p < charge_limit)
                 {
-                    state.limit = true;
+                    self.limit = true;
                     return Some(Alert::ChargeLimit);
                 }
             }
             return None;
         }
 
-        state.full = false;
-        state.limit = false;
+        self.full = false;
+        self.limit = false;
         if !low_enabled || level > levels[0] + 10 {
-            state.severity = Severity::Normal;
+            self.severity = Severity::Normal;
             return None;
         }
         let severity = Severity::at(level, levels);
@@ -167,8 +265,8 @@ impl Alerts {
             Severity::Critical => Alert::Critical,
             Severity::Emergency => Alert::Emergency,
         };
-        if severity > state.severity {
-            state.severity = severity;
+        if severity > self.severity {
+            self.severity = severity;
             Some(alert)
         } else {
             None
@@ -301,6 +399,80 @@ mod tests {
         assert_eq!(at(0), None);
         assert_eq!(Severity::at(-1, DEFAULT_LEVELS), Severity::Normal);
         assert_eq!(Severity::at(100, [100, 99, 98]), Severity::Low);
+    }
+
+    fn multi(left: i32, right: i32) -> Device {
+        Device {
+            key: "custom:a".to_owned(),
+            percent: left.min(right),
+            batteries: ["Left", "Right"]
+                .into_iter()
+                .zip([left, right])
+                .map(|(name, percent)| Component {
+                    name: name.to_string(),
+                    percent,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn simultaneous_warnings_collapse_once_and_rearm_independently() {
+        let mut alerts = Alerts::default();
+        let mut poll = |d: Device| {
+            alerts
+                .evaluate_notice(&d, DEFAULT_LEVELS, true, true, 80, false)
+                .map(|(d, event)| (d.batteries[0].name.clone(), d.percent, event))
+        };
+        assert_eq!(
+            poll(multi(5, 2)),
+            Some(("Right".into(), 2, Alert::Emergency))
+        );
+        assert_eq!(poll(multi(5, 2)), None);
+        let mut removed = multi(5, 2);
+        removed.batteries.remove(1);
+        assert_eq!(poll(removed), None);
+        assert_eq!(poll(multi(5, 2)), None);
+        assert_eq!(poll(multi(70, 2)), None);
+        assert_eq!(poll(multi(16, 2)), Some(("Left".into(), 16, Alert::Low)));
+        let mut cached = multi(4, 2);
+        cached.cached_at = Some(5);
+        assert_eq!(poll(cached), None);
+        assert_eq!(
+            poll(multi(4, 2)),
+            Some(("Left".into(), 4, Alert::Emergency))
+        );
+    }
+
+    #[test]
+    fn full_and_target_are_per_part_even_if_a_different_part_is_lowest() {
+        let mut alerts = Alerts::default();
+        let mut poll = |d: &Device| {
+            alerts
+                .evaluate_notice(d, DEFAULT_LEVELS, true, true, 80, false)
+                .map(|(d, event)| (d.batteries[0].name.clone(), d.percent, event))
+        };
+        let mut d = multi(42, 78);
+        d.batteries[1].charging = true;
+        assert_eq!(poll(&d), None);
+        d.batteries[1].percent = 80;
+        assert_eq!(poll(&d), Some(("Right".into(), 80, Alert::ChargeLimit)));
+        d.batteries[1].percent = 99;
+        d.batteries[1].charging = false;
+        d.batteries[1].full = true;
+        assert_eq!(poll(&d), Some(("Right".into(), 99, Alert::Full)));
+        assert_eq!(poll(&d), None);
+        d.batteries[0].percent = 1;
+        d.batteries[0].online = false;
+        assert_eq!(poll(&d), None);
+        d.batteries[0].online = true;
+        d.batteries[0].percent = -1;
+        assert_eq!(poll(&d), None);
+        d.batteries[0].percent = 100;
+        d.batteries[0].full = true;
+        assert_eq!(poll(&d), None);
     }
 
     #[test]

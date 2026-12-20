@@ -56,7 +56,7 @@ Confirm that the level is current. Check notifications in Settings → Low batte
 
 ### How should I choose the three warning levels?
 
-Start with 20%, 10% and 5%. For a headset that drains quickly, try 30%, 15% and 8% just on that device. Values must decrease from top to bottom and stay between 1% and 100%. Preview shows the icon and text without sending a Windows notification.
+Start with 20%, 10% and 5%. For a headset that drains quickly, try 30%, 15% and 8% just on that device. Values must decrease from top to bottom and stay between 1% and 100%. Select a level to see its icon and message. Use the monitor button to try a desktop card.
 
 ### Can I use the app when the device library has zero rules?
 
@@ -148,7 +148,7 @@ Monitoring, history, installed rules, window comparison and Help work offline. A
 
 ### Why are there GitHub build files but no available release?
 
-Development builds and published versions are separate. The updater checks GitHub Releases for the selected channel. Drafts and build artifacts are excluded. A stable-only channel also excludes previews. The device library has its own version and signature.
+The updater checks GitHub Releases for the selected channel. Drafts and build artifacts are excluded. The device library has its own version and signature.
 
 ### What if an update reports a network or verification error?
 

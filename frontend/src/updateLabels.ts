@@ -20,10 +20,10 @@ export const updateLabels: Record<string, string> = {
   "安装包通过校验后将启动 Windows 安装向导。安装期间 BatteryHub 会退出，请先保存更改。":
     "Windows Setup will open once the installer is verified. Save your changes before BatteryHub exits for installation.",
   更新通道: "Update channel",
-  "预发布版可能不稳定，切回正式版不会降级。": "Previews can be unstable. Switching back will not downgrade the app.",
+  "部分版本可能不稳定，切回正式版不会降级。": "Some releases may be unstable. Switching back will not downgrade the app.",
   "仅检查正式发布的版本。": "Check stable releases only.",
   正式版: "Stable",
-  正式版和预发布版: "Stable and preview",
+  所有公开版本: "All public releases",
   自动检查软件更新: "Check for app updates automatically",
   "发现新版本时提醒我。": "Notify me when a new version is available.",
   自动预下载安装包: "Download installers automatically",

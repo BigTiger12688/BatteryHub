@@ -25,11 +25,13 @@ Click the tray icon to open the main window. Closing the window keeps BatteryHub
 
 ### Low battery and full charge notifications
 
-Starting with 0.6.2 Beta 1, desktop cards show the device, the reason for the alert and the current reading. Click the card to open device details, click × to dismiss it or hover to keep it visible longer. Version 0.6.1 uses Windows notifications.
+Desktop cards show the device, the reason for the alert and the current reading. Click the card to open device details, click × to dismiss it or hover to keep it visible longer.
+
+Each online battery is checked separately using the device’s alert settings. If the left earbud is charging at 3% and the right is in use at 5%, you still get a low battery alert for the right earbud. If several alerts fire at once, you see the most urgent one. Click the card to see all parts of the device.
 
 ![Light and dark low battery and full charge notifications](screenshots-en/notifications.png)
 
-In Settings → Low battery alert, select a threshold or Fully charged, then click the monitor icon to preview a card on the desktop. To keep alerts in Windows Notification Center, turn on Use Windows notifications under Settings → Monitoring and alerts.
+In Settings → Low battery alert, select a threshold or Fully charged, then click the monitor icon to send a sample desktop card. To keep alerts in Windows Notification Center, turn on Use Windows notifications under Settings → Monitoring and alerts.
 
 ### Change alerts for one device
 
@@ -42,11 +44,24 @@ In Settings → Low battery alert, select a threshold or Fully charged, then cli
 
 In Settings → Monitoring and alerts, enable Record battery history. Open Battery history and select a device and time range to see discharge and charging patterns. Turning off logging keeps your existing records.
 
+For a custom device, the chart and charging log use a single reading, the lowest valid percentage among its online parts. If the case takes over from the left earbud as the lowest battery, the chart may jump. Keep this in mind when reading runtime estimates.
+
 Battery life estimates need a continuous set of readings while the battery drains. You may see no estimate for a new device, one that was offline for a long time or one that reports only broad levels. Gaming, lighting and changes in use can affect runtime.
 
 ## Custom devices
 
-If your wireless mouse or keyboard works through its receiver but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
+### Try setup without a receiver
+
+Open **Custom devices → Try sample devices**. Choose a device and switch between scenarios.
+
+- **Earbuds and case**. In “Right charging”, the left earbud reads 84%, the right 38% and the case 71%. The sample tray level shows the lowest reading, 38%.
+- **Dual microphones**. In “TX1 only”, the first microphone reads 96% and TX2 is offline. Compare “TX2 at 0%” with “All offline” to see how an empty battery differs from a disconnected one.
+
+The message **Simulated setup passed** means BatteryHub saved and reloaded the profile in memory, tested the readings and verified that monitoring could be enabled. Samples stay out of live monitoring. Select **Edit this template** to set up one to eight parts. Each has its own battery field, range and flags for connection, charging, full charge and mute. To use your own receiver, select it, check its protocol and test a live reading.
+
+### Connect your own device
+
+If your device works but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
 
 **Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a built-in driver and those with no suitable interface may be absent from this list.
 
@@ -62,13 +77,19 @@ Select Pause task. When you reconnect the same device, select Resume. BatteryHub
 
 ### What if I already have a profile?
 
-Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have an 8,192-byte limit. Check the model in the preview, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
+Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have an 8,192-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
 
 Use Advanced to review or edit existing rules. Under My rules, select Copy profile to share a rule. Check any custom name for personal details before sharing. See the [custom device guide](custom-devices.en.md) for field descriptions.
 
 ## Compare readings
 
 A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage.
+
+### Compare earbuds, the case or two microphones
+
+1. In Compare readings, choose Left and right, Earbuds and case or Dual microphones. Choose a group only if you can see a percentage for each part. The first comparison in a different group clears the previous references and test results.
+2. Select a part, enter its current percentage from the manufacturer’s app and choose Compare once. Repeat when the level changes. Each part needs at least two different readings of its own. A reading from the right earbud cannot count toward the left.
+3. BatteryHub tests the parts together once each one matches a distinct, unambiguous field in the same report. Check every reading before you confirm. If the earbuds always show the same level, try using one alone for a while so their readings differ.
 
 ### Read the manufacturer’s window
 
@@ -95,7 +116,7 @@ Built-in AI can use local tools to examine candidates for this device, check a d
 ### Connect your model provider
 
 1. Go to Settings → AI service. Select the API format specified by your provider and a model with tool support. For DeepSeek and compatible endpoints, choose OpenAI Chat Completions.
-2. Check the base URL. OpenAI Responses uses `https://api.openai.com/v1`, Anthropic Messages uses `https://api.anthropic.com/v1` and Gemini generateContent uses `https://generativelanguage.googleapis.com/v1beta`. For DeepSeek, use `https://api.deepseek.com`.
+2. Check the base URL. OpenAI Responses uses `https://api.openai.com/v1`, Anthropic Messages uses `https://api.anthropic.com/v1` and Gemini generateContent uses the default address in Settings. For DeepSeek, use `https://api.deepseek.com`.
 3. Enter the model ID in Model name and the provider’s access key in API key. Windows encrypts the saved key for your user account. Enter the key again if you change the address.
 4. Select Test connection. If it succeeds, select Save. The test sends a short request without device details. Saving alone does not connect to the service.
 5. Return to device detection, choose Built-in AI and select Start analysis. Check any test reading in BatteryHub. If the model needs more evidence, provide real readings or the manufacturer’s protocol details.
@@ -163,9 +184,9 @@ If you cannot identify the board, lack sensor information or have no recovery pl
 
 1. Open Settings → Updates. Select Check for updates separately under App updates and Device library updates.
 2. If you want support for a new device, try updating the library first. When a new version appears, select Download and enable. Once verified, the rules take effect immediately. Refresh the Dashboard without reinstalling BatteryHub.
-3. Save your work before selecting Download and install. The “Download installers automatically” option prepares the file in advance, and you still confirm before installation. For everyday use, set the update channel to Stable.
+3. Save your work before selecting Download and install. The “Download installers automatically” option prepares the file in advance, and you still confirm before installation.
 
-If no release is available, the selected channel has no public version to offer. If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/BatteryHub/releases). If verification fails, stop the installation. Learn more about [app and library updates](update.en.md).
+If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/BatteryHub/releases). If verification fails, stop the installation. Learn more about [app and library updates](update.en.md).
 
 ## Frequently asked questions
 
@@ -185,6 +206,6 @@ Check the card for a “Last known” value, wake the device and refresh. If a n
 
 ### How do I report a problem?
 
-Include your BatteryHub version, device brand and exact model, connection type, expected and actual readings and steps to reproduce the issue. Remove account details, keys, task codes, serial numbers and private paths from screenshots and diagnostic reports before [opening an issue](https://github.com/BigTiger12688/BatteryHub/issues).
+Include your device brand and exact model, connection type, expected and actual readings and steps to reproduce the issue. Remove account details, keys, task codes, serial numbers and private paths from screenshots and diagnostic reports before [opening an issue](https://github.com/BigTiger12688/BatteryHub/issues).
 
 [More frequently asked questions](faq.en.md)

@@ -31,19 +31,19 @@ const labels: Record<string, string> = {
   低电量阈值: "Battery thresholds",
   低电量通知: "Low battery notifications",
   恢复默认: "Reset",
-  预览: "Preview",
-  预览效果: "Preview",
+  查看: "View",
+  提醒效果: "Alert appearance",
   可设: "Range",
   无线键盘: "Wireless keyboard",
-  浅色和深色托盘预览: "Tray icons on light and dark backgrounds",
+  浅色和深色托盘图标: "Tray icons on light and dark backgrounds",
   "全局低电通知已关闭，图标仍会更新。":
     "Low battery notifications are off for all devices. Icons will still update.",
   "仅关闭此设备的低电通知，图标仍显示全局档位。":
     "Only this device’s low battery alerts are off. Its icon uses global thresholds.",
-  "无法生成托盘预览，请重新打开设置。": "Unable to preview the icons. Reopen Settings to try again.",
+  "无法显示托盘图标，请重新打开设置。": "Cannot display icons. Reopen Settings to try again.",
   "从上到下逐档降低。调整后自动保存。": "Set three decreasing thresholds. Changes save automatically.",
   "查看托盘图标与通知示例，不会发送通知。":
-    "Preview the tray icon and a sample notification without sending it.",
+    "See the tray icon and a sample notification.",
   "放电时每档提醒一次。关闭后，托盘图标仍随电量变化。":
     "Notify once per level while discharging. The icon always reflects battery levels.",
   跟随全局: "Use defaults",
@@ -104,7 +104,7 @@ const labels: Record<string, string> = {
   重新加载: "Reload",
   暂无读数: "No readings",
   演示数据: "Demo",
-  在桌面预览: "Preview on desktop",
+  试发通知: "Send sample alert",
   "使用 Windows 系统通知": "Use Windows notifications",
   "在 Windows 通知中心接收提醒，关闭 BatteryHub 自定义卡片。": "Use the Windows notification center instead of BatteryHub cards.",
   关闭: "Dismiss",

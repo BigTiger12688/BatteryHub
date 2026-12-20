@@ -58,8 +58,8 @@ Choose a Windows x64 download from [GitHub Releases](https://github.com/BigTiger
 
 | Download | How to use it |
 | --- | --- |
-| 📦 [Installer · EXE](https://github.com/BigTiger12688/BatteryHub/releases/download/v0.6.1/BatteryHub-0.6.1-windows-x64-Setup.exe) | Run the installer and open BatteryHub from the Start menu. |
-| 🗂️ [Portable · ZIP](https://github.com/BigTiger12688/BatteryHub/releases/download/v0.6.1/BatteryHub-0.6.1-windows-x64.zip) | Extract the archive to its own folder and run `BatteryHub.exe`. |
+| 📦 [Installer · EXE](https://github.com/BigTiger12688/BatteryHub/releases/latest) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
+| 🗂️ [Portable · ZIP](https://github.com/BigTiger12688/BatteryHub/releases/latest) | Download the `.zip` file, extract it to its own folder and run `BatteryHub.exe`. |
 
 1. Connect your Bluetooth device in Windows or plug in its 2.4 GHz receiver.
 2. Launch BatteryHub, wake the device and press `F5` to refresh.
@@ -81,6 +81,10 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 ## 🧩 Add an unlisted device
 
+**No spare hardware?** Open **Custom devices → Try sample devices**. Switch between earbuds with a charging case and two wireless microphones. Watch the tray level change as parts go offline, then open the template in the editor.
+
+A custom profile can read up to **eight batteries from one report**. Each part can have its own connection, charging, full and mute indicators.
+
 Open **Custom devices**, plug in your receiver, select it and start **Auto-detect**. If the battery field is still unclear, choose the option that matches what you have.
 
 | What you have | Where to start | Next step |
@@ -91,19 +95,19 @@ Open **Custom devices**, plug in your receiver, select it and start **Auto-detec
 | An AI client with access to your computer | [My AI client](docs/help.en.md#my-ai-client) | Copy the prompt and let the client use the local CLI or MCP tools. |
 
 <p align="center">
-  <a href="docs/screenshots-en/custom.png"><img src="docs/screenshots-en/custom.png" width="49%" alt="Compare with the manufacturer's battery reading"></a>
-  <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Dark custom device screen with three options"></a>
+  <a href="docs/screenshots-en/custom.png"><img src="docs/screenshots-en/custom.png" width="49%" alt="Left and right earbud levels and the charging case"></a>
+  <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Two wireless microphones with independent mute and charging status"></a>
 </p>
 
 Confirm the reading before turning on monitoring. Custom profiles require a readable USB HID report. If the manufacturer’s app has no reading, [check what the hardware reports](docs/help.en.md#no-battery-level-in-the-manufacturers-app) before exploring [firmware options](docs/help.en.md#building-firmware).
 
 ## 📊 Alerts and battery life
 
-**Warn me at 30% for my mouse and 10% for my keyboard.** Select a device card to change its thresholds. Use **Settings → Low battery alert** to preview tray icons and notifications for all three levels.
+**Warn me at 30% for my mouse and 10% for my keyboard.** Select a device card to change its thresholds. Use **Settings → Low battery alert** to see tray icons and try notifications for all three levels.
 
 <p align="center">
-  <a href="docs/screenshots-en/levels.png"><img src="docs/screenshots-en/levels.png" width="49%" alt="Three battery thresholds and a tray icon preview"></a>
-  <a href="docs/screenshots-en/levels-dark.png"><img src="docs/screenshots-en/levels-dark.png" width="49%" alt="Dark notification preview"></a>
+  <a href="docs/screenshots-en/levels.png"><img src="docs/screenshots-en/levels.png" width="49%" alt="Three battery thresholds and the tray icon"></a>
+  <a href="docs/screenshots-en/levels-dark.png"><img src="docs/screenshots-en/levels-dark.png" width="49%" alt="Low battery settings in dark mode"></a>
 </p>
 
 **How long does a charge last?** Open Battery history to review 24 hours, 7 days or 30 days. Add a second device to compare their discharge curves.
@@ -113,13 +117,13 @@ Confirm the reading before turning on monitoring. Custom profiles require a read
   <a href="docs/screenshots-en/history-dark.png"><img src="docs/screenshots-en/history-dark.png" width="49%" alt="Dark battery history and estimated runtime"></a>
 </p>
 
-### Desktop notifications · 0.6.2 Beta 1 preview
+### Desktop notifications
 
 See which device needs charging and get a reminder when it reaches full charge. Click the card to open device details. Cards follow the light or dark theme of the app.
 
 ![Low battery and full charge cards in light and dark themes](docs/screenshots-en/notifications.png)
 
-In Settings → Low battery alert, choose a threshold or Fully charged, then click the monitor icon for a desktop preview. [Notification settings](docs/help.en.md#low-battery-and-full-charge-notifications)
+In Settings → Low battery alert, choose a threshold or Fully charged, then click the monitor icon to send a sample notification. [Notification settings](docs/help.en.md#low-battery-and-full-charge-notifications)
 
 ## 📚 Guides and support
 

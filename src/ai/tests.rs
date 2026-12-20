@@ -470,7 +470,7 @@ fn tool_dialogue_tracks_usage_and_replays_only_internally() {
     assert_eq!(job.tools.load(SeqCst), 4);
     assert_eq!(job.tokens.load(SeqCst), 500);
     assert_eq!(seen[0]["max_tokens"], 1200);
-    assert_eq!(seen[0]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(seen[0]["tools"].as_array().unwrap().len(), 14);
     assert_eq!(seen[1]["messages"][2]["reasoning_content"], PRIVATE);
     assert_eq!(seen[1]["messages"][3]["tool_call_id"], "call-compare");
     assert_eq!(seen[1]["messages"][3]["role"], "tool");
@@ -539,6 +539,48 @@ fn complete_profiles_use_the_actual_validator_and_decoder() {
             "integer"
         );
     }
+}
+
+#[test]
+fn model_receives_component_fields_and_replay_results_without_a_device_read() {
+    let p: Value =
+        serde_json::from_str(include_str!("../../docs/custom-device.earbuds.json")).unwrap();
+    let args =
+        json!({"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38}}]});
+    let results = crate::hid::custom::command(
+        "preview",
+        json!({"profile":p,"packet":args["frames"][0]["hex"]}),
+    )
+    .unwrap();
+    let (answer, seen) = mock(
+        &Job::new(),
+        vec![tool("replay", args.clone()), done()],
+        |name, values| {
+            assert_eq!(name, "replay");
+            assert_eq!(values, args);
+            Ok(
+                json!({"results":[{"batteries":results["batteries"],"percent":results["percent"],"path":"private-path"}]}),
+            )
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    let schema = &seen[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "replay")
+        .unwrap()["function"]["parameters"]["properties"]["profile"]["properties"]["source"]["properties"]
+        ["batteries"];
+    assert_eq!(schema["maxItems"], 8);
+    assert_eq!(
+        schema["items"]["properties"]["mute"]["properties"]["mask"]["type"],
+        "integer"
+    );
+    let content = seen[1]["messages"][3]["content"].as_str().unwrap();
+    assert!(!content.contains("private-path"));
+    let parsed: Value = serde_json::from_str(content).unwrap();
+    assert_eq!(parsed["results"][0]["percent"], 38);
+    assert_eq!(parsed["results"][0]["batteries"][1]["charging"], true);
 }
 
 #[test]
@@ -637,6 +679,16 @@ fn deny_unauthorized_calls_and_untrusted_output() {
         tool("approve", json!({})),
         tool("test", json!({})),
         tool("sample", json!({"percent":70})),
+        tool(
+            "template",
+            json!({"report":0,"layout":"dualMic","offsets":[2,3],"write":true}),
+        ),
+        tool(
+            "compose",
+            json!({"components":[{"name":"<script>","index":0}]}),
+        ),
+        tool("diff", json!({"target":1})),
+        tool("replay", json!({"profile":{},"frames":[],"confirm":true})),
         tool("status", json!({"session":"overridden"})),
         tool("propose", json!({"index":0,"evidence":KEY})),
         ok(json!({"tool_calls":[call("status",json!({})),call("approve",json!({}))]})),

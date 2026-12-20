@@ -86,15 +86,24 @@ function Connection({ d }: { d: Device }) {
     </span>
   ) : null
 }
-function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
+function Cells({ d, percent = true, compact = false }: { d: Device; percent?: boolean; compact?: boolean }) {
+  const all = d.batteries ?? []
+  const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name).length > 9))
+  const lowest = all.find((c) => c.online && c.percent === d.percent && c.charging === d.charging)
+    ?? all.find((c) => c.online)
+    ?? all[0]
+  const shown = summary ? [lowest] : all
+  const title = summary ? all.map((cell) => cellName(cell.name) + " " +
+    (!cell.online ? t("离线") : percent && cell.percent >= 0 ? cell.percent + "%" : t("在线"))).join(" · ") : undefined
   return (
-    <span className="cells">
-      {d.batteries?.map((cell, i) => {
+    <span className={summary ? "cells cells-summary" : "cells"} title={title}>
+      {shown.map((cell, i) => {
         const linked = cell.online && d.connected
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
-            {cellName(cell.name)}{" "}
+            <span className="cell-name" title={cellName(cell.name)}>{cellName(cell.name)}</span>{" "}
             <b>{linked ? (percent && cell.percent >= 0 ? cell.percent + "%" : t("在线")) : t("离线")}</b>
+            {linked && cell.full && !cell.charging && cell.percent !== 100 && <Check size={12} aria-label={t("已充满")} />}
             {linked && cell.charging && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
             )}
@@ -102,6 +111,7 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
           </span>
         )
       })}
+      {summary && all.length > 1 && <b>+{all.length-1}</b>}
     </span>
   )
 }
@@ -367,7 +377,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
                 <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
                 <span className="text-xs text-muted truncate">
                   {d.batteries?.length && d.connected && !d.asleep ? (
-                    <Cells d={d} percent={hover_percent} />
+                    <Cells d={d} percent={hover_percent} compact />
                   ) : (
                     status(d, deviceLevels(d, snap.settings), true)
                   )}
@@ -461,17 +471,18 @@ export function Details({
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
                     {d.batteries?.map((cell) => (
-                      <div className="flex items-center justify-between gap-3" key={cell.name}>
+                      <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]" key={cell.name}>
                         <strong>{cellName(cell.name)}</strong>
                         {cell.online && d.connected ? (
-                          <div className="flex gap-2 items-center">
+                          <div className="flex flex-wrap gap-2 items-center">
                             {cell.muted && (
                               <span className="inline-flex gap-1 items-center">
                                 <MicOff size={14} />
                                 {t("已静音")}
                               </span>
                             )}
-                            {cell.charging && (
+                            {cell.full && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
+                            {!cell.full && cell.charging && (
                               <span className="inline-flex gap-1 items-center">
                                 <Zap size={14} />
                                 {t("充电中")}

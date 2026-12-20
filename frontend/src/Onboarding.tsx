@@ -11,13 +11,26 @@ import {
   ChevronRight,
   Copy,
   FileJson,
+  FlaskConical,
   Monitor,
   RefreshCw,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react"
-import { call } from "./model"
+import { call, type Cell } from "./model"
 import { localizeMessage, t } from "./i18n"
+import {
+  ProfileLab,
+  type Example,
+  say,
+  partName,
+  earParts,
+  micParts,
+  labTitle,
+  earsTitle,
+  micsTitle,
+  PartLevels,
+} from "./ProfileLab"
 import { Profiles } from "./Profiles"
 import { formatName, AISettings, service, type Service } from "./AI"
 
@@ -28,8 +41,10 @@ type Job = Device & {
   reports: number
   samples: number
   references: number[]
+  components?: string[]
+  componentReferences?: { name: string; percent: number }[]
   notes: string
-  tested: { percent: number; charging: boolean } | null
+  tested: { percent: number; charging: boolean; batteries?: Cell[] } | null
   profile: unknown
   evidence: string
   log: string[]
@@ -46,7 +61,8 @@ const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: Device) => hex(d.vid) + ":" + hex(d.pid)
 
 export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) {
-  const [mode, open] = useState<"auto" | "advanced" | "import">("auto")
+  const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
+  const [draft, setDraft] = useState<{ profile: unknown; packet: string; example: Example; index: number }>()
   const [state, show] = useState<State>({ active: false })
   const [devices, list] = useState<Device[]>([])
   const [personal, save] = useState<Row[]>([])
@@ -146,6 +162,17 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       if (name === "approve") tell(t("已加入监测。设备总览会在下次刷新时显示电量。"))
     })
   }
+  if (mode === "lab")
+    return (
+      <ProfileLab
+        back={() => open("auto")}
+        initial={draft}
+        edit={(profile, packet, example, index) => {
+          setDraft({ profile, packet, example, index })
+          open("template")
+        }}
+      />
+    )
   if (mode !== "auto")
     return (
       <div className="bh-stack">
@@ -154,15 +181,20 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             variant="ghost"
             size="sm"
             onPress={() => {
-              open("auto")
+              open(mode === "template" ? "lab" : "auto")
               tell("")
             }}
           >
             <ArrowLeft size={15} />
-            {t("返回自动识别")}
+            {mode === "template" ? labTitle() : t("返回自动识别")}
           </Button>
         </div>
-        <Profiles demo={demo} importFirst={mode === "import"} />
+        <Profiles
+          demo={demo}
+          importFirst={mode === "import"}
+          initialProfile={mode === "template" ? draft?.profile : undefined}
+          initialPacket={mode === "template" ? draft?.packet : undefined}
+        />
       </div>
     )
   const discard = confirm ? (
@@ -267,7 +299,11 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                 </strong>
                 <p>
                   {demo
-                    ? t("可在使用帮助里查看完整接入步骤。")
+                    ? say(
+                        "用下方示例体验添加流程。",
+                        "Try the samples below to walk through setup.",
+                        "用下方範例體驗新增流程。",
+                      )
                     : t("检查接收器是否插好。已识别的设备和不提供可用接口的设备不会列在这里。")}
                 </p>
               </div>
@@ -297,6 +333,10 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             )}
           </Card>
           <div className="bh-bar">
+            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("lab")}>
+              <FlaskConical size={15} />
+              {labTitle()}
+            </Button>
             <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("import")}>
               <FileJson size={15} />
               {t("导入配置")}
@@ -327,9 +367,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                             isDisabled={blocked}
                             onPress={() =>
                               void run("toggle", async () =>
-                                official(
-                                  await profiles("toggleOfficial", { id: r.id, enabled: !r.enabled }),
-                                ),
+                                official(await profiles("toggleOfficial", { id: r.id, enabled: !r.enabled })),
                               )
                             }
                           >
@@ -342,9 +380,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                             isDisabled={blocked}
                             onPress={() =>
                               void run("export", async () => {
-                                await copy(
-                                  JSON.stringify(await profiles("export", { id: r.id }), null, 2),
-                                )
+                                await copy(JSON.stringify(await profiles("export", { id: r.id }), null, 2))
                                 tell(t("已复制设备配置，可在另一台电脑上导入。"))
                               })
                             }
@@ -387,6 +423,16 @@ function Session({
     job.watching ? "reference" : job.external ? "client" : job.answer ? "ai" : "",
   )
   const [reference, input] = useState("")
+  const [parts, selectParts] = useState<string[]>(job.components ?? [])
+  const [part, selectPart] = useState(job.components?.[0] ?? "")
+  const multi = parts.length > 0
+  const switched = parts.join(",") !== (job.components ?? []).join(",")
+  const groups: [string[], string][] = [
+    [[], say("单电池", "Single battery", "單電池")],
+    [earParts.slice(0, 2), say("左右耳", "Left and right", "左右耳")],
+    [earParts, earsTitle()],
+    [micParts, micsTitle()],
+  ]
   const [notes, edit] = useState(job.notes)
   const [preview, setPreview] = useState("")
   const [model, setModel] = useState<Service>()
@@ -445,6 +491,7 @@ function Session({
           {job.watching && <>{t("正在比对")} · </>}
           {localizeMessage(job.log.at(-1) ?? "")}
         </p>
+        {!!job.tested?.batteries?.length && <PartLevels cells={job.tested.batteries} />}
         {!!job.profile && (
           <>
             <p>{localizeMessage(job.evidence)}</p>
@@ -454,7 +501,12 @@ function Session({
                   size="sm"
                   isDisabled={blocked || job.watching}
                   onPress={() =>
-                    send("approve", { confirm: true, profile: job.profile, percent: job.tested?.percent })
+                    send("approve", {
+                      confirm: true,
+                      profile: job.profile,
+                      percent: job.tested?.percent,
+                      batteries: job.tested?.batteries ?? [],
+                    })
                   }
                 >
                   <Check size={15} />
@@ -502,28 +554,93 @@ function Session({
       {method === "reference" && (
         <Card className="bh-panel">
           <h2>{t("对照厂商显示的电量")}</h2>
-          <p>
-            {t(
-              "打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub 将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。",
-            )}
-          </p>
           <div className="bh-bar">
-            <Button
-              size="sm"
-              isDisabled={blocked}
-              onPress={() => send(job.watching ? "unwatch" : "watch")}
-            >
-              {job.watching ? t("停止比对") : t("开始窗口比对")}
-            </Button>
-            <span>
-              {job.references.length
-                ? t("已比对") + " " + job.references.map((n) => n + "%").join(" / ")
-                : t("至少需要两次不同的电量读数")}
-            </span>
+            {groups.map(([names, label]) => (
+              <Button
+                size="sm"
+                key={label}
+                isDisabled={blocked || job.watching}
+                aria-pressed={names.join(",") === parts.join(",")}
+                variant={names.join(",") === parts.join(",") ? "primary" : "secondary"}
+                onPress={() => {
+                  selectParts(names)
+                  selectPart(names[0] ?? "")
+                  input("")
+                }}
+              >
+                {label}
+              </Button>
+            ))}
           </div>
+          {switched && (!!job.components?.length || !!job.references.length) && (
+            <p>
+              {say(
+                "换组后首次比对会清除上一组的参考值和试读结果。",
+                "The first comparison in another group clears previous references and test results.",
+                "換組後首次比對會清除上一組的參考值和試讀結果。",
+              )}
+            </p>
+          )}
+          {multi ? (
+            <>
+              <p>
+                {say(
+                  "选择一个部件，对照厂商软件输入它此刻的电量。每个部件至少提供两次不同读数，全部匹配后会一起试读。",
+                  "Select a part and enter its current reading from the vendor app. Provide two different values per part. Once all match, BatteryHub tests them together.",
+                  "選擇一個部件，對照廠商軟體輸入此刻的電量。每個部件至少提供兩次不同讀數，全部匹配後會一起試讀。",
+                )}
+              </p>
+              <div className="bh-bar">
+                {parts.map((name) => (
+                  <Button
+                    size="sm"
+                    key={name}
+                    isDisabled={blocked}
+                    aria-pressed={name === part}
+                    variant={name === part ? "primary" : "secondary"}
+                    onPress={() => {
+                      selectPart(name)
+                      input("")
+                    }}
+                  >
+                    {partName(name)}
+                    {!switched &&
+                      job.componentReferences
+                        ?.filter((item) => item.name === name)
+                        .map((item) => item.percent + "%")
+                        .join(" / ")}
+                  </Button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <p>
+                {t(
+                  "打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub 将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。",
+                )}
+              </p>
+              <div className="bh-bar">
+                <Button
+                  size="sm"
+                  isDisabled={blocked || !!job.components?.length}
+                  onPress={() => send(job.watching ? "unwatch" : "watch")}
+                >
+                  {job.watching ? t("停止比对") : t("开始窗口比对")}
+                </Button>
+                <span>
+                  {job.references.length
+                    ? t("已比对") + " " + job.references.map((n) => n + "%").join(" / ")
+                    : t("至少需要两次不同的电量读数")}
+                </span>
+              </div>
+            </>
+          )}
           {!job.watching && (
-            <details>
-              <summary>{t("从手机或设备屏幕看到电量？")}</summary>
+            <details key={multi ? "multi" : "single"} open={multi || !!job.components?.length}>
+              <summary>
+                {multi ? partName(part) + " · " + t("参考电量") : t("从手机或设备屏幕看到电量？")}
+              </summary>
               <div className="bh-bar mt-3">
                 <Input
                   aria-label={t("参考电量")}
@@ -538,7 +655,10 @@ function Session({
                   size="sm"
                   isDisabled={blocked || !valid}
                   onPress={() => {
-                    send("reference", { percent: Number(reference) })
+                    send("reference", {
+                      percent: Number(reference),
+                      ...(multi ? { component: part, components: parts } : {}),
+                    })
                     input("")
                   }}
                 >
@@ -614,7 +734,12 @@ function Session({
                 {model.requests > 0 && (
                   <span>
                     {t("请求次数")} {model.requests} · {t("工具调用次数")} {model.toolCalls}
-                    {model.totalTokens > 0 && <> · {t("Token 用量")} {model.totalTokens}</>}
+                    {model.totalTokens > 0 && (
+                      <>
+                        {" "}
+                        · {t("Token 用量")} {model.totalTokens}
+                      </>
+                    )}
                   </span>
                 )}
               </div>
@@ -641,12 +766,7 @@ function Session({
               <Copy size={15} />
               {t("复制提示词")}
             </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              isDisabled={blocked}
-              onPress={() => sendToClient("config")}
-            >
+            <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => sendToClient("config")}>
               {t("复制 MCP 配置")}
             </Button>
           </div>

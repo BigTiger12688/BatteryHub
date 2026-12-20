@@ -653,7 +653,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
           title={t("更新通道")}
           hint={
             s.preview_updates
-              ? t("预发布版可能不稳定，切回正式版不会降级。")
+              ? t("部分版本可能不稳定，切回正式版不会降级。")
               : t("仅检查正式发布的版本。")
           }
         >
@@ -662,7 +662,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
             value={s.preview_updates ? "preview" : "stable"}
             options={[
               ["stable", t("正式版")],
-              ["preview", t("正式版和预发布版")],
+              ["preview", t("所有公开版本")],
             ]}
             disabled={busy}
             set={(id) => change({ preview_updates: id === "preview" })}

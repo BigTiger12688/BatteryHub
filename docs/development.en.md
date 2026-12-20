@@ -68,7 +68,7 @@ In **Settings → AI service**, enter the provider’s base URL and the ID of a 
 | OpenAI Chat Completions | `https://api.openai.com/v1` | `/chat/completions` |
 | OpenAI Responses | `https://api.openai.com/v1` | `/responses` |
 | Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
-| Gemini generateContent | `https://generativelanguage.googleapis.com/v1beta` | `/models/{model ID}:generateContent` |
+| Gemini generateContent | Use the default Gemini URL in Settings | `/models/{model ID}:generateContent` |
 
 Your provider may charge for connection tests and analysis. Analysis sends the selected device’s interface details, candidate battery readings, notes and relevant tool results to the configured service. See [Built-in AI setup and data sharing](ai.en.md).
 

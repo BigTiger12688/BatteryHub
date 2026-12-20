@@ -27,6 +27,8 @@ const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
   BatteryHub --quit          Stop the running monitor
   BatteryHub assist open TASK --json  Local device task tools (assist help for details)
   BatteryHub mcp --stdio     MCP server for user-approved tasks
+  BatteryHub profile-lab earbuds|dual-mic  Test a complete profile without hardware
+  BatteryHub profile-lab --stdin  Replay JSON {profile, packets, expected?} locally
   BatteryHub --version       Print the version
 
 Combine --demo with --json, --text, --list, --watch, --tray or --quit.
@@ -174,8 +176,39 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
     }
 }
 
+fn profile_lab(args: &[String]) -> Result<(), String> {
+    use std::io::Read;
+    let payload = match args {
+        [arg] if arg == "--stdin" => {
+            let mut bytes = Vec::new();
+            io::stdin()
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() > 65536 {
+                return Err("The profile and reports must fit in 64 KiB".into());
+            }
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+        }
+        [arg] if matches!(arg.as_str(), "earbuds" | "dual-mic") => {
+            serde_json::json!({"example":arg})
+        }
+        _ => return Err("Usage: BatteryHub profile-lab earbuds|dual-mic|--stdin".into()),
+    };
+    let result = batteryhub::hid::custom::command("lab", payload)?;
+    writeln!(io::stdout().lock(), "{result}").map_err(|e| e.to_string())
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "profile-lab") {
+        console();
+        if let Err(error) = profile_lab(&args[1..]) {
+            eprintln!("BatteryHub: {error}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     if matches!(args.first().map(String::as_str), Some("assist" | "mcp")) {
         console();
         return match batteryhub::assist::cli(&args) {

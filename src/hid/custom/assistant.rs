@@ -15,6 +15,7 @@ const CHANGED: &str = "设备或规则已变化，请重新测试";
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Tested {
     profile: Profile,
+    batteries: Vec<crate::Component>,
     // This private binding never enters a profile, export, model context or log.
     path: Vec<u8>,
     release: u16,
@@ -50,12 +51,14 @@ impl Report {
             usage: self.usage,
             report_id: self.report_id,
             length: self.length,
-            offset,
-            mask,
-            min: 0,
-            max: 100,
+            offset: Some(offset),
+            mask: Some(mask),
+            min: Some(0),
+            max: Some(100),
             prefix: vec![],
             charge: None,
+            batteries: None,
+            connection: None,
         }
     }
     fn source(&self, offset: u16, mask: u8) -> Source {
@@ -264,7 +267,7 @@ fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value>
     };
     let d = catalog::read(api, rule, deadline)?;
     Ok(
-        json!({"matched":true,"id":rule.id,"profile":rule.profile,"percent":d.percent,"charging":d.charging}),
+        json!({"matched":true,"id":rule.id,"profile":rule.profile,"percent":d.percent,"charging":d.charging,"batteries":d.batteries}),
     )
 }
 
@@ -451,9 +454,11 @@ fn trial(
     }
     let bytes = d.read(l, input)?;
     let reading = profile.decode("test", &bytes)?;
+    require_reading(&reading)?;
     Ok((
         Tested {
             profile,
+            batteries: reading.batteries.clone(),
             path: path.to_vec(),
             release: d.release,
             when: Instant::now(),
@@ -472,6 +477,11 @@ impl State {
         let profile = &prior.profile;
         let pair = profile.ids();
         prior.verify(profile, Instant::now())?;
+        require_reading(reading)?;
+        // Equal minima alone can hide a swapped, offline or changed component.
+        if prior.batteries != reading.batteries {
+            return Err("部件电量或状态已变化，请重新试读后确认".into());
+        }
         if self.pending.get(&pair) != Some(prior)
             || self
                 .records
@@ -504,7 +514,9 @@ impl State {
         let mut d = reading.clone();
         d.key = format!("custom:{id}");
         self.cache.insert(id.clone(), (Instant::now(), d));
-        Ok(json!({"id":id,"enabled":true,"percent":reading.percent,"charging":reading.charging}))
+        Ok(
+            json!({"id":id,"enabled":true,"percent":reading.percent,"charging":reading.charging,"batteries":reading.batteries}),
+        )
     }
 }
 
@@ -545,7 +557,7 @@ fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result
                 return Err("待确认设备过多，请稍后重试".into());
             }
             s.pending.insert(pair, tested);
-            Ok(json!({"percent":d.percent,"charging":d.charging}))
+            Ok(json!({"percent":d.percent,"charging":d.charging,"batteries":d.batteries}))
         })
     }
 }
@@ -596,6 +608,7 @@ mod tests {
         Tested {
             profile: serde_json::from_str(include_str!("../../../docs/custom-device.example.json"))
                 .unwrap(),
+            batteries: vec![],
             path: vec![1],
             release: 256,
             when: Instant::now(),
@@ -693,6 +706,32 @@ mod tests {
         assert!(state.records[0].enabled);
         assert!(state.approve(&t, &d, |_| Ok(())).is_err());
         assert!(state.pending.is_empty());
+    }
+    #[test]
+    fn approval_rechecks_more_than_the_lowest_percentage() {
+        let mut state = State::default();
+        let mut t = sample();
+        t.profile =
+            serde_json::from_str(include_str!("../../../docs/custom-device.earbuds.json")).unwrap();
+        let read = |right, links| {
+            t.profile
+                .decode("test", &[1, 170, 35, right, 90, links, 0, 0])
+                .unwrap()
+        };
+        let first = read(80, 7);
+        t.batteries = first.batteries.clone();
+        state.pending.insert(t.profile.ids(), t.clone());
+        for changed in [read(79, 7), read(80, 5), read(80, 0)] {
+            assert!(
+                state
+                    .approve(&t, &changed, |_| panic!("changed parts persisted"))
+                    .is_err()
+            );
+        }
+        let saved = state.approve(&t, &first, |_| Ok(())).unwrap();
+        assert_eq!(saved["batteries"], json!(first.batteries));
+        assert_eq!(saved["percent"], 35);
+        assert!(state.records[0].enabled);
     }
     #[test]
     fn wrong_ids_and_injected_commands_rejected_before_any_io() {

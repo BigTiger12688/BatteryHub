@@ -1,7 +1,12 @@
 //! One local, user-scoped onboarding job. Neither transport can approve a rule.
 mod bridge;
 mod reference;
+mod tools;
+mod workbench;
 pub use bridge::cli;
+pub use tools::{tool_args, tools};
+#[cfg(test)]
+use workbench::unique;
 
 use crate::{hid::custom, monitor::data_dir};
 use serde::{Deserialize, Serialize};
@@ -22,6 +27,7 @@ struct Draft {
     target: Value,
     sample: Value,
     references: Vec<Value>,
+    components: Vec<String>,
     profile: Value,
     evidence: String,
     notes: String,
@@ -32,6 +38,7 @@ struct Task {
     created: Instant,
     draft: Draft,
     test: Value,
+    previous: Value,
     log: Vec<String>,
     external: bool,
     remaining: u8,
@@ -106,40 +113,6 @@ fn field_profile(target: &Value, src: &Value) -> Value {
     let name = target["name"].as_str().unwrap_or("USB HID");
     json!({"name":name.chars().take(64).collect::<String>(),"kind":kind(name),"intervalSec":60,"source":src})
 }
-fn unique(references: &[Value]) -> Option<Value> {
-    let first = references.first()?;
-    if references.iter().all(|r| r["percent"] == first["percent"]) {
-        return None;
-    }
-    if references.iter().any(|r| r["truncated"] == true) {
-        return None;
-    }
-    let mut candidates = first["sources"].as_array()?.iter().filter_map(|src| {
-        let mut out = src.clone();
-        for r in references {
-            let matching = r["sources"].as_array()?.iter().find(|s| {
-                [
-                    "type",
-                    "vid",
-                    "pid",
-                    "usagePage",
-                    "usage",
-                    "reportId",
-                    "length",
-                    "offset",
-                ]
-                .iter()
-                .all(|key| s[key] == src[key])
-            })?;
-            if matching["mask"] == 127 {
-                out["mask"] = json!(127)
-            }
-        }
-        Some(out)
-    });
-    let one = candidates.next()?;
-    candidates.next().is_none().then_some(one)
-}
 impl Task {
     fn new(draft: Draft) -> Result<Self> {
         Ok(Self {
@@ -147,6 +120,7 @@ impl Task {
             created: Instant::now(),
             draft,
             test: Value::Null,
+            previous: Value::Null,
             log: vec![],
             external: false,
             remaining: 24,
@@ -194,7 +168,8 @@ impl Task {
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
-            "references":self.draft.references.iter().map(|r|&r["percent"]).collect::<Vec<_>>(),
+            "references":self.draft.references.iter().filter(|r|r["component"].as_str().unwrap_or("").is_empty()).map(|r|&r["percent"]).collect::<Vec<_>>(),
+            "componentReferences":self.component_references(),"components":self.draft.components,
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
             "watching":self.watching.is_some()})
@@ -205,46 +180,33 @@ impl Task {
         d["instructions"] = json!(
             "Example is schema only. Select only evidenced fields. Never invent reference percentages. Unknown vendor commands are unsupported. Use propose with evidence and then test, or describe what information is missing. The desktop user alone can enable."
         );
+        d["components"] = json!(self.draft.components);
         d["sample"] = self.draft.sample.clone();
         d["notes"] = json!(self.draft.notes);
         d["candidate"] = self.draft.profile.clone();
         d
     }
-    fn sample(&mut self, reference: Option<u64>) -> Result<Value> {
+    fn sample(&mut self, reference: Option<(u64, &str, &[String])>) -> Result<Value> {
         let mut request = self.request();
-        if let Some(percent) = reference {
+        if let Some((percent, _, _)) = reference {
             request["percent"] = json!(percent);
         }
         let sample = custom::command("observe", request)?;
         let fields = sample["fields"].as_array().ok_or("没有可比对的报告")?;
-        if let Some(percent) = reference {
-            let sources: Vec<_> = fields
-                .iter()
-                .filter(|f| f["percent"] == percent)
-                .map(|f| f["source"].clone())
-                .collect();
-            if sources.is_empty() {
-                return Err("未匹配到参考电量，暂时无法确定读取位置。".into());
-            }
-            let refs = &mut self.draft.references;
-            refs.retain(|r| r["percent"] != percent);
-            if refs.len() >= 4 {
-                refs.remove(0);
-            }
-            refs.push(json!({"percent":percent,"sources":sources,"truncated":sample["truncated"]}));
-            self.log(format!("已比对 {percent}% 的参考读数"));
+        if let Some((percent, component, components)) = reference {
+            self.add_reference(percent, component, components, &sample)?;
         } else {
             self.log(format!(
                 "本机找到 {} 个候选字段，尚未确认电量",
                 fields.len()
             ));
         }
-        self.draft.sample = sample.clone();
+        self.previous = std::mem::replace(&mut self.draft.sample, sample.clone());
         Ok(sample)
     }
     fn compare(&self) -> Value {
         let refs = &self.draft.references;
-        json!({"referenceCount":refs.len(),"profile":unique(refs).map(|s|field_profile(&self.draft.target,&s))})
+        json!({"referenceCount":refs.len(),"components":self.draft.components,"profile":self.matched()})
     }
     fn validated(&self, args: &Value) -> Result<Value> {
         let p = if let Some(index) = args["index"].as_u64() {
@@ -259,6 +221,20 @@ impl Task {
         if !fits(&self.draft.target, &profile["source"]) {
             return Err("该规则超出本次授权的设备或接口".into());
         }
+        // A named comparison is scoped to all requested components. A stale
+        // single-field proposal cannot silently replace the other batteries.
+        if !self.draft.components.is_empty()
+            && !profile["source"]["batteries"].as_array().is_some_and(|v| {
+                v.len() == self.draft.components.len()
+                    && self
+                        .draft
+                        .components
+                        .iter()
+                        .all(|name| v.iter().any(|part| part["name"] == *name))
+            })
+        {
+            return Err("设备部件与本次比对不一致".into());
+        }
         Ok(profile)
     }
     fn propose(&mut self, args: &Value) -> Result<Value> {
@@ -272,6 +248,15 @@ impl Task {
         self.test = Value::Null;
         self.log("已校验候选规则，等待实机试读");
         Ok(p)
+    }
+    fn confirmed(&self, data: &Value) -> bool {
+        !self.test.is_null()
+            && data["confirm"] == true
+            && data["profile"] == self.draft.profile
+            && data["percent"] == self.test["percent"]
+            && (!self.draft.profile["source"]["batteries"].is_array()
+                || (self.test["batteries"].is_array()
+                    && data["batteries"] == self.test["batteries"]))
     }
     fn read(&mut self, approve: bool) -> Result<Value> {
         if self.draft.profile.is_null() {
@@ -291,55 +276,6 @@ impl Task {
     }
 }
 
-pub fn tools() -> Value {
-    let choice = json!({
-        "index":{"type":"integer","minimum":0,"description":"Zero based position in sample.fields instead of profile"},
-        "profile":{"type":"object","description":"Complete read-only rule with source per inspect.ruleExample, only for a documented protocol"},
-        "evidence":{"type":"string","description":"Explain exact protocol source or independently confirmed comparison. No guesses."}
-    });
-    let mut tools = Vec::new();
-    for (name, description) in [
-        (
-            "inspect",
-            "Inspect the approved USB model, descriptors, schema and local observations.",
-        ),
-        (
-            "sample",
-            "Read only allowed vendor-defined percentage candidates. Do not supply reference values.",
-        ),
-        (
-            "compare",
-            "Compare independently observed battery readings. Requires two different trusted percentages.",
-        ),
-        (
-            "validate",
-            "Validate a proposed profile or candidate index against the approved report.",
-        ),
-        (
-            "propose",
-            "Submit profile or index with evidence for local testing. Does not enable monitoring.",
-        ),
-        (
-            "test",
-            "Try the submitted rule once against this device. No persistent change.",
-        ),
-        ("status", "Get progress and measured result."),
-    ] {
-        let props = if matches!(name, "validate" | "propose") {
-            choice.clone()
-        } else {
-            json!({})
-        };
-        let required = if name == "propose" {
-            json!(["evidence"])
-        } else {
-            json!([])
-        };
-        tools.push(json!({"type":"function","function":{"name":name,"description":description,
-            "parameters":{"type":"object","properties":props,"additionalProperties":false,"required":required}}}));
-    }
-    Value::Array(tools)
-}
 fn guard() -> Result<std::sync::MutexGuard<'static, Option<Task>>> {
     SESSION.lock().map_err(|_| "设备任务不可用".into())
 }
@@ -360,12 +296,8 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if t.id != token {
         return Err("任务编号无效".into());
     }
-    let obj = args.as_object().ok_or("工具参数必须是对象")?;
     if args.to_string().len() > 8192
-        || obj.keys().any(|k| {
-            !matches!(name, "validate" | "propose")
-                || !matches!(k.as_str(), "index" | "profile" | "evidence")
-        })
+        || !(tool_args(name, &args) || (name == "open" && args == json!({})))
     {
         return Err("工具参数超出范围".into());
     }
@@ -374,6 +306,13 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
         "inspect" => return Ok(t.inspect()),
         "status" => return Ok(t.view()),
         "compare" => return Ok(t.compare()),
+        "candidates" => return Ok(t.candidates()),
+        "diff" => return Ok(t.diff()),
+        "audit" => return Ok(t.audit()),
+        "schema" => return Ok(tools::schema()),
+        "template" => return t.template(&args),
+        "compose" => return t.compose(&args),
+        "replay" => return t.replay(&args),
         "validate" => return t.validated(&args),
         "sample" | "propose" | "test" => {}
         _ => return Err("工具未开放".into()),
@@ -404,23 +343,43 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
 }
 
 impl Task {
-    fn compare_reference(&mut self, pct: u64) -> Result<()> {
+    fn compare_reference(
+        &mut self,
+        pct: u64,
+        component: &str,
+        components: &[String],
+    ) -> Result<()> {
         if !(1..=100).contains(&pct) {
             return Err("参考电量需在 1 到 100 之间".into());
         }
-        self.check_device()?;
-        self.sample(Some(pct))?;
-        self.draft.profile = Value::Null;
+        // A failed comparison must never leave the last reading approvable.
         self.test = Value::Null;
-        self.draft.evidence.clear();
-        if let Some(src) = unique(&self.draft.references) {
+        self.check_device()?;
+        self.sample(Some((pct, component, components)))?;
+        if !components.is_empty() {
             self.watching = None;
-            let p = field_profile(&self.draft.target, &src);
-            self.propose(
-                &json!({"profile":p,"evidence":"同一设备多次参考电量变化，仅此字段匹配"}),
-            )?;
+        }
+        self.draft.profile = Value::Null;
+        self.draft.evidence.clear();
+        if let Some(p) = self.matched() {
+            self.watching = None;
+            let evidence = if components.is_empty() {
+                "同一设备多次参考电量变化，仅此字段匹配"
+            } else {
+                "每个部件至少两次不同参考电量，均在同一报告中找到唯一字段"
+            };
+            self.propose(&json!({"profile":p,"evidence":evidence}))?;
             let reading = self.read(false)?;
-            if reading["percent"] != pct {
+            let matches = if components.is_empty() {
+                reading["percent"] == pct
+            } else {
+                reading["batteries"].as_array().is_some_and(|v| {
+                    v.iter().any(|p| {
+                        p["name"] == component && p["online"] == true && p["percent"] == pct
+                    })
+                })
+            };
+            if !matches {
                 self.test = Value::Null;
                 return Err("复核值与参考值不一致，请检查所选设备。".into());
             }
@@ -435,15 +394,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = format!("& '{quoted}' assist open {token} --json | Out-String");
     if crate::localize::is_traditional(locale) {
         format!(
-            "請協助我讀取 BatteryHub 目前裝置的電量，僅限這個 30 分鐘的本機工作。如果已設定 BatteryHub MCP，請先呼叫 inspect，將 task 設為 {token}。否則請用 PowerShell 執行以下指令取得裝置資訊與工具清單。\n{command}\n後續指令將 open 換成工具名稱，參數以 UTF-8 JSON 經標準輸入傳入並加上 --stdin。請查閱廠商公開資料及本機介面資訊，用 sample 和 compare 驗證。有可靠依據時才使用 validate、propose（附 evidence）和 test。不要直接把 0 到 100 的數字當作電量。若證據不足，請說明還需要什麼資料。僅透過本工作提供的工具讀取裝置，禁止記錄按鍵、傳送廠商指令、變更硬體或修改本機設定。不要上傳工作碼或路徑。請以繁體中文說明結果。最後由我在 BatteryHub 內確認啟用。"
+            "請協助我讀取 BatteryHub 目前裝置的電量，僅限這個 30 分鐘的本機工作。如果已設定 BatteryHub MCP，請先呼叫 inspect，將 task 設為 {token}。否則請用 PowerShell 執行以下指令取得裝置資訊與工具清單。\n{command}\n後續指令將 open 換成工具名稱，參數以 UTF-8 JSON 經標準輸入傳入並加上 --stdin。請查閱廠商公開資料及本機介面資訊，用 sample、diff、candidates 和 compare 核對每個部件。多部件可查看 schema，用 template 或 compose 組裝同一報告的已知欄位，以 replay 檢查公開範例，試讀後用 audit 核對。範例不算實測。有可靠依據時才使用 validate、propose（附 evidence）和 test。不要直接把 0 到 100 的數字當作電量。若證據不足，請說明還需要什麼資料。僅透過本工作提供的工具讀取裝置，禁止記錄按鍵、傳送廠商指令、變更硬體或修改本機設定。不要上傳工作碼或路徑。請以繁體中文說明結果。最後由我在 BatteryHub 內確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请帮我完成 BatteryHub 当前设备的电量适配，仅限这个 30 分钟的本机任务。若已接入 BatteryHub MCP，先调用 inspect，task 传 {token}。否则请用 PowerShell 运行下面一行获取设备资料与可用工具。\n{command}\n后续命令将 open 换成工具名，参数以 UTF-8 JSON 通过标准输入传入并追加 --stdin。请查阅厂商公开资料与本机接口特征，用 sample 和 compare 验证。仅在有可靠依据时用 validate、propose（附 evidence）和 test。不要把 0 到 100 的数字直接判为电量。缺少证据时说明还需哪种参考信息。只通过本任务工具读取设备，不能记录按键、发送厂商命令、更改硬件或修改本机配置。不要上传任务编号或路径。请用中文说明结果。最终由我在 BatteryHub 内确认启用。"
+            "请帮我完成 BatteryHub 当前设备的电量适配，仅限这个 30 分钟的本机任务。若已接入 BatteryHub MCP，先调用 inspect，task 传 {token}。否则请用 PowerShell 运行下面一行获取设备资料与可用工具。\n{command}\n后续命令将 open 换成工具名，参数以 UTF-8 JSON 通过标准输入传入并追加 --stdin。请查阅厂商公开资料与本机接口特征，用 sample、diff、candidates 和 compare 核对每个部件。多部件可查看 schema，用 template 或 compose 组装同一报告的已知字段，以 replay 检查公开示例，试读后用 audit 核对。样例不算实测。仅在有可靠依据时用 validate、propose（附 evidence）和 test。不要把 0 到 100 的数字直接判为电量。缺少证据时说明还需哪种参考信息。只通过本任务工具读取设备，不能记录按键、发送厂商命令、更改硬件或修改本机配置。不要上传任务编号或路径。请用中文说明结果。最终由我在 BatteryHub 内确认启用。"
         )
     } else {
         format!(
-            "Help me read the battery of the currently selected device in BatteryHub. Use only this 30-minute local task. If BatteryHub MCP is configured, call inspect first with task set to {token}. Otherwise run this line in PowerShell to get the device information and available tools.\n{command}\nFor subsequent calls, replace open with the tool name, append --stdin and pass UTF-8 JSON via standard input. Check public manufacturer documentation and the local interface details. Verify with sample and compare. Only with reliable evidence, use validate, propose (include evidence), then test. A number between 0 and 100 alone does not identify a battery reading. If the evidence is insufficient, explain what is missing. Access the device only through these task tools. Do not record keystrokes, send vendor commands, change hardware or local settings, or upload the task ID or path. Summarize the result. I will confirm activation in BatteryHub myself."
+            "Help me read the battery of the currently selected device in BatteryHub. Use only this 30-minute local task. If BatteryHub MCP is configured, call inspect first with task set to {token}. Otherwise run this line in PowerShell to get the device information and available tools.\n{command}\nFor subsequent calls, replace open with the tool name, append --stdin and pass UTF-8 JSON via standard input. Check public manufacturer documentation and the local interface details. Check each component with sample, diff, candidates and compare. For multiple batteries, consult schema, use template or compose for documented fields on one report, replay public examples and audit the measured result. Examples cannot substitute for evidence. Only with reliable evidence, use validate, propose (include evidence), then test. A number between 0 and 100 alone does not identify a battery reading. If the evidence is insufficient, explain what is missing. Access the device only through these task tools. Do not record keystrokes, send vendor commands, change hardware or local settings, or upload the task ID or path. Summarize the result. I will confirm activation in BatteryHub myself."
         )
     }
 }
@@ -499,7 +458,9 @@ fn start(d: Value, resume: bool) -> Result<Value> {
         let auto = custom::command("auto", req)?;
         if auto["matched"] == true {
             task.log("已匹配官方设备库，软件会自动监测。");
-            return Ok(json!({"official":true,"percent":auto["percent"]}));
+            return Ok(
+                json!({"official":true,"percent":auto["percent"],"batteries":auto["batteries"]}),
+            );
         }
         match task.sample(None) {
             Ok(sample)
@@ -587,7 +548,12 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
                 .collect();
         }
         "reference" => {
-            t.compare_reference(data["percent"].as_u64().ok_or("请输入参考电量")?)?;
+            let (component, components) = workbench::selection(&data)?;
+            t.compare_reference(
+                data["percent"].as_u64().ok_or("请输入参考电量")?,
+                &component,
+                &components,
+            )?;
         }
         "watch" => {
             let token = t.id.clone();
@@ -603,10 +569,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             t.read(false)?;
         }
         "approve" => {
-            if data["confirm"] != true
-                || data["profile"] != t.draft.profile
-                || data["percent"] != t.test["percent"]
-            {
+            if !t.confirmed(&data) {
                 return Err("候选结果已变化，请重新核对。".into());
             }
             t.check_device()?;
@@ -654,7 +617,20 @@ mod matching_tests {
                 )
             );
             for term in [
-                "inspect", "sample", "compare", "validate", "propose", "evidence", "test",
+                "inspect",
+                "sample",
+                "compare",
+                "validate",
+                "propose",
+                "evidence",
+                "test",
+                "schema",
+                "diff",
+                "template",
+                "compose",
+                "candidates",
+                "audit",
+                "replay",
                 "--stdin",
             ] {
                 assert!(text.contains(term), "{locale} missing {term}");

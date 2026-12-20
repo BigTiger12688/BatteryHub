@@ -1,0 +1,78 @@
+.lab-types,
+.part-levels {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+}
+.lab-types .button,
+.lab-steps .button {
+  white-space: normal;
+  height: auto;
+  min-height: 34px;
+  padding-block: 7px;
+  text-align: center;
+}
+.lab-types .button {
+  width: 100%;
+  min-height: 50px;
+  border-radius: 12px;
+  gap: 10px;
+}
+.lab-types .button[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+.part-levels > div {
+  min-width: 0;
+  padding: 15px 17px;
+  border-radius: 13px;
+  background: var(--surface-secondary);
+  overflow-wrap: anywhere;
+}
+.part-levels > div > div,
+.part-levels span,
+.lab-lowest {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.part-levels > div > div {
+  justify-content: space-between;
+}
+.part-levels b {
+  font-size: 21px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.part-levels span {
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.lab-lowest {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 14px;
+  gap: 9px;
+}
+.lab-lowest strong {
+  font-size: 16px;
+  color: var(--foreground);
+}
+.lab pre {
+  user-select: text;
+  white-space: pre-wrap;
+  max-height: 200px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: var(--surface-secondary);
+  padding: 14px;
+  margin-top: 10px;
+  color: var(--foreground);
+  font:
+    12px/1.65 Consolas,
+    monospace;
+}

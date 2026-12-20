@@ -19,7 +19,10 @@ use std::{
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
 mod catalog;
+mod lab;
+mod layout;
 pub use catalog::{activate_library, validate_library};
+use layout::{Battery, Connection, Flag};
 
 type Result<T> = std::result::Result<T, String>;
 type Product = (u16, u16);
@@ -54,21 +57,23 @@ struct Layout {
     length: u16,
     #[serde(default)]
     prefix: Vec<u8>,
-    offset: u16,
-    mask: u8,
-    min: u8,
-    max: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    charge: Option<Charge>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Charge {
-    offset: u16,
-    mask: u8,
-    #[serde(default)]
-    inverted: bool,
+    connection: Option<Connection>,
+    // Each report carries either a single scalar or a named group of fields.
+    // Keep both forms strict without serde(flatten), which would lose unknown
+    // field rejection in signed rules and profile imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offset: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    charge: Option<Flag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batteries: Option<Vec<Battery>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +82,14 @@ struct Record {
     id: String,
     enabled: bool,
     profile: Profile,
+}
+
+fn valid_label(s: &str, limit: usize) -> bool {
+    !s.trim().is_empty()
+        && s.chars().count() <= limit
+        && !s
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 
 impl Profile {
@@ -92,12 +105,7 @@ impl Profile {
     }
 
     fn validate(&self) -> Result<()> {
-        if self.name.trim().is_empty()
-            || self.name.chars().count() > 64
-            || self.name.chars().any(|c| {
-                c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            })
-        {
+        if !valid_label(&self.name, 64) {
             return Err("名称需为 1 至 64 个字符，不能含控制字符".into());
         }
         if !matches!(
@@ -119,24 +127,35 @@ impl Profile {
         self.layout().validate()
     }
 
+    fn via(&self) -> &'static str {
+        match self.layout().connection {
+            Some(Connection::Receiver) => "2.4 GHz",
+            Some(Connection::Usb) => "USB HID",
+            None if matches!(self.source, Source::Input(_)) => "HID Input",
+            None => "HID Feature",
+        }
+    }
+
     fn decode(&self, id: &str, packet: &[u8]) -> Result<Device> {
         let f = self.layout();
-        let (percent, charging) = f.decode(packet)?;
-        Ok(Device {
+        let mut device = Device {
             key: format!("custom:{id}"),
             kind: self.kind.clone(),
             name: self.name.trim().into(),
-            via: if matches!(self.source, Source::Input(_)) {
-                "HID Input"
-            } else {
-                "HID Feature"
-            }
-            .into(),
+            via: self.via().into(),
             detail: format!("{:04X}:{:04X}", f.vid, f.pid),
-            percent,
-            charging,
             ..Default::default()
-        })
+        };
+        f.decode(packet, &mut device)?;
+        Ok(device)
+    }
+}
+
+fn require_reading(d: &Device) -> Result<()> {
+    if d.live() {
+        Ok(())
+    } else {
+        Err("没有有效的在线部件读数，请唤醒设备后重试".into())
     }
 }
 
@@ -145,59 +164,6 @@ fn accepts_product(vid: u16, pid: u16) -> bool {
         && !matches!(pid, 0 | 0xffff)
         && !matches!((vid, pid), (0x1915, 0xac0b) | (0x3554, 0xfb40))
         && !matched(vid, pid)
-}
-
-impl Layout {
-    fn validate(&self) -> Result<()> {
-        if !accepts_product(self.vid, self.pid) {
-            return Err("标识无效、属于固件接口或已由内置驱动管理".into());
-        }
-        if self.usage_page < 0xff00 || self.usage == 0 {
-            return Err("只可读取厂商自定义用途页及非零用途".into());
-        }
-        if !(2..=256).contains(&self.length) || self.offset == 0 || self.offset >= self.length {
-            return Err("报告长度应为 2 至 256，电量偏移须在报告 ID 之后且小于长度".into());
-        }
-        if self.prefix.len() > 16 || self.prefix.len() >= usize::from(self.offset) {
-            return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
-        }
-        if self.mask == 0 || self.min >= self.max {
-            return Err("掩码不能为零，最小值须小于最大值".into());
-        }
-        let bits = self.mask >> self.mask.trailing_zeros();
-        if bits & bits.wrapping_add(1) != 0 || self.max > bits {
-            return Err("电量掩码需为连续位，且能表示整个量程".into());
-        }
-        if let Some(c) = &self.charge
-            && (c.offset >= self.length
-                || usize::from(c.offset) <= self.prefix.len()
-                || !c.mask.is_power_of_two()
-                || (c.offset == self.offset && c.mask & self.mask != 0))
-        {
-            return Err("充电位须在报告内，掩码仅含一位，不能与前缀或电量重叠".into());
-        }
-        Ok(())
-    }
-    fn decode(&self, r: &[u8]) -> Result<(i32, bool)> {
-        self.validate()?;
-        if r.len() != usize::from(self.length)
-            || r[0] != self.report_id
-            || !r[1..].starts_with(&self.prefix)
-        {
-            return Err("报告长度、报告 ID 或固定前缀不匹配".into());
-        }
-        let raw = (r[usize::from(self.offset)] & self.mask) >> self.mask.trailing_zeros();
-        if !(self.min..=self.max).contains(&raw) {
-            return Err("原始电量超出量程，已丢弃读数".into());
-        }
-        let range = i32::from(self.max - self.min);
-        let value = (i32::from(raw - self.min) * 100 + range / 2) / range;
-        let charging = self
-            .charge
-            .as_ref()
-            .is_some_and(|c| (r[usize::from(c.offset)] & c.mask != 0) ^ c.inverted);
-        Ok((value, charging))
-    }
 }
 
 fn packet(text: &str) -> Result<Vec<u8>> {
@@ -342,7 +308,8 @@ impl Record {
             key: format!("custom:{}", self.id),
             name: self.profile.name.trim().into(),
             kind: self.profile.kind.clone(),
-            via: "USB HID".into(),
+            via: self.profile.via().into(),
+            batteries: self.profile.layout().offline_batteries(),
             connected: false,
             ..Default::default()
         }
@@ -358,6 +325,20 @@ impl State {
             .iter()
             .find(|r| r.id == id)
             .ok_or_else(|| "找不到该设备，请刷新列表".into())
+    }
+
+    fn verify_read(&mut self, record: &Record, d: &Device) -> Result<()> {
+        self.verified.remove(&record.id);
+        if !self.records.contains(record) || d.key != format!("custom:{}", record.id) {
+            return Err("操作期间配置已变更，请重新测试".into());
+        }
+        require_reading(d)?;
+        self.verified.insert(record.id.clone());
+        if record.enabled {
+            self.cache
+                .insert(record.id.clone(), (Instant::now(), d.clone()));
+        }
+        Ok(())
     }
 
     fn apply(
@@ -760,11 +741,13 @@ impl Sample {
             report_id: self.report_id,
             length: self.length,
             prefix: vec![],
-            offset: 1,
-            mask: 0xff,
-            min: 0,
-            max: 100,
+            offset: Some(1),
+            mask: Some(0xff),
+            min: Some(0),
+            max: Some(100),
             charge: None,
+            connection: None,
+            batteries: None,
         }
     }
 
@@ -977,6 +960,7 @@ pub fn poll() -> Vec<Device> {
 /// Local desktop bridge. validate and preview are pure and safe in demo mode.
 pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
+        "lab" => lab::run(data),
         "official" => catalog::list(),
         "toggleOfficial" => catalog::toggle(&data),
         "export" => with_state(|s| {
@@ -1039,16 +1023,8 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             })?;
             let current = record.clone();
             let d = bounded(move |api| read_one(api, &current))?;
-            with_state(|s| {
-                if !s.records.contains(&record) {
-                    return Err("操作期间配置已变更，请重新测试".into());
-                }
-                s.verified.insert(id.clone());
-                if record.enabled {
-                    s.cache.insert(id, (Instant::now(), d.clone()));
-                }
-                Ok(json!(d))
-            })
+            with_state(|s| s.verify_read(&record, &d))?;
+            Ok(json!(d))
         }
         "save" | "delete" | "toggle" => {
             let result = with_state(|s| s.apply(action, &data, persist))?;
@@ -1150,17 +1126,20 @@ mod tests {
         let Source::Feature(mut f) = p.source else {
             panic!()
         };
-        f.mask = 0x3c;
-        f.min = 2;
-        f.max = 10;
-        f.charge = Some(Charge {
+        f.mask = Some(0x3c);
+        f.min = Some(2);
+        f.max = Some(10);
+        f.charge = Some(Flag {
             offset: 2,
             mask: 1,
             inverted: true,
         });
-        assert_eq!(f.decode(&[1, 170, 24, 0]).unwrap(), (50, true));
-        assert_eq!(f.decode(&[1, 170, 41, 0]).unwrap(), (100, false));
-        assert!(f.decode(&[1, 170, 0, 0]).is_err());
+        let mut d = Device::default();
+        f.decode(&[1, 170, 24, 0], &mut d).unwrap();
+        assert_eq!((d.percent, d.charging), (50, true));
+        f.decode(&[1, 170, 41, 0], &mut d).unwrap();
+        assert_eq!((d.percent, d.charging), (100, false));
+        assert!(f.decode(&[1, 170, 0, 0], &mut d).is_err());
         f.charge.as_mut().unwrap().mask = 4;
         assert!(f.validate().is_err());
         f.charge = None;

@@ -313,7 +313,7 @@ fn run(token: &str, mut w: Window) -> Option<&'static str> {
                     t.log("参考读数为 0%，等待非零电量后再比对。");
                     return true;
                 }
-                if let Err(e) = t.compare_reference(n) {
+                if let Err(e) = t.compare_reference(n, "", &[]) {
                     t.log(e);
                     t.watching = None;
                     return false;
@@ -346,6 +346,9 @@ pub(super) fn begin(token: String) -> Result<Value> {
         let task = active(&mut slot)?;
         if task.id != token {
             return Err("任务编号无效".into());
+        }
+        if !task.draft.components.is_empty() {
+            return Err("多部件请分别比对参考电量".into());
         }
         if task.watching.is_some() {
             return Err("已在比对窗口电量".into());

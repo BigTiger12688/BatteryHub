@@ -386,7 +386,7 @@ impl Monitor {
             let p = self.settings.pref(&d.key);
             let levels = self.settings.display_levels(&d.key);
             let low_alerts = self.settings.low_alerts && p.levels != Some([0; 3]);
-            if let Some(event) = self.alerts.evaluate(
+            if let Some(notice) = self.alerts.evaluate_notice(
                 d,
                 levels,
                 low_alerts,
@@ -394,7 +394,7 @@ impl Monitor {
                 p.charge_limit,
                 p.hidden,
             ) {
-                alerts.push((d.clone(), event));
+                alerts.push(notice);
             }
             if self.settings.record && d.live() && d.level.is_empty() {
                 self.dirty |= self.history.record(d, now);
@@ -479,10 +479,18 @@ impl Monitor {
                 let stats = self.history.summary(d, self.updated, 7);
                 item["remainingHours"] = stats.remaining_hours.into();
                 item["minutesToFull"] = stats.minutes_to_full.into();
-                item["low"] = (d.live()
-                    && !d.charging
-                    && d.percent <= self.settings.display_levels(&d.key)[0])
-                    .into();
+                let threshold = self.settings.display_levels(&d.key)[0];
+                let low = if d.batteries.is_empty() {
+                    !d.charging && d.percent <= threshold
+                } else {
+                    d.batteries.iter().any(|part| {
+                        part.online
+                            && !part.charging
+                            && !part.full
+                            && (0..=threshold).contains(&part.percent)
+                    })
+                };
+                item["low"] = (d.live() && low).into();
                 item["levelText"] = d.level.clone().into();
                 item
             })
@@ -594,6 +602,51 @@ mod tests {
             assert!(from_value::<Settings>(json!({"levels": levels})).is_err());
             assert!(from_value::<Preference>(json!({"levels": levels})).is_ok());
         }
+    }
+
+    #[test]
+    fn a_charging_minimum_does_not_silence_a_discharging_component() {
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "custom:abcd".into(),
+            percent: 3,
+            charging: true,
+            batteries: vec![
+                crate::Component {
+                    name: "TX1".into(),
+                    percent: 3,
+                    charging: true,
+                    ..Default::default()
+                },
+                crate::Component {
+                    name: "TX2".into(),
+                    percent: 5,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let now = 1_760_000_000;
+        let notices = m.receive(Feed::Custom, vec![d.clone()], now);
+        assert_eq!(notices.len(), 1);
+        let (event, alert) = &notices[0];
+        assert_eq!(*alert, Alert::Emergency);
+        assert_eq!(event.key, d.key);
+        assert_eq!(event.batteries[0].name, "TX2");
+        assert_eq!(event.percent, 5);
+        assert!(!event.charging);
+        assert_eq!(m.tray_reading().0, Some(3));
+        assert_eq!(m.status()["devices"][0]["low"], true);
+        assert!(m.receive(Feed::Custom, vec![d.clone()], now + 3).is_empty());
+
+        let mut muted = Monitor::default();
+        muted.settings.edit(&d.key).levels = Some([0; 3]);
+        assert!(muted.receive(Feed::Custom, vec![d.clone()], now).is_empty());
+        assert_eq!(muted.tray_reading().0, Some(3));
+        let mut hidden = Monitor::default();
+        hidden.settings.edit(&d.key).hidden = true;
+        assert!(hidden.receive(Feed::Custom, vec![d], now).is_empty());
+        assert_eq!(hidden.minimum(), None);
     }
 
     #[test]

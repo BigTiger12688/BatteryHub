@@ -9,6 +9,28 @@ description: 在 Windows 上通过 BatteryHub 用户授权的本机 MCP 或 assi
 
 目标是给出有依据、可复核的试读结果，或准确说明缺少什么证据。用户在桌面应用内决定是否加入监测。
 
+## 没有新设备时如何测试
+
+在可信的 Windows 版 BatteryHub 程序所在目录打开 PowerShell。以下命令通过临时内存配置测试，不需要任务编号、AI 服务或真实硬件。
+
+```powershell
+$exe = (Resolve-Path -LiteralPath '.\BatteryHub.exe').Path
+$buds = & $exe profile-lab earbuds | Out-String | ConvertFrom-Json
+$buds.levels
+$buds.readings[0].batteries
+$mic = & $exe profile-lab dual-mic | Out-String | ConvertFrom-Json
+$mic.levels
+```
+
+耳机示例应返回 `38, 24, 100, -1`。第一帧左耳 84%，右耳 38% 正在充电，充电盒 71%。双麦示例应返回 `96, 18, 0, -1`。其中 `0` 表示在线发射器的电量耗尽，最后一帧的 `-1` 表示两个发射器均无有效读数。请确认 `isolated` 为真。`enabled` 只表示本次内存模拟通过了启用检查，命令退出后会被丢弃。
+
+也可以通过单行 UTF-8 JSON 验证自定义配置。`packets` 包含 1 至 32 份公开或合成报告，首字节为报告 ID。可选的 `expected` 数组逐帧核对在线部件的最低有效电量。不符合预期时命令会失败。无硬件测试仅使用此本地模拟，不能以此取得设备操作权限。
+
+```powershell
+$body = @{profile=$buds.profile; packets=@('01 AA 54 26 47 07 02 00'); expected=@(38)}
+$body | ConvertTo-Json -Compress -Depth 16 | & $exe profile-lab --stdin | Out-String
+```
+
 ## 建立任务范围
 
 - 只使用用户从 **自定义设备 → 选择设备 → 自动识别 → 我的 AI 客户端 → 复制提示词** 取得的当前任务。保持 BatteryHub 桌面进程运行。没有任务、任务过期或已经取消时，请用户在应用内重新授权并复制提示词。任务自创建起最多 30 分钟，复制同一提示词不会续期。
@@ -41,6 +63,13 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 | `status` | `{}` | 查看参考读数、`profile`、`evidence`、`tested` 和剩余次数。切换设备、接口发生变化或额度耗尽就停止。 |
 | `compare` | `{}` | 检查不同参考电量下是否得到唯一 `profile`。优先原样使用它，保留对照合并后的掩码。 |
 | `sample` | `{}` | 缺少样本时请求一次受限读取。只看最新 `fields`，序号从 0 开始。不得附带 `percent`。新采样可能改变候选顺序。 |
+| `schema` | `{}` | 查看规则字段、编码和掩码要求。 |
+| `candidates` | `{}` | 分部件查看还可能匹配的位置、缺少的证据。所有部件在同一报告中可合并时 `combinable` 为真。 |
+| `diff` | `{}` | 按报告和偏移比较最近两次过滤后的候选字段。`before` 为空表示没有对应的前一次读数。 |
+| `template` | `{"report":0,"layout":"dualMic","offsets":[9,10]}` | 按已知百分比字节位置生成草稿，`report` 是 `inspect.reports` 从 0 开始的序号。布局可选 `single`、`earbuds`、`earbudsCase`、`dualMic`。 |
+| `compose` | `{"components":[{"name":"TX1","index":0},{"name":"TX2","index":1}]}` | 按已核实的部件名和最近一次 `sample.fields` 序号合并同一报告内的字段，结果仍需验证。 |
+| `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | 仅针对已授权设备的规则，离线演算最多 8 份公开或合成样例。逐条检查 `decoded` 和可选的 `matches`。不会读取设备、提交或确认。 |
+| `audit` | `{}` | 核对候选与已有独立参考值，查看 `test` 后是否有离线或读不到的部件。比对结果为空表示独立证据不足。各状态位仍需单独验证。 |
 | `validate` | `{"index":i}` 或 `{"profile":p}` | 校验候选或完整规则的格式及设备范围。`i` 是整数，`p` 是对象。校验通过仅说明规则可解析。 |
 | `propose` | 与 `validate` 相同，另加 `evidence` | 以 4 至 800 字的文字给出具体协议出处或交叉核对依据。提交会更新本机草稿并清空先前试读。只提交已核实的规则。 |
 | `test` | `{}` | 提交成功后试读一次。检查返回的电量、充电状态和设备信息。工具没有启用权限。 |
@@ -51,3 +80,10 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 2. 如需核实公开协议，仅用必要的公开型号、VID/PID 和接口信息查阅厂商资料或可核查的对应实现，不上传本地路径、任务编号、序列号、私有备注、报告内容或截图。对照具体固件、接口类型、报告 ID、长度和字段定义，记录来源和不确定之处。遇到需要写入命令、握手或不支持的编码时停止并说明限制。
 3. 有明确协议时，可按 `inspect.ruleExample` 填写完整 `profile`。保留所选报告的 `type`（`feature` 或 `input`）、`vid`、`pid`、`usagePage`、`usage`、`reportId` 和 `length`，不要复制 `release` 等描述器字段。位置 0 是报告 ID。用已证实的 `offset`、`mask`、`min`、`max` 和可选 `prefix` 填写 `source`。只有已知充电位时才加入 `charge`。`index` 和 `profile` 二选一。完整规则必须是 JSON 数据，不能包含读写指令或代码。
 4. 回复中区分“候选”“校验通过”“已试读”与“已启用”。列出实测值、证据和仍需核对的项目。提醒用户对照厂商软件或设备屏幕，并在电量变化后复核。若包含充电状态，再核对插拔充电线时的变化。仅在结果正确时由用户在 BatteryHub 点击 **确认并加入监测**。无法确认时说明最小下一步。
+
+
+## 同一接收器有多个电池
+
+1. 先看 `inspect.components`。按部件比对时要保留用户选择的全部部件。耳机使用 `Left`、`Right`、`Case`，双麦使用 `TX1`、`TX2`。自定名称最多 24 个字符，不能重复。请用户在应用里为**每个部件分别提供至少两个不同的实际电量**。左右耳电量相同时，容易误认字段。等待左右耳各自变化后再查看 `candidates` 和 `compare`。
+2. 有明确协议时，保留同一条报告描述，把电量字段移入 `source.batteries`，支持 1 至 8 项。每项需要 `name`、`offset`、连续位掩码 `mask`、`min`、`max`。可选的 `encoding` 支持 `u8`、`u16le`、`u16be`。反向量程可用 `inverted`。独立状态位 `online`、`charge`、`full`、`mute` 分别设置偏移、单比特掩码以及可选的低电平有效 `inverted`。各字段不可重叠。移除原来与 `batteries` 同层的单电量字段。明确连接方式时可设置 `source.connection` 为 `usb` 或 `2.4g`。
+3. 分开记录公开样例和实际读数。分别测试单侧离线、单侧充电和两侧在线电量不同的情况。需要写入命令或握手的接收器仍需专用驱动。双麦示例仅演示解码，LARK A2 的查询指令由内置驱动处理。

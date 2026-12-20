@@ -68,7 +68,7 @@ AirPods 广播提供近似分档，AAP 模式需要兼容桥。使用可选的 H
 | OpenAI Chat Completions | `https://api.openai.com/v1` | `/chat/completions` |
 | OpenAI Responses | `https://api.openai.com/v1` | `/responses` |
 | Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
-| Gemini generateContent | `https://generativelanguage.googleapis.com/v1beta` | `/models/{模型 ID}:generateContent` |
+| Gemini generateContent | 使用设置中的 Gemini 默认地址 | `/models/{模型 ID}:generateContent` |
 
 测试连接和分析可能产生费用。分析会将所选设备的接口信息、候选电量、备注及相关工具结果发送至指定服务。详见[内置 AI 配置与数据范围](ai.md)。
 

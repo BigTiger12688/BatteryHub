@@ -8,7 +8,7 @@ BatteryHub 有两条独立的更新通道。软件安装需要用户确认。设
 | --- | --- |
 | 自动检查软件更新 | 按设置的周期查询 GitHub。有新版本时提示用户。 |
 | 自动预下载 | 仅预下载通过签名验证的安装包。不会自动启动安装向导。 |
-| 接收预发布版 | 同时检查正式版、Beta 和 RC。关闭后只检查正式版，不会降级。 |
+| 所有公开版本 | 检查 GitHub 上所有发布通道。部分版本可能不稳定，切回正式版不会降级。 |
 | 自动检查设备库 | 仅检查签名清单即可获知新版号和规则数。 |
 | 自动下载设备库 | 自动检查发现新版后下载、校验并启用。关闭时可手动更新。 |
 
@@ -16,17 +16,17 @@ BatteryHub 有两条独立的更新通道。软件安装需要用户确认。设
 
 ## 软件更新
 
-正式通道查询 [最新正式版](https://github.com/BigTiger12688/BatteryHub/releases/latest) 的 GitHub API。启用预发布后，在最近 30 个公开版本中按版本号选取最高的可用版本。正式标签可为 `vX.Y.Z` 或 `X.Y.Z`，预发布标签必须为 `vX.Y.Z-beta.N` 或 `vX.Y.Z-rc.N`，且 GitHub 上的预发布标记须一致。每段为至多 9 位的非负十进制整数，除 0 外不允许前导零。同一版本依次为 Beta、RC、正式版。相同或更旧的版本无法安装。
+正式通道检查 [最新正式版](https://github.com/BigTiger12688/BatteryHub/releases/latest)。选择「所有公开版本」时，在最近 30 个公开版本中查找符合要求的最高版本。程序会检查标签和发布通道是否一致，只允许更新到更高版本。具体标签格式见[版本检查代码](../src/update.rs)。
 
 如果 GitHub 的正式版查询返回 404，界面提示暂未发现发布版本。未配置有效公钥、签名无效、资产缺失或架构不匹配时，程序不会启动或预下载对应安装包。可以在 [GitHub 发布页](https://github.com/BigTiger12688/BatteryHub/releases) 手动核实。
 
-以 x64 的示例版本 `1.2.3` 为例，每次软件更新需要同一标签下的三个文件。
+每次软件更新需要同一标签下的三个文件。下表以 x64 为例，`{version}` 代表构建时读取的版本号。
 
 | 文件 | 用途 |
 | --- | --- |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe` | Windows 安装包，最多 128 MiB |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe.sha256` | 一行十六进制 SHA-256、两个空格和完整文件名 |
-| `BatteryHub-1.2.3-windows-x64-Setup.exe.sha256.sig` | 对校验文件原始字节生成的 64 字节 Ed25519 签名 |
+| `BatteryHub-{version}-windows-x64-Setup.exe` | Windows 安装包，最多 128 MiB |
+| `BatteryHub-{version}-windows-x64-Setup.exe.sha256` | 一行十六进制 SHA-256、两个空格和完整文件名 |
+| `BatteryHub-{version}-windows-x64-Setup.exe.sha256.sig` | 对校验文件原始字节生成的 64 字节 Ed25519 签名 |
 
 下载地址由固定仓库名、版本和架构生成，只允许一次跳转到 GitHub 发布资源主机。安装包必须同时满足文件名、文件长度、文件头和签名摘要校验。预下载缓存位于 `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`。安装时再次校验，并在启动安装向导前锁定和复核暂存文件。缓存损坏时重新获取安装包。若安装期间程序被关闭，暂存目录可能保留至用户清理。此处的签名用于 BatteryHub 更新验证，不能代替 Windows Authenticode 代码签名。
 
@@ -72,6 +72,6 @@ cargo test --locked --lib -- hid::custom::catalog:: update::
 
 1. 选择 `software` 或 `library`，执行 `build` 并记录运行编号。核对提交和产物后，将下载的未签名工件解压到空目录。
 2. 在对应提交的签名机上执行 `$result = ./scripts/prepare-update.ps1 -Product library -Action sign -Directory ./pending`。软件则改用 `software`。用 `$result.SignatureHex` 取得签名的 128 位十六进制文本。
-3. 再次手动选择相同产品，填入原运行编号和签名。选择 `verify` 只校验原工件并生成已验证工件。只有显式选择 `draft` 才会在验证通过后新建未发布的预发布草稿。草稿无法被程序检测到，设备库草稿也不会更新独立分支。
+3. 再次手动选择相同产品，填入原运行编号和签名。选择 `verify` 只校验原工件并生成已验证工件。只有显式选择 `draft` 才会在验证通过后新建未发布的发布草稿。草稿无法被程序检测到，设备库草稿也不会更新独立分支。
 
 离线单元测试可用 `cargo test --locked --lib update::`。测试使用固定测试身份和临时目录，覆盖版本排序、签名与摘要、缓存损坏和版本回退，不启动安装包。

@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 const LIMIT: usize = 256 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|compare|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -262,7 +262,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 7);
+        assert_eq!(exposed.len(), 14);
         for tool in exposed {
             assert_ne!(tool["name"], "approve");
             assert!(
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn scoped_pipe_connects_and_rejects_mutations() {
         let mut s = super::super::Task::new(super::super::Draft {
-            target: json!({"name":"QA","vid":45}),
+            target: json!({"name":"QA","vid":4660,"pid":49153,"reports":[{"type":"feature","vid":4660,"pid":49153,"usagePage":65281,"usage":1,"reportId":1,"length":8}]}),
             ..Default::default()
         })
         .unwrap();
@@ -287,6 +287,26 @@ mod tests {
         *super::super::guard().unwrap() = Some(s);
         start(id.clone()).unwrap();
         assert_eq!(request(&id, "inspect", json!({})).unwrap()["name"], "QA");
+        let p = request(
+            &id,
+            "template",
+            json!({"report":0,"layout":"earbudsCase","offsets":[2,3,4]}),
+        )
+        .unwrap();
+        let a=dispatch(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"replay","arguments":{"task":id,"profile":p["profile"],"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38}}]}}})).unwrap();
+        let data: Value =
+            serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(data["results"][0]["matches"], true);
+        assert_eq!(data["results"][0]["batteries"][2]["name"], "Case");
+        assert!(request(&id, "status", json!({})).unwrap()["tested"].is_null());
+        assert!(
+            request(
+                &id,
+                "replay",
+                json!({"profile":p["profile"],"frames":[],"approve":true})
+            )
+            .is_err()
+        );
         assert!(request(&id, "approve", json!({})).is_err());
         assert!(request(&id, "sample", json!({"percent":80})).is_err());
         let answer=dispatch(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{"task":id}}})).unwrap();

@@ -1,0 +1,63 @@
+{
+  "name": "Dual microphone",
+  "kind": "microphone",
+  "intervalSec": 3,
+  "source": {
+    "type": "input",
+    "vid": 4660,
+    "pid": 49154,
+    "usagePage": 65424,
+    "usage": 1,
+    "reportId": 85,
+    "length": 64,
+    "prefix": [
+      187,
+      221,
+      16,
+      128,
+      0,
+      16
+    ],
+    "connection": "2.4g",
+    "batteries": [
+      {
+        "name": "TX1",
+        "offset": 9,
+        "mask": 255,
+        "min": 0,
+        "max": 100,
+        "online": {
+          "offset": 7,
+          "mask": 1
+        },
+        "charge": {
+          "offset": 22,
+          "mask": 4
+        },
+        "mute": {
+          "offset": 22,
+          "mask": 1
+        }
+      },
+      {
+        "name": "TX2",
+        "offset": 10,
+        "mask": 255,
+        "min": 0,
+        "max": 100,
+        "online": {
+          "offset": 8,
+          "mask": 1
+        },
+        "charge": {
+          "offset": 22,
+          "mask": 8
+        },
+        "mute": {
+          "offset": 22,
+          "mask": 2
+        }
+      }
+    ]
+  }
+}

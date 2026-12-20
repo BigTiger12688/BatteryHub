@@ -91,8 +91,8 @@ export const profileLabels: Record<string, string> = {
   已删除设备配置: "Profile deleted",
   "已启用电量监测。": "Battery monitoring enabled.",
   "已暂停电量监测。": "Battery monitoring paused.",
-  "演示模式仅预览，不保存配置或访问硬件。":
-    "Demo mode only previews profiles. It never saves or accesses hardware.",
+  "演示模式可试算，无法保存配置或访问硬件。":
+    "Demo mode can simulate readings without saving changes or accessing hardware.",
   "为尚未识别的 USB 外设添加电量监测。": "Track battery levels for unsupported USB devices.",
   "GitHub 教程": "GitHub guide",
   导入配置: "Import profile",
@@ -177,8 +177,8 @@ export const profileLabels: Record<string, string> = {
   保存并测试: "Save and test",
   读取一次: "Read once",
   启用监测: "Enable monitoring",
-  "选择或粘贴可信的 JSON 配置。导入后先预览，保存前不会自动读取设备。":
-    "Choose or paste a trusted JSON profile. Import previews the settings without reading your device.",
+  "选择或粘贴可信的 JSON 配置。导入后先核对，保存前不会自动读取设备。":
+    "Choose or paste a trusted JSON profile. Check the imported settings before reading your device.",
   "文件不能超过 8 KB。": "File size must not exceed 8 KB.",
   选择文件: "Choose file",
   配置内容: "Profile JSON",

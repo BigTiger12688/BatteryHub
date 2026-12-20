@@ -8,14 +8,60 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 
 | What you have | Where to start |
 | --- | --- |
+| No new device, but you want to try earbuds or dual microphones | [Test without hardware](#test-without-hardware) |
+| Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
+| Documented positions and flags for several batteries on one report | [Connect a real device with a template](#connect-a-real-device-with-a-template) |
 | An AI client or access to a model API | [Get help from AI](#get-help-from-ai) |
 | An exact percentage in the manufacturer's app or on the device | [Find the battery field with two readings](#find-the-battery-field-with-two-readings) |
-| A BatteryHub profile for the same model and version | [Import one profile](#import-one-profile) |
+| A BatteryHub profile for the same model and receiver revision | [Import one profile](#import-one-profile) |
 | Protocol documentation, or an interest in trying sample data | [Example 1. Read a percentage](#example-1-read-a-percentage) and [Example 2. Read a battery level](#example-2-read-a-battery-level) |
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
 
 > [!IMPORTANT]
 > **Find devices** lists readable interfaces. Finding a device does not guarantee that it exposes a battery reading. This method cannot read Bluetooth-only devices, devices that only push updates or devices that require a proprietary command first. Never apply a sample for another model directly to your hardware.
+
+## Test without hardware
+
+### Check the results in the app
+
+Open **Custom devices** and select **Try sample devices** beside **Import profile**. This works even with no available receiver. BatteryHub saves a profile in memory, reloads it, tests the readings and checks that monitoring can be enabled. Samples stay out of your dashboard.
+
+| Sample and profile | Select each scenario | Expected tray level |
+| --- | --- | --- |
+| [Earbuds and case](custom-device.earbuds.json) | Right charging → Left offline → Fully charged → All offline | 38% → 24% → 100% → No reading |
+| [Dual microphones](custom-device.dual-mic.json) | TX1 only → Both online → TX2 at 0% → All offline | 96% → 18% → 0% → No reading |
+
+1. Select **Earbuds and case → Right charging**. Left is at 84%, Right is charging at 38% and Case is at 71%. The tray uses the lowest valid online level, so it shows 38%.
+2. Expand **Inspect report and profile**, then select **Edit this template**. In **Test report**, change `26` in `01 AA 54 26 47 07 02 00` to `14`. Hexadecimal `14` means decimal 20. The right earbud should change to 20% while the two other readings stay the same. Now change `07` to `05`. The right earbud goes offline, making the case the lowest at 71%.
+3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. **Custom profiles never send LARK query commands.** The [built-in LARK A2 driver](lark-a2.en.md) handles the actual device.
+
+### Repeat the test in PowerShell
+
+Open PowerShell in the folder containing `BatteryHub.exe`. These commands need no USB device, AI service or task ID. They show the lowest level in each frame and the individual batteries in the first frame.
+
+```powershell
+$buds = .\BatteryHub.exe profile-lab earbuds | Out-String | ConvertFrom-Json
+$buds.levels
+$buds.readings[0].batteries
+$mic = .\BatteryHub.exe profile-lab dual-mic | Out-String | ConvertFrom-Json
+$mic.levels
+```
+
+Expect `38, 24, 100, -1` for earbuds and `96, 18, 0, -1` for microphones. The value `-1` means no valid reading. Check that `isolated` is true. The `enabled` flag applies only to the in-memory test.
+
+To check your own profile, use the result of `Get-Content -LiteralPath '.\my-profile.json' -Raw -Encoding UTF8 | ConvertFrom-Json` in place of `$buds.profile`. Supply 1–32 complete hexadecimal reports in `packets`, including the report ID. The optional `expected` array checks the lowest level in each frame. The command fails if any value differs.
+
+```powershell
+$body = @{
+    profile = $buds.profile
+    packets = @('01 AA 54 26 47 07 02 00', '01 AA 54 14 47 05 02 00')
+    expected = @(38, 71)
+}
+& {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdin | Out-String
+}
+```
 
 ## How automatic detection works
 
@@ -32,23 +78,23 @@ Both options use the same local tools. A task lasts 30 minutes and covers only t
 - With **built-in AI**, configure the service URL, model and API key on this PC, then start the analysis from the device task. The service may receive the product name, interface IDs, candidate readings, notes and rules. Use a trusted service and keep secrets and personal information out of your notes. See [Set up built-in AI](ai.en.md).
 - With **My AI client**, copy the generated prompt into a trusted desktop client that can run local commands. An MCP client can use the generated configuration. Alternatively, the client can follow the prompt to run BatteryHub's command-line tools. A regular web chat cannot access these tools directly. Keep the prompt private because it contains a temporary authorization.
 
-The tools can inspect filtered report descriptions, sample readings, compare them, validate and propose a rule, and run a test read. Both options require you to review the result and confirm it in BatteryHub. **The tools cannot enable a rule or read and write arbitrary USB data.** If a desktop client has other ways to control your PC, BatteryHub cannot restrict those tools. Grant only the access needed for the task.
+Both options can [check evidence for each part, combine fields, replay examples locally and request a test read](ai.en.md#what-the-model-can-do). Review the result and confirm it in BatteryHub. **The tools cannot enable a rule or read and write arbitrary USB data.** If a desktop client has other ways to control your PC, BatteryHub cannot restrict those tools. Grant only the access needed for the task.
 
 ### Read a reference level from the manufacturer's app
 
-1. Open the device details in the manufacturer's app. Make sure only one device's battery level is visible. Recognizable text includes “Battery level 75%” and “电池电量 75%”.
+1. For a single reading, choose **Auto-detect → Compare readings → Single battery**. Open the device details in the manufacturer's app. Make sure only one battery percentage is visible. Recognizable text includes “Battery level 75%” and “电池电量 75%”.
 2. In BatteryHub, select **Compare readings** and then **Compare with window**. **Switch to the manufacturer's window within 5 seconds.** At the end of the countdown, BatteryHub selects the foreground window and its process. After the first successful check, you can use other apps. Keep the selected window open and unminimized.
 3. BatteryHub uses Windows accessibility features locally to read visible, static text outside password fields. It accepts only a single whole-number percentage clearly labeled as a battery level. It does not save the window title, upload the full window text or take screenshots. It checks about once a minute and compares again only when the reading changes to a different nonzero percentage. Select **Stop comparison** at any time.
 4. Comparison may stop if the window closes or changes identity, multiple battery levels appear, the task expires or the app draws the level as an image. You can enter the visible percentage yourself. Avoid granting administrator privileges just to keep the comparison running.
 
 ## Step 1. Find the right device
 
-1. In BatteryHub on Windows, select **Add device** or open **Custom devices**. Use normal mode for real hardware. Demo mode skips hardware access.
+1. In BatteryHub on Windows, select **Add device** or open **Custom devices**.
 2. Turn on the peripheral, wake it and plug in the USB receiver. For wireless mice and headsets, look for the **receiver**. A charging cable may supply power only or expose a different product ID.
-3. BatteryHub scans automatically. If you just plugged in the receiver, open **Advanced** and select **Find devices** to refresh the list. If two receivers share a name, leave only the target receiver connected and scan again. Never unplug a device during a firmware update.
+3. BatteryHub scans automatically. If you just plugged in the receiver, select **Rescan** to refresh the list. If two receivers share a name, leave only the target receiver connected and scan again. Never unplug a device during a firmware update.
 4. For a guided task, select **Auto-detect** on the main list. For manual comparison, **click the device name once** in **Advanced**. BatteryHub groups the interfaces for a model into one entry and fills in the model, usage, IDs and lengths.
 
-When you select **Read and compare**, the confirmation dialog shows how many reports BatteryHub will check. Each comparison reads up to 12 vendor-defined reports for the same model, once each. BatteryHub stops if duplicate interfaces make the target ambiguous. If there are more than 12 reports, expand **Choose a specific report (optional)**, use the manufacturer's documentation to select a **Battery report**, then select **Compare only this report**. Repeat both comparisons if you change reports.
+When you select **Read and compare** in **Advanced**, the confirmation dialog shows how many reports BatteryHub will check. Each comparison reads up to 12 vendor-defined reports for the same model, once each. BatteryHub stops if duplicate interfaces make the target ambiguous. If there are more than 12 reports, expand **Choose a specific report (optional)**, use the manufacturer's documentation to select a **Battery report**, then select **Compare only this report**. Repeat both comparisons if you change reports.
 
 | Report type | What Windows does | When to use it |
 | --- | --- | --- |
@@ -56,6 +102,15 @@ When you select **Read and compare**, the confirmation dialog shows how many rep
 | HID Input | Reads a single snapshot with `GetInputReport` | The device can return a current status snapshot on request. |
 
 Input reads only the selected vendor-defined report. BatteryHub does not listen to a continuous stream of keyboard, mouse or controller events. **Find devices** inspects interface descriptions. Reading the report contents requires selecting the report and confirming the read.
+
+## Compare individual parts
+
+If the manufacturer's app shows separate percentages, BatteryHub can look for each part independently. All parts must share **one directly readable report**. Separate report IDs cannot be combined into a single profile.
+
+1. In **Custom devices**, select **Auto-detect** beside the receiver, then **Compare readings**. Choose **Left and right** for earbuds, **Earbuds and case** if you can also check the case or **Dual microphones** for two transmitters.
+2. Select the left earbud and enter its current whole-number percentage from 1 to 100. Select **Compare once**. Repeat for the right earbud and the case, or select TX1 and TX2 separately for microphones. The numbers only help identify the fields.
+3. Wait for each level to change. **Every part needs at least two distinct readings.** For example, Left goes from 84% to 81%, Right from 38% to 44% and Case from 71% to 69%. If both earbuds stay at the same level, try using one at a time. Pause the task if the case needs more time. The first successful comparison in a different group clears the old group's readings.
+4. When every part has a unique match, BatteryHub combines the fields and reads them together. Check each result before choosing **Confirm and monitor**. Comparison identifies battery levels only. To set connection, charging or mute flags, use the documented bit positions in **Advanced** and test again.
 
 ## Find the battery field with two readings
 
@@ -85,18 +140,25 @@ Bytes 2 and 3 both start at 75. Only byte 2 follows the battery level down to 71
 
 Comparison checks the full byte and the low seven bits, using masks `FF` and `7F` respectively. A device may use the top bit for another status. Never assume it means charging. Consult the protocol if the battery uses four bars, 16 levels, millivolts or multiple bytes. Empty fields often contain zeros, so comparison requires nonzero readings. Monitoring supports a genuine 0%.
 
+## Connect a real device with a template
+
+1. **Start with the receiver.** Go to **Custom devices → Advanced** and select your receiver. In **Find battery level**, select an earbud or microphone template. For other combinations, select **Custom parts** and adjust the list with **Add part** and **Remove part**. You can also start from **Edit this template** in a sample.
+2. **Select a report.** Expand **Receiver and report** and select the actual **Battery report**. Check the VID, PID, usage page, usage, report type, ID and total length. Switching a sample to a shorter report clears its flags. Changing the device IDs alone cannot confirm where the levels are stored.
+3. **Set each field.** Select each part, supply a name and enter the byte position. Expand **Encoding, range and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
+4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual percentages, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
+
 ## Import one profile
 
 1. Check the **exact device model, receiver revision and connection type**. Models from the same brand can return very different data.
-2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 8 KiB. You can practice with either sample below.
-3. After validation, the wizard opens **Verify and enable**. To inspect the IDs or try a simulation, select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the profile author.
+2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 8 KiB. You can practice with the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
+3. Multi-part profiles open in **Find battery level**. Check **Receiver and report**, review each part and use **Test report**. Single-level profiles open in **Verify and enable**. Select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the author.
 4. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state.
 
 ## Example 1. Read a percentage
 
 [Open the Feature sample JSON](custom-device.example.json) and select **Download raw file** on GitHub to save it. The IDs are fictional. You can use simulated reports without connecting any hardware.
 
-1. On **Choose device**, go to **Try a sample** and choose **Receiver · Feature**, or load the sample with **Import profile**.
+1. In **Advanced → Choose device**, select **Receiver · Feature**, or load the sample with **Import profile**.
 2. Review the fields under **Find battery level** against the table below. Imported values are already filled in.
 3. Enter `01 AA 4B 01` in **Test packet (optional)** and select **Simulate**. Expect **75%, charging**.
 4. Change the last byte to `00` and try again. The reading stays at 75% and the charging indicator disappears. Try `01 AA 65 00`. BatteryHub should reject 101 as out of range.
@@ -121,7 +183,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 
 [Open the Input sample JSON](custom-device.input.json). This fictional controller protocol stores a **level from 0 to 15** and a charging flag in the same byte. It illustrates how masks and ranges work. A direct percentage comparison usually misses this format.
 
-1. Under **Try a sample**, choose **Controller · Input**, or import the Input sample. Check the fields against the table.
+1. In **Advanced → Choose device**, select **Controller · Input**, or import the Input sample. Check the fields against the table.
 2. Enter `02 88` and select **Simulate**. Expect **53%, charging**.
 3. Try `02 08` for **53%, not charging**, `02 8F` for **100%, charging** and `02 00` for **0%, not charging**.
 
@@ -145,14 +207,14 @@ The low four bits of `88` give `8` and its top bit is 1. The calculation `8 ÷ 1
 
 If you have the manufacturer's documentation, select **Advanced** under **Find battery level**. Expand **Choose a specific report (optional)**, select the report and use the [field reference](#field-reference) to fill in the rule. Select **Next** once the simulation gives the expected result.
 
-1. Replace any fictional sample IDs with your device's actual IDs. Under **Verify and enable**, check the name and type. The default interval is `60` seconds. Select **Save and test**, then **Read once**. If the device is unavailable, select **Save only**, connect it later and select **Read once**. **New and edited rules start disabled.** A failed test leaves automatic polling off.
+1. Replace any fictional sample IDs with your device's actual IDs. Under **Verify and enable**, check the name, type, connection and polling interval. Select **Save and test**, then **Read once**. If the device is unavailable, select **Save only**, connect it later and select **Read once**. **New and edited rules start disabled.** A failed test leaves automatic polling off.
 2. Compare the result with the device display or the manufacturer's app. If you configured a charging flag, test both while charging and while unplugged. If connecting the cable changes the USB ID, the wired reading cannot verify the original wireless interface.
 3. Once the result is reliable, select **Enable monitoring**, then **Enable**. Return to the **Dashboard** and wait for the next check. BatteryHub marks the device offline if a scheduled read fails, the device is unplugged or the report fails validation.
 4. To stop polling, select **Pause monitoring**. Editing an existing entry preserves its local device ID. After editing or disabling a rule, test it again before enabling it. Deleting and recreating the entry assigns a new ID.
 
 ### Rules suggested by the assistant
 
-After a test read, the assistant shows the actual result. Check the device, battery level and charging status before selecting **Confirm and monitor**. The test record is valid for five minutes in the current process. Repeat the test if it expires. On confirmation, BatteryHub checks that the device path and USB revision still match, then reads the device again. Monitoring starts only after that read and the save both succeed. A failed read, canceled task or end of window comparison never enables a personal rule automatically.
+After a test read, the assistant shows the actual result. Check every part before selecting **Confirm and monitor**. Other parts can change even if the lowest reading stays the same. The test record is valid for five minutes in the current process. Repeat the test if it expires. On confirmation, BatteryHub checks that the device path and USB revision still match, then reads the device again. Monitoring starts only after that read and the save both succeed. A failed read, canceled task or end of window comparison never enables a personal rule automatically.
 
 ## Field reference
 
@@ -180,6 +242,20 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 | Usage `source.usage` | Specific function within that group | Filled in from the device, for example `0001`. Cannot be `0000`. |
 | Report ID `source.reportId` | Report to read on the chosen interface | Use an ID declared by the device, such as `01`. If the device uses unnumbered reports, put `00` in byte 0. |
 | Report length `source.length` | Full length Windows provides for this report type | Filled in from the device. Use 2–256 bytes, including byte 0 and any trailing zero padding. |
+
+### Multi-part fields
+
+For several batteries in one report, put the individual fields in `source.batteries`. Keep the shared report descriptor and `source.prefix`. Remove `offset`, `mask`, `min`, `max` and `charge` from the top level of `source`. All fields below except `source.connection` belong to a single entry in the array.
+
+| Field | How to use it |
+| --- | --- |
+| `name` | Use 1–8 parts with distinct names of 1–24 characters each. Use `Left`, `Right` and `Case` for earbuds, or `TX1` and `TX2` for microphones. |
+| `offset`, `encoding` | Count from the report ID at byte 0. The level must start after the prefix. Default `u8` reads one byte. Use `u16le` or `u16be` for two consecutive bytes in little-endian or big-endian order. |
+| `mask`, `min`, `max`, `inverted` | Select contiguous bits. For ordinary percentages use `255`, `0` and `100` in JSON. A full 16-bit mask is `65535`. Set `inverted` to `true` for a reversed scale. |
+| `online`, `charge`, `full`, `mute` | Configure each state separately with `offset`, a single-bit `mask` and optional `inverted`. For example, `"online":{"offset":5,"mask":2}` means the part is online when bit 1 of byte 5 is set, counting bits from 0. Fields cannot share bits. |
+| `source.connection` | Optional `usb` or `2.4g` changes the connection label. Both still read the selected USB interface. |
+
+Offline and out-of-range values do not affect the minimum. If the receiver also reports zero for a disconnected part, BatteryHub needs an independent connection flag to distinguish it from an empty battery.
 
 ### Decoding rules
 
@@ -214,7 +290,7 @@ Some specifications describe only the payload and list the report ID separately.
 
 | Symptom | What to try |
 | --- | --- |
-| The device is missing from the list | Check the Dashboard for existing support. Use normal mode, connect the USB receiver and check the ignore list. BatteryHub filters out ordinary keyboard and mouse input, Bluetooth interfaces, firmware update ports, reserved models and devices without readable vendor-defined reports. |
+| The device is missing from the list | Check the Dashboard for existing support. Connect the USB receiver and check the ignore list. BatteryHub filters out ordinary keyboard and mouse input, Bluetooth interfaces, firmware update ports, reserved models and devices without readable vendor-defined reports. |
 | Two devices share a name or multiple interfaces match | Connect only the target receiver and scan again. If one receiver exposes several identical interfaces, BatteryHub cannot distinguish them safely and declines to read. |
 | The device is busy or cannot return a report | Wake the device, close any manufacturer utility using it and scan again. Some Input devices only push events and cannot return a `GetInputReport` snapshot. |
 | A profile is already enabled | Edit the existing entry or disable it first. Only one rule can be enabled per VID and PID pair. |
