@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
 pub struct Component {
     pub name: String,
     pub percent: i32,
@@ -18,7 +17,6 @@ impl Default for Component {
             percent: 0,
             charging: false,
             full: false,
-            // Older records only listed components that were online.
             online: true,
             muted: false,
         }
@@ -29,7 +27,7 @@ fn zero(n: &u32) -> bool {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct Device {
     pub key: String,
     pub name: String,
@@ -43,11 +41,11 @@ pub struct Device {
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batteries: Vec<Component>,
-    #[serde(skip_serializing_if = "zero")]
+    #[serde(default, skip_serializing_if = "zero")]
     pub design_mwh: u32,
-    #[serde(skip_serializing_if = "zero")]
+    #[serde(default, skip_serializing_if = "zero")]
     pub full_mwh: u32,
 }
 
@@ -237,5 +235,4 @@ pub fn diagnostics() -> String {
 
 pub mod headset;
 pub mod idle;
-pub mod legacy;
 pub mod localize;

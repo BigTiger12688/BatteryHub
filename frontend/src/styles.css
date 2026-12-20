@@ -4,7 +4,8 @@
 /* Keep the same neutral palette in the main webview, popovers and tray list. */
 @layer base {
   html:root {
-    --background: #f6f6f6;
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+    --background: #f4f4f4;
     --foreground: #161616;
     --muted: #656565;
     --surface: #fff;
@@ -18,12 +19,12 @@
     --shadow-overlay: none;
     --shadow-field: 0 0 0 1px var(--border);
     --focus: var(--accent);
-    --field-radius: calc(var(--radius) * 1.25);
+    --field-radius: var(--radius);
     --default: var(--surface-secondary);
     --accent-ink: var(--accent);
     --rail: var(--surface-tertiary);
     --subtle: var(--surface-secondary);
-    --soft-border: var(--muted);
+    --soft-border: var(--border);
     --ink-line: color-mix(in srgb, var(--foreground) 75%, var(--muted));
     --overlay: var(--surface);
     --surface-foreground: var(--foreground);
@@ -43,9 +44,12 @@
     /* Also neutralize native-colored glyphs in user supplied device names. */
     filter: grayscale(1);
   }
+  html:root:lang(zh-CN) {
+    --font-sans: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
   html:root.dark {
     --background: #111;
-    --surface: #1d1d1d;
+    --surface: #1f1f1f;
     --surface-secondary: #282828;
     --surface-tertiary: #353535;
     --foreground: #f6f6f6;
@@ -68,10 +72,20 @@
   body {
     background: var(--background);
     color: var(--foreground);
-    font-family:
-      "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    font-family: var(--font-sans);
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+  }
+  :is(button, input, select, textarea) {
+    font-family: inherit;
+  }
+  .readout,
+  .gauge,
+  .previous strong,
+  .cells,
+  .last-reading,
+  .number-field__input {
     font-variant-numeric: tabular-nums;
-    -webkit-font-smoothing: antialiased;
   }
   [data-tauri-drag-region] {
     user-select: none;
@@ -104,7 +118,7 @@
     display: flex;
     flex-direction: column;
     padding: 24px 14px 15px;
-    border-right: 1px solid var(--separator);
+
     background: var(--surface);
   }
   .brand,
@@ -117,8 +131,9 @@
     padding: 0 9px;
     gap: 10px;
     font-size: 19px;
-    letter-spacing: -0.5px;
-    font-weight: 690;
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    letter-spacing: -0.25px;
+    font-weight: 600;
     white-space: nowrap;
   }
   .brand > * {
@@ -160,7 +175,7 @@
   }
   .sidebar nav button[aria-current] {
     color: var(--accent-ink);
-    font-weight: 650;
+    font-weight: 600;
   }
   .sidebar nav .active {
     position: absolute;
@@ -237,10 +252,10 @@
     min-height: 38px;
   }
   .heading h1 {
-    font-size: 25px;
+    font-size: 24px;
     line-height: 1.3;
-    letter-spacing: -0.45px;
-    font-weight: 670;
+    letter-spacing: normal;
+    font-weight: 600;
   }
   .tools {
     gap: 8px;
@@ -249,7 +264,7 @@
   .panel .button,
   .device-dialog .button {
     border-radius: var(--field-radius);
-    font-weight: 550;
+    font-weight: 500;
   }
   .icon-tool.button {
     width: 36px;
@@ -298,9 +313,8 @@
   }
   .states button[aria-pressed="true"] {
     background: var(--surface);
-    outline: 1px solid var(--separator);
     color: var(--accent-ink);
-    font-weight: 650;
+    font-weight: 600;
   }
   .states button span {
     font-size: 12px;
@@ -339,21 +353,17 @@
     gap: 16px;
   }
   .shell .card {
-    border-radius: calc(var(--radius) * 2);
+    border-radius: 12px;
     box-shadow: none;
-    border: 1px solid var(--separator);
+    border: 0;
   }
   .devices .tile {
     padding: 0;
-    border-radius: 16px;
     gap: 0;
-    transition:
-      border-color 0.16s,
-      background 0.16s;
+    transition: background 0.16s;
   }
   .devices .tile:hover {
-    border-color: var(--soft-border);
-    background: color-mix(in srgb, var(--surface) 98%, var(--accent-ink));
+    background: color-mix(in srgb, var(--surface) 97%, var(--accent-ink));
   }
   .tile-inner {
     width: 100%;
@@ -397,9 +407,9 @@
   }
   .readout strong {
     color: var(--foreground);
-    font-size: 29px;
-    font-weight: 620;
-    letter-spacing: -0.7px;
+    font-size: 28px;
+    font-weight: 500;
+    letter-spacing: normal;
     line-height: 32px;
   }
   .readout small {
@@ -431,7 +441,7 @@
     min-height: 44px;
     background: var(--surface-secondary);
     color: var(--muted);
-    border-radius: 11px;
+    border-radius: 8px;
     padding: 8px 14px;
     font-size: 13px;
   }
@@ -447,7 +457,7 @@
     width: 48px;
     height: 48px;
     flex: none;
-    border-radius: calc(var(--radius) * 1.75);
+    border-radius: 12px;
     background: var(--subtle);
     color: var(--accent-ink);
   }
@@ -467,12 +477,12 @@
   }
   .title-copy strong {
     font-size: 16px;
-    line-height: 22px;
-    font-weight: 630;
+    line-height: 24px;
+    font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    letter-spacing: -0.12px;
+    letter-spacing: normal;
   }
   .via {
     gap: 4px;
@@ -499,7 +509,7 @@
   .state {
     gap: 6px;
     color: var(--status);
-    font-weight: 540;
+    font-weight: 500;
     white-space: nowrap;
   }
   .state i {
@@ -523,7 +533,7 @@
     --meter: var(--warning-ink);
   }
   .critical .state {
-    font-weight: 650;
+    font-weight: 600;
     color: var(--foreground);
   }
   .critical .charge-track > span {
@@ -547,7 +557,7 @@
   }
   .cells b {
     color: var(--ink-line);
-    font-weight: 620;
+    font-weight: 600;
   }
   .cell-off b {
     color: var(--muted);
@@ -563,8 +573,8 @@
   }
   .gauge {
     font-size: 23px;
-    font-weight: 620;
-    letter-spacing: -0.7px;
+    font-weight: 600;
+    letter-spacing: normal;
   }
   .gauge svg:first-child {
     position: absolute;
@@ -605,7 +615,7 @@
   .last-reading strong {
     color: var(--ink-line);
     font-size: 22px;
-    font-weight: 590;
+    font-weight: 500;
   }
   .last-reading small {
     font-size: 12px;
@@ -614,7 +624,7 @@
     display: grid;
     gap: 7px;
     font-size: 13px;
-    font-weight: 550;
+    font-weight: 500;
     min-width: 0;
     color: var(--ink-line);
   }
@@ -732,7 +742,7 @@
   }
   .shell .card__title {
     font-size: 15px;
-    font-weight: 620;
+    font-weight: 600;
     color: var(--foreground);
   }
   .shell .card__description {
@@ -785,7 +795,7 @@
     grid-template-rows: repeat(3, minmax(min-content, 1fr));
   }
   .setting-row > div:first-child {
-    flex-basis: 112px;
+    flex-basis: 106px;
   }
   .settings-title svg {
     color: var(--accent-ink);
@@ -819,6 +829,169 @@
     color: var(--foreground);
     background: var(--surface);
     box-shadow: none;
+  }
+  /* Alert settings and per-device overrides share the same live tray render. */
+  .settings-page.levels:not([hidden]) {
+    grid-template-columns: minmax(394px, 1.16fr) minmax(275px, 1fr);
+    align-items: stretch;
+  }
+  .level-card,
+  .alert-toggle {
+    min-width: 0;
+    padding: 20px 22px;
+    gap: 0;
+  }
+  .level-card > .card__title {
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+  }
+  .level-note {
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.65;
+    margin-top: 4px;
+  }
+  .level-fields {
+    margin-top: 16px;
+    display: grid;
+    flex: 1;
+  }
+  .level-row {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) 132px auto;
+    gap: 14px;
+    align-items: center;
+    padding-block: 14px;
+  }
+  .level-row + .level-row {
+    border-top: 1px solid var(--separator);
+  }
+  .level-label {
+    display: grid;
+    gap: 3px;
+  }
+  .level-label strong,
+  .notification-preview strong {
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .level-label span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .level-number,
+  .level-number .number-field__group {
+    width: 100%;
+    min-width: 0;
+  }
+  .level-number .number-field__group {
+    background: var(--surface-secondary);
+    box-shadow: none;
+  }
+  .level-number .number-field__input {
+    padding-inline: 0 2px;
+  }
+  .level-fields .level-row .level-number .number-field__group {
+    grid-template-columns: 34px minmax(0, 1fr) 20px 34px;
+    align-items: center;
+  }
+  .level-number button {
+    width: 34px;
+    min-width: 0;
+  }
+  .level-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    flex: 1;
+    padding-block: 18px 8px;
+  }
+  .meter-contrast {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-radius: 10px;
+    overflow: hidden;
+    flex: 1;
+    min-height: 85px;
+  }
+  .tray-sample {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .light-sample {
+    background: #ededed;
+  }
+  .dark-sample {
+    background: #292929;
+  }
+  .notification-preview {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px;
+    background: var(--surface-secondary);
+    border-radius: 10px;
+  }
+  .notification-preview > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .notification-preview img {
+    flex: none;
+  }
+  .notification-preview p {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+  .settings-page .alert-toggle {
+    grid-column: 1/-1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .compact-levels .level-fields {
+    margin: 0;
+  }
+  .compact-levels .level-row {
+    padding-block: 8px;
+  }
+  .compact-levels .level-preview {
+    flex-direction: row;
+    padding-block: 10px 0;
+    gap: 10px;
+  }
+  .compact-levels .meter-contrast {
+    min-height: 62px;
+    flex: none;
+    width: 112px;
+  }
+  .compact-levels .notification-preview {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+    gap: 10px;
+  }
+  .compact-levels .preview-trigger {
+    min-width: 32px;
+    width: 32px;
+    padding: 0;
+  }
+  .compact-levels .level-label span {
+    font-size: 11px;
+  }
+  @media (max-width: 1160px) {
+    .level-card {
+      padding: 16px;
+    }
+    .level-row {
+      gap: 9px;
+    }
   }
   @media (min-width: 1430px) {
     .devices:not(.settings-page) {

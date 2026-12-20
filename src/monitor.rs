@@ -1,7 +1,7 @@
 //! Poll reconciliation and disk formats are independent of the Windows UI.
 use super::{
     Device,
-    alerts::{Alert, Alerts},
+    alerts::{Alert, Alerts, DEFAULT_LEVELS, Severity, validate_levels},
     history::History,
 };
 use chrono::Utc;
@@ -15,13 +15,30 @@ use std::{
 /// A2 reports the transmitters' radio link, even when the receiver uses USB.
 pub(crate) const LARK_VIA: &str = "2.4 GHz";
 
+fn global_levels<'de, D: serde::Deserializer<'de>>(de: D) -> Result<[i32; 3], D::Error> {
+    let levels = <[i32; 3]>::deserialize(de)?;
+    validate_levels(levels).map_err(serde::de::Error::custom)?;
+    Ok(levels)
+}
+
+fn device_levels<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<[i32; 3]>, D::Error> {
+    let levels = Option::<[i32; 3]>::deserialize(de)?;
+    if let Some(values) = levels
+        && values != [0; 3]
+    {
+        validate_levels(values).map_err(serde::de::Error::custom)?;
+    }
+    Ok(levels)
+}
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preference {
     pub alias: String,
     pub hidden: bool,
     pub keep_connected: bool,
-    pub threshold: Option<i32>,
+    #[serde(deserialize_with = "device_levels")]
+    pub levels: Option<[i32; 3]>,
     pub charge_limit: i32,
     pub order: i32,
 }
@@ -30,14 +47,14 @@ pub struct Preference {
 #[serde(default)]
 pub struct Settings {
     pub interval: u64,
-    pub threshold: i32,
-    pub tiers: bool,
+    #[serde(deserialize_with = "global_levels")]
+    pub levels: [i32; 3],
+    pub low_alerts: bool,
     pub full: bool,
     pub record: bool,
     pub dark: Option<bool>,
     pub hover: bool,
     pub pinned: bool,
-    pub tray_low: i32,
     pub hover_percent: bool,
     pub experimental: bool,
     pub ignored: Vec<(u16, u16)>,
@@ -51,14 +68,13 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             interval: 60,
-            threshold: 20,
-            tiers: true,
+            levels: DEFAULT_LEVELS,
+            low_alerts: true,
             full: true,
             record: true,
             dark: None,
             hover: true,
             pinned: false,
-            tray_low: 20,
             hover_percent: true,
             experimental: false,
             ignored: vec![],
@@ -71,6 +87,16 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// A device-specific mute affects notifications only. The meter still
+    /// uses the user's global levels for a muted device.
+    pub fn display_levels(&self, key: &str) -> [i32; 3] {
+        self.devices
+            .get(key)
+            .and_then(|p| p.levels)
+            .filter(|levels| *levels != [0; 3])
+            .unwrap_or(self.levels)
+    }
+
     pub fn load_current() -> Self {
         load(&data_dir().join("settings.json")).unwrap_or_default()
     }
@@ -135,11 +161,6 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
     for mut d in devices {
         if d.key.is_empty() || !seen.insert(d.key.clone()) {
             continue;
-        }
-        // Version 0.3 stored the receiver's USB interface in known.json.
-        // Normalize before disconnecting saved rows so offline displays agree.
-        if Feed::of(&d.key) == Feed::Lark && d.via != LARK_VIA {
-            LARK_VIA.clone_into(&mut d.via);
         }
         if !(0..=100).contains(&d.percent) {
             d.percent = -1
@@ -348,10 +369,12 @@ impl Monitor {
         let mut alerts = vec![];
         for d in self.devices.iter().filter(|d| Feed::of(&d.key) == feed) {
             let p = self.settings.pref(&d.key);
+            let levels = self.settings.display_levels(&d.key);
+            let low_alerts = self.settings.low_alerts && p.levels != Some([0; 3]);
             if let Some(event) = self.alerts.evaluate(
                 d,
-                p.threshold.unwrap_or(self.settings.threshold),
-                self.settings.tiers,
+                levels,
+                low_alerts,
                 self.settings.full,
                 p.charge_limit,
                 p.hidden,
@@ -363,8 +386,8 @@ impl Monitor {
                 if self.settings.warn_today
                     && !p.hidden
                     && !d.charging
-                    && d.percent > 20
-                    && p.threshold.unwrap_or(self.settings.threshold) > 0
+                    && d.percent > levels[0]
+                    && low_alerts
                     && self
                         .warned
                         .get(&d.key)
@@ -392,6 +415,18 @@ impl Monitor {
 
     pub fn minimum(&self) -> Option<i32> {
         self.visible().filter(|d| d.live()).map(|d| d.percent).min()
+    }
+
+    /// Select the lowest fresh reading. For equal percentages the more
+    /// urgent per-device rule wins, regardless of display ordering.
+    pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
+        self.visible()
+            .filter(|d| d.live())
+            .map(|d| (d.percent, self.settings.display_levels(&d.key)))
+            .min_by_key(|&(pct, levels)| (pct, std::cmp::Reverse(Severity::at(pct, levels))))
+            .map_or((None, self.settings.levels), |(pct, levels)| {
+                (Some(pct), levels)
+            })
     }
     pub fn forget(&mut self, key: &str) -> bool {
         if !self.devices.iter().any(|d| d.key == key && !d.connected) {
@@ -429,7 +464,10 @@ impl Monitor {
                 let stats = self.history.summary(d, self.updated, 7);
                 item["remainingHours"] = stats.remaining_hours.into();
                 item["minutesToFull"] = stats.minutes_to_full.into();
-                item["low"] = (d.live() && !d.charging && d.percent <= 20).into();
+                item["low"] = (d.live()
+                    && !d.charging
+                    && d.percent <= self.settings.display_levels(&d.key)[0])
+                    .into();
                 item["levelText"] = d.level.clone().into();
                 item
             })
@@ -437,20 +475,6 @@ impl Monitor {
         serde_json::json!({"version":1, "source":if self.demo{"demo"}else{"BatteryHub"},
             "updated":chrono::DateTime::from_timestamp(self.updated,0).map(|t|t.to_rfc3339()),
             "devices":devices})
-    }
-
-    pub fn import(&mut self, old_key: &str, new_key: &str) -> Result<usize, String> {
-        if self.demo || self.dir.is_none() {
-            return Err("History is read-only".into());
-        }
-        let count =
-            crate::legacy::import(&mut self.history, old_key, new_key, Utc::now().timestamp())?;
-        self.dirty |= count > 0;
-        self.persist(false);
-        if let Some(error) = &self.error {
-            return Err(error.clone());
-        }
-        Ok(count)
     }
 
     pub fn clear(&mut self, key: Option<&str>) {
@@ -494,45 +518,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_preferences_keep_alias_and_dark_mode() {
-        let legacy = serde_json::json!({
-            "dark": true, "media": true, "hotkeys": true, "remember_volumes": true,
-            "volume_levels": {"example": 99},
-            "devices": {"usb": {"alias": "会议耳机", "caption": "A", "color": 7}}
-        });
-        let settings: Settings = serde_json::from_value(legacy).unwrap();
-        assert_eq!(settings.dark, Some(true));
-        assert_eq!(settings.pref("usb").alias, "会议耳机");
-        let saved = serde_json::to_value(settings).unwrap();
-        for field in [
-            "media",
-            "hotkeys",
-            "remember_volumes",
-            "volume_levels",
-            "shortcuts",
-            "cycle",
-        ] {
-            assert!(saved.get(field).is_none());
-        }
-        for field in ["color", "caption"] {
-            assert!(saved["devices"]["usb"].get(field).is_none());
-        }
-    }
-
-    #[test]
-    fn known_lark_rows_show_the_transmitter_link_before_reconnection() {
-        let rows = ["lark:a2:old", "usb:other"].map(|key| Device {
-            key: key.into(),
-            via: "USB HID".into(),
-            ..Default::default()
-        });
-        let cached: Vec<_> = normalize(rows.into()).into_iter().map(disconnect).collect();
-        assert!(!cached[0].connected);
-        assert_eq!(cached[0].via, "2.4 GHz");
-        assert_eq!(cached[1].via, "USB HID");
-    }
-
-    #[test]
     fn independent_feeds_keep_offline_rows_out_of_the_minimum() {
         let mut m = Monitor::default();
         let now = 1_760_000_000;
@@ -566,6 +551,60 @@ mod tests {
         assert_eq!(m.minimum(), None);
         m.receive(Feed::Custom, vec![row("custom:z", 0)], now + 14);
         assert_eq!(m.minimum(), Some(0));
+    }
+
+    #[test]
+    fn level_validation_allows_only_descending_positive_integers_and_device_mute() {
+        use serde_json::{from_value, json};
+        let settings: Settings = from_value(json!({})).unwrap();
+        assert!(settings.low_alerts);
+        assert_eq!(settings.levels, [20, 10, 5]);
+        for levels in [[100, 99, 98], [3, 2, 1], [88, 19, 1]] {
+            assert!(from_value::<Settings>(json!({"levels": levels})).is_ok());
+            assert!(from_value::<Preference>(json!({"levels": levels})).is_ok());
+        }
+        for levels in [
+            json!([101, 20, 5]),
+            json!([20, 20, 1]),
+            json!([20, 10, 10]),
+            json!([20, 10, 0]),
+            json!([20, 1, 2]),
+            json!([1, 2]),
+            json!([20, 10, 1.5]),
+        ] {
+            assert!(from_value::<Settings>(json!({"levels": levels})).is_err());
+            assert!(from_value::<Preference>(json!({"levels": levels})).is_err());
+        }
+        for levels in [json!(null), json!([0, 0, 0])] {
+            assert!(from_value::<Settings>(json!({"levels": levels})).is_err());
+            assert!(from_value::<Preference>(json!({"levels": levels})).is_ok());
+        }
+    }
+
+    #[test]
+    fn tray_breaks_ties_by_urgency_and_keeps_muted_devices_visible() {
+        let mut m = Monitor::default();
+        let device = |key: &str, percent| Device {
+            key: key.into(),
+            percent,
+            ..Default::default()
+        };
+        m.settings.edit("a").levels = Some([0; 3]);
+        m.settings.edit("b").levels = Some([50, 40, 30]);
+        m.settings.edit("hidden").hidden = true;
+        let rows = vec![device("a", 15), device("b", 15), device("hidden", 1)];
+        let events = m.accept(rows.clone(), 1_760_000_000);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0.key, "b");
+        assert_eq!(events[0].1, Alert::Emergency);
+        assert_eq!(m.tray_reading(), (Some(15), [50, 40, 30]));
+        m.devices.reverse();
+        assert_eq!(m.tray_reading(), (Some(15), [50, 40, 30]));
+        assert!(m.accept(rows, 1_760_000_060).is_empty());
+        m.settings.low_alerts = false;
+        let next = vec![device("a", 13), device("b", 15), device("c", 19)];
+        assert!(m.accept(next, 1_760_000_120).is_empty());
+        assert_eq!(m.tray_reading(), (Some(13), DEFAULT_LEVELS));
     }
 
     #[test]

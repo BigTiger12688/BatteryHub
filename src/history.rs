@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 const HOUR: i64 = 3_600;
 const DAY: i64 = 24 * HOUR;
-pub(crate) const RETENTION: i64 = 30 * DAY;
+const RETENTION: i64 = 30 * DAY;
 const MAX_GAP: i64 = 4 * HOUR;
 const MAX_AGE: i64 = 3 * HOUR;
 const MAX_SAMPLES: usize = 16_000;
@@ -77,11 +77,11 @@ pub struct Capacity {
     pub health: u32,
 }
 
-pub(crate) fn valid_key(key: &str) -> bool {
+fn valid_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('\0') && key.encode_utf16().count() <= 256
 }
 
-pub(crate) fn valid_time(time: i64) -> bool {
+fn valid_time(time: i64) -> bool {
     (946_684_800..=4_102_444_800).contains(&time)
 }
 
@@ -151,52 +151,6 @@ impl Series {
 }
 
 impl History {
-    /// Incorporate measurements from the old viewer, keeping all observations
-    /// and charge sessions made by this application. Repeated imports are safe.
-    #[cfg(windows)]
-    pub(crate) fn merge_legacy(&mut self, key: &str, points: &[Point]) -> usize {
-        if !valid_key(key) || (self.series.len() >= MAX_DEVICES && !self.series.contains_key(key)) {
-            return 0;
-        }
-        let capacity =
-            MAX_SAMPLES.saturating_sub(self.series.values().map(|s| s.samples.len()).sum());
-        if capacity == 0 || points.is_empty() {
-            return 0;
-        }
-        let series = self.series.entry(key.to_owned()).or_default();
-        let mut merged: BTreeMap<_, _> = series.samples.iter().map(|&p| (p.time, p)).collect();
-        let mut count = 0;
-        // Prefer recent samples when approaching the global size limit.
-        for &p in points.iter().rev() {
-            let too_close = |other: &Point| {
-                p.time.abs_diff(other.time)
-                    < if p.charging == other.charging {
-                        1800
-                    } else {
-                        60
-                    }
-            };
-            if merged
-                .range(..p.time)
-                .next_back()
-                .is_some_and(|(_, prior)| too_close(prior))
-                || merged
-                    .range(p.time..)
-                    .next()
-                    .is_some_and(|(_, next)| too_close(next))
-            {
-                continue;
-            }
-            merged.insert(p.time, p);
-            count += 1;
-            if count == capacity {
-                break;
-            }
-        }
-        series.samples = merged.into_values().collect();
-        count
-    }
-
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
         if !valid_key(&device.key) || !valid_time(now) || !device.live() {

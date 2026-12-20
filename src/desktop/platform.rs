@@ -13,6 +13,32 @@ use winreg::{RegKey, enums::*};
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const REFRESH: u32 = WM_APP + 5;
+/// Keep the whole window, including the drag and resize areas, in one
+/// native clipping region. Older Windows versions ignore these DWM hints.
+pub(super) fn style_frame(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute,
+    };
+    if let Ok(hwnd) = window.hwnd() {
+        for (attribute, value) in [
+            (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
+            (DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND as u32),
+        ] {
+            // SAFETY: hwnd belongs to this live webview. DWM copies a DWORD
+            // for both attributes before returning.
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd.0,
+                    attribute as u32,
+                    std::ptr::from_ref(&value).cast(),
+                    size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+}
+
 fn class(demo: bool) -> &'static str {
     if demo {
         "BatteryHub.Rust.Demo"

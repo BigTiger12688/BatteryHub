@@ -1,6 +1,6 @@
 import { t } from "./i18n"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { AlertDialog, Button, Card, ListBox, Modal, Select, Spinner } from "@heroui/react"
+import { AlertDialog, Button, Card, ListBox, Select, Spinner } from "@heroui/react"
 import {
   Activity,
   ArrowRight,
@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Clock3,
   Database,
-  Import,
   Plus,
   RefreshCw,
   Trash2,
@@ -43,7 +42,6 @@ type Summary = {
   full_hours: number | null
   minutes_to_full: number | null
 }
-type Source = { key: string; count: number; last_time: number; last_percent: number }
 type Props = { devices: Device[]; selected: string; select: (key: string) => void }
 type Line = { name: string; points: Point[]; color: string }
 type Data = { key: string; days: number; compare: string; at: number; main: Summary; second?: Summary }
@@ -249,7 +247,6 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
         <div className="flex h-56 flex-col items-center justify-center gap-2 text-center text-sm text-muted">
           <ChartNoAxesCombined size={26} strokeWidth={1.6} aria-hidden />
           <p className="font-medium text-foreground">{t("这段时间没有电量记录")}</p>
-          <p className="text-xs">{t("可切换时间范围，或从旧版导入历史记录。")}</p>
         </div>
       ) : (
         <>
@@ -567,52 +564,27 @@ function Health({ device, summary }: { device: Device; summary: Summary }) {
   )
 }
 
-function Manage({ device, changed }: { device: Device; changed: () => void }) {
-  const [mode, setMode] = useState<"import" | "clear" | null>(null)
-  const [sources, setSources] = useState<Source[] | null>(null)
-  const [source, setSource] = useState("")
+function ClearHistory({ device, changed }: { device: Device; changed: () => void }) {
+  const [isOpen, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
-  const key = device.key
-  useEffect(() => {
-    if (mode !== "import") return
-    let cancelled = false
-    action<Source[]>("sources").then(
-      (rows) => {
-        if (!cancelled) setSources(rows)
-      },
-      (e) => {
-        if (!cancelled) setError(errorText(e))
-      },
-    )
-    return () => {
-      cancelled = true
-    }
-  }, [mode])
-  function open(next: "import" | "clear") {
-    setSources(null)
+  function open() {
     setError("")
     setNotice("")
-    setSource("")
-    setMode(next)
+    setOpen(true)
   }
   function close() {
-    if (!saving) setMode(null)
+    if (!saving) setOpen(false)
   }
-  async function save() {
-    if (saving || !mode || !key || (mode === "import" && !source)) return
+  async function clear() {
+    if (saving || !isOpen || !device.key) return
     setSaving(true)
     setError("")
     try {
-      if (mode === "import") {
-        const added = await action<number>("import", { key, source })
-        setNotice(added ? t("已导入") + " " + added + " " + t("条电量记录") : t("没有可新增的记录"))
-      } else {
-        await action("clear", { key })
-        setNotice(t("已清空当前设备的历史记录"))
-      }
-      setMode(null)
+      await action("clear", { key: device.key })
+      setNotice(t("已清空当前设备的历史记录"))
+      setOpen(false)
       changed()
     } catch (e) {
       setError(errorText(e))
@@ -625,77 +597,12 @@ function Manage({ device, changed }: { device: Device; changed: () => void }) {
       <span role="status" className="mr-auto text-sm text-muted">
         {notice}
       </span>
-      <Button variant="ghost" size="sm" onPress={() => open("import")}>
-        <Import size={15} aria-hidden />
-        {t("导入旧版记录")}
-      </Button>
-      <Button variant="ghost" size="sm" onPress={() => open("clear")}>
+      <Button variant="ghost" size="sm" onPress={open}>
         <Trash2 size={15} aria-hidden />
         {t("清空记录")}
       </Button>
-      <Modal.Backdrop
-        isOpen={mode === "import"}
-        onOpenChange={(value) => {
-          if (!value) close()
-        }}
-      >
-        <Modal.Container>
-          <Modal.Dialog className="sm:max-w-[450px]">
-            <Modal.Header>
-              <Modal.Heading>{t("导入旧版记录")}</Modal.Heading>
-            </Modal.Header>
-            <Modal.Body>
-              <p className="mb-3 text-sm leading-6 text-muted">
-                {t("选择旧版中的对应设备，最近 30 天的电量记录将合并到")}
-                <strong className="break-words text-foreground"> {device.title} </strong>
-                {t("，重复采样会自动跳过。")}
-              </p>
-              {error && (
-                <p role="alert" className="break-words text-sm text-danger">
-                  {error}
-                </p>
-              )}
-              {!sources && !error && <Spinner size="sm" aria-label={t("正在读取旧版记录")} />}
-              {sources?.length === 0 && (
-                <p className="rounded-xl bg-default p-3 text-sm">{t("没有找到可导入的旧版电量记录。")}</p>
-              )}
-              {sources && sources.length > 0 && (
-                <ListBox
-                  aria-label={t("旧版设备")}
-                  className="max-h-64 overflow-auto"
-                  selectionMode="single"
-                  selectedKeys={new Set(source ? [source] : [])}
-                  onSelectionChange={(keys) => {
-                    if (keys !== "all") setSource(String([...keys][0] ?? ""))
-                  }}
-                >
-                  {sources.map((s) => (
-                    <ListBox.Item key={s.key} id={s.key} textValue={s.key}>
-                      <div className="min-w-0 flex-1">
-                        <div className="break-all text-sm">{s.key}</div>
-                        <div className="mt-1 text-xs text-muted">
-                          {s.count} {t("条 ·")} {date(s.last_time)} · {s.last_percent}%
-                        </div>
-                      </div>
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  ))}
-                </ListBox>
-              )}
-            </Modal.Body>
-            <Modal.Footer>
-              <Button variant="tertiary" isDisabled={saving} onPress={close}>
-                {t("取消")}
-              </Button>
-              <Button isDisabled={!source || saving} onPress={() => void save()}>
-                {saving ? t("正在导入") : t("合并记录")}
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
       <AlertDialog.Backdrop
-        isOpen={mode === "clear"}
+        isOpen={isOpen}
         onOpenChange={(value) => {
           if (!value) close()
         }}
@@ -721,7 +628,7 @@ function Manage({ device, changed }: { device: Device; changed: () => void }) {
               <Button autoFocus variant="tertiary" isDisabled={saving} onPress={close}>
                 {t("取消")}
               </Button>
-              <Button variant="danger" isDisabled={saving} onPress={() => void save()}>
+              <Button variant="danger" isDisabled={saving} onPress={() => void clear()}>
                 {saving ? t("正在清空") : t("确认清空")}
               </Button>
             </AlertDialog.Footer>
@@ -901,7 +808,7 @@ export function History({ devices, selected, select }: Props) {
           </div>
         )
       )}
-      <Manage
+      <ClearHistory
         key={key}
         device={device}
         changed={() => {

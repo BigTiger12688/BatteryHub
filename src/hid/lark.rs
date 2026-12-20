@@ -256,12 +256,12 @@ mod tests {
     }
 
     #[test]
-    fn existing_component_json_defaults_to_online_and_unmuted() {
-        let c: Component = serde_json::from_str(r#"{"name":"R","percent":59}"#).unwrap();
-        assert!(c.online && !c.muted);
-        let json = serde_json::to_value(decode(&sample(), "test").unwrap()).unwrap();
+    fn transmitter_state_round_trips_in_device_json() {
+        let device = decode(&sample(), "test").unwrap();
+        let json = serde_json::to_value(&device).unwrap();
         assert_eq!(json["batteries"][1]["online"], false);
         assert_eq!(json["batteries"][0]["muted"], false);
+        assert_eq!(serde_json::from_value::<Device>(json).unwrap(), device);
     }
 
     #[test]

@@ -61,24 +61,18 @@ type Candidate = Endpoint & {
 }
 type Profile = { name: string; kind: string; intervalSec: number; source: Layout }
 type RecordRow = { id: string; enabled: boolean; profile: Profile }
+type Match = { offset: number; mask: number; report: Report }
+type Sample = { percent: number; matches: Match[]; readable: Report[] }
 type Reading = { percent: number; charging: boolean }
-type Match = { offset: number; mask: number }
-type Sample = { percent: number; matches: Match[] }
 type Request = "sample" | "test" | "remove" | "pause" | "enable" | "save"
-const panel = "min-w-0 gap-4 rounded-2xl border border-separator p-5 shadow-none"
+const panel = "min-w-0 gap-4 p-5"
 const caption = "text-xs leading-5 text-muted"
 const columns = "grid min-w-0 grid-cols-1 gap-4 @lg:grid-cols-2"
 const hex = (n: number, size = 2) => n.toString(16).toUpperCase().padStart(size, "0")
 const ids = (c: Endpoint) =>
   hex(c.vid, 4) + ":" + hex(c.pid, 4) + " · " + hex(c.usagePage, 4) + " / " + hex(c.usage, 4)
 const reportName = (r: Report) =>
-  "HID " +
-  (r.type === "input" ? "Input" : "Feature") +
-  " · ID " +
-  hex(r.reportId) +
-  " · " +
-  r.length +
-  " B"
+  "HID " + (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId) + " · " + r.length + " B"
 const types: Mode[] = ["input", "feature"]
 const api = <T,>(op: string, data: unknown = {}) => call<T>("profiles", { action: op, data })
 const errorMessage = (e: unknown) => t(e instanceof Error ? e.message : String(e))
@@ -96,6 +90,48 @@ function reports(c: Candidate): Report[] {
       length: c[type],
     })),
   )
+}
+
+const modelId = (c: Endpoint) => hex(c.vid, 4) + ":" + hex(c.pid, 4)
+const keyOf = (r: Report) => ids(r) + " · " + reportName(r)
+// A display hint only. The user can change this before saving.
+function kindHint(name: string) {
+  if (/head(set|phone)|ear(bud|phone)|耳机|耳麦/i.test(name)) return "headset"
+  if (/mic(rophone)?\b|麦克风|话筒/i.test(name)) return "microphone"
+  if (/keyboard|键盘/i.test(name)) return "keyboard"
+  if (/mouse|鼠标/i.test(name)) return "mouse"
+  if (/gamepad|controller|手柄/i.test(name)) return "gamepad"
+  if (/speaker|音箱/i.test(name)) return "speaker"
+  return "other"
+}
+function devices(rows: Candidate[]) {
+  const grouped = new Map<string, Candidate[]>()
+  for (const c of rows) {
+    if (!c.inputIds.length && !c.featureIds.length) continue
+    const key = modelId(c)
+    const list = grouped.get(key) ?? []
+    list.push(c)
+    grouped.set(key, list)
+  }
+  return Array.from(grouped.values(), (list) => ({
+    ...list[0],
+    ambiguous: list.some((c) => c.ambiguous),
+    options: list.flatMap(reports),
+  }))
+}
+function decodeRound(
+  requests: Report[],
+  responses: ({ matches: Omit<Match, "report">[] } | null)[],
+  percent: number,
+): Sample {
+  const readable: Report[] = []
+  const matches = responses.flatMap((res, i) => {
+    if (!res) return []
+    const report = requests[i]
+    readable.push(report)
+    return res.matches.map((m) => ({ ...m, report }))
+  })
+  return { percent, matches, readable }
 }
 
 function example(type: Mode): Profile {
@@ -189,8 +225,8 @@ function build(report: Report, d: Draft): Profile {
 function common(a: Sample, b: Sample): Match[] {
   if (a.percent === b.percent) return []
   return a.matches.flatMap((left) => {
-    const right = b.matches.find((m) => m.offset === left.offset)
-    return right ? [{ offset: left.offset, mask: Math.min(left.mask, right.mask) }] : []
+    const right = b.matches.find((m) => m.offset === left.offset && keyOf(m.report) === keyOf(left.report))
+    return right ? [{ ...left, mask: Math.min(left.mask, right.mask) }] : []
   })
 }
 
@@ -309,9 +345,13 @@ function Wizard({ demo }: { demo: boolean }) {
     wizard.current?.closest("main")?.scrollTo(0, 0)
   }, [step])
   const [dirty, setDirty] = useState(false)
-  const active = report && !simulated ? candidates.find((c) => ids(c) === ids(report)) : undefined
-  const options = active ? reports(active) : report ? [report] : []
-  const chosen = report && options.find((r) => reportName(r) === reportName(report))
+  const channels = devices(candidates)
+  const active = report && !simulated ? channels.find((c) => modelId(c) === modelId(report)) : undefined
+  const options = active ? active.options : report ? [report] : []
+  const chosen = report && options.find((r) => keyOf(r) === keyOf(report))
+  const [single, setSingle] = useState(false)
+  const tooMany = !single && options.length > 12
+  const requests = samples[0]?.readable ?? (single && chosen ? [chosen] : options)
   const steps = [t("选择设备"), t("识别电量"), t("验证并启用")]
   const matches = samples.length === 2 ? common(samples[0], samples[1]) : []
   const allowed = protocol || matches.length === 1
@@ -326,7 +366,7 @@ function Wizard({ demo }: { demo: boolean }) {
     ["other", t("其他")],
   ]
   const titles = {
-    sample: t("读取这份报告并比对？"),
+    sample: t("确认只读比对？"),
     test: t("从设备读取一次电量？"),
     save: t("保存并暂停自动读取？"),
     remove: t("删除设备配置？"),
@@ -335,7 +375,7 @@ function Wizard({ demo }: { demo: boolean }) {
   }
   const help = {
     sample: t("仅比对你提供的电量值，不显示原始报告，也不会启动定时读取。"),
-    test: t("保存后的配置默认停用。只读取所选报告一次，请先确认它是电量报告。"),
+    test: t("确认设备无误后，只测试一次。测试成功后仍需手动启用监测。"),
     save: t("修改后的配置将在实机验证通过后才能再次启用。"),
     remove: t("只删除本机的这份配置，此操作无法撤销。"),
     enable: t("请先核对实机读数。启用后将按设定间隔读取电量。"),
@@ -391,12 +431,15 @@ function Wizard({ demo }: { demo: boolean }) {
     setBinding(id)
     setSimulated(sample)
     setPacket(sample ? (p?.source.type === "input" ? "02 88" : "01 AA 4B 01") : "")
-    setStep(id ? 2 : p ? 1 : 0)
+    setSingle(!!p)
+    setStep(sample ? 1 : p ? 2 : 0)
   }
   function pick(r: Report, c?: Candidate) {
     load()
     setReport(r)
-    setDraft({ ...fields(), name: (c?.name || active?.name || "").slice(0, 64) })
+    const name = (c?.name.trim() || t("未命名设备")).slice(0, 64)
+    setDraft({ ...fields(), name, kind: kindHint(name) })
+    setStep(1)
   }
   async function run(work: () => Promise<void>) {
     if (busy) return
@@ -460,33 +503,37 @@ function Wizard({ demo }: { demo: boolean }) {
       if (raw < src.min || raw > src.max) throw Error(t("原始电量超出量程，已丢弃读数"))
       setPreview({
         percent: Math.round(((raw - src.min) * 100) / (src.max - src.min)),
-        charging:
-          !!src.charge && Boolean(data[src.charge.offset] & src.charge.mask) !== src.charge.inverted,
+        charging: !!src.charge && Boolean(data[src.charge.offset] & src.charge.mask) !== src.charge.inverted,
       })
     }
   }
   async function apply(request: Request) {
     if (locked || simulated) return
     if (request === "sample" && report) {
-      const { type, vid, pid, usagePage, usage, reportId, length } = report
       const percent = Number(reference)
-      const next = await api<Sample>("sample", {
-        type,
-        vid,
-        pid,
-        usagePage,
-        usage,
-        reportId,
-        length,
+      const response = await api<({ matches: Omit<Match, "report">[] } | null)[]>("sample", {
+        reports: requests.map(({ type, vid, pid, usagePage, usage, reportId, length }) => ({
+          type,
+          vid,
+          pid,
+          usagePage,
+          usage,
+          reportId,
+          length,
+        })),
         percent,
         confirm: true,
       })
+      const next = decodeRound(requests, response, percent)
+      if (samples.length && next.readable.length !== requests.length)
+        throw Error(t("部分报告暂时不可读，请唤醒设备并重试。"))
       const batch = [...samples, next]
       setSamples(batch)
       setReference("")
       if (batch.length === 2) {
         const hits = common(batch[0], next)
-        if (hits.length === 1)
+        if (hits.length === 1) {
+          setReport(hits[0].report)
           change({
             offset: String(hits[0].offset),
             mask: hex(hits[0].mask),
@@ -495,6 +542,9 @@ function Wizard({ demo }: { demo: boolean }) {
             prefix: "",
             charging: false,
           })
+          setStep(2)
+          setNote(t("已找到匹配的电量数据。请保存并测试，核对实际电量。"))
+        }
       }
       return
     }
@@ -562,8 +612,17 @@ function Wizard({ demo }: { demo: boolean }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <Usb size={16} className="shrink-0 text-accent" aria-hidden />
       <strong className="min-w-0 max-w-full truncate">{draft.name}</strong>
-      <span className="text-xs text-muted">{reportName(report)}</span>
-      <span className="select-text font-mono text-xs text-muted">{ids(report)}</span>
+      {((step === 1 && (protocol || single)) || simulated) && (
+        <span className="text-xs text-muted">{reportName(report)}</span>
+      )}
+      {(confirm === "test" || confirm === "enable") && (
+        <span className="text-xs text-muted">{modelId(report)}</span>
+      )}
+      {confirm === "sample" && (
+        <span className="text-xs text-muted">
+          {modelId(report)} · {requests.length} {t("份只读报告")}
+        </span>
+      )}
     </div>
   )
   const canSample =
@@ -577,7 +636,7 @@ function Wizard({ demo }: { demo: boolean }) {
     !!chosen &&
     !active?.ambiguous &&
     !current?.enabled
-  const channels = candidates.filter((c) => reports(c).length)
+
   function next() {
     setNote("")
     setError("")
@@ -601,9 +660,7 @@ function Wizard({ demo }: { demo: boolean }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-48 flex-1 text-sm leading-6 text-muted">
-          {locked
-            ? t("演示模式仅预览，不保存配置或访问硬件。")
-            : t("为尚未识别的 USB 外设添加电量监测。")}
+          {locked ? t("演示模式仅预览，不保存配置或访问硬件。") : t("为尚未识别的 USB 外设添加电量监测。")}
         </p>
         <Button
           size="sm"
@@ -684,9 +741,9 @@ function Wizard({ demo }: { demo: boolean }) {
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-48 flex-1">
-                <Card.Title>{t("选择 USB 接口")}</Card.Title>
+                <Card.Title>{t("选择要添加的外设")}</Card.Title>
                 <p className={"mt-1 " + caption}>
-                  {t("接入接收器并唤醒设备。查找仅读取接口信息，已支持的设备自动排除。")}
+                  {t("已自动查找 USB 设备。插入接收器后，点「查找设备」刷新列表。")}
                 </p>
               </div>
               <Button
@@ -707,7 +764,7 @@ function Wizard({ demo }: { demo: boolean }) {
             {channels.length > 0 ? (
               <div role="group" aria-label={t("可用接口")} className="max-h-56 space-y-1 overflow-y-auto">
                 {channels.map((c, i) => {
-                  const selected = !!report && !simulated && ids(report) === ids(c)
+                  const selected = !!report && modelId(report) === modelId(c)
                   return (
                     <Button
                       key={ids(c) + i}
@@ -718,21 +775,19 @@ function Wizard({ demo }: { demo: boolean }) {
                         (selected ? "border-accent/50 bg-accent-soft" : "border-separator")
                       }
                       isDisabled={busy || c.ambiguous}
-                      onPress={() => pick(reports(c)[0], c)}
+                      onPress={() => pick(c.options[0], c)}
                     >
                       <Usb size={17} className="shrink-0" aria-hidden />
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium">{c.name || t("未命名设备")}</span>
                         <span className="block text-xs leading-5 text-muted">
-                          {ids(c)} ·{" "}
                           {c.ambiguous
                             ? t("接口重复，请断开相同设备再试。")
-                            : [
-                                c.inputIds.length ? "HID Input" : "",
-                                c.featureIds.length ? "HID Feature" : "",
-                              ]
-                                .filter(Boolean)
-                                .join(" / ")}
+                            : channels.some((other) => other !== c && other.name === c.name) ||
+                                !c.name ||
+                                c.name === "USB HID"
+                              ? modelId(c)
+                              : t("自动识别电量")}
                         </span>
                       </span>
                       {selected ? (
@@ -765,72 +820,25 @@ function Wizard({ demo }: { demo: boolean }) {
                 </div>
               </div>
             )}
-            {report && (
+            {
               <>
-                <p className={caption}>{t("两组编号分别标识设备型号和接口用途，已自动填入。")}</p>
-                <div className={columns}>
-                  {field(
-                    "name",
-                    t("设备名称"),
-                    t("显示在设备总览和托盘列表中。"),
-                    t("例如 会议耳机"),
-                    64,
-                  )}
-                  <SelectField
-                    value={draft.kind}
-                    label={t("设备类型")}
-                    hint={t("只影响分类和图标。")}
-                    options={modes}
-                    disabled={busy}
-                    change={(kind) => change({ kind })}
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <FlaskConical size={16} aria-hidden className="text-muted" />
+                  <span className="mr-auto text-sm font-medium">{t("试用示例")}</span>
+                  {types.map((mode) => (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      key={mode}
+                      isDisabled={busy}
+                      onPress={() => load(example(mode), "", true)}
+                    >
+                      {mode === "input" ? t("手柄 · Input") : t("接收器 · Feature")}
+                    </Button>
+                  ))}
                 </div>
-                <SelectField
-                  label={t("电量报告")}
-                  value={reportName(report)}
-                  options={options.map((r) => [reportName(r), reportName(r)])}
-                  hint={t(
-                    "Input 读取当前输入快照，Feature 读取功能报告。ID 区分报告，B 表示字节数。请按设备文档选择。",
-                  )}
-                  disabled={busy || (options.length < 2 && !!chosen)}
-                  change={(v) => {
-                    const option = options.find((r) => reportName(r) === v)
-                    if (option && option !== chosen) {
-                      reset()
-                      setReport(option)
-                      setReference("")
-                      setSamples([])
-                      setProtocol(false)
-                      setDirty(true)
-                      setDraft({
-                        ...fields(),
-                        name: draft.name,
-                        kind: draft.kind,
-                        interval: draft.interval,
-                      })
-                      setPacket("")
-                    }
-                  }}
-                />
               </>
-            )}
-            {!report && (
-              <div className="flex flex-wrap items-center gap-2">
-                <FlaskConical size={16} aria-hidden className="text-muted" />
-                <span className="mr-auto text-sm font-medium">{t("试用示例")}</span>
-                {types.map((mode) => (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    key={mode}
-                    isDisabled={busy}
-                    onPress={() => load(example(mode), "", true)}
-                  >
-                    {mode === "input" ? t("手柄 · Input") : t("接收器 · Feature")}
-                  </Button>
-                ))}
-              </div>
-            )}
+            }
           </>
         )}
         {step > 0 && report && deviceInfo}
@@ -839,57 +847,106 @@ function Wizard({ demo }: { demo: boolean }) {
             {simulated ? (
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-secondary p-3 text-sm">
                 <FlaskConical size={17} aria-hidden />
-                <span className="min-w-40 flex-1">
-                  {t("示例仅用于模拟解析，不会访问 USB 或保存配置。")}
-                </span>
+                <span className="min-w-40 flex-1">{t("示例仅用于模拟解析，不会访问 USB 或保存配置。")}</span>
                 <Button variant="outline" size="sm" onPress={() => load()}>
                   {t("返回设备列表")}
                 </Button>
               </div>
             ) : (
-              <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  isDisabled={busy || locked || !!current?.enabled}
-                  aria-pressed={!protocol}
-                  variant={protocol ? "ghost" : "secondary"}
-                  onPress={() => {
-                    if (!protocol) return
-                    setProtocol(false)
-                    reset()
-                    setSamples([])
-                    setReference("")
-                  }}
-                >
-                  {t("比对读数")}
-                </Button>
-                <Button
-                  size="sm"
-                  isDisabled={busy}
-                  aria-pressed={protocol}
-                  variant={protocol ? "secondary" : "ghost"}
-                  onPress={() => {
-                    setProtocol(true)
-                    reset()
-                  }}
-                >
-                  {t("已有协议")}
-                </Button>
-              </div>
+              <>
+                <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    isDisabled={busy || locked || !!current?.enabled}
+                    aria-pressed={!protocol}
+                    variant={protocol ? "ghost" : "secondary"}
+                    onPress={() => {
+                      if (!protocol) return
+                      setProtocol(false)
+                      setSingle(false)
+                      reset()
+                      setSamples([])
+                      setReference("")
+                    }}
+                  >
+                    {t("比对读数")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    isDisabled={busy}
+                    aria-pressed={protocol}
+                    variant={protocol ? "secondary" : "ghost"}
+                    onPress={() => {
+                      setProtocol(true)
+                      reset()
+                    }}
+                  >
+                    {t("高级设置")}
+                  </Button>
+                </div>
+                {report && (
+                  <details key={String(protocol)} open={protocol || single || tooMany} className="text-sm">
+                    <summary className="cursor-pointer text-muted">{t("指定报告（可选）")}</summary>
+                    <div className="mt-3 space-y-2">
+                      <SelectField
+                        label={t("电量报告")}
+                        value={keyOf(report)}
+                        options={options.map((r) => [keyOf(r), keyOf(r)])}
+                        hint={t(
+                          "Input 读取当前输入快照，Feature 读取功能报告。ID 区分报告，B 表示字节数。请按设备文档选择。",
+                        )}
+                        disabled={busy || (options.length < 2 && !!chosen)}
+                        change={(v) => {
+                          const option = options.find((r) => keyOf(r) === v)
+                          if (option && option !== chosen) {
+                            reset()
+                            setReport(option)
+                            setReference("")
+                            setSamples([])
+                            setSingle(true)
+                            setDirty(true)
+                            setDraft({
+                              ...fields(),
+                              name: draft.name,
+                              kind: draft.kind,
+                              interval: draft.interval,
+                            })
+                            setPacket("")
+                          }
+                        }}
+                      />
+                      {!protocol && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          isDisabled={busy}
+                          onPress={() => {
+                            setSamples([])
+                            setSingle(!single)
+                            reset()
+                          }}
+                        >
+                          {single ? t("恢复自动比对") : t("只比对所选报告")}
+                        </Button>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </>
             )}
-            {!protocol ? (
+            {tooMany && !protocol ? (
+              <p className={caption}>{t("报告超过 12 份，请按设备说明指定一份报告，或导入配置。")}</p>
+            ) : !protocol ? (
               <div className="space-y-4">
                 <p className="text-sm leading-6">
-                  {t("查看厂商软件或设备屏幕上的实际电量，填写后比对一次。等电量变化后再比对一次。")}
+                  {samples.length === 1 && samples[0].matches.length
+                    ? t("等电量变化后，输入新的百分比，再比对一次。")
+                    : t("输入设备屏幕或厂商软件显示的电量。需要比对两次，第二次请等电量变化后再操作。")}
                 </p>
                 {samples.length > 0 && (
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     {samples.map((sample) => (
-                      <Chip
-                        key={sample.percent}
-                        size="sm"
-                        color={sample.matches.length ? "accent" : "default"}
-                      >
+                      <Chip key={sample.percent} size="sm" color={sample.matches.length ? "accent" : "default"}>
                         {sample.percent}% · {sample.matches.length} {t("处匹配")}
                       </Chip>
                     ))}
@@ -935,13 +992,12 @@ function Wizard({ demo }: { demo: boolean }) {
                 )}
                 {samples.length === 2 && matches.length === 1 ? (
                   <p className="rounded-xl bg-success-soft p-3 text-sm text-success-soft-foreground">
-                    {t("两次比对命中同一处数据，已填入推荐电量位置。请实测核对。")} {matches[0].offset} ·{" "}
-                    {hex(matches[0].mask)}
+                    {t("已找到匹配的电量数据。请保存并测试，核对实际电量。")}
                   </p>
                 ) : (
                   <p className={caption}>
                     {samples[0]?.matches.length === 0 || samples.length === 2
-                      ? t("未能唯一确定电量位置。请更换报告，或按已知协议填写规则。")
+                      ? t("没有找到唯一结果。请核对电量再试，或导入同型号配置。")
                       : t("两次电量必须不同，均为 1 至 100 的整数。只适用于直接上报百分比的设备。")}
                   </p>
                 )}
@@ -977,9 +1033,7 @@ function Wizard({ demo }: { demo: boolean }) {
                   </Button>
                 </div>
                 <p className={caption}>
-                  {t(
-                    "填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。",
-                  )}
+                  {t("填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。")}
                 </p>
                 {preview && <Result r={preview} simulated charging={draft.charging} />}
                 <div className="grid grid-cols-2 gap-4 border-t border-separator pt-4 @3xl:grid-cols-4">
@@ -1025,6 +1079,17 @@ function Wizard({ demo }: { demo: boolean }) {
         {step === 2 && report && (
           <>
             <div className={columns}>
+              {field("name", t("设备名称"), t("显示在设备总览和托盘列表中。"), t("例如 会议耳机"), 64)}
+              <SelectField
+                value={draft.kind}
+                label={t("设备类型")}
+                hint={t("只影响分类和图标。")}
+                options={modes}
+                disabled={busy}
+                change={(kind) => change({ kind })}
+              />
+            </div>
+            <div className={columns}>
               {field(
                 "interval",
                 t("读取间隔（秒）"),
@@ -1036,10 +1101,7 @@ function Wizard({ demo }: { demo: boolean }) {
                   <ShieldCheck size={16} />
                   {t("只读监测")}
                 </h3>
-                <p className={"mt-1 " + caption}>
-                  {t("电量位置")} {draft.offset} · {t("电量掩码")} {draft.mask} · {draft.min} –{" "}
-                  {draft.max}
-                </p>
+
                 <p className={caption}>{t("测试读数与实际电量一致后，再启用自动读取。")}</p>
               </div>
             </div>
@@ -1086,7 +1148,7 @@ function Wizard({ demo }: { demo: boolean }) {
             {note}
           </p>
         )}
-        {report && !simulated && (
+        {report && !simulated && step > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-4">
             {step > 0 && (
               <Button
@@ -1094,7 +1156,8 @@ function Wizard({ demo }: { demo: boolean }) {
                 isDisabled={busy}
                 onPress={() => {
                   reset()
-                  setStep(step - 1)
+                  if (step === 1) load()
+                  else setStep(1)
                 }}
               >
                 <ArrowLeft size={15} />
@@ -1103,7 +1166,7 @@ function Wizard({ demo }: { demo: boolean }) {
             )}
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {busy && <Spinner size="sm" />}
-              {step < 2 ? (
+              {step === 1 && !allowed ? null : step < 2 ? (
                 <Button
                   isDisabled={busy || !chosen || active?.ambiguous || (step === 1 && !allowed)}
                   onPress={next}
@@ -1231,7 +1294,7 @@ function Wizard({ demo }: { demo: boolean }) {
                     load(next)
                     setImporting(false)
                     setRaw("")
-                    setNote(t("已导入，请核对设备型号和报告信息。"))
+                    setNote(t("已导入，请核对设备型号并测试。"))
                   })
                 }
               >

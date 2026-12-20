@@ -9,8 +9,31 @@ const labels: Record<string, string> = {
   切换浅色模式: "Switch to light mode",
   切换深色模式: "Switch to dark mode",
   外观模式: "Appearance",
-  "最低在线电量降至此值时，电池图标显示感叹号。提醒需单独设置。":
-    "An exclamation mark appears when the lowest online battery reaches this level. Alerts are set separately.",
+  电量不足: "Very low",
+  即将耗尽: "Almost empty",
+  低电量阈值: "Battery thresholds",
+  低电量通知: "Low battery notifications",
+  恢复默认: "Reset",
+  预览: "Preview",
+  预览效果: "Preview",
+  可设: "Range",
+  无线键盘: "Wireless keyboard",
+  浅色和深色托盘预览: "Tray icons on light and dark backgrounds",
+  "全局低电通知已关闭，图标仍会更新。":
+    "Low battery notifications are off for all devices. Icons will still update.",
+  "仅关闭此设备的低电通知，图标仍显示全局档位。":
+    "Only this device’s low battery alerts are off. Its icon uses global thresholds.",
+  "无法生成托盘预览，请重新打开设置。": "Unable to preview the icons. Reopen Settings to try again.",
+  "从上到下逐档降低。调整后自动保存。": "Set three decreasing thresholds. Changes save automatically.",
+  "查看托盘图标与通知示例，不会发送通知。":
+    "Preview the tray icon and a sample notification without sending it.",
+  "放电时每档提醒一次。关闭后，托盘图标仍随电量变化。":
+    "Notify once per level while discharging. The icon always reflects battery levels.",
+  跟随全局: "Use defaults",
+  自定义: "Custom",
+  静音提醒: "Mute",
+  全局阈值: "Default levels",
+  "填 0 关闭充电目标提醒。": "Enter 0 to disable the charging target.",
   设备总览: "Dashboard",
   电量历史: "Battery history",
   自定义设备: "Custom devices",
@@ -49,8 +72,6 @@ const labels: Record<string, string> = {
   排序: "Order",
   低电提醒: "Low battery alert",
   充电目标提醒: "Charge target alert",
-  "填 0 关闭提醒，低电提醒留空则跟随全局设置。":
-    "Use 0 to disable. Leave the low battery threshold blank to use the default.",
   隐藏设备并停用提醒: "Hide and silence alerts",
   空闲时保持连接: "Keep connected when idle",
   移除设备: "Remove device",

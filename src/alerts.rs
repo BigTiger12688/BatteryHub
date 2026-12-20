@@ -14,13 +14,35 @@ pub enum Alert {
     Today,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Severity {
+pub const DEFAULT_LEVELS: [i32; 3] = [20, 10, 5];
+
+pub fn validate_levels([a, b, c]: [i32; 3]) -> Result<(), &'static str> {
+    if 100 >= a && a > b && b > c && c >= 1 {
+        Ok(())
+    } else {
+        Err("三级电量必须在 1% 至 100% 之间，且一级大于二级、二级大于三级")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
     #[default]
     Normal,
     Low,
     Critical,
     Emergency,
+}
+
+impl Severity {
+    /// Compare the most urgent limit first, including its exact boundary.
+    pub fn at(percent: i32, [a, b, c]: [i32; 3]) -> Self {
+        match percent {
+            0..=100 if percent <= c => Self::Emergency,
+            0..=100 if percent <= b => Self::Critical,
+            0..=100 if percent <= a => Self::Low,
+            _ => Self::Normal,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -37,13 +59,12 @@ pub struct Alerts {
 }
 
 impl Alerts {
-    /// Feed each observation once. Nonpositive thresholds or charge limits disable
-    /// those alerts. A jump across multiple levels only emits the most urgent one.
+    /// A jump across multiple levels only emits the most urgent one.
     pub fn evaluate(
         &mut self,
         device: &Device,
-        threshold: i32,
-        tiers: bool,
+        levels: [i32; 3],
+        low_enabled: bool,
         full: bool,
         charge_limit: i32,
         hidden: bool,
@@ -55,7 +76,6 @@ impl Alerts {
             self.states.pop_first();
         }
         let state = self.states.entry(device.key.clone()).or_default();
-        let low_enabled = (1..=100).contains(&threshold);
         let limit_enabled = (1..100).contains(&charge_limit);
         if !low_enabled {
             state.severity = Severity::Normal;
@@ -99,18 +119,16 @@ impl Alerts {
 
         state.full = false;
         state.limit = false;
-        if !low_enabled || level > threshold + 10 {
+        if !low_enabled || level > levels[0] + 10 {
             state.severity = Severity::Normal;
             return None;
         }
-        let (severity, alert) = if tiers && level <= 5 {
-            (Severity::Emergency, Alert::Emergency)
-        } else if tiers && threshold > 10 && level <= 10 {
-            (Severity::Critical, Alert::Critical)
-        } else if level <= threshold {
-            (Severity::Low, Alert::Low)
-        } else {
-            return None;
+        let severity = Severity::at(level, levels);
+        let alert = match severity {
+            Severity::Normal => return None,
+            Severity::Low => Alert::Low,
+            Severity::Critical => Alert::Critical,
+            Severity::Emergency => Alert::Emergency,
         };
         if severity > state.severity {
             state.severity = severity;
@@ -138,7 +156,16 @@ mod tests {
     #[test]
     fn levels_are_once_per_discharge_and_skip_lower_priorities() {
         let mut alerts = Alerts::default();
-        let mut at = |percent| alerts.evaluate(&reading(percent, false), 20, true, true, 80, false);
+        let mut at = |percent| {
+            alerts.evaluate(
+                &reading(percent, false),
+                DEFAULT_LEVELS,
+                true,
+                true,
+                80,
+                false,
+            )
+        };
         assert_eq!(at(21), None);
         assert_eq!(at(20), Some(Alert::Low));
         assert_eq!(at(30), None);
@@ -155,9 +182,9 @@ mod tests {
     #[test]
     fn invalid_and_missing_readings_cannot_trigger_or_rearm() {
         let mut alerts = Alerts::default();
-        let mut evaluate = |d: Device| alerts.evaluate(&d, 20, false, true, 80, false);
+        let mut evaluate = |d: Device| alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 80, false);
         assert_eq!(evaluate(reading(-1, false)), None);
-        assert_eq!(evaluate(reading(0, false)), Some(Alert::Low));
+        assert_eq!(evaluate(reading(0, false)), Some(Alert::Emergency));
         assert_eq!(evaluate(reading(105, false)), None);
         let mut stale = reading(100, true);
         stale.connected = false;
@@ -167,35 +194,58 @@ mod tests {
         assert_eq!(evaluate(stale), None);
         assert_eq!(evaluate(reading(3, false)), None);
         assert_eq!(evaluate(reading(4, true)), None);
-        assert_eq!(evaluate(reading(4, false)), Some(Alert::Low));
+        assert_eq!(evaluate(reading(4, false)), Some(Alert::Emergency));
     }
 
     #[test]
     fn hidden_disabled_and_independent_device_rules() {
         let mut alerts = Alerts::default();
         let mut d = reading(10, false);
-        assert_eq!(alerts.evaluate(&d, 10, true, false, 0, true), None);
+        assert_eq!(alerts.evaluate(&d, [10, 8, 2], true, false, 0, true), None);
         assert_eq!(
-            alerts.evaluate(&d, 10, true, false, 0, false),
+            alerts.evaluate(&d, [10, 8, 2], true, false, 0, false),
             Some(Alert::Low)
         );
-        assert_eq!(alerts.evaluate(&d, -1, true, false, 0, false), None);
         assert_eq!(
-            alerts.evaluate(&d, 20, true, false, 0, false),
+            alerts.evaluate(&d, DEFAULT_LEVELS, false, false, 0, false),
+            None
+        );
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, false, 0, false),
             Some(Alert::Critical)
         );
         d.key = "headset".into();
         assert_eq!(
-            alerts.evaluate(&d, 20, true, false, 0, false),
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, false, 0, false),
             Some(Alert::Critical)
         );
     }
 
     #[test]
-    fn charge_crossings_require_a_previous_value() {
+    fn custom_boundaries_are_inclusive_and_do_not_repeat_when_bouncing() {
         let mut alerts = Alerts::default();
         let mut at =
-            |p, charging| alerts.evaluate(&reading(p, charging), 20, true, true, 80, false);
+            |percent| alerts.evaluate(&reading(percent, false), [43, 17, 2], true, false, 0, false);
+        assert_eq!(at(44), None);
+        assert_eq!(at(43), Some(Alert::Low));
+        assert_eq!(at(43), None);
+        assert_eq!(at(18), None);
+        assert_eq!(at(17), Some(Alert::Critical));
+        assert_eq!(at(24), None);
+        assert_eq!(at(16), None);
+        assert_eq!(at(2), Some(Alert::Emergency));
+        assert_eq!(at(1), None);
+        assert_eq!(at(0), None);
+        assert_eq!(Severity::at(-1, DEFAULT_LEVELS), Severity::Normal);
+        assert_eq!(Severity::at(100, [100, 99, 98]), Severity::Low);
+    }
+
+    #[test]
+    fn charge_crossings_require_a_previous_value() {
+        let mut alerts = Alerts::default();
+        let mut at = |p, charging| {
+            alerts.evaluate(&reading(p, charging), DEFAULT_LEVELS, true, true, 80, false)
+        };
         assert_eq!(at(100, true), None);
         assert_eq!(at(99, true), None);
         assert_eq!(at(100, true), None);

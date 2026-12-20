@@ -1,4 +1,27 @@
 export const profileLabels: Record<string, string> = {
+  自动识别电量: "Detect battery level",
+  "请选择同一设备的 1 至 12 份不同报告": "Choose 1 to 12 distinct reports on a single device.",
+  "确认只读比对？": "Compare battery levels now?",
+  "部分报告暂时不可读，请唤醒设备并重试。":
+    "Some reports are temporarily unavailable. Wake the device and retry.",
+  "已找到匹配的电量数据。请保存并测试，核对实际电量。":
+    "Battery data found. Save and test to check the actual level.",
+  份只读报告: "read-only reports",
+  选择要添加的外设: "Select your device",
+  "已自动查找 USB 设备。插入接收器后，点「查找设备」刷新列表。":
+    "USB devices are detected when this page opens. Use Find devices after plugging in a receiver.",
+  高级设置: "Advanced",
+  "指定报告（可选）": "Choose a specific report (optional)",
+  恢复自动比对: "Compare automatically",
+  只比对所选报告: "Compare only this report",
+  "报告超过 12 份，请按设备说明指定一份报告，或导入配置。":
+    "More than 12 reports. Choose one using the device documentation or import a profile.",
+  "等电量变化后，输入新的百分比，再比对一次。":
+    "Wait for the battery level to change, then compare the new percentage.",
+  "输入设备屏幕或厂商软件显示的电量。需要比对两次，第二次请等电量变化后再操作。":
+    "Enter the percentage on the device or its app. Compare again after the battery level changes.",
+  "没有找到唯一结果。请核对电量再试，或导入同型号配置。":
+    "No unique result. Check the level or import a profile for the same model.",
   添加设备: "Add device",
   请确认本次只读比对: "Confirm this one-time read first.",
   "请填写设备当前显示的 1 至 100 的整数电量": "Enter a whole number from 1 to 100 shown on your device.",
@@ -44,8 +67,8 @@ export const profileLabels: Record<string, string> = {
   "暂停电量监测？": "Pause battery monitoring?",
   "仅比对你提供的电量值，不显示原始报告，也不会启动定时读取。":
     "Only the supplied level is checked. Raw data stays private and scheduled reads remain off.",
-  "保存后的配置默认停用。只读取所选报告一次，请先确认它是电量报告。":
-    "A saved profile starts paused. Confirm this is a battery report before the single test read.",
+  "确认设备无误后，只测试一次。测试成功后仍需手动启用监测。":
+    "Check the selected device before the single test read. Monitoring stays paused until you enable it.",
   "修改后的配置将在实机验证通过后才能再次启用。":
     "Retest the updated profile on the device before enabling it again.",
   "只删除本机的这份配置，此操作无法撤销。": "This permanently deletes this local profile.",
@@ -162,6 +185,6 @@ export const profileLabels: Record<string, string> = {
   "仅支持 HID Input 和 HID Feature，最大 8 KB。":
     "Only HID Input and HID Feature are supported. Maximum size 8 KB.",
   "请在桌面应用中验证并导入。": "Validate and import in the desktop app.",
-  "已导入，请核对设备型号和报告信息。": "Imported. Verify the model and report details.",
+  "已导入，请核对设备型号并测试。": "Imported. Check the model and test your device.",
   验证并导入: "Validate and import",
 }

@@ -1,5 +1,5 @@
 //! Custom USB battery profiles. Discovery reads descriptors only. A sample
-//! compares a single vendor-defined report against a known battery percentage
+//! compares selected vendor-defined reports against a known battery percentage
 //! in memory. Never stream events or return raw reports to the webview.
 use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
 use serde::{Deserialize, Serialize};
@@ -223,9 +223,6 @@ fn packet(text: &str) -> Result<Vec<u8>> {
 #[derive(Default)]
 struct State {
     records: Vec<Record>,
-    // Keep old profiles on disk for users who need to roll back. Never expose
-    // them to the poller, the discovery filters or the command bridge.
-    retired: Vec<Value>,
     verified: BTreeSet<String>,
     cache: BTreeMap<String, (Instant, Device)>,
 }
@@ -278,37 +275,20 @@ fn load() -> Result<State> {
 }
 
 fn decode_store(bytes: &[u8]) -> Result<State> {
-    let raw: Vec<Value> = serde_json::from_slice(bytes)
+    let records: Vec<Record> = serde_json::from_slice(bytes)
         .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
-    let mut state = State::default();
-    for mut entry in raw {
-        if matches!(
-            entry["profile"]["source"]["type"].as_str(),
-            Some("manual" | "heart")
-        ) {
-            entry["enabled"] = Value::Bool(false);
-            state.retired.push(entry);
-        } else {
-            let record = serde_json::from_value(entry)
-                .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
-            state.records.push(record);
-        }
-    }
-    check_records(&state.records)?;
-    Ok(state)
+    check_records(&records)?;
+    Ok(State {
+        records,
+        ..State::default()
+    })
 }
 
-fn store_bytes(records: &[Record], retired: &[Value]) -> Result<Vec<u8>> {
-    let mut entries: Vec<_> = records.iter().map(|r| json!(r)).collect();
-    entries.extend_from_slice(retired);
-    serde_json::to_vec_pretty(&entries).map_err(|e| e.to_string())
-}
-
-fn persist(records: &[Record], retired: &[Value]) -> Result<()> {
+fn persist(records: &[Record]) -> Result<()> {
     let path = crate::monitor::data_dir();
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let tmp = path.join(format!("profiles.{}.tmp", new_id()));
-    let data = store_bytes(records, retired)?;
+    let data = serde_json::to_vec_pretty(records).map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_STORE {
         return Err("配置过大".into());
     }
@@ -372,11 +352,11 @@ impl State {
         &mut self,
         action: &str,
         data: &Value,
-        write: impl FnOnce(&[Record], &[Value]) -> Result<()>,
+        write: impl FnOnce(&[Record]) -> Result<()>,
     ) -> Result<Value> {
         let next = self.replace(action, data)?;
         // A failed disk write must leave the previous binding and read intact.
-        write(&next, &self.retired)?;
+        write(&next)?;
         if let Some(id) = data["id"].as_str() {
             self.cache.remove(id);
             self.verified.remove(id);
@@ -776,7 +756,7 @@ impl Sample {
         Ok(json!({"percent":self.percent,"matches":matches}))
     }
 
-    fn run(self, api: &HidApi) -> Result<Value> {
+    fn run(self, api: &HidApi, deadline: Instant) -> Result<Value> {
         let pair = (self.vid, self.pid);
         // The caller opts into one comparison. This does not verify any
         // stored rule or give the application permission to start polling.
@@ -790,15 +770,60 @@ impl Sample {
         })? {
             return Err("正在监测该设备，请先停用原配置再比对".into());
         }
-        let _guard = Sampling::start(pair)?;
         let bytes = read_report(
             api,
             &self.layout(),
             matches!(self.mode, SampleMode::Input),
-            || true,
+            || Instant::now() < deadline,
         )?;
         self.compare(&bytes)
     }
+}
+
+// One consent covers only the listed vendor reports on one product. Validate
+// the entire request before any read and recheck the live descriptor per ID.
+fn sample_batch(data: Value) -> Result<Vec<Sample>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Batch {
+        reports: Vec<Value>,
+        percent: u8,
+        confirm: bool,
+    }
+    let batch: Batch =
+        serde_json::from_value(data).map_err(|_| "无法识别报告信息，请重新查找并选择设备")?;
+    if !(1..=12).contains(&batch.reports.len()) {
+        return Err("请选择同一设备的 1 至 12 份不同报告".into());
+    }
+    let mut product = None;
+    let mut ids = BTreeSet::new();
+    batch
+        .reports
+        .into_iter()
+        .map(|mut data| {
+            let obj = data
+                .as_object_mut()
+                .ok_or("无法识别报告信息，请重新查找并选择设备")?;
+            if obj.insert("percent".into(), json!(batch.percent)).is_some()
+                || obj.insert("confirm".into(), json!(batch.confirm)).is_some()
+            {
+                return Err("无法识别报告信息，请重新查找并选择设备".into());
+            }
+            let sample = Sample::parse(data)?;
+            let pair = (sample.vid, sample.pid);
+            if *product.get_or_insert(pair) != pair
+                || !ids.insert((
+                    sample.usage_page,
+                    sample.usage,
+                    matches!(sample.mode, SampleMode::Input),
+                    sample.report_id,
+                ))
+            {
+                return Err("请选择同一设备的 1 至 12 份不同报告".into());
+            }
+            Ok(sample)
+        })
+        .collect()
 }
 
 // The desktop's ordinary experimental scanner checks configured() before
@@ -917,8 +942,31 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         "list" => with_state(|s| Ok(json!(s.records))),
         "candidates" => bounded(|api| Ok(list_candidates(api))),
         "sample" => {
-            let sample = Sample::parse(data)?;
-            bounded(move |api| sample.run(api))
+            let requests = sample_batch(data)?;
+            let deadline = Instant::now() + Duration::from_millis(1600);
+            bounded(move |api| {
+                // sample_batch validated a nonempty list for one model. Keep
+                // experimental polling away until the entire batch is done.
+                let _guard = Sampling::start((requests[0].vid, requests[0].pid))?;
+                let mut results = Vec::with_capacity(requests.len());
+                for sample in requests {
+                    if Instant::now() >= deadline {
+                        return Err("设备读取超时".into());
+                    }
+                    match sample.run(api, deadline) {
+                        Ok(item) => results.push(item),
+                        // A device may declare a report it does not implement.
+                        Err(e) if e == "设备不支持读取所选报告或正在被占用" => {
+                            results.push(Value::Null)
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                if results.iter().all(Value::is_null) {
+                    return Err("设备不支持读取所选报告或正在被占用".into());
+                }
+                Ok(Value::Array(results))
+            })
         }
         "read" => {
             if data["confirm"] != true {
@@ -1040,9 +1088,6 @@ mod tests {
             obj["source"]["vid"] = json!(0x3547);
             obj["source"]["pid"] = json!(pid);
             assert!(parse_profile(&json!({"profile":obj})).is_err());
-            obj["source"] = json!({"type":"heart","pid":pid});
-            obj["kind"] = json!("microphone");
-            assert!(parse_profile(&json!({"profile":obj})).is_err());
         }
     }
 
@@ -1083,19 +1128,16 @@ mod tests {
         let data = json!({"id":r.id,"confirm":true,"enabled":true});
         assert!(s.replace("toggle", &data).is_err());
         s.verified.insert(r.id.clone());
-        s.apply("toggle", &data, |_, _| Ok(())).unwrap();
+        s.apply("toggle", &data, |_| Ok(())).unwrap();
         assert!(s.records[0].enabled);
         assert!(!s.verified.contains(&r.id));
         s.verified.insert(r.id.clone());
         s.cache.insert(r.id.clone(), (Instant::now(), r.offline()));
         let edit = json!({"id":r.id,"profile":sample()});
-        assert!(
-            s.apply("save", &edit, |_, _| Err("disk full".into()))
-                .is_err()
-        );
+        assert!(s.apply("save", &edit, |_| Err("disk full".into())).is_err());
         assert!(s.records[0].enabled);
         assert!(s.cache.contains_key(&r.id));
-        s.apply("save", &edit, |_, _| Ok(())).unwrap();
+        s.apply("save", &edit, |_| Ok(())).unwrap();
         assert!(s.cache.is_empty());
         assert!(s.replace("toggle", &data).is_err());
         assert!(!s.records[0].enabled);
@@ -1172,8 +1214,6 @@ mod tests {
             ("percent", json!(101)),
             ("percent", json!(45.5)),
             ("type", json!("output")),
-            ("type", json!("heart")),
-            ("type", json!("manual")),
             ("usagePage", json!(1)),
             ("length", json!(257)),
             ("request", json!([85, 170])),
@@ -1211,32 +1251,40 @@ mod tests {
     }
 
     #[test]
-    fn retired_types_neither_block_valid_rules_nor_enter_active_state() {
+    fn saved_rules_follow_the_same_schema_as_imports() {
         let enabled = Record {
             id: "abcd".into(),
             enabled: true,
             profile: sample(),
         };
-        let mut retired1 = json!(enabled);
-        retired1["profile"]["source"] = json!({"type":"manual","charging":true,"percent":65});
-        let mut retired2 = json!(enabled);
-        retired2["profile"]["source"] = json!({"type":"heart","pid":0x0411});
-        let raw = json!([retired1, enabled, retired2]).to_string();
-        let state = decode_store(raw.as_bytes()).unwrap();
-        assert_eq!(state.records, vec![enabled.clone()]);
-        assert_eq!(state.retired.len(), 2);
-        for entry in &state.retired {
-            assert_eq!(entry["enabled"], false);
-            assert!(parse_profile(&json!({"profile":entry["profile"]})).is_err());
-            assert_eq!(
-                command("validate", json!({"json":entry["profile"].to_string()})).unwrap_err(),
-                "仅支持 HID Input 和 HID Feature，最大 8 KB。"
-            );
-        }
-        let roundtrip = store_bytes(&state.records, &state.retired).unwrap();
-        let reloaded = decode_store(&roundtrip).unwrap();
-        assert_eq!(reloaded.records, vec![enabled]);
-        assert_eq!(reloaded.retired, state.retired);
+        let raw = json!([enabled]).to_string();
+        assert_eq!(decode_store(raw.as_bytes()).unwrap().records, vec![enabled]);
         assert!(decode_store(b"[{}]").is_err());
+    }
+
+    #[test]
+    fn batch_requires_unique_reports_one_product_and_explicit_consent() {
+        let mut a = request();
+        a.as_object_mut().unwrap().remove("percent");
+        a.as_object_mut().unwrap().remove("confirm");
+        let mut b = a.clone();
+        b["type"] = json!("input");
+        let batch = |reports: Value| json!({"reports":reports,"percent":75,"confirm":true});
+        let valid = batch(json!([a, b]));
+        assert_eq!(sample_batch(valid.clone()).unwrap().len(), 2);
+        assert!(sample_batch(batch(json!([a, a]))).is_err());
+        assert!(sample_batch(batch(json!([]))).is_err());
+        let mut missing = valid.clone();
+        missing["confirm"] = json!(false);
+        assert!(sample_batch(missing).is_err());
+        let mut mixed = valid;
+        mixed["reports"][1]["pid"] = json!(43982);
+        assert!(sample_batch(mixed).is_err());
+        let mut reports = Vec::new();
+        for id in 0..=12 {
+            a["reportId"] = json!(id);
+            reports.push(a.clone());
+        }
+        assert!(sample_batch(batch(json!(reports))).is_err());
     }
 }

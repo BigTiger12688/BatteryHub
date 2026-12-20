@@ -1,23 +1,23 @@
 import { invoke } from "@tauri-apps/api/core"
 
+export type Levels = [number, number, number]
 export type Preference = {
   alias: string
   hidden: boolean
   keep_connected: boolean
-  threshold: number | null
+  levels: Levels | null
   charge_limit: number
   order: number
 }
 export type Settings = {
   interval: number
-  threshold: number
-  tiers: boolean
+  levels: Levels
+  low_alerts: boolean
   full: boolean
   record: boolean
   dark: boolean | null
   hover: boolean
   pinned: boolean
-  tray_low: number
   hover_percent: boolean
   experimental: boolean
   ignored: [number, number][]

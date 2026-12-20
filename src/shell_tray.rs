@@ -1,5 +1,6 @@
 //! One Windows notification-area icon, shared by the meter, popup menu and
 //! battery notifications. The hover WebView is created once by the desktop.
+use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use std::{
     cell::Cell,
     time::{Duration, Instant},
@@ -35,15 +36,15 @@ const SIDE: usize = 32;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Meter {
     pct: Option<u8>,
-    alert: bool,
+    severity: Severity,
 }
 
 impl Meter {
-    fn from_level(level: Option<i32>, low: i32) -> Self {
+    fn from_level(level: Option<i32>, levels: [i32; 3]) -> Self {
         let pct = level.filter(|v| (0..=100).contains(v)).map(|n| n as u8);
         Self {
             pct,
-            alert: pct.is_some_and(|n| i32::from(n) <= low.clamp(1, 100)),
+            severity: Severity::at(level.unwrap_or(-1), levels),
         }
     }
 
@@ -58,7 +59,7 @@ impl Meter {
         let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
         // A dark outside edge and a white well keep the battery legible on
         // both light and dark taskbars, independent of the app theme.
-        let end = 2. + 10. * f32::from(self.pct.unwrap_or_default()) / 100.;
+        let end = 2. + 10.5 * f32::from(self.pct.unwrap_or_default()) / 100.;
         for row in 0..SIDE {
             for col in 0..SIDE {
                 let mut hits = 0u16;
@@ -67,32 +68,71 @@ impl Meter {
                     for i in 0..4 {
                         let x = ((col * 4 + i) as f32 + 0.5) / 8.;
                         let y = ((row * 4 + j) as f32 + 0.5) / 8. - 8.;
-                        let shell = rounded(x - 7., y, 7., 6., 2.6);
-                        let tip = rounded(x - 15., y, 1., 2.45, 0.8);
+                        // Use the entire 16 px slot but keep a landscape
+                        // silhouette. Reusing a square outline squeezes the fill.
+                        let shell = rounded(x - 7.25, y, 7.25, 5., 2.);
+                        let tip = rounded(x - 15.25, y, 0.75, 2., 0.6);
                         if !shell && !tip {
                             continue;
                         }
-                        let well = rounded(x - 7., y, 6., 5., 1.7);
-                        let fill = rounded(x - 7., y, 5., 4., 0.85) && x < end;
-                        // Place the mark on the larger side of the fill
-                        // boundary, so it never obscures the actual level.
-                        let inverted = end >= 7.;
-                        let mark_x = if inverted { 4.5 } else { 9. };
-                        let mark = if self.alert {
-                            rounded(x - mark_x, y + 1.5, 1., 2.5, 0.55)
-                                || rounded(x - mark_x, y - 3., 1., 1., 0.85)
-                        } else {
-                            self.pct.is_none() && (x - 7. + y).abs() < 1.1 && y.abs() < 3.5
-                        };
-                        gray += if tip {
+                        let well = rounded(x - 7.25, y, 6.25, 4., 1.1);
+                        // Only the ordinary battery uses the entire width for
+                        // fill. Low keeps a left-hand gauge and a small mark.
+                        // Critical uses a centered, bold mark. Emergency flips
+                        // the well to black, retaining a white insulating ring.
+                        let dark = 24;
+                        let white = 255;
+                        let ink = if tip {
                             126
-                        } else if mark {
-                            if inverted { 255 } else { 24 }
-                        } else if !well || fill {
-                            24
+                        } else if !well {
+                            dark
                         } else {
-                            255
+                            let fill = rounded(x - 7.25, y, 5.25, 3., 0.7);
+                            let large = rounded(x - 7., y + 1.4, 1.55, 2.1, 0.5)
+                                || rounded(x - 7., y - 2.65, 1.3, 1., 0.85);
+                            let small = rounded(x - 10., y + 1.25, 1., 1.8, 0.4)
+                                || rounded(x - 10., y - 2.35, 1., 0.85, 0.7);
+                            let reversed = rounded(x - 7., y + 1.15, 1.2, 1.45, 0.35)
+                                || rounded(x - 7., y - 1.95, 1.2, 0.75, 0.65);
+                            match self.severity {
+                                Severity::Emergency => {
+                                    if reversed || !rounded(x - 7.25, y, 5.5, 3.25, 0.65) {
+                                        white
+                                    } else {
+                                        dark
+                                    }
+                                }
+                                Severity::Critical => {
+                                    if large {
+                                        dark
+                                    } else {
+                                        white
+                                    }
+                                }
+                                Severity::Low => {
+                                    if small || (fill && x < end.min(6.5)) {
+                                        dark
+                                    } else {
+                                        white
+                                    }
+                                }
+                                Severity::Normal if self.pct.is_none() => {
+                                    if (x - 7.25 + y * 1.27).abs() < 1.1 && y.abs() < 2.85 {
+                                        dark
+                                    } else {
+                                        white
+                                    }
+                                }
+                                Severity::Normal => {
+                                    if fill && x < end {
+                                        dark
+                                    } else {
+                                        white
+                                    }
+                                }
+                            }
                         };
+                        gray += ink;
                         hits += 1;
                     }
                 }
@@ -102,6 +142,15 @@ impl Meter {
         }
         Image::new_owned(pixels, SIDE as u32, SIDE as u32)
     }
+}
+
+/// Use exactly the bytes that would be submitted to the system tray at
+/// each boundary. These previews do not modify the tray or the monitor.
+pub(super) fn preview_meters(levels: [i32; 3]) -> Vec<Vec<u8>> {
+    levels
+        .into_iter()
+        .map(|pct| Meter::from_level(Some(pct), levels).image().rgba().to_vec())
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,7 +475,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &refresh, &settings, &pin, &sep, &exit])?;
     TrayIconBuilder::with_id(ID)
-        .icon(Meter::from_level(None, 20).image())
+        .icon(Meter::from_level(None, DEFAULT_LEVELS).image())
         .menu(&menu)
         .show_menu_on_left_click(false)
         .show_menu_on_right_click(true)
@@ -449,7 +498,7 @@ pub fn update(
     count: usize,
     pinned: bool,
     show_hover: bool,
-    low: i32,
+    levels: [i32; 3],
 ) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -459,7 +508,7 @@ pub fn update(
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        let meter = Meter::from_level(min, low);
+        let meter = Meter::from_level(min, levels);
         if panel.meter != Some(meter) && tray.set_icon(Some(meter.image())).is_ok() {
             panel.meter = Some(meter);
         }
@@ -558,11 +607,12 @@ mod tests {
 
     #[test]
     fn an_unknown_level_is_crossed_out_and_zero_is_an_alert() {
-        let unknown = Meter::from_level(None, 20);
-        assert_eq!(unknown, Meter::from_level(Some(-1), 20));
-        assert_eq!(unknown, Meter::from_level(Some(101), 20));
-        let zero = Meter::from_level(Some(0), 20);
-        assert!(zero.alert && !unknown.alert);
+        let unknown = Meter::from_level(None, DEFAULT_LEVELS);
+        assert_eq!(unknown, Meter::from_level(Some(-1), DEFAULT_LEVELS));
+        assert_eq!(unknown, Meter::from_level(Some(101), DEFAULT_LEVELS));
+        let zero = Meter::from_level(Some(0), DEFAULT_LEVELS);
+        assert_eq!(zero.severity, Severity::Emergency);
+        assert_eq!(unknown.severity, Severity::Normal);
         let img = unknown.image();
         let pixel = |x: usize, y: usize| &img.rgba()[4 * (y * SIDE + x)..][..4];
         assert_eq!(pixel(14, 16)[0], 24);
@@ -575,12 +625,10 @@ mod tests {
     #[test]
     fn the_monochrome_meter_fills_as_the_battery_charges() {
         let mut last = 0;
-        for pct in [0, 10, 20, 21, 25, 50, 75, 100] {
-            let image = Meter::from_level(Some(pct), 20).image();
+        for pct in [21, 25, 50, 75, 100] {
+            let image = Meter::from_level(Some(pct), DEFAULT_LEVELS).image();
             let pixels = image.rgba().as_chunks::<4>().0;
             assert!(pixels.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
-            // Sample the strip between the warning stem and its dot. The
-            // warning itself disappears above the configured threshold.
             let ink = pixels[18 * SIDE..19 * SIDE]
                 .iter()
                 .map(|p| u32::from(p[3]) * u32::from(255 - p[0]))
@@ -591,22 +639,42 @@ mod tests {
     }
 
     #[test]
-    fn tray_alert_follows_the_user_setting_and_uses_twelve_rows() {
-        let alert = |n, low| Meter::from_level(Some(n), low).alert;
-        assert!(alert(20, 20));
-        assert!(!alert(21, 20));
-        assert!(alert(30, 30));
-        assert!(!alert(31, 30));
-        assert!(alert(100, 100));
-        let image = Meter::from_level(Some(0), 20).image();
-        assert_eq!(image.rgba()[4 * (10 * SIDE + 18)], 24);
-        assert_eq!(image.rgba()[4 * (18 * SIDE + 18)], 255);
-        assert_eq!(image.rgba()[4 * (22 * SIDE + 18)], 24);
+    fn previews_use_the_actual_distinct_grayscale_icons() {
+        let levels = [35, 16, 7];
+        let previews = preview_meters(levels);
+        assert_eq!(previews.len(), 3);
+        for (index, pct) in levels.into_iter().enumerate() {
+            let pixels = &previews[index];
+            assert_eq!(pixels.len(), 32 * 32 * 4);
+            assert_eq!(
+                pixels.as_slice(),
+                Meter::from_level(Some(pct), levels).image().rgba()
+            );
+            assert!(pixels.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
+        }
+        for (left, right) in [(0, 1), (1, 2), (0, 2)] {
+            let changed = previews[left]
+                .chunks_exact(4)
+                .zip(previews[right].chunks_exact(4))
+                .filter(|(a, b)| a[0].abs_diff(b[0]) > 100)
+                .count();
+            assert!(changed > 90, "only {changed} high-contrast pixels changed");
+        }
+    }
+
+    #[test]
+    fn tray_respects_configured_boundaries_and_preserves_landscape_aspect() {
+        let severity = |n| Meter::from_level(Some(n), [30, 18, 8]).severity;
+        assert_eq!(severity(31), Severity::Normal);
+        assert_eq!(severity(30), Severity::Low);
+        assert_eq!(severity(18), Severity::Critical);
+        assert_eq!(severity(8), Severity::Emergency);
+        let image = Meter::from_level(Some(0), DEFAULT_LEVELS).image();
         let center_rows: Vec<_> = (0..SIDE)
             .filter(|y| image.rgba()[(y * SIDE + 14) * 4 + 3] != 0)
             .collect();
-        assert_eq!(center_rows.first(), Some(&4));
-        assert_eq!(center_rows.last(), Some(&27));
+        assert_eq!(center_rows.first(), Some(&6));
+        assert_eq!(center_rows.last(), Some(&25));
     }
 
     #[test]

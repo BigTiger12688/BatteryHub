@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState } from "react"
+import { Button, Card, NumberField, Switch } from "@heroui/react"
+import { Eye, RotateCcw } from "lucide-react"
+import { call, type Levels, type Settings, type Device } from "./model"
+import { t } from "./i18n"
+
+const stages = ["电量偏低", "电量不足", "即将耗尽"] as const
+const initial: Levels = [20, 10, 5]
+
+export function deviceLevels(d: Device, settings: Settings) {
+  return d.pref.levels?.[0] ? d.pref.levels : settings.levels
+}
+
+export function warningLabel(percent: number, levels: Levels) {
+  return t(stages[percent <= levels[2] ? 2 : percent <= levels[1] ? 1 : 0])
+}
+
+// Render the Windows tray's own RGBA buffer, including its antialiased edges.
+function Meter({ pixels, size }: { pixels?: number[]; size: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const ctx = canvas.current?.getContext("2d")
+    if (!ctx) return
+    ctx.clearRect(0, 0, 32, 32)
+    if (pixels?.length === 32 * 32 * 4)
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), 32, 32), 0, 0)
+  }, [pixels])
+  return <canvas ref={canvas} width={32} height={32} style={{ width: size, height: size }} aria-hidden />
+}
+
+type EditorProps = {
+  levels: Levels
+  onChange: (next: Levels) => void
+  deviceName: string
+  compact?: boolean
+}
+
+export function LevelEditor({ levels, onChange, deviceName, compact = false }: EditorProps) {
+  const [images, setImages] = useState<number[][]>()
+  const [failed, setFailed] = useState(false)
+  const [active, select] = useState(0)
+  const [a, b, c] = levels
+  useEffect(() => {
+    let ignore = false
+    setFailed(false)
+    void call<number[][]>("preview_meters", { levels: [a, b, c] })
+      .then((meters) => {
+        if (ignore) return
+        if (meters.length !== 3 || meters.some((x) => x.length !== 4096)) throw new Error()
+        setImages(meters)
+      })
+      .catch(() => {
+        if (!ignore) {
+          setFailed(true)
+          setImages(undefined)
+        }
+      })
+    return () => {
+      ignore = true
+    }
+  }, [a, b, c])
+  const fields = (
+    <div className="level-fields">
+      {stages.map((label, i) => {
+        const min = i === 2 ? 1 : levels[i + 1] + 1
+        const max = i === 0 ? 100 : levels[i - 1] - 1
+        const start = i === 2 ? 0 : min
+        return (
+          <div className="level-row" key={label}>
+            <Meter size={28} pixels={images?.[i]} />
+            <div className="level-label">
+              <strong>{t(label)}</strong>
+              <span>{start === levels[i] ? start + "%" : start + "% – " + levels[i] + "%"}</span>
+            </div>
+            <NumberField
+              aria-label={t(label) + " (%)"}
+              minValue={min}
+              maxValue={max}
+              value={levels[i]}
+              className="level-number"
+              isWheelDisabled
+              onChange={(n) => {
+                if (!Number.isInteger(n) || n < min || n > max || n === levels[i]) return
+                const next: Levels = [...levels]
+                next[i] = n
+                select(i)
+                onChange(next)
+              }}
+            >
+              <NumberField.Group>
+                <NumberField.DecrementButton />
+                <NumberField.Input
+                  title={t("可设") + " " + min + "% – " + max + "%"}
+                  className="min-w-0 flex-1 text-right tabular-nums"
+                />
+                <span className="text-xs text-muted pr-1" aria-hidden>
+                  %
+                </span>
+                <NumberField.IncrementButton />
+              </NumberField.Group>
+            </NumberField>
+            <Button
+              className="preview-trigger"
+              variant={i === active ? "secondary" : "ghost"}
+              size="sm"
+              aria-pressed={active === i}
+              aria-label={t("预览") + " " + t(label)}
+              onPress={() => select(i)}
+            >
+              <Eye size={15} />
+              {!compact && t("预览")}
+            </Button>
+          </div>
+        )
+      })}
+      {failed && (
+        <p role="alert" className="text-sm">
+          {t("无法生成托盘预览，请重新打开设置。")}
+        </p>
+      )}
+    </div>
+  )
+  const preview = (
+    <div className="level-preview" aria-live="polite">
+      <div className="meter-contrast" aria-label={t("浅色和深色托盘预览")}>
+        {["light", "dark"].map((tone) => (
+          <div key={tone} className={"tray-sample " + tone + "-sample"}>
+            <Meter pixels={images?.[active]} size={compact ? 28 : 44} />
+            {!compact && <Meter pixels={images?.[active]} size={16} />}
+          </div>
+        ))}
+      </div>
+      <div className="notification-preview">
+        <img width="28" height="28" src="./batteryhub.svg" alt="" />
+        <div>
+          <strong>{t(stages[active])}</strong>
+          <p>
+            {deviceName} · {levels[active]}%
+          </p>
+        </div>
+      </div>
+    </div>
+  )
+  if (compact)
+    return (
+      <div className="compact-levels">
+        {fields}
+        {preview}
+      </div>
+    )
+  return (
+    <>
+      <Card className="level-card">
+        <div className="flex items-center justify-between gap-2">
+          <Card.Title>{t("低电量阈值")}</Card.Title>
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={levels.every((n, i) => n === initial[i])}
+            onPress={() => {
+              select(0)
+              onChange([...initial])
+            }}
+          >
+            <RotateCcw size={14} />
+            {t("恢复默认")}
+          </Button>
+        </div>
+        <p className="level-note">{t("从上到下逐档降低。调整后自动保存。")}</p>
+        {fields}
+      </Card>
+      <Card className="level-card">
+        <Card.Title>{t("预览效果")}</Card.Title>
+        <p className="level-note">{t("查看托盘图标与通知示例，不会发送通知。")}</p>
+        {preview}
+      </Card>
+    </>
+  )
+}
+
+export function LevelSettings({
+  settings,
+  name,
+  change,
+}: {
+  settings: Settings
+  name: string
+  change: (patch: Partial<Settings>) => void
+}) {
+  return (
+    <>
+      <LevelEditor levels={settings.levels} onChange={(levels) => change({ levels })} deviceName={name} />
+      <Card className="alert-toggle">
+        <div>
+          <Card.Title>{t("低电量通知")}</Card.Title>
+          <p className="level-note">{t("放电时每档提醒一次。关闭后，托盘图标仍随电量变化。")}</p>
+        </div>
+        <Switch
+          aria-label={t("低电量通知")}
+          isSelected={settings.low_alerts}
+          onChange={(low_alerts) => change({ low_alerts })}
+        >
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+          </Switch.Content>
+        </Switch>
+      </Card>
+    </>
+  )
+}

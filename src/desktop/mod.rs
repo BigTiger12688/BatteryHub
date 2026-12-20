@@ -38,17 +38,16 @@ impl Runtime {
 }
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let (min, count, pinned, hover, low) = {
+    let ((min, levels), count, pinned, hover) = {
         let m = rt.guard();
         (
-            m.minimum(),
+            m.tray_reading(),
             m.visible().count(),
             m.settings.pinned,
             m.settings.hover,
-            m.settings.tray_low,
         )
     };
-    crate::shell_tray::update(app, min, count, pinned, hover, low);
+    crate::shell_tray::update(app, min, count, pinned, hover, levels);
     let _ = app.emit("changed", ());
 }
 fn reveal(app: &AppHandle, route: &str) {
@@ -117,7 +116,8 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
             .map(|(d, event)| {
                 let title = match event {
                     Alert::Low => "电量偏低",
-                    Alert::Critical | Alert::Emergency => "电量即将耗尽",
+                    Alert::Critical => "电量不足",
+                    Alert::Emergency => "即将耗尽",
                     Alert::Today => "预计续航不足 8 小时",
                     Alert::Full => "已充满",
                     Alert::ChargeLimit => "已达到充电目标",
@@ -253,6 +253,12 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
         .map(|(cn, en)| batteryhub::localize::translate(&locale, &cn, &en).to_owned())
         .collect()
 }
+#[tauri::command]
+fn preview_meters(levels: [i32; 3]) -> Result<Vec<Vec<u8>>, String> {
+    batteryhub::alerts::validate_levels(levels)?;
+    Ok(crate::shell_tray::preview_meters(levels))
+}
+
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     let mut obj = json!(m.settings);
     for (k, v) in patch.as_object().ok_or("无效的设置")? {
@@ -263,8 +269,6 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
     s.interval = s.interval.clamp(5, 3600);
-    s.threshold = s.threshold.clamp(0, 100);
-    s.tray_low = s.tray_low.clamp(1, 100);
     if !m.demo {
         s.configure_drivers();
     }
@@ -301,15 +305,15 @@ fn device(
     }
     let mut obj = json!(m.settings.pref(&key));
     for (k, v) in patch.as_object().ok_or("无效的设备设置")? {
-        if obj.get(k).is_some() {
-            obj[k] = v.clone();
+        if obj.get(k).is_none() {
+            return Err(format!("无效的设备配置项 {k}"));
         }
+        obj[k] = v.clone();
     }
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
-    p.threshold = p.threshold.map(|t| t.clamp(0, 100));
     *m.settings.edit(&key) = p;
     m.persist(true);
     let error = m.error.clone();
@@ -371,33 +375,11 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             }
             present(&app);
         }
-        "sources" | "ids" if demo => return Ok(json!([])),
+        "ids" if demo => return Ok(json!([])),
         _ if demo => return Err("此操作需要退出演示模式".into()),
         "startup" => {
             platform::toggle_startup().map_err(|e| e.to_string())?;
             present(&app);
-        }
-        "sources" => {
-            let sources = batteryhub::legacy::sources(Utc::now().timestamp())?;
-            return Ok(json!(
-                sources
-                    .into_iter()
-                    .map(|s| json!({
-                        "key": s.key,
-                        "count": s.count,
-                        "last_time": s.last_time,
-                        "last_percent": s.last_percent,
-                    }))
-                    .collect::<Vec<_>>()
-            ));
-        }
-        "import" => {
-            let n = rt.guard().import(
-                data["source"].as_str().ok_or("请选择原设备")?,
-                key.ok_or("请选择设备")?,
-            )?;
-            present(&app);
-            return Ok(json!(n));
         }
         "ids" => {
             let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
@@ -471,7 +453,14 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     tauri::Builder::default()
         .manage(rt)
         .invoke_handler(tauri::generate_handler![
-            snapshot, history, phrases, settings, device, action, profiles
+            snapshot,
+            history,
+            phrases,
+            settings,
+            device,
+            action,
+            profiles,
+            preview_meters
         ])
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -481,11 +470,14 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                     "BatteryHub"
                 })
                 .decorations(false)
+                // WebView2's undecorated shadow includes a bright 1 px frame.
+                .shadow(false)
                 .inner_size(1120., 758.)
                 .min_inner_size(875., 590.)
                 .center()
                 .visible(false)
                 .build()?;
+            platform::style_frame(&main);
             WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
                 .title("BatteryHub · 电量")
                 .inner_size(344., 166.)

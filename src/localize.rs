@@ -210,10 +210,10 @@ mod tests {
 
     #[test]
     fn custom_pack_is_bounded_plain_text() {
-        let pack=Pack::parse("\u{feff}# example\n@code = en_GB\n@name = British English\n@rtl = 0\nDevice color = Device colour\nMute = \nUnused = {placeholder}").unwrap();
+        let pack=Pack::parse("\u{feff}# example\n@code = en_GB\n@name = British English\n@rtl = 0\nSettings = Preferences\nRefresh = \nUnused = {placeholder}").unwrap();
         assert_eq!(pack.code, "en-GB");
         assert_eq!(pack.entries.len(), 1);
-        assert_eq!(pack.entries["Device color"], "Device colour");
+        assert_eq!(pack.entries["Settings"], "Preferences");
         assert!(Pack::parse("@code = ../custom\n@name = Example\nSettings = ok").is_none());
         assert!(Pack::parse("@code = ja\n@name = 日本語").is_none());
     }
@@ -256,6 +256,16 @@ mod tests {
                 );
             }
         }
-        assert!(keys.len() >= 190);
+        for required in [
+            "Dashboard",
+            "Settings",
+            "Battery history",
+            "Low battery alert",
+            "Refresh",
+            "Save",
+            "Cancel",
+        ] {
+            assert!(keys.contains(required), "missing {required}");
+        }
     }
 }

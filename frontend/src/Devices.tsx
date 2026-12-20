@@ -36,6 +36,8 @@ import {
 } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t } from "./i18n"
+import { deviceLevels, LevelEditor, warningLabel } from "./Levels"
+import type { Levels } from "./model"
 
 const glyphs: Record<string, LucideIcon> = {
   mouse: Mouse,
@@ -57,12 +59,12 @@ function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   )
 }
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
-function status(d: Device, low: number) {
+function status(d: Device, levels: Levels) {
   if (!d.connected) return t("未连接")
   if (d.asleep) return t("休眠")
   if (!d.live) return t("等待读数")
   if (d.charging) return d.percent === 100 ? t("已充满") : t("充电中")
-  return low > 0 && d.percent <= low ? t("电量偏低") : t("已连接")
+  return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
 function color(d: Device, low: number) {
   if (!d.live) return "faded"
@@ -203,7 +205,8 @@ function CardReading({ d }: { d: Device }) {
 }
 
 function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }) {
-  const low = d.pref.threshold ?? snap.settings.threshold
+  const limits = deviceLevels(d, snap.settings)
+  const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
       <button className="tile-inner" onClick={open}>
@@ -225,7 +228,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
                 ) : (
                   <i />
                 )}
-                {status(d, low)}
+                {status(d, limits)}
               </span>
             </span>
           </span>
@@ -345,7 +348,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
           list.map((d) => (
             <button
               key={d.key}
-              className={"peek " + color(d, d.pref.threshold ?? snap.settings.threshold)}
+              className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}
               onClick={() => void action("inspect", { key: d.key })}
             >
               <SymbolIcon d={d} small />
@@ -355,7 +358,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
                   {d.batteries?.length && d.connected && !d.asleep ? (
                     <Cells d={d} percent={hover_percent} />
                   ) : (
-                    status(d, d.pref.threshold ?? snap.settings.threshold)
+                    status(d, deviceLevels(d, snap.settings))
                   )}
                 </span>
               </span>
@@ -394,6 +397,8 @@ export function Details({
   history: () => void
 }) {
   const [pref, set] = useState(d.pref)
+  const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
+  const [custom, editCustom] = useState<Levels>(() => deviceLevels(d, snap.settings))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   function patch(p: Partial<Preference>) {
@@ -427,7 +432,7 @@ export function Details({
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
-                    {d.via} · {status(d, d.pref.threshold ?? snap.settings.threshold)}{" "}
+                    {d.via} · {status(d, deviceLevels(d, snap.settings))}{" "}
                     {d.live
                       ? d.level || d.percent + "%"
                       : d.percent >= 0
@@ -501,41 +506,73 @@ export function Details({
                     />
                   </label>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="field">
-                    {t("低电提醒")} (%)
-                    <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      placeholder={t("默认") + " · " + snap.settings.threshold}
-                      value={pref.threshold == null ? "" : String(pref.threshold)}
-                      onChange={(e) =>
-                        patch({
-                          threshold:
-                            e.target.value === ""
-                              ? null
-                              : Math.max(0, Math.min(100, Math.trunc(+e.target.value))),
-                        })
-                      }
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="font-medium">{t("低电提醒")}</span>
+                    <div role="group" aria-label={t("低电提醒")} className="mode-buttons">
+                      {(
+                        [
+                          ["global", t("跟随全局")],
+                          ["custom", t("自定义")],
+                          ["off", t("静音提醒")],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <Button
+                          key={key}
+                          aria-pressed={mode === key}
+                          variant="ghost"
+                          size="sm"
+                          onPress={() =>
+                            patch({
+                              levels: key === "global" ? null : key === "off" ? [0, 0, 0] : custom,
+                            })
+                          }
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  {mode === "custom" && (
+                    <LevelEditor
+                      compact
+                      levels={custom}
+                      deviceName={pref.alias || d.name}
+                      onChange={(levels) => {
+                        editCustom(levels)
+                        patch({ levels })
+                      }}
                     />
-                  </label>
-                  <label className="field">
-                    {t("充电目标提醒")} (%)
-                    <Input
-                      type="number"
-                      min={0}
-                      max={99}
-                      value={String(pref.charge_limit)}
-                      onChange={(e) =>
-                        patch({ charge_limit: Math.max(0, Math.min(99, Math.trunc(+e.target.value))) })
-                      }
-                    />
-                  </label>
+                  )}
+                  {mode !== "custom" && (
+                    <p className="text-xs text-muted">
+                      {mode === "off"
+                        ? t("仅关闭此设备的低电通知，图标仍显示全局档位。")
+                        : t("全局阈值") + " · " + snap.settings.levels.map((n) => n + "%").join(" / ")}
+                    </p>
+                  )}
+                  {!snap.settings.low_alerts && mode !== "off" && (
+                    <p className="text-xs text-muted">{t("全局低电通知已关闭，图标仍会更新。")}</p>
+                  )}
                 </div>
-                <p className="text-xs text-muted -mt-2">
-                  {t("填 0 关闭提醒，低电提醒留空则跟随全局设置。")}
-                </p>
+                <label className="flex justify-between items-center gap-3">
+                  <span className="font-medium">
+                    {t("充电目标提醒")} (%)
+                    <small className="block mt-1 font-normal text-muted">
+                      {t("填 0 关闭充电目标提醒。")}
+                    </small>
+                  </span>
+                  <Input
+                    type="number"
+                    className="w-24"
+                    min={0}
+                    max={99}
+                    value={String(pref.charge_limit)}
+                    onChange={(e) =>
+                      patch({ charge_limit: Math.max(0, Math.min(99, Math.trunc(+e.target.value))) })
+                    }
+                  />
+                </label>
                 {(
                   [
                     ["hidden", t("隐藏设备并停用提醒")],

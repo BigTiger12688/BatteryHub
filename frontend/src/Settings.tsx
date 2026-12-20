@@ -1,4 +1,5 @@
 import { t } from "./i18n"
+import { LevelSettings } from "./Levels"
 import { useEffect, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -299,15 +300,6 @@ function General({
           value={s.pinned}
           set={(pinned) => change({ pinned })}
         />
-        <Amount
-          title={t("低电量图标阈值")}
-          hint={t("最低在线电量降至此值时，电池图标显示感叹号。提醒需单独设置。")}
-          value={s.tray_low}
-          min={1}
-          max={100}
-          unit="%"
-          set={(tray_low) => change({ tray_low })}
-        />
       </Section>
     </>
   )
@@ -343,21 +335,6 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
         </Row>
       </Section>
       <Section title={t("电量提醒")} icon={Bell}>
-        <Amount
-          title={t("低电量阈值")}
-          hint={t("设为 0 关闭默认提醒。单独设置的设备优先使用自身阈值。")}
-          value={s.threshold}
-          min={0}
-          max={100}
-          unit="%"
-          set={(threshold) => change({ threshold })}
-        />
-        <Toggle
-          title={t("分级提醒")}
-          hint={t("电量降至 10% 和 5% 时，根据阈值追加提醒。")}
-          value={s.tiers}
-          set={(tiers) => change({ tiers })}
-        />
         <Toggle title={t("充满时提醒")} value={s.full} set={(full) => change({ full })} />
         <Toggle
           title={t("预计续航不足 8 小时提醒")}
@@ -647,6 +624,15 @@ export function SettingsPage({
   }
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
+    [
+      "levels",
+      t("低电提醒"),
+      <LevelSettings
+        settings={snap.settings}
+        change={change}
+        name={snap.devices.find((d) => !d.pref.hidden && d.live)?.title ?? t("无线键盘")}
+      />,
+    ],
     [
       "monitor",
       t("监控与提醒"),
