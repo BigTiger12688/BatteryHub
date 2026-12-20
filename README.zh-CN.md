@@ -1,4 +1,4 @@
-<h1 align="center">BatteryHub</h1>
+<h1 align="center"><img src="icons/128x128.png" alt="" width="38" height="38" align="middle"> BatteryHub</h1>
 
 <p align="center"><strong>简体中文</strong> · <a href="README.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a></p>
 
