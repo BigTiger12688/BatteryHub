@@ -3,6 +3,7 @@
 mod corsair;
 mod hyperx;
 mod jabra_jbl;
+mod peripherals;
 mod razer;
 mod rog;
 use super::{Reading, lengths, query};
@@ -281,12 +282,15 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
         0x1532 => razer::matched(pid),
         0x0b05 => rog::matched(pid),
         0x0b0e | 0x0ecb => jabra_jbl::matched(vid, pid),
-        _ => false,
+        _ => peripherals::matched(vid, pid),
     }
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
+    if peripherals::matched(vid, pid) {
+        return peripherals::poll(api, info, usage);
+    }
     if vid == 0x0b05 {
         return rog::poll(api, info, usage);
     }

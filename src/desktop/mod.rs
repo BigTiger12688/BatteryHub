@@ -122,6 +122,7 @@ enum Action {
     Volume(usize, i32),
     Mute(usize),
     Scroll(i32),
+    AudioScroll(i32),
     Report,
 }
 struct Hit {
@@ -156,6 +157,8 @@ struct App {
 }
 #[derive(Default)]
 struct AudioState {
+    offset: usize,
+    slider: Option<(usize, RECT)>,
     title: Option<String>,
     sessions: Vec<crate::audio::Session>,
     updated: Option<Instant>,
@@ -293,6 +296,9 @@ impl App {
     fn check_audio(&mut self) {
         let mixer = self.page == Action::Mixer && unsafe { IsWindowVisible(self.window) != 0 };
         let media = self.settings().media;
+        if self.audio.slider.is_some() {
+            return;
+        }
         if let Some(rx) = &self.audio.pending {
             match rx.try_recv() {
                 Ok((title, sessions)) => {
@@ -397,6 +403,13 @@ impl App {
                     }
                     self.audio.updated = None;
                 }
+            }
+            Action::AudioScroll(delta) => {
+                self.audio.offset = self
+                    .audio
+                    .offset
+                    .saturating_add_signed(delta as isize)
+                    .min(self.audio.sessions.len().saturating_sub(7));
             }
             Action::Scroll(delta) => {
                 self.offset = self
@@ -527,6 +540,16 @@ impl App {
                     (i + 1) % n
                 }))
             }
+            VK_LEFT | VK_RIGHT if self.page == Action::Mixer => {
+                if let Some(Action::Volume(i, v)) =
+                    self.focus.and_then(|i| self.hits.get(i)).map(|h| h.action)
+                {
+                    self.action(Action::Volume(
+                        i,
+                        (v + if k == VK_RIGHT { 1 } else { -1 }).clamp(0, 100),
+                    ));
+                }
+            }
             VK_LEFT | VK_RIGHT => {
                 let days = match (self.days, k) {
                     (1, VK_RIGHT) | (30, VK_LEFT) => 7,
@@ -559,6 +582,13 @@ impl App {
                     };
                     self.menu(i);
                 }
+                WM_LBUTTONDOWN if matches!(action, Some(Action::Volume(..))) => {
+                    if let (Some(j), Some(Action::Volume(i, _))) = (index, action) {
+                        self.audio.slider = Some((i, hits[j].area));
+                        self.focus = index;
+                        SetCapture(hwnd);
+                    }
+                }
                 WM_LBUTTONDOWN if strip && !self.settings().lock_position => {
                     let mut p = POINT::default();
                     GetCursorPos(&mut p);
@@ -586,6 +616,13 @@ impl App {
                     }
                 }
                 WM_MOUSEMOVE => {
+                    if let Some((i, area)) = self.audio.slider
+                        && let Some(session) = self.audio.sessions.get_mut(i)
+                    {
+                        session.volume =
+                            ((x - area.left) * 100 / (area.right - area.left).max(1)).clamp(0, 100);
+                        InvalidateRect(hwnd, null(), 0);
+                    }
                     if index != self.hover {
                         self.hover = index;
                         InvalidateRect(hwnd, null(), 0);
@@ -595,6 +632,13 @@ impl App {
                     }
                 }
                 WM_LBUTTONUP => {
+                    if let Some((i, area)) = self.audio.slider.take() {
+                        ReleaseCapture();
+                        let volume =
+                            ((x - area.left) * 100 / (area.right - area.left).max(1)).clamp(0, 100);
+                        self.action(Action::Volume(i, volume));
+                        return;
+                    }
                     if strip {
                         let drag = self.dragging.take();
                         ReleaseCapture();
@@ -630,12 +674,27 @@ impl App {
                 WM_KEYDOWN => self.key(wp as u16),
                 WM_MOUSEWHEEL => {
                     let delta = if (wp >> 16) as i16 > 0 { -1 } else { 1 };
-                    self.action(Action::Scroll(delta));
+                    if self.page == Action::Mixer && hwnd == self.window {
+                        let (x, y) = point(lp);
+                        let mut cursor = POINT { x, y };
+                        ScreenToClient(hwnd, &mut cursor);
+                        let slot = hit(&self.hits, cursor.x, cursor.y).map(|i| self.hits[i].action);
+                        if let Some(Action::Volume(i, v)) = slot {
+                            self.action(Action::Volume(i, (v - delta * 2).clamp(0, 100)));
+                        } else {
+                            self.action(Action::AudioScroll(delta))
+                        }
+                    } else {
+                        self.action(Action::Scroll(delta))
+                    }
                 }
                 WM_MOUSEMOVE | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_RBUTTONUP => {
                     self.pointer(hwnd, msg, lp)
                 }
-                WM_CAPTURECHANGED => self.dragging = None,
+                WM_CAPTURECHANGED => {
+                    self.dragging = None;
+                    self.audio.slider = None;
+                }
                 WM_TIMER => {
                     self.received();
                     if Instant::now() >= self.next {

@@ -125,17 +125,22 @@ fn legacy(d: &HidDevice, pid: u16) -> Option<Device> {
 /// Slots are five bytes each: vendor, product, connection. The Nape Pro
 /// receiver writes its product ID big-endian; others use little-endian.
 fn slots(payload: &[u8], max: usize, big_endian: bool) -> impl Iterator<Item = u16> + '_ {
-    payload.chunks_exact(5).take(max).filter_map(move |s| {
-        if s[0..2] != [0x34, 0x34] || s[4] != 1 {
-            return None;
-        }
-        let id = if big_endian {
-            u16::from_be_bytes([s[2], s[3]])
-        } else {
-            u16::from_le_bytes([s[2], s[3]])
-        };
-        (id != 0 && id != 0xFFFF).then_some(id)
-    })
+    payload
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .take(max)
+        .filter_map(move |s| {
+            if s[0..2] != [0x34, 0x34] || s[4] != 1 {
+                return None;
+            }
+            let id = if big_endian {
+                u16::from_be_bytes([s[2], s[3]])
+            } else {
+                u16::from_le_bytes([s[2], s[3]])
+            };
+            (id != 0 && id != 0xFFFF).then_some(id)
+        })
 }
 
 fn qmk(r: &[u8]) -> Option<Reading> {

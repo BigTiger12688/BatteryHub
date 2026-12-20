@@ -8,6 +8,8 @@ mod keychron;
 mod logitech;
 mod mice;
 mod playstation;
+mod rapoo;
+mod receivers;
 mod vendor;
 mod vgn;
 
@@ -123,6 +125,8 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || headsets::matched(vid, pid)
         || keyboards::matched(vid, pid)
         || controllers::matched(vid, pid)
+        || rapoo::matched(vid, pid)
+        || receivers::matched(vid, pid)
 }
 
 fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
@@ -159,6 +163,9 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if mice::matched(vid, pid) {
         return mice::poll(api, info, usage);
     }
+    if receivers::matched(vid, pid) {
+        return receivers::poll(api, info, usage);
+    }
     None
 }
 
@@ -174,6 +181,16 @@ fn poll(tx: mpsc::Sender<Device>) {
     }
     logitech::poll(&api, &tx);
     vendor::poll_receivers(&api, &tx);
+    // Passive reports can arrive several seconds apart. Collect them last
+    // so a sleeping Rapoo device cannot delay the active queries.
+    for info in api.device_list() {
+        if rapoo::matched(info.vendor_id(), info.product_id())
+            && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
+            && tx.send(d).is_err()
+        {
+            return;
+        }
+    }
 }
 
 /// Bound total wait time, including synchronous feature reports inside the OS

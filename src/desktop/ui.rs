@@ -126,7 +126,7 @@ impl App {
                 if active { p.accent } else { p.muted },
             );
             c.text(
-                [78, y + 5, 122, 26],
+                [73, y + 5, 140, 26],
                 self.settings().name(d),
                 13,
                 true,
@@ -134,7 +134,7 @@ impl App {
                 LEFT,
             );
             c.text(
-                [198, y + 5, 57, 26],
+                [211, y + 5, 45, 26],
                 &d.display_level().replace("⚡ ", "").replace("✓ ", ""),
                 13,
                 true,
@@ -143,7 +143,7 @@ impl App {
             );
             let hidden = self.settings().pref(&d.key).hidden;
             c.text(
-                [78, y + 27, 174, 23],
+                [73, y + 27, 180, 23],
                 if hidden {
                     t("已隐藏", "Hidden")
                 } else {
@@ -154,8 +154,8 @@ impl App {
                 p.muted,
                 LEFT,
             );
-            c.round(78, y + 51, 175, 3, 2, p.border);
-            c.round(78, y + 51, 175 * d.percent.max(0) / 100, 3, 2, color);
+            c.round(73, y + 51, 180, 3, 2, p.border);
+            c.round(73, y + 51, 180 * d.percent.max(0) / 100, 3, 2, color);
         }
         if m.devices.len() > 5 {
             c.button([34, 478, 52, 26], "▲", false, Action::Scroll(-1));
@@ -596,8 +596,16 @@ impl App {
                 CENTER,
             )
         }
-        for (i, s) in self.audio.sessions.iter().take(7).enumerate() {
-            let y = 151 + i as i32 * 49;
+        let offset = self
+            .audio
+            .offset
+            .min(self.audio.sessions.len().saturating_sub(7));
+        if self.audio.sessions.len() > 7 {
+            c.button([667, 96, 56, 32], "▲", false, Action::AudioScroll(-1));
+            c.button([737, 96, 56, 32], "▼", false, Action::AudioScroll(1));
+        }
+        for (i, s) in self.audio.sessions.iter().enumerate().skip(offset).take(7) {
+            let y = 151 + (i - offset) as i32 * 49;
             let name = match s.key.as_str() {
                 "master" => self.t("主音量", "Master"),
                 "system" => self.t("系统声音", "System sounds"),

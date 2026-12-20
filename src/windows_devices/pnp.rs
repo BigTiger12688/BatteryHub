@@ -173,7 +173,9 @@ impl Node<'_> {
             return None;
         }
         let units: Vec<_> = buf[..len]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         let s = wide_str(&units);

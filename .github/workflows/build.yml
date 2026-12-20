@@ -45,4 +45,3 @@ jobs:
             LICENSE
             README.md
           if-no-files-found: error
-

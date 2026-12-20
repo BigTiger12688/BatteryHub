@@ -34,7 +34,9 @@ fn decode_key(hex: &str) -> Option<String> {
     }
     let words: Option<Vec<_>> = hex
         .as_bytes()
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|chunk| u16::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok())
         .collect();
     let key = String::from_utf16(&words?).ok()?;

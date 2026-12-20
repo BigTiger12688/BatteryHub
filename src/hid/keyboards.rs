@@ -15,7 +15,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     matches!(
         (vid, pid),
         (0x046A, 0x00EA | 0x00E3 | 0x01B7 | 0x01B2)
-            | (0x320F, 0x5088 | 0x5055 | 0x226F)
+            | (0x320F, 0x5088 | 0x5055 | 0x226F | 0x50C3)
             | (0x373B, 0x1012 | 0x305F)
             | (0x056D, 0xC077)
     )
@@ -31,6 +31,7 @@ fn cherry(r: &[u8]) -> Option<Reading> {
 fn evision_model(pid: u16, name: &str) -> Option<(&'static str, u8)> {
     match pid {
         0x226F => return Some(("Redragon wireless mouse", 2)),
+        0x50C3 => return Some(("AJAZZ AK992", 0)),
         0x1012 if name.eq_ignore_ascii_case("ATK Z87 Dongle") => return Some(("ATK Z87", 0)),
         0x305F if name.eq_ignore_ascii_case("ATK V100 2.4G Dongle") => {
             return Some(("ATK V100", 0));
@@ -112,6 +113,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             Some(r.device(key.into(), name, "keyboard", matches!(pid, 0x00E3 | 0x01B2)))
         }
         (0x320F | 0x373B, (0xFF1C, 0x92)) if i >= 32 && o >= 32 => {
+            if pid == 0x50C3 && (info.interface_number() != 1 || (i, o, f) != (64, 64, 0)) {
+                return None;
+            }
             let raw = product(info, "");
             let (name, sub) = evision_model(pid, &raw)?;
             let r = evision(&open()?, info, sub)?;
