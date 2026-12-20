@@ -6,7 +6,8 @@ const sharp = require('sharp')
 
 const source = readFileSync(join(__dirname, '../frontend/public/batteryhub.svg'))
 const icons = join(__dirname, '../icons')
-const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+// Keep the full-resolution image first for readers that take frame zero.
+const sizes = [256, 128, 96, 64, 48, 40, 32, 24, 20, 16]
 
 async function render() {
   // Rasterize once at 8x the largest output. Resize with alpha to avoid

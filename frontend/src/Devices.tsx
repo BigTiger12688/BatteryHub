@@ -36,7 +36,6 @@ import {
 } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t } from "./i18n"
-import { DeviceArt } from "./DeviceArt"
 
 const glyphs: Record<string, LucideIcon> = {
   mouse: Mouse,
@@ -209,10 +208,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
     <Card className={"tile " + color(d, low)}>
       <button className="tile-inner" onClick={open}>
         <span className="device-head">
-          <span className="product" aria-hidden>
-            <DeviceArt kind={d.kind} />
-            <SymbolIcon d={d} />
-          </span>
+          <SymbolIcon d={d} />
           <span className="title-copy">
             <strong title={d.title}>{d.title}</strong>
             <span className="device-meta">

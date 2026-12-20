@@ -4,5 +4,7 @@ fn main() {
         Ok("windows"),
         "BatteryHub requires Windows"
     );
+    // Recompile the PE resources even when only the icon artwork changed.
+    println!("cargo:rerun-if-changed=icons/icon.ico");
     tauri_build::build()
 }

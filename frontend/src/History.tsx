@@ -1,5 +1,5 @@
 import { t } from "./i18n"
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertDialog, Button, Card, ListBox, Modal, Select, Spinner } from "@heroui/react"
 import {
   Activity,
@@ -141,7 +141,6 @@ function nearest(times: number[], target: number) {
 }
 
 function Chart({ data, device, compare }: { data: Data; device: Device; compare?: Device }) {
-  const id = useId().replace(/[^\w-]/g, "")
   const holder = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(660)
   const [cursor, setCursor] = useState<number | null>(null)
@@ -197,7 +196,11 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
             return (
               <g key={first.time}>
                 {!i && (
-                  <path d={path + "V" + bottom + "H" + x(first.time) + "Z"} fill={"url(#" + id + ")"} />
+                  <path
+                    d={path + "V" + bottom + "H" + x(first.time) + "Z"}
+                    fill="var(--accent)"
+                    fillOpacity={0.07}
+                  />
                 )}
                 <path
                   d={path}
@@ -237,7 +240,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
           })}
         </g>
       )),
-    [lines, width, t0, t1, id],
+    [lines, width, t0, t1],
   )
 
   return (
@@ -292,12 +295,6 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
               aria-hidden
               className="block overflow-visible text-[11px] tabular-nums"
             >
-              <defs>
-                <linearGradient id={id} x1={0} y1={0} x2={0} y2={1}>
-                  <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.18} />
-                  <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.012} />
-                </linearGradient>
-              </defs>
               {[0, 25, 50, 75, 100].map((v) => (
                 <g key={v}>
                   <text x={left - 9} y={y(v) + 4} textAnchor="end" fill="var(--muted)">
@@ -358,7 +355,7 @@ function Chart({ data, device, compare }: { data: Data; device: Device; compare?
           </div>
           {time != null && (
             <div
-              className="pointer-events-none absolute top-3 w-52 max-w-full space-y-1.5 rounded-xl border border-border bg-overlay p-3 text-xs text-overlay-foreground shadow-overlay"
+              className="pointer-events-none absolute top-3 w-52 max-w-full space-y-1.5 rounded-xl border border-border bg-overlay p-3 text-xs text-overlay-foreground"
               style={{
                 left: Math.max(
                   0,
@@ -851,7 +848,9 @@ export function History({ devices, selected, select }: Props) {
               size="sm"
               variant="ghost"
               aria-pressed={days === n}
-              className={days === n ? "bg-surface text-foreground shadow-sm" : "text-muted"}
+              className={
+                days === n ? "bg-surface text-foreground outline outline-separator" : "text-muted"
+              }
               onPress={() => setDays(n)}
             >
               {t(label)}
