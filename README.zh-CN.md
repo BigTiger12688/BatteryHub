@@ -9,10 +9,6 @@
 </p>
 
 <p align="center">
-  <a href="docs/social-main.zh.png"><img src="docs/social-main.zh.png" width="100%" alt="BatteryHub 主界面 · 设备库未收录的型号也能尝试自定义添加"></a>
-</p>
-
-<p align="center">
   Windows 蓝牙和 2.4 GHz 外设电量监控 · 免费开源 · <a href="docs/devices.md"><strong>内置 500+ 个型号与版本</strong></a><br>
   找不到型号？试试社区配置，或为能上报电量的 USB 设备<strong>自己添加规则</strong>。<br>
   从一套键鼠到多支无线麦克风，每个部件都能单独命名、排序和查看电量。
@@ -23,6 +19,14 @@
   <a href="docs/devices.md">🔎 查型号</a> ·
   <a href="docs/help.md">📖 帮助</a> ·
   <a href="src/lang/README.md">🌐 26 种语言</a>
+</p>
+
+<p align="center">
+  <a href="docs/social.zh.png"><img src="docs/social.zh.png" width="100%" alt="BatteryHub 托盘浮窗 · 查看无线设备和各部件的电量"></a>
+</p>
+
+<p align="center">
+  <a href="docs/social-main.zh.png"><img src="docs/social-main.zh.png" width="100%" alt="BatteryHub 主界面 · 设备库未收录的型号也能尝试自定义添加"></a>
 </p>
 
 ## 🌟 主要功能

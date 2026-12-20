@@ -86,7 +86,7 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .home a:has(img) { width:49.5% }
 .home a:has(img[width="40%"]) { width:38% }
 .home a:has(img[width="100%"]) { width:100% }
-.home img[src*="social-main"] { border-radius:14px }
+.home img[src*="docs/social"] { border-radius:14px }
 .home a img { width:100% }
 .home p[align]:has(a[href="download.html"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
 .home p[align] a[href="download.html"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }

@@ -9,10 +9,6 @@
 </p>
 
 <p align="center">
-  <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
-</p>
-
-<p align="center">
   A free, open-source Windows battery monitor for Bluetooth and 2.4 GHz devices. <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> built in.<br>
   Can’t find your model? Try a community profile or <strong>create your own</strong> for a USB device that reports battery levels.<br>
   From a keyboard and mouse combo to a set of wireless mics, name, reorder and track each battery separately.
@@ -23,6 +19,14 @@
   <a href="docs/devices.en.md">🔎 Find a model</a> ·
   <a href="docs/help.en.md">📖 Help</a> ·
   <a href="src/lang/README.en.md">🌐 26 languages</a>
+</p>
+
+<p align="center">
+  <a href="docs/social.png"><img src="docs/social.png" width="100%" alt="BatteryHub tray popup showing battery levels for wireless devices and their individual parts"></a>
+</p>
+
+<p align="center">
+  <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
 </p>
 
 ## 🌟 Highlights
