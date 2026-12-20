@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/custom-devices.en.md"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
+  <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
 </p>
 
 <p align="center">

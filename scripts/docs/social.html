@@ -23,7 +23,7 @@
   .overview p {color:#c0c0c0;font-size:22px;line-height:1.6}
   .overview footer {color:#e0e0e0;font-size:16px;gap:7px}
   .overview footer span+span {border-color:#666;padding-left:7px}
-  .overview #shot {right:-15px;top:43px;width:862px;height:auto}
+  .overview #shot {right:0;top:40px;width:804px;height:auto}
   html:lang(zh) .overview footer {font-size:19px;gap:12px}
   html:lang(zh) .overview footer span+span {padding-left:12px}
 </style>
@@ -46,8 +46,7 @@
   const zh = params.has("zh"), main = params.has("main")
   document.documentElement.lang = zh ? "zh" : "en"
   document.body.className = main ? "overview" : "popup"
-  document.getElementById("shot").src = params.has("capture")
-    ? "../../target/qa/social-" + (zh ? "zh" : "en") + (main ? "-main" : "-tray") + ".png"
-    : "../../docs/" + (zh ? "" : "screenshots-en/") + (main ? "dashboard.png" : "hover-dark.png")
+  // Use the same dashboard as the README. Render at 3x so all 2412 × 1680 pixels are retained.
+  document.getElementById("shot").src = "../../docs/" + (zh ? "" : "screenshots-en/") + (main ? "dashboard.png" : "hover-dark.png")
 </script>
 </html>

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/custom-devices.md"><img src="docs/social-main.zh.png" width="100%" alt="BatteryHub 主界面 · 设备库未收录的型号也能尝试自定义添加"></a>
+  <a href="docs/social-main.zh.png"><img src="docs/social-main.zh.png" width="100%" alt="BatteryHub 主界面 · 设备库未收录的型号也能尝试自定义添加"></a>
 </p>
 
 <p align="center">
