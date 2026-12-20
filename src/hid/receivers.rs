@@ -29,10 +29,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
             | (0x05AC, 0x024F)
             | (0x3554, 0xFA09 | 0xFB40 | 0xFA08)
             | (0x41E4, 0x2001 | 0x2004)
-            | (
-                0x3837,
-                0x4245 | 0x418C | 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028
-            )
+            | (0x3837, 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028)
             | (0x2023, 0xF013 | 0xF015 | 0xF017 | 0xF018 | 0xF019)
             | (0x260D, 0x1154 | 0x1196 | 0x1090 | 0x1074)
     )
@@ -218,20 +215,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             }
             Some(device)
         }
-        (0x3837, 0x4245 | 0x418C, (0xFF01, 0x10)) if (i, o) == (65, 65) => {
-            let level = query(
-                &open()?,
-                &[0, 0x55, 0x30, 0xA5, 11, 0x2E, 1, 1, 1],
-                1000,
-                |r| match r {
-                    [0xAA, 0x30, _, _, _, _, _, _, pct, charge, ..] if *pct > 0 => {
-                        Reading::new(*pct, *charge == 1)
-                    }
-                    _ => None,
-                },
-            )?;
-            Some(level.device("mchose:g3v2".into(), "MCHOSE G3 V2", "mouse", pid == 0x418C))
-        }
         (0x3837, 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028, (0xFF01 | 0xFF0B, 1))
             if (i, o) == (64, 64) =>
         {
@@ -274,5 +257,78 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             ))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sonix_requires_f99_identity_on_shared_usb_id() {
+        let mut r = [0; 32];
+        r[..4].copy_from_slice(&[0x55, 0x10, 0x18, 0]);
+        r[25..27].copy_from_slice(&[53, 1]);
+        assert_eq!(sonix(&r, false), Reading::new(53, false));
+        assert!(sonix(&r, true).is_none());
+        r[12..16].copy_from_slice(&[0x45, 12, 10, 0x80]);
+        assert_eq!(sonix(&r, true), Reading::new(53, true));
+        r[25] = 0;
+        assert!(sonix(&r, true).is_none());
+    }
+
+    #[test]
+    fn aj200_rejects_negative_status_and_suppresses_rf_charge_bit() {
+        let mut r = [0; 128];
+        r[..3].copy_from_slice(&[10, 0x13, 18]);
+        r[17..21].copy_from_slice(&[1, 27, 0, 1]);
+        assert_eq!(ajazz_mouse(&r), Reading::new(27, false));
+        r[20] = 0;
+        assert_eq!(ajazz_mouse(&r), Reading::new(27, true));
+        r[3] = 1;
+        assert!(ajazz_mouse(&r).is_none());
+    }
+
+    #[test]
+    fn aula_and_mchose_checksum_variants() {
+        let mut r = [0; 20];
+        r[..7].copy_from_slice(&[0x13, 0xCA, 0, 0, 0, 36, 0x10]);
+        assert!(by_keyboard(&r).is_none());
+        r[19] = r[..19].iter().copied().fold(0u8, u8::wrapping_add);
+        assert_eq!(by_keyboard(&r), Reading::new(36, true));
+        r[19] = 0;
+        r[2] = 1;
+        assert_eq!(by_keyboard(&r), Reading::new(36, true));
+        r[5] = 0;
+        assert!(by_keyboard(&r).is_none());
+    }
+
+    #[test]
+    fn modern_mouse_verifies_length_link_and_checksum() {
+        let mut r = [0; 64];
+        r[..10].copy_from_slice(&[0x4D, 1, 1, 14, 0, 9, 0, 0, 0x37, 0x38]);
+        r[18..21].copy_from_slice(&[2, 0, 73]);
+        r[22] = r[2..22].iter().fold(0, |a, b| a ^ b);
+        assert_eq!(modern_mouse(&r), Reading::new(73, false));
+        assert!(modern_mouse(&r[..22]).is_none());
+        r[18] = 0;
+        r[22] ^= 2;
+        assert!(modern_mouse(&r).is_none());
+        r[18] = 2;
+        assert!(modern_mouse(&r).is_none());
+        r[3] = 255;
+        assert!(modern_mouse(&r).is_none());
+    }
+
+    #[test]
+    fn first_gen_a5_ignores_unsupported_or_sentinel_reply() {
+        let mut r = [0, 0xA1, 0, 0, 2, 0, 0x83, 1, 32];
+        assert_eq!(a5_decode(&r), Reading::new(32, true));
+        assert_eq!(a5_decode(&r[1..]), Reading::new(32, true));
+        r[1] = 0xA3;
+        assert!(a5_decode(&r).is_none());
+        r[1] = 0xA1;
+        r[8] = 255;
+        assert!(a5_decode(&r).is_none());
     }
 }

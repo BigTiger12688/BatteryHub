@@ -345,9 +345,10 @@ impl App {
         }
         menu.sub(t("主题", "Theme"), appearance);
         let lang = Menu::new();
-        lang.item(13, t("跟随系统", "System"), s.english.is_none());
-        lang.item(14, "简体中文", s.english == Some(false));
-        lang.item(15, "English", s.english == Some(true));
+        lang.item(13, t("跟随系统", "System"), s.language.is_none());
+        for (i, &(code, label)) in batteryhub::localize::languages().iter().enumerate() {
+            lang.item(650 + i, label, s.language.as_deref() == Some(code));
+        }
         menu.sub("语言 / Language", lang);
         let alerts = Menu::new();
         alerts.sub(
@@ -498,12 +499,11 @@ impl App {
                         _ => None,
                     }
                 }
-                13..=15 => {
-                    s.english = match id {
-                        14 => Some(false),
-                        15 => Some(true),
-                        _ => None,
-                    }
+                13 => s.language = None,
+                650..=749 => {
+                    s.language = batteryhub::localize::languages()
+                        .get(id - 650)
+                        .map(|(code, _)| code.to_string())
                 }
                 16 => s.tiers = !s.tiers,
                 17 => s.full = !s.full,

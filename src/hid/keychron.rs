@@ -307,14 +307,14 @@ mod tests {
         let id = slots(&[0x34, 0x34, 0xA0, 8, 1], 1, false).next().unwrap();
         assert_eq!(keyboard_name(id), Some("Keychron Q10 Max"));
         assert_eq!(
-            qmk(&[0xA4, 95, 0xE2, 0x0F, 0, 4, 0]),
+            qmk(&[0xA4, 72, 0xA0, 0x0F, 0, 4, 0]),
             Some(Reading {
-                percent: 95,
+                percent: 72,
                 charging: false,
-                mv: 4066
+                mv: 4000
             })
         );
-        assert!(qmk(&[0xA4, 95, 0xFF, 0xFF, 0, 4, 0]).is_none());
+        assert!(qmk(&[0xA4, 72, 0xFF, 0xFF, 0, 4, 0]).is_none());
     }
 
     #[test]

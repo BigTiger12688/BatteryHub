@@ -43,7 +43,7 @@ pub struct Settings {
     pub media: bool,
     pub hotkeys: bool,
     pub idle_minutes: u32,
-    pub english: Option<bool>,
+    pub language: Option<String>,
     pub devices: BTreeMap<String, Preference>,
 }
 impl Default for Settings {
@@ -66,7 +66,7 @@ impl Default for Settings {
             media: false,
             hotkeys: false,
             idle_minutes: 0,
-            english: None,
+            language: None,
             devices: Default::default(),
         }
     }

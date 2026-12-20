@@ -280,7 +280,7 @@ impl App {
         } else {
             String::new()
         };
-        let link = if !self.en && d.via == "2.4 GHz receiver" {
+        let link = if self.locale == "zh-CN" && d.via == "2.4 GHz receiver" {
             "2.4 GHz 接收器"
         } else {
             &d.via

@@ -235,8 +235,8 @@ impl Model {
 mod tests {
     use super::*;
     #[test]
-    fn f2_master_plus_sleeping_receiver_capture() {
-        let mut r = [8, 3, 0, 0, 0, 1, 0, 8, 0x66, 0x49, 0, 0, 0, 0, 0, 0, 0x92];
+    fn f2_master_plus_sleeping_receiver() {
+        let mut r = [8, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49];
         assert_eq!(online(&r), Some(false));
         r[6] = 1;
         assert_eq!(online(&r), None);
@@ -245,16 +245,16 @@ mod tests {
         assert_eq!(online(&r[..16]), None);
     }
     #[test]
-    fn f2_master_plus_battery_capture() {
+    fn f2_master_plus_battery_reply() {
         let mut frame = [
-            8, 4, 0, 0, 0, 2, 0x50, 0, 0x0F, 0xEC, 0, 0, 0, 0, 0, 0, 0xFC,
+            8, 4, 0, 0, 0, 2, 0x40, 0, 0x0F, 0x3C, 0, 0, 0, 0, 0, 0, 0xBC,
         ];
         assert_eq!(
             Da.decode(&frame),
             Some(Reading {
-                percent: 80,
+                percent: 64,
                 charging: false,
-                mv: 4076
+                mv: 3900
             })
         );
         frame[6] = 10;

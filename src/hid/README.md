@@ -1,0 +1,45 @@
+# Windows HID 电量读取
+
+这里的 Rust 驱动对应 [上游设备协议实现与设备表](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)。协议说明、设备编号和部分测试数据由 krisgfx9 及社区贡献者整理，出处见[上游致谢与各协议文件](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits)。本移植遵循仓库的 [GPL-3.0-or-later](../../LICENSE) 许可。
+
+## 如何判断设备能否读取
+
+1. 在程序目录运行 `.\BatteryHub.exe --dump`，找到接收器或有线设备的 `VID:PID`、HID 用法页及用法、输入/输出/特征报告长度。这份 HID 清单不包含序列号、接口路径、设备名称或按键数据。
+2. 唤醒外设并运行 `.\BatteryHub.exe --list`。若厂商软件正在占用接口，关闭该软件再试。蓝牙模式还可通过 Windows 系统提供的电量属性读取，见 [windows_devices](../windows_devices.rs)。
+3. 使用 `.\BatteryHub.exe --json` 区分状态。有效百分比为 0–100。`percent = -1` 代表当前没有可靠数值。`connected = false` 代表驱动识别到离线状态。部分接收器会把休眠和关机都报告为离线。
+
+同名设备的批次、接收器和固件可能不同。下表列出有读取代码的部分型号。确切的产品 ID、接口和报告长度条件以链接中的匹配逻辑为准。新增一行设备名称无法让协议不兼容的硬件上报电量。
+
+| 系列 | 设备和范围 | 实现与限制 |
+| --- | --- | --- |
+| VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等接收器 | [vgn.rs](vgn.rs) 实现 Da、King、Kc2、LdMs、Yongjiaxin、Tjx、Weisheng、Beiying、ByKeyboard、Rongyuan 的接收器读取。仅收录上游表中标记为无线的产品 ID。 |
+| Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。仅检测到已连接的键盘时显示名称及未知电量。 |
+| Logitech | 部分 Unifying、Bolt、LIGHTSPEED、Nano 接收器及 G 系列耳机 | [logitech.rs](logitech.rs) 通过 HID++ 1.0 寄存器和 2.0 的 1004、1000、1001、1F20 特性读取。电压换算仅为估计。 |
+| Logitech / Sony 耳机 | G735、G321、G325、G522、PRO X 2、ASTRO A20 X、INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) 支持相应的 USB 接收器。INZONE Buds 展示可用左右耳中较低的值，明细保留左右耳和充电盒。 |
+| CHERRY / ATK / VGN / VXE / I-CHIP | 部分 MX 3.0S、MX-LP 2.1、V75X、Z87、V100、S99、V98、VXE75 等键盘，以及 Redragon M999 接收器 | [keyboards.rs](keyboards.rs) 对容易被唤醒的 Evision 无线键盘限制为每十分钟最多主动查询一次。I-CHIP 接收器可能只返回缓存值。 |
+| 鼠标 | 部分 VXE R1、Redragon、Pulsar、Hitscan、ATK、Attack Shark R11 Ultra、CHERRY XTRFY、Corsair Sabre、Thunderobot、WLMouse、Glorious、LAMZU、Arbiter、VAXEE | [mice.rs](mice.rs) 对 CompX、BITMOUSE、Holtek、DriverCore 等分别校验接口和报告。已知线缆与接收器组合共用设备标识。 |
+| 雷柏 Rapoo | VT0 / VT1 / VT2 / VT3 / VT3S / VT7 / VT9 和部分 Max、Pro、Air 版本 | [rapoo.rs](rapoo.rs) 只监听 FF00:0002 上报的电量。每次等待最多 5 秒，报告间隔较长时可能错过。旧版接收器充电时可能无百分比。 |
+| 黑爵 AJAZZ / 狼蛛 AULA | AJ200 / AJ200P 鼠标，AK820 MAX、F87 Pro V2C、F99 MAX 及部分 F75 / F87 / F99 键盘，A7Pro 耳机 | [receivers.rs](receivers.rs) 在共用设备编号时额外校验报告布局。F99 MAX 和 A7Pro 要求匹配厂商设备名称。 |
+| 迈从 MCHOSE | 部分 A5 Pro / Pro Max、K7 V2 Ultra+ 鼠标及使用 41E4 接收器的键盘 | [receivers.rs](receivers.rs) 读取鼠标特征报告或带校验的状态帧。部分键盘充电时保持旧值，程序会隐藏这一阶段的非满电百分比。 |
+| 达尔优 DAREU | A950 Wing、EM901X 鼠标及其对应的接收器 | [receivers.rs](receivers.rs) A950 Wing 支持电压读取。EM901X 要求系统能唯一匹配同型号的输入和特征报告接口。 |
+| SteelSeries | Aerox 3/5/9、Prime、Rival、Arctis、Nova 系列及 GameBuds 的部分型号 | [vendor.rs](vendor.rs) 按接收器匹配，部分设备提供分档电量。 |
+| Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 支持部分单设备通道，跳过需要主动切换模式的型号。 |
+| HyperX | Cloud II / III、III S、Stinger Core、Flight、Alpha、Pulsefire Haste、Dart 等的部分版本 | [hyperx.rs](vendor/hyperx.rs) 区分 HP 和 Kingston 型号，未启用 0951:1718 和 03F0:0D93。 |
+| Corsair | 部分 VOID 耳机和使用 Bragi 协议的 Slipstream 接收器 | [corsair.rs](vendor/corsair.rs) 可分开读取接收器中的多个子设备。 |
+| Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E，PID 2548、2550、2E51、24C9 | [jabra_jbl.rs](vendor/jabra_jbl.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。未启用 DECT 基站。 |
+| JBL | Quantum 350、360、520、600、610、650、800、810、850、910、950 及部分 X 版 | [jabra_jbl.rs](vendor/jabra_jbl.rs) 区分 HIDv1、FF12 特征报告，部分型号仅上报电量。 |
+| ASUS ROG / TUF | 部分 Azoth、Falchion、Strix Scope、Harpe、Keris、Gladius、Pelta、Delta II、Cetra Open 等 | [rog.rs](vendor/rog.rs) 按接口、报告编号及型号区分读数位置。Omni 接收器先查询配对表，空通道不显示设备。 |
+| Cooler Master / NZXT / Akko / AJAZZ / MCHOSE | MM712、MM731、Lift Elite、V9 Dash Pro、Dash V9 Ultra、AK992、G3 V2 | [peripherals.rs](vendor/peripherals.rs) 按 VID、PID 和接口匹配。Lift Elite 同时解析毫伏值，G3 V2 的接收器和线缆共用历史。 |
+| PlayStation | DualShock 4、DualSense、DualSense Edge | [playstation.rs](playstation.rs) 只监听手柄输入报告中的电量字段。蓝牙精简报告不含电量，需 Steam 或游戏已开启完整报告。 |
+| Switch Pro / Steam / 8BitDo | Switch 模式的 057E:2009、部分 Valve Steam Controller、8BitDo Ultimate、Pro、SN30、SF30、Retro 87 键盘 | [controllers.rs](controllers.rs) Switch 和 Steam 只被动读取。8BitDo 分别处理游戏手柄状态和接收器查询。 |
+
+## 验证与复测
+
+Windows 实机验证了 Dragonfly F2 Master+ 的电量与离线回复，以及 Keychron Link 接收器对 [Keychron Q10 Max ANSI](https://github.com/Keychron/qmk_firmware/blob/wireless_playground/keyboards/keychron/q10_max/ansi_encoder/info.json) 的识别与电量读取。其他型号尚未逐一使用实物验证。测试用例覆盖上游公开的捕获样本和按协议构造的边界输入。默认单元测试无需连接设备。
+
+```powershell
+cargo test --lib hid::
+cargo test --lib hid::tests::attached -- --ignored --nocapture
+```
+
+第二条命令会对本机已匹配的接口发出与正常监控相同的状态查询。查询不写入固件、灯光、按键映射或配置。每条协议单独设定等待时间。整个 HID 扫描最多等待 12 秒，超时后返回已取得的结果。如果 Windows 驱动卡在同步调用中，在该调用结束前不会启动下一轮 HID 查询。

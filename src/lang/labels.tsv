@@ -1,0 +1,132 @@
+English	zh-TW=繁體中文	ja=日本語	de=Deutsch	fr=Français	es=Español	ko=한국어	pt-BR=Português (Brasil)	ru=Русский	it-IT=Italiano
+Hotkey unavailable	快速鍵無法使用	ショートカットを使用できません	Tastenkürzel nicht verfügbar	Raccourci indisponible	Atajo no disponible	단축키를 사용할 수 없음	Atalho indisponível	Сочетание клавиш недоступно	Scorciatoia non disponibile
+Microphone	麥克風	マイク	Mikrofon	Micro	Micrófono	마이크	Microfone	Микрофон	Microfono
+Playback	播放音量	再生音量	Wiedergabe	Lecture	Reproducción	재생	Reprodução	Воспроизведение	Riproduzione
+Muted	已靜音	ミュート中	Stumm	Muet	En silencio	음소거됨	Sem som	Без звука	Audio disattivato
+Unmuted	已取消靜音	ミュート解除	Ton an	Son activé	Sonido activado	음소거 해제됨	Som ativado	Звук включён	Audio attivato
+Use default	使用預設值	既定値を使用	Standard verwenden	Par défaut	Usar predeterminado	기본값 사용	Usar padrão	По умолчанию	Usa predefinito
+Off	關閉	オフ	Aus	Désactivé	Desactivado	끔	Desativado	Выкл.	Disattivato
+No original history in the last 30 days.	原版最近 30 天沒有電量記錄。	過去30日間に旧版の履歴はありません。	Kein Verlauf der alten Version in den letzten 30 Tagen.	Aucun historique de l’ancienne version sur 30 jours.	No hay historial de la versión anterior en los últimos 30 días.	최근 30일간 이전 버전의 기록이 없습니다.	Não há histórico da versão anterior nos últimos 30 dias.	За последние 30 дней в старой версии нет записей.	Nessun dato della versione precedente negli ultimi 30 giorni.
+Select previous device	選取原版裝置	旧版のデバイスを選択	Bisheriges Gerät auswählen	Choisir l’ancien appareil	Elegir dispositivo anterior	이전 기기 선택	Escolher dispositivo anterior	Выберите прежнее устройство	Scegli dispositivo precedente
+samples	筆	件	Messwerte	relevés	lecturas	개	leituras	замеров	letture
+Merge history into this device?	將記錄合併到此裝置？	このデバイスに履歴を統合しますか？	Verlauf mit diesem Gerät zusammenführen?	Fusionner l’historique avec cet appareil ?	¿Combinar el historial con este dispositivo?	이 기기에 기록을 병합할까요?	Mesclar o histórico com este dispositivo?	Объединить историю с данными этого устройства?	Unire la cronologia a questo dispositivo?
+Samples added	新增記錄數	追加した記録	Neue Messwerte	Relevés ajoutés	Lecturas añadidas	추가된 기록	Leituras adicionadas	Добавлено замеров	Letture aggiunte
+Battery history	電量歷程	バッテリー履歴	Batterieverlauf	Historique de la batterie	Histórico de batería	배터리 기록	Histórico da bateria	История заряда	Cronologia batteria
+Show on taskbar and tray	顯示在工作列和系統匣	タスクバーとトレイに表示	In Taskleiste und Infobereich anzeigen	Afficher dans la barre des tâches et la zone de notification	Mostrar en la barra y la bandeja del sistema	작업 표시줄과 트레이에 표시	Mostrar na barra de tarefas e na bandeja	На панели задач и в трее	Mostra nella barra e nell’area di notifica
+Rename…	重新命名…	名前を変更…	Umbenennen…	Renommer…	Cambiar nombre…	이름 변경…	Renomear…	Переименовать…	Rinomina…
+Reset name	還原原名	元の名前に戻す	Namen zurücksetzen	Rétablir le nom	Restaurar nombre	이름 복원	Restaurar nome	Вернуть имя	Ripristina nome
+Move to front	移至最前面	先頭に移動	An den Anfang	Placer en premier	Mover al inicio	맨 앞으로 이동	Mover para o início	В начало списка	Sposta in cima
+Low battery	電量偏低	バッテリー残量不足	Batterie schwach	Batterie faible	Batería baja	배터리 부족	Bateria fraca	Низкий заряд	Batteria in esaurimento
+Charge target alert	充電上限提醒	充電目標の通知	Ladeziel melden	Alerte de charge cible	Aviso de objetivo de carga	충전 목표 알림	Alerta de meta de carga	Уведомить о достижении уровня заряда	Avviso di carica desiderata
+Keep connected when idle	閒置時保持連線	待機中も接続を維持	Bei Inaktivität verbunden bleiben	Rester connecté en veille	Mantener conectado en reposo	미사용 시에도 연결 유지	Manter conectado quando ocioso	Не отключать при простое	Mantieni connesso se inattivo
+Lights	燈光	ライト	Licht	Éclairage	Luces	조명	Luzes	Подсветка	Luci
+Voice prompts	語音提示	音声ガイダンス	Sprachansagen	Annonces vocales	Avisos de voz	음성 안내	Avisos de voz	Голосовые подсказки	Messaggi vocali
+Sidetone	側音	サイドトーン	Mikrofonrückführung	Retour micro	Retorno del micro	마이크 모니터링	Retorno do microfone	Самопрослушивание	Ritorno microfono
+Equalizer preset	等化器預設	イコライザープリセット	Equalizer-Profil	Préréglage audio	Preajuste del ecualizador	이퀄라이저 프리셋	Predefinição do equalizador	Профиль эквалайзера	Profilo equalizzatore
+Auto-off (min)	自動關機（分鐘）	自動電源オフ（分）	Abschaltung (Min.)	Arrêt automatique (min)	Apagado automático (min)	자동 종료(분)	Desligamento automático (min)	Автоотключение (мин)	Spegnimento automatico (min)
+On	開啟	オン	Ein	Activé	Activado	켬	Ativado	Вкл.	Attivato
+Headset settings	耳機設定	ヘッドセット設定	Headset-Einstellungen	Réglages du casque	Ajustes de auriculares	헤드셋 설정	Configurações do fone	Настройки гарнитуры	Impostazioni cuffie
+Import original history…	匯入原版電量記錄…	旧版の履歴をインポート…	Alten Verlauf importieren…	Importer l’ancien historique…	Importar historial anterior…	이전 기록 가져오기…	Importar histórico anterior…	Импорт прежней истории…	Importa cronologia precedente…
+Clear history…	清除歷程…	履歴を消去…	Verlauf löschen…	Effacer l’historique…	Borrar historial…	기록 삭제…	Limpar histórico…	Очистить историю…	Cancella cronologia…
+All settings…	所有設定…	すべての設定…	Alle Einstellungen…	Tous les réglages…	Todos los ajustes…	모든 설정…	Todas as configurações…	Все настройки…	Tutte le impostazioni…
+Exit BatteryHub	結束 BatteryHub	BatteryHub を終了	BatteryHub beenden	Quitter BatteryHub	Salir de BatteryHub	BatteryHub 종료	Sair do BatteryHub	Выйти из BatteryHub	Esci da BatteryHub
+Dashboard	裝置總覽	ダッシュボード	Übersicht	Tableau de bord	Panel	대시보드	Painel	Обзор	Panoramica
+Refresh now	立即重新整理	今すぐ更新	Jetzt aktualisieren	Actualiser	Actualizar ahora	지금 새로 고침	Atualizar agora	Обновить сейчас	Aggiorna ora
+No devices	找不到裝置	デバイスなし	Keine Geräte	Aucun appareil	Sin dispositivos	기기 없음	Nenhum dispositivo	Нет устройств	Nessun dispositivo
+Manage devices	管理裝置	デバイス管理	Geräte verwalten	Gérer les appareils	Gestionar dispositivos	기기 관리	Gerenciar dispositivos	Управление устройствами	Gestisci dispositivi
+sec	秒	秒	Sek.	s	s	초	s	с	s
+min	分鐘	分	Min.	min	min	분	min	мин	min
+Check battery every	檢查電量間隔	バッテリー確認間隔	Batterie prüfen alle	Vérifier la batterie toutes les	Comprobar la batería cada	배터리 확인 간격	Verificar bateria a cada	Проверять заряд каждые	Controlla batteria ogni
+Icon and percentage	圖示與百分比	アイコンと残量	Symbol und Prozentwert	Icône et pourcentage	Icono y porcentaje	아이콘과 백분율	Ícone e porcentagem	Значок и проценты	Icona e percentuale
+Compact percentage	精簡百分比	小型の残量表示	Prozentwert kompakt	Pourcentage compact	Porcentaje compacto	작은 백분율	Porcentagem compacta	Компактные проценты	Percentuale compatta
+Compact bar	精簡進度列	小型のバー	Balken kompakt	Barre compacte	Barra compacta	작은 막대	Barra compacta	Компактная шкала	Barra compatta
+Ring	電量環	Ring	Ring	Anneau	Anillo	원형	Anel	Кольцо	Anello
+Tray percentage	系統匣百分比	トレイに残量を表示	Prozentwert im Infobereich	Pourcentage en zone de notification	Porcentaje en la bandeja	트레이 백분율	Porcentagem na bandeja	Проценты в трее	Percentuale nell’area di notifica
+Tray device icon	系統匣裝置圖示	トレイにアイコンを表示	Gerätesymbol im Infobereich	Icône en zone de notification	Icono en la bandeja	트레이 기기 아이콘	Ícone na bandeja	Значок в трее	Icona nell’area di notifica
+Float on desktop	浮動於桌面	デスクトップにフロート表示	Auf dem Desktop schweben	Flotter sur le bureau	Flotar en el escritorio	바탕 화면에 띄우기	Flutuar na área de trabalho	Поверх рабочего стола	Fluttua sul desktop
+All taskbars	所有工作列	すべてのタスクバー	Alle Taskleisten	Toutes les barres des tâches	Todas las barras de tareas	모든 작업 표시줄	Todas as barras de tarefas	Все панели задач	Tutte le barre delle applicazioni
+Lock position	鎖定位置	位置を固定	Position sperren	Verrouiller la position	Bloquear posición	위치 잠금	Bloquear posição	Закрепить положение	Blocca posizione
+Reset position	重設位置	位置をリセット	Position zurücksetzen	Réinitialiser la position	Restaurar posición	위치 초기화	Redefinir posição	Сбросить положение	Ripristina posizione
+Brand colors	品牌色彩	ブランドカラー	Markenfarben	Couleurs des marques	Colores de marca	브랜드 색상	Cores das marcas	Цвета брендов	Colori dei marchi
+Show disconnected devices	顯示已中斷連線的裝置	切断されたデバイスを表示	Getrennte Geräte anzeigen	Afficher les appareils déconnectés	Mostrar dispositivos desconectados	연결이 끊긴 기기 표시	Mostrar dispositivos desconectados	Показывать отключённые устройства	Mostra dispositivi disconnessi
+Display	顯示方式	表示	Anzeige	Affichage	Vista	표시 방식	Exibição	Вид	Visualizzazione
+System	跟隨系統	システム	System	Système	Sistema	시스템	Sistema	Системная	Sistema
+Light	淺色	ライト	Hell	Clair	Claro	밝게	Claro	Светлая	Chiaro
+Dark	深色	ダーク	Dunkel	Sombre	Oscuro	어둡게	Escuro	Тёмная	Scuro
+Theme	佈景主題	テーマ	Design	Thème	Tema	테마	Tema	Тема	Tema
+Default threshold	預設門檻	既定のしきい値	Standardschwelle	Seuil par défaut	Umbral predeterminado	기본 알림 기준	Limite padrão	Порог по умолчанию	Soglia predefinita
+Warn again at 10% and 5%	在 10% 和 5% 時再次提醒	残量 10% と 5% で再通知	Bei 10 % und 5 % erneut warnen	Rappels à 10 % et 5 %	Volver a avisar al 10 % y al 5 %	10% 및 5%에서 다시 알림	Avisar novamente em 10% e 5%	Повторно при 10% и 5%	Avvisa di nuovo al 10% e al 5%
+Notify when fully charged	充滿時提醒	充電完了時に通知	Bei voller Ladung benachrichtigen	Avertir en fin de charge	Avisar al completar la carga	충전 완료 시 알림	Avisar quando a carga estiver completa	Уведомлять при полной зарядке	Avvisa a carica completa
+Use default for all devices	所有裝置使用預設值	すべてのデバイスに既定値を適用	Standard für alle Geräte	Valeur par défaut pour tous	Usar el mismo valor para todos	모든 기기에 기본값 적용	Usar padrão em todos	Общий порог для всех устройств	Usa valore predefinito per tutti
+Notifications	通知	通知	Benachrichtigungen	Notifications	Notificaciones	알림	Notificações	Уведомления	Notifiche
+Record battery history	記錄電量歷程	バッテリー履歴を記録	Batterieverlauf aufzeichnen	Enregistrer l'historique de batterie	Registrar histórico de batería	배터리 기록 저장	Registrar histórico da bateria	Сохранять историю заряда	Registra cronologia batteria
+Clear all history…	清除所有歷程…	すべての履歴を消去…	Gesamten Verlauf löschen…	Effacer tout l’historique…	Borrar todo el historial…	모든 기록 삭제…	Limpar todo o histórico…	Очистить всю историю…	Cancella tutta la cronologia…
+Show now playing	顯示正在播放	再生中の曲を表示	Aktuelle Wiedergabe anzeigen	Afficher le titre en cours	Mostrar reproducción actual	재생 중인 항목 표시	Mostrar reprodução atual	Показать текущий трек	Mostra brano in riproduzione
+App volumes…	應用程式音量…	アプリ別の音量...	App-Lautstärke…	Volume des applis…	Volumen por aplicación…	앱별 볼륨…	Volume dos apps…	Громкость приложений…	Volume app…
+Hotkeys  Ctrl+Alt+Shift+M / H / V	快速鍵  Ctrl+Alt+Shift+M / H / V	ショートカット  Ctrl+Alt+Shift+M / H / V	Tastenkürzel  Ctrl+Alt+Shift+M / H / V	Raccourcis  Ctrl+Alt+Shift+M / H / V	Atajos  Ctrl+Alt+Shift+M / H / V	단축키  Ctrl+Alt+Shift+M / H / V	Atalhos  Ctrl+Alt+Shift+M / H / V	Горячие клавиши  Ctrl+Alt+Shift+M / H / V	Scorciatoie  Ctrl+Alt+Shift+M / H / V
+Disconnect idle Bluetooth controllers	中斷閒置藍牙控制器的連線	未操作の Bluetooth コントローラーを切断	Inaktive Bluetooth-Controller trennen	Déconnecter les manettes Bluetooth inactives	Desconectar mandos Bluetooth inactivos	미사용 Bluetooth 컨트롤러 연결 해제	Desconectar controles Bluetooth ociosos	Отключать Bluetooth-геймпады при простое	Disconnetti controller Bluetooth inattivi
+Start with Windows	隨 Windows 啟動	Windows の起動時に実行	Mit Windows starten	Démarrer avec Windows	Iniciar con Windows	Windows 시작 시 실행	Iniciar com o Windows	Запускать вместе с Windows	Avvia con Windows
+Local diagnostics	本機診斷	ローカル診断	Lokale Diagnose	Diagnostic local	Diagnóstico local	로컬 진단	Diagnóstico local	Локальная диагностика	Diagnostica locale
+Open data folder	開啟資料夾	データフォルダーを開く	Datenordner öffnen	Ouvrir le dossier de données	Abrir carpeta de datos	데이터 폴더 열기	Abrir pasta de dados	Открыть папку данных	Apri cartella dati
+Battery critical	電量即將耗盡	バッテリー残量がわずかです	Akku fast leer	Batterie critique	Batería crítica	배터리가 거의 없습니다	Bateria crítica	Критический заряд	Batteria quasi esaurita
+Fully charged	已充飽	充電完了	Voll geladen	Charge complète	Carga completa	충전 완료	Carga completa	Зарядка завершена	Carica completa
+Charge target reached	已達充電目標	充電目標に達しました	Ladeziel erreicht	Objectif de charge atteint	Objetivo de carga alcanzado	충전 목표 도달	Meta de carga atingida	Уровень заряда достигнут	Livello di carica raggiunto
+Clear history for all devices?	清除所有裝置的電量歷程？	全デバイスの履歴を消去しますか？	Verlauf aller Geräte löschen?	Effacer l’historique de tous les appareils ?	¿Borrar el historial de todos los dispositivos?	모든 기기의 기록을 삭제할까요?	Limpar o histórico de todos os dispositivos?	Очистить историю всех устройств?	Cancellare la cronologia di tutti i dispositivi?
+Clear history for this device?	清除此裝置的電量歷程？	このデバイスの履歴を消去しますか？	Verlauf dieses Geräts löschen?	Effacer l’historique de cet appareil ?	¿Borrar el historial de este dispositivo?	이 기기의 기록을 삭제할까요?	Limpar o histórico deste dispositivo?	Очистить историю этого устройства?	Cancellare la cronologia di questo dispositivo?
+Last known	上次讀數	前回の値	Letzter Wert	Dernier relevé	Última lectura	마지막 측정값	Última leitura	Последний замер	Ultima lettura
+BatteryHub · Open dashboard	BatteryHub · 開啟裝置總覽	BatteryHub · ダッシュボードを開く	BatteryHub · Übersicht öffnen	BatteryHub · Ouvrir le tableau de bord	BatteryHub · Abrir panel	BatteryHub · 대시보드 열기	BatteryHub · Abrir painel	BatteryHub · Открыть обзор	BatteryHub · Apri panoramica
+Offline	離線	オフライン	Offline	Hors ligne	Sin conexión	오프라인	Offline	Нет связи	Offline
+Asleep · cached	休眠 · 上次讀數	スリープ · 前回の値	Ruhemodus · letzter Wert	Veille · dernier relevé	Reposo · última lectura	절전 · 이전 값	Suspenso · última leitura	Сон · прошлый замер	Riposo · ultima lettura
+Full	已充滿	満充電	Voll	Pleine	Llena	완충	Cheia	Полный	Piena
+Charging	充電中	充電中	Lädt	En charge	Cargando	충전 중	Carregando	Зарядка	In carica
+Unknown	未知	不明	Unbekannt	Inconnu	Desconocido	알 수 없음	Desconhecido	Неизвестно	Sconosciuto
+Low	低	低	Niedrig	Faible	Baja	부족	Baixa	Низкий	Bassa
+Connected	已連線	接続済み	Verbunden	Connecté	Conectado	연결됨	Conectado	Подключено	Connesso
+Demo	示範	デモ	Demo	Démo	Demo	데모	Demo	Демо	Demo
+Checking devices…	正在檢查裝置…	デバイスを確認中…	Geräte werden geprüft…	Vérification des appareils…	Comprobando dispositivos…	기기 확인 중…	Verificando dispositivos…	Проверка устройств…	Verifica dispositivi…
+Updated	更新於	更新時刻	Stand	Mise à jour	Actualizado	업데이트	Atualizado	Обновлено	Aggiornato
+Refresh	重新整理	更新	Aktualisieren	Actualiser	Actualizar	새로 고침	Atualizar	Обновить	Aggiorna
+Settings	設定	設定	Einstellungen	Réglages	Ajustes	설정	Ajustes	Настройки	Impostazioni
+My devices	我的裝置	マイデバイス	Meine Geräte	Mes appareils	Mis dispositivos	내 기기	Meus dispositivos	Мои устройства	I miei dispositivi
+online	在線上	接続中	online	en ligne	en línea	온라인	online	в сети	online
+Scanning…	掃描中…	検索中…	Suche läuft…	Recherche…	Buscando…	검색 중…	Buscando…	Поиск…	Ricerca…
+No devices found	找不到裝置	デバイスが見つかりません	Keine Geräte gefunden	Aucun appareil trouvé	No se encontraron dispositivos	기기를 찾지 못했습니다	Nenhum dispositivo encontrado	Устройства не найдены	Nessun dispositivo trovato
+Diagnostics	診斷	診断	Diagnose	Diagnostic	Diagnóstico	진단	Diagnóstico	Диагностика	Diagnostica
+Hidden	已隱藏	非表示	Ausgeblendet	Masqué	Oculto	숨김	Oculto	Скрыто	Nascosto
+Waiting for a battery reading	等待裝置回報電量	残量の取得を待っています	Warten auf den Ladestand	En attente du niveau de batterie	Esperando el nivel de batería	배터리 정보를 기다리는 중	Aguardando leitura da bateria	Ожидание данных о заряде	In attesa del livello batteria
+Wake your device, check the connection and refresh.	喚醒裝置、檢查連線後重新整理。	デバイスを起動し、接続を確認してから更新してください。	Gerät aufwecken, Verbindung prüfen und aktualisieren.	Réveillez l’appareil, vérifiez la connexion et actualisez.	Activa el dispositivo, comprueba la conexión y actualiza.	기기를 깨우고 연결을 확인한 후 새로 고치세요.	Ative o dispositivo, verifique a conexão e atualize.	Выведите устройство из сна, проверьте связь и обновите данные.	Riattiva il dispositivo, controlla la connessione e aggiorna.
+History	歷程	履歴	Verlauf	Historique	Historial	기록	Histórico	История	Cronologia
+Compare	比較	比較	Vergleich	Comparer	Comparar	비교	Comparar	Сравнить	Confronta
+Mixer	混音器	ミキサー	Mixer	Mixeur	Mezclador	믹서	Mixer	Микшер	Mixer
+Recording paused	記錄已暫停	記録を一時停止中	Aufzeichnung pausiert	Suivi en pause	Registro en pausa	기록 일시 중지	Registro pausado	Запись на паузе	Registrazione in pausa
+Closing the window keeps monitoring in the tray	關閉視窗後仍會在系統匣中監測	ウィンドウを閉じてもトレイで監視を続けます	Nach dem Schließen läuft die Überwachung im Infobereich weiter	La surveillance continue en arrière-plan à la fermeture	La supervisión continúa en la bandeja al cerrar la ventana	창을 닫아도 트레이에서 모니터링이 계속됩니다	Ao fechar a janela, o monitoramento continua na bandeja	При закрытии окна мониторинг продолжится в трее	Il monitoraggio continua nell’area di notifica alla chiusura
+Device	裝置	デバイス	Gerät	Appareil	Dispositivo	기기	Dispositivo	Устройство	Dispositivo
+Save	儲存	保存	Speichern	Enregistrer	Guardar	저장	Salvar	Сохранить	Salva
+Cancel	取消	キャンセル	Abbrechen	Annuler	Cancelar	취소	Cancelar	Отмена	Annulla
+Until full	距離充滿	満充電まで	Bis voll	Charge complète dans	Tiempo de carga	완충까지	Até completar	До полной зарядки	Tempo di carica
+Estimated remaining	預估剩餘時間	推定残り時間	Restlaufzeit	Autonomie estimée	Autonomía estimada	예상 잔여 시간	Tempo restante	Осталось примерно	Autonomia stimata
+Low battery alert	低電量提醒	残量低下の通知	Akkuwarnung	Alerte batterie faible	Aviso de batería baja	배터리 부족 알림	Alerta de bateria baixa	Низкий заряд	Avviso batteria scarica
+Low battery alerts off	已關閉低電量提醒	残量低下の通知はオフ	Akkuwarnung aus	Alerte désactivée	Avisos desactivados	배터리 부족 알림 꺼짐	Alertas desativados	Уведомления отключены	Avvisi disattivati
+Charging sessions	充電記錄	充電履歴	Ladevorgänge	Sessions de charge	Sesiones de carga	충전 기록	Recargas	Сеансы зарядки	Ricariche
+24h	24 小時	24時間	24 Std.	24 h	24 h	24시간	24 h	24 ч	24 h
+7d	7 天	7日	7 Tage	7 j	7 días	7일	7 dias	7 дн.	7 gg
+30d	30 天	30日	30 Tage	30 j	30 días	30일	30 dias	30 дн.	30 gg
+No charging sessions in this period	這段期間沒有充電記錄	この期間の充電履歴はありません	Keine Ladevorgänge in diesem Zeitraum	Aucune charge sur cette période	No hay cargas en este período	이 기간에 충전 기록이 없습니다	Nenhuma recarga neste período	За это время устройство не заряжалось	Nessuna ricarica in questo periodo
+Ended	已結束	終了	Beendet	Terminée	Finalizada	종료됨	Concluída	Завершено	Terminata
+No battery samples yet	尚無電量讀數	残量の記録がありません	Noch keine Messwerte	Aucun relevé pour le moment	Aún no hay lecturas	아직 배터리 기록이 없습니다	Nenhuma leitura ainda	Замеров ещё нет	Nessuna lettura disponibile
+First sample saved. Waiting for more data.	已儲存第一筆讀數，等待更多資料。	最初の値を保存しました。次の測定を待っています。	Erster Messwert gespeichert. Weitere Daten werden benötigt.	Premier relevé enregistré. En attente de données.	Primera lectura guardada. Esperando más datos.	첫 측정값을 저장했습니다. 다음 측정을 기다리는 중입니다.	Primeira leitura salva. Aguardando mais dados.	Первый замер сохранён. Ждём новые данные.	Prima lettura salvata. In attesa di altri dati.
+Now	現在	現在	Jetzt	Maintenant	Ahora	현재	Agora	Сейчас	Ora
+Min	最低	最低	Min.	Min.	Mín.	최저	Mín.	Мин.	Min.
+Max	最高	最高	Max.	Max.	Máx.	최고	Máx.	Макс.	Max.
+Change	變化	変化	Änderung	Écart	Cambio	변화	Variação	Разница	Variazione
+Samples	讀數	記録数	Messwerte	Relevés	Lecturas	측정 수	Leituras	Замеры	Letture
+Device comparison	裝置比較	デバイス比較	Gerätevergleich	Comparatif	Comparación	기기 비교	Comparação	Сравнение устройств	Confronto dispositivi
+Drain / hour	每小時耗電	1時間の消費	Verbrauch/Std.	Consommation/h	Consumo/h	시간당 소모량	Consumo/h	Расход/ч	Consumo/ora
+Full runtime	滿電續航力	満充電時の推定時間	Laufzeit bei 100 %	Autonomie à 100 %	Duración al 100 %	완충 시 사용 시간	Duração a 100%	Время при 100%	Autonomia al 100%
+Estimates require a stable discharge history.	需要穩定的放電記錄才能估算續航力。	安定した放電履歴が必要です。	Eine stabile Entladekurve ist für die Schätzung erforderlich.	Une décharge stable est nécessaire pour l’estimation.	Se necesita una descarga estable para hacer estimaciones.	추정하려면 안정적인 방전 기록이 필요합니다.	A estimativa requer um histórico de descarga estável.	Для прогноза нужны данные о стабильном разряде.	La stima richiede una scarica stabile.
+App volumes	應用程式音量	アプリの音量	App-Lautstärke	Volume des applis	Volumen por aplicación	앱별 볼륨	Volume dos apps	Громкость приложений	Volume app
+No audio sessions	沒有音訊工作階段	音声セッションなし	Keine Audiositzungen	Aucune session audio	Sin sesiones de audio	오디오 세션 없음	Nenhuma sessão de áudio	Нет аудиосеансов	Nessuna sessione audio
+Master	主音量	マスター音量	Gesamtlautstärke	Volume général	Volumen general	전체 볼륨	Volume geral	Общая громкость	Volume generale
+System sounds	系統音效	システム音	Systemklänge	Sons système	Sonidos del sistema	시스템 소리	Sons do sistema	Системные звуки	Suoni di sistema
+Unmute	取消靜音	ミュート解除	Ton an	Rétablir	Activar	음소거 해제	Ativar som	Вкл. звук	Attiva
+Mute	靜音	ミュート	Stumm	Couper	Silenciar	음소거	Silenciar	Без звука	Disattiva

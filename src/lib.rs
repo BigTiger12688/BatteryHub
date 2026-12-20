@@ -151,3 +151,5 @@ pub mod headset;
 pub mod idle;
 #[cfg(windows)]
 pub mod legacy;
+#[cfg(windows)]
+pub mod localize;

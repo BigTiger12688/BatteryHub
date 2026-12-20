@@ -151,7 +151,7 @@ struct App {
     icons: Vec<String>,
     taskbar_created: u32,
     dark: bool,
-    en: bool,
+    locale: String,
     audio: AudioState,
     idle: batteryhub::idle::Watcher,
 }
@@ -171,7 +171,7 @@ impl App {
         &self.monitor.settings
     }
     fn t<'a>(&self, cn: &'a str, en: &'a str) -> &'a str {
-        if self.en { en } else { cn }
+        batteryhub::localize::translate(&self.locale, cn, en)
     }
     fn current(&self) -> Option<&Device> {
         self.monitor
@@ -194,9 +194,11 @@ impl App {
             .settings()
             .dark
             .unwrap_or_else(|| setting("AppsUseLightTheme"));
-        self.en = self.settings().english.unwrap_or_else(|| unsafe {
-            windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 1023 != 4
-        });
+        self.locale = self
+            .settings()
+            .language
+            .clone()
+            .unwrap_or_else(batteryhub::localize::system);
         let dark = self.dark as i32;
         unsafe {
             windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
@@ -869,7 +871,7 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
             moved: false,
             icons: vec![],
             dark: false,
-            en: false,
+            locale: String::new(),
             audio: Default::default(),
             idle: Default::default(),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
