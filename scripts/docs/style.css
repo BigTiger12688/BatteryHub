@@ -80,6 +80,7 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 }
 .home { max-width:1020px }
 .home h1 { text-align:center; margin:.25em 0 .4em; font-size:clamp(2.2rem,6vw,3.25rem); letter-spacing:-.04em }
+.home h1 { display:flex; align-items:center; justify-content:center; gap:.24em }
 .home h1+p { font-size:1.27rem; margin:0; text-wrap:balance }
 .home p[align] { text-align:center; text-wrap:balance }
 .home p[align]:has(> a > img) { display:flex; gap:1%; justify-content:center; align-items:center }

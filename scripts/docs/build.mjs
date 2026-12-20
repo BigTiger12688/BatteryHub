@@ -49,6 +49,8 @@ for (const item of pages) {
       ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
       : stem + (lang === "zh" ? ".md" : ".en.md")
     const markdown = evergreen(source)
+      // The site has its own baseline styling and supports selectable text.
+      .replace('<img src="icons/wordmark.svg" width="218" height="44" alt="BatteryHub">', '<img src="icons/128x128.png" width="44" height="44" alt="">BatteryHub')
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")
       .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")
