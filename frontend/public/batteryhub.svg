@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>BatteryHub</title>
+  <defs>
+    <linearGradient id="graphite" x1="68" y1="8" x2="175" y2="248" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#525252"/>
+      <stop offset=".48" stop-color="#292929"/>
+      <stop offset="1" stop-color="#101010"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#d4d4d4"/>
+      <stop offset=".5" stop-color="#a6a6a6"/>
+      <stop offset="1" stop-color="#929292"/>
+    </linearGradient>
+    <path id="tile" d="M87 6h82c29 0 44 2 58 13s23 28 23 67v84c0 39-9 56-23 67s-29 13-58 13H87c-29 0-44-2-58-13S6 209 6 170V86c0-39 9-56 23-67S58 6 87 6Z"/>
+    <g id="cell" fill="currentColor">
+      <path d="M94 79H72c-14 0-22 8-22 22v54c0 14 8 22 22 22h9M165 79h6c14 0 22 8 22 22v54c0 14-8 22-22 22h-19"
+            fill="none" stroke="currentColor" stroke-width="18" stroke-linecap="round"/>
+      <rect x="213" y="106" width="15" height="44" rx="7.5"/>
+      <path d="M144 51c3-4 9-1 8 4l-17 55h27c6 0 8 5 5 10l-65 85c-3 4-9 1-8-4l17-55H84c-6 0-8-5-5-10Z"/>
+    </g>
+  </defs>
+  <use href="#tile" fill="url(#graphite)"/>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  <use href="#cell" color="black" opacity=".2" transform="translate(0 3)"/>
+  <use href="#cell" color="white"/>
+</svg>

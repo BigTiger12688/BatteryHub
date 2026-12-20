@@ -235,8 +235,6 @@ pub fn diagnostics() -> String {
     )
 }
 
-pub mod audio;
-
 pub mod headset;
 pub mod idle;
 pub mod legacy;

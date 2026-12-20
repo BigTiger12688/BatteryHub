@@ -1,7 +1,7 @@
-//! Declarative local profiles. A profile has no access to paths, arbitrary
-//! output reports, scripts or commands. Only the compiled HEART_GET template
-//! can send a packet, to a matching Hollyland receiver after explicit consent.
-use super::{Device, DeviceInfo, HidApi, blocked, keychron, lark, matched, product};
+//! Custom USB battery profiles. Discovery reads descriptors only. A sample
+//! compares a single vendor-defined report against a known battery percentage
+//! in memory. Never stream events or return raw reports to the webview.
+use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -35,10 +35,8 @@ struct Profile {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Source {
-    Manual { percent: u8, charging: bool },
     Feature(Layout),
     Input(Layout),
-    Heart { pid: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,12 +76,15 @@ struct Record {
 }
 
 impl Profile {
-    fn ids(&self) -> Option<(u16, u16)> {
+    fn layout(&self) -> &Layout {
         match &self.source {
-            Source::Manual { .. } => None,
-            Source::Feature(f) | Source::Input(f) => Some((f.vid, f.pid)),
-            Source::Heart { pid } => Some((0x3547, *pid)),
+            Source::Feature(f) | Source::Input(f) => f,
         }
+    }
+
+    fn ids(&self) -> (u16, u16) {
+        let f = self.layout();
+        (f.vid, f.pid)
     }
 
     fn validate(&self) -> Result<()> {
@@ -111,59 +112,42 @@ impl Profile {
         if !(3..=3600).contains(&self.interval_sec) {
             return Err("轮询间隔应为 3 至 3600 秒".into());
         }
-        if let Some((vid, pid)) = self.ids()
-            && (matches!(vid, 0 | 0xffff)
-                || matches!(pid, 0 | 0xffff)
-                || matches!((vid, pid), (0x1915, 0xac0b) | (0x3554, 0xfb40))
-                || matched(vid, pid))
-        {
-            return Err("标识无效、属于固件接口或已由内置驱动管理".into());
-        }
-        match &self.source {
-            Source::Manual { percent, .. } if *percent > 100 => Err("手动电量应为 0 至 100".into()),
-            Source::Feature(f) | Source::Input(f) => f.validate(),
-            Source::Heart { .. } if self.kind != "microphone" => {
-                Err("HEART_GET 仅适用于兼容的无线麦克风".into())
-            }
-            _ => Ok(()),
-        }
+        self.layout().validate()
     }
 
     fn decode(&self, id: &str, packet: &[u8]) -> Result<Device> {
-        let key = format!("custom:{id}");
-        let mut d = Device {
-            key,
+        let f = self.layout();
+        let (percent, charging) = f.decode(packet)?;
+        Ok(Device {
+            key: format!("custom:{id}"),
             kind: self.kind.clone(),
             name: self.name.trim().into(),
+            via: if matches!(self.source, Source::Input(_)) {
+                "HID Input"
+            } else {
+                "HID Feature"
+            }
+            .into(),
+            detail: format!("{:04X}:{:04X}", f.vid, f.pid),
+            percent,
+            charging,
             ..Default::default()
-        };
-        match &self.source {
-            Source::Manual { percent, charging } => {
-                d.percent = i32::from(*percent);
-                d.charging = *charging;
-                d.via = "Manual".into();
-            }
-            Source::Feature(f) | Source::Input(f) => {
-                (d.percent, d.charging) = f.decode(packet)?;
-                d.via = if matches!(self.source, Source::Input(_)) {
-                    "HID Input"
-                } else {
-                    "HID Feature"
-                }
-                .into();
-                d.detail = format!("{:04X}:{:04X}", f.vid, f.pid);
-            }
-            Source::Heart { .. } => {
-                d = lark::decode(packet, &d.key).ok_or("HEART_GET 响应格式不符")?;
-                d.name = self.name.trim().into();
-            }
-        }
-        Ok(d)
+        })
     }
+}
+
+fn accepts_product(vid: u16, pid: u16) -> bool {
+    !matches!(vid, 0 | 0xffff)
+        && !matches!(pid, 0 | 0xffff)
+        && !matches!((vid, pid), (0x1915, 0xac0b) | (0x3554, 0xfb40))
+        && !matched(vid, pid)
 }
 
 impl Layout {
     fn validate(&self) -> Result<()> {
+        if !accepts_product(self.vid, self.pid) {
+            return Err("标识无效、属于固件接口或已由内置驱动管理".into());
+        }
         if self.usage_page < 0xff00 || self.usage == 0 {
             return Err("只可读取厂商自定义用途页及非零用途".into());
         }
@@ -239,6 +223,9 @@ fn packet(text: &str) -> Result<Vec<u8>> {
 #[derive(Default)]
 struct State {
     records: Vec<Record>,
+    // Keep old profiles on disk for users who need to roll back. Never expose
+    // them to the poller, the discovery filters or the command bridge.
+    retired: Vec<Value>,
     verified: BTreeSet<String>,
     cache: BTreeMap<String, (Instant, Device)>,
 }
@@ -247,10 +234,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     let mut guard = STATE.lock().map_err(|_| "配置暂不可用")?;
     if guard.is_none() {
-        *guard = Some(State {
-            records: load()?,
-            ..Default::default()
-        });
+        *guard = Some(load()?);
     }
     f(guard.as_mut().ok_or("无法访问自定义设备配置")?)
 }
@@ -270,20 +254,17 @@ fn check_records(records: &[Record]) -> Result<()> {
         {
             return Err("设备标识无效或重复".into());
         }
-        if r.enabled
-            && let Some(pair) = r.profile.ids()
-            && !products.insert(pair)
-        {
+        if r.enabled && !products.insert(r.profile.ids()) {
             return Err("该 VID / PID 已有启用的配置，请先停用原设备".into());
         }
     }
     Ok(())
 }
 
-fn load() -> Result<Vec<Record>> {
+fn load() -> Result<State> {
     let file = match fs::File::open(crate::monitor::data_dir().join("profiles.json")) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
         Err(e) => return Err(e.to_string()),
     };
     let mut bytes = Vec::new();
@@ -293,17 +274,41 @@ fn load() -> Result<Vec<Record>> {
     if bytes.len() as u64 > MAX_STORE {
         return Err("profiles.json 超过 256 KiB".into());
     }
-    let records: Vec<Record> = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
-    check_records(&records)?;
-    Ok(records)
+    decode_store(&bytes)
 }
 
-fn persist(records: &[Record]) -> Result<()> {
+fn decode_store(bytes: &[u8]) -> Result<State> {
+    let raw: Vec<Value> = serde_json::from_slice(bytes)
+        .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
+    let mut state = State::default();
+    for mut entry in raw {
+        if matches!(
+            entry["profile"]["source"]["type"].as_str(),
+            Some("manual" | "heart")
+        ) {
+            entry["enabled"] = Value::Bool(false);
+            state.retired.push(entry);
+        } else {
+            let record = serde_json::from_value(entry)
+                .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
+            state.records.push(record);
+        }
+    }
+    check_records(&state.records)?;
+    Ok(state)
+}
+
+fn store_bytes(records: &[Record], retired: &[Value]) -> Result<Vec<u8>> {
+    let mut entries: Vec<_> = records.iter().map(|r| json!(r)).collect();
+    entries.extend_from_slice(retired);
+    serde_json::to_vec_pretty(&entries).map_err(|e| e.to_string())
+}
+
+fn persist(records: &[Record], retired: &[Value]) -> Result<()> {
     let path = crate::monitor::data_dir();
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let tmp = path.join(format!("profiles.{}.tmp", new_id()));
-    let data = serde_json::to_vec_pretty(records).map_err(|e| e.to_string())?;
+    let data = store_bytes(records, retired)?;
     if data.len() as u64 > MAX_STORE {
         return Err("配置过大".into());
     }
@@ -330,12 +335,13 @@ fn new_id() -> String {
 /// Opt out of experimental probing even while the user's configuration is
 /// disabled. Deleting the saved profile releases this VID/PID.
 pub(super) fn configured(vid: u16, pid: u16) -> bool {
-    with_state(|s| {
-        Ok(s.records
-            .iter()
-            .any(|r| r.profile.ids() == Some((vid, pid))))
-    })
-    .unwrap_or(true)
+    if SAMPLING
+        .lock()
+        .map_or(true, |pair| *pair == Some((vid, pid)))
+    {
+        return true;
+    }
+    with_state(|s| Ok(s.records.iter().any(|r| r.profile.ids() == (vid, pid)))).unwrap_or(true)
 }
 
 impl Record {
@@ -366,11 +372,11 @@ impl State {
         &mut self,
         action: &str,
         data: &Value,
-        write: impl FnOnce(&[Record]) -> Result<()>,
+        write: impl FnOnce(&[Record], &[Value]) -> Result<()>,
     ) -> Result<Value> {
         let next = self.replace(action, data)?;
         // A failed disk write must leave the previous binding and read intact.
-        write(&next)?;
+        write(&next, &self.retired)?;
         if let Some(id) = data["id"].as_str() {
             self.cache.remove(id);
             self.verified.remove(id);
@@ -387,7 +393,7 @@ impl State {
             if id.is_empty() {
                 records.push(Record {
                     id: new_id(),
-                    enabled: profile.ids().is_none(),
+                    enabled: false,
                     profile,
                 });
             } else {
@@ -396,20 +402,16 @@ impl State {
                     .find(|r| r.id == id)
                     .ok_or("该设备已删除")?;
                 // Every edited hardware binding must pass a new one-shot read.
-                slot.enabled =
-                    slot.enabled && slot.profile.ids().is_none() && profile.ids().is_none();
+                slot.enabled = false;
                 slot.profile = profile;
             }
         } else {
-            let old = self.lookup(id)?;
+            self.lookup(id)?;
             match action {
                 "delete" if data["confirm"] == true => records.retain(|r| r.id != id),
                 "toggle" => {
                     let enabled = data["enabled"].as_bool().ok_or("请指定要启用还是停用")?;
-                    if enabled
-                        && old.profile.ids().is_some()
-                        && (data["confirm"] != true || !self.verified.contains(id))
-                    {
+                    if enabled && (data["confirm"] != true || !self.verified.contains(id)) {
                         return Err("启用前，请先确认设备协议并成功读取一次".into());
                     }
                     records
@@ -435,7 +437,22 @@ fn parse_profile(data: &Value) -> Result<Profile> {
     } else {
         serde_json::from_value(data["profile"].clone())
     }
-    .map_err(|e| format!("配置格式错误。{e}"))?;
+    .map_err(|e| {
+        // The typed parser above must see the original JSON to catch duplicate
+        // keys. On failure only, explain why older shared files no longer load.
+        let parsed = data["json"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok());
+        let profile = parsed.as_ref().unwrap_or(&data["profile"]);
+        if profile["source"]["type"]
+            .as_str()
+            .is_some_and(|kind| !matches!(kind, "input" | "feature"))
+        {
+            "仅支持 HID Input 和 HID Feature，最大 8 KB。".to_string()
+        } else {
+            format!("配置格式错误。{e}")
+        }
+    })?;
     p.validate()?;
     Ok(p)
 }
@@ -485,54 +502,42 @@ impl Descriptor {
         let c = &self.caps;
         let (mut n, mut m) = if ty == HidP_Input {
             (c.NumberInputValueCaps, c.NumberInputButtonCaps)
-        } else if ty == HidP_Output {
-            (c.NumberOutputValueCaps, c.NumberOutputButtonCaps)
         } else {
             (c.NumberFeatureValueCaps, c.NumberFeatureButtonCaps)
         };
-        let mut ids = BTreeSet::new();
-        if (1..=1024).contains(&n) {
-            let mut v = vec![HIDP_VALUE_CAPS::default(); usize::from(n)];
-            // SAFETY: count matches vector length, descriptor outlives both calls.
-            if unsafe { HidP_GetValueCaps(ty, v.as_mut_ptr(), &mut n, self.data) }
-                == HIDP_STATUS_SUCCESS
-            {
-                for cap in v.iter().take(usize::from(n)) {
-                    // Standard battery usages are handled by the generic driver.
-                    if matches!(cap.UsagePage, 0x06 | 0x84 | 0x85) {
-                        return Vec::new();
-                    }
-                    if cap.UsagePage >= 0xff00 {
-                        ids.insert(cap.ReportID);
-                    }
-                }
-            }
+        if n > 1024 || m > 1024 {
+            return vec![];
         }
-        if (1..=1024).contains(&m) {
+        let mut usages = Vec::with_capacity(usize::from(n) + usize::from(m));
+        if n != 0 {
+            let mut v = vec![HIDP_VALUE_CAPS::default(); usize::from(n)];
+            // SAFETY: capacities match the supplied lengths, the descriptor
+            // outlives both calls and truncated counts are bounded by Vec.
+            if unsafe { HidP_GetValueCaps(ty, v.as_mut_ptr(), &mut n, self.data) }
+                != HIDP_STATUS_SUCCESS
+            {
+                return vec![];
+            }
+            usages.extend(
+                v.iter()
+                    .take(usize::from(n))
+                    .map(|cap| (cap.ReportID, cap.UsagePage)),
+            );
+        }
+        if m != 0 {
             let mut v = vec![HIDP_BUTTON_CAPS::default(); usize::from(m)];
             if unsafe { HidP_GetButtonCaps(ty, v.as_mut_ptr(), &mut m, self.data) }
-                == HIDP_STATUS_SUCCESS
+                != HIDP_STATUS_SUCCESS
             {
-                for cap in v.iter().take(usize::from(m)) {
-                    if cap.UsagePage >= 0xff00 {
-                        ids.insert(cap.ReportID);
-                    }
-                }
+                return vec![];
             }
+            usages.extend(
+                v.iter()
+                    .take(usize::from(m))
+                    .map(|cap| (cap.ReportID, cap.UsagePage)),
+            );
         }
-        ids.into_iter().collect()
-    }
-
-    fn heart(&self, info: &DeviceInfo) -> bool {
-        let c = &self.caps;
-        info.vendor_id() == 0x3547
-            && c.UsagePage == 0xff90
-            && c.Usage == 1
-            && c.InputReportByteLength == 64
-            && c.OutputReportByteLength == 64
-            && product(info, "").to_ascii_lowercase().contains("lark")
-            && self.report_ids(HidP_Input).contains(&0x55)
-            && self.report_ids(HidP_Output).contains(&0x55)
+        vendor_only(&usages)
     }
 
     fn read(&self, layout: &Layout, input: bool) -> Result<Vec<u8>> {
@@ -562,8 +567,23 @@ impl Descriptor {
         } {
             return Err("设备不支持读取所选报告或正在被占用".into());
         }
+        if r.first() != Some(&layout.report_id) {
+            return Err("返回的报告 ID 不匹配，请重新选择报告".into());
+        }
         Ok(r)
     }
+}
+
+/// Even a vendor-defined top-level collection can contain a keyboard,
+/// digitizer or other standard report. Exclude *mixed* report IDs entirely.
+fn vendor_only(usages: &[(u8, u16)]) -> Vec<u8> {
+    let mut ids: BTreeMap<u8, bool> = BTreeMap::new();
+    for &(id, page) in usages {
+        *ids.entry(id).or_insert(true) &= page >= 0xff00;
+    }
+    ids.into_iter()
+        .filter_map(|(id, safe)| safe.then_some(id))
+        .collect()
 }
 
 fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
@@ -583,14 +603,31 @@ fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
             c.usage_page() >= 0xff00
                 && c.usage() != 0
                 && !excluded.contains(&(vid, pid))
-                && !matched(vid, pid)
+                && accepts_product(vid, pid)
         })
         .collect()
 }
 
+fn identity(c: &DeviceInfo) -> (u16, u16, u16, u16) {
+    (c.vendor_id(), c.product_id(), c.usage_page(), c.usage())
+}
+
 fn list_candidates(api: &HidApi) -> Value {
     let mut out = Vec::new();
-    for c in candidates(api).into_iter().take(128) {
+    let candidates = candidates(api);
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for c in &candidates {
+        let key = identity(c);
+        if !seen.insert(key) {
+            duplicates.insert(key);
+        }
+    }
+    for c in candidates.into_iter().take(128) {
+        let key = identity(c);
+        if !seen.remove(&key) {
+            continue;
+        }
         let Some(d) = Descriptor::open(c) else {
             continue;
         };
@@ -606,60 +643,179 @@ fn list_candidates(api: &HidApi) -> Value {
         } else {
             vec![]
         };
-        let heart = d.heart(c);
-        if !heart && ins.is_empty() && features.is_empty() {
+        if ins.is_empty() && features.is_empty() {
             continue;
         }
         out.push(json!({
-            "vid":c.vendor_id(),"pid":c.product_id(),"usagePage":c.usage_page(),"usage":c.usage(),
+            "vid":key.0,"pid":key.1,"usagePage":key.2,"usage":key.3,
             "name":product(c,"USB HID"), "input":input,"feature":feature,
-            "inputIds":ins,"featureIds":features,"heart":heart
+            "inputIds":ins,"featureIds":features, "ambiguous":duplicates.contains(&key)
         }));
     }
     Value::Array(out)
 }
 
-fn read_one(api: &HidApi, record: &Record) -> Result<Device> {
-    let p = &record.profile;
-    p.validate()?;
-    let (page, usage) = match &p.source {
-        Source::Heart { .. } => (0xff90, 1),
-        Source::Input(f) | Source::Feature(f) => (f.usage_page, f.usage),
-        Source::Manual { .. } => return Err("手动设备无需实机读取".into()),
-    };
-    let mut matches = candidates(api).into_iter().filter(|c| {
-        p.ids() == Some((c.vendor_id(), c.product_id()))
-            && (page, usage) == (c.usage_page(), c.usage())
-    });
+fn read_report(
+    api: &HidApi,
+    layout: &Layout,
+    input: bool,
+    permission: impl FnOnce() -> bool,
+) -> Result<Vec<u8>> {
+    layout.validate()?;
+    if super::ignored(layout.vid, layout.pid) {
+        return Err("设备已被忽略，请先在设置中恢复读取".into());
+    }
+    let mut matches = candidates(api)
+        .into_iter()
+        .filter(|c| identity(c) == (layout.vid, layout.pid, layout.usage_page, layout.usage));
     let c = matches
         .next()
-        .ok_or("未找到符合条件的 USB 设备，或已被安全规则排除")?;
+        .ok_or("未找到对应的 USB 接口，请重新连接并查找设备")?;
     if matches.next().is_some() {
         return Err("多个接口同时匹配，请仅连接一台目标设备".into());
     }
     let desc = Descriptor::open(c).ok_or("无法检查设备描述符")?;
-    if !record.current() || blocked(c) {
+    if !permission() || blocked(c) {
         return Err("设备已被忽略或配置已变更".into());
     }
-    match &p.source {
-        Source::Heart { .. } => {
-            if !desc.heart(c) {
-                return Err("不是具有匹配报告的 LARK 接收器，已停止读取".into());
-            }
-            let device = c.open_device(api).map_err(|_| "无法打开接收器")?;
-            if !record.current() || blocked(c) {
-                return Err("配置已变更".into());
-            }
-            super::query(&device, &lark::HEART_GET, 750, |r| {
-                p.decode(&record.id, r).ok()
-            })
-            .ok_or_else(|| "未收到有效的 HEART_GET 响应".into())
+    desc.read(layout, input)
+}
+
+fn read_one(api: &HidApi, record: &Record) -> Result<Device> {
+    let p = &record.profile;
+    p.validate()?;
+    let packet = read_report(
+        api,
+        p.layout(),
+        matches!(p.source, Source::Input(_)),
+        || record.current(),
+    )?;
+    p.decode(&record.id, &packet)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Sample {
+    #[serde(rename = "type")]
+    mode: SampleMode,
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
+    report_id: u8,
+    length: u16,
+    percent: u8,
+    confirm: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SampleMode {
+    Feature,
+    Input,
+}
+
+impl Sample {
+    fn parse(data: Value) -> Result<Self> {
+        if data["confirm"] != true {
+            return Err("请确认本次只读比对".into());
         }
-        Source::Input(f) | Source::Feature(f) => p.decode(
-            &record.id,
-            &desc.read(f, matches!(p.source, Source::Input(_)))?,
-        ),
-        Source::Manual { .. } => Err("手动设备无需实机读取".into()),
+        if !data["percent"]
+            .as_u64()
+            .is_some_and(|n| (1..=100).contains(&n))
+        {
+            return Err("请填写设备当前显示的 1 至 100 的整数电量".into());
+        }
+        let sample: Self =
+            serde_json::from_value(data).map_err(|_| "无法识别报告信息，请重新查找并选择设备")?;
+        sample.layout().validate()?;
+        Ok(sample)
+    }
+
+    fn layout(&self) -> Layout {
+        Layout {
+            vid: self.vid,
+            pid: self.pid,
+            usage_page: self.usage_page,
+            usage: self.usage,
+            report_id: self.report_id,
+            length: self.length,
+            prefix: vec![],
+            offset: 1,
+            mask: 0xff,
+            min: 0,
+            max: 100,
+            charge: None,
+        }
+    }
+
+    /// A sample never returns the underlying bytes. Report ID is always
+    /// excluded, and positions with non-matching values remain undisclosed.
+    fn compare(&self, r: &[u8]) -> Result<Value> {
+        if !self.confirm || !(1..=100).contains(&self.percent) {
+            return Err("请确认本次只读比对".into());
+        }
+        if r.len() != usize::from(self.length) || r.first() != Some(&self.report_id) {
+            return Err("报告长度、报告 ID 或固定前缀不匹配".into());
+        }
+        let matches: Vec<_> = r
+            .iter()
+            .copied()
+            .enumerate()
+            .skip(1)
+            .filter_map(|(offset, b)| {
+                let mask = if b == self.percent {
+                    255
+                } else if b & 0x7f == self.percent {
+                    127
+                } else {
+                    return None;
+                };
+                Some(json!({"offset":offset,"mask":mask}))
+            })
+            .collect();
+        Ok(json!({"percent":self.percent,"matches":matches}))
+    }
+
+    fn run(self, api: &HidApi) -> Result<Value> {
+        let pair = (self.vid, self.pid);
+        // The caller opts into one comparison. This does not verify any
+        // stored rule or give the application permission to start polling.
+        if !self.confirm {
+            return Err("请确认本次只读比对".into());
+        }
+        if with_state(|s| {
+            Ok(s.records
+                .iter()
+                .any(|r| r.enabled && r.profile.ids() == pair))
+        })? {
+            return Err("正在监测该设备，请先停用原配置再比对".into());
+        }
+        let _guard = Sampling::start(pair)?;
+        let bytes = read_report(
+            api,
+            &self.layout(),
+            matches!(self.mode, SampleMode::Input),
+            || true,
+        )?;
+        self.compare(&bytes)
+    }
+}
+
+// The desktop's ordinary experimental scanner checks configured() before
+// probing each product. Treat an in-flight sample exactly like a saved rule.
+static SAMPLING: Mutex<Option<(u16, u16)>> = Mutex::new(None);
+struct Sampling;
+impl Sampling {
+    fn start(pair: (u16, u16)) -> Result<Self> {
+        *SAMPLING.lock().map_err(|_| "配置暂不可用")? = Some(pair);
+        Ok(Self)
+    }
+}
+impl Drop for Sampling {
+    fn drop(&mut self) {
+        if let Ok(mut pair) = SAMPLING.lock() {
+            *pair = None
+        }
     }
 }
 
@@ -703,7 +859,6 @@ pub fn poll() -> Vec<Device> {
             .iter()
             .filter(|r| {
                 r.enabled
-                    && r.profile.ids().is_some()
                     && s.cache.get(&r.id).is_none_or(|(t, _)| {
                         t.elapsed().as_secs() >= u64::from(r.profile.interval_sec)
                     })
@@ -736,17 +891,14 @@ pub fn poll() -> Vec<Device> {
             .iter()
             .filter(|r| r.enabled)
             .map(|r| {
-                if let Some((vid, pid)) = r.profile.ids() {
-                    if !super::ignored(vid, pid)
-                        && let Some((t, d)) = s.cache.get(&r.id)
-                        && t.elapsed().as_secs() < u64::from(r.profile.interval_sec)
-                    {
-                        return d.clone();
-                    }
-                    r.offline()
-                } else {
-                    r.profile.decode(&r.id, &[]).unwrap_or_else(|_| r.offline())
+                let (vid, pid) = r.profile.ids();
+                if !super::ignored(vid, pid)
+                    && let Some((t, d)) = s.cache.get(&r.id)
+                    && t.elapsed().as_secs() < u64::from(r.profile.interval_sec)
+                {
+                    return d.clone();
                 }
+                r.offline()
             })
             .collect())
     })
@@ -759,15 +911,15 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         "validate" => Ok(json!(parse_profile(&data)?)),
         "preview" => {
             let p = parse_profile(&data)?;
-            let bytes = if p.ids().is_none() {
-                vec![]
-            } else {
-                packet(data["packet"].as_str().unwrap_or_default())?
-            };
+            let bytes = packet(data["packet"].as_str().unwrap_or_default())?;
             Ok(json!(p.decode("preview", &bytes)?))
         }
         "list" => with_state(|s| Ok(json!(s.records))),
         "candidates" => bounded(|api| Ok(list_candidates(api))),
+        "sample" => {
+            let sample = Sample::parse(data)?;
+            bounded(move |api| sample.run(api))
+        }
         "read" => {
             if data["confirm"] != true {
                 return Err("请先确认设备及读取协议".into());
@@ -775,9 +927,6 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             let id = data["id"].as_str().ok_or("请先保存设备")?.to_owned();
             let record = with_state(|s| {
                 let r = s.lookup(&id)?;
-                if r.profile.ids().is_none() {
-                    return Err("手动设备无需实机读取".into());
-                }
                 if s.records.iter().any(|other| {
                     other.id != id && other.enabled && other.profile.ids() == r.profile.ids()
                 }) {
@@ -934,16 +1083,19 @@ mod tests {
         let data = json!({"id":r.id,"confirm":true,"enabled":true});
         assert!(s.replace("toggle", &data).is_err());
         s.verified.insert(r.id.clone());
-        s.apply("toggle", &data, |_| Ok(())).unwrap();
+        s.apply("toggle", &data, |_, _| Ok(())).unwrap();
         assert!(s.records[0].enabled);
         assert!(!s.verified.contains(&r.id));
         s.verified.insert(r.id.clone());
         s.cache.insert(r.id.clone(), (Instant::now(), r.offline()));
         let edit = json!({"id":r.id,"profile":sample()});
-        assert!(s.apply("save", &edit, |_| Err("disk full".into())).is_err());
+        assert!(
+            s.apply("save", &edit, |_, _| Err("disk full".into()))
+                .is_err()
+        );
         assert!(s.records[0].enabled);
         assert!(s.cache.contains_key(&r.id));
-        s.apply("save", &edit, |_| Ok(())).unwrap();
+        s.apply("save", &edit, |_, _| Ok(())).unwrap();
         assert!(s.cache.is_empty());
         assert!(s.replace("toggle", &data).is_err());
         assert!(!s.records[0].enabled);
@@ -953,24 +1105,7 @@ mod tests {
     }
 
     #[test]
-    fn manual_reading_stable_key_no_hid_and_duplicate_bindings_rejected() {
-        let mut p = sample();
-        p.source = Source::Manual {
-            percent: 42,
-            charging: true,
-        };
-        let mut s = State::default();
-        s.records = s.replace("save", &json!({"profile":p})).unwrap();
-        let r = &s.records[0];
-        assert!(r.enabled && r.profile.ids().is_none());
-        let d = r.profile.decode(&r.id, &[]).unwrap();
-        assert_eq!(d.key, format!("custom:{}", r.id));
-        assert!(d.charging && d.percent == 42);
-        p.source = Source::Manual {
-            percent: 101,
-            charging: false,
-        };
-        assert!(p.validate().is_err());
+    fn duplicate_bindings_rejected() {
         let a = Record {
             id: "a".into(),
             enabled: true,
@@ -981,5 +1116,127 @@ mod tests {
             ..a.clone()
         };
         assert!(check_records(&[a, b]).is_err());
+    }
+
+    const INPUT: &str = include_str!("../../docs/custom-device.input.json");
+
+    #[test]
+    fn tutorial_input_bitfield_example() {
+        for (bytes, pct, charging) in [
+            ("02 88", 53, true),
+            ("02 08", 53, false),
+            ("02 00", 0, false),
+            ("02 8F", 100, true),
+        ] {
+            let d = command("preview", json!({"json":INPUT,"packet":bytes})).unwrap();
+            assert_eq!(d["percent"], pct);
+            assert_eq!(d["charging"], charging);
+            assert_eq!(d["via"], "HID Input");
+        }
+        assert!(command("preview", json!({"json":INPUT,"packet":"03 88"})).is_err());
+    }
+
+    fn request() -> Value {
+        json!({"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,
+            "reportId":75,"length":5,"percent":75,"confirm":true})
+    }
+
+    #[test]
+    fn opt_in_sample_only_exposes_matching_positions_never_report_id_or_other_data() {
+        let sample = Sample::parse(request()).unwrap();
+        let first = sample.compare(&[75, 0, 75, 203, 51]).unwrap();
+        assert_eq!(
+            first,
+            json!({"percent":75,"matches":[{"offset":2,"mask":255},{"offset":3,"mask":127}]})
+        );
+        assert_eq!(
+            sample.compare(&[75, 0, 0, 0, 51]).unwrap(),
+            json!({"percent":75,"matches":[]})
+        );
+        let mut next = request();
+        next["percent"] = json!(71);
+        let sample = Sample::parse(next).unwrap();
+        assert_eq!(
+            sample.compare(&[75, 0, 71, 203, 51]).unwrap(),
+            json!({"percent":71,"matches":[{"offset":2,"mask":255}]})
+        );
+        assert!(sample.compare(&[75, 0, 71, 203]).is_err());
+        assert!(sample.compare(&[77, 0, 71, 203, 51]).is_err());
+    }
+
+    #[test]
+    fn invalid_sample_requests_rejected_before_enumeration() {
+        for (key, value) in [
+            ("confirm", json!(false)),
+            ("percent", json!(0)),
+            ("percent", json!(101)),
+            ("percent", json!(45.5)),
+            ("type", json!("output")),
+            ("type", json!("heart")),
+            ("type", json!("manual")),
+            ("usagePage", json!(1)),
+            ("length", json!(257)),
+            ("request", json!([85, 170])),
+            ("path", json!("invalid")),
+            ("usage", json!(0)),
+        ] {
+            let mut data = request();
+            data[key] = value;
+            assert!(Sample::parse(data).is_err(), "{key}");
+        }
+        for pid in [0x0411, 0x0412] {
+            let mut data = request();
+            data["vid"] = json!(0x3547);
+            data["pid"] = json!(pid);
+            assert!(Sample::parse(data).is_err());
+        }
+    }
+
+    #[test]
+    fn mixed_vendor_and_standard_input_usages_are_never_sampled() {
+        assert_eq!(
+            vendor_only(&[
+                (1, 0xff00),
+                (2, 0xff05),
+                (1, 0x07),
+                (3, 0x0d),
+                (4, 0x85),
+                (4, 0xff90),
+                (2, 0xff06)
+            ]),
+            vec![2]
+        );
+        assert!(vendor_only(&[(0, 1), (0, 0xff00)]).is_empty());
+        assert_eq!(vendor_only(&[(0, 0xff00)]), vec![0]);
+    }
+
+    #[test]
+    fn retired_types_neither_block_valid_rules_nor_enter_active_state() {
+        let enabled = Record {
+            id: "abcd".into(),
+            enabled: true,
+            profile: sample(),
+        };
+        let mut retired1 = json!(enabled);
+        retired1["profile"]["source"] = json!({"type":"manual","charging":true,"percent":65});
+        let mut retired2 = json!(enabled);
+        retired2["profile"]["source"] = json!({"type":"heart","pid":0x0411});
+        let raw = json!([retired1, enabled, retired2]).to_string();
+        let state = decode_store(raw.as_bytes()).unwrap();
+        assert_eq!(state.records, vec![enabled.clone()]);
+        assert_eq!(state.retired.len(), 2);
+        for entry in &state.retired {
+            assert_eq!(entry["enabled"], false);
+            assert!(parse_profile(&json!({"profile":entry["profile"]})).is_err());
+            assert_eq!(
+                command("validate", json!({"json":entry["profile"].to_string()})).unwrap_err(),
+                "仅支持 HID Input 和 HID Feature，最大 8 KB。"
+            );
+        }
+        let roundtrip = store_bytes(&state.records, &state.retired).unwrap();
+        let reloaded = decode_store(&roundtrip).unwrap();
+        assert_eq!(reloaded.records, vec![enabled]);
+        assert_eq!(reloaded.retired, state.retired);
+        assert!(decode_store(b"[{}]").is_err());
     }
 }

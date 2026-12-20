@@ -17,7 +17,6 @@ import {
   Zap,
 } from "lucide-react"
 import { type Device, action, call } from "./model"
-import { badge } from "./Devices"
 
 // History timestamps are Unix seconds. The summary retains Rust's field names.
 type Point = { time: number; percent: number; charging: boolean; gap: boolean }
@@ -736,17 +735,7 @@ function Manage({ device, changed }: { device: Device; changed: () => void }) {
   )
 }
 
-export function History({ devices: all, selected, select }: Props) {
-  // Preserve the overview's device numbering even when two keyboards have
-  // identical names. Put the identifier first so a narrow list cannot clip it.
-  const devices = useMemo(
-    () =>
-      all.map((d) => {
-        const id = badge(d, all)
-        return id ? { ...d, title: "[" + id + "] " + d.title } : d
-      }),
-    [all],
-  )
+export function History({ devices, selected, select }: Props) {
   const device = devices.find((d) => d.key === selected) ?? devices[0]
   const [days, setDays] = useState(1)
   const [other, setOther] = useState("")
@@ -818,7 +807,7 @@ export function History({ devices: all, selected, select }: Props) {
   const data = loaded?.key === key && loaded.days === days && loaded.compare === second ? loaded : null
   const others = devices.filter((d) => d.key !== key)
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="history-page flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 basis-80 items-center gap-2">
           <Choose
@@ -900,7 +889,7 @@ export function History({ devices: all, selected, select }: Props) {
             {compare && data.second && <Metrics summary={data.second} name={compare.title} />}
             <Chart key={key + ":" + days + ":" + second} data={data} device={device} compare={compare} />
           </Card>
-          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] items-start gap-4">
+          <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-4">
             <ChargeLog key={key + ":" + days} sessions={data.main.sessions} />
             <Health device={device} summary={data.main} />
           </div>

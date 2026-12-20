@@ -40,7 +40,7 @@ pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
     let mut d = Device {
         key: key.into(),
         name: "Hollyland LARK A2".into(),
-        via: "USB HID".into(),
+        via: crate::monitor::LARK_VIA.into(),
         kind: "microphone".into(),
         connected: false,
         ..Device::default()
@@ -156,6 +156,7 @@ mod tests {
     #[test]
     fn sample_distinguishes_an_offline_transmitter_from_empty() {
         let d = decode(&sample(), "test").unwrap();
+        assert_eq!(d.via, "2.4 GHz");
         assert_eq!(d.percent, 96);
         assert!(d.live() && !d.charging);
         assert_eq!(d.batteries.len(), 2);

@@ -1,13 +1,12 @@
-import { useState, type CSSProperties } from "react"
+import { useState } from "react"
 import { motion } from "motion/react"
 import { Button, Card, Input, Modal, Switch } from "@heroui/react"
 import {
   Battery,
-  BatteryCharging,
-  BatteryLow,
+  CircleAlert,
   Bluetooth,
-  Cable,
   ChartSpline,
+  History as HistoryIcon,
   Check,
   ChevronRight,
   CircleDashed,
@@ -37,41 +36,24 @@ import {
 } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t } from "./i18n"
+import { DeviceArt } from "./DeviceArt"
 
 const glyphs: Record<string, LucideIcon> = {
-  keyboard: Keyboard,
   mouse: Mouse,
-  gamepad: Gamepad2,
+  keyboard: Keyboard,
   headset: Headphones,
+  gamepad: Gamepad2,
   microphone: Mic,
   phone: Smartphone,
   speaker: Speaker,
   laptop: Laptop,
   tablet: MonitorSmartphone,
 }
-export function badge(d: Device, devices: Device[]) {
-  if (d.pref.caption) return d.pref.caption
-  const keys = devices
-    .filter((x) => x.kind === d.kind)
-    .map((x) => x.key)
-    .sort()
-  return keys.length > 1 ? String(keys.indexOf(d.key) + 1) : ""
-}
-function SymbolIcon({ d, devices, small = false }: { d: Device; devices: Device[]; small?: boolean }) {
-  const Glyph = glyphs[d.kind] ?? Battery
-  const id = badge(d, devices)
-  const color = d.pref.color
+function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
+  const Icon = glyphs[d.kind] ?? Battery
   return (
-    <span
-      className={"symbol" + (small ? " compact" : "") + (!d.live ? " quiet" : "")}
-      style={
-        color == null
-          ? undefined
-          : ({ "--tint": "#" + (color & 0xffffff).toString(16).padStart(6, "0") } as CSSProperties)
-      }
-    >
-      <Glyph size={small ? 20 : 25} strokeWidth={1.85} aria-hidden />
-      {id && <span className="badge">{id}</span>}
+    <span className={"device-symbol" + (small ? " compact" : "") + (!d.live ? " quiet" : "")}>
+      <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />
     </span>
   )
 }
@@ -86,37 +68,16 @@ function status(d: Device, low: number) {
 function color(d: Device, low: number) {
   if (!d.live) return "faded"
   if (d.charging) return "charging"
-  if (low > 0 && d.percent <= low) return "critical"
-  return d.percent <= Math.max(30, low + 15) ? "reduced" : "normal"
+  return low > 0 && d.percent <= low ? "critical" : "normal"
 }
-function Level({ d }: { d: Device }) {
-  return (
-    <>
-      {d.connected
-        ? d.level ||
-          (d.percent >= 0 ? (
-            <>
-              {d.percent}
-              <span className="unit">%</span>
-            </>
-          ) : (
-            "—"
-          ))
-        : "—"}
-    </>
-  )
-}
-function Bar({ d }: { d: Device }) {
-  const n = d.percent
-  return (
-    <div className="bar" aria-hidden>
-      <motion.i
-        initial={false}
-        animate={{ width: (d.connected && n >= 0 ? n : 0) + "%" }}
-        transition={{ duration: 0.4 }}
-      />
-    </div>
-  )
+function Connection({ d }: { d: Device }) {
+  const Icon = /bluetooth|^bt|ble/i.test(d.via) ? Bluetooth : /usb|hid/i.test(d.via) ? Usb : Radio
+  return d.via ? (
+    <span className="via">
+      <Icon size={14} aria-hidden />
+      {d.via}
+    </span>
+  ) : null
 }
 function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
   return (
@@ -125,7 +86,7 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
         const linked = cell.online && d.connected
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
-            {cell.name}
+            {cell.name}{" "}
             <b>{linked ? (percent && cell.percent >= 0 ? cell.percent + "%" : t("在线")) : t("离线")}</b>
             {linked && cell.charging && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
@@ -137,82 +98,150 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
     </span>
   )
 }
-function Connection({ d }: { d: Device }) {
-  const Icon = /bluetooth|^bt|ble/i.test(d.via)
-    ? Bluetooth
-    : /usb|hid/i.test(d.via)
-      ? Usb
-      : /^manual/i.test(d.via)
-        ? Cable
-        : Radio
+
+function MiniReading({ d, show }: { d: Device; show: boolean }) {
+  const known = d.percent >= 0 && d.percent <= 100
+  const value = d.level || (known ? d.percent + "%" : "")
+  // A gauge always represents a fresh measurement. Never draw an empty gauge
+  // or an apparent zero for a disconnected peripheral.
+  if (!d.live) {
+    const StateIcon = !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
+    const last = (!d.connected || d.asleep) && value && show
+    return (
+      <span className="last-reading">
+        {last ? (
+          <>
+            <strong>{value}</strong>
+            <small>{t("上次电量")}</small>
+          </>
+        ) : (
+          <>
+            <StateIcon size={18} strokeWidth={1.7} aria-hidden />
+          </>
+        )}
+      </span>
+    )
+  }
+  const useText = d.level && d.level !== d.percent + "%"
   return (
-    <span className="via">
-      <Icon size={14} aria-hidden />
-      {d.via || "HID"}
+    <span className={"gauge" + (useText ? " approximate" : "")} aria-label={show ? value : undefined}>
+      <svg viewBox="0 0 80 80" aria-hidden>
+        <circle className="gauge-track" cx="40" cy="40" r="35" />
+        {d.percent > 0 && (
+          <motion.circle
+            className="gauge-fill"
+            cx="40"
+            cy="40"
+            r="35"
+            initial={false}
+            animate={{ pathLength: d.percent / 100 }}
+            transition={{ duration: 0.34 }}
+          />
+        )}
+      </svg>
+      {show ? (
+        <span>
+          {useText ? (
+            d.level
+          ) : (
+            <>
+              {d.percent}
+              <small>%</small>
+            </>
+          )}
+        </span>
+      ) : (
+        <Battery size={16} aria-hidden />
+      )}
     </span>
   )
 }
+function CardReading({ d }: { d: Device }) {
+  if (!d.live) {
+    const last = (!d.connected || d.asleep) && d.percent >= 0 && d.percent <= 100
+    const Icon = last ? HistoryIcon : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
+    return (
+      <span className="previous">
+        <Icon size={16} strokeWidth={1.7} aria-hidden />
+        {last ? t("上次电量") : !d.connected ? t("等待重连") : t("等待读数")}
+        {last && <strong>{d.level || d.percent + "%"}</strong>}
+      </span>
+    )
+  }
+  const approximate = d.level && d.level !== d.percent + "%"
+  return (
+    <span className="current">
+      <span className="readout">
+        <strong className={approximate ? "label-value" : undefined}>
+          {approximate ? (
+            d.level
+          ) : (
+            <>
+              {d.percent}
+              <small>%</small>
+            </>
+          )}
+        </strong>
+        {d.batteries?.length ? (
+          <Cells d={d} />
+        ) : d.health != null ? (
+          <span>
+            {t("电池健康度")} {d.health}%
+          </span>
+        ) : d.millivolts > 0 ? (
+          <span>{(d.millivolts / 1000).toFixed(2)} V</span>
+        ) : null}
+      </span>
+      <span className="charge-track" aria-hidden>
+        <motion.span
+          initial={false}
+          animate={{ width: d.percent + "%" }}
+          transition={{ duration: 0.3 }}
+        />
+      </span>
+    </span>
+  )
+}
+
 function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }) {
   const low = d.pref.threshold ?? snap.settings.threshold
   return (
     <Card className={"tile " + color(d, low)}>
       <button className="tile-inner" onClick={open}>
         <span className="device-head">
-          <SymbolIcon d={d} devices={snap.devices} />
-          <span className="flex-1 min-w-0">
-            <strong title={d.title} className="block truncate text-base font-semibold">
-              {d.title}
-            </strong>
-            <Connection d={d} />
+          <span className="product" aria-hidden>
+            <DeviceArt kind={d.kind} />
+            <SymbolIcon d={d} />
           </span>
-          <ChevronRight className="text-muted" size={17} aria-hidden />
-        </span>
-        <span className="readout">
-          <span className="reading">
-            {d.live && d.charging && <Zap size={19} fill="currentColor" />}
-            <Level d={d} />
+          <span className="title-copy">
+            <strong title={d.title}>{d.title}</strong>
+            <span className="device-meta">
+              <Connection d={d} />
+              <span className="state">
+                {!d.connected ? (
+                  <Unplug size={13} />
+                ) : d.asleep ? (
+                  <Moon size={13} />
+                ) : d.live && d.charging ? (
+                  <Zap size={13} fill="currentColor" />
+                ) : low > 0 && d.live && d.percent <= low ? (
+                  <CircleAlert size={14} strokeWidth={2.3} />
+                ) : (
+                  <i />
+                )}
+                {status(d, low)}
+              </span>
+            </span>
           </span>
-          <span className="state">
-            {!d.connected ? (
-              <Unplug size={14} />
-            ) : d.asleep ? (
-              <Moon size={14} />
-            ) : d.charging ? (
-              <BatteryCharging size={16} />
-            ) : d.live && low > 0 && d.percent <= low ? (
-              <BatteryLow size={16} />
-            ) : (
-              <i />
-            )}
-            {status(d, low)}
-          </span>
+          <ChevronRight className="open-detail" size={16} strokeWidth={1.8} aria-hidden />
         </span>
-        <Bar d={d} />
-        <span className="footnote">
-          {d.batteries?.length ? (
-            <Cells d={d} />
-          ) : !d.connected ? (
-            d.percent >= 0 ? (
-              t("上次电量") + " " + d.percent + "%"
-            ) : (
-              t("等待重新连接")
-            )
-          ) : d.asleep ? (
-            t("上次读取的电量")
-          ) : d.health != null ? (
-            t("电池健康度") + " " + d.health + "%"
-          ) : d.millivolts > 0 ? (
-            (d.millivolts / 1000).toFixed(2) + " V"
-          ) : (
-            d.detail || ""
-          )}
-        </span>
+        <CardReading d={d} />
       </button>
     </Card>
   )
 }
-type Props = { snap: Snapshot; inspect: (key: string) => void }
-export function Overview({ snap, inspect }: { snap: Snapshot; inspect: Props["inspect"] }) {
+
+export function Overview({ snap, inspect }: { snap: Snapshot; inspect: (key: string) => void }) {
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState("all")
   const all = snap.devices
@@ -222,10 +251,7 @@ export function Overview({ snap, inspect }: { snap: Snapshot; inspect: Props["in
       ? all.filter((d) => d.pref.hidden)
       : visible.filter((d) => key === "all" || phase(d) === key)
   const shown = by(filter).filter((d) =>
-    [d.title, d.name, d.via, d.kind, d.pref.caption]
-      .join(" ")
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+    [d.title, d.name, d.via, d.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
   )
   const tabs = [
     ["all", t("全部")],
@@ -237,7 +263,7 @@ export function Overview({ snap, inspect }: { snap: Snapshot; inspect: Props["in
   return (
     <>
       <section className="filters">
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="states">
           {tabs.map(([key, label]) => (
             <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
               {label}
@@ -295,7 +321,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
-        <Battery size={20} className="text-accent pointer-events-none" />
+        <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
         <strong className="text-sm flex-1" data-tauri-drag-region>
           BatteryHub
         </strong>
@@ -326,7 +352,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
               className={"peek " + color(d, d.pref.threshold ?? snap.settings.threshold)}
               onClick={() => void action("inspect", { key: d.key })}
             >
-              <SymbolIcon d={d} devices={snap.devices} small />
+              <SymbolIcon d={d} small />
               <span className="min-w-0 flex-1 flex flex-col gap-1">
                 <span className="text-sm truncate font-semibold">{d.title}</span>
                 <span className="text-xs text-muted truncate">
@@ -337,15 +363,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
                   )}
                 </span>
               </span>
-              <span className="w-14 flex flex-col items-end gap-1">
-                {hover_percent && (
-                  <span className="font-semibold text-sm flex items-center gap-0.5">
-                    {d.live && d.charging && <Zap size={12} />}
-                    <Level d={d} />
-                  </span>
-                )}
-                <Bar d={d} />
-              </span>
+              <MiniReading d={d} show={hover_percent} />
             </button>
           ))
         ) : (
@@ -368,13 +386,6 @@ export function Hover({ snap }: { snap: Snapshot }) {
   )
 }
 
-const optionLabels: Record<string, string> = {
-  lights: "灯光",
-  voice: "语音提示",
-  sidetone: "侧音",
-  eq: "均衡器预设",
-  inactive: "自动关闭（分钟）",
-}
 export function Details({
   snap,
   d,
@@ -403,8 +414,6 @@ export function Details({
       setBusy(false)
     }
   }
-  const settings = [...new Set(d.choices.map((c) => c.setting))]
-  const preview = { ...d, pref }
   return (
     <Modal>
       <Modal.Backdrop
@@ -414,16 +423,20 @@ export function Details({
         }}
       >
         <Modal.Container scroll="inside">
-          <Modal.Dialog className="sm:max-w-[520px]">
+          <Modal.Dialog className="device-dialog sm:max-w-[510px]">
             <Modal.CloseTrigger />
             <Modal.Header>
               <div className="flex gap-4 items-center min-w-0 pr-5">
-                <SymbolIcon d={preview} devices={snap.devices} />
+                <SymbolIcon d={d} />
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
                     {d.via} · {status(d, d.pref.threshold ?? snap.settings.threshold)}{" "}
-                    {d.connected && <Level d={d} />}
+                    {d.live
+                      ? d.level || d.percent + "%"
+                      : d.percent >= 0
+                        ? t("上次电量") + " " + d.percent + "%"
+                        : ""}
                   </div>
                 </div>
               </div>
@@ -479,34 +492,10 @@ export function Details({
                     />
                   </label>
                   <label className="field">
-                    {t("图标标记")}
-                    <Input
-                      placeholder={t("自动编号")}
-                      maxLength={4}
-                      value={pref.caption}
-                      onChange={(e) => patch({ caption: e.target.value })}
-                    />
-                  </label>
-                </div>
-                <div className="flex justify-between items-center">
-                  <label className="flex gap-2 items-center">
-                    {t("图标颜色")}
-                    <input
-                      type="color"
-                      aria-label={t("图标颜色")}
-                      className="w-8 h-7 cursor-pointer"
-                      value={"#" + ((pref.color ?? 0x2885f8) & 0xffffff).toString(16).padStart(6, "0")}
-                      onChange={(e) => patch({ color: parseInt(e.target.value.slice(1), 16) })}
-                    />
-                    <Button size="sm" variant="ghost" onPress={() => patch({ color: null })}>
-                      {t("默认")}
-                    </Button>
-                  </label>
-                  <label className="flex gap-3 items-center">
                     {t("排序")}
                     <Input
                       type="number"
-                      className="w-23"
+                      className="w-full"
                       min={-999}
                       max={999}
                       value={String(pref.order)}
@@ -573,33 +562,6 @@ export function Details({
                       </Switch.Control>
                     </Switch.Content>
                   </Switch>
-                ))}
-                {settings.map((setting) => (
-                  <label key={setting} className="field">
-                    {t(optionLabels[setting] ?? setting)}
-                    <select
-                      className="p-2 rounded-lg bg-default"
-                      value=""
-                      onChange={(e) => {
-                        const value = Number(e.target.value)
-                        if (window.confirm(t("确定应用耳机设置？")))
-                          void run(async () => {
-                            await action("headset", { key: d.key, setting, value })
-                          })
-                      }}
-                    >
-                      <option disabled value="">
-                        {t("选择设置值")}
-                      </option>
-                      {d.choices
-                        .filter((c) => c.setting === setting)
-                        .map((c) => (
-                          <option value={c.value} key={c.value}>
-                            {c.value}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
                 ))}
                 {error && (
                   <p role="alert" className="text-danger">

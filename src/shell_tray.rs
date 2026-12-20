@@ -34,21 +34,16 @@ const SIDE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Meter {
-    pct: u8,
-    rgb: [u8; 3],
+    pct: Option<u8>,
+    alert: bool,
 }
 
 impl Meter {
     fn from_level(level: Option<i32>, low: i32) -> Self {
-        let level = level.filter(|v| (0..=100).contains(v));
+        let pct = level.filter(|v| (0..=100).contains(v)).map(|n| n as u8);
         Self {
-            pct: level.unwrap_or_default() as u8,
-            rgb: match level {
-                None => [151, 159, 169],
-                Some(n) if n <= low.clamp(0, 100) => [250, 69, 78],
-                Some(n) if n <= low.saturating_add(15).clamp(30, 100) => [247, 164, 33],
-                _ => [18, 193, 125],
-            },
+            pct,
+            alert: pct.is_some_and(|n| i32::from(n) <= low.clamp(1, 100)),
         }
     }
 
@@ -61,23 +56,48 @@ impl Meter {
             dx * dx + dy * dy <= r * r
         }
         let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
+        // A dark outside edge and a white well keep the battery legible on
+        // both light and dark taskbars, independent of the app theme.
+        let end = 2. + 10. * f32::from(self.pct.unwrap_or_default()) / 100.;
         for row in 0..SIDE {
             for col in 0..SIDE {
                 let mut hits = 0u16;
+                let mut gray = 0u16;
                 for j in 0..4 {
                     for i in 0..4 {
                         let x = ((col * 4 + i) as f32 + 0.5) / 8.;
                         let y = ((row * 4 + j) as f32 + 0.5) / 8. - 8.;
-                        let shell = rounded(x - 7., y, 6.9, 5., 1.85);
-                        let hole = rounded(x - 7., y, 5.45, 3.55, 0.75);
-                        let tip = rounded(x - 15.1, y, 0.8, 2., 0.6);
-                        let fill = rounded(x - 7., y, 4.65, 2.75, 0.55)
-                            && x < 2.35 + 9.3 * f32::from(self.pct) / 100.;
-                        hits += u16::from((shell && !hole) || tip || fill);
+                        let shell = rounded(x - 7., y, 7., 6., 2.6);
+                        let tip = rounded(x - 15., y, 1., 2.45, 0.8);
+                        if !shell && !tip {
+                            continue;
+                        }
+                        let well = rounded(x - 7., y, 6., 5., 1.7);
+                        let fill = rounded(x - 7., y, 5., 4., 0.85) && x < end;
+                        // Place the mark on the larger side of the fill
+                        // boundary, so it never obscures the actual level.
+                        let inverted = end >= 7.;
+                        let mark_x = if inverted { 4.5 } else { 9. };
+                        let mark = if self.alert {
+                            rounded(x - mark_x, y + 1.5, 1., 2.5, 0.55)
+                                || rounded(x - mark_x, y - 3., 1., 1., 0.85)
+                        } else {
+                            self.pct.is_none() && (x - 7. + y).abs() < 1.1 && y.abs() < 3.5
+                        };
+                        gray += if tip {
+                            126
+                        } else if mark {
+                            if inverted { 255 } else { 24 }
+                        } else if !well || fill {
+                            24
+                        } else {
+                            255
+                        };
+                        hits += 1;
                     }
                 }
-                pixels.extend_from_slice(&self.rgb);
-                pixels.push(((hits * 255 + 8) / 16) as u8);
+                let value = (gray / hits.max(1)) as u8;
+                pixels.extend_from_slice(&[value, value, value, ((hits * 255 + 8) / 16) as u8]);
             }
         }
         Image::new_owned(pixels, SIDE as u32, SIDE as u32)
@@ -537,37 +557,56 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_level_has_an_outline_but_no_fill() {
+    fn an_unknown_level_is_crossed_out_and_zero_is_an_alert() {
         let unknown = Meter::from_level(None, 20);
         assert_eq!(unknown, Meter::from_level(Some(-1), 20));
         assert_eq!(unknown, Meter::from_level(Some(101), 20));
-        assert_ne!(unknown, Meter::from_level(Some(0), 20));
+        let zero = Meter::from_level(Some(0), 20);
+        assert!(zero.alert && !unknown.alert);
         let img = unknown.image();
-        let alpha = |x: usize, y: usize| img.rgba()[4 * (y * SIDE + x) + 3];
-        assert_eq!(alpha(14, 16), 0);
-        assert_eq!(alpha(1, 16), 255);
-        assert_eq!(alpha(30, 16), 255);
-        assert_eq!(alpha(0, 0), 0);
+        let pixel = |x: usize, y: usize| &img.rgba()[4 * (y * SIDE + x)..][..4];
+        assert_eq!(pixel(14, 16)[0], 24);
+        assert_eq!(pixel(7, 16)[0], 255);
+        assert_eq!(pixel(30, 16)[3], 255);
+        assert_eq!(pixel(0, 0)[3], 0);
+        assert_ne!(zero.image().rgba(), img.rgba());
     }
 
     #[test]
-    fn battery_fill_and_thresholds() {
+    fn the_monochrome_meter_fills_as_the_battery_charges() {
         let mut last = 0;
-        for pct in [0, 10, 25, 50, 75, 100] {
-            let meter = Meter::from_level(Some(pct), 20);
-            let image = meter.image();
+        for pct in [0, 10, 20, 21, 25, 50, 75, 100] {
+            let image = Meter::from_level(Some(pct), 20).image();
             let pixels = image.rgba().as_chunks::<4>().0;
-            assert!(pixels.iter().all(|rgba| rgba[..3] == meter.rgb));
-            let ink = pixels.iter().map(|rgba| u32::from(rgba[3])).sum::<u32>();
+            assert!(pixels.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
+            // Sample the strip between the warning stem and its dot. The
+            // warning itself disappears above the configured threshold.
+            let ink = pixels[18 * SIDE..19 * SIDE]
+                .iter()
+                .map(|p| u32::from(p[3]) * u32::from(255 - p[0]))
+                .sum::<u32>();
             assert!(ink > last);
             last = ink;
         }
-        let low = Meter::from_level(Some(20), 20);
-        let mid = Meter::from_level(Some(21), 20);
-        let high = Meter::from_level(Some(80), 20);
-        assert_ne!(low.rgb, mid.rgb);
-        assert_ne!(mid.rgb, high.rgb);
-        assert_eq!(Meter::from_level(Some(25), 30).rgb, low.rgb);
+    }
+
+    #[test]
+    fn tray_alert_follows_the_user_setting_and_uses_twelve_rows() {
+        let alert = |n, low| Meter::from_level(Some(n), low).alert;
+        assert!(alert(20, 20));
+        assert!(!alert(21, 20));
+        assert!(alert(30, 30));
+        assert!(!alert(31, 30));
+        assert!(alert(100, 100));
+        let image = Meter::from_level(Some(0), 20).image();
+        assert_eq!(image.rgba()[4 * (10 * SIDE + 18)], 24);
+        assert_eq!(image.rgba()[4 * (18 * SIDE + 18)], 255);
+        assert_eq!(image.rgba()[4 * (22 * SIDE + 18)], 24);
+        let center_rows: Vec<_> = (0..SIDE)
+            .filter(|y| image.rgba()[(y * SIDE + 14) * 4 + 3] != 0)
+            .collect();
+        assert_eq!(center_rows.first(), Some(&4));
+        assert_eq!(center_rows.last(), Some(&27));
     }
 
     #[test]

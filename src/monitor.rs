@@ -12,6 +12,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A2 reports the transmitters' radio link, even when the receiver uses USB.
+pub(crate) const LARK_VIA: &str = "2.4 GHz";
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preference {
@@ -21,8 +24,6 @@ pub struct Preference {
     pub threshold: Option<i32>,
     pub charge_limit: i32,
     pub order: i32,
-    pub color: Option<u32>,
-    pub caption: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,14 +39,8 @@ pub struct Settings {
     pub pinned: bool,
     pub tray_low: i32,
     pub hover_percent: bool,
-    pub media: bool,
-    pub hotkeys: bool,
-    pub shortcuts: BTreeMap<String, String>,
-    pub cycle: [Vec<String>; 2],
     pub experimental: bool,
     pub ignored: Vec<(u16, u16)>,
-    pub remember_volumes: bool,
-    pub volume_levels: BTreeMap<String, i32>,
     pub warn_today: bool,
     pub auto_update: bool,
     pub idle_minutes: u32,
@@ -65,14 +60,8 @@ impl Default for Settings {
             pinned: false,
             tray_low: 20,
             hover_percent: true,
-            media: false,
-            hotkeys: false,
-            shortcuts: Default::default(),
-            cycle: Default::default(),
             experimental: false,
             ignored: vec![],
-            remember_volumes: false,
-            volume_levels: Default::default(),
             warn_today: false,
             auto_update: false,
             idle_minutes: 0,
@@ -146,6 +135,11 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
     for mut d in devices {
         if d.key.is_empty() || !seen.insert(d.key.clone()) {
             continue;
+        }
+        // Version 0.3 stored the receiver's USB interface in known.json.
+        // Normalize before disconnecting saved rows so offline displays agree.
+        if Feed::of(&d.key) == Feed::Lark && d.via != LARK_VIA {
+            LARK_VIA.clone_into(&mut d.via);
         }
         if !(0..=100).contains(&d.percent) {
             d.percent = -1
@@ -249,7 +243,7 @@ impl Monitor {
                 key: "lark:a2:demo".into(),
                 kind: "microphone".into(),
                 name: "Hollyland LARK A2".into(),
-                via: "USB HID".into(),
+                via: LARK_VIA.into(),
                 percent: 63,
                 batteries: vec![
                     crate::Component {
@@ -498,6 +492,46 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_preferences_keep_alias_and_dark_mode() {
+        let legacy = serde_json::json!({
+            "dark": true, "media": true, "hotkeys": true, "remember_volumes": true,
+            "volume_levels": {"example": 99},
+            "devices": {"usb": {"alias": "会议耳机", "caption": "A", "color": 7}}
+        });
+        let settings: Settings = serde_json::from_value(legacy).unwrap();
+        assert_eq!(settings.dark, Some(true));
+        assert_eq!(settings.pref("usb").alias, "会议耳机");
+        let saved = serde_json::to_value(settings).unwrap();
+        for field in [
+            "media",
+            "hotkeys",
+            "remember_volumes",
+            "volume_levels",
+            "shortcuts",
+            "cycle",
+        ] {
+            assert!(saved.get(field).is_none());
+        }
+        for field in ["color", "caption"] {
+            assert!(saved["devices"]["usb"].get(field).is_none());
+        }
+    }
+
+    #[test]
+    fn known_lark_rows_show_the_transmitter_link_before_reconnection() {
+        let rows = ["lark:a2:old", "usb:other"].map(|key| Device {
+            key: key.into(),
+            via: "USB HID".into(),
+            ..Default::default()
+        });
+        let cached: Vec<_> = normalize(rows.into()).into_iter().map(disconnect).collect();
+        assert!(!cached[0].connected);
+        assert_eq!(cached[0].via, "2.4 GHz");
+        assert_eq!(cached[1].via, "USB HID");
+    }
+
     #[test]
     fn independent_feeds_keep_offline_rows_out_of_the_minimum() {
         let mut m = Monitor::default();
@@ -607,5 +641,8 @@ mod tests {
         assert!(m.dir.is_none());
         assert!(m.accept(Vec::new(), 5).is_empty());
         assert_eq!(m.devices.len(), 6);
+        let lark = m.devices.iter().find(|d| d.key == "lark:a2:demo").unwrap();
+        assert_eq!(lark.via, "2.4 GHz");
+        assert_eq!(m.devices.iter().filter(|d| d.kind == "keyboard").count(), 2);
     }
 }

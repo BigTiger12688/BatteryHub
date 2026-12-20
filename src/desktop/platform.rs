@@ -1,4 +1,4 @@
-//! Windows process activation, user-scoped startup and global shortcuts.
+//! Windows process activation, user-scoped startup and external links.
 use super::*;
 use std::{
     path::Path,
@@ -7,13 +7,12 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     System::LibraryLoader::GetModuleHandleW,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
 use winreg::{RegKey, enums::*};
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const REFRESH: u32 = WM_APP + 5;
-const REBIND: u32 = WM_APP + 6;
 fn class(demo: bool) -> &'static str {
     if demo {
         "BatteryHub.Rust.Demo"
@@ -53,22 +52,38 @@ pub fn request_support(path: &Path) -> io::Result<()> {
         open_report(path)?;
     }
     if choice == IDYES {
-        let url = wide(
-            "https://github.com/BigTiger12688/BatteryHub/issues/new?title=Device%20support&body=Model%3A%20%0AConnection%3A%20%0AVID%2FPID%3A%20%0ABatteryHub%20version%3A%20",
-        );
-        unsafe {
-            windows_sys::Win32::UI::Shell::ShellExecuteW(
-                null_mut(),
-                wide("open").as_ptr(),
-                url.as_ptr(),
-                null(),
-                null(),
-                SW_SHOW,
-            );
-        }
+        open_page(SUPPORT)?;
     }
     Ok(())
 }
+
+const SUPPORT: &str = "https://github.com/BigTiger12688/BatteryHub/issues/new?title=Device%20support&body=Model%3A%20%0AConnection%3A%20%0AVID%2FPID%3A%20%0ABatteryHub%20version%3A%20";
+const TUTORIAL: &str =
+    "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md";
+
+pub(super) fn tutorial() -> io::Result<()> {
+    open_page(TUTORIAL)
+}
+
+// Only fixed project pages are passed here. No URL comes from the WebView.
+fn open_page(url: &'static str) -> io::Result<()> {
+    // SAFETY: both NUL-terminated strings live through ShellExecuteW.
+    let status = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if status as isize <= 32 {
+        return Err(io::Error::other("无法打开默认浏览器"));
+    }
+    Ok(())
+}
+
 pub fn open_report(path: &Path) -> io::Result<()> {
     let notepad = std::env::var_os("SystemRoot")
         .map(std::path::PathBuf::from)
@@ -123,101 +138,8 @@ pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
         true
     }
 }
-pub(super) fn rebind(demo: bool) {
-    unsafe {
-        let hwnd = FindWindowW(wide(class(demo)).as_ptr(), null());
-        if !hwnd.is_null() {
-            PostMessageW(hwnd, REBIND, 0, 0);
-        }
-    }
-}
-fn bind(app: &AppHandle, window: HWND) {
-    let s = app.state::<Runtime>().guard().settings.clone();
-    for id in 1..=7 {
-        unsafe {
-            UnregisterHotKey(window, id);
-        }
-        if !s.hotkeys {
-            continue;
-        }
-        let (modifiers, key) = match s.shortcuts.get(&id.to_string()) {
-            Some(entry) => entry
-                .split_once(',')
-                .and_then(|(m, k)| Some((m.parse::<u32>().ok()?, k.parse::<u32>().ok()?)))
-                .unwrap_or_default(),
-            None => (
-                MOD_CONTROL | MOD_ALT | MOD_SHIFT,
-                u32::from(b" MDVOI".get(id as usize).copied().unwrap_or_default()),
-            ),
-        };
-        if key == 0 || key > 254 || modifiers & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0 {
-            continue;
-        }
-        if unsafe { RegisterHotKey(window, id, modifiers | MOD_NOREPEAT, key) } == 0 {
-            let _ = app.emit("notice", format!("快捷键 {id} 已被占用，请重新设置"));
-        }
-    }
-}
-fn hotkey(app: &AppHandle, id: usize) {
-    let s = app.state::<Runtime>().guard().settings.clone();
-    if !s.hotkeys {
-        return;
-    }
-    let ok = match id {
-        1 => audio::toggle_mute("mic"),
-        2 => audio::toggle_mute("master"),
-        3 => {
-            tray_action(app, "audio");
-            true
-        }
-        4 | 5 => {
-            let mut list = audio::endpoints(id == 5);
-            let order = &s.cycle[id - 4];
-            if !order.is_empty() {
-                list.retain(|d| order.contains(&d.id));
-                list.sort_by_key(|d| order.iter().position(|v| v == &d.id));
-            }
-            if list.len() < 2 {
-                false
-            } else {
-                let i = list
-                    .iter()
-                    .position(|d| d.selected)
-                    .map_or(0, |i| (i + 1) % list.len());
-                audio::choose_endpoint(&list[i].id)
-            }
-        }
-        6 | 7 => s.shortcuts.get(&format!("device{id}")).is_some_and(|d| {
-            if id == 6 {
-                audio::mute_endpoint(d)
-            } else {
-                audio::choose_endpoint(d)
-            }
-        }),
-        _ => false,
-    };
-    if !ok {
-        crate::shell_tray::notify(app, "BatteryHub", "音频设备不可用")
-    } else if id == 1 || id == 2 {
-        let muted = if id == 1 {
-            audio::mic_muted()
-        } else {
-            audio::sessions().first().map(|s| s.muted)
-        };
-        crate::shell_tray::notify(
-            app,
-            if id == 1 { "麦克风" } else { "系统音量" },
-            if muted == Some(true) {
-                "已静音"
-            } else {
-                "已取消静音"
-            },
-        );
-    }
-}
 
-/// Keep a message-only controller independent of the WebViews so --quit,
-/// hotkeys and device-arrival events continue while the dashboard is hidden.
+/// Window activation, --quit and device arrival work even with the UI hidden.
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SendMessage bypasses GetMessage. Queue the installer's synchronous exit
     // request and hardware changes for the same controller as --quit.
@@ -259,9 +181,6 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
         if window.is_null() {
             return;
         }
-        if !demo {
-            bind(&app, window)
-        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
@@ -271,8 +190,6 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
                 REFRESH => tray_action(&app, "refresh"),
-                REBIND if !demo => bind(&app, window),
-                WM_HOTKEY if !demo => hotkey(&app, msg.wParam),
                 _ => {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);

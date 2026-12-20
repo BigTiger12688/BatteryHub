@@ -4,7 +4,6 @@ mod platform;
 use batteryhub::{
     Device,
     alerts::Alert,
-    audio,
     monitor::{Feed, Monitor, Settings, data_dir},
 };
 use chrono::Utc;
@@ -27,7 +26,6 @@ struct Runtime {
     polling: AtomicBool,
     stopped: AtomicBool,
     idle: Mutex<batteryhub::idle::Watcher>,
-    track: Mutex<Option<audio::Track>>,
     launch_history: bool,
 }
 impl Runtime {
@@ -83,7 +81,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             }
             present(app);
         }
-        "open" | "settings" | "history" | "audio" => reveal(app, action),
+        "open" | "settings" | "history" => reveal(app, action),
         _ => {}
     }
 }
@@ -182,16 +180,12 @@ fn poller(app: AppHandle, feed: Feed) {
         }
     });
 }
-fn services(app: AppHandle) {
+fn check_for_updates(app: AppHandle) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
-        let mut previous = std::collections::BTreeSet::new();
         let mut last_check = None::<Instant>;
         while !rt.stopped.load(Ordering::Acquire) {
-            let (remember, auto) = {
-                let m = rt.guard();
-                (m.settings.remember_volumes, m.settings.auto_update)
-            };
+            let auto = rt.guard().settings.auto_update;
             if auto && last_check.is_none_or(|t| t.elapsed() > Duration::from_secs(86400)) {
                 last_check = Some(Instant::now());
                 if let Ok(Some(r)) = batteryhub::update::check() {
@@ -201,38 +195,6 @@ fn services(app: AppHandle) {
                         &format!("发现新版本 {}，请在设置中查看", r.version),
                     );
                 }
-            }
-            if remember {
-                let sessions = audio::sessions();
-                let mut next = std::collections::BTreeSet::new();
-                let mut restore = vec![];
-                {
-                    let mut m = rt.guard();
-                    let mut dirty = false;
-                    if m.settings.remember_volumes {
-                        for s in sessions.into_iter().filter(|s| s.key.starts_with("app:")) {
-                            next.insert(s.key.clone());
-                            if !previous.contains(&s.key)
-                                && let Some(&v) = m.settings.volume_levels.get(&s.key)
-                                && v != s.volume
-                            {
-                                restore.push((s.key, v));
-                                continue;
-                            }
-                            dirty |=
-                                m.settings.volume_levels.insert(s.key, s.volume) != Some(s.volume);
-                        }
-                    }
-                    if dirty {
-                        m.persist(true)
-                    }
-                }
-                previous = next;
-                for (key, v) in restore {
-                    audio::set_volume(&key, v);
-                }
-            } else {
-                previous.clear()
             }
             thread::sleep(Duration::from_secs(3));
         }
@@ -256,22 +218,22 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["health"] = d.health().into();
             row["live"] = d.live().into();
             row["pref"] = json!(m.settings.pref(&d.key));
-            row["choices"] = json!(
-                batteryhub::headset::choices(&d.key)
-                    .iter()
-                    .map(|c| json!({"setting":c.setting,"value":c.value}))
-                    .collect::<Vec<_>>()
-            );
             row
         })
         .collect();
-    let mut settings = json!(m.settings);
-    // Application paths are only needed for Core Audio in the Rust process.
-    settings.as_object_mut().unwrap().remove("volume_levels");
-    json!({"devices":devices,"minimum":m.minimum(),"settings":settings,"updated":m.updated,
-        "demo":m.demo,"error":m.error,"polling":state.polling.load(Ordering::Relaxed),
-        "version":env!("CARGO_PKG_VERSION"),"startup":!m.demo&&platform::startup(),
-        "locale":locale,"languages":batteryhub::localize::languages(),"history":state.launch_history,
+    json!({
+        "devices": devices,
+        "minimum": m.minimum(),
+        "settings": m.settings,
+        "updated": m.updated,
+        "demo": m.demo,
+        "error": m.error,
+        "polling": state.polling.load(Ordering::Relaxed),
+        "version": env!("CARGO_PKG_VERSION"),
+        "startup": !m.demo && platform::startup(),
+        "locale": locale,
+        "languages": batteryhub::localize::languages(),
+        "history": state.launch_history,
     })
 }
 #[tauri::command]
@@ -294,7 +256,7 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     let mut obj = json!(m.settings);
     for (k, v) in patch.as_object().ok_or("无效的设置")? {
-        if k == "devices" || k == "volume_levels" || obj.get(k).is_none() {
+        if k == "devices" || obj.get(k).is_none() {
             return Err(format!("无效的配置项 {k}"));
         }
         obj[k] = v.clone();
@@ -303,9 +265,6 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     s.interval = s.interval.clamp(5, 3600);
     s.threshold = s.threshold.clamp(0, 100);
     s.tray_low = s.tray_low.clamp(1, 100);
-    if !s.remember_volumes {
-        s.volume_levels.clear()
-    }
     if !m.demo {
         s.configure_drivers();
     }
@@ -314,15 +273,12 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
 }
 #[tauri::command]
 fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
-    let (demo, error) = {
+    let error = {
         let mut m = state.guard();
         patch_settings(&mut m, &patch)?;
         m.persist(true);
-        (m.demo, m.error.clone())
+        m.error.clone()
     };
-    if !demo && (patch.get("hotkeys").is_some() || patch.get("shortcuts").is_some()) {
-        platform::rebind(false)
-    }
     if ["experimental", "ignored", "interval", "idle_minutes"]
         .iter()
         .any(|k| patch.get(k).is_some())
@@ -352,7 +308,6 @@ fn device(
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
     p.alias = p.alias.trim().chars().take(64).collect();
-    p.caption = p.caption.trim().chars().take(4).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
     p.threshold = p.threshold.map(|t| t.clamp(0, 100));
     *m.settings.edit(&key) = p;
@@ -394,58 +349,6 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
     })
     .await
 }
-fn endpoints(capture: bool) -> Value {
-    json!(
-        audio::endpoints(capture)
-            .into_iter()
-            .map(|e| json!({"id":e.id,"name":e.name,"selected":e.selected}))
-            .collect::<Vec<_>>()
-    )
-}
-#[tauri::command]
-async fn sound(app: AppHandle, action: String, key: String, value: i32) -> Result<Value, String> {
-    background(move || sound_blocking(app, action, key, value)).await
-}
-fn sound_blocking(
-    app: AppHandle,
-    action: String,
-    key: String,
-    value: i32,
-) -> Result<Value, String> {
-    let rt = app.state::<Runtime>();
-    let media = {
-        let m = rt.guard();
-        if m.demo {
-            return Err("演示模式不访问音频设备".into());
-        }
-        m.settings.media
-    };
-    let result = match action.as_str() {
-        "list" => {
-            let mut current = rt.track.lock().unwrap();
-            *current = if media {
-                audio::playing(current.as_ref())
-            } else {
-                None
-            };
-            let track=current.as_ref().map(|t|json!({"label":t.label,"source":t.source,"paused":t.paused,"art":t.art.as_deref()}));
-            drop(current);
-            let sessions = audio::sessions()
-                .into_iter()
-                .map(|s| json!({"name":s.name,"key":s.key,"volume":s.volume,"muted":s.muted}))
-                .collect::<Vec<_>>();
-            return Ok(
-                json!({"sessions":sessions,"mic":audio::mic_muted(),"inputs":endpoints(true),"outputs":endpoints(false),"track":track}),
-            );
-        }
-        "endpoint" => audio::choose_endpoint(&key),
-        "mute" => audio::toggle_mute(&key),
-        "volume" => audio::set_volume(&key, value.clamp(0, 100)),
-        "media" if media => audio::control(&key),
-        _ => return Err("音频操作不可用".into()),
-    };
-    Ok(json!(result))
-}
 #[tauri::command]
 async fn action(app: AppHandle, name: String, data: Value) -> Result<Value, String> {
     background(move || action_blocking(app, name, data)).await
@@ -454,49 +357,98 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
     let rt = app.state::<Runtime>();
     let key = data["key"].as_str();
     let demo = rt.guard().demo;
-    match name.as_str(){
-            "refresh"|"exit"|"pin"|"open"|"settings"|"history"|"audio"=>tray_action(&app,&name),
-            "inspect"=>reveal(&app,&format!("device:{}",key.ok_or("请选择设备")?)),
-            "clear"=>{rt.guard().clear(key);present(&app);}
-            "forget"=>{
-                if !rt.guard().forget(key.ok_or("请选择设备")?){return Err("只能移除未连接的设备".into())}
-                present(&app);
-            }
-            "sources"|"ids" if demo=>return Ok(json!([])),
-            _ if demo=>return Err("此操作需要退出演示模式".into()),
-            "startup"=>{platform::toggle_startup().map_err(|e|e.to_string())?;present(&app);}
-            "sources"=>return Ok(json!(batteryhub::legacy::sources(Utc::now().timestamp())?.into_iter().map(|s|json!({"key":s.key,"count":s.count,"last_time":s.last_time,"last_percent":s.last_percent})).collect::<Vec<_>>())),
-            "import"=>{
-                let n=rt.guard().import(data["source"].as_str().ok_or("请选择原设备")?,key.ok_or("请选择设备")?)?;
-                present(&app);
-                return Ok(json!(n))
-            }
-            "headset"=>{
-                batteryhub::headset::apply(key.ok_or("请选择设备")?,data["setting"].as_str().ok_or("缺少设置项")?,data["value"].as_i64().and_then(|v|v.try_into().ok()).ok_or("设置值无效")?)?;
-                rt.request();
-            }
-            "ids"=>{
-                let api=hidapi::HidApi::new().map_err(|e|e.to_string())?;
-                let mut seen=std::collections::BTreeSet::new();
-                return Ok(json!(api.device_list().filter(|d|seen.insert((d.vendor_id(),d.product_id()))).map(|d|json!({"name":d.product_string().unwrap_or("USB HID"),"vid":d.vendor_id(),"pid":d.product_id()})).collect::<Vec<_>>()))
-            }
-            "report"|"support"=>{
-                let path=std::env::temp_dir().join("BatteryHub-Rust-dump.txt");
-                std::fs::write(&path,batteryhub::diagnostics()).map_err(|e|e.to_string())?;
-                if name=="report"{platform::open_report(&path)}else{platform::request_support(&path)}.map_err(|e|e.to_string())?;
-            }
-            "folder"=>{
-                std::fs::create_dir_all(data_dir()).map_err(|e|e.to_string())?;
-                std::process::Command::new(std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows 目录不可用")?).join("explorer.exe")).arg(data_dir()).spawn().map_err(|e|e.to_string())?;
-            }
-            "check"=>return Ok(json!(batteryhub::update::check()?.map(|u|json!({"version":u.version,"trusted":u.trusted()})))),
-            "install"=>{
-                let update=batteryhub::update::check()?.filter(|u|data["version"]==u.version).ok_or("版本已变化，请重新检查")?;
-                update.install()?;
-            }
-            "downloads"=>batteryhub::update::open_downloads(),
-            _=>return Err("未知操作".into()),
+    match name.as_str() {
+        "refresh" | "exit" | "pin" | "open" | "settings" | "history" => tray_action(&app, &name),
+        "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
+        "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
+        "clear" => {
+            rt.guard().clear(key);
+            present(&app);
         }
+        "forget" => {
+            if !rt.guard().forget(key.ok_or("请选择设备")?) {
+                return Err("只能移除未连接的设备".into());
+            }
+            present(&app);
+        }
+        "sources" | "ids" if demo => return Ok(json!([])),
+        _ if demo => return Err("此操作需要退出演示模式".into()),
+        "startup" => {
+            platform::toggle_startup().map_err(|e| e.to_string())?;
+            present(&app);
+        }
+        "sources" => {
+            let sources = batteryhub::legacy::sources(Utc::now().timestamp())?;
+            return Ok(json!(
+                sources
+                    .into_iter()
+                    .map(|s| json!({
+                        "key": s.key,
+                        "count": s.count,
+                        "last_time": s.last_time,
+                        "last_percent": s.last_percent,
+                    }))
+                    .collect::<Vec<_>>()
+            ));
+        }
+        "import" => {
+            let n = rt.guard().import(
+                data["source"].as_str().ok_or("请选择原设备")?,
+                key.ok_or("请选择设备")?,
+            )?;
+            present(&app);
+            return Ok(json!(n));
+        }
+        "ids" => {
+            let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
+            let mut seen = std::collections::BTreeSet::new();
+            let items = api
+                .device_list()
+                .filter(|d| seen.insert((d.vendor_id(), d.product_id())))
+                .map(|d| {
+                    json!({
+                        "name": d.product_string().unwrap_or("USB HID"),
+                        "vid": d.vendor_id(),
+                        "pid": d.product_id(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            return Ok(json!(items));
+        }
+        "report" | "support" => {
+            let path = std::env::temp_dir().join("BatteryHub-Rust-dump.txt");
+            std::fs::write(&path, batteryhub::diagnostics()).map_err(|e| e.to_string())?;
+            if name == "report" {
+                platform::open_report(&path)
+            } else {
+                platform::request_support(&path)
+            }
+            .map_err(|e| e.to_string())?;
+        }
+        "folder" => {
+            let root = std::env::var_os("SystemRoot").ok_or("Windows 目录不可用")?;
+            let path = data_dir();
+            std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+            std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe"))
+                .arg(path)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        "check" => {
+            let update = batteryhub::update::check()?;
+            return Ok(json!(
+                update.map(|u| json!({"version": u.version, "trusted": u.trusted()}))
+            ));
+        }
+        "install" => {
+            let update = batteryhub::update::check()?
+                .filter(|u| data["version"] == u.version)
+                .ok_or("版本已变化，请重新检查")?;
+            update.install()?;
+        }
+        "downloads" => batteryhub::update::open_downloads(),
+        _ => return Err("未知操作".into()),
+    }
     Ok(Value::Null)
 }
 
@@ -514,13 +466,12 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         idle: Mutex::default(),
-        track: Mutex::default(),
         launch_history,
     };
     tauri::Builder::default()
         .manage(rt)
         .invoke_handler(tauri::generate_handler![
-            snapshot, history, phrases, settings, device, action, sound, profiles
+            snapshot, history, phrases, settings, device, action, profiles
         ])
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -555,7 +506,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 for feed in [Feed::Lark, Feed::Custom, Feed::Standard] {
                     poller(handle.clone(), feed)
                 }
-                services(handle.clone());
+                check_for_updates(handle.clone());
             }
             if !tray {
                 main.show()?;

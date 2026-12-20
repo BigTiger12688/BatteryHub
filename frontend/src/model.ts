@@ -7,8 +7,6 @@ export type Preference = {
   threshold: number | null
   charge_limit: number
   order: number
-  color: number | null
-  caption: string
 }
 export type Settings = {
   interval: number
@@ -21,13 +19,8 @@ export type Settings = {
   pinned: boolean
   tray_low: number
   hover_percent: boolean
-  media: boolean
-  hotkeys: boolean
-  shortcuts: Record<string, string>
-  cycle: [string[], string[]]
   experimental: boolean
   ignored: [number, number][]
-  remember_volumes: boolean
   warn_today: boolean
   auto_update: boolean
   idle_minutes: number
@@ -62,7 +55,6 @@ export type Device = {
   health: number | null
   live: boolean
   pref: Preference
-  choices: { setting: string; value: number }[]
 }
 export type Snapshot = {
   devices: Device[]

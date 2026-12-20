@@ -1,10 +1,11 @@
 import "./styles.css"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { Button } from "@heroui/react"
+import { Button, Tooltip } from "@heroui/react"
 import { MotionConfig, motion } from "motion/react"
 import {
-  AudioLines,
+  Moon,
+  Sun,
   CircleAlert,
   ChartNoAxesCombined,
   LayoutGrid,
@@ -12,13 +13,11 @@ import {
   Pin,
   PinOff,
   Plus,
-  Power,
   RefreshCw,
-  Settings2,
+  Settings as Cog,
   Square,
   X,
-  Zap,
-  SlidersHorizontal,
+  Cable,
 } from "lucide-react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isTauri } from "@tauri-apps/api/core"
@@ -27,7 +26,6 @@ import { type Settings, type Snapshot, call, action } from "./model"
 import { t, prepare } from "./i18n"
 import { Overview, Hover, Details } from "./Devices"
 import { History } from "./History"
-import { Audio } from "./Audio"
 import { Profiles } from "./Profiles"
 import { SettingsPage } from "./Settings"
 
@@ -37,14 +35,10 @@ document.body.classList.toggle("popup", hover)
 const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["history", "电量历史", ChartNoAxesCombined],
-  ["audio", "音频控制", AudioLines],
-  ["profiles", "自定义设备", SlidersHorizontal],
-  ["settings", "设置", Settings2],
+  ["profiles", "自定义设备", Cable],
+  ["settings", "设置", Cog],
 ] as const
 type Page = (typeof pages)[number][0]
-const time = (stamp: number) =>
-  stamp ? new Date(stamp * 1000).toLocaleTimeString([], { hour12: false }) : "—"
-
 function Frame() {
   return (
     <div className="window-controls" data-tauri-drag-region>
@@ -62,6 +56,45 @@ function Frame() {
         <X size={16} />
       </button>
     </div>
+  )
+}
+function Tool({
+  label,
+  press,
+  children,
+  active,
+  disabled,
+}: {
+  label: string
+  press: () => void
+  children: React.ReactNode
+  active?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <Tooltip delay={400}>
+      <Button
+        className="icon-tool"
+        aria-label={label}
+        aria-pressed={active}
+        isDisabled={disabled}
+        variant={active ? "secondary" : "ghost"}
+        isIconOnly
+        onPress={press}
+      >
+        {children}
+      </Button>
+      <Tooltip.Content>{label}</Tooltip.Content>
+    </Tooltip>
+  )
+}
+
+function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings>) => Promise<void> }) {
+  const label = dark ? t("切换浅色模式") : t("切换深色模式")
+  return (
+    <Tool label={label} press={() => void save({ dark: !dark })}>
+      {dark ? <Sun size={18} /> : <Moon size={18} />}
+    </Tool>
   )
 }
 function App() {
@@ -132,17 +165,19 @@ function App() {
       window.removeEventListener("unhandledrejection", failed)
     }
   }, [])
-  useEffect(() => {
-    const m = matchMedia("(prefers-color-scheme: dark)")
-    function theme() {
-      const dark = snap?.settings.dark ?? m.matches
-      document.documentElement.className = dark ? "dark" : "light"
-      document.documentElement.style.colorScheme = dark ? "dark" : "light"
-    }
-    theme()
-    m.addEventListener("change", theme)
-    return () => m.removeEventListener("change", theme)
-  }, [snap?.settings.dark])
+  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
+  const dark = snap?.settings.dark ?? systemDark
+  useLayoutEffect(() => {
+    const media = matchMedia("(prefers-color-scheme: dark)")
+    const sync = () => setSystemDark(media.matches)
+    media.addEventListener("change", sync)
+    sync()
+    return () => media.removeEventListener("change", sync)
+  }, [])
+  useLayoutEffect(() => {
+    const html = document.documentElement
+    html.className = html.dataset.theme = html.style.colorScheme = dark ? "dark" : "light"
+  }, [dark])
   useEffect(() => {
     if (notice && snap) {
       const timer = setTimeout(() => tell(""), 4800)
@@ -162,7 +197,6 @@ function App() {
     )
   if (hover) return <Hover snap={snap} />
   const chosen = snap.devices.find((d) => d.key === inspect)
-  const minimum = snap.devices.find((d) => d.live && !d.pref.hidden && d.percent === snap.minimum)
   const save = (patch: Partial<Settings>) => call("settings", { patch })
   function refresh() {
     setBusy(true)
@@ -170,114 +204,82 @@ function App() {
   }
   return (
     <div className="shell">
-      <aside>
+      <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
-          <span className="mark">
-            <Zap fill="currentColor" size={22} />
-          </span>
-          BatteryHub
+          <img className="mark" src="./batteryhub.svg" alt="" draggable={false} />
+          <span>BatteryHub</span>
         </div>
         <nav>
           {pages.map(([id, label, Icon]) => (
-            <button key={id} aria-current={id === page ? "page" : undefined} onClick={() => route(id)}>
+            <button
+              key={id}
+              aria-label={t(label)}
+              title={t(label)}
+              aria-current={id === page ? "page" : undefined}
+              onClick={() => route(id)}
+            >
               {id === page && (
                 <motion.span
                   layoutId="active"
                   className="active"
-                  transition={{ type: "spring", stiffness: 420, damping: 38 }}
+                  transition={{ type: "spring", stiffness: 430, damping: 38 }}
                 />
               )}
-              <Icon size={18} strokeWidth={1.9} />
-              <span>{t(label)}</span>
+              <Icon size={18} strokeWidth={1.85} />
+              <span className="nav-label">{t(label)}</span>
             </button>
           ))}
         </nav>
-        <div className="flex-1" data-tauri-drag-region />
-        <div className="rail-footer">
-          <span className="flex gap-2 items-center text-sm font-medium">
-            <i className={"dot " + (snap.demo ? "demo" : "")} />
-            {snap.demo ? t("演示模式") : t("正在监控")}
-          </span>
-          <div className="mt-2 text-xs text-muted tabular-nums">
-            {t("上次更新")} {time(snap.updated)}
-          </div>
-        </div>
-        <div className="flex items-center justify-between px-5 py-3 text-xs text-muted">
-          <span>v{snap.version}</span>
-          <Button
-            isIconOnly
-            aria-label={t("退出 BatteryHub")}
-            variant="ghost"
-            size="sm"
-            onPress={() => void action("exit")}
-          >
-            <Power size={15} />
-          </Button>
-        </div>
+        <footer>
+          <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
+          <ThemeButton dark={dark} save={save} />
+        </footer>
       </aside>
-      <main>
+      <div className="titlebar" data-tauri-drag-region>
         <Frame />
-        <div className="workspace" ref={pane}>
-          <div className="content">
-            <header className="heading">
-              <h1>{t(pages.find((p) => p[0] === page)![1])}</h1>
-              {page === "overview" && (
-                <>
-                  {minimum && (
-                    <button
-                      onClick={() => setInspect(minimum.key)}
-                      className="minimum"
-                      title={minimum.title}
-                    >
-                      <span>{t("最低电量")}</span>{" "}
-                      <b className={minimum.percent <= snap.settings.tray_low ? "text-danger" : ""}>
-                        {minimum.percent}%
-                      </b>
-                    </button>
-                  )}
-                  <span className="flex-1" />
-                  <Button
-                    variant={snap.settings.pinned ? "secondary" : "ghost"}
-                    isIconOnly
-                    aria-label={snap.settings.pinned ? t("取消固定") : t("固定浮窗")}
-                    onPress={() => void action("pin")}
-                  >
-                    {snap.settings.pinned ? <PinOff size={16} /> : <Pin size={16} />}
-                  </Button>
-                  <Button variant="secondary" onPress={refresh} isDisabled={snap.polling}>
-                    <RefreshCw size={16} className={snap.polling || busy ? "animate-spin" : ""} />
-                    {t("刷新")}
-                  </Button>
-                  <Button onPress={() => route("profiles")}>
-                    <Plus size={17} />
-                    {t("添加设备")}
-                  </Button>
-                </>
-              )}
-            </header>
-            {snap.error && (
-              <div
-                className="p-3 mb-4 bg-danger-soft text-danger-soft-foreground rounded-xl text-sm"
-                role="alert"
-              >
-                {snap.error}
+      </div>
+      <main className="workspace" ref={pane}>
+        <div className="content">
+          <header className="heading">
+            <h1>{t(pages.find((p) => p[0] === page)![1])}</h1>
+            {page === "overview" && (
+              <div className="tools">
+                <Tool
+                  label={snap.settings.pinned ? t("取消固定") : t("固定浮窗")}
+                  press={() => void action("pin")}
+                  active={snap.settings.pinned}
+                >
+                  {snap.settings.pinned ? <PinOff size={17} /> : <Pin size={17} />}
+                </Tool>
+                <Tool label={t("刷新")} press={refresh} disabled={snap.polling}>
+                  <RefreshCw size={17} className={snap.polling || busy ? "animate-spin" : ""} />
+                </Tool>
+                <Button className="add-device" onPress={() => route("profiles")}>
+                  <Plus size={17} strokeWidth={2.2} />
+                  {t("添加设备")}
+                </Button>
               </div>
             )}
-            <motion.div
-              key={page + snap.locale}
-              initial={{ opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
+          </header>
+          {snap.error && (
+            <div
+              className="p-3 mb-4 bg-danger-soft text-danger-soft-foreground rounded-xl text-sm"
+              role="alert"
             >
-              {page === "overview" && <Overview snap={snap} inspect={setInspect} />}
-              {page === "profiles" && <Profiles demo={snap.demo} />}
-              {page === "history" && (
-                <History devices={snap.devices} selected={selected} select={select} />
-              )}
-              {page === "audio" && <Audio settings={snap.settings} demo={snap.demo} save={save} />}
-              {page === "settings" && <SettingsPage snap={snap} save={save} />}
-            </motion.div>
-          </div>
+              {snap.error}
+            </div>
+          )}
+          <motion.div
+            key={page + snap.locale}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+          >
+            {page === "overview" && <Overview snap={snap} inspect={setInspect} />}
+            {page === "profiles" && <Profiles demo={snap.demo} />}
+            {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
+            {page === "settings" && <SettingsPage snap={snap} save={save} />}
+          </motion.div>
         </div>
       </main>
       {chosen && (
