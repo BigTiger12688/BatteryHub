@@ -174,9 +174,10 @@ impl<'a> Api<'a> {
                         .unwrap_or_default(),
                 )
         });
-        let _ = self.job.tokens.fetch_update(SeqCst, SeqCst, |old| {
-            Some(old.saturating_add(u32::try_from(used).unwrap_or(u32::MAX)))
-        });
+        // Each job has one sequential request loop. The UI only reads this counter.
+        let delta = u32::try_from(used).unwrap_or(u32::MAX);
+        let total = self.job.tokens.load(SeqCst).saturating_add(delta);
+        self.job.tokens.store(total, SeqCst);
         let choice = &value["choices"][0];
         if choice["finish_reason"] == "length" {
             return Err("模型达到单次输出上限，请精简备注或选择支持简短回复的模型。".into());
