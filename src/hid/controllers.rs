@@ -17,6 +17,7 @@ fn eightbitdo(pid: u16) -> Option<&'static str> {
         0x310B | 0x6012 | 0x6013 => "8BitDo Ultimate 2 Wireless",
         0x202E | 0x202F => "8BitDo Ultimate 3-mode",
         0x301A | 0x301B | 0x310A => "8BitDo Ultimate 2C Wireless",
+        0x3012 | 0x3013 | 0x3109 => "8BitDo Ultimate 2.4G",
         0x6007 => "8BitDo Ultimate Bluetooth",
         0x6009 => "8BitDo Pro 3",
         0x6003 | 0x6006 => "8BitDo Pro 2",
@@ -99,7 +100,9 @@ fn vendor(d: &HidDevice) -> Option<(Reading, bool)> {
         })
     };
     let info = get(0);
-    let wired = info.is_some_and(|r| r.get(22..24) == Some(&[0x12, 0x60]));
+    let wired = info.is_some_and(|r| {
+        r.len() >= 24 && !matches!(u16::from_le_bytes([r[22], r[23]]), 0x6013 | 0x3109)
+    });
     if !wired && get(0x20).is_some_and(|r| r[18] == 0) {
         return None;
     }
@@ -114,7 +117,7 @@ fn vendor(d: &HidDevice) -> Option<(Reading, bool)> {
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let vid = info.vendor_id();
     let pid = info.product_id();
-    let (input, output, _) = lengths(info)?;
+    let (input, output, feature) = lengths(info)?;
     let open = || info.open_device(api).ok();
     let path_key = || opaque(info.path().to_bytes());
     match (vid, usage) {
@@ -175,7 +178,18 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 return None;
             }
             let name = eightbitdo(pid)?;
-            let value = read_until(&open()?, 600, |r| dinput(pid, r))?;
+            let device = open()?;
+            if (1..=1024).contains(&feature)
+                && matches!(
+                    pid,
+                    0x6009 | 0x6003 | 0x6006 | 0x6001 | 0x6101 | 0x6000 | 0x6100
+                )
+            {
+                let mut prime = vec![0; usize::from(feature)];
+                prime[0] = 6;
+                let _ = device.get_feature_report(&mut prime);
+            }
+            let value = read_until(&device, 600, |r| dinput(pid, r))?;
             let mut d = value.device(key, name, "gamepad", false);
             d.via = if matches!(info.bus_type(), BusType::Bluetooth) {
                 "Bluetooth"

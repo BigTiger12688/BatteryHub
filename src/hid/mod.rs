@@ -1,7 +1,11 @@
 //! Battery queries for known HID collections. Never open an arbitrary device to
 //! guess a protocol. See README.md for transport assumptions and attribution.
 
+mod autodetect;
+mod boards;
 mod controllers;
+mod events;
+mod gaming;
 mod headsets;
 mod keyboards;
 mod keychron;
@@ -10,11 +14,19 @@ mod mice;
 mod playstation;
 mod rapoo;
 mod receivers;
+mod safety;
+mod shared;
+mod sound_pad;
+mod special;
 mod vendor;
 mod vgn;
+mod voltage_charge;
 
 use crate::Device;
+pub(crate) use headsets::{sony_body, sony_request};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
+use safety::blocked;
+pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
     collections::BTreeMap,
     fmt::Write,
@@ -28,6 +40,17 @@ use std::{
 
 const CABLE: &str = "USB cable";
 const WIRELESS: &str = "2.4 GHz receiver";
+
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Coalesce multiple connection events until the next UI tick.
+pub fn take_change() -> bool {
+    CHANGED.swap(false, Ordering::AcqRel)
+}
+
+fn notify_change() {
+    CHANGED.store(true, Ordering::Release);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Reading {
@@ -66,7 +89,11 @@ impl Reading {
 }
 
 /// Skip unrelated status events without extending the reply deadline.
-fn read_until<T>(d: &HidDevice, timeout_ms: u64, decode: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+fn read_until<T>(
+    d: &HidDevice,
+    timeout_ms: u64,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut frame = [0u8; 1024];
     loop {
@@ -127,11 +154,25 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || controllers::matched(vid, pid)
         || rapoo::matched(vid, pid)
         || receivers::matched(vid, pid)
+        || boards::matched(vid, pid)
+        || gaming::matched(vid, pid)
+        || shared::matched(vid, pid)
+        || special::matched(vid, pid)
+        || sound_pad::matched(vid, pid)
 }
 
 fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
     let usage = (info.usage_page(), info.usage());
+    if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
+        let name = product(info, "").to_ascii_lowercase();
+        if name.contains("ajazz") || name.contains("aj139") || name.contains("mouse") {
+            return shared::poll(api, info, usage);
+        }
+        if !name.contains("vgn") && !name.contains("n87") && !name.contains("keyboard") {
+            return None;
+        }
+    }
     if let Some(model) = vgn::model(vid, pid) {
         if usage != model.family.usage() {
             return None;
@@ -154,6 +195,9 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if headsets::matched(vid, pid) {
         return headsets::poll(api, info, usage);
     }
+    if sound_pad::matched(vid, pid) {
+        return sound_pad::poll(api, info, usage);
+    }
     if vid == 0x054C {
         return playstation::poll(api, info);
     }
@@ -163,16 +207,33 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if mice::matched(vid, pid) {
         return mice::poll(api, info, usage);
     }
-    if receivers::matched(vid, pid) {
-        return receivers::poll(api, info, usage);
+    if receivers::matched(vid, pid)
+        && let Some(d) = receivers::poll(api, info, usage)
+    {
+        return Some(d);
+    }
+    if boards::matched(vid, pid) {
+        return boards::poll(api, info, usage);
+    }
+    if shared::matched(vid, pid) {
+        return shared::poll(api, info, usage);
+    }
+    if gaming::matched(vid, pid) {
+        return gaming::poll(api, info, usage);
+    }
+    if special::matched(vid, pid) {
+        return special::poll(api, info, usage);
     }
     None
 }
 
 fn poll(tx: mpsc::Sender<Device>) {
     let Ok(api) = HidApi::new() else { return };
+    safety::inventory(&api);
+    events::sync_receivers(&api);
     for info in api.device_list() {
-        if matched(info.vendor_id(), info.product_id())
+        if !blocked(info)
+            && matched(info.vendor_id(), info.product_id())
             && let Some(device) = single(&api, info)
             && tx.send(device).is_err()
         {
@@ -181,10 +242,13 @@ fn poll(tx: mpsc::Sender<Device>) {
     }
     logitech::poll(&api, &tx);
     vendor::poll_receivers(&api, &tx);
+    shared::poll_slots(&api, &tx);
+    autodetect::poll(&api, &tx);
     // Passive reports can arrive several seconds apart. Collect them last
     // so a sleeping Rapoo device cannot delay the active queries.
     for info in api.device_list() {
-        if rapoo::matched(info.vendor_id(), info.product_id())
+        if !blocked(info)
+            && rapoo::matched(info.vendor_id(), info.product_id())
             && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
             && tx.send(d).is_err()
         {
@@ -223,14 +287,31 @@ pub fn scan() -> Vec<Device> {
         let Ok(device) = rx.recv_timeout(left) else {
             break;
         };
-        let key = device.key.clone();
-        if device.via == CABLE {
-            devices.insert(key, device);
-        } else {
-            devices.entry(key).or_insert(device);
-        }
+        combine(&mut devices, device);
     }
     devices.into_values().collect()
+}
+
+fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
+    use std::collections::btree_map::Entry;
+    match devices.entry(device.key.clone()) {
+        Entry::Vacant(slot) => {
+            slot.insert(device);
+        }
+        Entry::Occupied(mut slot) => {
+            let previous = slot.get_mut();
+            let mut incoming = device;
+            if incoming.via == CABLE {
+                std::mem::swap(previous, &mut incoming);
+            }
+            // Some cables only report charging. The other endpoint still
+            // carries the percentage for this same physical device.
+            if previous.percent < 0 && incoming.percent >= 0 {
+                previous.percent = incoming.percent;
+                previous.level = incoming.level;
+            }
+        }
+    }
 }
 
 /// Metadata only. Do not include path, serial number, or input report payloads.
@@ -261,6 +342,30 @@ pub fn dump() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cable_plus_receiver_in_any_order() {
+        let cable = Device {
+            via: CABLE.into(),
+            charging: true,
+            ..Device::default()
+        };
+        let receiver = Device {
+            via: WIRELESS.into(),
+            percent: 39,
+            ..Device::default()
+        };
+        for pair in [[cable.clone(), receiver.clone()], [receiver, cable]] {
+            let mut devices = BTreeMap::new();
+            for d in pair {
+                combine(&mut devices, d);
+            }
+            assert_eq!(devices.len(), 1);
+            assert_eq!(devices[""].percent, 39);
+            assert!(devices[""].charging);
+            assert_eq!(devices[""].via, CABLE);
+        }
+    }
 
     #[test]
     #[ignore = "Enumerates local HID and sends allowlisted battery queries"]

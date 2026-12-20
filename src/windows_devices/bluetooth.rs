@@ -78,7 +78,11 @@ pub(super) fn guess_kind(name: &str) -> &'static str {
 pub(super) struct Group {
     classic: bool,
     ble: bool,
-    name: String,
+    pub(super) name: String,
+    pub(super) classic_addr: Option<u64>,
+    pub(super) ble_addr: Option<u64>,
+    pub(super) sony: bool,
+    pub(super) services: Vec<u128>,
     kind: Option<&'static str>,
     online: Option<bool>,
     pub(super) addresses: Vec<u64>,
@@ -93,6 +97,10 @@ impl Group {
         self.connected() == Some(true)
             && (self.apple_model.is_some()
                 || self.kind.unwrap_or_else(|| guess_kind(&self.name)) == "headset")
+    }
+
+    pub(super) fn paired_apple(&self) -> bool {
+        self.apple_model.is_some() && !self.addresses.is_empty()
     }
 
     fn main(&mut self, name: String, online: Option<bool>, kind: Option<&'static str>) {
@@ -195,12 +203,30 @@ impl Group {
         };
         if let Some(parts) = self.parts {
             parts.apply(&mut device);
+            device.grace_sec = if parts.speaker {
+                120
+            } else if self.apple_model.is_some() {
+                300
+            } else {
+                1800
+            };
+            if !connected && self.apple_model.is_some() {
+                device.connected = true;
+                device.grace_sec = 0;
+                device.via = "BLE advertisement".into();
+            }
         }
         Some(device)
     }
 }
 
-pub(super) fn enumerate() -> BTreeMap<String, Group> {
+#[derive(Default)]
+pub(super) struct Receivers {
+    pub armor: bool,
+    pub cyclone: bool,
+}
+
+pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
     let mut groups = BTreeMap::<String, Group>::new();
     let Some(list) = Devices::present(None) else {
         return groups;
@@ -209,11 +235,24 @@ pub(super) fn enumerate() -> BTreeMap<String, Group> {
         let Some(instance) = node.instance() else {
             continue;
         };
+        if let Some(usb) = instance.strip_prefix("USB\\") {
+            if usb.starts_with("VID_045E&PID_0B12") && !node.has_problem() {
+                receivers.armor = true;
+            }
+            if usb.starts_with("VID_3537&PID_1015") && !node.has_problem() {
+                receivers.cyclone = true;
+            }
+            continue;
+        }
         let classic = instance.starts_with("BTHENUM\\");
         if !classic && !instance.starts_with("BTHLE\\") && !instance.starts_with("BTHLEDEVICE\\") {
             continue;
         }
         let main = instance.starts_with("BTHENUM\\DEV_") || instance.starts_with("BTHLE\\DEV_");
+        let service = instance
+            .strip_prefix("BTHENUM\\{")
+            .and_then(|s| s.split_once('}'))
+            .and_then(|(s, _)| u128::from_str_radix(&s.replace('-', ""), 16).ok());
         let level = node.value::<1>(BATTERY, DEVPROP_TYPE_BYTE);
         // Apple exposes its model id on the Classic service node, which can
         // precede the main node in SetupAPI enumeration.
@@ -221,24 +260,35 @@ pub(super) fn enumerate() -> BTreeMap<String, Group> {
             .split_once("_VID&0001004C_PID&")
             .and_then(|(_, tail)| u16::from_str_radix(tail.get(..4)?, 16).ok())
             .filter(|pid| pid >> 8 == 0x20);
-        if !main && level.is_none() && model.is_none() {
+        if !main && level.is_none() && model.is_none() && service.is_none() {
             continue;
         }
         let group = groups.entry(node.container(&instance)).or_default();
         group.classic |= classic;
         group.ble |= !classic;
         group.apple_model = model.or(group.apple_model);
+        group.sony |= instance.contains("_VID&0002054C_") || instance.contains("_VID&0001054C_");
+        if let Some(service) = service
+            && !group.services.contains(&service)
+        {
+            group.services.push(service);
+        }
+        let online = node
+            .value::<1>(CONNECTED, DEVPROP_TYPE_BOOLEAN)
+            .or_else(|| node.value::<1>(DEVPKEY_DeviceContainer_IsConnected, DEVPROP_TYPE_BOOLEAN))
+            .map(|[x]| x != 0);
         if main
             && let Some((_, tail)) = instance.split_once("\\DEV_")
             && let Some(addr) = tail.get(..12).and_then(|s| u64::from_str_radix(s, 16).ok())
             && addr != 0
         {
             group.addresses.push(addr);
+            if classic && online == Some(true) && !node.has_problem() {
+                group.classic_addr = Some(addr);
+            } else if !classic && !node.has_problem() {
+                group.ble_addr = Some(addr);
+            }
         }
-        let online = node
-            .value::<1>(CONNECTED, DEVPROP_TYPE_BOOLEAN)
-            .or_else(|| node.value::<1>(DEVPKEY_DeviceContainer_IsConnected, DEVPROP_TYPE_BOOLEAN))
-            .map(|[x]| x != 0);
         let name = node
             .string(DEVPKEY_Device_FriendlyName)
             .or_else(|| node.string(DEVPKEY_Device_DeviceDesc))

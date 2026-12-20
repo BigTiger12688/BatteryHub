@@ -25,7 +25,16 @@ try {
     Compress-Archive -LiteralPath $exe,"$bundle/LICENSE","$bundle/README.md" -DestinationPath $zip -Force
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$hash  $name.zip" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
-    Get-Item -LiteralPath $exe,$zip,"$zip.sha256" | Select-Object FullName,Length
+    $nsis = @(Get-Command makensis.exe -ErrorAction Ignore | Select-Object -ExpandProperty Source)
+    $nsis += "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe"
+    $builder = $nsis | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (!$builder) { throw "Install NSIS 3 to build the Windows installer" }
+    & $builder /V2 "/DVERSION=$version" "/DBUNDLE=$name" installer/BatteryHub.nsi
+    if ($LASTEXITCODE) { throw "NSIS failed" }
+    $setup = Join-Path 'dist' "$name-Setup.exe"
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
+    "$hash  $name-Setup.exe" | Set-Content -Encoding ascii -LiteralPath "$setup.sha256"
+    Get-Item -LiteralPath $exe,$zip,$setup,"$zip.sha256","$setup.sha256" | Select-Object FullName,Length
 }
 finally {
     Pop-Location

@@ -1,6 +1,6 @@
 //! Razer battery-only commands. Protocol and PID tables from upstream
 //! razer.cpp / razer_headset.cpp and the OpenRazer drivers referenced there.
-//! Never enable a receiver's remote/app mode or change its configuration.
+//! PA receiver sessions are released on every return path (see pa.rs).
 use super::super::{CABLE, Reading, WIRELESS, lengths, product, query};
 use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
@@ -29,6 +29,20 @@ const MICE: &[u16] = &[
     0x00e6,
 ];
 
+const KEYBOARDS: &[u16] = &[
+    0x010d, 0x010e, 0x010f, 0x0111, 0x0113, 0x0118, 0x011a, 0x011b, 0x011c, 0x0201, 0x0202, 0x0203,
+    0x0204, 0x0205, 0x0207, 0x0208, 0x0209, 0x020f, 0x0210, 0x0211, 0x0214, 0x0216, 0x0217, 0x021a,
+    0x021e, 0x021f, 0x0220, 0x0221, 0x0224, 0x0225, 0x0226, 0x0227, 0x0228, 0x022a, 0x022b, 0x022c,
+    0x022d, 0x022f, 0x0232, 0x0233, 0x0234, 0x0235, 0x0237, 0x0239, 0x023a, 0x023b, 0x023f, 0x0240,
+    0x0241, 0x0243, 0x0244, 0x0245, 0x0246, 0x024a, 0x024b, 0x024c, 0x024d, 0x024e, 0x0252, 0x0253,
+    0x0255, 0x0256, 0x0257, 0x0258, 0x0259, 0x025a, 0x025c, 0x025d, 0x025e, 0x0266, 0x0268, 0x0269,
+    0x026a, 0x026b, 0x026c, 0x026d, 0x026e, 0x026f, 0x0270, 0x0271, 0x0276, 0x0279, 0x027a, 0x0282,
+    0x0287, 0x028a, 0x028b, 0x028c, 0x028d, 0x028f, 0x0290, 0x0292, 0x0293, 0x0294, 0x0295, 0x0296,
+    0x0298, 0x029d, 0x029e, 0x029f, 0x02a0, 0x02a1, 0x02a2, 0x02a3, 0x02a5, 0x02a6, 0x02a7, 0x02b0,
+    0x02b6, 0x02b8, 0x02b9, 0x02ba, 0x02c5, 0x02c6, 0x02c7, 0x02c9, 0x02cd, 0x02cf, 0x02d2, 0x02d4,
+    0x02d5, 0x02d7, 0x02e0, 0x02e1, 0x02ea, 0x0a24,
+];
+
 fn keyboard_tid(pid: u16) -> Option<u8> {
     match pid {
         0x025c | 0x0271 | 0x0290 | 0x0296 | 0x02ba | 0x02c9 | 0x02d2 | 0x02d5 => Some(0x9f),
@@ -43,6 +57,14 @@ fn headset(pid: u16) -> Option<&'static str> {
         0x051c => Some("Razer Nari"),
         0x0528 => Some("Razer BlackShark V2 Pro (2020)"),
         0x0536 => Some("Razer Barracuda X (2021)"),
+        0x053a => Some("Razer Barracuda Pro"),
+        0x0555 => Some("Razer BlackShark V2 Pro (2023)"),
+        0x0a49 => Some("Razer BlackShark V2 Pro (Xbox)"),
+        0x054e | 0x0550 | 0x0552 => Some("Razer Barracuda X (2022)"),
+        0x0576 | 0x0577 => Some("Razer BlackShark V3 Pro"),
+        0x0579 | 0x057a => Some("Razer BlackShark V3"),
+        0x0a4e | 0x0a55 => Some("Razer BlackShark V3 Pro for Xbox"),
+        0x101b => Some("Razer BlackShark V3 Pro for PlayStation"),
         0x0565 => Some("Razer BlackShark V2 HyperSpeed"),
         0x0574 => Some("Razer Barracuda X Chroma"),
         0x057c | 0x057d => Some("Razer BlackShark V3 X"),
@@ -51,7 +73,7 @@ fn headset(pid: u16) -> Option<&'static str> {
 }
 
 pub(super) fn matched(pid: u16) -> bool {
-    MICE.contains(&pid) || keyboard_tid(pid).is_some() || headset(pid).is_some()
+    MICE.contains(&pid) || KEYBOARDS.contains(&pid) || headset(pid).is_some()
 }
 
 fn xor(bytes: &[u8]) -> u8 {
@@ -119,6 +141,134 @@ fn get<const N: usize>(d: &HidDevice, tid: u8, command: u8) -> Option<Reply> {
     None
 }
 
+fn slots(r: &[u8]) -> Option<[(u16, bool); 2]> {
+    let [2, a @ 0..=1, b, c, d @ 0..=1, e, f, ..] = *r else {
+        return None;
+    };
+    let (mouse, keyboard) = (u16::from_be_bytes([b, c]), u16::from_be_bytes([e, f]));
+    if mouse == keyboard || matches!(mouse, 0 | 65535) || matches!(keyboard, 0 | 65535) {
+        return None;
+    }
+    Some([(mouse, a == 1), (keyboard, d == 1)])
+}
+fn slot_query(d: &HidDevice) -> Option<[(u16, bool); 2]> {
+    let mut req = [0u8; 91];
+    req[2] = 0x1f;
+    req[6..10].copy_from_slice(&[0x31, 0, 0xbf, 0x10]);
+    req[89] = xor(&req[3..89]);
+    let mut send = true;
+    for _ in 0..4 {
+        if send {
+            d.send_feature_report(&req).ok()?;
+        }
+        sleep(Duration::from_millis(5));
+        let mut r = [0; 91];
+        if d.get_feature_report(&mut r).ok()? != 91 {
+            continue;
+        }
+        match response(&req, &r) {
+            Some(Reply::Value(_)) => return slots(&r[9..]),
+            Some(Reply::Busy) => send = false,
+            Some(_) => return None,
+            None => send = true,
+        }
+    }
+    None
+}
+
+fn child(d: &HidDevice, tid: u8, pid: u16, active: bool, name: String) -> Option<Device> {
+    let mut out = Device {
+        key: format!("razer:{pid:04x}"),
+        name,
+        kind: if tid == 0x9f { "keyboard" } else { "mouse" }.into(),
+        via: "Razer receiver".into(),
+        grace_sec: 120,
+        connected: false,
+        ..Device::default()
+    };
+    if !active {
+        return Some(out);
+    }
+    match get::<91>(d, tid, 0x80)? {
+        Reply::Value(raw) => {
+            out.connected = true;
+            out.percent = (i32::from(raw) * 100 + 127) / 255;
+            out.charging = get::<91>(d, tid, 0x84) == Some(Reply::Value(1));
+        }
+        Reply::Offline => {}
+        _ => return None,
+    }
+    Some(out)
+}
+
+pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    let mut seen = std::collections::BTreeSet::new();
+    let other_mouse = api
+        .device_list()
+        .any(|i| i.vendor_id() == 0x1532 && MICE.contains(&i.product_id()));
+    for info in api.device_list() {
+        let pid = info.product_id();
+        if info.vendor_id() != 0x1532
+            || !matched(pid)
+            || headset(pid).is_some()
+            || seen.contains(&pid)
+            || super::super::blocked(info)
+            || !matches!(lengths(info), Some((_, _, 91)))
+        {
+            continue;
+        }
+        let Ok(d) = info.open_device(api) else {
+            continue;
+        };
+        if let Some(paired) = slot_query(&d) {
+            seen.insert(pid);
+            for ((target, active), tid) in paired.into_iter().zip([0x1f, 0x9f]) {
+                if super::super::ignored(0x1532, target) {
+                    continue;
+                }
+                let name = api
+                    .device_list()
+                    .find(|i| i.vendor_id() == 0x1532 && i.product_id() == target)
+                    .map(|i| product(i, "Razer"))
+                    .unwrap_or_else(|| match target {
+                        0x00a8 => "Razer Naga V2 Pro".into(),
+                        0x00df => "Razer Viper V3 Pro SE".into(),
+                        _ => format!(
+                            "Razer {} ({target:04X})",
+                            if tid == 0x1f { "Mouse" } else { "Keyboard" }
+                        ),
+                    });
+                if let Some(s) = child(&d, tid, target, active, name)
+                    && tx.send(s).is_err()
+                {
+                    return;
+                }
+            }
+            continue;
+        }
+        if let Some(s) = peripheral(&d, info) {
+            seen.insert(pid);
+            if tx.send(s).is_err() {
+                return;
+            }
+            if keyboard_tid(pid) == Some(0x9f) && !other_mouse {
+                for tid in [0x1f, 0x3f] {
+                    let Some(mut m) = child(&d, tid, pid, true, "Razer mouse".into()) else {
+                        continue;
+                    };
+                    if m.connected {
+                        m.key.push_str(&format!(":{tid:02x}"));
+                        if tx.send(m).is_err() {
+                            return;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn peripheral(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
     let pid = info.product_id();
     let keyboard = keyboard_tid(pid);
@@ -149,7 +299,7 @@ fn peripheral(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
         return Some(Device {
             key: format!("razer:{id:04x}"),
             name: name.to_owned(),
-            kind: if keyboard.is_some() {
+            kind: if KEYBOARDS.contains(&pid) {
                 "keyboard"
             } else {
                 "mouse"
@@ -272,14 +422,29 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let pid = info.product_id();
     let iface = info.interface_number();
     let (input, output, feature) = lengths(info)?;
-    let Some(name) = headset(pid) else {
-        if feature != 91 || !matched(pid) {
-            return None;
-        }
-        return peripheral(&info.open_device(api).ok()?, info);
-    };
-    let wired = pid == 0x057c;
+    let name = headset(pid)?;
+    let wired = matches!(pid, 0x057c | 0x0576 | 0x0579 | 0x0a4e);
+    let make = |r: Reading| r.device(format!("razer:{pid:04x}"), name, "headset", wired);
     let reading = match pid {
+        0x053a | 0x0555 | 0x0a49 if usage.0 == 0xff00 && input >= 16 && output == 64 => {
+            super::pa::direct(&info.open_device(api).ok()?, pid == 0x053a)?
+        }
+        0x054e | 0x0550 | 0x0552
+            if usage == (0xff00, u16::from(pid != 0x0552))
+                && (64..=1024).contains(&input)
+                && output == 64 =>
+        {
+            return super::scheduled(info, 60, || {
+                super::pa::barracuda(api, info, input.into()).map(make)
+            });
+        }
+        0x0576 | 0x0577 | 0x0579 | 0x057a | 0x0a4e | 0x0a55 | 0x101b
+            if iface == 5 && output == 64 && input >= 15 =>
+        {
+            return super::scheduled(info, 300, || {
+                super::pa::v3(&info.open_device(api).ok()?).map(make)
+            });
+        }
         0x051c | 0x0528 | 0x0536
             if feature == 64
                 && usage == (0xff00, 1)
@@ -313,12 +478,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn known_id_list_excludes_mode_switching_devices() {
+    fn exact_model_id_list() {
+        assert_eq!(
+            slots(&[2, 1, 0, 0xa8, 0, 2, 0x5c]),
+            Some([(0xa8, true), (0x25c, false)])
+        );
+        assert_eq!(slots(&[2, 1, 0, 0xa8, 0, 0, 0]), None);
         assert!(matched(0x00a6));
         assert_eq!(keyboard_tid(0x0296), Some(0x9f));
         assert_eq!(keyboard_tid(0x025a), Some(0x3f));
-        assert!(!matched(0x0550));
-        assert!(!matched(0x0555));
+        assert!(matched(0x0550));
+        assert!(matched(0x0555));
         assert!(!matched(0xffff));
     }
 

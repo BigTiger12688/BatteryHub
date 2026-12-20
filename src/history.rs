@@ -26,6 +26,8 @@ pub struct History {
 struct Series {
     samples: VecDeque<Point>,
     sessions: VecDeque<Session>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    capacity: VecDeque<Capacity>,
     #[serde(skip)]
     charge_start: Option<(i64, i32)>,
 }
@@ -64,6 +66,15 @@ pub struct Summary {
     pub minutes_to_full: Option<i32>,
     /// Most recent first.
     pub sessions: Vec<Session>,
+    pub capacity: Vec<Capacity>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Capacity {
+    pub time: i64,
+    pub design: u32,
+    pub full: u32,
+    pub health: u32,
 }
 
 pub(crate) fn valid_key(key: &str) -> bool {
@@ -195,6 +206,24 @@ impl History {
         if now < series.last_seen() {
             return false;
         }
+        let mut capacity_changed = false;
+        if let Some(health) = device.health()
+            && series
+                .capacity
+                .back()
+                .is_none_or(|last| last.health != health || now.saturating_sub(last.time) >= DAY)
+        {
+            series.capacity.push_back(Capacity {
+                time: now,
+                design: device.design_mwh,
+                full: device.full_mwh,
+                health,
+            });
+            while series.capacity.len() > 90 {
+                series.capacity.pop_front();
+            }
+            capacity_changed = true;
+        }
         let charge_changed = series.observe_charge(device, now);
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
@@ -208,7 +237,7 @@ impl History {
                 gap: false,
             });
         }
-        if due || charge_changed {
+        if due || charge_changed || capacity_changed {
             self.trim(now);
             return true;
         }
@@ -226,6 +255,11 @@ impl History {
                 changed = true;
                 return false;
             }
+            let old = series.capacity.len();
+            series.capacity.retain(|c| {
+                (cutoff..=upper).contains(&c.time) && c.design > 0 && c.full > 0 && c.health <= 150
+            });
+            changed |= old != series.capacity.len();
             let mut previous = 0;
             series.samples.retain(|p| {
                 let valid = valid_time(p.time)
@@ -368,6 +402,12 @@ impl History {
         }
         summary.count = points.len();
         summary.points = points;
+        summary.capacity = series
+            .capacity
+            .iter()
+            .copied()
+            .filter(|c| retained.contains(&c.time))
+            .collect();
         summary.sessions = series
             .sessions
             .iter()
@@ -488,6 +528,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn health_history_tracks_wear_and_preserves_overprovision() {
+        let mut h = History::default();
+        let mut d = device(50, false);
+        assert_eq!(d.health(), None);
+        d.full_mwh = 1020;
+        d.design_mwh = 1000;
+        let now = 1_750_000_000;
+        h.record(&d, now);
+        h.record(&d, now + 60);
+        d.full_mwh = 918;
+        h.record(&d, now + 120);
+        let saved = serde_json::to_string(&h).unwrap();
+        let h: History = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            h.summary(&d, now + 200, 1)
+                .capacity
+                .iter()
+                .map(|x| x.health)
+                .collect::<Vec<_>>(),
+            [102, 91]
+        );
+    }
     #[test]
     fn samples_obey_intervals_and_reject_invalid_readings() {
         let mut history = History::default();

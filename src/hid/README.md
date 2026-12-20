@@ -12,7 +12,7 @@
 
 | 系列 | 设备和范围 | 实现与限制 |
 | --- | --- | --- |
-| VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等接收器 | [vgn.rs](vgn.rs) 实现 Da、King、Kc2、LdMs、Yongjiaxin、Tjx、Weisheng、Beiying、ByKeyboard、Rongyuan 的接收器读取。仅收录上游表中标记为无线的产品 ID。 |
+| VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等 | [vgn.rs](vgn.rs) 按 VHUB 4.0.11 表匹配 108 组 VID/PID 和十类协议。部分型号在插线时无法上报电量。 |
 | Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。仅检测到已连接的键盘时显示名称及未知电量。 |
 | Logitech | 部分 Unifying、Bolt、LIGHTSPEED、Nano 接收器及 G 系列耳机 | [logitech.rs](logitech.rs) 通过 HID++ 1.0 寄存器和 2.0 的 1004、1000、1001、1F20 特性读取。电压换算仅为估计。 |
 | Logitech / Sony 耳机 | G735、G321、G325、G522、PRO X 2、ASTRO A20 X、INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) 支持相应的 USB 接收器。INZONE Buds 展示可用左右耳中较低的值，明细保留左右耳和充电盒。 |
@@ -23,15 +23,20 @@
 | 迈从 MCHOSE | 部分 A5 Pro / Pro Max、K7 V2 Ultra+ 鼠标及使用 41E4 接收器的键盘 | [receivers.rs](receivers.rs) 读取鼠标特征报告或带校验的状态帧。部分键盘充电时保持旧值，程序会隐藏这一阶段的非满电百分比。 |
 | 达尔优 DAREU | A950 Wing、EM901X 鼠标及其对应的接收器 | [receivers.rs](receivers.rs) A950 Wing 支持电压读取。EM901X 要求系统能唯一匹配同型号的输入和特征报告接口。 |
 | SteelSeries | Aerox 3/5/9、Prime、Rival、Arctis、Nova 系列及 GameBuds 的部分型号 | [vendor.rs](vendor.rs) 按接收器匹配，部分设备提供分档电量。 |
-| Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 支持部分单设备通道，跳过需要主动切换模式的型号。 |
-| HyperX | Cloud II / III、III S、Stinger Core、Flight、Alpha、Pulsefire Haste、Dart 等的部分版本 | [hyperx.rs](vendor/hyperx.rs) 区分 HP 和 Kingston 型号，未启用 0951:1718 和 03F0:0D93。 |
+| Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 分别读取 HyperSpeed 的键盘和鼠标槽位。[pa.rs](vendor/pa.rs) 仅在查询耳机时启用转发，读取结束时关闭。 |
+| HyperX | Cloud II / III、III S、Stinger Core、Flight、Alpha、Pulsefire Haste、Dart 等的部分版本 | [hyperx.rs](vendor/hyperx.rs) 区分 HP 和 Kingston 型号。0951:1718 先在同一控制通道预读，03F0:0D93 首次识别后等待 15 秒再开始查询，连续失败时延长间隔。 |
 | Corsair | 部分 VOID 耳机和使用 Bragi 协议的 Slipstream 接收器 | [corsair.rs](vendor/corsair.rs) 可分开读取接收器中的多个子设备。 |
-| Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E，PID 2548、2550、2E51、24C9 | [jabra_jbl.rs](vendor/jabra_jbl.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。未启用 DECT 基站。 |
+| Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E | [jabra_jbl.rs](vendor/jabra_jbl.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。排除 DECT 基站。 |
 | JBL | Quantum 350、360、520、600、610、650、800、810、850、910、950 及部分 X 版 | [jabra_jbl.rs](vendor/jabra_jbl.rs) 区分 HIDv1、FF12 特征报告，部分型号仅上报电量。 |
 | ASUS ROG / TUF | 部分 Azoth、Falchion、Strix Scope、Harpe、Keris、Gladius、Pelta、Delta II、Cetra Open 等 | [rog.rs](vendor/rog.rs) 按接口、报告编号及型号区分读数位置。Omni 接收器先查询配对表，空通道不显示设备。 |
 | Cooler Master / NZXT / Akko / AJAZZ / MCHOSE | MM712、MM731、Lift Elite、V9 Dash Pro、Dash V9 Ultra、AK992、G3 V2 | [peripherals.rs](vendor/peripherals.rs) 按 VID、PID 和接口匹配。Lift Elite 同时解析毫伏值，G3 V2 的接收器和线缆共用历史。 |
 | PlayStation | DualShock 4、DualSense、DualSense Edge | [playstation.rs](playstation.rs) 只监听手柄输入报告中的电量字段。蓝牙精简报告不含电量，需 Steam 或游戏已开启完整报告。 |
 | Switch Pro / Steam / 8BitDo | Switch 模式的 057E:2009、部分 Valve Steam Controller、8BitDo Ultimate、Pro、SN30、SF30、Retro 87 键盘 | [controllers.rs](controllers.rs) Switch 和 Steam 只被动读取。8BitDo 分别处理游戏手柄状态和接收器查询。 |
+| GameSir、飞智、北通、墨将 | Nova、Cyclone、G7、SAPJOY、Vader 5 Pro、Apex 5 / 6 及 KP 系列 | [pads.rs](sound_pad/pads.rs) 检查型号、接口和应答格式。只返回充电标志时保留未知电量。 |
+| Logitech G435 | 046D:0ACB、046D:0ADF、4C4A:4155 | [g435.rs](sound_pad/g435.rs) 前两种使用电压估算，后者根据蓝牙校准和音频时长估算。0ACB 必须开启实验性查询，检查到音频活动时暂缓读取。查询本身可能短暂中断音频和麦克风。 |
+| Sony PULSE、ASTRO | PULSE Explore、3D、Gold、Platinum，A20、A50 各代 | [sony.rs](sound_pad/sony.rs) 监听状态，PULSE Explore 分开显示两耳电量。[astro.rs](sound_pad/astro.rs) 支持多种底座。 |
+| AKG、Alienware、Audeze、ENDORFY、Turtle Beach | N9 Hybrid、AW920H、Maxwell、Viro Wireless、Stealth 700 Gen 3 | [race.rs](sound_pad/race.rs) 使用原生 USB 控制报告并重组分片。 |
+| 其他耳机与麦克风 | AULA、MCHOSE、XIBERIA、ATK、VGN、Poly、MAONO、Fractal、ROCCAT、MOONDROP 等 | [blk.rs](sound_pad/blk.rs) 和 [audio.rs](sound_pad/audio.rs) 校验产品、报告与应答。个别型号只能显示充电状态或分档电量。 |
 
 ## 验证与复测
 

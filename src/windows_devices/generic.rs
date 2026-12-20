@@ -289,12 +289,18 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
     let mut digitizers = BTreeSet::new();
     if let Some(list) = Devices::present(Some(&GUID_DEVINTERFACE_HID)) {
         for (path, node) in list.interfaces(GUID_DEVINTERFACE_HID) {
+            if ignored_path(&path) {
+                continue;
+            }
             let Some(item) = Collection::new(&path) else {
                 continue;
             };
             let Some((vid, pid)) = item.ids() else {
                 continue;
             };
+            if crate::hid::ignored(vid, pid) {
+                continue;
+            }
             if item.caps.UsagePage == 0x0d {
                 digitizers.insert((vid, pid));
             }
@@ -343,9 +349,19 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
     found.into_values().collect()
 }
 
+fn ignored_path(path: &str) -> bool {
+    let id = path.to_ascii_lowercase();
+    let field = |prefix: &str| u16::from_str_radix(id.split_once(prefix)?.1.get(..4)?, 16).ok();
+    field("vid_")
+        .zip(field("pid_"))
+        .is_some_and(|(vid, pid)| crate::hid::ignored(vid, pid))
+}
+
 fn battery_class(path: &str, id: &str) -> Option<Device> {
     // Restrict the battery class to known USB peripherals, excluding PCs and UPSes.
-    if !path.to_ascii_lowercase().contains("vid_3654&pid_4a55") {
+    if !path.to_ascii_lowercase().contains("vid_3654&pid_4a55")
+        || crate::hid::ignored(0x3654, 0x4a55)
+    {
         return None;
     }
     let handle = open(path, GENERIC_READ)?;
@@ -373,7 +389,16 @@ fn battery_class(path: &str, id: &str) -> Option<Device> {
     }
     let full = u64::from(full);
     let percent = (u64::from(status.Capacity) * 100 + full / 2) / full;
+    let mwh = |value| {
+        if info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0 || value == BATTERY_UNKNOWN_CAPACITY {
+            0
+        } else {
+            value
+        }
+    };
     Some(Device {
+        design_mwh: mwh(info.DesignedCapacity),
+        full_mwh: mwh(info.FullChargedCapacity),
         key: format!("hidbatt:3654:4a55:{id}"),
         name: "QCY H3 Pro".into(),
         kind: "headset".into(),

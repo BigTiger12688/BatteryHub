@@ -1,0 +1,51 @@
+ajazz_ak992	src/hid/vendor/peripherals.rs	ported	黑爵 AK992 校验和与电量
+akg	src/hid/sound_pad/race.rs	ported	N9 Hybrid 分片应答和电量事件
+akko	src/hid/vendor/peripherals.rs	ported	V9 Dash Pro 和 Dash V9 Ultra
+alienware	src/hid/sound_pad/race.rs	ported	AW920H 直读或中断回复，异或校验
+astro	src/hid/sound_pad/astro.rs	ported	A20、A50 Gen 3 至 5、A50 X，含底座状态
+atk_mercury	src/hid/sound_pad/audio.rs	ported	Mercury I 与 M1 固件签名和电量字段校验
+audeze	src/hid/sound_pad/race.rs	ported	Maxwell 一二代有线及无线，过滤空包和开机零值
+aula_headset	src/hid/sound_pad/blk.rs	ported	A7Pro 产品名和电源状态
+barracuda_pro	src/hid/vendor/pa.rs	ported	Barracuda Pro 临时查询路由和充电标志
+beitong	src/hid/sound_pad/pads.rs	ported	KP20、KP40D、KP70
+coolermaster	src/hid/vendor/peripherals.rs	ported	MM712、MM731 及接收器
+corsair	src/hid/vendor/corsair.rs	ported	VOID、Bragi 多设备接收器，Sabre V2 Pro 由键鼠模块处理
+eightbitdo	src/hid/controllers.rs	ported	Ultimate、Retro 87 和 Pro 系列直读及接收器
+flydigi	src/hid/sound_pad/pads.rs	ported	Vader 5 Pro、Apex 5 和 6，校验型号和连接模式
+fractal	src/hid/sound_pad/audio.rs	ported	Scape 有线及无线，先检查接收器链路
+gamesir	src/hid/sound_pad/pads.rs	ported	Nova、Cyclone 2 和 3、G7 Pro 与 N3S
+gamesir_sapjoy	src/hid/sound_pad/pads.rs	ported	SAPJOY USB 和接收器，按设备标识去重
+gamesir_sapjoy_protocol	src/hid/sound_pad/pads.rs	ported	SAPJOY 报告号、长度及应答校验
+headset_chips	src/hid/sound_pad/blk.rs	ported	XIBERIA ACT 与状态读取，仅供受限自动识别
+hecate_mojhon	src/hid/sound_pad/pads.rs	ported	墨将手柄命令与校验和
+hub_5565_headsets	src/hid/sound_pad/blk.rs	ported	迈从、ATK、VXE、Havit 和 Dark Project 分支
+hyperx	src/hid/vendor/hyperx.rs	ported	Cloud、Flight、Stinger 及 Pulsefire，含控制管道预读和退避
+jabra	src/hid/vendor/jabra_jbl.rs	ported	Link 与 USB GNP 地址、离线和充电状态
+jbl	src/hid/vendor/jabra_jbl.rs	ported	Quantum 接收器及 USB 有线协议
+logitech_centurion	src/hid/headsets.rs	ported	G321、G325、G522、PRO X 2、ASTRO A20 X
+logitech_g435_0acb	src/hid/sound_pad/g435.rs	ported	旧接收器需启用实验性查询，检测静音并限频，读取会短暂停音
+logitech_g435_0adf	src/hid/sound_pad/g435.rs	ported	新接收器 PA 查询、电压曲线和会话关闭
+logitech_g435_jieli	src/hid/sound_pad/g435.rs	ported	蓝牙校准与音频活动估算，独立保存估算参数
+logitech_g735	src/hid/headsets.rs	ported	G735 无线接收器的功能索引与电量
+maono	src/hid/sound_pad/audio.rs	ported	PD200W 麦克风只读电量寄存器
+mchose_g3	src/hid/vendor/peripherals.rs	ported	G3 V2 电量和充电标志
+mchose_headset	src/hid/sound_pad/blk.rs	ported	V9 Pro 2 查询和通知帧
+mchose_v9pro	src/hid/sound_pad/blk.rs	ported	V9 Pro 的 BLK 电量、睡眠和断开状态
+mchose_v9turbo	src/hid/sound_pad/blk.rs	ported	V9 Turbo 及 Turbo+ 电源状态
+moondrop	src/hid/sound_pad/audio.rs	ported	GM01 Pro 控制报告描述符校验与有线充电
+nzxt	src/hid/vendor/peripherals.rs	ported	Lift Elite 有线及无线
+plantronics	src/hid/sound_pad/audio.rs	ported	Poly 握手、应答地址及分档电量
+playstation	src/hid/playstation.rs	ported	DualShock 4、DualSense 与 Edge 的被动输入报告
+playstation_link	src/hid/sound_pad/sony.rs	ported	PULSE Explore 配对名称与左右耳分档电量
+razer	src/hid/vendor/razer.rs	ported	独立鼠标、键盘通道，HyperSpeed 共享接收器槽位与子设备
+razer_headset	src/hid/vendor/razer.rs	ported	BlackShark、Nari、Barracuda X，含 PA 查询和易断连型号限频
+rog	src/hid/vendor/rog.rs	ported	ROG 外设、Omni 配对和 Pelta 耳机协议
+sony_inzone	src/hid/headsets.rs	ported	H5、H9 II 和 Buds，H7 与 H9 串口见 windows_devices/atk_serial.rs
+sony_pulse3d	src/hid/sound_pad/sony.rs	ported	PULSE 3D、Gold 和 Platinum 监听状态通知
+steam_controller	src/hid/controllers.rs	ported	初代与新版 Steam 手柄被动电量帧
+steelseries	src/hid/vendor.rs	ported	Arctis、Nova、GameBuds、Rival、Aerox 和 Prime
+steelseries_elite	src/hid/vendor.rs	ported	Nova Elite 跨集合电量及电源事件，Omni 电池状态
+switch_pro	src/hid/controllers.rs	ported	Switch Pro 完整模式被动输入报告
+turtlebeach	src/hid/sound_pad/race.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
+vgn	src/hid/sound_pad/audio.rs	ported	ZHOU 接收器控制报告
+xiberia	src/hid/sound_pad/blk.rs	ported	K03S Wireless 7.1 充电时不虚报百分比

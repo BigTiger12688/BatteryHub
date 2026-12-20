@@ -34,8 +34,8 @@ pub(super) fn model(vid: u16, pid: u16) -> Option<(Protocol, &'static str)> {
         (0x03f0, 0x03c6) => (Cloud3S, "Cloud Stinger 3 Wireless"),
         (0x03f0, 0x0696 | 0x018b) => (Cloud2, "Cloud II Wireless"),
         (0x03f0, 0x0c8c) => (Cloud2, "Cloud Flight for PS"),
-        // 0951:1718 also requires a control-pipe pre-read on this same
-        // handle, unavailable through the Windows-native hidapi backend.
+        (0x0951, 0x1718) => (Kingston, "Cloud II Wireless"),
+        (0x03f0, 0x0d93) => (Cloud2, "Cloud Stinger 2 Wireless"),
         (0x0951, 0x16ea | 0x16eb) => (Kingston, "Cloud Flight S"),
         (0x03f0, 0x098d) => (Alpha, "Cloud Alpha Wireless"),
         (0x03f0, 0x08be) => (Alpha2, "Cloud Alpha 2 Wireless"),
@@ -289,6 +289,35 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 s.percent = level(get(6)?)?;
                 s.charging = matches!(get(0x48), Some(1 | 2));
             }
+        }
+        Kingston if pid == 0x1718 => {
+            // Exactly one write per primed handle. The interrupt handle is
+            // already open when the control handle sends the level request.
+            let control = super::super::sound_pad::Control::open(api, info)?;
+            let _ = control.input(6, 62);
+            let mut b = [0; 62];
+            b[..17].copy_from_slice(&[
+                6, 0, 2, 0, 0x9a, 0, 0, 0x68, 0x4a, 0x8e, 10, 0, 0, 0, 0xbb, 2, 0,
+            ]);
+            control.write(&b)?;
+            s.percent = super::super::read_until(&d, 1000, |r| match r {
+                [11, _, 0xbb, 2, _, _, _, p, ..] => level(*p),
+                _ => None,
+            })?;
+        }
+        Cloud2 if pid == 0x0d93 => {
+            return super::scheduled(info, 60, || {
+                let get = |cmd| {
+                    let b = [6, 0xff, 0xbb, cmd];
+                    reply(&d, &b, &b, 8)
+                };
+                s.connected = get(1)?[4] == 1;
+                if s.connected {
+                    s.percent = level(get(2)?[7])?;
+                    s.charging = get(3).is_some_and(|r| matches!(r[4], 1 | 2));
+                }
+                Some(s)
+            });
         }
         Cloud2 | Kingston => cloud2(&d, protocol == Kingston, &mut s)?,
         Alpha => {

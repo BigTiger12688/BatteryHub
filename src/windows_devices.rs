@@ -1,10 +1,18 @@
 //! Read-only Windows battery sources. Device discovery is local and synchronous.
 //! Keep this on the poll thread, off the UI thread.
+mod aap;
+mod atk_serial;
 mod bluetooth;
 mod controllers;
 mod earbuds;
+mod gatt;
 mod generic;
+mod parts;
+mod phonelink;
 pub(crate) mod pnp;
+mod protocols;
+mod rfcomm;
+mod sessions;
 
 use crate::Device;
 use std::{
@@ -65,18 +73,25 @@ fn poll(diagnostic: bool) -> (Vec<Device>, String) {
     })
 }
 
-fn collect(diagnostic: bool) -> (Vec<Device>, String) {
-    struct Apartment;
-    impl Drop for Apartment {
-        fn drop(&mut self) {
-            // SAFETY: balanced on the same thread after dropping all WinRT references.
-            unsafe { RoUninitialize() };
-        }
+struct Apartment;
+impl Apartment {
+    fn new() -> Option<Self> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
+            .ok()
+            .map(|()| Self)
     }
-    let runtime = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
-        .ok()
-        .map(|()| Apartment);
-    let mut bluetooth = bluetooth::enumerate();
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        // SAFETY: balanced on the same thread after dropping all WinRT references.
+        unsafe { RoUninitialize() };
+    }
+}
+fn collect(diagnostic: bool) -> (Vec<Device>, String) {
+    let stop = std::time::Instant::now() + Duration::from_millis(4300);
+    let runtime = Apartment::new();
+    let mut receivers = bluetooth::Receivers::default();
+    let mut bluetooth = bluetooth::enumerate(&mut receivers);
     let mut devices = generic::scan(&mut bluetooth);
     let mut out = String::new();
     if diagnostic {
@@ -89,8 +104,13 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
             "Standard HID / battery class readings: {}",
             devices.len()
         );
-    } else if runtime.is_some() {
-        earbuds::read(&mut bluetooth);
+    } else {
+        if let Some(phone) = phonelink::read() {
+            devices.push(phone);
+        }
+        if runtime.is_some() {
+            sessions::collect(&mut bluetooth, &mut devices, stop, receivers);
+        }
     }
     devices.extend(
         bluetooth

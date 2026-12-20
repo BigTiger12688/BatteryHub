@@ -17,7 +17,8 @@ fn reports_capacity(vid: u16, pid: u16) -> bool {
 fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)> {
     let vid = controller.HardwareVendorId().ok()?;
     let pid = controller.HardwareProductId().ok()?;
-    if !reports_capacity(vid, pid) || crate::hid::matched(vid, pid) {
+    if !reports_capacity(vid, pid) || crate::hid::ignored(vid, pid) || crate::hid::matched(vid, pid)
+    {
         return None;
     }
     let report = controller.TryGetBatteryReport().ok()?;
@@ -58,6 +59,12 @@ fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)>
             name,
             via: "Xbox Wireless / Bluetooth".into(),
             percent,
+            full_mwh: full as u32,
+            design_mwh: report
+                .DesignCapacityInMilliwattHours()
+                .and_then(|v| v.Value())
+                .unwrap_or_default()
+                .max(0) as u32,
             charging: status == BatteryStatus::Charging,
             ..Device::default()
         },
@@ -141,8 +148,17 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
     };
     let skip_headsets = !measured.is_empty() && measured.iter().all(|(vid, _)| *vid != 0x045e);
     let mut to_skip = bt_count;
-    let mut accounted_for = bt_count;
+    let armor = devices.iter().any(|d| d.key == "armorx");
+    let cyclone = devices
+        .iter()
+        .any(|d| d.name == "GameSir Cyclone Pro" && d.via.starts_with("2.4 GHz"));
+    let mut accounted_for = bt_count + usize::from(armor) + usize::from(cyclone);
     for (vid, device) in measured {
+        if (armor && device.key.starts_with("xbox:045e:0b12:"))
+            || (cyclone && device.key.starts_with("xbox:3537:1015:"))
+        {
+            continue;
+        }
         if vid == 0x045e && to_skip > 0 {
             to_skip -= 1;
             continue;

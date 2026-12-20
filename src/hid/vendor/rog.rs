@@ -161,7 +161,11 @@ fn omni_layout(api: &HidApi, path: &str) -> Option<Layout> {
         return None;
     };
     let control = api.device_list().find(|i| {
-        if i.vendor_id() != 0x0b05 || i.product_id() != 0x1ace || i.interface_number() != 2 {
+        if i.vendor_id() != 0x0b05
+            || i.product_id() != 0x1ace
+            || i.interface_number() != 2
+            || super::super::blocked(i)
+        {
             return false;
         }
         let p = i.path().to_string_lossy().to_ascii_lowercase();

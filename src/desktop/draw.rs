@@ -53,8 +53,8 @@ impl Palette {
             }
         }
     }
-    pub fn charge(&self, d: &Device, brand: bool) -> u32 {
-        if !d.connected || d.asleep {
+    pub fn charge(&self, d: &Device, settings: &Settings) -> u32 {
+        if !d.connected || (settings.dim_sleep && d.asleep) {
             return self.muted;
         }
         if d.charging {
@@ -67,7 +67,10 @@ impl Palette {
         if (0..=20).contains(&d.percent) {
             return self.danger;
         }
-        if brand {
+        if let Some(col) = settings.devices.get(&d.key).and_then(|p| p.color) {
+            return col & 0xffffff;
+        }
+        if settings.brand {
             let name = d.name.to_lowercase();
             for (pattern, c) in [
                 ("logitech", 0x009ed3),
@@ -392,6 +395,10 @@ impl App {
                     cv.focus = self.focus;
                     self.dashboard(&mut cv);
                     self.hits = std::mem::take(&mut cv.hits);
+                } else if hwnd == self.media_window {
+                    cv.fill(0, 0, w, h, cv.palette.panel);
+                    self.media_content(&mut cv, (h as f32 / sc).round() as i32);
+                    self.media_hits = std::mem::take(&mut cv.hits)
                 } else {
                     self.strip_content(
                         &mut cv,

@@ -1,4 +1,4 @@
-name: Build and test
+name: Windows build and test
 on:
   push:
     branches: [main]
@@ -9,12 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,24 +20,20 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup component add clippy rustfmt
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo build --release --locked
-      - name: Check simulated output on Windows
-        if: runner.os == 'Windows'
+      - name: Install NSIS
         shell: pwsh
         run: |
-          $devices = & ./target/release/BatteryHub.exe --demo --json | ConvertFrom-Json
-          if ($devices.Count -ne 4) { throw "Expected four demo devices" }
-      - name: Check simulated output on Linux
-        if: runner.os == 'Linux'
-        run: ./target/release/BatteryHub --demo --json | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 4'
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Test and package Windows x64
+        shell: pwsh
+        run: ./scripts/package.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: BatteryHub-${{ runner.os }}-x64
+          name: BatteryHub-Windows-x64
           path: |
-            target/release/BatteryHub${{ runner.os == 'Windows' && '.exe' || '' }}
-            LICENSE
-            README.md
+            dist/*.zip
+            dist/*.sha256
+            dist/*Setup*.exe
           if-no-files-found: error

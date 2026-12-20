@@ -21,12 +21,9 @@ fn icon_data(hwnd: HWND, i: usize) -> NOTIFYICONDATAW {
     }
 }
 
-fn taskbar() -> HWND {
-    unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) }
-}
 fn media_width(app: &App) -> i32 {
-    if app.settings().media && app.audio.title.is_some() {
-        260
+    if app.settings().media && !app.settings().media_float && app.audio.title.is_some() {
+        296
     } else {
         0
     }
@@ -40,6 +37,118 @@ fn slot(style: u8) -> i32 {
     }
 }
 impl App {
+    pub(super) fn extra_tip(&self, d: &Device) -> String {
+        let summary = self.monitor.history.summary(d, self.monitor.updated, 7);
+        let mut extra = String::new();
+        for part in &d.batteries {
+            if part.percent >= 0 {
+                extra.push_str(&format!("  {} {}%", part.name, part.percent));
+            }
+        }
+        if let Some(m) = summary.minutes_to_full {
+            extra.push_str(&format!("\n{} {m} min", self.t("充满还需", "Until full")))
+        } else if let Some(h) = summary.remaining_hours {
+            extra.push_str(&format!(
+                "\n{} {h:.1} h",
+                self.t("预计可用", "Estimated remaining")
+            ))
+        }
+        if let Some(v) = d.health() {
+            extra.push_str(&format!("  {} {v}%", self.t("健康度", "Health")))
+        }
+        extra
+    }
+    fn place_media(&self, bars: &[HWND]) {
+        let s = self.settings();
+        unsafe {
+            if !(s.media && s.media_float && self.audio.title.is_some()) {
+                ShowWindow(self.media_window, SW_HIDE);
+                return;
+            }
+            let bar = *bars.get(s.media_monitor as usize).unwrap_or(&bars[0]);
+            let mut m = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY), &mut m);
+            let sc = dpi(self.media_window);
+            let (w, h) = (px(308, sc), px(40, sc));
+            let r = m.rcWork;
+            let x = match s.media_align {
+                1 => r.left + 12,
+                2 => (r.left + r.right - w) / 2,
+                _ => r.right - w - 12,
+            };
+            let (x, y) = s
+                .media_pos
+                .filter(|&(x, y)| {
+                    !MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null()
+                })
+                .unwrap_or((x, r.bottom - h - 64));
+            SetWindowPos(
+                self.media_window,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+    pub(super) fn media_content(&self, cv: &mut Canvas, h: i32) {
+        let Some(track) = &self.audio.title else {
+            return;
+        };
+        if let Some(pixels) = &track.art {
+            let mut bi = BITMAPINFO::default();
+            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = 48;
+            bi.bmiHeader.biHeight = -48;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            unsafe {
+                StretchDIBits(
+                    cv.dc,
+                    px(6, cv.sc),
+                    px(4, cv.sc),
+                    px(32, cv.sc),
+                    px(32, cv.sc),
+                    0,
+                    0,
+                    48,
+                    48,
+                    pixels.as_ptr().cast(),
+                    &bi,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                );
+            }
+        } else {
+            cv.glyph([6, 0, 32, h], "\u{e8d6}", 18, cv.palette.accent);
+        }
+        cv.text(
+            [44, 0, 151, h],
+            &track.label,
+            13,
+            true,
+            cv.palette.ink,
+            LEFT,
+        );
+        cv.hit([6, 0, 190, h], Action::Media("toggle"));
+        for (i, (cmd, glyph)) in [
+            ("previous", "\u{e892}"),
+            ("toggle", if track.paused { "\u{e768}" } else { "\u{e769}" }),
+            ("next", "\u{e893}"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let a = [198 + 34 * i as i32, 0, 34, h];
+            cv.glyph(a, glyph, 15, cv.palette.ink);
+            cv.hit(a, Action::Media(cmd));
+        }
+    }
     pub(super) fn remove_icons(&mut self) {
         for i in 0..self.icons.len() {
             unsafe {
@@ -50,11 +159,17 @@ impl App {
     }
     pub(super) fn tray(&mut self) {
         let keys: Vec<_> = self.monitor.visible().map(|d| d.key.clone()).collect();
-        let keys = if keys.is_empty() {
+        let mut keys = if keys.is_empty() {
             vec![String::new()]
         } else {
             keys
         };
+        if self.settings().mic_icon {
+            keys.push("@mic".into());
+        }
+        if self.settings().mixer_icon {
+            keys.push("@volume".into());
+        }
         let reset = keys != self.icons;
         if reset {
             self.remove_icons()
@@ -75,7 +190,7 @@ impl App {
                 } else {
                     d.percent.to_string()
                 };
-                data.hIcon = icon(&text, palette.charge(d, self.settings().brand));
+                data.hIcon = icon(&text, palette.charge(d, self.settings()));
                 let tip = format!(
                     "{} · {}\n{}  {}  {}",
                     self.settings().name(d),
@@ -88,7 +203,44 @@ impl App {
                         ""
                     }
                 );
-                copy(&mut data.szTip, tip.trim());
+                let tip = format!("{}{}", tip.trim(), self.extra_tip(d));
+                copy(&mut data.szTip, &tip);
+            } else if k == "@mic" {
+                let muted = self.audio.mic;
+                data.hIcon = icon(
+                    match muted {
+                        Some(true) => "\u{e000}\u{ec54}",
+                        Some(false) => "\u{e000}\u{e720}",
+                        None => "?",
+                    },
+                    if muted == Some(true) {
+                        palette.danger
+                    } else {
+                        palette.ok
+                    },
+                );
+                copy(
+                    &mut data.szTip,
+                    self.t("麦克风 · 点击切换静音", "Microphone · Click to toggle mute"),
+                );
+            } else if k == "@volume" {
+                let volume = self
+                    .audio
+                    .sessions
+                    .iter()
+                    .find(|s| s.key == "master")
+                    .map_or_else(
+                        || "—".into(),
+                        |s| {
+                            if s.muted {
+                                "×".into()
+                            } else {
+                                s.volume.to_string()
+                            }
+                        },
+                    );
+                data.hIcon = icon(&volume, BLUE);
+                copy(&mut data.szTip, self.t("打开应用音量", "Open app volumes"));
             } else {
                 data.hIcon = icon("ϟ", BLUE);
                 copy(
@@ -119,7 +271,12 @@ impl App {
         if self.dragging.is_some() {
             return;
         }
-        let bars = placement::bars();
+        let mut bars = placement::bars(self.settings().display_fusion, self.settings().finder);
+        self.place_media(&bars);
+        let index = self.settings().display_number as usize;
+        if !self.settings().all_monitors && index < bars.len() {
+            bars.swap(0, index)
+        }
         let copies = if self.settings().all_monitors && !self.settings().floating {
             &bars[1..]
         } else {
@@ -167,7 +324,9 @@ impl App {
     fn place(&self, task: HWND, strip: HWND) {
         let s = self.settings();
         let n = self.monitor.visible().count().min(8) as i32;
-        let width = if s.strip { n * slot(s.style) } else { 0 } + media_width(self);
+        let width = if s.strip { n * slot(s.style) } else { 0 }
+            + media_width(self)
+            + if s.mic_widget { 40 } else { 0 };
         unsafe {
             if width == 0 {
                 ShowWindow(strip, SW_HIDE);
@@ -188,6 +347,12 @@ impl App {
             let h = px(40, sc);
             let mut x = work.right - w - px(12, sc);
             let mut y = work.bottom - h - px(12, sc);
+            if s.strip_align == 1 {
+                x = work.left + px(12, sc)
+            }
+            if s.strip_align == 2 {
+                x = (work.left + work.right - w) / 2
+            }
             if s.floating {
                 if let Some((cx, cy)) = s.position {
                     let r = RECT {
@@ -212,16 +377,25 @@ impl App {
                 } else {
                     rect(notify).left
                 };
-                if let Some(start) = self.placement.spot(
-                    task,
-                    bar.left + px(12, sc),
-                    limit - px(8, sc),
-                    w,
-                    px(6, sc),
-                ) {
+                if let Some(start) = self
+                    .placement
+                    .spot(
+                        task,
+                        bar.left + px(12, sc),
+                        limit - px(8, sc),
+                        w,
+                        px(6, sc),
+                        s.strip_align,
+                    )
+                    .or_else(|| (s.finder || s.display_fusion).then_some(limit - w - px(18, sc)))
+                {
                     x = start;
                     y = bar.top + (bar.bottom - bar.top - h) / 2;
                 }
+            }
+            if !s.floating || s.position.is_none() {
+                x = (x + px(s.strip_offset.clamp(-3000, 3000), sc))
+                    .clamp(work.left, (work.right - w).max(work.left));
             }
             SetWindowPos(
                 strip,
@@ -239,7 +413,13 @@ impl App {
         if self.settings().floating {
             return;
         }
-        self.visibility(taskbar(), self.strip);
+        let bars = placement::bars(self.settings().display_fusion, self.settings().finder);
+        let idx = if self.settings().all_monitors {
+            0
+        } else {
+            self.settings().display_number as usize
+        };
+        self.visibility(*bars.get(idx).unwrap_or(&bars[0]), self.strip);
         for &(bar, hwnd) in &self.mirrors {
             self.visibility(bar, hwnd)
         }
@@ -275,6 +455,7 @@ impl App {
                 }
             } else if self.settings().strip && self.monitor.visible().next().is_some()
                 || media_width(self) > 0
+                || self.settings().mic_widget
             {
                 if IsWindowVisible(strip) == 0 {
                     ShowWindow(strip, SW_SHOWNOACTIVATE);
@@ -298,27 +479,20 @@ impl App {
         cv.fill(0, 0, w, h, p.panel);
         let mut x = 6;
         if media_width(self) > 0 {
-            cv.text(
-                [x + 6, 0, 150, h],
-                self.audio.title.as_deref().unwrap_or(""),
-                13,
-                true,
-                p.ink,
-                LEFT,
+            self.media_content(cv, h);
+            x += 296;
+        }
+        if self.settings().mic_widget {
+            let muted = self.audio.mic == Some(true);
+            let a = [x, 0, 40, h];
+            cv.glyph(
+                a,
+                if muted { "\u{ec54}" } else { "\u{e720}" },
+                18,
+                if muted { p.danger } else { p.ink },
             );
-            for (i, (cmd, g)) in [
-                ("previous", "\u{e892}"),
-                ("toggle", "\u{e768}"),
-                ("next", "\u{e893}"),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let a = [x + 156 + i as i32 * 32, 0, 32, h];
-                cv.glyph(a, g, 15, p.ink);
-                cv.hit(a, Action::Media(cmd));
-            }
-            x += 260;
+            cv.hit(a, Action::Mic);
+            x += 40;
         }
         if !self.settings().strip {
             return;
@@ -333,14 +507,28 @@ impl App {
             .filter(|(_, d)| self.settings().visible(d))
             .take(8)
         {
-            let c = p.charge(d, self.settings().brand);
+            let c = p.charge(d, self.settings());
             cv.hit([x, 0, width, h], Action::Select(i));
+            let pref = self.settings().pref(&d.key);
             let value = if !d.connected {
                 "×".to_owned()
             } else if d.percent < 0 {
                 "—".into()
             } else {
-                format!("{}%", d.percent)
+                if let Some(hours) = pref
+                    .forecast
+                    .then(|| {
+                        self.monitor
+                            .history
+                            .summary(d, self.monitor.updated, 7)
+                            .remaining_hours
+                    })
+                    .flatten()
+                {
+                    format!("{hours:.0}h")
+                } else {
+                    format!("{}%", d.percent)
+                }
             };
             let icon = if d.charging { "\u{e945}" } else { symbol(d) };
             match style {
@@ -360,7 +548,11 @@ impl App {
                     cv.glyph([x, 0, width, h], icon, 15, c);
                 }
                 _ => {
-                    cv.glyph([x, 0, 30, h - 2], icon, 18, c);
+                    if !pref.caption.is_empty() {
+                        cv.text([x, 0, 32, h - 2], &pref.caption, 11, true, c, CENTER)
+                    } else {
+                        cv.glyph([x, 0, 30, h - 2], icon, 18, c);
+                    }
                     cv.text(
                         [x + 28, 0, width - 32, h - 2],
                         &value,

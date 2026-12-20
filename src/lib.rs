@@ -1,5 +1,17 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Component {
+    pub name: String,
+    pub percent: i32,
+    pub charging: bool,
+    pub full: bool,
+}
+fn zero(n: &u32) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Device {
@@ -15,6 +27,12 @@ pub struct Device {
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub batteries: Vec<Component>,
+    #[serde(skip_serializing_if = "zero")]
+    pub design_mwh: u32,
+    #[serde(skip_serializing_if = "zero")]
+    pub full_mwh: u32,
 }
 
 impl Default for Device {
@@ -32,23 +50,31 @@ impl Default for Device {
             connected: true,
             millivolts: 0,
             grace_sec: 0,
+            batteries: Vec::new(),
+            design_mwh: 0,
+            full_mwh: 0,
         }
     }
 }
 pub mod alerts;
-#[cfg(windows)]
 pub mod hid;
 pub mod history;
-#[cfg(windows)]
+pub mod update;
 pub mod windows_devices;
 
-#[cfg(target_os = "linux")]
-mod linux;
 pub mod monitor;
 
 impl Device {
     pub fn live(&self) -> bool {
         self.connected && !self.asleep && (0..=100).contains(&self.percent)
+    }
+
+    /// Reported full charge capacity relative to design, not an estimate from discharge speed.
+    pub fn health(&self) -> Option<u32> {
+        (self.design_mwh > 0 && self.full_mwh > 0).then(|| {
+            let design = u64::from(self.design_mwh);
+            ((u64::from(self.full_mwh) * 100) / design).min(150) as u32
+        })
     }
 
     pub fn display_level(&self) -> String {
@@ -102,54 +128,85 @@ pub fn demo() -> Vec<Device> {
         via: via.into(),
         percent,
         charging,
+        batteries: if kind == "headset" {
+            [("L", 58, true), ("R", 69, true), ("Case", 94, false)]
+                .into_iter()
+                .map(|(name, percent, charging)| Component {
+                    name: name.into(),
+                    percent,
+                    charging,
+                    full: false,
+                })
+                .collect()
+        } else {
+            vec![]
+        },
+        design_mwh: if kind == "mouse" { 1800 } else { 0 },
+        full_mwh: if kind == "mouse" { 1692 } else { 0 },
         ..Default::default()
     })
     .collect()
 }
 
+static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static TRY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+pub fn set_options(trace: bool, experimental: bool) {
+    let _ = TRACE.set(trace);
+    let _ = TRY.set(experimental);
+}
+pub fn trace(line: &str) {
+    if TRACE.get() != Some(&true) {
+        return;
+    }
+    use std::io::Write;
+    let dir = monitor::data_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("trace.log");
+    let rotate = std::fs::metadata(&path).is_ok_and(|m| m.len() > 1024 * 1024);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(!rotate)
+        .truncate(rotate)
+        .open(path)
+    {
+        let _ = writeln!(f, "{} {line}", chrono::Utc::now().to_rfc3339());
+    }
+}
 pub fn scan() -> Vec<Device> {
-    #[cfg(windows)]
-    {
-        let hid = std::thread::spawn(hid::scan);
-        let mut devices = windows_devices::scan();
-        devices.extend(hid.join().unwrap_or_default());
-        headset::append(&mut devices);
-        monitor::normalize(devices)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        monitor::normalize(linux::scan())
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        vec![]
-    }
+    let start = std::time::Instant::now();
+    let devices = collect();
+    trace(&format!(
+        "poll elapsed_ms={} devices={} fresh={} offline={}",
+        start.elapsed().as_millis(),
+        devices.len(),
+        devices.iter().filter(|d| d.live()).count(),
+        devices.iter().filter(|d| !d.connected).count()
+    ));
+    devices
+}
+fn collect() -> Vec<Device> {
+    let hid = std::thread::spawn(hid::scan);
+    let mut devices = windows_devices::scan();
+    devices.extend(hid.join().unwrap_or_default());
+    headset::append(&mut devices);
+    monitor::normalize(devices)
 }
 
 pub fn diagnostics() -> String {
-    #[cfg(windows)]
-    {
-        format!(
-            "BatteryHub {}\n{}\n{}\n",
-            env!("CARGO_PKG_VERSION"),
-            hid::dump(),
-            windows_devices::dump()
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        format!("{:#?}", scan())
-    }
+    format!(
+        "BatteryHub {}\n{}\n{}\n",
+        env!("CARGO_PKG_VERSION"),
+        hid::dump(),
+        windows_devices::dump()
+    )
 }
 
-#[cfg(windows)]
 pub mod audio;
 
-#[cfg(windows)]
 pub mod headset;
-#[cfg(windows)]
 pub mod idle;
-#[cfg(windows)]
 pub mod legacy;
-#[cfg(windows)]
 pub mod localize;

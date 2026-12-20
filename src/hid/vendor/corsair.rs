@@ -144,7 +144,7 @@ pub(in crate::hid) fn poll_receivers(api: &HidApi, tx: &Sender<Device>) {
     let mut seen = BTreeSet::new();
     for info in api
         .device_list()
-        .filter(|i| i.vendor_id() == 0x1b1c && matched(i.product_id()))
+        .filter(|i| i.vendor_id() == 0x1b1c && matched(i.product_id()) && !super::super::blocked(i))
     {
         let pid = info.product_id();
         if seen.contains(&pid) {

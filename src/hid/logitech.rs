@@ -5,7 +5,7 @@ use super::{Device, DeviceInfo, HidApi, HidDevice, lengths, opaque, product};
 use hidapi::BusType;
 use std::{
     collections::BTreeMap,
-    sync::mpsc::Sender,
+    sync::{Mutex, atomic::Ordering, mpsc::Sender},
     time::{Duration, Instant},
 };
 
@@ -44,6 +44,20 @@ pub(super) fn known(pid: u16) -> bool {
             | 0x0AFB
             | 0xB34C
     )
+}
+
+// Unknown Logitech products may only use the HID++ collections when the
+// user has explicitly opted into experimental discovery. Never try an OEM
+// protocol or a second vendor-specific driver on these dongles.
+pub(super) fn eligible(c: &DeviceInfo) -> bool {
+    if c.vendor_id() != 0x046D || super::blocked(c) {
+        return false;
+    }
+    let pid = c.product_id();
+    known(pid)
+        || (!matches!(pid, 0 | 0xFFFF)
+            && super::safety::EXPERIMENTAL.load(Ordering::Acquire)
+            && !super::matched(0x046D, pid))
 }
 
 fn physical_key(path: &str) -> String {
@@ -245,11 +259,12 @@ fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
             if (1..=100).contains(&a) {
                 d.percent = a.into();
             } else {
-                let (level, label) = match b {
-                    8 => (100, "Full"),
-                    4 => (60, "Good"),
-                    2 => (20, "Low"),
+                let (level, label) = match b & 15 {
+                    8..=15 => (100, "Full"),
+                    4..=7 => (60, "Good"),
+                    2..=3 => (20, "Low"),
                     1 => (5, "Critical"),
+                    0 if state == 3 => (100, "Full"),
                     _ => return None,
                 };
                 d.percent = level;
@@ -402,12 +417,25 @@ fn voltage_percent(mv: i32, headset: Option<u16>) -> i32 {
     0
 }
 
-pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
-    let mut groups: BTreeMap<String, Endpoints> = BTreeMap::new();
-    for info in api
-        .device_list()
-        .filter(|i| i.vendor_id() == 0x046D && known(i.product_id()))
+fn slots(pid: u16, bt: bool, receiver: bool, ping: Option<&Reply>) -> &'static [u8] {
+    if pid == 0xC54F {
+        return &[1];
+    }
+    if bt
+        || (!receiver
+            && (matches!(ping,Some(Reply::Data(p)) if p.len()>=3 && p[0]>=2)
+                || (known(pid) && pid < 0xC000)))
     {
+        &[0xFF]
+    } else {
+        &[1, 2, 3, 4, 5, 6]
+    }
+}
+
+pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
+    static RETRY_AFTER: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+    let mut groups: BTreeMap<String, Endpoints> = BTreeMap::new();
+    for info in api.device_list().filter(|i| eligible(i)) {
         let passthrough = info.product_id() == 0xC54F;
         let short = match (info.usage_page(), info.usage()) {
             (0xFF00, 1) => true,
@@ -436,20 +464,39 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let pid = info.product_id();
+        if !eligible(info) {
+            continue;
+        }
+        if !known(pid)
+            && let Ok(mut retry) = RETRY_AFTER.lock()
+        {
+            retry.retain(|_, t| t.elapsed() < Duration::from_secs(600));
+            if retry.contains_key(&key) {
+                continue;
+            }
+            retry.insert(key.clone(), Instant::now());
+        }
         let radio = Radio {
             short: endpoint.short.and_then(|i| i.open_device(api).ok()),
             long: endpoint.long.and_then(|i| i.open_device(api).ok()),
         };
-        let via_bt = matches!(info.bus_type(), BusType::Bluetooth);
-        let indices: &[u8] = if via_bt || pid < 0xC000 {
-            &[0xFF]
-        } else if pid == 0xC54F {
-            &[1]
+        let path = info.path().to_string_lossy();
+        let via_bt = matches!(info.bus_type(), BusType::Bluetooth)
+            || path.contains("{00001812-")
+            || path.contains("{00001124-");
+        let receiver = (0xC500..=0xC5FF).contains(&pid)
+            || product(info, "").to_ascii_lowercase().contains("receiver");
+        let mut direct_ping = if !receiver && !via_bt {
+            radio.ping(0xFF)
         } else {
-            &[1, 2, 3, 4, 5, 6]
+            None
         };
+        let indices = slots(pid, via_bt, receiver, direct_ping.as_ref());
         let mut retry = pid == 0xC534;
         for &slot in indices {
+            if !eligible(info) {
+                break;
+            }
             let direct = slot == 0xFF;
             let mut d = Device {
                 key: format!("logi:{pid:04X}:{key}:{slot}"),
@@ -461,29 +508,32 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 via: if via_bt {
                     "Bluetooth"
                 } else if direct {
-                    "USB"
+                    super::CABLE
                 } else {
                     "Logitech receiver"
                 }
                 .into(),
                 kind: if pid == 0xC54F {
                     "mouse"
-                } else if pid < 0x1000 {
+                } else if pid < 0x1000 || info.usage_page() == 0xFF43 {
                     "headset"
                 } else {
                     "other"
                 }
                 .into(),
-                grace_sec: 1800,
+                grace_sec: if direct && !via_bt { 60 } else { 1800 },
                 ..Device::default()
             };
-            let mut ping = radio.ping(slot);
+            let mut ping = direct_ping
+                .take()
+                .filter(|_| direct)
+                .or_else(|| radio.ping(slot));
             if ping.is_none() && retry {
                 retry = false;
                 ping = radio.ping(slot);
             }
             match ping {
-                Some(Reply::Data(p)) if p[0] >= 2 && p[2] == PING[2] => {
+                Some(Reply::Data(p)) if p[0] >= 2 => {
                     if radio.battery(slot, pid, &mut d).is_none() {
                         continue;
                     }
@@ -496,6 +546,13 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 }
                 _ => continue,
             }
+            if !known(pid) {
+                super::safety::detected(0x046D, pid);
+                if let Ok(mut retry) = RETRY_AFTER.lock() {
+                    retry.remove(&key);
+                }
+            }
+            super::voltage_charge::apply(&mut d, pid);
             if tx.send(d).is_err() {
                 return;
             }
@@ -506,6 +563,18 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cable_bluetooth_passthrough_and_receiver_slots() {
+        let data = Reply::Data(vec![2, 1, 0x5A]);
+        assert_eq!(slots(0xC54F, false, true, Some(&data)), [1]);
+        assert_eq!(slots(0xC547, false, true, None), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(slots(0xC090, false, false, Some(&data)), [255]);
+        assert_eq!(slots(0xB013, true, false, None), [255]);
+        let mut d = Device::default();
+        battery_data(0x1004, 0, &[0, 7, 0], &mut d).unwrap();
+        assert_eq!((d.percent, d.level.as_str()), (60, "Good"));
+    }
 
     #[test]
     fn foreign_replies_and_explicit_errors() {

@@ -1,9 +1,8 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
 
-#[cfg(windows)]
 use batteryhub::audio;
-#[cfg(windows)]
 mod desktop;
+
 use batteryhub::{Device, demo, scan};
 use std::{
     env,
@@ -14,6 +13,9 @@ use std::{
 const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
 
   BatteryHub                 Dashboard + background monitor on Windows
+  BatteryHub --history       Open battery history
+  BatteryHub --trace         Record local scan timing and status
+  BatteryHub --experimental  Try strictly gated unknown HID protocols, off by default
   BatteryHub --tray          Start in the notification area
   BatteryHub --list          List devices once
   BatteryHub --json          Print a JSON array of readings
@@ -38,6 +40,7 @@ enum Mode {
     Report,
     Watch(u64),
     Quit,
+    History,
     Help,
     Version,
 }
@@ -63,6 +66,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<(Mode, bool), String>
             "--dump" => Mode::Dump,
             "--report" => Mode::Report,
             "--quit" => Mode::Quit,
+            "--history" => Mode::History,
             "--tray" => Mode::Desktop(true),
             "--watch" => {
                 let s = if args.peek().is_some_and(|a| !a.starts_with("--")) {
@@ -83,14 +87,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<(Mode, bool), String>
     if demo && matches!(mode, Some(Mode::Dump | Mode::Report)) {
         return Err("Diagnostics require real hardware".into());
     }
-    Ok((
-        mode.unwrap_or(if cfg!(windows) {
-            Mode::Desktop(false)
-        } else {
-            Mode::List
-        }),
-        demo,
-    ))
+    Ok((mode.unwrap_or(Mode::Desktop(false)), demo))
 }
 
 fn format_devices(devices: &[Device], mode: &Mode) -> String {
@@ -123,7 +120,6 @@ fn format_devices(devices: &[Device], mode: &Mode) -> String {
     }
 }
 
-#[cfg(windows)]
 fn console() {
     use windows_sys::Win32::System::Console::*;
     // Preserve redirection and pipes. A GUI subsystem binary has no console
@@ -134,15 +130,16 @@ fn console() {
         }
     }
 }
-#[cfg(not(windows))]
-fn console() {}
 
 fn run(mode: Mode, simulated: bool) -> io::Result<()> {
-    #[cfg(windows)]
     match mode {
         Mode::Desktop(tray) => return desktop::run(simulated, tray),
+        Mode::History => return desktop::run(simulated, false),
         Mode::Quit => return desktop::quit(simulated),
         _ => {}
+    }
+    if !simulated && !matches!(mode, Mode::Help | Mode::Version) {
+        batteryhub::monitor::Settings::load_current().configure_drivers();
     }
     console();
     let mut out = io::stdout().lock();
@@ -151,7 +148,6 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
         Mode::Version => writeln!(out, "BatteryHub {}", env!("CARGO_PKG_VERSION")),
         Mode::Dump | Mode::Report => {
             let text = batteryhub::diagnostics();
-            #[cfg(windows)]
             {
                 let file = env::temp_dir().join("BatteryHub-Rust-dump.txt");
                 std::fs::write(&file, &text)?;
@@ -171,17 +167,19 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
                 break Ok(());
             }
         },
-        #[cfg(not(windows))]
-        _ => Err(io::Error::other(
-            "Desktop mode requires Windows. Try --list or --watch.",
-        )),
-        #[cfg(windows)]
         _ => unreachable!(),
     }
 }
 
 fn main() -> ExitCode {
-    let (mode, demo) = match parse(env::args().skip(1)) {
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    let demo_flag = args.iter().any(|a| a == "--demo");
+    batteryhub::set_options(
+        !demo_flag && args.iter().any(|a| a == "--trace"),
+        !demo_flag && args.iter().any(|a| a == "--experimental"),
+    );
+    args.retain(|s| s != "--trace" && s != "--experimental");
+    let (mode, demo) = match parse(args) {
         Ok(v) => v,
         Err(e) => {
             console();

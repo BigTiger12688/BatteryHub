@@ -1,0 +1,1 @@
+headsetcontrol	src/headset.rs	ported	通过用户指定的 HeadsetControl 程序进行 JSON 查询、功能检查和五类设置，需单独提供本地程序

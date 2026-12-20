@@ -90,6 +90,106 @@ fn endpoint(devices: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<IAudioEndp
     }
 }
 
+pub struct Endpoint {
+    pub id: String,
+    pub name: String,
+    pub selected: bool,
+}
+fn allocated_text(p: PWSTR) -> Option<String> {
+    // MMDevice and PropVariantToStringAlloc return caller-owned COM strings.
+    unsafe {
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0.cast()));
+        s
+    }
+}
+pub fn endpoints(capture: bool) -> Vec<Endpoint> {
+    use windows::Win32::{
+        Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
+        System::Com::{STGM_READ, StructuredStorage::PropVariantToStringAlloc},
+    };
+    with_mta(|| unsafe {
+        let enumerator = enumerator()?;
+        let flow = if capture { eCapture } else { eRender };
+        let active = enumerator
+            .GetDefaultAudioEndpoint(flow, eConsole)
+            .and_then(|d| d.GetId())
+            .ok()
+            .and_then(allocated_text);
+        let devices = enumerator
+            .EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
+            .ok()?;
+        Some(
+            (0..devices.GetCount().ok()?)
+                .filter_map(|i| {
+                    let d = devices.Item(i).ok()?;
+                    let id = allocated_text(d.GetId().ok()?)?;
+                    let property = d
+                        .OpenPropertyStore(STGM_READ)
+                        .ok()?
+                        .GetValue(&PKEY_Device_FriendlyName)
+                        .ok()?;
+                    let name = allocated_text(PropVariantToStringAlloc(&property).ok()?)?;
+                    Some(Endpoint {
+                        selected: active.as_ref() == Some(&id),
+                        id,
+                        name,
+                    })
+                })
+                .collect(),
+        )
+    })
+    .unwrap_or_default()
+}
+
+// IPolicyConfig is an optional Windows desktop interface. Resolve its IID before
+// calling the slot following the ten format, period, mode and property methods.
+#[repr(C)]
+pub struct PolicyVtbl {
+    base: windows::core::IUnknown_Vtbl,
+    reserved: [usize; 10],
+    set: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        windows::core::PCWSTR,
+        windows::Win32::Media::Audio::ERole,
+    ) -> windows::core::HRESULT,
+}
+windows::core::imp::define_interface!(Policy, PolicyVtbl, 0xf8679f50_850a_41cf_9c72_430f290290c8);
+pub fn mute_endpoint(id: &str) -> bool {
+    with_mta(|| unsafe {
+        let device = enumerator()?
+            .GetDevice(&windows::core::HSTRING::from(id))
+            .ok()?;
+        let volume: IAudioEndpointVolume = device.Activate(CLSCTX_INPROC_SERVER, None).ok()?;
+        volume
+            .SetMute(!volume.GetMute().ok()?.as_bool(), null())
+            .ok()
+    })
+    .is_some()
+}
+pub fn choose_endpoint(id: &str) -> bool {
+    use windows::{
+        Win32::Media::Audio::{eCommunications, eMultimedia},
+        core::{GUID, HSTRING},
+    };
+    with_mta(|| unsafe {
+        let id = HSTRING::from(id);
+        let _device = enumerator()?.GetDevice(&id).ok()?;
+        let policy: Policy = CoCreateInstance(
+            &GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9),
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()?;
+        for role in [eConsole, eMultimedia, eCommunications] {
+            (policy.vtable().set)(policy.as_raw(), windows::core::PCWSTR(id.as_ptr()), role)
+                .ok()
+                .ok()?;
+        }
+        Some(())
+    })
+    .is_some()
+}
 fn percent(scalar: f32) -> i32 {
     (scalar.clamp(0.0, 1.0) * 100.0).round() as i32
 }
@@ -364,7 +464,50 @@ fn media_label(title: &str, artist: &str) -> Option<String> {
     Some(text.chars().filter(|c| !c.is_control()).take(512).collect())
 }
 
-pub fn playing() -> Option<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub label: String,
+    pub source: String,
+    pub paused: bool,
+    pub art: Option<std::sync::Arc<Vec<u8>>>,
+}
+fn decode_art(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut image = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(48 * 1024 * 1024);
+    image.limits(limits);
+    let mut art = image
+        .decode()
+        .ok()?
+        .resize_to_fill(48, 48, image::imageops::FilterType::Triangle)
+        .into_rgba8()
+        .into_raw();
+    for pixel in art.chunks_exact_mut(4) {
+        pixel.swap(0, 2)
+    }
+    Some(art)
+}
+fn artwork(thumb: windows::Storage::Streams::IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    let stream = wait_for(thumb.OpenReadAsync().ok()?)?;
+    let len = stream.Size().ok()?;
+    if !(1..=4 * 1024 * 1024).contains(&len) {
+        return None;
+    }
+    let input = stream.GetInputStreamAt(0).ok()?;
+    let reader = windows::Storage::Streams::DataReader::CreateDataReader(&input).ok()?;
+    let n: u32 = wait_for(reader.LoadAsync(len as u32).ok()?.cast().ok()?)?;
+    if n as u64 != len {
+        return None;
+    }
+    let mut bytes = vec![0; len as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    decode_art(&bytes)
+}
+pub fn playing(previous: Option<&Track>) -> Option<Track> {
     with_mta(|| {
         let session = current_media()?;
         let status = session.GetPlaybackInfo().ok()?.PlaybackStatus().ok()?;
@@ -372,10 +515,29 @@ pub fn playing() -> Option<String> {
             return None;
         }
         let media = wait_for(session.TryGetMediaPropertiesAsync().ok()?)?;
-        media_label(
+        let label = media_label(
             &media.Title().ok()?.to_string(),
             &media.Artist().unwrap_or_default().to_string(),
-        )
+        )?;
+        let source = session
+            .SourceAppUserModelId()
+            .unwrap_or_default()
+            .to_string();
+        let art = if let Some(track) = previous.filter(|v| v.label == label && v.source == source) {
+            track.art.clone()
+        } else {
+            media
+                .Thumbnail()
+                .ok()
+                .and_then(artwork)
+                .map(std::sync::Arc::new)
+        };
+        Some(Track {
+            label,
+            source,
+            art,
+            paused: status != PlaybackStatus::Playing,
+        })
     })
 }
 
@@ -427,6 +589,10 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_cover() {
+        assert!(decode_art(b"invalid").is_none());
+    }
+    #[test]
     fn media_labels_are_single_line_and_empty_titles_hide_the_strip() {
         assert_eq!(media_label("", "artist"), None);
         assert_eq!(media_label(" Tracks ", "Tracks").as_deref(), Some("Tracks"));
@@ -438,11 +604,12 @@ mod tests {
     #[ignore = "read-only smoke test for a Windows desktop with a default playback endpoint"]
     fn desktop_read_only() {
         let rows = sessions();
+        assert!(!endpoints(false).is_empty());
         println!(
             "Mixer rows: {}, microphone visible: {}, media visible: {}",
             rows.len(),
             mic_muted().is_some(),
-            playing().is_some()
+            playing(None).is_some()
         );
         assert_eq!(rows.first().map(|row| row.key.as_str()), Some("master"));
         assert!(rows.iter().all(|row| (0..=100).contains(&row.volume)));

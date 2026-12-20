@@ -26,7 +26,7 @@ fn checksum(b: &[u8]) -> u8 {
     b.iter().copied().fold(0, u8::wrapping_add)
 }
 
-fn sony_request(id: u16) -> [u8; 14] {
+pub(crate) fn sony_request(id: u16) -> [u8; 14] {
     let [lo, hi] = id.to_le_bytes();
     let mut r = [2, 12, 1, 0, 0xFC, 8, 0x96, 0xC3, 0x41, 4, 1, lo, hi, 0];
     r[13] = checksum(&r[6..13]);
@@ -38,6 +38,13 @@ fn sony_payload(r: &[u8], id: u16) -> Option<&[u8]> {
         return None;
     };
     let packet = body.get(..*len as usize)?;
+    sony_body(packet, id)
+}
+
+pub(crate) fn sony_body(packet: &[u8], id: u16) -> Option<&[u8]> {
+    if !(14..=258).contains(&packet.len()) {
+        return None;
+    }
     let (&sum, data) = packet.split_last()?;
     if !matches!(
         data,
@@ -51,30 +58,60 @@ fn sony_payload(r: &[u8], id: u16) -> Option<&[u8]> {
     data.get(11..)
 }
 
-fn sony(d: &HidDevice, buds: bool) -> Option<(Reading, String)> {
+fn sony(d: &HidDevice, buds: bool, name: &str, pid: u16) -> Option<Device> {
     static ID: AtomicU16 = AtomicU16::new(2);
     let id = ID.fetch_add(1, Ordering::Relaxed).max(2);
-    query(d, &sony_request(id), 1500, |r| {
+    let mut s = Device {
+        key: format!("headset:054C:{pid:04X}"),
+        name: name.into(),
+        kind: "headset".into(),
+        via: super::WIRELESS.into(),
+        grace_sec: 60,
+        ..Device::default()
+    };
+    let p = query(d, &sony_request(id), 1500, |r| {
         let p = sony_payload(r, id)?;
-        if !buds {
-            return Some((Reading::new(p[1], p[0] != 0)?, String::new()));
+        (p.len() >= if buds { 6 } else { 2 }).then(|| p.to_vec())
+    });
+    let Some(p) = p else {
+        if buds {
+            s.connected = false;
+            return Some(s);
         }
-        let [_, l, _, right, _, case, ..] = p else {
-            return None;
-        };
-        let percent = [*l, *right].into_iter().filter(|p| *p <= 100).min()?;
-        let text = |v: u8| {
-            if v <= 100 {
-                format!("{v}%")
-            } else {
-                "—".into()
-            }
-        };
-        Some((
-            Reading::new(percent, false)?,
-            format!("L {} · R {} · Case {}", text(*l), text(*right), text(*case)),
-        ))
-    })
+        return None;
+    };
+    if !buds {
+        s.connected = p[1] != 255;
+        if p[1] <= 100 {
+            s.percent = p[1].into();
+        }
+        s.charging = p[0] != 0;
+        return Some(s);
+    }
+    s.percent = [p[1], p[3]]
+        .into_iter()
+        .filter(|p| *p <= 100)
+        .min()
+        .map_or(-1, i32::from);
+    s.connected = s.percent >= 0;
+    s.batteries = ["Left", "Right", "Case"]
+        .into_iter()
+        .zip([p[1], p[3], p[5]])
+        .filter(|(_, v)| *v <= 100)
+        .map(|(label, v)| crate::Component {
+            name: label.into(),
+            percent: v.into(),
+            full: v == 100,
+            charging: false,
+        })
+        .collect();
+    s.detail = s
+        .batteries
+        .iter()
+        .map(|c| format!("{} {}%", c.name, c.percent))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(s)
 }
 
 fn frame(prefix: &[u8], payload: &[u8]) -> Vec<u8> {
@@ -160,7 +197,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let open = || info.open_device(api).ok();
     let (i, o, f) = lengths(info)?;
     let (value, detail) = match (vid, pid, usage) {
-        (0x054C, _, (0xFF04, _)) if i >= 64 && o == 64 => sony(&open()?, pid == 0x0EC2)?,
+        (0x054C, _, (0xFF04, _)) if i >= 15 && o >= 64 => {
+            return sony(&open()?, pid == 0x0EC2, name, pid);
+        }
         (0x046D, 0x0AD8, (0xFF03, 1)) if i == 271 && o == 271 => (g735(&open()?)?, String::new()),
         (0x046D, 0x0B39, (0xFF00, 0x0212)) if info.interface_number() == 3 && i > 14 && f >= 3 => {
             let d = open()?;
@@ -173,8 +212,21 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             })?;
             (reading, String::new())
         }
-        (0x046D, 0x0AF7 | 0x0B18 | 0x0B21 | 0x0B35, (0xFFA0, 1)) if i == 64 && o == 64 => {
-            (centurion(&open()?, pid)?, String::new())
+        (0x046D, 0x0AF7 | 0x0B18 | 0x0B21 | 0x0B35, (0xFFA0, 1)) if i >= 64 && o >= 64 => {
+            let d = open()?;
+            let value = centurion(&d, pid).or_else(|| {
+                if pid != 0x0af7 {
+                    return None;
+                }
+                query(&d, &[0x51, 8, 0, 3, 0x1a, 0, 3, 0, 4, 10], 1500, |r| {
+                    if r.len() >= 13 && r.starts_with(&[0x51, 11]) && r[8] == 4 {
+                        Reading::new(r[10], r[12] == 2)
+                    } else {
+                        None
+                    }
+                })
+            })?;
+            (value, String::new())
         }
         _ => return None,
     };

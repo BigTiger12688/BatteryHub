@@ -23,10 +23,45 @@ pub(super) struct Placement {
     pending: Option<mpsc::Receiver<Slots>>,
     checked: Option<Instant>,
 }
-pub(super) fn bars() -> Vec<HWND> {
+unsafe extern "system" fn extra_bar(hwnd: HWND, param: LPARAM) -> i32 {
+    use windows_sys::Win32::System::Threading::*;
+    unsafe {
+        let bars = &mut *(param as *mut Vec<HWND>);
+        let mut class = [0; 128];
+        let n = GetClassNameW(hwnd, class.as_mut_ptr(), 128);
+        if n > 0
+            && String::from_utf16_lossy(&class[..n as usize]).starts_with("DFTaskbar:")
+            && IsWindowVisible(hwnd) != 0
+        {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !process.is_null() {
+                let mut path = [0; 1024];
+                let mut len = path.len() as u32;
+                if QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len) != 0
+                    && String::from_utf16_lossy(&path[..len as usize])
+                        .to_lowercase()
+                        .ends_with(r"\displayfusion.exe")
+                {
+                    bars.push(hwnd);
+                }
+                CloseHandle(process);
+            }
+        }
+        i32::from(bars.len() < 32)
+    }
+}
+pub(super) fn bars(fusion: bool, finder: bool) -> Vec<HWND> {
     unsafe {
         let main = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
         let mut bars = vec![main];
+        if finder {
+            let bar = FindWindowW(wide("MyFinderApp").as_ptr(), null());
+            if !bar.is_null() && IsWindowVisible(bar) != 0 {
+                bars[0] = bar
+            }
+        }
         let mut last = null_mut();
         loop {
             last = FindWindowExW(
@@ -39,6 +74,9 @@ pub(super) fn bars() -> Vec<HWND> {
                 break;
             }
             bars.push(last);
+        }
+        if fusion {
+            EnumWindows(Some(extra_bar), (&mut bars as *mut Vec<HWND>) as isize);
         }
         bars
     }
@@ -91,7 +129,7 @@ fn measure(inputs: Vec<usize>) -> Slots {
 }
 
 impl Placement {
-    pub fn tick(&mut self, force: bool) -> bool {
+    pub fn tick(&mut self, force: bool, fusion: bool, finder: bool) -> bool {
         let mut changed = false;
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -109,7 +147,10 @@ impl Placement {
                 .checked
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(12))
         {
-            let handles = bars().into_iter().map(|h| h as usize).collect();
+            let handles = bars(fusion, finder)
+                .into_iter()
+                .map(|h| h as usize)
+                .collect();
             let (tx, rx) = mpsc::channel();
             self.pending = Some(rx);
             self.checked = Some(Instant::now());
@@ -119,12 +160,45 @@ impl Placement {
         }
         changed
     }
-    pub fn spot(&self, bar: HWND, begin: i32, end: i32, width: i32, pad: i32) -> Option<i32> {
+    pub fn spot(
+        &self,
+        bar: HWND,
+        begin: i32,
+        end: i32,
+        width: i32,
+        pad: i32,
+        align: u8,
+    ) -> Option<i32> {
         let items = self.slots.get(&(bar as usize))?;
         if items.is_empty() {
             return None;
         }
-        free_space(items, begin, end, width, pad)
+        match align {
+            1 => {
+                let mut left = begin;
+                for &(x, y) in items {
+                    if x - pad >= left + width {
+                        break;
+                    }
+                    left = left.max(y + pad)
+                }
+                (left + width <= end).then_some(left)
+            }
+            2 => {
+                let centre = (begin + end - width) / 2;
+                if centre >= begin
+                    && centre + width <= end
+                    && items
+                        .iter()
+                        .all(|&(a, b)| b + pad <= centre || a - pad >= centre + width)
+                {
+                    Some(centre)
+                } else {
+                    free_space(items, begin, end, width, pad)
+                }
+            }
+            _ => free_space(items, begin, end, width, pad),
+        }
     }
 }
 fn free_space(items: &[(i32, i32)], begin: i32, end: i32, width: i32, pad: i32) -> Option<i32> {

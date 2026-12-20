@@ -1,0 +1,494 @@
+//! User-initiated updates for the official Windows distribution.
+//! The signed checksum binds both version and architecture via the exact
+//! installer filename. A public key is only accepted at build time.
+
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::c_void,
+    fs::{self, OpenOptions},
+    io::{self, Read, Write},
+    os::windows::fs::OpenOptionsExt,
+    process::Command,
+    ptr::{null, null_mut},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows_sys::Win32::{
+    Networking::WinHttp::*, Storage::FileSystem::FILE_SHARE_READ, UI::Shell::ShellExecuteW,
+};
+
+const REPO: &str = "BigTiger12688/BatteryHub";
+const DOWNLOADS: &str = "https://github.com/BigTiger12688/BatteryHub/releases/latest";
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_UPDATE_PUBLIC_KEY");
+const MAX_SETUP: usize = 128 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct Release {
+    pub version: String,
+    tag: String,
+    proof: Option<Proof>,
+}
+#[derive(Debug, Clone)]
+struct Proof {
+    checksum: Vec<u8>,
+    signature: Signature,
+    size: usize,
+}
+#[derive(Deserialize)]
+struct Latest {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    size: usize,
+}
+
+fn version(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.split('.');
+    let mut result = [0; 3];
+    for n in &mut result {
+        let part = parts.next()?;
+        if part.is_empty()
+            || part.len() > 9
+            || !part.bytes().all(|b| b.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+        *n = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(result)
+}
+
+fn newer(tag: &str, current: &str) -> Option<String> {
+    let s = tag.strip_prefix('v').unwrap_or(tag);
+    (version(s)? > version(current)?).then(|| s.to_string())
+}
+fn installer(v: &str) -> Option<String> {
+    version(v)?;
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    Some(format!("BatteryHub-{v}-windows-{arch}-Setup.exe"))
+}
+
+fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    if s.len() != 2 * N || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut result = [0; N];
+    for (i, n) in result.iter_mut().enumerate() {
+        *n = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(result)
+}
+
+fn key() -> Option<VerifyingKey> {
+    let bytes = unhex::<32>(PUBLIC_KEY?.trim())?;
+    VerifyingKey::from_bytes(&bytes)
+        .ok()
+        .filter(|k| !k.is_weak())
+}
+
+impl Proof {
+    fn digest(&self, key: &VerifyingKey, name: &str) -> Option<[u8; 32]> {
+        key.verify_strict(&self.checksum, &self.signature).ok()?;
+        let line = std::str::from_utf8(&self.checksum).ok()?;
+        let line = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line);
+        let (hex, file) = line.split_once("  ")?;
+        if file != name || !(1..=MAX_SETUP).contains(&self.size) {
+            return None;
+        }
+        unhex(hex)
+    }
+}
+
+impl Release {
+    fn verified(&self) -> Option<(String, [u8; 32], usize)> {
+        if newer(&self.tag, CURRENT)?.as_str() != self.version {
+            return None;
+        }
+        let name = installer(&self.version)?;
+        let proof = self.proof.as_ref()?;
+        let hash = proof.digest(&key()?, &name)?;
+        Some((name, hash, proof.size))
+    }
+
+    pub fn trusted(&self) -> bool {
+        self.verified().is_some()
+    }
+
+    /// Call only after explicit user confirmation. No silent-install arguments,
+    /// shell command strings, or executable paths supplied by release metadata.
+    pub fn install(&self) -> Result<(), String> {
+        let (name, expected, size) = self
+            .verified()
+            .ok_or("此版本没有可验证的更新签名，请前往 GitHub 发布页。")?;
+        let bytes = asset(&self.tag, &name, size)?;
+        if !valid_setup(&bytes, size, &expected) {
+            return Err("安装包长度或 SHA-256 校验失败。".into());
+        }
+        let dir = crate::monitor::data_dir().join("updates");
+        fs::create_dir_all(&dir).map_err(io_error)?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "系统时间异常")?
+            .as_nanos();
+        let staging = dir.join(format!("{}-{now}", std::process::id()));
+        fs::create_dir(&staging).map_err(io_error)?;
+        let path = staging.join(&name);
+        let write = || -> io::Result<()> {
+            let mut f = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .share_mode(0)
+                .open(&path)?;
+            f.write_all(&bytes)?;
+            f.sync_all()
+        };
+        write().map_err(io_error)?;
+        drop(bytes);
+        // Recheck the actual on-disk file with writes/deletion denied, and
+        // keep that handle open through CreateProcess.
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+            .map_err(io_error)?;
+        let mut local = Vec::with_capacity(size);
+        (&lock)
+            .take((size + 1) as u64)
+            .read_to_end(&mut local)
+            .map_err(io_error)?;
+        if !valid_setup(&local, size, &expected) {
+            return Err("写入后的安装包未通过复核。".into());
+        }
+        let child = Command::new(&path)
+            .current_dir(&staging)
+            .spawn()
+            .map_err(io_error)?;
+        drop(lock);
+        // The installer may close BatteryHub. If this process survives, reap
+        // the child and remove this specific staged installer on exit.
+        let _ = std::thread::Builder::new()
+            .name("setup-cleanup".into())
+            .spawn(move || {
+                let mut child = child;
+                if child.wait().is_ok() {
+                    let _ = fs::remove_file(path);
+                    let _ = fs::remove_dir(staging);
+                }
+            });
+        Ok(())
+    }
+}
+
+fn valid_setup(data: &[u8], size: usize, expected: &[u8; 32]) -> bool {
+    data.len() == size
+        && data.starts_with(b"MZ")
+        && <[u8; 32]>::from(Sha256::digest(data)) == *expected
+}
+fn io_error(e: io::Error) -> String {
+    format!("更新失败，{e}")
+}
+
+fn proof(tag: &str, name: &str, assets: &[Asset]) -> Option<Proof> {
+    key()?;
+    let hash_name = format!("{name}.sha256");
+    let sig_name = format!("{hash_name}.sig");
+    let size = |name: &str, max: usize| {
+        let mut matches = assets.iter().filter(|a| a.name == name);
+        let size = matches.next()?.size;
+        (matches.next().is_none() && (1..=max).contains(&size)).then_some(size)
+    };
+    let size_setup = size(name, MAX_SETUP)?;
+    let hash_len = size(&hash_name, 512)?;
+    if size(&sig_name, 64)? != 64 {
+        return None;
+    }
+    let checksum = asset(tag, &hash_name, hash_len).ok()?;
+    let signature = Signature::from_slice(&asset(tag, &sig_name, 64).ok()?).ok()?;
+    let proof = Proof {
+        checksum,
+        signature,
+        size: size_setup,
+    };
+    proof.digest(&key()?, name)?;
+    Some(proof)
+}
+
+/// Fetch metadata and, in official builds only, small signature assets. This
+/// path never downloads an installer and does not launch any process.
+pub fn check() -> Result<Option<Release>, String> {
+    let api_path = format!("/repos/{REPO}/releases/latest");
+    let Some(body) = get("api.github.com", &api_path, 1024 * 1024, false)? else {
+        return Ok(None);
+    };
+    let latest: Latest = serde_json::from_slice(&body).map_err(|_| "无法解析 GitHub 发布信息。")?;
+    if latest.draft || latest.prerelease {
+        return Ok(None);
+    }
+    let Some(version) = newer(&latest.tag_name, CURRENT) else {
+        return Ok(None);
+    };
+    let proof = installer(&version).and_then(|name| proof(&latest.tag_name, &name, &latest.assets));
+    Ok(Some(Release {
+        version,
+        tag: latest.tag_name,
+        proof,
+    }))
+}
+
+pub fn open_downloads() {
+    let url = wide(DOWNLOADS);
+    // SAFETY: fixed HTTPS URL, NUL-terminated, no parameters or custom verbs.
+    unsafe {
+        ShellExecuteW(null_mut(), null(), url.as_ptr(), null(), null(), 1);
+    }
+}
+
+fn asset(tag: &str, name: &str, max: usize) -> Result<Vec<u8>, String> {
+    let path = format!("/{REPO}/releases/download/{tag}/{name}");
+    get("github.com", &path, max, true)?.ok_or_else(|| "GitHub 上缺少安装包或校验文件。".into())
+}
+fn asset_redirect(location: &str) -> Option<(&str, &str)> {
+    if !location.is_ascii()
+        || location
+            .bytes()
+            .any(|b| b <= 32 || b == 127 || b == b'\\' || b == b'#')
+    {
+        return None;
+    }
+    let s = location.strip_prefix("https://")?;
+    let (host, path) = s.split_at(s.find('/')?);
+    if !matches!(
+        host,
+        "release-assets.githubusercontent.com" | "objects.githubusercontent.com"
+    ) || !path.starts_with("/github-production-release-asset/")
+    {
+        return None;
+    }
+    Some((host, path))
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn ok(success: i32) -> Result<(), String> {
+    if success != 0 {
+        Ok(())
+    } else {
+        Err(io_error(io::Error::last_os_error()))
+    }
+}
+
+struct Handle(*mut c_void);
+impl Handle {
+    fn checked(h: *mut c_void) -> Result<Self, String> {
+        if h.is_null() {
+            Err(io_error(io::Error::last_os_error()))
+        } else {
+            Ok(Self(h))
+        }
+    }
+    fn option(&self, option: u32, value: u32) -> Result<(), String> {
+        // SAFETY: option is a documented DWORD setting copied synchronously.
+        unsafe {
+            ok(WinHttpSetOption(
+                self.0,
+                option,
+                (&value as *const u32).cast(),
+                4,
+            ))
+        }
+    }
+}
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: each non-null handle is uniquely owned until this point.
+        unsafe {
+            WinHttpCloseHandle(self.0);
+        }
+    }
+}
+
+fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<u8>>, String> {
+    let agent = wide(concat!("BatteryHub/", env!("CARGO_PKG_VERSION")));
+    let host = wide(host);
+    let path = wide(path);
+    let end = Instant::now() + Duration::from_secs(if max > 1024 * 1024 { 120 } else { 20 });
+    // SAFETY: synchronous WinHTTP session. Strings are NUL-terminated; all
+    // handles, header buffers and response buffers outlive each native call.
+    unsafe {
+        let session = Handle::checked(WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            null(),
+            null(),
+            0,
+        ))?;
+        ok(WinHttpSetTimeouts(session.0, 5000, 5000, 8000, 10000))?;
+        let conn = Handle::checked(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
+        let req = Handle::checked(WinHttpOpenRequest(
+            conn.0,
+            null(),
+            path.as_ptr(),
+            null(),
+            null(),
+            null(),
+            WINHTTP_FLAG_SECURE | WINHTTP_FLAG_ESCAPE_DISABLE_QUERY,
+        ))?;
+        req.option(
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+        )?;
+        req.option(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES)?;
+        req.option(
+            WINHTTP_OPTION_AUTOLOGON_POLICY,
+            WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
+        )?;
+        ok(WinHttpSendRequest(req.0, null(), 0, null(), 0, 0, 0))?;
+        ok(WinHttpReceiveResponse(req.0, null_mut()))?;
+        let mut status = 0u32;
+        let mut len = 4;
+        ok(WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            (&mut status as *mut u32).cast(),
+            &mut len,
+            null_mut(),
+        ))?;
+        match status {
+            200 => (),
+            404 => return Ok(None),
+            301 | 302 | 303 | 307 | 308 if redirect => {
+                let mut buf = [0u16; 8192];
+                len = std::mem::size_of_val(&buf) as u32;
+                ok(WinHttpQueryHeaders(
+                    req.0,
+                    WINHTTP_QUERY_LOCATION,
+                    null(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                    null_mut(),
+                ))?;
+                let location = String::from_utf16(&buf[..len as usize / 2])
+                    .map_err(|_| "下载地址格式错误。")?;
+                let (host, path) =
+                    asset_redirect(&location).ok_or("拒绝非 GitHub 发布资源的重定向。")?;
+                return get(host, path, max, false);
+            }
+            _ => return Err(format!("GitHub 返回 HTTP {status}。")),
+        }
+        let mut bytes = Vec::new();
+        let mut buf = [0u8; 32768];
+        loop {
+            if Instant::now() >= end {
+                return Err("更新下载超时。".into());
+            }
+            let mut count = 0;
+            ok(WinHttpReadData(
+                req.0,
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut count,
+            ))?;
+            if count == 0 {
+                break;
+            }
+            if bytes.len() + count as usize > max {
+                return Err("下载内容超过允许的大小。".into());
+            }
+            bytes.extend_from_slice(&buf[..count as usize]);
+        }
+        Ok(Some(bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn strict_upgrade_only() {
+        assert_eq!(newer("v1.10.0", "1.9.8").as_deref(), Some("1.10.0"));
+        for bad in [
+            "1.2.3",
+            "v1.2.2",
+            "v01.2.4",
+            "v1.3.0-rc",
+            "1.2.4/../a",
+            "1.2.4+tag",
+            "v2.0",
+            "1.2.+4",
+        ] {
+            assert!(newer(bad, "1.2.3").is_none());
+        }
+    }
+    #[test]
+    fn redirect_policy() {
+        let path = "/github-production-release-asset/12345/file?sig=abc%20def";
+        assert!(
+            asset_redirect(&format!(
+                "https://release-assets.githubusercontent.com{path}"
+            ))
+            .is_some()
+        );
+        for origin in [
+            "http://objects.githubusercontent.com",
+            "https://github.com.example.com",
+            "https://objects.githubusercontent.com@evil.test",
+            "https://objects.githubusercontent.com:80",
+            "https://evil.test",
+        ] {
+            assert!(asset_redirect(&format!("{origin}{path}")).is_none());
+        }
+    }
+    #[test]
+    fn signature_binds_filename_and_hash() {
+        // Deterministic unit-test key only. No corresponding production key.
+        let signer = SigningKey::from_bytes(&[0x42; 32]);
+        let data = b"MZtest-fixture";
+        let name = "BatteryHub-1.0.0-windows-x64-Setup.exe";
+        let checksum = format!("{:x}  {name}\r\n", Sha256::digest(data)).into_bytes();
+        let mut proof = Proof {
+            size: data.len(),
+            signature: signer.sign(&checksum),
+            checksum,
+        };
+        let key = signer.verifying_key();
+        let hash = proof.digest(&key, name).unwrap();
+        assert!(valid_setup(data, data.len(), &hash));
+        assert!(!valid_setup(b"MZtest-fixturE", data.len(), &hash));
+        assert!(
+            proof
+                .digest(&key, "BatteryHub-1.0.1-windows-x64-Setup.exe")
+                .is_none()
+        );
+        proof.checksum[0] ^= 1;
+        assert!(proof.digest(&key, name).is_none());
+    }
+    #[test]
+    fn unsigned_release_cannot_launch() {
+        let r = Release {
+            version: "999.0.0".into(),
+            tag: "v999.0.0".into(),
+            proof: None,
+        };
+        assert!(!r.trusted());
+        assert!(r.verified().is_none());
+    }
+}

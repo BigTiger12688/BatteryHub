@@ -21,6 +21,9 @@ pub struct Preference {
     pub threshold: Option<i32>,
     pub charge_limit: i32,
     pub order: i32,
+    pub color: Option<u32>,
+    pub caption: String,
+    pub forecast: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,6 +45,27 @@ pub struct Settings {
     pub brand: bool,
     pub media: bool,
     pub hotkeys: bool,
+    pub shortcuts: BTreeMap<String, String>,
+    pub experimental: bool,
+    pub ignored: Vec<(u16, u16)>,
+    pub mic_widget: bool,
+    pub mic_icon: bool,
+    pub mixer_icon: bool,
+    pub remember_volumes: bool,
+    pub volume_levels: BTreeMap<String, i32>,
+    pub warn_today: bool,
+    pub auto_update: bool,
+    pub display_fusion: bool,
+    pub finder: bool,
+    pub display_number: u32,
+    pub strip_align: u8,
+    pub strip_offset: i32,
+    pub media_float: bool,
+    pub media_pos: Option<(i32, i32)>,
+    pub media_lock: bool,
+    pub media_align: u8,
+    pub media_monitor: u32,
+    pub dim_sleep: bool,
     pub idle_minutes: u32,
     pub language: Option<String>,
     pub devices: BTreeMap<String, Preference>,
@@ -65,6 +89,27 @@ impl Default for Settings {
             brand: false,
             media: false,
             hotkeys: false,
+            shortcuts: Default::default(),
+            experimental: false,
+            ignored: vec![],
+            mic_widget: false,
+            mic_icon: false,
+            mixer_icon: false,
+            remember_volumes: false,
+            volume_levels: Default::default(),
+            warn_today: false,
+            auto_update: false,
+            display_fusion: false,
+            finder: false,
+            display_number: 0,
+            strip_align: 0,
+            strip_offset: 0,
+            media_float: false,
+            media_pos: None,
+            media_lock: false,
+            media_align: 0,
+            media_monitor: 0,
+            dim_sleep: true,
             idle_minutes: 0,
             language: None,
             devices: Default::default(),
@@ -72,6 +117,16 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn load_current() -> Self {
+        load(&data_dir().join("settings.json")).unwrap_or_default()
+    }
+    pub fn configure_drivers(&self) {
+        {
+            crate::hid::ignore(&self.ignored);
+            crate::hid::set_experimental(self.experimental || crate::TRY.get() == Some(&true));
+        }
+    }
+
     pub fn pref(&self, key: &str) -> Preference {
         self.devices.get(key).cloned().unwrap_or_default()
     }
@@ -91,18 +146,10 @@ impl Settings {
 }
 
 pub fn data_dir() -> PathBuf {
-    if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("BatteryHub-Rust")
-    } else {
-        std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
-            .unwrap_or_else(std::env::temp_dir)
-            .join("batteryhub")
-    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("BatteryHub-Rust")
 }
 
 fn load<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
@@ -187,6 +234,7 @@ pub struct Monitor {
     cache: Cache,
     alerts: Alerts,
     dirty: bool,
+    warned: BTreeMap<String, i64>,
 }
 impl Monitor {
     pub fn open(demo: bool) -> Self {
@@ -244,7 +292,26 @@ impl Monitor {
                 alerts.push((d.clone(), event));
             }
             if self.settings.record && d.live() && d.level.is_empty() {
-                self.dirty |= self.history.record(d, now)
+                self.dirty |= self.history.record(d, now);
+                if self.settings.warn_today
+                    && !p.hidden
+                    && !d.charging
+                    && d.percent > 20
+                    && p.threshold.unwrap_or(self.settings.threshold) > 0
+                    && self
+                        .warned
+                        .get(&d.key)
+                        .is_none_or(|last| now - last >= 86400)
+                    && self
+                        .history
+                        .summary(d, now, 1)
+                        .remaining_hours
+                        .is_some_and(|h| h <= 8.0)
+                    && !alerts.iter().any(|(x, _)| x.key == d.key)
+                {
+                    self.warned.insert(d.key.clone(), now);
+                    alerts.push((d.clone(), Alert::Today));
+                }
             }
         }
         self.dirty |= self.history.prune(now);
@@ -263,6 +330,10 @@ impl Monitor {
                 let mut item = serde_json::to_value(d).unwrap();
                 item["name"] = self.settings.name(d).into();
                 item["live"] = d.live().into();
+                item["healthPercent"] = d.health().into();
+                let stats = self.history.summary(d, self.updated, 7);
+                item["remainingHours"] = stats.remaining_hours.into();
+                item["minutesToFull"] = stats.minutes_to_full.into();
                 item["low"] = (d.live() && !d.charging && d.percent <= 20).into();
                 item["levelText"] = d.level.clone().into();
                 item
@@ -273,7 +344,6 @@ impl Monitor {
             "devices":devices})
     }
 
-    #[cfg(windows)]
     pub fn import(&mut self, old_key: &str, new_key: &str) -> Result<usize, String> {
         if self.demo || self.dir.is_none() {
             return Err("History is read-only".into());

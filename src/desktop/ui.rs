@@ -118,7 +118,7 @@ impl App {
             if active || hover {
                 c.round(31, y, 234, 62, 10, if active { p.tint } else { p.soft })
             }
-            let color = p.charge(d, self.settings().brand);
+            let color = p.charge(d, self.settings());
             c.glyph(
                 [38, y + 8, 35, 33],
                 symbol(d),
@@ -201,6 +201,7 @@ impl App {
         let tabs = [
             (Action::Details, t("电量趋势", "History")),
             (Action::Sessions, t("充电记录", "Charging")),
+            (Action::Health, t("电池详情", "Health")),
             (Action::Compare, t("设备对比", "Compare")),
             (Action::Mixer, t("应用音量", "Mixer")),
         ];
@@ -208,13 +209,13 @@ impl App {
             if a == Action::Mixer && m.demo {
                 continue;
             }
-            let x = 20 + 104 * i as i32;
-            let hovered = c.hit([x, 523, 98, 30], a);
+            let x = 20 + 92 * i as i32;
+            let hovered = c.hit([x, 523, 88, 30], a);
             if self.page == a || hovered {
-                c.round(x, 523, 98, 30, 8, p.tint)
+                c.round(x, 523, 88, 30, 8, p.tint)
             }
             c.text(
-                [x, 523, 98, 30],
+                [x, 523, 88, 30],
                 label,
                 13,
                 self.page == a,
@@ -233,7 +234,7 @@ impl App {
             )
         };
         c.text(
-            [438, 522, 379, 32],
+            [485, 522, 332, 32],
             footer,
             12,
             false,
@@ -293,7 +294,7 @@ impl App {
             p.muted,
             LEFT,
         );
-        let color = p.charge(d, self.settings().brand);
+        let color = p.charge(d, self.settings());
         let level = d.display_level().replace("⚡ ", "").replace("✓ ", "");
         c.text(
             [312, 158, 180, 62],
@@ -322,6 +323,10 @@ impl App {
         c.text([455, 170, 340, 36], &extra, 13, false, p.muted, RIGHT);
         c.round(315, 223, 480, 7, 4, p.soft);
         c.round(315, 223, 480 * d.percent.max(0) / 100, 7, 4, color);
+        if self.page == Action::Health {
+            self.health(c, d, &summary);
+            return;
+        }
         c.text(
             [315, 245, 180, 32],
             if self.page == Action::Sessions {
@@ -406,6 +411,121 @@ impl App {
             }
         } else {
             self.chart(c, &summary, now)
+        }
+    }
+    fn health(&self, c: &mut Canvas, d: &Device, s: &Summary) {
+        let p = c.palette;
+        let t = |cn, en| self.t(cn, en);
+        let capacity = |v: u32| {
+            if v == 0 {
+                "—".to_string()
+            } else {
+                format!("{v} mWh")
+            }
+        };
+        let last = s.capacity.last();
+        let health = d.health().or_else(|| last.map(|c| c.health));
+        let stats = [
+            (
+                t("电池健康度", "Battery health"),
+                health.map_or_else(
+                    || t("设备未上报", "Not reported").into(),
+                    |x| {
+                        if d.health().is_none() {
+                            format!("~{x}%")
+                        } else if let Some(first) = s.capacity.first().filter(|v| v.health != x) {
+                            format!("{x}%  ({:+})", x as i32 - first.health as i32)
+                        } else {
+                            format!("{x}%")
+                        }
+                    },
+                ),
+            ),
+            (
+                t("设计容量", "Design capacity"),
+                capacity(if d.design_mwh > 0 {
+                    d.design_mwh
+                } else {
+                    last.map_or(0, |v| v.design)
+                }),
+            ),
+            (
+                t("满充容量", "Full capacity"),
+                capacity(if d.full_mwh > 0 {
+                    d.full_mwh
+                } else {
+                    last.map_or(0, |v| v.full)
+                }),
+            ),
+        ];
+        for (i, (label, text)) in stats.iter().enumerate() {
+            let x = 315 + i as i32 * 164;
+            c.round(x, 249, 152, 71, 10, p.soft);
+            c.text([x + 12, 254, 129, 24], label, 12, false, p.muted, LEFT);
+            c.text([x + 12, 278, 129, 32], text, 16, true, p.ink, LEFT);
+        }
+        if d.batteries.is_empty() {
+            let hours = |v: Option<f64>| v.map_or_else(|| "—".into(), |h| format!("{h:.1} h"));
+            for (i, (name, value)) in [
+                (
+                    t("满电预计续航", "Full-charge runtime"),
+                    hours(s.full_hours),
+                ),
+                (
+                    t("平均耗电速度", "Average drain"),
+                    s.percent_per_hour
+                        .map_or_else(|| "—".into(), |v| format!("{v:.2}% / h")),
+                ),
+                (
+                    t("预计剩余时间", "Estimated remaining"),
+                    hours(s.remaining_hours),
+                ),
+                (
+                    t("充满还需", "Until full"),
+                    s.minutes_to_full
+                        .map_or_else(|| "—".into(), |m| format!("{m} min")),
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let y = 335 + i as i32 * 40;
+                c.text([315, y, 295, 32], name, 14, false, p.muted, LEFT);
+                c.text([610, y, 185, 32], &value, 15, true, p.ink, RIGHT);
+            }
+        } else {
+            for (i, b) in d.batteries.iter().take(4).enumerate() {
+                let y = 336 + i as i32 * 40;
+                let label = match b.name.as_str() {
+                    "L" | "Left" => t("左耳", "Left"),
+                    "R" | "Right" => t("右耳", "Right"),
+                    "Case" => t("充电盒", "Case"),
+                    s => s,
+                };
+                let status = if b.full {
+                    "✓ "
+                } else if b.charging {
+                    "⚡ "
+                } else {
+                    ""
+                };
+                let value = if (0..=100).contains(&b.percent) {
+                    format!("{status}{}%", b.percent)
+                } else {
+                    "—".into()
+                };
+                c.text([315, y, 120, 30], label, 14, true, p.ink, LEFT);
+                c.round(448, y + 12, 238, 6, 3, p.soft);
+                c.round(
+                    448,
+                    y + 12,
+                    238 * b.percent.clamp(0, 100) / 100,
+                    6,
+                    3,
+                    if b.percent <= 20 { p.danger } else { p.ok },
+                );
+                c.text([696, y, 99, 30], &value, 15, true, p.ink, RIGHT);
+            }
         }
     }
     fn chart(&self, c: &mut Canvas, s: &Summary, now: i64) {

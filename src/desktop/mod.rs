@@ -1,5 +1,6 @@
 //! Native Windows shell. All HWNDs, drawing and notification icons belong to
 //! the message thread. Device queries run in a separate worker.
+mod controls;
 mod draw;
 mod menu;
 mod placement;
@@ -113,6 +114,8 @@ enum Action {
     Options,
     Details,
     Sessions,
+    Health,
+    Mic,
     Compare,
     Mixer,
     Rename,
@@ -132,9 +135,15 @@ struct Hit {
 struct App {
     window: HWND,
     strip: HWND,
+    media_window: HWND,
+    media_hits: Vec<Hit>,
+    key_capture: Option<usize>,
     mirrors: Vec<(HWND, HWND)>,
     placement: placement::Placement,
     edit: HWND,
+    caption_edit: bool,
+    update_check: Option<Instant>,
+    updating: std::sync::Arc<std::sync::atomic::AtomicBool>,
     monitor: Monitor,
     poll: Option<mpsc::Receiver<Vec<Device>>>,
     next: Instant,
@@ -159,10 +168,16 @@ struct App {
 struct AudioState {
     offset: usize,
     slider: Option<(usize, RECT)>,
-    title: Option<String>,
+    title: Option<crate::audio::Track>,
+    mic: Option<bool>,
     sessions: Vec<crate::audio::Session>,
     updated: Option<Instant>,
-    pending: Option<mpsc::Receiver<(Option<String>, Vec<crate::audio::Session>)>>,
+    pending: Option<mpsc::Receiver<AudioSnapshot>>,
+}
+struct AudioSnapshot {
+    title: Option<crate::audio::Track>,
+    sessions: Vec<crate::audio::Session>,
+    mic: Option<bool>,
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 
@@ -184,6 +199,7 @@ impl App {
         unsafe {
             InvalidateRect(self.window, null(), 0);
             InvalidateRect(self.strip, null(), 0);
+            InvalidateRect(self.media_window, null(), 0);
             for &(_, hwnd) in &self.mirrors {
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -211,6 +227,9 @@ impl App {
     }
     fn sync(&mut self) {
         self.theme();
+        if !self.monitor.demo {
+            self.settings().configure_drivers();
+        }
         if !self.monitor.demo {
             let targets = self
                 .monitor
@@ -284,6 +303,7 @@ impl App {
         self.sync();
         for (d, alert) in alerts {
             let title = match alert {
+                Alert::Today => self.t("预计续航不足 8 小时", "Charge today"),
                 Alert::Low => self.t("电量偏低", "Low battery"),
                 Alert::Critical | Alert::Emergency => self.t("电量即将耗尽", "Battery critical"),
                 Alert::Full => self.t("电池已充满", "Fully charged"),
@@ -298,16 +318,57 @@ impl App {
     fn check_audio(&mut self) {
         let mixer = self.page == Action::Mixer && unsafe { IsWindowVisible(self.window) != 0 };
         let media = self.settings().media;
+        let mic = self.settings().mic_widget || self.settings().mic_icon;
+        let mixer =
+            mixer || self.settings().mixer_icon || self.settings().remember_volumes || media;
         if self.audio.slider.is_some() {
             return;
         }
         if let Some(rx) = &self.audio.pending {
             match rx.try_recv() {
-                Ok((title, sessions)) => {
+                Ok(AudioSnapshot {
+                    title,
+                    mut sessions,
+                    mic,
+                }) => {
                     self.audio.pending = None;
                     let reposition = title != self.audio.title;
                     self.audio.title = title;
+                    self.audio.mic = mic;
+                    if self.settings().remember_volumes {
+                        let mut changed = false;
+                        for row in &mut sessions {
+                            if !row.key.starts_with("app:") {
+                                continue;
+                            }
+                            if !self.audio.sessions.iter().any(|a| a.key == row.key)
+                                && let Some(v) =
+                                    self.settings().volume_levels.get(&row.key).copied()
+                                && (0..=100).contains(&v)
+                                && v != row.volume
+                            {
+                                let key = row.key.clone();
+                                thread::spawn(move || crate::audio::set_volume(&key, v));
+                                row.volume = v;
+                            }
+                            if self
+                                .monitor
+                                .settings
+                                .volume_levels
+                                .insert(row.key.clone(), row.volume)
+                                != Some(row.volume)
+                            {
+                                changed = true
+                            }
+                        }
+                        if changed {
+                            self.monitor.persist(true);
+                        }
+                    }
                     self.audio.sessions = sessions;
+                    if self.settings().mic_icon || self.settings().mixer_icon {
+                        self.tray()
+                    }
                     if reposition {
                         self.position()
                     }
@@ -317,7 +378,7 @@ impl App {
                 Err(_) => self.audio.pending = None,
             }
         }
-        if (!media && !mixer) || self.monitor.demo {
+        if (!media && !mixer && !mic) || self.monitor.demo {
             return;
         }
         if self
@@ -330,15 +391,51 @@ impl App {
         self.audio.updated = Some(Instant::now());
         let (tx, rx) = mpsc::channel();
         self.audio.pending = Some(rx);
+        let previous = self.audio.title.clone();
         thread::spawn(move || {
-            let title = if media { crate::audio::playing() } else { None };
+            let title = if media {
+                crate::audio::playing(previous.as_ref())
+            } else {
+                None
+            };
             let sessions = if mixer {
                 crate::audio::sessions()
             } else {
                 vec![]
             };
-            let _ = tx.send((title, sessions));
+            let _ = tx.send(AudioSnapshot {
+                title,
+                sessions,
+                mic: if mic { crate::audio::mic_muted() } else { None },
+            });
         });
+    }
+    fn track_volume(&mut self, change: i32) {
+        let Some(track) = self.audio.title.as_ref() else {
+            return;
+        };
+        let source = track.source.to_lowercase();
+        let matches = self
+            .audio
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                let Some(key) = s.key.strip_prefix("app:") else {
+                    return false;
+                };
+                let name = Path::new(key)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                name.len() >= 3 && source.contains(name.as_ref())
+            })
+            .collect::<Vec<_>>();
+        if let [(i, s)] = matches.as_slice() {
+            self.action(Action::Volume(*i, (s.volume + change).clamp(0, 100)));
+        } else {
+            self.hotkey(3)
+        }
     }
     fn action(&mut self, a: Action) {
         if !self.edit.is_null() && !matches!(a, Action::Save | Action::Cancel) {
@@ -377,12 +474,17 @@ impl App {
                 ShowWindow(self.window, SW_HIDE);
             },
 
-            Action::Details | Action::Sessions | Action::Compare | Action::Mixer => {
+            Action::Details
+            | Action::Health
+            | Action::Sessions
+            | Action::Compare
+            | Action::Mixer => {
                 self.page = a;
                 self.audio.updated = None;
                 self.check_audio()
             }
-            Action::Rename => self.rename_start(),
+            Action::Rename => self.rename_start(false),
+            Action::Mic => self.hotkey(1),
             Action::Save => self.rename_end(true),
             Action::Cancel => self.rename_end(false),
             Action::Media(cmd) => {
@@ -450,10 +552,15 @@ impl App {
             }
         }
     }
-    fn rename_start(&mut self) {
+    pub(super) fn rename_start(&mut self, caption: bool) {
+        self.caption_edit = caption;
         unsafe {
             let Some(d) = self.current() else { return };
-            let name = wide(self.settings().name(d));
+            let name = if caption {
+                wide(&self.settings().pref(&d.key).caption)
+            } else {
+                wide(self.settings().name(d))
+            };
             self.selected = d.key.clone();
             let sc = dpi(self.window);
             self.edit = CreateWindowExW(
@@ -476,7 +583,7 @@ impl App {
                 GetStockObject(DEFAULT_GUI_FONT) as usize,
                 1,
             );
-            SendMessageW(self.edit, 0x00C5, 64, 0);
+            SendMessageW(self.edit, 0x00C5, if caption { 5 } else { 64 }, 0);
             SendMessageW(self.edit, 0x00B1, 0, -1);
             SetFocus(self.edit);
         }
@@ -492,10 +599,14 @@ impl App {
             self.edit = null_mut();
             SetFocus(self.window);
             if save {
-                self.monitor.settings.edit(&self.selected).alias =
-                    String::from_utf16_lossy(&s[..len as usize])
-                        .trim()
-                        .to_string();
+                let pref = self.monitor.settings.edit(&self.selected);
+                *if self.caption_edit {
+                    &mut pref.caption
+                } else {
+                    &mut pref.alias
+                } = String::from_utf16_lossy(&s[..len as usize])
+                    .trim()
+                    .to_string();
                 self.changed()
             }
         }
@@ -510,6 +621,10 @@ fn hit(hits: &[Hit], x: i32, y: i32) -> Option<usize> {
 }
 impl App {
     fn key(&mut self, k: u16) {
+        if self.key_capture.is_some() {
+            self.capture_key(k);
+            return;
+        }
         match k {
             VK_ESCAPE => self.action(Action::Hide),
             VK_F5 => self.action(Action::Refresh),
@@ -567,12 +682,18 @@ impl App {
     fn pointer(&mut self, hwnd: HWND, msg: u32, lp: LPARAM) {
         let strip = hwnd != self.window;
         let (mut x, mut y) = point(lp);
-        if strip && hwnd != self.strip {
+        if strip && hwnd != self.strip && hwnd != self.media_window {
             let scale = dpi(self.strip) / dpi(hwnd);
             x = px(x, scale);
             y = px(y, scale);
         }
-        let hits = if strip { &self.strip_hits } else { &self.hits };
+        let hits = if hwnd == self.media_window {
+            &self.media_hits
+        } else if strip {
+            &self.strip_hits
+        } else {
+            &self.hits
+        };
         let index = hit(hits, x, y);
         let action = index.map(|i| hits[i].action);
         unsafe {
@@ -591,7 +712,14 @@ impl App {
                         SetCapture(hwnd);
                     }
                 }
-                WM_LBUTTONDOWN if strip && !self.settings().lock_position => {
+                WM_LBUTTONDOWN
+                    if strip
+                        && !(if hwnd == self.media_window {
+                            self.settings().media_lock
+                        } else {
+                            self.settings().lock_position
+                        }) =>
+                {
                     let mut p = POINT::default();
                     GetCursorPos(&mut p);
                     self.dragging = Some((p, rect(hwnd)));
@@ -646,6 +774,11 @@ impl App {
                         ReleaseCapture();
                         if drag.is_some() && self.moved {
                             let r = rect(hwnd);
+                            if hwnd == self.media_window {
+                                self.monitor.settings.media_pos = Some((r.left, r.top));
+                                self.changed();
+                                return;
+                            }
                             self.monitor.settings.position = Some((r.left, r.top));
                             self.monitor.settings.floating = true;
                             self.changed();
@@ -673,10 +806,27 @@ impl App {
             match msg {
                 WM_ERASEBKGND => return Some(1),
                 WM_PAINT => self.paint(hwnd),
+                WM_SYSKEYDOWN if self.key_capture.is_some() => self.key(wp as u16),
                 WM_KEYDOWN => self.key(wp as u16),
                 WM_MOUSEWHEEL => {
                     let delta = if (wp >> 16) as i16 > 0 { -1 } else { 1 };
-                    if self.page == Action::Mixer && hwnd == self.window {
+                    if hwnd != self.window {
+                        let mut p = POINT {
+                            x: point(lp).0,
+                            y: point(lp).1,
+                        };
+                        ScreenToClient(hwnd, &mut p);
+                        let hits = if hwnd == self.media_window {
+                            &self.media_hits
+                        } else {
+                            &self.strip_hits
+                        };
+                        if hit(hits, p.x, p.y)
+                            .is_some_and(|i| matches!(hits[i].action, Action::Media(_)))
+                        {
+                            self.track_volume(-delta * 2);
+                        }
+                    } else if self.page == Action::Mixer {
                         let (x, y) = point(lp);
                         let mut cursor = POINT { x, y };
                         ScreenToClient(hwnd, &mut cursor);
@@ -698,13 +848,24 @@ impl App {
                     self.audio.slider = None;
                 }
                 WM_TIMER => {
+                    self.check_updates(false);
                     self.received();
-                    if Instant::now() >= self.next {
+                    if Instant::now() >= self.next || batteryhub::hid::take_change() {
                         self.refresh()
                     }
                     self.check_audio();
-                    if self.dragging.is_none() && (self.settings().strip || self.settings().media) {
-                        if !self.settings().floating && self.placement.tick(false) {
+                    if self.dragging.is_none()
+                        && (self.settings().strip
+                            || self.settings().media
+                            || self.settings().mic_widget)
+                    {
+                        if !self.settings().floating
+                            && self.placement.tick(
+                                false,
+                                self.settings().display_fusion,
+                                self.settings().finder,
+                            )
+                        {
                             self.position()
                         }
                         self.keep_visible()
@@ -729,9 +890,12 @@ impl App {
                 }
                 TRAY => {
                     let key = self.icons.get(wp.saturating_sub(1)).cloned();
-                    let i =
-                        key.and_then(|id| self.monitor.devices.iter().position(|d| d.key == id));
+                    let i = key
+                        .as_ref()
+                        .and_then(|id| self.monitor.devices.iter().position(|d| &d.key == id));
                     match lp as u32 {
+                        WM_LBUTTONUP if key.as_deref() == Some("@mic") => self.hotkey(1),
+                        WM_LBUTTONUP if key.as_deref() == Some("@volume") => self.hotkey(3),
                         WM_LBUTTONUP => {
                             if let Some(i) = i {
                                 self.action(Action::Select(i))
@@ -848,15 +1012,22 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
         let icon = draw::icon("ϟ", 0x0874eb);
         let window = create(class(demo), false, icon)?;
         let strip = create(STRIP_CLASS, true, icon)?;
+        let media_window = create("BatteryHub.Rust.Media", true, icon)?;
         resize(window, CW_USEDEFAULT, 0, GetDpiForWindow(window));
         let monitor = Monitor::open(demo);
         let mut app = App {
             window,
             strip,
             mirrors: vec![],
+            media_window,
+            media_hits: vec![],
+            key_capture: None,
             placement: Default::default(),
             edit: null_mut(),
+            caption_edit: false,
             monitor,
+            update_check: None,
+            updating: Default::default(),
             poll: None,
             next: Instant::now(),
             selected: String::new(),
@@ -880,7 +1051,8 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
             app.selected = d.key.clone()
         }
         if !app.settings().floating {
-            app.placement.tick(true);
+            app.placement
+                .tick(true, app.settings().display_fusion, app.settings().finder);
         }
         app.sync();
         app.bind_keys();
@@ -919,6 +1091,7 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
                 DestroyWindow(hwnd);
             }
         }
+        DestroyWindow(media_window);
         DestroyWindow(strip);
         DestroyWindow(window);
         DestroyIcon(icon);

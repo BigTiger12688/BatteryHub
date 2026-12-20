@@ -1,7 +1,11 @@
 // Produce the Explorer icon at build time. No binary assets or image toolkit
 // are needed to rebuild this package from source.
-#[cfg(windows)]
 fn main() {
+    assert_eq!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("windows"),
+        "BatteryHub requires a Windows target"
+    );
     use std::path::PathBuf;
     println!("cargo:rerun-if-changed=build.rs");
     let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("BatteryHub.ico");
@@ -56,5 +60,3 @@ fn main() {
         .compile()
         .expect("Windows SDK resource compiler");
 }
-#[cfg(not(windows))]
-fn main() {}

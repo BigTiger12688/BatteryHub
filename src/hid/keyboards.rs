@@ -18,6 +18,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
             | (0x320F, 0x5088 | 0x5055 | 0x226F)
             | (0x373B, 0x1012 | 0x305F)
             | (0x056D, 0xC077)
+            | (0x3738, 0x00BB)
     )
 }
 
@@ -69,7 +70,7 @@ fn evision_decode(r: &[u8], seq: [u8; 2]) -> Option<Reading> {
     }
 }
 
-fn evision(d: &HidDevice, info: &DeviceInfo, sub: u8) -> Option<Reading> {
+pub(super) fn evision(d: &HidDevice, info: &DeviceInfo, sub: u8) -> Option<Reading> {
     static SEQUENCE: AtomicU16 = AtomicU16::new(1);
     static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
     // Frequent requests can keep these keyboards awake. Leave stale display
@@ -99,6 +100,12 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let (i, o, f) = lengths(info)?;
     let open = || info.open_device(api).ok();
     match (vid, usage) {
+        (0x3738, (0xFF1C, 0x92)) if (i, o) == (64, 64) => Some(evision(&open()?, info, 0)?.device(
+            "endorfy:00BB".into(),
+            "ENDORFY Celeris 1800",
+            "keyboard",
+            false,
+        )),
         (0x046A, (0xFF1C, 0x92)) if i == 64 && o == 64 => {
             let (key, name) = if matches!(pid, 0x00EA | 0x00E3) {
                 ("cherry:mx30s", "CHERRY MX 3.0S Wireless")

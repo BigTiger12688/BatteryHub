@@ -1,6 +1,6 @@
-//! Rapoo VT receivers periodically push status. Read only FF00:0002, never
-//! the firmware or configuration collections. See upstream rapoo_protocol.h.
-use super::{CABLE, Device, DeviceInfo, HidApi, WIRELESS, lengths, read_until};
+//! Rapoo VT receivers periodically push status to FF00:0002. Only the VT3SE
+//! uses the FF02 request and a dedicated FF01 reply collection.
+use super::{CABLE, Device, DeviceInfo, HidApi, WIRELESS, lengths, read_until, special::sibling};
 
 // Receiver, cable (zero if unknown), display name.
 const MODELS: &[(u16, u16, &str)] = &[
@@ -35,7 +35,7 @@ fn model(pid: u16) -> Option<(u16, u16, &'static str)> {
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    vid == 0x24AE && model(pid).is_some()
+    vid == 0x24AE && (model(pid).is_some() || pid == 0x189F)
 }
 
 fn legacy(pid: u16) -> bool {
@@ -89,8 +89,35 @@ fn decode(pid: u16, r: &[u8]) -> Option<Device> {
     })
 }
 
+fn vt3se(report: &[u8]) -> Option<u8> {
+    match report {
+        [6, 0x56, pct @ 0..=100, ..] => Some(*pct),
+        _ => None,
+    }
+}
+
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let pid = info.product_id();
+    if pid == 0x189F {
+        if usage != (0xFF01, 1) || !(8..=1024).contains(&lengths(info)?.0) {
+            return None;
+        }
+        let trigger = sibling(api, info, 0xFF02, Some(1))?;
+        if lengths(trigger)?.2 != 9 {
+            return None;
+        }
+        let rx = info.open_device(api).ok()?;
+        let tx = trigger.open_device(api).ok()?;
+        tx.send_feature_report(&[0, 0x80, 1, 0, 0, 0, 0, 0, 0x7E])
+            .ok()?;
+        let pct = read_until(&rx, 2000, vt3se)?;
+        return Some(super::Reading::new(pct, false)?.device(
+            "rapoo:189F".into(),
+            "Rapoo VT3SE",
+            "mouse",
+            false,
+        ));
+    }
     if usage != (0xFF00, 2) {
         return None;
     }
@@ -100,12 +127,18 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         7 if legacy(pid) => (),
         _ => return None,
     }
-    read_until(&info.open_device(api).ok()?, 5000, |r| decode(pid, r))
+    super::events::sample(api, info, 5000, move |r| decode(pid, r))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vt3se_only_accepts_the_battery_event() {
+        assert_eq!(vt3se(&[6, 0x56, 97, 1]), Some(97));
+        assert_eq!(vt3se(&[6, 0x56, 101]), None);
+        assert_eq!(vt3se(&[6, 0x55, 99]), None);
+    }
     #[test]
     fn vt1_pro_max_status_and_legacy_sentinel() {
         let mut r = [0xBB, 0xB0, 0x71, 0x84, 3, 1, 100];

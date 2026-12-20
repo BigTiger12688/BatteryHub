@@ -1,11 +1,12 @@
-//! Passive advertisements for already-connected audio devices. A short-lived
+//! Passive advertisements for paired audio devices. A short-lived
 //! listener avoids continuously receiving nearby devices' advertisements.
 //! Layouts follow upstream fastpair.cpp and airpods_protocol.h.
 use super::bluetooth::Group;
+#[cfg(test)]
 use crate::Device;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::mpsc,
+    sync::{LazyLock, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use windows::{
@@ -17,50 +18,7 @@ use windows::{
     Storage::Streams::{DataReader, IBuffer},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Level {
-    percent: u8,
-    charging: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Parts {
-    single: bool,
-    speaker: bool,
-    levels: [Option<Level>; 3],
-}
-
-impl Parts {
-    pub fn apply(self, device: &mut Device) {
-        let [left, right, case] = self.levels;
-        // Prefer the lower discharging bud. A bud in the case must not mask it.
-        if let Some(level) = [left, right]
-            .into_iter()
-            .flatten()
-            .min_by_key(|x| (x.charging, x.percent))
-            .or(case)
-        {
-            device.percent = i32::from(level.percent);
-            device.charging = level.charging;
-        }
-        device.kind = if self.speaker { "speaker" } else { "headset" }.into();
-        if !self.single {
-            device.detail = ["L", "R", "case"]
-                .into_iter()
-                .zip(self.levels)
-                .filter_map(|(label, level)| {
-                    let level = level?;
-                    Some(format!(
-                        "{label} {}%{}",
-                        level.percent,
-                        if level.charging { " ⚡" } else { "" }
-                    ))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-        }
-    }
-}
+pub(crate) use super::parts::{Level, Parts};
 
 fn fast_pair(bytes: &[u8]) -> Option<Parts> {
     // AD 0x16, UUID FE2C little-endian, followed by version 0 and length/type fields.
@@ -68,18 +26,8 @@ fn fast_pair(bytes: &[u8]) -> Option<Parts> {
     while let Some((&header, tail)) = rest.split_first() {
         let (field, next) = tail.split_at_checked(usize::from(header >> 4))?;
         rest = next;
-        if matches!(header & 0x0f, 3 | 4) {
-            let mut parts = Parts::default();
-            for (slot, byte) in parts.levels.iter_mut().zip(field) {
-                let percent = byte & 127;
-                if percent <= 100 {
-                    *slot = Some(Level {
-                        percent,
-                        charging: byte & 128 != 0,
-                    });
-                }
-            }
-            return parts.levels.iter().any(Option::is_some).then_some(parts);
+        if matches!(header & 0x0f, 3 | 4) && !field.is_empty() {
+            return Parts::buds(std::array::from_fn(|i| Level::packed(*field.get(i)?)));
         }
     }
     None
@@ -119,7 +67,7 @@ fn apple(mut bytes: &[u8]) -> Option<(u16, Parts)> {
         let other = level(body[4] >> 4, 0x20);
         let case = level(body[5] & 15, 0x40);
         let levels = if single {
-            let value = if body[4] & 15 == 0 && other.is_some() {
+            let value = if body[4] & 15 == 0 && other.is_some_and(|l| l.percent > 0) {
                 other
             } else {
                 this
@@ -144,9 +92,9 @@ fn apple(mut bytes: &[u8]) -> Option<(u16, Parts)> {
     None
 }
 
-fn bytes(buf: IBuffer) -> Option<Vec<u8>> {
+pub(super) fn bytes(buf: IBuffer) -> Option<Vec<u8>> {
     let size = buf.Length().ok()?;
-    if size == 0 || size > 255 {
+    if size == 0 || size > 4096 {
         return None;
     }
     let mut bytes = vec![0; size as usize];
@@ -165,7 +113,7 @@ struct Targets {
 
 enum Match {
     Exact(u64, Parts),
-    Model(u16, u64, Parts),
+    Model(u16, u64, i16, Parts),
 }
 
 impl Targets {
@@ -183,14 +131,14 @@ impl Targets {
                 }
             }
         }
-        // Apple rotates addresses. Accept only close, unambiguous matches
-        // to a model that Windows reports as connected right now.
-        if !self.apple.is_empty() && (-80..=0).contains(&args.RawSignalStrengthInDBm().ok()?) {
+        // Apple rotates addresses. Only consider paired hardware models.
+        let rssi = args.RawSignalStrengthInDBm().ok()?;
+        if !self.apple.is_empty() && (-90..=0).contains(&rssi) {
             for section in adv.GetManufacturerDataByCompanyId(0x004c).ok()? {
                 if let Some((model, parts)) = apple(&bytes(section.Data().ok()?)?)
                     && self.apple.contains(&model)
                 {
-                    return Some(Match::Model(model, address, parts));
+                    return Some(Match::Model(model, address, rssi, parts));
                 }
             }
         }
@@ -198,11 +146,60 @@ impl Targets {
     }
 }
 
-pub(super) fn read(groups: &mut BTreeMap<String, Group>) {
+#[derive(Default)]
+struct AdvertCache {
+    exact: BTreeMap<u64, (Instant, Parts)>,
+    apple: BTreeMap<(u16, u64), (Instant, i16, Parts)>,
+}
+impl AdvertCache {
+    fn remember(&mut self, event: Match, at: Instant) {
+        match event {
+            Match::Exact(addr, parts) => {
+                self.exact.insert(addr, (at, parts));
+            }
+            Match::Model(model, addr, rssi, mut parts) => {
+                // A later notification can omit the closed case or an idle
+                // bud. Merge only recent updates from the same broadcaster.
+                if let Some((last, signal, previous)) = self.apple.get(&(model, addr))
+                    && !parts.single
+                    && at.saturating_duration_since(*last) <= Duration::from_secs(15)
+                    && rssi.abs_diff(*signal) <= 15
+                {
+                    for (slot, prior) in parts.levels.iter_mut().zip(previous.levels) {
+                        *slot = slot.or(prior)
+                    }
+                }
+                self.apple.insert((model, addr), (at, rssi, parts));
+            }
+        }
+    }
+    fn best(&self, model: u16, connected: bool, now: Instant) -> Option<Parts> {
+        let age = Duration::from_secs(if connected { 300 } else { 90 });
+        let threshold = if connected { -90 } else { -80 };
+        self.apple
+            .iter()
+            .filter(|((pid, _), (at, rssi, _))| {
+                *pid == model && *rssi >= threshold && now.saturating_duration_since(*at) <= age
+            })
+            .max_by_key(|(_, (at, rssi, _))| {
+                let recent = now.saturating_duration_since(*at) < Duration::from_secs(10);
+                (recent, if recent { *rssi } else { 0 }, *at)
+            })
+            .map(|(_, (_, _, parts))| *parts)
+    }
+}
+pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
+    static CACHE: LazyLock<Mutex<AdvertCache>> = LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let mut targets = Targets::default();
     let mut ambiguous = BTreeSet::new();
-    for group in groups.values().filter(|g| g.audio_target()) {
-        targets.paired.extend(&group.addresses);
+    for group in groups
+        .values()
+        .filter(|g| g.audio_target() || g.paired_apple())
+    {
+        if group.audio_target() {
+            targets.paired.extend(&group.addresses);
+        }
         if let Some(model) = group.apple_model
             && !targets.apple.insert(model)
         {
@@ -210,7 +207,29 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>) {
         }
     }
     targets.apple.retain(|model| !ambiguous.contains(model));
+    cache.exact.retain(|addr, (at, _)| {
+        targets.paired.contains(addr) && at.elapsed() < Duration::from_secs(300)
+    });
+    cache.apple.retain(|(model, _), (at, _, _)| {
+        targets.apple.contains(model) && at.elapsed() < Duration::from_secs(300)
+    });
     if targets.paired.is_empty() && targets.apple.is_empty() {
+        return;
+    }
+    listen(targets, stop, &mut cache);
+    for group in groups
+        .values_mut()
+        .filter(|g| g.audio_target() || g.paired_apple())
+    {
+        group.parts = group
+            .addresses
+            .iter()
+            .find_map(|addr| cache.exact.get(addr).map(|(_, p)| *p))
+            .or_else(|| cache.best(group.apple_model?, group.audio_target(), Instant::now()));
+    }
+}
+fn listen(targets: Targets, stop: Instant, cache: &mut AdvertCache) {
+    if Instant::now() >= stop {
         return;
     }
     let Ok(watcher) = Watcher::new() else { return };
@@ -230,44 +249,48 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>) {
     let Ok(token) = watcher.Received(&callback) else {
         return;
     };
-    let mut exact = BTreeMap::new();
-    let mut models = BTreeMap::new();
     if watcher.Start().is_ok() {
-        let deadline = Instant::now() + Duration::from_millis(2300);
+        let deadline = stop.min(Instant::now() + Duration::from_millis(2300));
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
             match rx.recv_timeout(left) {
-                Ok(Match::Exact(addr, parts)) => {
-                    exact.insert(addr, parts);
-                }
-                Ok(Match::Model(pid, addr, parts)) => {
-                    if let Some((old, _)) = models.insert(pid, (addr, parts))
-                        && old != addr
-                    {
-                        ambiguous.insert(pid);
-                    }
-                }
+                Ok(event) => cache.remember(event, Instant::now()),
                 Err(_) => break,
             }
         }
         let _ = watcher.Stop();
     }
     let _ = watcher.RemoveReceived(token);
-    for group in groups.values_mut().filter(|g| g.audio_target()) {
-        group.parts = group
-            .addresses
-            .iter()
-            .find_map(|addr| exact.get(addr))
-            .copied()
-            .or_else(|| {
-                let model = group.apple_model.filter(|m| !ambiguous.contains(m))?;
-                Some(models.get(&model)?.1)
-            });
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotating_addresses_use_recent_signal_and_expire() {
+        let model = 0x2014;
+        let now = Instant::now();
+        let a = Parts::buds([Level::new(88, false), None, None]).unwrap();
+        let b = Parts::buds([None, None, Level::new(65, true)]).unwrap();
+        let mut cache = AdvertCache::default();
+        cache.remember(Match::Model(model, 1, -59, a), now);
+        cache.remember(Match::Model(model, 2, -82, b), now + Duration::from_secs(6));
+        assert_eq!(
+            cache.best(model, true, now + Duration::from_secs(7)),
+            Some(a)
+        );
+        assert_eq!(
+            cache.best(model, true, now + Duration::from_secs(11)),
+            Some(b)
+        );
+        assert_eq!(
+            cache.best(model, false, now + Duration::from_secs(11)),
+            Some(a)
+        );
+        assert_eq!(
+            cache.best(model, false, now + Duration::from_secs(91)),
+            None
+        );
+    }
 
     #[test]
     fn fast_pair_separates_charging_and_discharging_buds() {

@@ -11,6 +11,7 @@ pub enum Alert {
     Emergency,
     Full,
     ChargeLimit,
+    Today,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]

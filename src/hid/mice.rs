@@ -24,6 +24,7 @@ struct Model {
 fn model(vid: u16, pid: u16) -> Option<Model> {
     let (protocol, name, rx) = match (vid, pid) {
         (0x046A, 0x0330) => (Compx, "Cherry XTRFY wireless mouse", pid),
+        (0x3299, 0x00A7) => (Compx, "ENDORFY LIV Plus Wireless", pid),
         (0x1B1C, 0x2B2A) => (Compx, "Corsair Sabre V2 Pro Ultralight", pid),
         (0x1B1C, 0x2B34) => (Compx, "Corsair Sabre V2 Pro Wireless MG", pid),
         (0x3554, 0xF58A | 0xF58C) => (Compx, "VXE Dragonfly R1", 0xF58A),
@@ -102,7 +103,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     model(vid, pid).is_some()
 }
 
-fn compx_battery(r: &[u8]) -> Option<Reading> {
+pub(super) fn compx_battery(r: &[u8]) -> Option<Reading> {
     if !vgn::valid_da_reply(r, 4) || r[5] == 0 {
         return None;
     }
@@ -119,7 +120,7 @@ fn bit_request(command: u8, zero: bool, cable: bool) -> [u8; 8] {
     q
 }
 
-fn bitmouse(d: &HidDevice, pid: u16, wired: bool) -> Option<Reading> {
+pub(super) fn bitmouse(d: &HidDevice, pid: u16, wired: bool) -> Option<Reading> {
     let zero = !matches!(pid, 0x1216 | 0x124C);
     let ask = |command| {
         query(d, &bit_request(command, zero, wired), 700, |r| match r {
@@ -153,7 +154,7 @@ fn driver_core_reading(r: &[u8], wired: bool) -> Option<Reading> {
     }
 }
 
-fn driver_core(d: &HidDevice, wired: bool) -> Option<Reading> {
+pub(super) fn driver_core(d: &HidDevice, wired: bool) -> Option<Reading> {
     d.send_feature_report(&[0, 0, 0, 2, 2, 0, 0x83]).ok()?;
     for wait in [100, 60, 60] {
         thread::sleep(Duration::from_millis(wait));

@@ -1,4 +1,17 @@
 use super::*;
+const COLORS: [(u32, &str, &str); 8] = [
+    (0x1972df, "蓝色", "Blue"),
+    (0x10a676, "绿色", "Green"),
+    (0x168999, "青色", "Teal"),
+    (0x8057ce, "紫色", "Purple"),
+    (0xdc415f, "红色", "Red"),
+    (0xd7721a, "橙色", "Orange"),
+    (0xd642a8, "粉色", "Pink"),
+    (0x687688, "灰色", "Gray"),
+];
+const OFFSETS: [i32; 15] = [
+    -512, -256, -128, -64, -32, -16, -8, 0, 8, 16, 32, 64, 128, 256, 512,
+];
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "BatteryHubRust";
 fn startup() -> bool {
@@ -18,28 +31,28 @@ fn toggle_startup() -> io::Result<()> {
         )
     }
 }
-struct Menu(HMENU);
+pub(super) struct Menu(HMENU);
 impl Menu {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(unsafe { CreatePopupMenu() })
     }
-    fn item(&self, id: usize, s: &str, checked: bool) {
+    pub(super) fn item(&self, id: usize, s: &str, checked: bool) {
         let flags = if checked { MF_CHECKED } else { 0 } | if id == 0 { MF_GRAYED } else { 0 };
         unsafe {
             AppendMenuW(self.0, flags, id, wide(&s.replace('&', "&&")).as_ptr());
         }
     }
-    fn sep(&self) {
+    pub(super) fn sep(&self) {
         unsafe {
             AppendMenuW(self.0, MF_SEPARATOR, 0, null());
         }
     }
-    fn sub(&self, s: &str, m: Self) {
+    pub(super) fn sub(&self, s: &str, m: Self) {
         unsafe {
             AppendMenuW(self.0, MF_POPUP, m.0 as usize, wide(s).as_ptr());
         }
     }
-    fn show(self, owner: HWND) -> usize {
+    pub(super) fn show(self, owner: HWND) -> usize {
         unsafe {
             let mut pt = POINT::default();
             GetCursorPos(&mut pt);
@@ -61,33 +74,38 @@ impl Menu {
 }
 
 impl App {
-    pub(super) fn bind_keys(&self) {
-        unsafe {
-            for (id, key) in [(1, b'M'), (2, b'H'), (3, b'V')] {
-                UnregisterHotKey(self.window, id);
-                if self.settings().hotkeys
-                    && !self.monitor.demo
-                    && RegisterHotKey(
-                        self.window,
-                        id,
-                        MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                        key as u32,
-                    ) == 0
-                {
-                    self.notify(
-                        "BatteryHub",
-                        &format!(
-                            "{} Ctrl+Alt+Shift+{}",
-                            self.t("快捷键冲突", "Hotkey unavailable"),
-                            key as char
-                        ),
-                    );
-                }
-            }
-        }
-    }
     pub(super) fn hotkey(&mut self, id: usize) {
         if self.monitor.demo {
+            return;
+        }
+        self.audio.updated = None;
+        if id == 6 || id == 7 {
+            if let Some(key) = self.settings().shortcuts.get(&format!("device{id}")) {
+                let ok = if id == 6 {
+                    crate::audio::mute_endpoint(key)
+                } else {
+                    crate::audio::choose_endpoint(key)
+                };
+                if !ok {
+                    self.notify(
+                        "BatteryHub",
+                        self.t("音频设备不可用", "Audio device unavailable"),
+                    )
+                }
+            }
+            return;
+        }
+        if id == 4 || id == 5 {
+            let list = crate::audio::endpoints(id == 5);
+            if list.len() > 1 {
+                let index = list
+                    .iter()
+                    .position(|d| d.selected)
+                    .map_or(0, |i| (i + 1) % list.len());
+                if crate::audio::choose_endpoint(&list[index].id) {
+                    self.notify("BatteryHub", &list[index].name)
+                }
+            }
             return;
         }
         if id == 3 {
@@ -226,6 +244,24 @@ impl App {
             menu.item(4, t("恢复原名", "Reset name"), false)
         }
         menu.item(5, t("置于首位", "Move to front"), false);
+        menu.item(30, t("向前移动", "Move earlier"), false);
+        menu.item(31, t("向后移动", "Move later"), false);
+        menu.item(
+            32,
+            t("任务栏短标签…", "Short label…"),
+            !pref.caption.is_empty(),
+        );
+        menu.item(
+            33,
+            t("显示预计续航", "Show estimated runtime"),
+            pref.forecast,
+        );
+        let colors = Menu::new();
+        colors.item(50, t("自动", "Automatic"), pref.color.is_none());
+        for (i, (c, cn, en)) in COLORS.iter().enumerate() {
+            colors.item(51 + i, t(cn, en), pref.color == Some(*c))
+        }
+        menu.sub(t("设备颜色", "Device color"), colors);
         menu.sub(
             t("低电量提醒", "Low battery"),
             self.thresholds(pref.threshold, true),
@@ -275,6 +311,42 @@ impl App {
         menu.item(7, t("全部设置…", "All settings…"), false);
         menu.item(8, t("退出 BatteryHub", "Exit BatteryHub"), false);
         menu
+    }
+    fn alignment(&self, media: bool) -> Menu {
+        let m = Menu::new();
+        let align = if media {
+            self.settings().media_align
+        } else {
+            self.settings().strip_align
+        };
+        for (i, text) in [
+            self.t("靠右", "Right"),
+            self.t("靠左", "Left"),
+            self.t("居中", "Center"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            m.item((if media { 823 } else { 820 }) + i, text, align == i as u8)
+        }
+        m
+    }
+    fn monitors(&self, media: bool) -> Menu {
+        let m = Menu::new();
+        let s = self.settings();
+        let selected = if media {
+            s.media_monitor
+        } else {
+            s.display_number
+        };
+        for i in 0..placement::bars(s.display_fusion, s.finder).len().min(32) {
+            m.item(
+                (if media { 900 } else { 850 }) + i,
+                &format!("{} {}", self.t("显示器", "Monitor"), i + 1),
+                selected == i as u32 && (media || !s.all_monitors),
+            )
+        }
+        m
     }
     fn settings_menu(&self) -> Menu {
         let s = self.settings();
@@ -334,6 +406,16 @@ impl App {
             t("显示已断开设备", "Show disconnected devices"),
             s.offline,
         );
+        display.item(34, t("休眠时淡化", "Dim sleeping devices"), s.dim_sleep);
+        display.item(35, "DisplayFusion", s.display_fusion);
+        display.item(36, "MyDockFinder", s.finder);
+        display.sub(t("对齐方式", "Alignment"), self.alignment(false));
+        display.sub(t("显示器", "Monitor"), self.monitors(false));
+        let offsets = Menu::new();
+        for (i, off) in OFFSETS.iter().enumerate() {
+            offsets.item(800 + i, &format!("{off:+} px"), s.strip_offset == *off)
+        }
+        display.sub(t("水平偏移", "Horizontal offset"), offsets);
         menu.sub(t("显示方式", "Display"), display);
         let appearance = Menu::new();
         for (id, label, value) in [
@@ -366,21 +448,47 @@ impl App {
             t("所有设备使用默认阈值", "Use default for all devices"),
             false,
         );
+        alerts.item(
+            37,
+            t("预计续航不足 8 小时提醒", "Charge today"),
+            s.warn_today,
+        );
         menu.sub(t("通知", "Notifications"), alerts);
         menu.item(19, t("记录电量历史", "Record battery history"), s.record);
         menu.item(20, t("清空所有历史…", "Clear all history…"), false);
         if !self.monitor.demo {
             menu.sep();
-            menu.item(21, t("显示正在播放", "Show now playing"), s.media);
-            menu.item(22, t("应用音量…", "App volumes…"), false);
-            menu.item(
-                23,
-                t(
-                    "启用快捷键  Ctrl+Alt+Shift+M / H / V",
-                    "Hotkeys  Ctrl+Alt+Shift+M / H / V",
-                ),
-                s.hotkeys,
+            let sound = Menu::new();
+            sound.item(21, t("显示正在播放", "Show now playing"), s.media);
+            sound.item(52, t("独立音乐悬浮窗", "Floating player"), s.media_float);
+            sound.item(53, t("锁定音乐位置", "Lock player"), s.media_lock);
+            sound.item(54, t("重置音乐位置", "Reset player"), false);
+            sound.sub(t("音乐对齐方式", "Player alignment"), self.alignment(true));
+            sound.sub(t("音乐显示器", "Player monitor"), self.monitors(true));
+            sound.sep();
+            sound.item(22, t("应用音量…", "App volumes…"), false);
+            sound.item(
+                55,
+                t("记住应用音量", "Remember app volumes"),
+                s.remember_volumes,
             );
+            sound.item(56, t("音量托盘图标", "Volume tray icon"), s.mixer_icon);
+            sound.item(57, t("麦克风托盘图标", "Microphone tray icon"), s.mic_icon);
+            sound.item(58, t("麦克风小组件", "Microphone widget"), s.mic_widget);
+            sound.item(59, t("切换输出设备…", "Output device…"), false);
+            sound.item(60, t("切换输入设备…", "Input device…"), false);
+            menu.sub(t("音量和媒体", "Audio and media"), sound);
+            menu.sub(t("快捷键", "Keyboard shortcuts"), self.keys_menu());
+            let drivers = Menu::new();
+            drivers.item(
+                61,
+                t("实验性设备识别…", "Experimental detection…"),
+                s.experimental,
+            );
+            drivers.item(62, t("忽略指定设备…", "Ignore devices…"), false);
+            drivers.item(63, t("未识别的设备…", "Unsupported devices…"), false);
+            drivers.item(25, t("本地诊断报告", "Local diagnostics"), false);
+            menu.sub(t("驱动与诊断", "Drivers and diagnostics"), drivers);
             let idle = Menu::new();
             idle.item(300, t("关闭", "Off"), s.idle_minutes == 0);
             for mins in [10, 15, 30, 60] {
@@ -395,7 +503,12 @@ impl App {
                 idle,
             );
             menu.item(24, t("开机启动", "Start with Windows"), startup());
-            menu.item(25, t("查看本地诊断报告", "Local diagnostics"), false);
+            menu.item(64, t("检查更新…", "Check for updates…"), false);
+            menu.item(
+                65,
+                t("自动检查更新", "Automatically check for updates"),
+                s.auto_update,
+            );
             menu.item(26, t("打开数据文件夹", "Open data folder"), false);
         }
         menu.sep();
@@ -450,6 +563,22 @@ impl App {
                 7 => self.menu(None),
                 9 => pref.keep_connected = !pref.keep_connected,
                 27 => self.import_history(&key),
+                30 | 31 => {
+                    let n = self.monitor.devices.len();
+                    let j = i
+                        .saturating_add_signed(if id == 30 { -1 } else { 1 })
+                        .min(n - 1);
+                    self.monitor.devices.swap(i, j);
+                    for (index, d) in self.monitor.devices.iter().enumerate() {
+                        self.monitor.settings.edit(&d.key).order = index as i32;
+                    }
+                }
+                32 => {
+                    self.action(Action::Select(i));
+                    self.rename_start(true)
+                }
+                33 => pref.forecast = !pref.forecast,
+                50..=58 => pref.color = COLORS.get(id.wrapping_sub(51)).map(|row| row.0),
                 500..=599 => {
                     if let Some(choice) = batteryhub::headset::choices(&key).get(id - 500)
                         && !self.monitor.demo
@@ -533,6 +662,62 @@ impl App {
                     let _ = std::process::Command::new("explorer.exe")
                         .arg(data_dir())
                         .spawn();
+                }
+                34 => s.dim_sleep = !s.dim_sleep,
+                35 => s.display_fusion = !s.display_fusion,
+                36 => s.finder = !s.finder,
+                37 => s.warn_today = !s.warn_today,
+                52 => s.media_float = !s.media_float,
+                53 => s.media_lock = !s.media_lock,
+                54 => s.media_pos = None,
+                55 => {
+                    s.remember_volumes = !s.remember_volumes;
+                    if !s.remember_volumes {
+                        s.volume_levels.clear()
+                    }
+                }
+                56 => s.mixer_icon = !s.mixer_icon,
+                57 => s.mic_icon = !s.mic_icon,
+                58 => s.mic_widget = !s.mic_widget,
+                59 | 60 => {
+                    self.endpoints_menu(id == 60, None);
+                }
+                61 => {
+                    if s.experimental{s.experimental=false;}
+                    else if message(self.window,self.t("仅对匹配候选接口发送额外查询。可能唤醒设备或短暂中断音频。继续？","Additional HID queries can wake devices or briefly interrupt audio. Continue?"),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES{
+                        self.monitor.settings.experimental=true;
+                    }
+                    self.next = Instant::now();
+                }
+                62 => self.ignore_menu(),
+                63 => self.unsupported_menu(),
+                64 => self.check_updates(true),
+                65 => s.auto_update = !s.auto_update,
+                401..=407 => self.assign(id - 400),
+                408 => {
+                    s.shortcuts.clear();
+                    self.bind_keys()
+                }
+                800..=818 => {
+                    s.strip_offset = OFFSETS.get(id - 800).copied().unwrap_or_default();
+                    s.position = None
+                }
+                820..=822 => {
+                    s.strip_align = (id - 820) as u8;
+                    s.position = None
+                }
+                823..=825 => {
+                    s.media_align = (id - 823) as u8;
+                    s.media_pos = None
+                }
+                850..=881 => {
+                    s.display_number = (id - 850) as u32;
+                    s.all_monitors = false;
+                    s.position = None
+                }
+                900..=931 => {
+                    s.media_monitor = (id - 900) as u32;
+                    s.media_pos = None
                 }
                 40..=45 => {
                     s.style = (id - 40) as u8;
