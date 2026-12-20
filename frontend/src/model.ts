@@ -46,6 +46,7 @@ export type Device = {
   detail: string
   charging: boolean
   asleep: boolean
+  cachedAt?: number
   connected: boolean
   millivolts: number
   graceSec: number

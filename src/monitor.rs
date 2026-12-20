@@ -183,15 +183,18 @@ impl Cache {
                 self.0.insert(d.key.clone(), (now, d.clone()));
             } else if !d.connected || d.live() {
                 self.0.remove(&d.key);
-            } else if let Some((_, old)) = self.0.get(&d.key) {
+            } else if let Some((time, old)) = self.0.get(&d.key) {
+                // Preserve the driver's link state. In particular, a Keychron
+                // B2 online reply is authoritative even when A4 times out.
                 d.percent = old.percent;
-                d.asleep = true;
+                d.cached_at = Some(*time);
                 d.charging = false;
             }
         }
-        for (key, (_, old)) in &self.0 {
+        for (key, (time, old)) in &self.0 {
             if !out.iter().any(|d| &d.key == key) {
                 out.push(Device {
+                    cached_at: Some(*time),
                     asleep: true,
                     charging: false,
                     ..old.clone()
@@ -605,6 +608,65 @@ mod tests {
         let next = vec![device("a", 13), device("b", 15), device("c", 19)];
         assert!(m.accept(next, 1_760_000_120).is_empty());
         assert_eq!(m.tray_reading(), (Some(13), DEFAULT_LEVELS));
+    }
+
+    #[test]
+    fn active_link_without_battery_preserves_last_sample_but_never_renews_it() {
+        let now = 1_760_000_000;
+        let mut m = Monitor::default();
+        let row = |percent| Device {
+            key: "keychron-kb:08A0".into(),
+            kind: "keyboard".into(),
+            name: "Keychron Q10 Max".into(),
+            grace_sec: 1800,
+            percent,
+            ..Default::default()
+        };
+        m.accept(vec![row(-1)], now - 60);
+        assert!(!m.devices[0].asleep && !m.devices[0].live());
+        assert_eq!(m.devices[0].cached_at, None);
+        m.accept(
+            vec![Device {
+                charging: true,
+                ..row(4)
+            }],
+            now,
+        );
+        for delta in [60, 120, 1800] {
+            assert!(m.accept(vec![row(-1)], now + delta).is_empty());
+            let kb = &m.devices[0];
+            assert!(kb.connected && !kb.asleep && !kb.live() && !kb.charging);
+            assert_eq!(kb.percent, 4);
+            assert_eq!(kb.cached_at, Some(now));
+            assert_eq!(m.tray_reading().0, None);
+            assert_eq!(m.history.summary(kb, now + delta, 1).count, 1);
+            let view = &m.status()["devices"][0];
+            assert_eq!(view["cachedAt"], now);
+            assert_eq!(view["low"], false);
+            assert_eq!(view["live"], false);
+        }
+        m.accept(vec![row(-1)], now + 1801);
+        assert_eq!(m.devices[0].percent, -1);
+        assert_eq!(m.devices[0].cached_at, None);
+        assert!(m.devices[0].connected && !m.devices[0].asleep);
+        let alerts = m.accept(vec![row(4)], now + 1860);
+        assert_eq!(alerts[0].1, Alert::Emergency);
+        assert_eq!(m.tray_reading().0, Some(4));
+        assert!(m.devices[0].live());
+        assert_eq!(m.devices[0].cached_at, None);
+        m.accept(
+            vec![Device {
+                asleep: true,
+                ..row(-1)
+            }],
+            now + 1920,
+        );
+        assert!(m.devices[0].asleep && !m.devices[0].live());
+        m.accept(vec![], now + 1980);
+        assert!(m.devices[0].asleep);
+        m.accept(vec![row(-1)], now + 2040);
+        assert!(!m.devices[0].asleep && !m.devices[0].live());
+        assert_eq!(m.devices[0].cached_at, Some(now + 1860));
     }
 
     #[test]

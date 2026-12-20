@@ -13,7 +13,7 @@
 | 系列 | 设备和范围 | 实现与限制 |
 | --- | --- | --- |
 | VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等 | [vgn.rs](vgn.rs) 按 VHUB 4.0.11 表匹配 108 组 VID/PID 和十类协议。部分型号在插线时无法上报电量。 |
-| Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。仅检测到已连接的键盘时显示名称及未知电量。 |
+| Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。接收器确认键盘在线时，即使本轮未收到电量也保持在线状态。 |
 | Logitech | 部分 Unifying、Bolt、LIGHTSPEED、Nano 接收器及 G 系列耳机 | [logitech.rs](logitech.rs) 通过 HID++ 1.0 寄存器和 2.0 的 1004、1000、1001、1F20 特性读取。电压换算仅为估计。 |
 | Logitech / Sony 耳机 | G735、G321、G325、G522、PRO X 2、ASTRO A20 X、INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) 支持相应的 USB 接收器。INZONE Buds 展示可用左右耳中较低的值，明细保留左右耳和充电盒。 |
 | CHERRY / ATK / VGN / VXE / I-CHIP | 部分 MX 3.0S、MX-LP 2.1、V75X、Z87、V100、S99、V98、VXE75 等键盘，以及 Redragon M999 接收器 | [keyboards.rs](keyboards.rs) 对容易被唤醒的 Evision 无线键盘限制为每十分钟最多主动查询一次。I-CHIP 接收器可能只返回缓存值。 |
@@ -49,6 +49,10 @@
 - [autodetect.rs](autodetect.rs) 的实验性识别默认关闭。启用后仅在已知报告布局上尝试查询，跳过黑名单和有歧义的接口，在多次失败后延长间隔。成功匹配的 VID、PID 和协议名保存在数据目录的 `hid-families.tsv`。罗技未列出的型号由 HID++ 模块单独处理，避免混用其他厂商的命令。厂商自定义接口即便形状相同也可能含义不同。
 
 ## 验证与复测
+
+Keychron Q10 Max 的 2.4 GHz 连接和电量分开判断。Link 的 `B2` 确认键盘在线后，`A4` 最多等待 1.3 秒，失败再等一次 1.5 秒。有线和其他键盘保留原有的时间设置。只要 `B2` 确认在线，单独的电量超时就不会触发休眠。未收到 D030 或 D031 接收器的 `B2` 回复时会补查一次。
+
+监控器对已连接但缺少新读数的设备保留上次电量，`status.json` 中的 `cachedAt` 是上次成功读取的 Unix 时间戳（秒）。此时 `live` 为 `false`，上次电量不会参与托盘最低值、提醒或历史采样。Q10 Max 无线模式的上次读数最多保留 30 分钟，超时重试不会重置计时。
 
 Windows 实机验证了 Dragonfly F2 Master+ 的电量与离线回复，以及 Keychron Link 接收器对 [Keychron Q10 Max ANSI](https://github.com/Keychron/qmk_firmware/blob/wireless_playground/keyboards/keychron/q10_max/ansi_encoder/info.json) 的识别与电量读取。其他型号尚未逐一使用实物验证。测试用例覆盖上游公开的捕获样本和按协议构造的边界输入。默认单元测试无需连接设备。
 

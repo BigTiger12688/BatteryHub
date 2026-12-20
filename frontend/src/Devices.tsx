@@ -59,10 +59,10 @@ function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   )
 }
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
-function status(d: Device, levels: Levels) {
+function status(d: Device, levels: Levels, compact = false) {
   if (!d.connected) return t("未连接")
   if (d.asleep) return t("休眠")
-  if (!d.live) return t("等待读数")
+  if (!d.live) return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
   if (d.charging) return d.percent === 100 ? t("已充满") : t("充电中")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
@@ -100,6 +100,11 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
   )
 }
 
+function lastReadingTime(d: Device) {
+  if (d.cachedAt == null) return undefined
+  return t("上次更新") + " " + new Date(d.cachedAt * 1000).toLocaleString()
+}
+
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
   const known = d.percent >= 0 && d.percent <= 100
   const value = d.level || (known ? d.percent + "%" : "")
@@ -107,9 +112,9 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
   // or an apparent zero for a disconnected peripheral.
   if (!d.live) {
     const StateIcon = !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
-    const last = (!d.connected || d.asleep) && value && show
+    const last = value && show
     return (
-      <span className="last-reading">
+      <span className="last-reading" title={lastReadingTime(d)}>
         {last ? (
           <>
             <strong>{value}</strong>
@@ -159,10 +164,10 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
 }
 function CardReading({ d }: { d: Device }) {
   if (!d.live) {
-    const last = (!d.connected || d.asleep) && d.percent >= 0 && d.percent <= 100
+    const last = d.percent >= 0 && d.percent <= 100
     const Icon = last ? HistoryIcon : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
     return (
-      <span className="previous">
+      <span className="previous" title={lastReadingTime(d)}>
         <Icon size={16} strokeWidth={1.7} aria-hidden />
         {last ? t("上次电量") : !d.connected ? t("等待重连") : t("等待读数")}
         {last && <strong>{d.level || d.percent + "%"}</strong>}
@@ -358,7 +363,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
                   {d.batteries?.length && d.connected && !d.asleep ? (
                     <Cells d={d} percent={hover_percent} />
                   ) : (
-                    status(d, deviceLevels(d, snap.settings))
+                    status(d, deviceLevels(d, snap.settings), true)
                   )}
                 </span>
               </span>
@@ -437,13 +442,16 @@ export function Details({
                       ? d.level || d.percent + "%"
                       : d.percent >= 0
                         ? t("上次电量") + " " + d.percent + "%"
-                        : ""}
+                        : d.connected && !d.asleep
+                          ? t("等待读数")
+                          : ""}
                   </div>
                 </div>
               </div>
             </Modal.Header>
             <Modal.Body>
               <div className="flex flex-col gap-4 text-sm py-1">
+                {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
                     {d.batteries?.map((cell) => (

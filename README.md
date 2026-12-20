@@ -2,14 +2,14 @@
 
 [![Windows 构建与测试](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml/badge.svg)](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)
 
-**0.5.0 · Windows x64**　把鼠标移到系统托盘的电池图标上，就能查看鼠标、键盘、耳机、手柄和无线麦克风的电量。打开主窗口，可按设备查看历史、设置提醒，或为尚未适配的 USB 设备添加只读规则。
+**0.5.1 · Windows x64**　把鼠标移到系统托盘的电池图标上，就能查看鼠标、键盘、耳机、手柄和无线麦克风的电量。打开主窗口，可按设备查看历史、设置提醒，或为尚未适配的 USB 设备添加只读规则。
 
 ![BatteryHub 设备总览](docs/dashboard.png)
 
 ## 下载与启动
 
 1. 从 [GitHub 发布页](https://github.com/BigTiger12688/BatteryHub/releases)下载所需版本。也可登录 GitHub，选择一次通过的 [Windows 构建](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)，在 **Artifacts** 下载 `BatteryHub-Windows-x64` 并解压。
-2. **安装版**运行 `BatteryHub-0.5.0-windows-x64-Setup.exe`，仅为当前用户安装。**便携版**解压 `BatteryHub-0.5.0-windows-x64.zip` 后运行 `BatteryHub.exe`。两者均需 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，系统缺少时请安装 Evergreen Runtime。运行成品无需安装 Rust 或 Node.js。
+2. **安装版**运行 `BatteryHub-0.5.1-windows-x64-Setup.exe`，仅为当前用户安装。**便携版**解压 `BatteryHub-0.5.1-windows-x64.zip` 后运行 `BatteryHub.exe`。两者均需 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，系统缺少时请安装 Evergreen Runtime。运行成品无需安装 Rust 或 Node.js。
 3. 启动后自动扫描，常规设备默认每 60 秒刷新一次。可点击「刷新」立即读取。只想体验界面时，在程序目录运行 `.\BatteryHub.exe --demo`，使用模拟数据，不访问外设或改写个人监控记录。
 
 ## 托盘与外观

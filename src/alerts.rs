@@ -85,7 +85,7 @@ impl Alerts {
         }
 
         let level = device.percent;
-        if device.asleep || !device.connected || !(0..=100).contains(&level) {
+        if !device.live() {
             // A missing reading cannot establish a charge crossing or re-arm a warning.
             state.previous = None;
             return None;

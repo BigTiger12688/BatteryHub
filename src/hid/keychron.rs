@@ -260,39 +260,59 @@ fn keyboard_slot(pid: u16, r: &[u8]) -> Option<u16> {
 }
 
 fn raw(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
+    let slot_timeout = if matches!(pid, 0xd026 | 0xd028) {
+        600
+    } else {
+        300
+    };
+    raw_result(
+        pid,
+        product,
+        || {
+            query(d, &[0, 0xb2], slot_timeout, |r| {
+                (r.first() == Some(&0xb2) && r.len() >= 7).then(|| keyboard_slot(pid, r))
+            })
+        },
+        |timeout| query(d, &[0, 0xa4], timeout, qmk),
+        || query(d, &[0, 0xa7, 0x31], 600, zmk),
+    )
+}
+
+fn raw_result(
+    pid: u16,
+    product: &str,
+    mut slot: impl FnMut() -> Option<Option<u16>>,
+    mut power: impl FnMut(u64) -> Option<Reading>,
+    zmk_power: impl FnOnce() -> Option<Reading>,
+) -> Option<Device> {
     let nape = matches!(pid, 0xD026 | 0x0440);
     let direct = keyboard_name(pid).is_some() || pid == 0x0440;
     let (id, wired) = if direct {
         (pid, true)
     } else {
-        let response = query(
-            d,
-            &[0, 0xb2],
-            if matches!(pid, 0xd026 | 0xd028) {
-                600
-            } else {
-                300
-            },
-            |r| (r.first() == Some(&0xb2) && r.len() >= 7).then(|| keyboard_slot(pid, r)),
-        );
+        // Recheck a missing Link report once. A valid empty slot must never
+        // cause an A4 request to the receiver or a fallback to wired mode.
+        let response = slot().or_else(|| match pid {
+            0xd030 | 0xd031 => slot(),
+            _ => None,
+        });
         match response {
             Some(Some(id)) => (id, false),
-            // An empty receiver must never be mistaken for a wired keyboard.
             Some(None) => return None,
             None if matches!(pid, 0xd026 | 0xd028 | 0xd030 | 0xd031) => return None,
             None => (pid, true),
         }
     };
     let reading = if nape || id == 0x1260 {
-        query(d, &[0, 0xa7, 0x31], 600, zmk)
+        zmk_power()
+    } else if wired {
+        power(400)
+    } else if matches!(id, 0x08a0 | 0x08a1) {
+        // On a Q10 Max the receiver responds in milliseconds, but a tunneled
+        // battery reply can take over a second or miss the first request.
+        power(1300).or_else(|| power(1500))
     } else {
-        query(d, &[0, 0xa4], 400, qmk).or_else(|| {
-            if wired {
-                None
-            } else {
-                query(d, &[0, 0xa4], 850, qmk)
-            }
-        })
+        power(400).or_else(|| power(850))
     };
     if nape {
         return Some(reading?.device("keychron:nape".into(), "Keychron Nape Pro", "mouse", wired));
@@ -313,7 +333,7 @@ fn raw(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
         name: name.into(),
         kind: "keyboard".into(),
         via: WIRELESS.into(),
-        detail: "接收器已连接，暂未收到电量。".into(),
+        detail: "接收器确认键盘在线，暂未收到新的电量读数。".into(),
         grace_sec: 1800,
         ..Device::default()
     })
@@ -455,6 +475,71 @@ mod tests {
             })
         );
         assert!(qmk(&[0xA4, 72, 0xFF, 0xFF, 0, 4, 0]).is_none());
+    }
+
+    #[test]
+    fn link_retries_a_late_q10_max_battery_without_guessing_sleep() {
+        let mut calls = vec![];
+        let mut slots = [None, Some(Some(0x08a0))].into_iter();
+        let pending = raw_result(
+            0xd030,
+            "Keychron Link",
+            || slots.next().unwrap(),
+            |wait| {
+                calls.push(wait);
+                None
+            },
+            || unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(calls, [1300, 1500]);
+        assert_eq!(pending.key, "keychron-kb:08A0");
+        assert!(pending.connected && !pending.asleep && !pending.live());
+        assert_eq!(pending.percent, -1);
+        let mut replies = [None, qmk(&[0xa4, 94, 0xdb, 0x0f, 0, 4, 0])].into_iter();
+        let late = raw_result(
+            0xd030,
+            "Keychron Link",
+            || Some(Some(0x08a1)),
+            |_| replies.next().unwrap(),
+            || unreachable!(),
+        )
+        .unwrap();
+        assert!(late.live());
+        assert_eq!(late.percent, 94);
+        assert_eq!(late.millivolts, 4059);
+    }
+
+    #[test]
+    fn empty_link_and_cable_keep_distinct_query_paths() {
+        for response in [None, Some(None)] {
+            let mut calls = 0;
+            let absent = raw_result(
+                0xd030,
+                "Keychron Link",
+                || {
+                    calls += 1;
+                    response
+                },
+                |_| unreachable!(),
+                || unreachable!(),
+            );
+            assert!(absent.is_none());
+            assert_eq!(calls, if response.is_none() { 2 } else { 1 });
+        }
+        let mut calls = vec![];
+        let cable = raw_result(
+            0x08a0,
+            "Q10 Max",
+            || unreachable!(),
+            |timeout| {
+                calls.push(timeout);
+                None
+            },
+            || unreachable!(),
+        );
+        assert!(cable.is_none());
+        assert_eq!(calls, [400]);
     }
 
     #[test]

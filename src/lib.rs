@@ -38,6 +38,10 @@ pub struct Device {
     pub detail: String,
     pub charging: bool,
     pub asleep: bool,
+    /// Unix seconds of a reused reading. A radio link can be active even if
+    /// the device has not sent a new battery sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_at: Option<i64>,
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
@@ -61,6 +65,7 @@ impl Default for Device {
             detail: String::new(),
             charging: false,
             asleep: false,
+            cached_at: None,
             connected: true,
             millivolts: 0,
             grace_sec: 0,
@@ -80,7 +85,10 @@ pub mod monitor;
 
 impl Device {
     pub fn live(&self) -> bool {
-        self.connected && !self.asleep && (0..=100).contains(&self.percent)
+        self.connected
+            && !self.asleep
+            && self.cached_at.is_none()
+            && (0..=100).contains(&self.percent)
     }
 
     /// Reported full charge capacity relative to design, not an estimate from discharge speed.
@@ -102,7 +110,7 @@ impl Device {
         } else {
             "—".into()
         };
-        if self.asleep {
+        if self.asleep || self.cached_at.is_some() {
             format!("~{value}")
         } else if self.charging && self.percent == 100 {
             format!("✓ {value}")
