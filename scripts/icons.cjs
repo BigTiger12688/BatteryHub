@@ -21,7 +21,8 @@ async function render() {
   for (const [index, size] of sizes.entries()) {
     const png = await sharp(master).resize(size, size, { kernel: 'lanczos3' })
       .png({ compressionLevel: 9 }).toBuffer()
-    writeFileSync(join(icons, size + 'x' + size + '.png'), png)
+    // The docs site uses a standalone PNG. Windows reads every size from the ICO.
+    if (size === 128) writeFileSync(join(icons, '128x128.png'), png)
     // Windows ICO accepts PNG-compressed 32-bit entries. A zero dimension
     // represents 256 pixels in the one-byte directory fields.
     const entry = 6 + index * 16
