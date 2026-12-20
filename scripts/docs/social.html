@@ -14,37 +14,31 @@
   #shot {position:absolute;right:78px;top:20px;height:600px}
   html:lang(zh) h1 {font-size:72px;line-height:1.21;letter-spacing:-2px}
   html:lang(zh) p {letter-spacing:0}
-  html:lang(zh) :lang(en),html:lang(en) :lang(zh),.overview .tray,.popup .main {display:none}
+  html:lang(zh) :lang(en),html:lang(en) :lang(zh) {display:none}
   .overview {background:#151515;color:#fafafa}
   .overview .copy {left:65px;top:84px;bottom:86px}
   .overview header img {filter:invert(1)}
-  .overview h1 {font-size:60px;letter-spacing:-2.8px;line-height:1.12}
-  html:lang(zh) .overview h1 {font-size:57px;line-height:1.27;letter-spacing:-1.6px}
-  .overview p {color:#c0c0c0;font-size:24px}
-  .overview footer {color:#e0e0e0;font-size:18px;gap:12px}
-  .overview footer span+span {border-color:#666;padding-left:12px}
-  .overview #shot {right:17px;top:50%;transform:translateY(-50%);width:767px;height:auto}
+  .overview h1 {font-size:54px;letter-spacing:-2px;line-height:1.12}
+  html:lang(zh) .overview h1 {font-size:56px;line-height:1.25;letter-spacing:-1.6px}
+  .overview p {color:#c0c0c0;font-size:22px;line-height:1.6}
+  .overview footer {color:#e0e0e0;font-size:17px;gap:10px}
+  .overview footer span+span {border-color:#666;padding-left:10px}
+  .overview #shot {right:17px;top:50%;transform:translateY(-50%);width:727px;height:auto}
+  html:lang(zh) .overview footer {font-size:20px;gap:16px}
+  html:lang(zh) .overview footer span+span {padding-left:16px}
 </style>
 <div class="copy">
   <header><img width="57" height="57" src="../../icons/128x128.png" alt="">BatteryHub</header>
-  <section lang="en" class="main">
-    <h1>Not on the list?<br>Add your own.</h1>
-    <p>Create custom battery profiles.<br>No coding. No reinstall.</p>
-  </section>
-  <section lang="zh" class="main">
-    <h1>型号没收录？<br>自己添加设备。</h1>
-    <p>自定义电量规则，支持多块电池。<br>不用写代码，不用重装。</p>
-  </section>
-  <section lang="en" class="tray">
+  <section lang="en">
     <h1>Custom devices.<br>One tray icon.</h1>
     <p>Add your own USB profiles without code.<br>See which battery needs a charge first.</p>
   </section>
-  <section lang="zh" class="tray">
+  <section lang="zh">
     <h1>自定义添加设备，<br>托盘里看电量。</h1>
     <p>键鼠套装、耳机、无线麦克风……<br>按需组合，哪块电池先充一眼就知道。</p>
   </section>
-  <footer lang="en"><span>500+ models &amp; variants</span><span>26 languages</span><span>Windows</span></footer>
-  <footer lang="zh"><span>500+ 型号与版本</span><span>26 种语言</span><span>Windows</span></footer>
+  <footer lang="en"><span>500+ models &amp; variants</span><span>26 languages</span><span>Free &amp; open source</span></footer>
+  <footer lang="zh"><span>500+ 型号与版本</span><span>26 种国家语言</span><span>免费开源</span></footer>
 </div>
 <img id="shot" alt="">
 <script>
