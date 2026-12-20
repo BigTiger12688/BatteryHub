@@ -1,0 +1,93 @@
+# Find a new device’s battery reading with built-in AI
+
+<p align="center"><a href="ai.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/ai.html">🌐 Online docs</a></p>
+
+Go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
+
+> **Check costs and privacy first.** Built-in AI uses the model provider you choose. Testing the connection sends one short request. An analysis may send several requests. Your provider may charge for these requests. Saving settings does not contact the provider. During analysis, the service receives a description of the selected device, possible battery readings, your notes and relevant tool results. Choose a provider you trust and leave personal information, keys and verification codes out of your notes.
+
+## First-time setup
+
+Open **Settings → AI service**. You can also select **Built-in AI** after the first detection attempt and configure it on the same page. Use information from the same provider for all four fields.
+
+| Field | What to enter |
+| --- | --- |
+| API format | Choose the interface your provider offers. For a compatible service, check the request path in its documentation. |
+| API base URL | Enter the API base URL from your provider’s documentation, often called `base_url`. Check both the domain and path. Avoid chat pages, links containing keys and developer console URLs. |
+| Model name | Copy the model ID exactly as your provider lists it, including capitalization. Choose a model that supports the selected API and **tool calling** (also called function calling). |
+| API key | Create a dedicated key in your provider’s developer console. Paste the key alone, omitting the `Bearer ` prefix. Consider setting a separate spending limit with your provider. |
+
+### Choosing the API format
+
+| API format | Suggested base URL | Path BatteryHub appends | Authentication |
+| --- | --- | --- | --- |
+| [OpenAI Chat Completions](https://platform.openai.com/docs/api-reference/chat/create) | `https://api.openai.com/v1` or a compatible provider’s base URL | `/chat/completions` | Bearer |
+| [OpenAI Responses](https://platform.openai.com/docs/api-reference/responses/create) | `https://api.openai.com/v1` | `/responses` | Bearer |
+| [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) | `https://api.anthropic.com/v1` | `/messages` | `x-api-key` |
+| [Gemini generateContent](https://ai.google.dev/api/generate-content) | `https://generativelanguage.googleapis.com/v1beta` | `/models/{model ID}:generateContent` | `x-goog-api-key` |
+
+For example, if the documentation specifies `POST /v1/messages`, choose Anthropic Messages and enter a base URL ending in `/v1`. For Gemini, enter either `models/name` or just the model name. If you use an API gateway, keep any path prefix the provider specifies. Changing formats updates the default URL and clears the key you were typing. Double-check the URL before continuing.
+
+### Chat Completions URL and model examples
+
+| Service | API base URL | Example model name | Details |
+| --- | --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-flash` | [API reference](https://api-docs.deepseek.com/api/create-chat-completion/) and [tool calling](https://api-docs.deepseek.com/guides/tool_calls/) |
+| OpenAI | `https://api.openai.com/v1` | `gpt-5.4-mini` | [API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) and [model details](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
+| Compatible local server | `http://127.0.0.1:1234/v1` | Copy the ID of the model loaded on your server. | Replace the example port 1234 with your server’s port. Check that the server is running and supports tool calling. |
+
+Choose a model ID currently available to your account. You can also paste the full request URL if it matches the selected format and model. Chat website links and browser sign-in credentials cannot be used with these APIs.
+
+1. Select **Test connection**. This asks for a short text reply without sending device information or calling tools. Success means the URL, key and model worked for a single exchange. An actual analysis is needed to verify tool calling.
+2. Select **Save**. Testing does not save the settings. BatteryHub hides the key once saved. If you change only the model and keep the same format and URL, leave the key field blank to reuse the saved key.
+3. If you change the API format, provider, port or path, enter the key for the new endpoint. To switch to a local service that needs no key, select **Clear settings** first, then enter the local URL and model.
+
+## Walk through an example
+
+Suppose BatteryHub does not recognize your wireless mouse. The numbers below illustrate how to gather evidence. **Always use your device’s actual readings.**
+
+1. Plug in the receiver and wake the mouse. If several receivers of the same model are connected, temporarily unplug all except the one you want to test. Open **Custom devices → Choose device → Auto-detect**.
+2. Review the results. If a field looks like a battery level but you are unsure, check the current percentage in the manufacturer’s app or on the device display. Suppose it shows 73%. Record that reference reading in BatteryHub. Wait for the actual level to change, for example to 69%, then record a second reference reading for the same device. If the first sample already gave you a reliable rule, go straight to a test reading.
+3. In the notes, include any useful model details, firmware version, public protocol specifications or changes in charging status that coincided with the readings. **Numbers in the notes cannot replace independent reference readings.** A URL alone is also insufficient because the built-in tools cannot browse the web.
+4. Select **Built-in AI → Start analysis**. The model can compare local samples, check a rule’s format, propose one rule and request one read-only test. Local tools record the progress. The model may simply suggest a next step, such as taking another reference reading at a different battery level.
+5. Check the actual result on your device. If the rule has yet to be tested, select **Test again**. Compare the result with the manufacturer’s app or the device display. Ideally, wait for another change in battery level and check that the reading follows it. If the rule includes charging status, check what happens when you plug in and unplug the charging cable.
+6. Select **Confirm and monitor** only after verifying the result. If the reading is wrong, never changes or comes from a different device, stop and run detection again. A model’s conclusion, a valid rule format or a numeric response alone cannot prove that the value represents battery level.
+
+If you have neither a reference reading nor a verifiable public protocol, the task may end with insufficient evidence. The current read-only rules cannot support devices that require a special write command, an encrypted handshake or a firmware operation first. Switching models cannot grant additional hardware access. See the [custom devices guide](custom-devices.en.md) for the two ways BatteryHub can read data.
+
+## What the model can do
+
+| Tool | Permitted action |
+| --- | --- |
+| `inspect` | View the authorized device’s model, readable reports, existing samples and an example of the rule format. The example illustrates the format only. |
+| `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
+| `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
+| `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
+| `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
+| `test` | Request one read-only test on the actual device after successfully proposing a rule. |
+| `status` | Check progress and test results for this task. |
+
+Only the desktop user can confirm that a device should be monitored. These tools cannot run arbitrary scripts, read or write files, update firmware, send custom commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.
+
+The copied prompt follows the current display language. Simplified and Traditional Chinese each have their own prompts. All other languages use English. Copy the prompt again after changing languages. This does not change when the current task expires.
+
+If you already use an MCP-compatible client, select **My AI client** and use **Copy prompt** and **Copy MCP config**. Your external client handles model selection, requests and billing. Share the current task configuration only with a trusted client and keep it private. The network and usage limits below apply to **Built-in AI**.
+
+## Data, costs and cancellation
+
+- **What gets sent.** The provider receives the selected device’s name, vendor and product IDs, report descriptions, candidate fields and percentages, rules, comparison results, notes and any necessary test results. Each request includes the conversation context needed for this analysis. BatteryHub excludes device paths, serial number fields, complete raw input reports and local task credentials. Review names and notes before sending them because they can contain free text.
+- **API key.** BatteryHub sends the key only to the configured endpoint in the authentication header for the selected format. Remote endpoints require HTTPS. HTTP is allowed only on the local loopback interface. The client does not follow redirects, retry automatically or use the system proxy. Never give a provider’s key to a gateway or local program you do not trust.
+- **Local storage.** BatteryHub saves settings in `%LOCALAPPDATA%\BatteryHub-Rust\ai.json`. The URL and model name are readable. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the key for the current Windows user. BatteryHub also binds the key to the API format and full service URL. You may need to enter it again after changing Windows accounts or computers. Keep your Windows account secure. **Clear settings** removes local AI settings. It leaves the provider’s key and request history intact and keeps devices you have added.
+- **Usage limits.** Each analysis allows up to 6 model requests and 10 local tool calls, including at most one sample, one successful proposal and one test reading. The output limit is 1,200 tokens per analysis request and 32 tokens for a connection test. Once total usage reported by the provider reaches 32,000 tokens, BatteryHub sends no further requests for that analysis. Providers may charge for input. The final request can exceed the threshold, and some services omit usage data. A zero counter does not guarantee free use. Check your provider’s bill.
+- **Cancellation.** Stopping an analysis ends the wait and prevents further calls. Requests that have already reached the provider may still incur charges. A local read in progress may take a moment to finish. The connection timeout is 8 seconds, each request can take up to 45 seconds and the entire analysis lasts up to about 3 minutes. Starting again creates a new task.
+
+## Troubleshooting
+
+| Problem | What to try |
+| --- | --- |
+| The server requests a redirect. | Find the final API URL in the provider’s official documentation. BatteryHub blocks redirects and never forwards the key to the redirect target. |
+| Access denied, quota exceeded or rate limited. | Check your model permissions, which provider issued the key, your quota and billing. Avoid repeatedly starting new requests. |
+| The connection test succeeds but analysis fails. | Check that the model supports tool calling for the selected API, non-streaming responses and JSON function arguments. A text-only chat model may pass the connection test. |
+| The model reaches its output limit. | Shorten your notes or choose a non-reasoning model that supports tool calling and can answer briefly. |
+| A test reading never returns a result. | Wake the device, check the connection type and make sure no other app has exclusive access to the interface. If the device reports only when its state changes, wait for a change and try again. |
+| The saved key stops working after moving to a new computer. | Clear the local AI settings, then re-enter and save the key under your current Windows account. |

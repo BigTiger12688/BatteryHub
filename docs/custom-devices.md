@@ -1,5 +1,7 @@
 # 给 BatteryHub 添加 USB 设备
 
+<p align="center"><strong>简体中文</strong> · <a href="custom-devices.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/custom-devices.html">🌐 在线文档</a></p>
+
 如果设备已经出现在「设备总览」并且电量正确，就不需要添加规则。**自定义设备适合还没有被识别的 USB 外设或 2.4 GHz 接收器。** 这里的 HID 是设备和 Windows 交换信息的一种方式。外设发回的一串数字叫作「报告」，里面可能包含电量。
 
 先插入接收器并唤醒外设。BatteryHub 会先检查系统电量、内置驱动和本机官方设备库。已经匹配的设备可以直接使用，**无需配置 AI 或寻找其他用户的配置文件**。如果设备尚未出现，先在自定义设备页选中它，再按下表操作。

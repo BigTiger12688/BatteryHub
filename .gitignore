@@ -10,3 +10,4 @@
 /frontend/.vite/
 /frontend/test-results/
 /.webview/
+/scripts/docs/node_modules/

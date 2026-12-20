@@ -1,4 +1,7 @@
 # BatteryHub help
+
+<p align="center"><a href="help.md">简体中文</a> · <strong>English</strong> · <a href="help.zh-TW.md">繁體中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/help.html">🌐 Online docs</a></p>
+
 ## Quick start
 
 **Check the Dashboard first.** If your device already shows the correct battery level, you can start using BatteryHub right away. You can skip custom profiles, AI setup and extra drivers.
@@ -51,7 +54,7 @@ Select Pause task. When you reconnect the same device, select Resume. BatteryHub
 
 Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have an 8,192-byte limit. Check the model in the preview, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
 
-Use Advanced to review or edit existing rules. Under My rules, select Copy profile to share a rule. Check any custom name for personal details before sharing. See the [custom device guide](custom-devices.md) for field descriptions.
+Use Advanced to review or edit existing rules. Under My rules, select Copy profile to share a rule. Check any custom name for personal details before sharing. See the [custom device guide](custom-devices.en.md) for field descriptions.
 
 ## Compare readings
 
@@ -89,7 +92,7 @@ Built-in AI can use local tools to examine candidates for this device, check a d
 
 **Costs and privacy.** Your provider may charge for both testing and analysis. Analysis sends the selected device name, interface descriptions, candidate readings, relevant tool results and your notes to the provider. Use a trusted service and keep passwords and keys out of notes. Stop analysis prevents follow-up requests. You may still be charged for requests already sent.
 
-Each analysis allows up to six model requests and ten local tool calls. See the [built-in AI setup guide](ai.md) for detailed limits, troubleshooting and local model options.
+Each analysis allows up to six model requests and ten local tool calls. See the [built-in AI setup guide](ai.en.md) for detailed limits, troubleshooting and local model options.
 
 ## My AI client
 
@@ -152,7 +155,7 @@ If you cannot identify the board, lack sensor information or have no recovery pl
 2. If you want support for a new device, try updating the library first. When a new version appears, select Download and enable. Once verified, the rules take effect immediately. Refresh the Dashboard without reinstalling BatteryHub.
 3. Save your work before selecting Download and install. The “Download installers automatically” option prepares the file in advance, and you still confirm before installation. For everyday use, set the update channel to Stable.
 
-If no release is available, the selected channel has no public version to offer. If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/BatteryHub/releases). If verification fails, stop the installation. Learn more about [app and library updates](update.md).
+If no release is available, the selected channel has no public version to offer. If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/BatteryHub/releases). If verification fails, stop the installation. Learn more about [app and library updates](update.en.md).
 
 ## Frequently asked questions
 

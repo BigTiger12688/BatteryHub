@@ -1,0 +1,54 @@
+# Hollyland LARK A2 wireless microphone
+
+<p align="center"><a href="lark-a2.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/lark-a2.html">🌐 Online docs</a></p>
+
+The [native Rust driver](../src/hid/lark.rs) uses the project's HEART_GET protocol to read the status of both transmitters (TX1 and TX2) from the receiver (RX). A dedicated desktop task polls the receiver every 3,000 milliseconds. The regular HID scan skips this device. The `BatteryHub.exe --json` command includes the results of the separate query in its output.
+
+## Identifying the interface
+
+The driver accesses only the `FF90:0001` HID collection on USB model `3547:0411`. Both input and output reports must be exactly 64 bytes long, including the report ID `55` in the first byte. Do not prepend an extra zero byte to the buffer passed to the HID API. The camera version (`3547:0412`) does not use this protocol. BatteryHub excludes both products from experimental generic FF90 probing and custom profiles. It also skips devices the user has chosen to ignore and interfaces used for firmware updates.
+
+The only command the driver sends is a status query. Append 57 bytes of `00` to the following sequence to form the full 64-byte output report.
+
+```text
+55 AA DD 10 40 00 00
+```
+
+The driver skips unrelated or damaged reports during the 750-millisecond input window. If no valid response arrives, the query produces no reading. A timeout never appears as an empty battery in the app.
+
+## Interpreting the response
+
+This example shows the first 23 bytes of a report. The remaining bytes are zero. TX1 is online, unmuted and running on battery at 96%. TX2 is offline. The 96% reading is an example only.
+
+```text
+55 BB DD 10 80 00 10 01 00 60 00 00 00 02 01 00 01 00 00 00 00 04 00
+```
+
+Offsets start at zero and count from the first byte of the full report.
+
+| Offset | Meaning |
+| --- | --- |
+| 0–3 | Fixed header `55 BB DD 10` |
+| 5–6 | Big-endian payload length, which must be 16–57 bytes |
+| 7, 8 | Online flags for TX1 and TX2, respectively. Each is 1 for online or 0 for offline. |
+| 9, 10 | Battery percentages for TX1 and TX2, respectively. Each ranges from 0 to 100. |
+| 13 | Optional noise reduction level. Values outside 0–3 are ignored. |
+| 22 | The mute masks are `01` for TX1 and `02` for TX2. The charging masks are `04` for TX1 and `08` for TX2. |
+
+The `04` at offset 21 in this example has no bearing on the status flags. The `batteries` array keeps a separate entry for each transmitter with the fields `name`, `online`, `percent`, `charging`, `muted` and `full`. For an offline transmitter, `online=false` and `percent=-1`. The driver ignores any stale status bits. For an online transmitter, 0% is a valid reading.
+
+The overall device reading uses the lowest battery level among online transmitters and the charging status of that transmitter. TX1 takes precedence in a tie. When both transmitters are offline, the device reports `connected=false`, `percent=-1` and `charging=false`.
+
+## Verification
+
+The offline tests cover the complete example report, combinations of online and offline transmitters, a valid 0% reading, charging and mute masks, damaged frames and preservation of device state through a JSON round trip.
+
+```powershell
+cargo test --lib hid::lark::
+```
+
+The separate hardware test below sends HEART_GET only to matching LARK A2 devices. Its output shows only the number of receivers whose responses were successfully decoded. A count of zero means the test could not verify a hardware response.
+
+```powershell
+cargo test --lib hid::lark::tests::attached_lark -- --ignored --nocapture
+```

@@ -1,0 +1,117 @@
+import fs from "node:fs"
+import path from "node:path"
+import { marked } from "marked"
+import Slugger from "github-slugger"
+
+const repo = "https://github.com/BigTiger12688/BatteryHub"
+const base = "https://bigtiger12688.github.io/BatteryHub/"
+const output = "target/docs-site"
+process.chdir(path.resolve(import.meta.dirname, "../.."))
+const pages = [
+  ["index", "README", "首页", "Home"],
+  ["help", "docs/help", "使用帮助", "User guide"],
+  ["devices", "docs/devices", "设备索引", "Device index"],
+  ["custom-devices", "docs/custom-devices", "自定义设备", "Custom devices"],
+  ["faq", "docs/faq", "常见问题", "FAQ"],
+  ["ai", "docs/ai", "内置 AI", "Built-in AI"],
+  ["skill", "skills/batteryhub/SKILL", "AI 客户端", "AI clients"],
+  ["lark-a2", "docs/lark-a2", "LARK A2", "LARK A2"],
+  ["update", "docs/update", "更新与签名", "Updates"],
+  ["development", "docs/development", "开发与诊断", "Development"],
+  ["drivers", "src/hid/README", "HID 驱动", "HID drivers"],
+  ["languages", "src/lang/README", "语言包", "Language packs"],
+]
+const locales = ["zh", "en"]
+const docs = new Map()
+const write = (name, content) => {
+  const file = path.join(output, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
+}
+const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"')
+for (const item of pages) {
+  for (const lang of locales) {
+    const [id, stem, cn, en] = item
+    const source = stem + (lang === "zh" ? ".md" : ".en.md")
+    const markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")
+      .replace(/^---\n[\s\S]+?\n---\n/, "")
+      .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/.*<\/p>$/m, "")
+      .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")
+    const slugger = new Slugger()
+    const headings = []
+    const html = marked.parse(markdown).replace(/<h([1-6])[^>]*>(.*?)<\/h\1>/gs, (_, level, label) => {
+      const slug = slugger.slug(text(label))
+      headings.push({slug, level})
+      return `<h${level} id="${slug}" data-index="${headings.length-1}">${label}</h${level}>`
+    })
+    docs.set(source, { source, lang, id, title:lang === "zh" ? cn : en, html, headings, url:lang+"/"+id+".html" })
+  }
+}
+
+const assets = new Set(["icons/128x128.png"])
+function link(doc, href) {
+  if (/^https:\/\//.test(href)) return href
+  const [file, anchor] = href.split("#")
+  const local = file ? path.posix.join(path.posix.dirname(doc.source), file) : doc.source
+  if (local.startsWith("../") || !fs.existsSync(local)) throw Error(doc.source + " missing " + href)
+  const target = docs.get(local)
+  if (target) {
+    if (anchor && !target.headings.some(h => h.slug === decodeURIComponent(anchor)))
+      throw Error(doc.source + " missing heading " + href)
+    return (file ? "../"+target.url : "") + (anchor ? "#"+anchor : "")
+  }
+  if (/^(icons|docs)\/.*\.png$/.test(local)) {
+    assets.add(local)
+    return "../"+local
+  }
+  return repo + (fs.statSync(local).isDirectory() ? "/tree/main/" : "/blob/main/") + local + (anchor ? "#"+anchor : "")
+}
+const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+const url = (lang,id) => lang+"/"+(id === "index" ? "" : id+".html")
+for (const [id] of pages) {
+  const file = id+".html"
+  write(file, `<!doctype html><html lang="en"><head>${meta}<title>BatteryHub</title>
+<link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
+<body><main class="choose"><h1>BatteryHub</h1><a href="zh/${file}">简体中文</a> · <a href="en/${file}">English</a></main></body></html>`)
+}
+for (const doc of docs.values()) {
+  const {lang, id, title} = doc
+  const zh = lang === "zh"
+  const other = zh ? "en" : "zh"
+  const alt = [...docs.values()].find(d => d.id === id && d.lang === other)
+  if (doc.headings.map(h=>h.level).join() !== alt.headings.map(h=>h.level).join())
+    throw Error("Section order differs in " + doc.source)
+  const content = doc.html.replace(/<p align="center">\s*<a href="https:\/\/github.com\/BigTiger12688\/BatteryHub\/releases\/latest">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
+    .replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
+    attr+'="'+link(doc,value)+'"').replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
+  const nav = pages.map(([page,,cn,en])=>`<a href="${page}.html"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
+  const home = id === "index"
+  const guide = zh ? "文档目录" : "All guides"
+  const locale = zh ? "zh-Hans" : "en"
+  write(doc.url, `<!doctype html>
+<html lang="${locale}">
+<head>${meta}
+<title>${home?"BatteryHub":title+" · BatteryHub"}</title>
+<link rel="icon" href="../icons/128x128.png">
+<link rel="stylesheet" href="../style.css">
+<link rel="canonical" href="${base+url(lang,id)}">
+<link rel="alternate" hreflang="en" href="${base+url("en",id)}">
+<link rel="alternate" hreflang="zh" href="${base+url("zh",id)}">
+<link rel="alternate" hreflang="x-default" href="${base+(home?"":id+".html")}">
+<script defer src="../language.js"></script>
+</head>
+<body id="top">
+<header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
+<details><summary>${guide}</summary><nav>${nav}</nav></details>
+<a class="github" href="${repo}">GitHub ↗</a>
+<a id="language" lang="${other}" hreflang="${other}" href="../${alt.url}" data-anchors='${JSON.stringify(alt.headings.map(h=>h.slug))}'>${zh?"English":"简体中文"}</a>
+</div></header>
+<div class="layout ${home?"home":""}">
+${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
+<main>${content}
+<footer><a href="${repo}/blob/main/${doc.source}">${zh?"在 GitHub 查看":"View on GitHub"} ↗</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+</div></body></html>`)
+}
+for (const name of assets) write(name, fs.readFileSync(name))
+for (const name of ["style.css","language.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

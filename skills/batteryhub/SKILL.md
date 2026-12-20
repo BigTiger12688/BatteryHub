@@ -5,6 +5,8 @@ description: 在 Windows 上通过 BatteryHub 用户授权的本机 MCP 或 assi
 
 # BatteryHub 设备适配
 
+<p align="center"><strong>简体中文</strong> · <a href="SKILL.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/skill.html">🌐 在线文档</a></p>
+
 目标是给出有依据、可复核的试读结果，或准确说明缺少什么证据。用户在桌面应用内决定是否加入监测。
 
 ## 建立任务范围

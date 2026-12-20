@@ -1,5 +1,7 @@
 # BatteryHub FAQ
 
+<p align="center"><a href="faq.md">简体中文</a> · <strong>English</strong> · <a href="faq.zh-TW.md">繁體中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/faq.html">🌐 Online docs</a></p>
+
 ### Why does the device work but not appear in the list?
 
 Clear the dashboard search and choose All. Check Hidden and the ignored devices under Settings → Device detection. Wake the device and press F5. For a USB receiver, unplug it and reconnect it once. See which entry appears in Custom devices. A device that reports only input events may provide no battery interface.

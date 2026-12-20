@@ -1,5 +1,7 @@
 # Windows HID 电量读取
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/drivers.html">🌐 在线文档</a></p>
+
 这里的 Rust 驱动对应 [上游设备协议实现与设备表](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)。协议说明、设备编号和部分测试数据由 krisgfx9 及社区贡献者整理，出处见[上游致谢与各协议文件](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits)。本移植遵循仓库的 [GPL-3.0-or-later](../../LICENSE) 许可。
 
 ## 如何判断设备能否读取

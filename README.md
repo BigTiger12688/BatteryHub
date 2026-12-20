@@ -4,6 +4,8 @@
 
 <h1 align="center">BatteryHub</h1>
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a></p>
+
 <p align="center"><strong>一个托盘图标，一眼看清哪台外设该充电。</strong></p>
 
 <p align="center">
@@ -14,7 +16,8 @@
 <p align="center">
   <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><strong>⬇ 下载 Windows x64 版</strong></a> ·
   <a href="docs/devices.md">🔎 查型号</a> ·
-  <a href="docs/help.md">📖 帮助</a>
+  <a href="docs/help.md">📖 帮助</a> ·
+  <a href="src/lang/README.md">🌐 26 种语言</a>
 </p>
 
 <p align="center">
@@ -25,6 +28,7 @@
 ## 🌟 主要功能
 
 - 🔋 **最低电量优先**　托盘图标始终显示可见设备中最低的在线电量，离线读数不参与比较。
+- 🌐 **[支持 26 种界面语言](src/lang/README.md)**　在设置中切换简体中文、繁體中文、English、日本語、한국어、Deutsch、Français 等。[查看英文界面 →](docs/screenshots-en/dashboard.png)
 - 🖱️ **悬停查看全部设备**　鼠标移到托盘图标上就能展开列表。已连接的设备排在前面，休眠和离线设备保留上次读数。
 - 🎧 **多电池分开显示**　部分耳机能同时查看左耳、右耳和充电盒的电量。猛玛 [LARK A2](docs/lark-a2.md) 的两支麦克风也各有读数。
 - 🔔 **三档低电提醒**　默认在 20%、10%、5% 提醒。可以让鼠标提前提醒，单独关闭耳机的低电通知，或设置充电目标。
@@ -56,19 +60,17 @@
 
 如果系统缺少 [WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，请安装 Evergreen Runtime。
 
-## 🔎 我的设备能用吗？
+## 🔎 怎么确认我的设备能用？
 
-| 设备 | 部分适配型号 | 可以查看 |
-| --- | --- | --- |
-| ⌨️ 键盘 | Keychron Q10 Max、ROG Azoth、AULA F99 MAX | 剩余电量、连接状态、上次读数 |
-| 🖱️ 鼠标 | VGN Dragonfly F2 Master+、雷柏 VT9、HyperX Pulsefire Dart | 电量变化、低电提醒、充电记录 |
-| 🎧 耳机 | AirPods Pro、Sony INZONE Buds、Logitech G735 | 耳机电量，部分型号可分看左右耳和充电盒 |
-| 🎮 手柄 | DualSense、DualShock 4、8BitDo Pro 2 | 百分比或设备提供的电量档位 |
-| 🎙️ 无线麦克风 | Hollyland LARK A2 USB 接收器 | TX1 / TX2 的在线、电量、充电和静音状态 |
+内置驱动已收录 **[82 个品牌、546 个型号与版本 →](docs/devices.md)**。通用协议还能读取清单之外的设备。先连接、唤醒，再按 `F5`，总览中电量正确就可以直接使用。
 
-[按品牌查找型号 →](docs/devices.md)　·　[查看连接方式和固件要求 →](src/hid/README.md)
+| 连接方式 | 如何查看电量 |
+| --- | --- |
+| 🔵 蓝牙 | 在 Windows 中配对并连接。只要系统能读到标准电量，通常无需单独适配。 |
+| 📡 2.4 GHz 接收器 | 插入接收器，切换到对应的无线模式。BatteryHub 会自动匹配内置驱动和设备库。 |
+| 🔌 未识别的 USB 外设 | 打开[自定义设备](docs/custom-devices.md)，从可读的 HID 报告中查找电量，核对后保存。 |
 
-同一型号的不同批次、固件和接收器可能影响读数。通过 Windows 蓝牙或标准电池接口上报电量的设备，即使没列在表里，也可能直接显示。
+同一款设备换用不同接收器、固件或连接方式，能读到的数据可能不同。[查看连接条件与限制 →](src/hid/README.md)
 
 ## 🧩 没收录的设备，自己添加
 

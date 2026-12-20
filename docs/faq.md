@@ -1,5 +1,7 @@
 # BatteryHub 常见问题
 
+<p align="center"><strong>简体中文</strong> · <a href="faq.en.md">English</a> · <a href="faq.zh-TW.md">繁體中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/faq.html">🌐 在线文档</a></p>
+
 ### 为什么设备能打字或移动，列表里却找不到它
 
 先清空总览搜索，选「全部」，再检查「已隐藏」和「设置 → 设备识别」中的忽略列表。唤醒外设后按 F5。如果用的是 USB 接收器，拔插一次，观察「自定义设备」里的名称是否跟着出现。只有按键或移动报告的设备可能没有可用的电量接口。

@@ -1,4 +1,7 @@
 # 使用說明
+
+<p align="center"><a href="help.md">简体中文</a> · <a href="help.en.md">English</a> · <strong>繁體中文</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/help.html">🌐 線上文件</a></p>
+
 ## 快速上手
 
 **先看「裝置總覽」。** 如果已經能看到正確電量，直接使用即可，無需新增自訂裝置、設定 AI 或安裝額外驅動程式。

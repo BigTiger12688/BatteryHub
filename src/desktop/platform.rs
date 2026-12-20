@@ -126,6 +126,11 @@ pub(super) fn help_online(locale: &str) -> io::Result<()> {
 
 pub(super) fn help_reference(topic: &str) -> io::Result<()> {
     let url = match topic {
+        "ai.en.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/ai.en.md",
+        "custom-devices.en.md" => {
+            "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.en.md"
+        }
+        "update.en.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/update.en.md",
         "faq.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.md",
         "faq.zh-TW.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.zh-TW.md",
         "faq.en.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.en.md",

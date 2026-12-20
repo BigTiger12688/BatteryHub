@@ -1,5 +1,7 @@
 # BatteryHub 开发与诊断参考
 
+<p align="center"><strong>简体中文</strong> · <a href="development.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/development.html">🌐 在线文档</a></p>
+
 [项目首页](../README.md) · [使用帮助](help.md) · [常见问题](faq.md) · [自定义设备](custom-devices.md) · [更新与签名](update.md)
 
 ## 命令行

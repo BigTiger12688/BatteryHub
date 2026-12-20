@@ -1,5 +1,7 @@
 # 软件与设备库更新
 
+<p align="center"><strong>简体中文</strong> · <a href="update.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/update.html">🌐 在线文档</a></p>
+
 BatteryHub 有两条独立的更新通道。软件安装需要用户确认。设备库只包含声明式 HID 读取规则，验证通过后可立即生效，无须重装软件或重启。内置的 [设备库](../device-library/library.json) 可以为空，驱动和个人自定义设备仍然工作。
 
 | 设置 | 开启后的行为 |

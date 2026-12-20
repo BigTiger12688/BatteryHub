@@ -43,7 +43,7 @@ export const helpLabels: Record<string, string> = {
 function guide(markdown: string, faq: string) {
   const text = markdown.replace(/\r/g, "").replace(/^\[[^\]]+\]\(faq(?:\.[\w-]+)?\.md\)\s*$/m, "")
   const pages = text.split(/^## /m).slice(1)
-  pages[pages.length - 1] += "\n" + faq.replace(/\r/g, "").split("\n").slice(1).join("\n")
+  pages[pages.length - 1] += "\n" + faq.replace(/\r/g, "").replace(/^[\s\S]*?(?=^### )/m, "")
   return pages.map((page) => page.trim().split("\n").map((line) => line.trim()).filter(Boolean))
 }
 

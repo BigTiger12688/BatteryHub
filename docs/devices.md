@@ -1,5 +1,7 @@
 # 无线设备型号索引
 
+<p align="center"><strong>简体中文</strong> · <a href="devices.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/devices.html">🌐 在线文档</a></p>
+
 [项目首页](../README.md) · [连接条件与限制](../src/hid/README.md) · [自定义设备教程](custom-devices.md) · [常见问题](faq.md)
 
 这里列出 BatteryHub 内置驱动中 **546 个有明确名称的型号与版本**。按 `Ctrl + F` 搜索型号，例如 `Q10 Max`、`H9 II` 或 `LARK A2`。
