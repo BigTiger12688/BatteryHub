@@ -1,0 +1,429 @@
+//! Read only *declared* standard battery usages. USB vendor protocols have
+//! their own allowlist in crate::hid. Never probe power supplies or digitizers.
+use super::{
+    bluetooth::{Group, guess_kind},
+    pnp::{Devices, open, wide_str},
+};
+use crate::Device;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    ptr::{from_ref, null_mut},
+};
+use windows_sys::Win32::{
+    Devices::HumanInterfaceDevice::*,
+    Foundation::GENERIC_READ,
+    System::{IO::DeviceIoControl, Power::*},
+};
+
+struct Collection {
+    handle: OwnedHandle,
+    data: PHIDP_PREPARSED_DATA,
+    caps: HIDP_CAPS,
+}
+
+impl Drop for Collection {
+    fn drop(&mut self) {
+        // SAFETY: new() obtains a unique HidD allocation for every collection.
+        unsafe { HidD_FreePreparsedData(self.data) };
+    }
+}
+
+impl Collection {
+    fn new(path: &str) -> Option<Self> {
+        let handle = open(path, 0)?;
+        let mut data = 0;
+        if !unsafe { HidD_GetPreparsedData(handle.as_raw_handle(), &mut data) } {
+            return None;
+        }
+        let mut collection = Self {
+            handle,
+            data,
+            caps: HIDP_CAPS::default(),
+        };
+        let ok = unsafe { HidP_GetCaps(data, &mut collection.caps) };
+        (ok == HIDP_STATUS_SUCCESS).then_some(collection)
+    }
+
+    fn ids(&self) -> Option<(u16, u16)> {
+        let mut ids = HIDD_ATTRIBUTES {
+            Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+            ..Default::default()
+        };
+        let ok = unsafe { HidD_GetAttributes(self.handle.as_raw_handle(), &mut ids) };
+        ok.then_some((ids.VendorID, ids.ProductID))
+    }
+
+    fn name(&self) -> String {
+        let mut buf = [0_u16; 128];
+        let ok = unsafe {
+            HidD_GetProductString(
+                self.handle.as_raw_handle(),
+                buf.as_mut_ptr().cast(),
+                size_of_val(&buf) as u32,
+            )
+        };
+        let name = wide_str(&buf);
+        if ok && !name.trim().is_empty() && !name.chars().any(char::is_control) {
+            name
+        } else {
+            "Wireless device".into()
+        }
+    }
+
+    fn battery(&self, vid: u16) -> Option<(i32, bool)> {
+        let caps = &self.caps;
+        for (ty, mut count, len) in [
+            (
+                HidP_Feature,
+                caps.NumberFeatureValueCaps,
+                caps.FeatureReportByteLength,
+            ),
+            (
+                HidP_Input,
+                caps.NumberInputValueCaps,
+                caps.InputReportByteLength,
+            ),
+        ] {
+            if count == 0 || len == 0 {
+                continue;
+            }
+            let mut values = vec![HIDP_VALUE_CAPS::default(); count as usize];
+            let result =
+                unsafe { HidP_GetValueCaps(ty, values.as_mut_ptr(), &mut count, self.data) };
+            if result != HIDP_STATUS_SUCCESS {
+                continue;
+            }
+            values.truncate(count as usize);
+            for cap in &values {
+                let usage = match cap.UsagePage {
+                    0x06 => 0x20, // Generic Device Controls / Battery Strength
+                    0x85 => 0x65, // Battery System / Absolute State of Charge
+                    _ => continue,
+                };
+                if !contains_usage(cap, usage) {
+                    continue;
+                }
+                let mut bytes = vec![0_u8; len as usize];
+                bytes[0] = cap.ReportID;
+                let read = if ty == HidP_Feature {
+                    HidD_GetFeature
+                } else {
+                    HidD_GetInputReport
+                };
+                // SAFETY: report ID and buffer length are taken from the same
+                // descriptor as the handle. Both calls read, never write.
+                if !unsafe {
+                    read(
+                        self.handle.as_raw_handle(),
+                        bytes.as_mut_ptr().cast(),
+                        len.into(),
+                    )
+                } {
+                    continue;
+                }
+                let mut report = Report {
+                    data: self.data,
+                    ty,
+                    bytes,
+                };
+                let Some(raw) = report.value(cap, usage) else {
+                    continue;
+                };
+                let charging = report.charging(&values);
+                if let Some(percent) = scale(vid, raw, cap.LogicalMin, cap.LogicalMax)
+                    && (percent > 0 || charging)
+                {
+                    return Some((percent, charging));
+                }
+            }
+        }
+        None
+    }
+}
+
+pub(crate) fn hid_lengths(path: &str) -> Option<(u16, u16, u16)> {
+    let caps = Collection::new(path)?.caps;
+    Some((
+        caps.InputReportByteLength,
+        caps.OutputReportByteLength,
+        caps.FeatureReportByteLength,
+    ))
+}
+
+fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
+    // SAFETY: IsRange selects the active union field in HIDP_VALUE_CAPS.
+    unsafe {
+        if cap.IsRange {
+            let range = cap.Anonymous.Range;
+            (range.UsageMin..=range.UsageMax).contains(&usage)
+        } else {
+            cap.Anonymous.NotRange.Usage == usage
+        }
+    }
+}
+
+fn scale(vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
+    // Apple accessories declare a byte but already report percentages.
+    if vid == 0x05ac || min >= max {
+        return (raw <= 100).then_some(raw as i32);
+    }
+    let (raw, min, max) = (i64::from(raw), i64::from(min), i64::from(max));
+    (min..=max)
+        .contains(&raw)
+        .then(|| ((raw - min) * 100 / (max - min)) as i32)
+}
+
+struct Report {
+    data: PHIDP_PREPARSED_DATA,
+    ty: HIDP_REPORT_TYPE,
+    bytes: Vec<u8>,
+}
+
+impl Report {
+    fn value(&self, cap: &HIDP_VALUE_CAPS, usage: u16) -> Option<u32> {
+        let mut raw = 0;
+        let result = unsafe {
+            HidP_GetUsageValue(
+                self.ty,
+                cap.UsagePage,
+                cap.LinkCollection,
+                usage,
+                &mut raw,
+                self.data,
+                self.bytes.as_ptr(),
+                self.bytes.len() as u32,
+            )
+        };
+        (result == HIDP_STATUS_SUCCESS).then_some(raw)
+    }
+
+    fn charging(&mut self, caps: &[HIDP_VALUE_CAPS]) -> bool {
+        // The battery status flags can be declared as buttons or values.
+        let mut count = unsafe { HidP_MaxUsageListLength(self.ty, 0x85, self.data) }.min(4096);
+        let mut usages = vec![0_u16; count as usize];
+        if count > 0 {
+            let result = unsafe {
+                HidP_GetUsages(
+                    self.ty,
+                    0x85,
+                    0,
+                    usages.as_mut_ptr(),
+                    &mut count,
+                    self.data,
+                    self.bytes.as_mut_ptr(),
+                    self.bytes.len() as u32,
+                )
+            };
+            usages.truncate(if result == HIDP_STATUS_SUCCESS {
+                count as usize
+            } else {
+                0
+            });
+        }
+        let active = |usage| {
+            usages.contains(&usage)
+                || caps.iter().any(|cap| {
+                    cap.UsagePage == 0x85
+                        && cap.ReportID == self.bytes[0]
+                        && contains_usage(cap, usage)
+                        && self.value(cap, usage).is_some_and(|x| x != 0)
+                })
+        };
+        active(0x44) || active(0x46) || (active(0xd0) && !active(0x45))
+    }
+}
+
+#[derive(Default)]
+struct Collections {
+    keyboards: usize,
+    mouse: bool,
+    gamepad: bool,
+    headset: bool,
+    blocked: bool,
+    candidates: Vec<(Collection, u16, u16)>,
+}
+
+impl Collections {
+    fn add(&mut self, item: Collection, vid: u16, pid: u16) {
+        let caps = &item.caps;
+        match (caps.UsagePage, caps.Usage) {
+            (0x0d | 0x84 | 0x85, _) => self.blocked = true,
+            (1, 2) => self.mouse = true,
+            (1, 4 | 5) => self.gamepad = true,
+            (1, 6) => self.keyboards += 1,
+            (0x0b, _) => self.headset = true,
+            _ => {}
+        }
+        if caps.NumberFeatureValueCaps != 0 || caps.NumberInputValueCaps != 0 {
+            self.candidates.push((item, vid, pid));
+        }
+    }
+
+    fn kind(&self) -> Option<&'static str> {
+        if self.gamepad {
+            Some("gamepad")
+        } else if self.keyboards >= 2 || (self.keyboards == 1 && !self.mouse) {
+            Some("keyboard")
+        } else if self.mouse {
+            Some("mouse")
+        } else if self.headset {
+            Some("headset")
+        } else {
+            None
+        }
+    }
+}
+
+pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
+    let mut found = BTreeMap::<String, Device>::new();
+    if let Some(list) = Devices::present(Some(&GUID_DEVICE_BATTERY)) {
+        for (path, node) in list.interfaces(GUID_DEVICE_BATTERY) {
+            let id = node.container(&path);
+            if let Some(device) = battery_class(&path, &id) {
+                found.insert(id, device);
+            }
+        }
+    }
+    let mut groups = BTreeMap::<String, Collections>::new();
+    let mut digitizers = BTreeSet::new();
+    if let Some(list) = Devices::present(Some(&GUID_DEVINTERFACE_HID)) {
+        for (path, node) in list.interfaces(GUID_DEVINTERFACE_HID) {
+            let Some(item) = Collection::new(&path) else {
+                continue;
+            };
+            let Some((vid, pid)) = item.ids() else {
+                continue;
+            };
+            if item.caps.UsagePage == 0x0d {
+                digitizers.insert((vid, pid));
+            }
+            groups
+                .entry(node.container(&path))
+                .or_default()
+                .add(item, vid, pid);
+        }
+    }
+    for (id, group) in groups {
+        let kind = group.kind();
+        if let Some(bt) = bluetooth.get_mut(&id) {
+            bt.infer_kind(kind);
+            if !bt.allow_hid() {
+                continue;
+            }
+        }
+        if group.blocked || found.contains_key(&id) {
+            continue;
+        }
+        for (item, vid, pid) in group.candidates {
+            if digitizers.contains(&(vid, pid)) || crate::hid::matched(vid, pid) {
+                continue;
+            }
+            if let Some((percent, charging)) = item.battery(vid) {
+                let name = item.name();
+                let bt = bluetooth.remove(&id).is_some();
+                let device = Device {
+                    key: if bt {
+                        format!("bt:{id}")
+                    } else {
+                        format!("hid:{vid:04x}:{pid:04x}:{id}")
+                    },
+                    kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
+                    name,
+                    via: if bt { "Bluetooth" } else { "HID" }.into(),
+                    percent,
+                    charging,
+                    ..Device::default()
+                };
+                found.insert(id, device);
+                break;
+            }
+        }
+    }
+    found.into_values().collect()
+}
+
+fn battery_class(path: &str, id: &str) -> Option<Device> {
+    // Restrict the battery class to known USB peripherals, excluding PCs and UPSes.
+    if !path.to_ascii_lowercase().contains("vid_3654&pid_4a55") {
+        return None;
+    }
+    let handle = open(path, GENERIC_READ)?;
+    let tag: u32 = unsafe { ioctl(&handle, IOCTL_BATTERY_QUERY_TAG, &0_u32)? };
+    if tag == BATTERY_TAG_INVALID {
+        return None;
+    }
+    let query = BATTERY_QUERY_INFORMATION {
+        BatteryTag: tag,
+        InformationLevel: BatteryInformation,
+        ..Default::default()
+    };
+    let wait = BATTERY_WAIT_STATUS {
+        BatteryTag: tag,
+        ..Default::default()
+    };
+    // SAFETY: these battery IOCTLs accept and return the indicated C structs.
+    let info: BATTERY_INFORMATION =
+        unsafe { ioctl(&handle, IOCTL_BATTERY_QUERY_INFORMATION, &query)? };
+    let status: BATTERY_STATUS = unsafe { ioctl(&handle, IOCTL_BATTERY_QUERY_STATUS, &wait)? };
+    let full = info.FullChargedCapacity;
+    if full == 0 || full == BATTERY_UNKNOWN_CAPACITY || status.Capacity == BATTERY_UNKNOWN_CAPACITY
+    {
+        return None;
+    }
+    let full = u64::from(full);
+    let percent = (u64::from(status.Capacity) * 100 + full / 2) / full;
+    Some(Device {
+        key: format!("hidbatt:3654:4a55:{id}"),
+        name: "QCY H3 Pro".into(),
+        kind: "headset".into(),
+        via: "USB cable".into(),
+        percent: percent.min(100) as i32,
+        charging: status.PowerState & BATTERY_CHARGING != 0,
+        millivolts: i32::try_from(status.Voltage).unwrap_or(0),
+        ..Device::default()
+    })
+}
+
+/// Caller must use the correct input and output POD structures for the IOCTL.
+unsafe fn ioctl<I, O: Default>(handle: &OwnedHandle, code: u32, input: &I) -> Option<O> {
+    let mut out = O::default();
+    let mut bytes = 0;
+    let ok = unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            code,
+            from_ref(input).cast(),
+            size_of::<I>() as u32,
+            std::ptr::from_mut(&mut out).cast(),
+            size_of::<O>() as u32,
+            &mut bytes,
+            null_mut(),
+        )
+    };
+    (ok != 0 && bytes as usize == size_of::<O>()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hid_levels_respect_declared_ranges_and_apple_quirk() {
+        assert_eq!(scale(0x05ac, 85, 0, 255), Some(85));
+        assert_eq!(scale(0x1234, 128, 0, 255), Some(50));
+        assert_eq!(scale(0x1234, 50, 20, 80), Some(50));
+        assert_eq!(scale(0x1234, 255, 0, 100), None);
+        assert_eq!(scale(0x1234, 1, 0, 0), Some(1));
+    }
+
+    #[test]
+    fn keyboard_with_extra_mouse_collection() {
+        let group = Collections {
+            keyboards: 2,
+            mouse: true,
+            ..Default::default()
+        };
+        assert_eq!(group.kind(), Some("keyboard"));
+    }
+}

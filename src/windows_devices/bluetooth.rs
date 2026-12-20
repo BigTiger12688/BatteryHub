@@ -1,0 +1,316 @@
+//! Windows caches HFP and BLE Battery Service readings on PnP nodes. A paired
+//! headset can have a dozen of these, and only a *service* node has its level.
+//! Group by physical container, never by friendly name.
+use super::pnp::Devices;
+use crate::Device;
+use std::collections::BTreeMap;
+use windows_sys::{
+    Win32::{Devices::Properties::*, Foundation::DEVPROPKEY},
+    core::GUID,
+};
+
+// See upstream src/drivers/generic.cpp for the Bluetooth PnP property keys.
+const BATTERY: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
+    pid: 2,
+};
+const CONNECTED: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x83da6326_97a6_4088_9453_a1923f573b29),
+    pid: 15,
+};
+const CLASS: DEVPROPKEY = DEVPROPKEY {
+    fmtid: GUID::from_u128(0x2bd67d8b_8beb_48d5_87e0_6cda3428040a),
+    pid: 10,
+};
+
+fn class_kind(class: u32) -> Option<&'static str> {
+    let minor = (class >> 2) & 63;
+    match (class >> 8) & 31 {
+        2 => Some("phone"),
+        4 => Some("headset"),
+        5 if matches!(minor & 15, 1 | 2) => Some("gamepad"),
+        5 if minor >> 4 == 1 => Some("keyboard"),
+        5 if minor >> 4 == 2 => Some("mouse"),
+        _ => None,
+    }
+}
+
+fn category_kind(category: &str) -> Option<&'static str> {
+    match category {
+        "Input.Keyboard" => Some("keyboard"),
+        "Input.Mouse" => Some("mouse"),
+        "Input.Gaming" => Some("gamepad"),
+        c if c.starts_with("Communication.Phone") => Some("phone"),
+        c if c.starts_with("Communication.Headset") || c.starts_with("Audio.Headphone") => {
+            Some("headset")
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn guess_kind(name: &str) -> &'static str {
+    let name = name.to_lowercase();
+    for (kind, words) in [
+        ("keyboard", &["keyboard", "keychron", "键盘"][..]),
+        ("mouse", &["mouse", "trackball", "鼠标"]),
+        (
+            "headset",
+            &[
+                "headset",
+                "headphone",
+                "buds",
+                "airpods",
+                "earphone",
+                "耳机",
+            ],
+        ),
+        ("gamepad", &["controller", "xbox", "gamepad", "手柄"]),
+        ("phone", &["iphone", "手机"]),
+    ] {
+        if words.iter().any(|word| name.contains(word)) {
+            return kind;
+        }
+    }
+    "other"
+}
+
+#[derive(Default)]
+pub(super) struct Group {
+    classic: bool,
+    ble: bool,
+    name: String,
+    kind: Option<&'static str>,
+    online: Option<bool>,
+    pub(super) addresses: Vec<u64>,
+    pub(super) apple_model: Option<u16>,
+    pub(super) parts: Option<super::earbuds::Parts>,
+    // Prefer services explicitly connected over unknown, then disconnected.
+    battery: Option<(u8, u8, String)>,
+}
+
+impl Group {
+    pub(super) fn audio_target(&self) -> bool {
+        self.connected() == Some(true)
+            && (self.apple_model.is_some()
+                || self.kind.unwrap_or_else(|| guess_kind(&self.name)) == "headset")
+    }
+
+    fn main(&mut self, name: String, online: Option<bool>, kind: Option<&'static str>) {
+        if (self.name.is_empty() || online == Some(true)) && !name.is_empty() {
+            self.name = name;
+        }
+        if let Some(live) = online {
+            self.online = Some(live || self.online.unwrap_or(false));
+        }
+        self.kind = kind.or(self.kind);
+    }
+
+    fn reading(&mut self, name: String, online: Option<bool>, level: u8) {
+        // A zero in this generic Windows property is commonly an uninitialised
+        // field. Never raise an empty-battery alert from it.
+        if level > 100 {
+            return;
+        }
+        let rank = match (level, online) {
+            (0, _) => 0,
+            (_, Some(false)) => 1,
+            (_, None) => 2,
+            (_, Some(true)) => 3,
+        };
+        if self.battery.as_ref().is_none_or(|b| b.0 < rank) {
+            self.battery = Some((rank, level, name));
+        }
+    }
+
+    fn connected(&self) -> Option<bool> {
+        // HFP can be idle while A2DP is playing. The main BT node always wins.
+        self.online.or_else(|| match self.battery.as_ref()?.0 {
+            1 => Some(false),
+            3 => Some(true),
+            _ => None,
+        })
+    }
+
+    pub fn allow_hid(&self) -> bool {
+        self.connected() == Some(true) && self.battery.as_ref().is_none_or(|b| b.1 == 0)
+    }
+
+    pub fn infer_kind(&mut self, kind: Option<&'static str>) {
+        self.kind = self.kind.or(kind);
+    }
+
+    pub fn summary(&self) -> String {
+        let link = match (self.classic, self.ble) {
+            (true, true) => "Classic + BLE",
+            (true, false) => "Classic",
+            _ => "BLE",
+        };
+        let state = match self.connected() {
+            Some(true) => "online",
+            Some(false) => "offline",
+            None => "unknown",
+        };
+        let battery = match self.battery.as_ref() {
+            Some((_, 0, _)) => "unknown".into(),
+            Some((_, n, _)) => format!("{n}%"),
+            None => "unavailable".into(),
+        };
+        format!(
+            "{link} {} {state}, cached battery {battery}",
+            self.kind.unwrap_or("other")
+        )
+    }
+
+    pub fn device(self, id: String) -> Option<Device> {
+        let connected = self.connected().unwrap_or(false);
+        if self.battery.is_none() && self.parts.is_none() {
+            return None;
+        }
+        let (_, level, fallback) = self.battery.unwrap_or_default();
+        let name = if !self.name.is_empty() {
+            self.name
+        } else if fallback.is_empty() {
+            "Bluetooth device".into()
+        } else {
+            [
+                " Hands-Free AG",
+                " Hands-Free",
+                " Avrcp Transport",
+                " Stereo",
+                " Audio Gateway",
+            ]
+            .iter()
+            .find_map(|suffix| fallback.strip_suffix(suffix))
+            .unwrap_or(&fallback)
+            .to_owned()
+        };
+        let mut device = Device {
+            key: format!("bt:{id}"),
+            kind: self.kind.unwrap_or_else(|| guess_kind(&name)).into(),
+            name,
+            via: "Bluetooth".into(),
+            connected,
+            percent: if level == 0 { -1 } else { level.into() },
+            ..Device::default()
+        };
+        if let Some(parts) = self.parts {
+            parts.apply(&mut device);
+        }
+        Some(device)
+    }
+}
+
+pub(super) fn enumerate() -> BTreeMap<String, Group> {
+    let mut groups = BTreeMap::<String, Group>::new();
+    let Some(list) = Devices::present(None) else {
+        return groups;
+    };
+    for node in list.nodes() {
+        let Some(instance) = node.instance() else {
+            continue;
+        };
+        let classic = instance.starts_with("BTHENUM\\");
+        if !classic && !instance.starts_with("BTHLE\\") && !instance.starts_with("BTHLEDEVICE\\") {
+            continue;
+        }
+        let main = instance.starts_with("BTHENUM\\DEV_") || instance.starts_with("BTHLE\\DEV_");
+        let level = node.value::<1>(BATTERY, DEVPROP_TYPE_BYTE);
+        // Apple exposes its model id on the Classic service node, which can
+        // precede the main node in SetupAPI enumeration.
+        let model = instance
+            .split_once("_VID&0001004C_PID&")
+            .and_then(|(_, tail)| u16::from_str_radix(tail.get(..4)?, 16).ok())
+            .filter(|pid| pid >> 8 == 0x20);
+        if !main && level.is_none() && model.is_none() {
+            continue;
+        }
+        let group = groups.entry(node.container(&instance)).or_default();
+        group.classic |= classic;
+        group.ble |= !classic;
+        group.apple_model = model.or(group.apple_model);
+        if main
+            && let Some((_, tail)) = instance.split_once("\\DEV_")
+            && let Some(addr) = tail.get(..12).and_then(|s| u64::from_str_radix(s, 16).ok())
+            && addr != 0
+        {
+            group.addresses.push(addr);
+        }
+        let online = node
+            .value::<1>(CONNECTED, DEVPROP_TYPE_BOOLEAN)
+            .or_else(|| node.value::<1>(DEVPKEY_DeviceContainer_IsConnected, DEVPROP_TYPE_BOOLEAN))
+            .map(|[x]| x != 0);
+        let name = node
+            .string(DEVPKEY_Device_FriendlyName)
+            .or_else(|| node.string(DEVPKEY_Device_DeviceDesc))
+            .unwrap_or_default();
+        if main {
+            let kind = node
+                .value(CLASS, DEVPROP_TYPE_UINT32)
+                .map(u32::from_le_bytes)
+                .and_then(class_kind)
+                .or_else(|| {
+                    node.string(DEVPKEY_DeviceContainer_Category)
+                        .as_deref()
+                        .and_then(category_kind)
+                });
+            group.main(name.clone(), online, kind);
+        }
+        if let Some([pct]) = level.filter(|_| !node.has_problem()) {
+            group.reading(name, online, pct);
+        }
+    }
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bt_service_can_be_idle_while_audio_is_online() {
+        for order in [[false, true], [true, false]] {
+            let mut g = Group::default();
+            g.reading("Music Hands-Free AG".into(), Some(false), 47);
+            for state in order {
+                g.main("Music".into(), Some(state), Some("headset"));
+            }
+            let d = g.device("id".into()).unwrap();
+            assert_eq!(d.name, "Music");
+            assert_eq!(d.percent, 47);
+            assert!(d.connected);
+        }
+    }
+
+    #[test]
+    fn bt_disconnected_main_overrides_cached_services() {
+        let mut g = Group::default();
+        g.main(String::new(), Some(false), None);
+        g.reading("Keys Stereo".into(), Some(true), 55);
+        g.reading(String::new(), Some(false), 90);
+        g.reading(String::new(), Some(true), 255);
+        assert!(!g.allow_hid());
+        let d = g.device("id".into()).unwrap();
+        assert_eq!(d.name, "Keys");
+        assert_eq!(d.percent, 55);
+        assert!(!d.connected);
+    }
+
+    #[test]
+    fn zero_does_not_create_false_empty_alerts() {
+        let mut g = Group::default();
+        g.reading("Test".into(), Some(true), 0);
+        assert_eq!(g.device("id".into()).unwrap().percent, -1);
+    }
+
+    #[test]
+    fn classify_classic_and_ble_devices() {
+        assert_eq!(class_kind(0x0540), Some("keyboard"));
+        assert_eq!(class_kind(0x0580), Some("mouse"));
+        assert_eq!(class_kind(0x0504), Some("gamepad"));
+        assert_eq!(class_kind(0x0400), Some("headset"));
+        assert_eq!(class_kind(0x0200), Some("phone"));
+        assert_eq!(category_kind("Audio.Headphone"), Some("headset"));
+        assert_eq!(category_kind("Input.Keyboard"), Some("keyboard"));
+        assert_eq!(guess_kind("蓝牙鼠标"), "mouse");
+    }
+}

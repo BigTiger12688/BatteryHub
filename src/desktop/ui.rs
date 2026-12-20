@@ -1,0 +1,639 @@
+use super::*;
+use batteryhub::history::Summary;
+use draw::*;
+
+fn timestamp(time: i64, fmt: &str) -> String {
+    chrono::DateTime::from_timestamp(time, 0)
+        .map(|t| t.with_timezone(&Local).format(fmt).to_string())
+        .unwrap_or_default()
+}
+
+impl App {
+    fn status(&self, d: &Device) -> &'static str {
+        if !d.connected {
+            self.t("已断开", "Offline")
+        } else if d.asleep {
+            self.t("休眠 · 上次读数", "Asleep · cached")
+        } else if d.charging && d.percent == 100 {
+            self.t("已充满", "Full")
+        } else if d.charging {
+            self.t("充电中", "Charging")
+        } else if d.percent < 0 {
+            self.t("无读数", "Unknown")
+        } else if d.percent <= 20 {
+            self.t("低电量", "Low")
+        } else {
+            self.t("已连接", "Connected")
+        }
+    }
+    pub(super) fn dashboard(&self, c: &mut Canvas) {
+        let p = c.palette;
+        let t = |zh, en| self.t(zh, en);
+        let m = &self.monitor;
+        c.round(22, 20, 36, 36, 11, BLUE);
+        c.glyph([22, 20, 36, 36], "\u{e945}", 24, WHITE);
+        c.text([69, 16, 178, 42], "BatteryHub", 23, true, p.ink, LEFT);
+        if m.demo {
+            c.round(225, 25, 82, 25, 8, p.tint);
+            c.text(
+                [225, 25, 82, 25],
+                t("演示数据", "Demo"),
+                12,
+                true,
+                p.accent,
+                CENTER,
+            );
+        }
+        let updated = if self.poll.is_some() {
+            t("正在检测设备…", "Checking devices…").to_string()
+        } else if m.updated == 0 {
+            String::new()
+        } else {
+            format!(
+                "{}  {}",
+                t("更新于", "Updated"),
+                timestamp(m.updated, "%H:%M:%S")
+            )
+        };
+        c.text([318, 19, 277, 38], &updated, 13, false, p.muted, RIGHT);
+        c.button(
+            [613, 20, 98, 36],
+            t("刷新", "Refresh"),
+            true,
+            Action::Refresh,
+        );
+        c.button(
+            [721, 20, 98, 36],
+            t("设置", "Settings"),
+            false,
+            Action::Settings,
+        );
+        c.round(20, 76, 256, 440, 15, p.panel);
+        c.text(
+            [39, 88, 146, 30],
+            t("我的设备", "My devices"),
+            16,
+            true,
+            p.ink,
+            LEFT,
+        );
+        let count = m.devices.iter().filter(|d| d.connected).count();
+        c.text(
+            [181, 88, 75, 30],
+            &format!("{count} {}", t("在线", "online")),
+            12,
+            false,
+            p.muted,
+            RIGHT,
+        );
+        if m.devices.is_empty() {
+            c.glyph([36, 199, 224, 54], "\u{e7f4}", 32, p.muted);
+            c.text(
+                [35, 260, 226, 30],
+                if self.poll.is_some() {
+                    t("正在查找设备", "Scanning…")
+                } else {
+                    t("未发现可读取的设备", "No devices found")
+                },
+                14,
+                true,
+                p.ink,
+                CENTER,
+            );
+            if !m.demo {
+                c.button(
+                    [75, 309, 142, 34],
+                    t("查看诊断报告", "Diagnostics"),
+                    false,
+                    Action::Report,
+                )
+            }
+        }
+        let offset = self.offset.min(m.devices.len().saturating_sub(5));
+        for (i, d) in m.devices.iter().enumerate().skip(offset).take(5) {
+            let y = 130 + (i - offset) as i32 * 68;
+            let active = self.current().is_some_and(|x| x.key == d.key)
+                && !matches!(self.page, Action::Mixer | Action::Compare);
+            let hover = c.hit([31, y, 234, 62], Action::Select(i));
+            if active || hover {
+                c.round(31, y, 234, 62, 10, if active { p.tint } else { p.soft })
+            }
+            let color = p.charge(d, self.settings().brand);
+            c.glyph(
+                [38, y + 8, 35, 33],
+                symbol(d),
+                21,
+                if active { p.accent } else { p.muted },
+            );
+            c.text(
+                [78, y + 5, 122, 26],
+                self.settings().name(d),
+                13,
+                true,
+                if active { p.accent } else { p.ink },
+                LEFT,
+            );
+            c.text(
+                [198, y + 5, 57, 26],
+                &d.display_level().replace("⚡ ", "").replace("✓ ", ""),
+                13,
+                true,
+                color,
+                RIGHT,
+            );
+            let hidden = self.settings().pref(&d.key).hidden;
+            c.text(
+                [78, y + 27, 174, 23],
+                if hidden {
+                    t("已隐藏", "Hidden")
+                } else {
+                    self.status(d)
+                },
+                12,
+                false,
+                p.muted,
+                LEFT,
+            );
+            c.round(78, y + 51, 175, 3, 2, p.border);
+            c.round(78, y + 51, 175 * d.percent.max(0) / 100, 3, 2, color);
+        }
+        if m.devices.len() > 5 {
+            c.button([34, 478, 52, 26], "▲", false, Action::Scroll(-1));
+            c.text(
+                [90, 478, 112, 26],
+                &format!("{} – {} / {}", offset + 1, offset + 5, m.devices.len()),
+                12,
+                false,
+                p.muted,
+                CENTER,
+            );
+            c.button([210, 478, 52, 26], "▼", false, Action::Scroll(1));
+        }
+        c.round(290, 76, 530, 440, 15, p.panel);
+        if self.page == Action::Mixer {
+            self.mixer(c)
+        } else if self.page == Action::Compare {
+            self.compare(c, offset)
+        } else if let Some(d) = self.current() {
+            self.details(c, d)
+        } else {
+            c.glyph([310, 185, 490, 60], "\u{e945}", 42, p.accent);
+            c.text(
+                [310, 254, 490, 32],
+                t("等待外设上报电量", "Waiting for a battery reading"),
+                18,
+                true,
+                p.ink,
+                CENTER,
+            );
+            c.text(
+                [310, 293, 490, 32],
+                t(
+                    "唤醒鼠标或键盘，确认接收器或蓝牙已连接后刷新。",
+                    "Wake your device, check the connection and refresh.",
+                ),
+                13,
+                false,
+                p.muted,
+                CENTER,
+            );
+        }
+        let tabs = [
+            (Action::Details, t("电量趋势", "History")),
+            (Action::Sessions, t("充电记录", "Charging")),
+            (Action::Compare, t("设备对比", "Compare")),
+            (Action::Mixer, t("应用音量", "Mixer")),
+        ];
+        for (i, (a, label)) in tabs.into_iter().enumerate() {
+            if a == Action::Mixer && m.demo {
+                continue;
+            }
+            let x = 20 + 104 * i as i32;
+            let hovered = c.hit([x, 523, 98, 30], a);
+            if self.page == a || hovered {
+                c.round(x, 523, 98, 30, 8, p.tint)
+            }
+            c.text(
+                [x, 523, 98, 30],
+                label,
+                13,
+                self.page == a,
+                if self.page == a { p.accent } else { p.muted },
+                CENTER,
+            );
+        }
+        let footer = if let Some(e) = &m.error {
+            e.as_str()
+        } else if !m.settings.record {
+            t("历史记录已暂停", "Recording paused")
+        } else {
+            t(
+                "关闭窗口后继续在托盘运行",
+                "Closing the window keeps monitoring in the tray",
+            )
+        };
+        c.text(
+            [438, 522, 379, 32],
+            footer,
+            12,
+            false,
+            if m.error.is_some() { p.danger } else { p.muted },
+            RIGHT,
+        );
+    }
+
+    fn details(&self, c: &mut Canvas, d: &Device) {
+        let p = c.palette;
+        let t = |a, b| self.t(a, b);
+        let now = if self.monitor.demo {
+            self.monitor.updated
+        } else {
+            Utc::now().timestamp()
+        };
+        let summary = self.monitor.history.summary(d, now, self.days);
+        if self.edit.is_null() {
+            c.text(
+                [314, 94, 371, 36],
+                self.settings().name(d),
+                20,
+                true,
+                p.ink,
+                LEFT,
+            );
+            c.button(
+                [691, 96, 106, 32],
+                t("设备设置", "Device"),
+                false,
+                Action::Options,
+            );
+        } else {
+            c.button([641, 97, 72, 34], t("保存", "Save"), true, Action::Save);
+            c.button(
+                [723, 97, 74, 34],
+                t("取消", "Cancel"),
+                false,
+                Action::Cancel,
+            );
+        }
+        let voltage = if d.millivolts > 0 {
+            format!("   ·   {} mV", d.millivolts)
+        } else {
+            String::new()
+        };
+        let link = if !self.en && d.via == "2.4 GHz receiver" {
+            "2.4 GHz 接收器"
+        } else {
+            &d.via
+        };
+        c.text(
+            [315, 134, 480, 24],
+            &format!("{}   ·   {}{}", link, self.status(d), voltage),
+            13,
+            false,
+            p.muted,
+            LEFT,
+        );
+        let color = p.charge(d, self.settings().brand);
+        let level = d.display_level().replace("⚡ ", "").replace("✓ ", "");
+        c.text(
+            [312, 158, 180, 62],
+            &level,
+            if level.len() > 6 { 28 } else { 40 },
+            true,
+            color,
+            LEFT,
+        );
+        let target = self
+            .settings()
+            .pref(&d.key)
+            .threshold
+            .unwrap_or(self.settings().threshold);
+        let extra = if !d.detail.is_empty() {
+            d.detail.clone()
+        } else if let Some(mins) = summary.minutes_to_full {
+            format!("{} {mins} min", t("预计充满还需", "Until full"))
+        } else if let Some(hours) = summary.remaining_hours {
+            format!("{} {hours:.1} h", t("预计可用", "Estimated remaining"))
+        } else if target > 0 {
+            format!("{}  {target}%", t("低电量提醒", "Low battery alert"))
+        } else {
+            t("低电量提醒已关闭", "Low battery alerts off").to_string()
+        };
+        c.text([455, 170, 340, 36], &extra, 13, false, p.muted, RIGHT);
+        c.round(315, 223, 480, 7, 4, p.soft);
+        c.round(315, 223, 480 * d.percent.max(0) / 100, 7, 4, color);
+        c.text(
+            [315, 245, 180, 32],
+            if self.page == Action::Sessions {
+                t("充电记录", "Charging sessions")
+            } else {
+                t("电量趋势", "Battery history")
+            },
+            16,
+            true,
+            p.ink,
+            LEFT,
+        );
+        for (i, (days, txt)) in [
+            (1, t("24 小时", "24h")),
+            (7, t("7 天", "7d")),
+            (30, t("30 天", "30d")),
+        ]
+        .iter()
+        .enumerate()
+        {
+            c.button(
+                [568 + i as i32 * 78, 246, 71, 30],
+                txt,
+                self.days == *days,
+                Action::Days(*days),
+            )
+        }
+        if self.page == Action::Sessions {
+            if summary.sessions.is_empty() {
+                c.text(
+                    [315, 338, 480, 52],
+                    t(
+                        "这段时间内没有充电记录",
+                        "No charging sessions in this period",
+                    ),
+                    14,
+                    false,
+                    p.muted,
+                    CENTER,
+                )
+            }
+            for (i, s) in summary.sessions.iter().take(5).enumerate() {
+                let y = 293 + i as i32 * 39;
+                c.text(
+                    [315, y, 152, 36],
+                    &timestamp(s.start, "%m/%d  %H:%M"),
+                    13,
+                    false,
+                    p.muted,
+                    LEFT,
+                );
+                c.text(
+                    [471, y, 140, 36],
+                    &format!("{}%  →  {}%", s.from, s.to),
+                    14,
+                    true,
+                    p.ink,
+                    LEFT,
+                );
+                c.text(
+                    [610, y, 88, 36],
+                    &format!("{} min", (s.end - s.start).max(0) / 60),
+                    12,
+                    false,
+                    p.muted,
+                    RIGHT,
+                );
+                c.text(
+                    [700, y, 95, 36],
+                    if s.active {
+                        t("充电中", "Charging")
+                    } else if s.completed {
+                        t("已充满", "Full")
+                    } else {
+                        t("已结束", "Ended")
+                    },
+                    12,
+                    false,
+                    p.ok,
+                    RIGHT,
+                );
+            }
+        } else {
+            self.chart(c, &summary, now)
+        }
+    }
+    fn chart(&self, c: &mut Canvas, s: &Summary, now: i64) {
+        let t = |a, b| self.t(a, b);
+        let p = c.palette;
+        let left = 352;
+        let width = 434;
+        let top = 298;
+        let h = 104;
+        let since = now - self.days * 86400;
+        for k in 0..=2 {
+            let y = top + h * k / 2;
+            c.text(
+                [308, y - 11, 36, 22],
+                &format!("{}%", 100 - k * 50),
+                11,
+                false,
+                p.muted,
+                RIGHT,
+            );
+            c.fill(left, y, width, 1, p.border);
+        }
+        let mut last = None;
+        for point in &s.points {
+            let x = left + ((point.time - since) * i64::from(width) / (now - since)) as i32;
+            let y = top + h - point.percent * h / 100;
+            let col = if point.charging { p.ok } else { p.accent };
+            if let Some(a) = last
+                && !point.gap
+            {
+                c.line(a, (x, y), 2, col)
+            }
+            if s.count <= 64 || point.gap || last.is_none() {
+                c.round(x - 2, y - 2, 4, 4, 2, col)
+            }
+            last = Some((x, y))
+        }
+        if let Some((x, y)) = last {
+            c.round(x - 4, y - 4, 8, 8, 4, p.accent)
+        }
+        if s.count < 2 {
+            let empty = if !self.settings().record {
+                t("记录已暂停", "Recording paused")
+            } else if s.count == 0 {
+                t("暂无有效电量样本", "No battery samples yet")
+            } else {
+                t(
+                    "已记录首个样本，等待下一次采样",
+                    "First sample saved. Waiting for more data.",
+                )
+            };
+            c.round(398, 333, 340, 34, 8, p.panel);
+            c.text([398, 333, 340, 34], empty, 13, false, p.muted, CENTER);
+        }
+        for i in 0..=4 {
+            let time = since + (now - since) * i / 4;
+            let label = if i == 4 {
+                t("现在", "Now").to_owned()
+            } else {
+                timestamp(time, if self.days == 1 { "%H:%M" } else { "%m/%d" })
+            };
+            c.text(
+                [left + width * i as i32 / 4 - 26, 410, 52, 20],
+                &label,
+                11,
+                false,
+                p.muted,
+                CENTER,
+            )
+        }
+        let pct = |value: Option<i32>| value.map_or("—".into(), |x| format!("{x}%"));
+        let values = [
+            (t("最低", "Min"), pct(s.min)),
+            (t("最高", "Max"), pct(s.max)),
+            (
+                t("变化", "Change"),
+                s.change.map_or("—".into(), |v| format!("{v:+}%")),
+            ),
+            (t("样本数", "Samples"), s.count.to_string()),
+        ];
+        c.round(314, 446, 482, 54, 10, p.soft);
+        for (i, (label, value)) in values.iter().enumerate() {
+            let x = 315 + i as i32 * 120;
+            if i > 0 {
+                c.fill(x, 457, 1, 30, p.border)
+            }
+            c.text([x, 450, 120, 18], label, 11, false, p.muted, CENTER);
+            c.text([x, 468, 120, 26], value, 15, true, p.ink, CENTER);
+        }
+    }
+    fn compare(&self, c: &mut Canvas, offset: usize) {
+        let p = c.palette;
+        c.text(
+            [315, 96, 440, 36],
+            self.t("设备对比", "Device comparison"),
+            20,
+            true,
+            p.ink,
+            LEFT,
+        );
+        c.text(
+            [315, 142, 210, 24],
+            self.t("设备", "Device"),
+            13,
+            false,
+            p.muted,
+            LEFT,
+        );
+        c.text(
+            [524, 142, 130, 24],
+            self.t("每小时消耗", "Drain / hour"),
+            13,
+            false,
+            p.muted,
+            RIGHT,
+        );
+        c.text(
+            [656, 142, 138, 24],
+            self.t("满电续航估计", "Full runtime"),
+            13,
+            false,
+            p.muted,
+            RIGHT,
+        );
+        for (i, d) in self.monitor.devices.iter().enumerate().skip(offset).take(5) {
+            let y = 178 + (i - offset) as i32 * 55;
+            let s = self.monitor.history.summary(d, self.monitor.updated, 7);
+            let hover = c.hit([310, y, 490, 54], Action::Select(i));
+            if hover {
+                c.round(310, y, 490, 54, 8, p.tint)
+            }
+            c.text(
+                [315, y, 210, 52],
+                self.settings().name(d),
+                14,
+                true,
+                p.ink,
+                LEFT,
+            );
+            c.text(
+                [524, y, 130, 52],
+                &s.percent_per_hour
+                    .map_or("—".into(), |x| format!("{x:.2}%")),
+                14,
+                true,
+                p.ink,
+                RIGHT,
+            );
+            c.text(
+                [656, y, 138, 52],
+                &s.full_hours.map_or("—".into(), |x| format!("{x:.1} h")),
+                14,
+                true,
+                p.ink,
+                RIGHT,
+            );
+            c.fill(315, y + 53, 480, 1, p.border);
+        }
+        c.text(
+            [315, 462, 482, 34],
+            self.t(
+                "样本不足或设备正在充电时，暂不估算续航。",
+                "Estimates require a stable discharge history.",
+            ),
+            12,
+            false,
+            p.muted,
+            LEFT,
+        );
+    }
+    fn mixer(&self, c: &mut Canvas) {
+        let p = c.palette;
+        c.text(
+            [315, 96, 440, 36],
+            self.t("应用音量", "App volumes"),
+            20,
+            true,
+            p.ink,
+            LEFT,
+        );
+        if self.audio.sessions.is_empty() {
+            c.text(
+                [315, 243, 482, 36],
+                self.t("暂无音频会话", "No audio sessions"),
+                14,
+                false,
+                p.muted,
+                CENTER,
+            )
+        }
+        for (i, s) in self.audio.sessions.iter().take(7).enumerate() {
+            let y = 151 + i as i32 * 49;
+            let name = match s.key.as_str() {
+                "master" => self.t("主音量", "Master"),
+                "system" => self.t("系统声音", "System sounds"),
+                _ => &s.name,
+            };
+            c.text([315, y, 150, 36], name, 14, true, p.ink, LEFT);
+            let volume = s.volume.clamp(0, 100);
+            c.hit([480, y, 200, 36], Action::Volume(i, volume));
+            c.round(480, y + 15, 200, 6, 3, p.border);
+            c.round(
+                480,
+                y + 15,
+                volume * 2,
+                6,
+                3,
+                if s.muted { p.muted } else { p.accent },
+            );
+            c.round(473 + volume * 2, y + 11, 14, 14, 7, p.accent);
+            c.text(
+                [687, y, 45, 36],
+                &format!("{volume}"),
+                13,
+                true,
+                p.ink,
+                CENTER,
+            );
+            c.button(
+                [734, y + 1, 65, 34],
+                if s.muted {
+                    self.t("恢复", "Unmute")
+                } else {
+                    self.t("静音", "Mute")
+                },
+                s.muted,
+                Action::Mute(i),
+            );
+        }
+    }
+}

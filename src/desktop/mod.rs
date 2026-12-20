@@ -1,0 +1,843 @@
+//! Native Windows shell. All HWNDs, drawing and notification icons belong to
+//! the message thread. Device queries run in a separate worker.
+mod draw;
+mod menu;
+mod tray;
+mod ui;
+use batteryhub::{
+    Device,
+    alerts::Alert,
+    monitor::{Monitor, Settings, data_dir},
+};
+use chrono::{Local, Utc};
+use std::{
+    cell::RefCell,
+    io,
+    path::Path,
+    ptr::{null, null_mut},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+use winreg::{RegKey, enums::*};
+
+const TRAY: u32 = WM_APP + 1;
+const ACTIVATE: u32 = WM_APP + 2;
+const EXIT: u32 = WM_APP + 3;
+const POLLED: u32 = WM_APP + 4;
+const REFRESH: u32 = WM_APP + 5;
+const WIDTH: i32 = 840;
+const HEIGHT: i32 = 560;
+const STRIP_CLASS: &str = "BatteryHub.Rust.Strip";
+fn class(demo: bool) -> &'static str {
+    if demo {
+        "BatteryHub.Rust.Demo"
+    } else {
+        "BatteryHub.Rust.Monitor"
+    }
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+fn point(lp: LPARAM) -> (i32, i32) {
+    (lp as i16 as i32, (lp >> 16) as i16 as i32)
+}
+fn dpi(hwnd: HWND) -> f32 {
+    unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
+}
+fn px(v: i32, scale: f32) -> i32 {
+    (v as f32 * scale).round() as i32
+}
+fn rect(hwnd: HWND) -> RECT {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut r) };
+    r
+}
+fn setting(name: &str) -> bool {
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|k| k.get_value::<u32, _>(name))
+        .unwrap_or(1)
+        == 0
+}
+fn message(hwnd: HWND, text: &str, flags: u32) -> i32 {
+    unsafe {
+        MessageBoxW(
+            hwnd,
+            wide(text).as_ptr(),
+            wide("BatteryHub").as_ptr(),
+            flags,
+        )
+    }
+}
+fn show(hwnd: HWND) {
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+        InvalidateRect(hwnd, null(), 0);
+    }
+}
+pub fn open_report(path: &Path) -> io::Result<()> {
+    let notepad = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| io::Error::other("SystemRoot not set"))?
+        .join("System32/notepad.exe");
+    std::process::Command::new(notepad)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+}
+pub fn quit(demo: bool) -> io::Result<()> {
+    unsafe {
+        let hwnd = FindWindowW(wide(class(demo)).as_ptr(), null());
+        if !hwnd.is_null() && PostMessageW(hwnd, EXIT, 0, 0) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Refresh,
+    Settings,
+    Select(usize),
+    Days(i64),
+    Hide,
+    Options,
+    Details,
+    Sessions,
+    Compare,
+    Mixer,
+    Rename,
+    Save,
+    Cancel,
+    Media(&'static str),
+    Volume(usize, i32),
+    Mute(usize),
+    Scroll(i32),
+    Report,
+}
+struct Hit {
+    area: RECT,
+    action: Action,
+}
+struct App {
+    window: HWND,
+    strip: HWND,
+    edit: HWND,
+    monitor: Monitor,
+    poll: Option<mpsc::Receiver<Vec<Device>>>,
+    next: Instant,
+    selected: String,
+    page: Action,
+    days: i64,
+    offset: usize,
+    hits: Vec<Hit>,
+    strip_hits: Vec<Hit>,
+    focus: Option<usize>,
+    hover: Option<usize>,
+    dragging: Option<(POINT, RECT)>,
+    moved: bool,
+    icons: Vec<String>,
+    taskbar_created: u32,
+    dark: bool,
+    en: bool,
+    audio: AudioState,
+    idle: batteryhub::idle::Watcher,
+}
+#[derive(Default)]
+struct AudioState {
+    title: Option<String>,
+    sessions: Vec<crate::audio::Session>,
+    updated: Option<Instant>,
+    pending: Option<mpsc::Receiver<(Option<String>, Vec<crate::audio::Session>)>>,
+}
+thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
+
+impl App {
+    fn settings(&self) -> &Settings {
+        &self.monitor.settings
+    }
+    fn t<'a>(&self, cn: &'a str, en: &'a str) -> &'a str {
+        if self.en { en } else { cn }
+    }
+    fn current(&self) -> Option<&Device> {
+        self.monitor
+            .devices
+            .iter()
+            .find(|d| d.key == self.selected)
+            .or_else(|| self.monitor.devices.first())
+    }
+    fn invalidate(&self) {
+        unsafe {
+            InvalidateRect(self.window, null(), 0);
+            InvalidateRect(self.strip, null(), 0);
+        }
+    }
+    fn theme(&mut self) {
+        self.dark = self
+            .settings()
+            .dark
+            .unwrap_or_else(|| setting("AppsUseLightTheme"));
+        self.en = self.settings().english.unwrap_or_else(|| unsafe {
+            windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 1023 != 4
+        });
+        let dark = self.dark as i32;
+        unsafe {
+            windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                self.window,
+                20,
+                (&dark as *const i32).cast(),
+                4,
+            );
+        }
+    }
+    fn sync(&mut self) {
+        self.theme();
+        if !self.monitor.demo {
+            let targets = self
+                .monitor
+                .devices
+                .iter()
+                .filter(|d| {
+                    d.connected
+                        && d.kind == "gamepad"
+                        && d.key.starts_with("bt:{")
+                        && !self.settings().pref(&d.key).keep_connected
+                })
+                .map(|d| d.key.clone())
+                .collect();
+            self.idle.configure(self.settings().idle_minutes, targets);
+        }
+        self.tray();
+        self.position();
+        self.invalidate();
+    }
+    fn changed(&mut self) {
+        self.monitor.persist(true);
+        self.sync()
+    }
+    fn refresh(&mut self) {
+        if self.poll.is_some() {
+            return;
+        }
+        self.next = Instant::now() + Duration::from_secs(self.settings().interval);
+        if self.monitor.demo {
+            self.invalidate();
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.poll = Some(rx);
+        let window = self.window as usize;
+        thread::spawn(move || {
+            let result = batteryhub::scan();
+            let _ = tx.send(result);
+            unsafe {
+                PostMessageW(window as HWND, POLLED, 0, 0);
+            }
+        });
+        self.invalidate();
+    }
+    fn received(&mut self) {
+        let Some(rx) = &self.poll else { return };
+        let devices = match rx.try_recv() {
+            Ok(v) => v,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(_) => {
+                self.poll = None;
+                self.monitor.error = Some("Device scan failed".into());
+                self.invalidate();
+                return;
+            }
+        };
+        self.poll = None;
+        self.next = Instant::now() + Duration::from_secs(self.settings().interval);
+        let alerts = self.monitor.accept(devices, Utc::now().timestamp());
+        if self.edit.is_null() && !self.monitor.devices.iter().any(|d| d.key == self.selected) {
+            self.selected = self
+                .monitor
+                .devices
+                .iter()
+                .find(|d| d.live())
+                .or_else(|| self.current())
+                .map(|d| d.key.clone())
+                .unwrap_or_default();
+            self.offset = 0;
+        }
+        self.sync();
+        for (d, alert) in alerts {
+            let title = match alert {
+                Alert::Low => self.t("电量偏低", "Low battery"),
+                Alert::Critical | Alert::Emergency => self.t("电量即将耗尽", "Battery critical"),
+                Alert::Full => self.t("电池已充满", "Fully charged"),
+                Alert::ChargeLimit => self.t("已达到充电提醒值", "Charge target reached"),
+            };
+            self.notify(
+                title,
+                &format!("{}  ·  {}", self.settings().name(&d), d.display_level()),
+            );
+        }
+    }
+    fn check_audio(&mut self) {
+        let mixer = self.page == Action::Mixer && unsafe { IsWindowVisible(self.window) != 0 };
+        let media = self.settings().media;
+        if let Some(rx) = &self.audio.pending {
+            match rx.try_recv() {
+                Ok((title, sessions)) => {
+                    self.audio.pending = None;
+                    let reposition = title != self.audio.title;
+                    self.audio.title = title;
+                    self.audio.sessions = sessions;
+                    if reposition {
+                        self.position()
+                    }
+                    self.invalidate();
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => self.audio.pending = None,
+            }
+        }
+        if (!media && !mixer) || self.monitor.demo {
+            return;
+        }
+        if self
+            .audio
+            .updated
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(if mixer { 1 } else { 3 }))
+        {
+            return;
+        }
+        self.audio.updated = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        self.audio.pending = Some(rx);
+        thread::spawn(move || {
+            let title = if media { crate::audio::playing() } else { None };
+            let sessions = if mixer {
+                crate::audio::sessions()
+            } else {
+                vec![]
+            };
+            let _ = tx.send((title, sessions));
+        });
+    }
+    fn action(&mut self, a: Action) {
+        if !self.edit.is_null() && !matches!(a, Action::Save | Action::Cancel) {
+            self.rename_end(false)
+        }
+        match a {
+            Action::Refresh => self.refresh(),
+            Action::Settings => self.menu(None),
+
+            Action::Options => {
+                if let Some(i) = self
+                    .monitor
+                    .devices
+                    .iter()
+                    .position(|d| d.key == self.selected)
+                    .or_else(|| (!self.monitor.devices.is_empty()).then_some(0))
+                {
+                    self.menu(Some(i))
+                }
+            }
+            Action::Select(i) => {
+                if let Some(d) = self.monitor.devices.get(i) {
+                    self.selected = d.key.clone();
+                    self.page = Action::Details
+                }
+                if i < self.offset {
+                    self.offset = i
+                }
+                if i >= self.offset + 5 {
+                    self.offset = i - 4
+                }
+                show(self.window);
+            }
+            Action::Days(days) => self.days = days,
+            Action::Hide => unsafe {
+                ShowWindow(self.window, SW_HIDE);
+            },
+
+            Action::Details | Action::Sessions | Action::Compare | Action::Mixer => {
+                self.page = a;
+                self.audio.updated = None;
+                self.check_audio()
+            }
+            Action::Rename => self.rename_start(),
+            Action::Save => self.rename_end(true),
+            Action::Cancel => self.rename_end(false),
+            Action::Media(cmd) => {
+                if !self.monitor.demo {
+                    thread::spawn(move || crate::audio::control(cmd));
+                    self.audio.updated = None
+                }
+            }
+            Action::Volume(i, _) | Action::Mute(i) => {
+                if let Some(s) = self.audio.sessions.get_mut(i)
+                    && !self.monitor.demo
+                {
+                    let key = s.key.clone();
+                    if let Action::Volume(_, value) = a {
+                        s.volume = value;
+                        thread::spawn(move || crate::audio::set_volume(&key, value));
+                    } else {
+                        s.muted = !s.muted;
+                        thread::spawn(move || crate::audio::toggle_mute(&key));
+                    }
+                    self.audio.updated = None;
+                }
+            }
+            Action::Scroll(delta) => {
+                self.offset = self
+                    .offset
+                    .saturating_add_signed(delta as isize)
+                    .min(self.monitor.devices.len().saturating_sub(5));
+            }
+            Action::Report => {
+                if !self.monitor.demo {
+                    thread::spawn(|| {
+                        let file = std::env::temp_dir().join("BatteryHub-Rust-dump.txt");
+                        if std::fs::write(&file, batteryhub::diagnostics()).is_ok() {
+                            let _ = open_report(&file);
+                        }
+                    });
+                }
+            }
+        }
+        self.invalidate()
+    }
+    fn clear(&mut self, all: bool) {
+        let prompt = if all {
+            self.t("清空所有设备的电量历史？", "Clear history for all devices?")
+        } else {
+            self.t("清空这台设备的电量历史？", "Clear history for this device?")
+        };
+        if message(
+            self.window,
+            prompt,
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+        {
+            let key = self.current().map(|d| d.key.clone());
+            if all || key.is_some() {
+                self.monitor.clear(if all { None } else { key.as_deref() })
+            }
+        }
+    }
+    fn rename_start(&mut self) {
+        unsafe {
+            let Some(d) = self.current() else { return };
+            let name = wide(self.settings().name(d));
+            self.selected = d.key.clone();
+            let sc = dpi(self.window);
+            self.edit = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                wide("EDIT").as_ptr(),
+                name.as_ptr(),
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
+                px(314, sc),
+                px(97, sc),
+                px(316, sc),
+                px(34, sc),
+                self.window,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            SendMessageW(
+                self.edit,
+                WM_SETFONT,
+                GetStockObject(DEFAULT_GUI_FONT) as usize,
+                1,
+            );
+            SendMessageW(self.edit, 0x00C5, 64, 0);
+            SendMessageW(self.edit, 0x00B1, 0, -1);
+            SetFocus(self.edit);
+        }
+    }
+    fn rename_end(&mut self, save: bool) {
+        unsafe {
+            if self.edit.is_null() {
+                return;
+            }
+            let mut s = [0u16; 65];
+            let len = GetWindowTextW(self.edit, s.as_mut_ptr(), 65);
+            DestroyWindow(self.edit);
+            self.edit = null_mut();
+            SetFocus(self.window);
+            if save {
+                self.monitor.settings.edit(&self.selected).alias =
+                    String::from_utf16_lossy(&s[..len as usize])
+                        .trim()
+                        .to_string();
+                self.changed()
+            }
+        }
+    }
+}
+
+fn hit(hits: &[Hit], x: i32, y: i32) -> Option<usize> {
+    hits.iter().position(|h| {
+        let r = h.area;
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    })
+}
+impl App {
+    fn key(&mut self, k: u16) {
+        match k {
+            VK_ESCAPE => self.action(Action::Hide),
+            VK_F5 => self.action(Action::Refresh),
+            VK_APPS => self.menu(None),
+            VK_TAB if !self.hits.is_empty() => {
+                let n = self.hits.len();
+                self.focus = Some(if unsafe { GetKeyState(VK_SHIFT.into()) } < 0 {
+                    self.focus.map_or(n - 1, |i| (i + n - 1) % n)
+                } else {
+                    self.focus.map_or(0, |i| (i + 1) % n)
+                });
+                self.invalidate();
+            }
+            VK_RETURN | VK_SPACE => {
+                if let Some(item) = self.focus.and_then(|i| self.hits.get(i)) {
+                    self.action(item.action)
+                }
+            }
+            VK_UP | VK_DOWN if !self.monitor.devices.is_empty() => {
+                let n = self.monitor.devices.len();
+                let i = self
+                    .monitor
+                    .devices
+                    .iter()
+                    .position(|d| d.key == self.selected)
+                    .unwrap_or(0);
+                self.action(Action::Select(if k == VK_UP {
+                    (i + n - 1) % n
+                } else {
+                    (i + 1) % n
+                }))
+            }
+            VK_LEFT | VK_RIGHT => {
+                let days = match (self.days, k) {
+                    (1, VK_RIGHT) | (30, VK_LEFT) => 7,
+                    (_, VK_RIGHT) => 30,
+                    _ => 1,
+                };
+                self.action(Action::Days(days));
+            }
+            _ => {}
+        }
+    }
+
+    fn pointer(&mut self, hwnd: HWND, msg: u32, lp: LPARAM) {
+        let strip = hwnd == self.strip;
+        let (x, y) = point(lp);
+        let hits = if strip { &self.strip_hits } else { &self.hits };
+        let index = hit(hits, x, y);
+        let action = index.map(|i| hits[i].action);
+        unsafe {
+            match msg {
+                WM_RBUTTONUP => {
+                    let i = match action {
+                        Some(Action::Select(i)) => Some(i),
+                        _ => None,
+                    };
+                    self.menu(i);
+                }
+                WM_LBUTTONDOWN if strip => {
+                    let mut p = POINT::default();
+                    GetCursorPos(&mut p);
+                    self.dragging = Some((p, rect(hwnd)));
+                    self.moved = false;
+                    SetCapture(hwnd);
+                }
+                WM_MOUSEMOVE if strip => {
+                    if let Some((start, base)) = &self.dragging {
+                        let mut p = POINT::default();
+                        GetCursorPos(&mut p);
+                        let (dx, dy) = (p.x - start.x, p.y - start.y);
+                        if dx.abs() + dy.abs() > 5 || self.moved {
+                            self.moved = true;
+                            SetWindowPos(
+                                hwnd,
+                                HWND_TOPMOST,
+                                base.left + dx,
+                                base.top + dy,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOACTIVATE,
+                            );
+                        }
+                    }
+                }
+                WM_MOUSEMOVE => {
+                    if index != self.hover {
+                        self.hover = index;
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                    if action.is_some() {
+                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                    }
+                }
+                WM_LBUTTONUP => {
+                    if strip {
+                        let drag = self.dragging.take();
+                        ReleaseCapture();
+                        if drag.is_some() && self.moved {
+                            let r = rect(hwnd);
+                            self.monitor.settings.position = Some((r.left, r.top));
+                            self.monitor.settings.floating = true;
+                            self.changed();
+                            return;
+                        }
+                    }
+                    self.focus = None;
+                    if let Some(Action::Volume(i, _)) = action {
+                        let area = hits[index.unwrap()].area;
+                        let volume =
+                            ((x - area.left) * 100 / (area.right - area.left).max(1)).clamp(0, 100);
+                        self.action(Action::Volume(i, volume))
+                    } else if let Some(a) = action {
+                        self.action(a)
+                    } else if strip {
+                        show(self.window)
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn dispatch(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+        unsafe {
+            match msg {
+                WM_ERASEBKGND => return Some(1),
+                WM_PAINT => self.paint(hwnd),
+                WM_KEYDOWN => self.key(wp as u16),
+                WM_MOUSEWHEEL => {
+                    let delta = if (wp >> 16) as i16 > 0 { -1 } else { 1 };
+                    self.action(Action::Scroll(delta));
+                }
+                WM_MOUSEMOVE | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_RBUTTONUP => {
+                    self.pointer(hwnd, msg, lp)
+                }
+                WM_CAPTURECHANGED => self.dragging = None,
+                WM_TIMER => {
+                    self.received();
+                    if Instant::now() >= self.next {
+                        self.refresh()
+                    }
+                    self.check_audio();
+                    if self.dragging.is_none() && (self.settings().strip || self.settings().media) {
+                        self.keep_visible()
+                    }
+                }
+                POLLED => self.received(),
+                ACTIVATE => show(self.window),
+                REFRESH => self.refresh(),
+                WM_POWERBROADCAST | WM_DEVICECHANGE => {
+                    if msg == WM_DEVICECHANGE || matches!(wp, 7 | 18) {
+                        self.next = Instant::now() + Duration::from_millis(750)
+                    }
+                    return Some(1);
+                }
+                WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_THEMECHANGED => self.sync(),
+                WM_DPICHANGED => {
+                    if hwnd == self.window && lp != 0 {
+                        let r = *(lp as *const RECT);
+                        resize(hwnd, r.left, r.top, wp as u16 as u32);
+                    }
+                    self.invalidate()
+                }
+                TRAY => {
+                    let key = self.icons.get(wp.saturating_sub(1)).cloned();
+                    let i =
+                        key.and_then(|id| self.monitor.devices.iter().position(|d| d.key == id));
+                    match lp as u32 {
+                        WM_LBUTTONUP => {
+                            if let Some(i) = i {
+                                self.action(Action::Select(i))
+                            } else {
+                                show(self.window)
+                            }
+                        }
+                        WM_RBUTTONUP => self.menu(i),
+                        WM_MBUTTONUP => self.refresh(),
+                        _ => {}
+                    }
+                }
+                WM_HOTKEY => self.hotkey(wp),
+                WM_CLOSE => self.action(Action::Hide),
+                WM_QUERYENDSESSION => return Some(1),
+                WM_ENDSESSION if wp != 0 => self.monitor.close(),
+                EXIT => {
+                    self.remove_icons();
+                    self.monitor.close();
+                    PostQuitMessage(0);
+                }
+                _ if msg == self.taskbar_created && msg != 0 => {
+                    self.icons.clear();
+                    self.sync()
+                }
+                _ => return None,
+            }
+            Some(0)
+        }
+    }
+}
+
+// A synchronous Win32 call may reenter the procedure. For nested calls use
+// default processing instead of borrowing or mutating the model recursively.
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let handled = APP.with(|cell| {
+        let mut app = cell.try_borrow_mut().ok()?;
+        app.as_mut()?.dispatch(hwnd, msg, wp, lp)
+    });
+    handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wp, lp) })
+}
+
+const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+fn resize(hwnd: HWND, x: i32, y: i32, dpi: u32) {
+    unsafe {
+        let sc = dpi.max(96) as f32 / 96.0;
+        let mut r = RECT {
+            right: px(WIDTH, sc),
+            bottom: px(HEIGHT, sc),
+            ..Default::default()
+        };
+        AdjustWindowRectExForDpi(&mut r, STYLE, 0, 0, dpi);
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        let (x, y) = if x == CW_USEDEFAULT {
+            (
+                (GetSystemMetrics(SM_CXSCREEN) - w).max(0) / 2,
+                (GetSystemMetrics(SM_CYSCREEN) - h).max(0) / 2,
+            )
+        } else {
+            (x, y)
+        };
+        SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+fn create(class_name: &str, strip: bool, icon: HICON) -> io::Result<HWND> {
+    unsafe {
+        let name = wide(class_name);
+        let class = WNDCLASSW {
+            hInstance: GetModuleHandleW(null()),
+            lpfnWndProc: Some(proc),
+            lpszClassName: name.as_ptr(),
+            hIcon: icon,
+            hCursor: LoadCursorW(null_mut(), if strip { IDC_HAND } else { IDC_ARROW }),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let ex = if strip {
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST
+        } else {
+            0
+        };
+        let style = if strip { WS_POPUP } else { STYLE };
+        let hwnd = CreateWindowExW(
+            ex,
+            name.as_ptr(),
+            wide("BatteryHub").as_ptr(),
+            style,
+            0,
+            0,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            class.hInstance,
+            null(),
+        );
+        if hwnd.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(hwnd)
+    }
+}
+pub fn run(demo: bool, tray: bool) -> io::Result<()> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let prev = FindWindowW(wide(class(demo)).as_ptr(), null());
+        if !prev.is_null() {
+            PostMessageW(prev, if tray { REFRESH } else { ACTIVATE }, 0, 0);
+            return Ok(());
+        }
+        let icon = draw::icon("ϟ", 0x0874eb);
+        let window = create(class(demo), false, icon)?;
+        let strip = create(STRIP_CLASS, true, icon)?;
+        resize(window, CW_USEDEFAULT, 0, GetDpiForWindow(window));
+        let monitor = Monitor::open(demo);
+        let mut app = App {
+            window,
+            strip,
+            edit: null_mut(),
+            monitor,
+            poll: None,
+            next: Instant::now(),
+            selected: String::new(),
+            page: Action::Details,
+            days: 1,
+            offset: 0,
+            hits: vec![],
+            strip_hits: vec![],
+            focus: None,
+            hover: None,
+            dragging: None,
+            moved: false,
+            icons: vec![],
+            dark: false,
+            en: false,
+            audio: Default::default(),
+            idle: Default::default(),
+            taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+        };
+        if let Some(d) = app.current() {
+            app.selected = d.key.clone()
+        }
+        app.sync();
+        app.bind_keys();
+        app.refresh();
+        APP.with(|state| *state.borrow_mut() = Some(app));
+        if SetTimer(window, 1, 1000, None) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if !tray {
+            show(window)
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN
+                && msg.hwnd != window
+                && matches!(msg.wParam as u16, VK_RETURN | VK_ESCAPE)
+            {
+                APP.with(|cell| {
+                    if let Some(a) = cell.borrow_mut().as_mut()
+                        && msg.hwnd == a.edit
+                    {
+                        a.action(if msg.wParam == VK_RETURN as usize {
+                            Action::Save
+                        } else {
+                            Action::Cancel
+                        })
+                    }
+                });
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        APP.with(|cell| cell.borrow_mut().take());
+        DestroyWindow(strip);
+        DestroyWindow(window);
+        DestroyIcon(icon);
+        Ok(())
+    }
+}

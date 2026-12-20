@@ -1,0 +1,563 @@
+//! Optional idle disconnect for directly mapped Bluetooth game controllers.
+//! Only a gamepad or joystick input collection with a verified PnP container
+//! and a single Bluetooth peer is eligible. No HID commands are sent.
+
+use crate::windows_devices::pnp::Devices;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Devices::{Bluetooth::*, HumanInterfaceDevice::*},
+    Foundation::*,
+    Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        ReadFile,
+    },
+    System::{
+        IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
+        Threading::CreateEventW,
+    },
+};
+
+#[derive(Default)]
+pub struct Watcher {
+    minutes: u32,
+    jobs: BTreeMap<String, Job>,
+}
+
+struct Job {
+    cancel: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+impl Watcher {
+    /// Pass connected gamepad keys, excluding per-device opt-outs. No worker
+    /// is created unless the user chose one of the supported idle intervals.
+    pub fn configure(&mut self, minutes: u32, targets: Vec<String>) {
+        if self.minutes != minutes || !matches!(minutes, 10 | 15 | 30 | 60) {
+            self.jobs.clear();
+            self.minutes = minutes;
+        }
+        if !matches!(minutes, 10 | 15 | 30 | 60) {
+            return;
+        }
+        let keys: BTreeSet<_> = targets
+            .iter()
+            .filter_map(|key| container(key))
+            .take(16)
+            .collect();
+        self.jobs
+            .retain(|key, job| keys.contains(key) && !job.thread.is_finished());
+        for key in keys {
+            if self.jobs.contains_key(&key) {
+                continue;
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            let signal = Arc::clone(&cancel);
+            let id = key.clone();
+            if let Ok(thread) =
+                thread::Builder::new()
+                    .name("gamepad-idle".into())
+                    .spawn(move || {
+                        let _ = watch(&id, Duration::from_secs(u64::from(minutes) * 60), &signal);
+                    })
+            {
+                self.jobs.insert(key, Job { cancel, thread });
+            }
+        }
+    }
+}
+
+fn container(key: &str) -> Option<String> {
+    let id = key.strip_prefix("bt:{")?.strip_suffix('}')?;
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+        || id == "00000000-0000-0000-0000-000000000000"
+    {
+        return None;
+    }
+    Some(format!("{{{}}}", id.to_ascii_uppercase()))
+}
+
+fn bluetooth_address(instance: &str) -> Option<u64> {
+    let tail = instance
+        .strip_prefix(r"BTHENUM\DEV_")
+        .or_else(|| instance.strip_prefix(r"BTHLE\DEV_"))?;
+    let id = tail.split('\\').next()?;
+    if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u64::from_str_radix(id, 16).ok()?;
+    (value != 0 && value != 0xffff_ffff_ffff).then_some(value)
+}
+
+fn bluetooth_hid(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    path.contains("{00001124-0000-1000-8000-00805f9b34fb}")
+        || path.contains("{00001812-0000-1000-8000-00805f9b34fb}")
+}
+
+fn peer(container: &str) -> Option<u64> {
+    let list = Devices::present(None)?;
+    let mut address = None;
+    for node in list.nodes() {
+        let Some(id) = node.instance().as_deref().and_then(bluetooth_address) else {
+            continue;
+        };
+        if !node.has_problem() && node.container("") == container {
+            if address.is_some_and(|previous| previous != id) {
+                return None;
+            }
+            address = Some(id);
+        }
+    }
+    address
+}
+
+fn open(path: &str, access: u32) -> Option<OwnedHandle> {
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SAFETY: the path is NUL terminated. Each successful CreateFileW result
+    // is transferred to a single owning handle.
+    let file = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            null_mut(),
+        )
+    };
+    if file.is_null() || file == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    Some(unsafe { OwnedHandle::from_raw_handle(file) })
+}
+
+struct Descriptor(PHIDP_PREPARSED_DATA);
+
+impl Descriptor {
+    fn load(file: &OwnedHandle) -> Option<(Self, HIDP_CAPS)> {
+        let mut data = 0;
+        if !unsafe { HidD_GetPreparsedData(file.as_raw_handle(), &mut data) } {
+            return None;
+        }
+        let descriptor = Descriptor(data);
+        let mut caps = HIDP_CAPS::default();
+        let status = unsafe { HidP_GetCaps(data, &mut caps) };
+        (status == HIDP_STATUS_SUCCESS).then_some((descriptor, caps))
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        unsafe { HidD_FreePreparsedData(self.0) };
+    }
+}
+
+fn gamepad_path(container: &str) -> Option<String> {
+    let list = Devices::present(Some(&GUID_DEVINTERFACE_HID))?;
+    let mut target = None;
+    for (path, node) in list.interfaces(GUID_DEVINTERFACE_HID) {
+        if !bluetooth_hid(&path) || node.container("") != container {
+            continue;
+        }
+        let (_, caps) = Descriptor::load(&open(&path, 0)?)?;
+        match (caps.UsagePage, caps.Usage) {
+            (1, 4 | 5) if target.is_none() => target = Some(path),
+            // Never pick one of multiple gamepad collections or disconnect
+            // a composite device which also acts as a mouse or keyboard.
+            (1, 2 | 4 | 5 | 6 | 7) => return None,
+            _ => {}
+        }
+    }
+    target
+}
+
+#[derive(Clone, Copy)]
+struct Axis {
+    page: u16,
+    usage: u16,
+    link: u16,
+    min: i32,
+    max: i32,
+    bits: u16,
+}
+
+impl Axis {
+    fn decode(&self, raw: u32) -> i32 {
+        if self.min < 0 && (1..32).contains(&self.bits) {
+            let shift = 32 - self.bits;
+            ((raw << shift) as i32) >> shift
+        } else {
+            raw as i32
+        }
+    }
+
+    fn moved(&self, old: i32, new: i32) -> bool {
+        let range = i64::from(self.max) - i64::from(self.min);
+        if range <= 0 || (self.page == 1 && self.usage == 0x39) {
+            old != new
+        } else {
+            i64::from(old.abs_diff(new)) * 100 >= range * 8
+        }
+    }
+}
+
+#[derive(Default)]
+struct Controls {
+    axes: Vec<Axis>,
+    buttons: bool,
+    previous: Option<Vec<i32>>,
+    held: bool,
+}
+
+impl Controls {
+    fn observe(&mut self, values: Vec<i32>, held: bool) -> bool {
+        let movement = self.previous.as_ref().is_none_or(|old| {
+            self.axes
+                .iter()
+                .zip(old.iter().zip(&values))
+                .any(|(axis, (&a, &b))| axis.moved(a, b))
+        });
+        let active = movement || held || self.held;
+        if active {
+            self.previous = Some(values);
+        }
+        self.held = held;
+        active
+    }
+}
+
+fn input_page(page: u16) -> bool {
+    matches!(page, 1 | 2 | 5 | 9 | 12)
+}
+
+struct Reader {
+    file: OwnedHandle,
+    event: OwnedHandle,
+    descriptor: Descriptor,
+    buffer: Vec<u8>,
+    reports: BTreeMap<u8, Controls>,
+}
+
+impl Reader {
+    fn new(path: &str) -> Option<Self> {
+        let file = open(path, GENERIC_READ)?;
+        let (descriptor, caps) = Descriptor::load(&file)?;
+        if caps.UsagePage != 1
+            || !matches!(caps.Usage, 4 | 5)
+            || !(1..=4096).contains(&caps.InputReportByteLength)
+            || caps.NumberInputValueCaps > 128
+            || caps.NumberInputButtonCaps > 128
+        {
+            return None;
+        }
+        let mut reports = BTreeMap::<u8, Controls>::new();
+        // SAFETY: all arrays are sized from this handle's own descriptor.
+        // Read the Range union variant only when IsRange is set.
+        unsafe {
+            let mut n = caps.NumberInputButtonCaps;
+            let mut buttons = vec![HIDP_BUTTON_CAPS::default(); n as usize];
+            if n == 0
+                || HidP_GetButtonCaps(HidP_Input, buttons.as_mut_ptr(), &mut n, descriptor.0)
+                    != HIDP_STATUS_SUCCESS
+            {
+                return None;
+            }
+            for cap in buttons
+                .iter()
+                .take(n as usize)
+                .filter(|b| input_page(b.UsagePage))
+            {
+                reports.entry(cap.ReportID).or_default().buttons = true;
+            }
+            let mut n = caps.NumberInputValueCaps;
+            let mut values = vec![HIDP_VALUE_CAPS::default(); n as usize];
+            if n == 0
+                || HidP_GetValueCaps(HidP_Input, values.as_mut_ptr(), &mut n, descriptor.0)
+                    != HIDP_STATUS_SUCCESS
+            {
+                return None;
+            }
+            for cap in values.iter().take(n as usize) {
+                if cap.ReportCount > 1 {
+                    continue;
+                }
+                let (lo, hi) = if cap.IsRange {
+                    (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
+                } else {
+                    (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
+                };
+                for usage in (lo..=hi).take(32) {
+                    if !matches!((cap.UsagePage, usage), (1, 0x30..=0x39) | (2 | 5, _)) {
+                        continue;
+                    }
+                    reports.entry(cap.ReportID).or_default().axes.push(Axis {
+                        page: cap.UsagePage,
+                        usage,
+                        link: cap.LinkCollection,
+                        min: cap.LogicalMin,
+                        max: cap.LogicalMax,
+                        bits: cap.BitSize,
+                    });
+                }
+            }
+        }
+        if !reports.values().any(|r| r.buttons) || !reports.values().any(|r| !r.axes.is_empty()) {
+            return None;
+        }
+        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if event.is_null() {
+            return None;
+        }
+        Some(Self {
+            file,
+            event: unsafe { OwnedHandle::from_raw_handle(event) },
+            descriptor,
+            buffer: vec![0; caps.InputReportByteLength as usize],
+            reports,
+        })
+    }
+
+    /// None means the watch is unreliable and must end without a disconnect.
+    /// A timeout is a successful wait with no new input.
+    fn read(&mut self, timeout_ms: u32) -> Option<bool> {
+        let file = self.file.as_raw_handle();
+        let mut ov = OVERLAPPED {
+            hEvent: self.event.as_raw_handle(),
+            ..Default::default()
+        };
+        let mut bytes = 0;
+        let len = self.buffer.len() as u32;
+        // SAFETY: buffer, event and stack OVERLAPPED remain alive at the same
+        // addresses until completion. Even a cancelled read is drained.
+        unsafe {
+            if ReadFile(file, self.buffer.as_mut_ptr(), len, &mut bytes, &mut ov) == 0 {
+                if GetLastError() != ERROR_IO_PENDING {
+                    return None;
+                }
+                if GetOverlappedResultEx(file, &ov, &mut bytes, timeout_ms, 0) == 0 {
+                    let timeout = GetLastError() == WAIT_TIMEOUT;
+                    CancelIoEx(file, &ov);
+                    if GetOverlappedResult(file, &ov, &mut bytes, 1) == 0 {
+                        return (timeout && GetLastError() == ERROR_OPERATION_ABORTED)
+                            .then_some(false);
+                    }
+                }
+            }
+        }
+        if bytes != len {
+            return None;
+        }
+        let report = self.reports.get_mut(&self.buffer[0])?;
+        let data = self.buffer.as_ptr();
+        let mut held = false;
+        // SAFETY: HidP functions receive the complete input report and its
+        // matching descriptor. Reject every parse failure rather than treating
+        // an unknown report as an absence of movement.
+        unsafe {
+            if report.buttons {
+                let mut pressed = [USAGE_AND_PAGE::default(); 128];
+                let mut count = pressed.len() as u32;
+                if HidP_GetUsagesEx(
+                    HidP_Input,
+                    0,
+                    pressed.as_mut_ptr(),
+                    &mut count,
+                    self.descriptor.0,
+                    data,
+                    len,
+                ) != HIDP_STATUS_SUCCESS
+                {
+                    return None;
+                }
+                held = pressed
+                    .iter()
+                    .take(count as usize)
+                    .any(|p| input_page(p.UsagePage));
+            }
+            let mut values = Vec::with_capacity(report.axes.len());
+            for axis in &report.axes {
+                let mut raw = 0;
+                if HidP_GetUsageValue(
+                    HidP_Input,
+                    axis.page,
+                    axis.link,
+                    axis.usage,
+                    &mut raw,
+                    self.descriptor.0,
+                    data,
+                    len,
+                ) != HIDP_STATUS_SUCCESS
+                {
+                    return None;
+                }
+                let value = axis.decode(raw);
+                if axis.page == 1 && axis.usage == 0x39 && (axis.min..=axis.max).contains(&value) {
+                    held = true;
+                }
+                values.push(value);
+            }
+            Some(report.observe(values, held))
+        }
+    }
+
+    fn observed(&self) -> bool {
+        self.reports
+            .values()
+            .all(|r| r.previous.is_some() && !r.held)
+    }
+}
+
+fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
+    let address = peer(id)?;
+    let path = gamepad_path(id)?;
+    let mut reader = Reader::new(&path)?;
+    let mut last = Instant::now();
+    let mut tick = last;
+    while !cancel.load(Ordering::Acquire) {
+        let active = reader.read(500)?;
+        let now = Instant::now();
+        // Do not count sleep, resume or a long scheduling pause as idle time.
+        if active || now.duration_since(tick) > Duration::from_secs(2) {
+            last = now;
+        }
+        tick = now;
+        if !reader.observed() || now.duration_since(last) < interval {
+            continue;
+        }
+        // Confirm identity and check for input received during the rescan.
+        if peer(id)? != address || gamepad_path(id)? != path {
+            return None;
+        }
+        if reader.read(0)? || !reader.observed() {
+            last = Instant::now();
+            continue;
+        }
+        disconnect(address, cancel);
+        return Some(());
+    }
+    None
+}
+
+fn disconnect(address: u64, cancel: &AtomicBool) {
+    if cfg!(test) || cancel.load(Ordering::Acquire) {
+        return;
+    }
+    // WDK IOCTL_BTH_DISCONNECT_DEVICE: close this link, preserve pairing.
+    const IOCTL_BTH_DISCONNECT_DEVICE: u32 = (0x41 << 16) | (3 << 2);
+    let params = BLUETOOTH_FIND_RADIO_PARAMS {
+        dwSize: size_of::<BLUETOOTH_FIND_RADIO_PARAMS>() as u32,
+    };
+    let mut radio = null_mut();
+    // SAFETY: Windows supplies each radio handle, a BTH_ADDR is exactly a u64,
+    // and every handle and enumeration context is closed once.
+    unsafe {
+        let search = BluetoothFindFirstRadio(&params, &mut radio);
+        if search.is_null() {
+            return;
+        }
+        loop {
+            let mut returned = 0;
+            let done = cancel.load(Ordering::Acquire)
+                || DeviceIoControl(
+                    radio,
+                    IOCTL_BTH_DISCONNECT_DEVICE,
+                    (&raw const address).cast(),
+                    size_of::<u64>() as u32,
+                    null_mut(),
+                    0,
+                    &mut returned,
+                    null_mut(),
+                ) != 0;
+            CloseHandle(radio);
+            if done || BluetoothFindNextRadio(search, &mut radio) == 0 {
+                break;
+            }
+        }
+        BluetoothFindRadioClose(search);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_bluetooth_controller_containers_and_bluetooth_hid() {
+        let key = "bt:{aabbccdd-1122-3344-5566-778899aabbcc}";
+        assert_eq!(
+            container(key).unwrap(),
+            "{AABBCCDD-1122-3344-5566-778899AABBCC}"
+        );
+        assert!(container("bt:abcdef1234").is_none());
+        assert!(container("bt:{00000000-0000-0000-0000-000000000000}").is_none());
+        assert!(container("xinput:0:0").is_none());
+        assert!(bluetooth_hid(r"HID#{00001812-0000-1000-8000-00805F9B34FB}"));
+        assert!(!bluetooth_hid("HID#VID_0000&PID_0000"));
+        assert_eq!(
+            bluetooth_address(r"BTHENUM\DEV_AABBCCDDEEFF\0"),
+            Some(0xaabbccddeeff)
+        );
+        assert_eq!(bluetooth_address(r"BTHLE\DEV_000000000000"), None);
+        assert_eq!(bluetooth_address(r"USB\DEV_AABBCCDDEEFF"), None);
+    }
+
+    #[test]
+    fn rejects_invalid_intervals_and_non_bluetooth_targets_without_starting_a_worker() {
+        let mut watcher = Watcher::default();
+        for m in [0, 1, 9, 11, 61] {
+            watcher.configure(m, vec!["bt:{AABBCCDD-1122-3344-5566-778899AABBCC}".into()]);
+            assert!(watcher.jobs.is_empty());
+        }
+        watcher.configure(10, vec!["xinput:1".into()]);
+        assert!(watcher.jobs.is_empty());
+    }
+
+    #[test]
+    fn noise_does_not_move_the_baseline_but_buttons_and_real_input_do() {
+        let axis = Axis {
+            page: 1,
+            usage: 0x30,
+            min: -128,
+            max: 127,
+            bits: 8,
+            link: 0,
+        };
+        assert_eq!(axis.decode(255), -1);
+        assert_eq!(axis.decode(128), -128);
+        let mut controls = Controls {
+            axes: vec![axis],
+            ..Default::default()
+        };
+        assert!(controls.observe(vec![0], false));
+        assert!(!controls.observe(vec![12], false));
+        assert!(!controls.observe(vec![20], false));
+        assert!(controls.observe(vec![21], false));
+        assert!(controls.observe(vec![21], true));
+        assert!(controls.observe(vec![21], false));
+        assert!(!controls.observe(vec![21], false));
+    }
+}

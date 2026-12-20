@@ -1,0 +1,237 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(windows)]
+use batteryhub::audio;
+#[cfg(windows)]
+mod desktop;
+use batteryhub::{Device, demo, scan};
+use std::{
+    env,
+    io::{self, Write},
+    process::ExitCode,
+};
+
+const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
+
+  BatteryHub                 Dashboard + background monitor on Windows
+  BatteryHub --tray          Start in the notification area
+  BatteryHub --list          List devices once
+  BatteryHub --json          Print a JSON array of readings
+  BatteryHub --text          Print one line for status bars
+  BatteryHub --dump          Show HID and Bluetooth diagnostics
+  BatteryHub --report        Open a local diagnostic report for review
+  BatteryHub --watch [secs]  Stream snapshots as newline-delimited JSON
+  BatteryHub --demo          Use simulated data, no device or disk access
+  BatteryHub --quit          Stop the running monitor
+  BatteryHub --version       Print the version
+
+Combine --demo with --json, --text, --list, --watch, --tray or --quit.
+Windows settings and history live under %LOCALAPPDATA%\\BatteryHub-Rust.";
+
+#[derive(Debug, PartialEq, Eq)]
+enum Mode {
+    Desktop(bool),
+    List,
+    Json,
+    Text,
+    Dump,
+    Report,
+    Watch(u64),
+    Quit,
+    Help,
+    Version,
+}
+
+fn parse(args: impl IntoIterator<Item = String>) -> Result<(Mode, bool), String> {
+    let mut demo = false;
+    let mut mode = None;
+    let mut args = args.into_iter().peekable();
+    while let Some(a) = args.next() {
+        if a == "--demo" {
+            demo = true;
+            continue;
+        }
+        if mode.is_some() {
+            return Err(format!("Conflicting argument: {a}"));
+        }
+        mode = Some(match a.as_str() {
+            "--help" | "-h" => Mode::Help,
+            "--version" | "-V" => Mode::Version,
+            "--list" => Mode::List,
+            "--text" => Mode::Text,
+            "--json" => Mode::Json,
+            "--dump" => Mode::Dump,
+            "--report" => Mode::Report,
+            "--quit" => Mode::Quit,
+            "--tray" => Mode::Desktop(true),
+            "--watch" => {
+                let s = if args.peek().is_some_and(|a| !a.starts_with("--")) {
+                    args.next()
+                        .unwrap()
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|t| (5..=3600).contains(t))
+                        .ok_or("Expected a 5–3600 second polling interval")?
+                } else {
+                    60
+                };
+                Mode::Watch(s)
+            }
+            _ => return Err(format!("Unknown option: {a}")),
+        });
+    }
+    if demo && matches!(mode, Some(Mode::Dump | Mode::Report)) {
+        return Err("Diagnostics require real hardware".into());
+    }
+    Ok((
+        mode.unwrap_or(if cfg!(windows) {
+            Mode::Desktop(false)
+        } else {
+            Mode::List
+        }),
+        demo,
+    ))
+}
+
+fn format_devices(devices: &[Device], mode: &Mode) -> String {
+    match mode {
+        Mode::Text => devices
+            .iter()
+            .filter(|d| d.connected)
+            .map(|d| format!("{} {}", d.glyph(), d.display_level()))
+            .collect::<Vec<_>>()
+            .join("  "),
+        Mode::List if devices.is_empty() => {
+            "No compatible wireless battery readings found. Try --dump.".into()
+        }
+        Mode::List => devices
+            .iter()
+            .map(|d| {
+                format!(
+                    "{}  {}  [{}]  {}",
+                    d.display_level(),
+                    d.name,
+                    d.via,
+                    d.detail
+                )
+                .trim_end()
+                .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => serde_json::to_string(devices).expect("serializable device fields"),
+    }
+}
+
+#[cfg(windows)]
+fn console() {
+    use windows_sys::Win32::System::Console::*;
+    // Preserve redirection and pipes. A GUI subsystem binary has no console
+    // when launched from Explorer, so never allocate a new console.
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+#[cfg(not(windows))]
+fn console() {}
+
+fn run(mode: Mode, simulated: bool) -> io::Result<()> {
+    #[cfg(windows)]
+    match mode {
+        Mode::Desktop(tray) => return desktop::run(simulated, tray),
+        Mode::Quit => return desktop::quit(simulated),
+        _ => {}
+    }
+    console();
+    let mut out = io::stdout().lock();
+    match mode {
+        Mode::Help => writeln!(out, "{HELP}"),
+        Mode::Version => writeln!(out, "BatteryHub {}", env!("CARGO_PKG_VERSION")),
+        Mode::Dump | Mode::Report => {
+            let text = batteryhub::diagnostics();
+            #[cfg(windows)]
+            {
+                let file = env::temp_dir().join("BatteryHub-Rust-dump.txt");
+                std::fs::write(&file, &text)?;
+                if mode == Mode::Report {
+                    desktop::open_report(&file)?;
+                }
+            }
+            writeln!(out, "{text}")
+        }
+        Mode::List | Mode::Json | Mode::Text | Mode::Watch(_) => loop {
+            let devices = if simulated { demo() } else { scan() };
+            writeln!(out, "{}", format_devices(&devices, &mode))?;
+            out.flush()?;
+            if let Mode::Watch(t) = mode {
+                std::thread::sleep(std::time::Duration::from_secs(t))
+            } else {
+                break Ok(());
+            }
+        },
+        #[cfg(not(windows))]
+        _ => Err(io::Error::other(
+            "Desktop mode requires Windows. Try --list or --watch.",
+        )),
+        #[cfg(windows)]
+        _ => unreachable!(),
+    }
+}
+
+fn main() -> ExitCode {
+    let (mode, demo) = match parse(env::args().skip(1)) {
+        Ok(v) => v,
+        Err(e) => {
+            console();
+            eprintln!("{e}\n{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(mode, demo) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(e) => {
+            console();
+            eprintln!("BatteryHub: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn commands() {
+        let args = |s: &str| parse(s.split_whitespace().map(String::from));
+        assert_eq!(args("--demo --watch 15"), Ok((Mode::Watch(15), true)));
+        assert!(args("--watch 0").is_err());
+        assert!(args("--demo --dump").is_err());
+        assert!(args("--list --json").is_err());
+        assert!(args("--unrecognized").is_err());
+    }
+    #[test]
+    fn json_contract() {
+        let s = format_devices(&demo(), &Mode::Json);
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        for field in [
+            "key",
+            "name",
+            "via",
+            "kind",
+            "percent",
+            "level",
+            "detail",
+            "charging",
+            "asleep",
+            "connected",
+            "millivolts",
+            "graceSec",
+        ] {
+            assert!(!v[0][field].is_null(), "{field}");
+        }
+        assert_eq!(serde_json::from_str::<Vec<Device>>(&s).unwrap(), demo());
+    }
+}

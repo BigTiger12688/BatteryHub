@@ -1,0 +1,641 @@
+//! Observed samples and estimates based on BatteryHub's history_model.h,
+//! runtime_estimate.h, charge_estimate.h and battery_intelligence.cpp.
+//! Timestamps are UTC Unix seconds. No device polling or disk I/O occurs here.
+
+use crate::Device;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+
+const HOUR: i64 = 3_600;
+const DAY: i64 = 24 * HOUR;
+pub(crate) const RETENTION: i64 = 30 * DAY;
+const MAX_GAP: i64 = 4 * HOUR;
+const MAX_AGE: i64 = 3 * HOUR;
+const MAX_SAMPLES: usize = 16_000;
+const MAX_SESSIONS: usize = 500;
+// Also cap the number and length of JSON keys. Together with the two limits
+// above this keeps the compact history file below 2 MiB even for escaped keys.
+const MAX_DEVICES: usize = 256;
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct History {
+    series: BTreeMap<String, Series>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Series {
+    samples: VecDeque<Point>,
+    sessions: VecDeque<Session>,
+    #[serde(skip)]
+    charge_start: Option<(i64, i32)>,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct Point {
+    pub time: i64,
+    pub percent: i32,
+    pub charging: bool,
+    /// Break the line immediately before this point.
+    pub gap: bool,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub start: i64,
+    pub end: i64,
+    pub from: i32,
+    pub to: i32,
+    pub completed: bool,
+    pub active: bool,
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct Summary {
+    pub points: Vec<Point>,
+    pub count: usize,
+    pub min: Option<i32>,
+    pub max: Option<i32>,
+    pub latest: Option<i32>,
+    pub change: Option<i32>,
+    pub percent_per_hour: Option<f64>,
+    pub remaining_hours: Option<f64>,
+    /// Average extrapolated runtime of a full battery, not time until full.
+    pub full_hours: Option<f64>,
+    pub minutes_to_full: Option<i32>,
+    /// Most recent first.
+    pub sessions: Vec<Session>,
+}
+
+pub(crate) fn valid_key(key: &str) -> bool {
+    !key.is_empty() && !key.contains('\0') && key.encode_utf16().count() <= 256
+}
+
+pub(crate) fn valid_time(time: i64) -> bool {
+    (946_684_800..=4_102_444_800).contains(&time)
+}
+
+impl Series {
+    /// Track the endpoints at poll resolution, even if a chart sample isn't due.
+    /// Do not force a disk write for every poll during a long charge.
+    fn observe_charge(&mut self, d: &Device, now: i64) -> bool {
+        let mut changed = false;
+        if let Some(last) = self.sessions.back_mut().filter(|s| s.active) {
+            if now - last.end > MAX_GAP {
+                last.active = false;
+                self.charge_start = None;
+                changed = true;
+            } else {
+                if d.percent < last.to || self.charge_start.is_none() {
+                    self.charge_start = Some((now, d.percent));
+                }
+                last.end = now;
+                last.to = d.percent;
+                last.completed |= d.percent >= 98;
+                last.active = d.charging;
+                changed = !d.charging;
+            }
+            if !last.active && last.end - last.start < 60 {
+                self.sessions.pop_back();
+            }
+        }
+        if !d.charging {
+            self.charge_start = None;
+        } else if !self.sessions.back().is_some_and(|s| s.active) {
+            self.sessions.push_back(Session {
+                start: now,
+                end: now,
+                from: d.percent,
+                to: d.percent,
+                completed: d.percent >= 98,
+                active: true,
+            });
+            self.charge_start = Some((now, d.percent));
+            changed = true;
+        }
+        changed
+    }
+
+    fn minutes_to_full(&self) -> Option<i32> {
+        let session = self.sessions.back().filter(|s| s.active)?;
+        if session.to == 100 {
+            return Some(0);
+        }
+        let (time, level) = self.charge_start?;
+        let elapsed = session.end - time;
+        let rise = session.to - level;
+        if elapsed < 600 || rise < 3 {
+            return None;
+        }
+        let rate = f64::from(rise) * 60.0 / elapsed as f64;
+        let minutes = (f64::from(100 - session.to) / rate).round() as i32;
+        ((0.1..=5.0).contains(&rate) && minutes <= 1440).then_some(minutes)
+    }
+
+    fn last_seen(&self) -> i64 {
+        self.samples
+            .back()
+            .map_or(0, |p| p.time)
+            .max(self.sessions.back().map_or(0, |s| s.end))
+    }
+}
+
+impl History {
+    /// Incorporate measurements from the old viewer, keeping all observations
+    /// and charge sessions made by this application. Repeated imports are safe.
+    #[cfg(windows)]
+    pub(crate) fn merge_legacy(&mut self, key: &str, points: &[Point]) -> usize {
+        if !valid_key(key) || (self.series.len() >= MAX_DEVICES && !self.series.contains_key(key)) {
+            return 0;
+        }
+        let capacity =
+            MAX_SAMPLES.saturating_sub(self.series.values().map(|s| s.samples.len()).sum());
+        if capacity == 0 || points.is_empty() {
+            return 0;
+        }
+        let series = self.series.entry(key.to_owned()).or_default();
+        let mut merged: BTreeMap<_, _> = series.samples.iter().map(|&p| (p.time, p)).collect();
+        let mut count = 0;
+        // Prefer recent samples when approaching the global size limit.
+        for &p in points.iter().rev() {
+            let too_close = |other: &Point| {
+                p.time.abs_diff(other.time)
+                    < if p.charging == other.charging {
+                        1800
+                    } else {
+                        60
+                    }
+            };
+            if merged
+                .range(..p.time)
+                .next_back()
+                .is_some_and(|(_, prior)| too_close(prior))
+                || merged
+                    .range(p.time..)
+                    .next()
+                    .is_some_and(|(_, next)| too_close(next))
+            {
+                continue;
+            }
+            merged.insert(p.time, p);
+            count += 1;
+            if count == capacity {
+                break;
+            }
+        }
+        series.samples = merged.into_values().collect();
+        count
+    }
+
+    /// Returns true when a new sample or charge boundary should be saved.
+    pub fn record(&mut self, device: &Device, now: i64) -> bool {
+        if !valid_key(&device.key) || !valid_time(now) || !device.live() {
+            return false;
+        }
+        let series = self.series.entry(device.key.clone()).or_default();
+        if now < series.last_seen() {
+            return false;
+        }
+        let charge_changed = series.observe_charge(device, now);
+        let due = series.samples.back().is_none_or(|last| {
+            let elapsed = now - last.time;
+            elapsed >= 1800 || (elapsed >= 60 && last.charging != device.charging)
+        });
+        if due {
+            series.samples.push_back(Point {
+                time: now,
+                percent: device.percent,
+                charging: device.charging,
+                gap: false,
+            });
+        }
+        if due || charge_changed {
+            self.trim(now);
+            return true;
+        }
+        false
+    }
+
+    /// Validate after loading. A small future-clock tolerance avoids deleting
+    /// recent observations when the system clock is corrected backwards.
+    pub fn prune(&mut self, now: i64) -> bool {
+        let cutoff = now.saturating_sub(RETENTION);
+        let upper = now.saturating_add(HOUR);
+        let mut changed = false;
+        self.series.retain(|key, series| {
+            if !valid_key(key) {
+                changed = true;
+                return false;
+            }
+            let mut previous = 0;
+            series.samples.retain(|p| {
+                let valid = valid_time(p.time)
+                    && (cutoff..=upper).contains(&p.time)
+                    && p.time > previous
+                    && (0..=100).contains(&p.percent);
+                if valid {
+                    previous = p.time;
+                }
+                changed |= !valid;
+                valid
+            });
+            previous = 0;
+            series.sessions.retain(|s| {
+                let valid = valid_time(s.start)
+                    && valid_time(s.end)
+                    && s.start >= previous
+                    && s.end >= s.start
+                    && (cutoff..=upper).contains(&s.start)
+                    && s.end <= upper
+                    && (0..=100).contains(&s.from)
+                    && (0..=100).contains(&s.to)
+                    && (s.active || s.end - s.start >= 60);
+                if valid {
+                    previous = s.end;
+                }
+                changed |= !valid;
+                valid
+            });
+            true
+        });
+        self.trim(now) || changed
+    }
+
+    fn trim(&mut self, now: i64) -> bool {
+        let cutoff = now.saturating_sub(RETENTION);
+        let mut changed = false;
+        for series in self.series.values_mut() {
+            while series.samples.front().is_some_and(|p| p.time < cutoff) {
+                series.samples.pop_front();
+                changed = true;
+            }
+            while series.sessions.front().is_some_and(|s| s.start < cutoff) {
+                series.sessions.pop_front();
+                changed = true;
+            }
+        }
+        while self.series.len() > MAX_DEVICES {
+            let Some((key, _)) = self.series.iter().min_by_key(|(_, s)| s.last_seen()) else {
+                break;
+            };
+            self.series.remove(&key.clone());
+            changed = true;
+        }
+        let samples = self.series.values().map(|s| s.samples.len()).sum::<usize>();
+        for _ in MAX_SAMPLES..samples {
+            if let Some(series) = self
+                .series
+                .values_mut()
+                .min_by_key(|s| s.samples.front().map_or(i64::MAX, |p| p.time))
+            {
+                series.samples.pop_front();
+                changed = true;
+            }
+        }
+        let sessions = self
+            .series
+            .values()
+            .map(|s| s.sessions.len())
+            .sum::<usize>();
+        for _ in MAX_SESSIONS..sessions {
+            if let Some(series) = self
+                .series
+                .values_mut()
+                .min_by_key(|s| s.sessions.front().map_or(i64::MAX, |item| item.end))
+            {
+                series.sessions.pop_front();
+                changed = true;
+            }
+        }
+        self.series.retain(|_, s| {
+            let empty = s.samples.is_empty() && s.sessions.is_empty();
+            changed |= empty;
+            !empty
+        });
+        changed
+    }
+
+    /// Clear one device, or the entire history when key is absent.
+    pub fn clear(&mut self, key: Option<&str>) -> bool {
+        if let Some(key) = key {
+            return self.series.remove(key).is_some();
+        }
+        let changed = !self.series.is_empty();
+        self.series.clear();
+        changed
+    }
+
+    pub fn summary(&self, d: &Device, now: i64, days: i64) -> Summary {
+        let Some(series) = self.series.get(&d.key) else {
+            return Summary::default();
+        };
+        let since = now.saturating_sub(days.clamp(1, 30) * DAY);
+        let retained = now.saturating_sub(RETENTION)..=now;
+        let mut points: Vec<Point> = series
+            .samples
+            .iter()
+            .filter(|p| {
+                valid_time(p.time) && retained.contains(&p.time) && (0..=100).contains(&p.percent)
+            })
+            .copied()
+            .collect();
+        for i in 1..points.len() {
+            let previous = points[i - 1];
+            let current = &mut points[i];
+            current.gap = !(1..=MAX_GAP).contains(&(current.time - previous.time))
+                || (current.percent - previous.percent).abs() > 25;
+        }
+        let mut summary = Summary::default();
+        if d.level.is_empty() {
+            // Estimates are independent of the selected chart time span.
+            summary.estimate(&points, d, now);
+            if d.live()
+                && d.charging
+                && series
+                    .sessions
+                    .back()
+                    .is_some_and(|s| (0..=MAX_AGE).contains(&now.saturating_sub(s.end)))
+            {
+                summary.minutes_to_full = series.minutes_to_full();
+            }
+        }
+        points.retain(|p| p.time >= since);
+        if let (Some(first), Some(last)) = (points.first(), points.last()) {
+            summary.latest = Some(last.percent);
+            summary.change = Some(last.percent - first.percent);
+            summary.min = points.iter().map(|p| p.percent).min();
+            summary.max = points.iter().map(|p| p.percent).max();
+            points[0].gap = false;
+        }
+        summary.count = points.len();
+        summary.points = points;
+        summary.sessions = series
+            .sessions
+            .iter()
+            .rev()
+            .copied()
+            .filter(|s| (since..=now).contains(&s.end))
+            .map(|mut s| {
+                s.active &= d.live() && d.charging && now.saturating_sub(s.end) <= MAX_GAP;
+                s
+            })
+            .filter(|s| s.active || s.end.saturating_sub(s.start) >= 60)
+            .collect();
+        summary
+    }
+
+    /// Generate isolated, deterministic charge cycles for the demo window only.
+    /// The caller must keep this temporary value out of the user's history file.
+    pub fn demo(devices: &[Device], now: i64) -> Self {
+        let mut history = History::default();
+        for (index, device) in devices.iter().enumerate() {
+            if !(0..=100).contains(&device.percent) {
+                continue;
+            }
+            let mut d = device.clone();
+            d.connected = true;
+            d.asleep = false;
+            let cycle = 24 + (index % 4) as i32 * 8;
+            for step in 0..=345 {
+                let phase = (step + index as i32 % cycle) % cycle;
+                d.charging = phase >= cycle - 4;
+                d.percent = if d.charging {
+                    20 + (phase - cycle + 4) * 20
+                } else {
+                    100 - phase * 80 / (cycle - 4)
+                };
+                history.record(&d, now - RETENTION + i64::from(step) * 2 * HOUR);
+            }
+            // A six-hour gap separates previous cycles from the recent session.
+            let low = 20 + (index % 5) as i32 * 4;
+            let target = if device.charging {
+                (device.percent - 32).max(0)
+            } else {
+                device.percent
+            };
+            let end = if device.charging { 44 } else { 48 };
+            for step in 0..=48 {
+                d.charging = (4..12).contains(&step) || (step >= end && device.charging);
+                d.percent = match step {
+                    0..=3 => low + 4 - step,
+                    4..=11 => low + (step - 4) * (100 - low) / 8,
+                    _ if step <= end => 100 - (100 - target) * (step - 12) / (end - 12),
+                    _ => target + (device.percent - target) * (step - end) / 4,
+                };
+                history.record(&d, now - DAY + i64::from(step) * 1800);
+            }
+        }
+        history
+    }
+}
+
+impl Summary {
+    fn estimate(&mut self, points: &[Point], device: &Device, now: i64) {
+        let mut sum = 0.0;
+        let mut count = 0;
+        // Split at charging, long gaps, sensor jumps and unobserved top-ups.
+        let segments = points
+            .chunk_by(|a, b| !a.charging && !b.charging && !b.gap && b.percent - a.percent <= 1);
+        for segment in segments {
+            if segment.len() < 4 {
+                continue;
+            }
+            let first = segment[0];
+            let last = segment[segment.len() - 1];
+            let hours = (last.time - first.time) as f64 / HOUR as f64;
+            let drop = first.percent - last.percent;
+            if hours < 2.0 || drop < 3 {
+                continue;
+            }
+            let rate = f64::from(drop) / hours;
+            if drop >= 4 && (0.05..=15.0).contains(&rate) {
+                sum += 100.0 / rate;
+                count += 1;
+            }
+            if points.last().is_some_and(|p| p.time == last.time)
+                && now - last.time <= MAX_AGE
+                && device.live()
+                && !device.charging
+                && (-25..=1).contains(&(device.percent - last.percent))
+                && (0.02..=12.0).contains(&rate)
+            {
+                let hours_left = f64::from(device.percent) / rate;
+                if hours_left <= 90.0 * 24.0 {
+                    self.percent_per_hour = Some(rate);
+                    self.remaining_hours = Some(hours_left);
+                }
+            }
+        }
+        if count > 0 {
+            self.full_hours = Some(sum / f64::from(count));
+        } else if let Some(rate) = self.percent_per_hour.filter(|&value| value >= 0.05) {
+            self.full_hours = Some(100.0 / rate);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_795_000_000;
+
+    fn device(percent: i32, charging: bool) -> Device {
+        Device {
+            key: "耳机🎧".into(),
+            percent,
+            charging,
+            ..Device::default()
+        }
+    }
+
+    #[test]
+    fn samples_obey_intervals_and_reject_invalid_readings() {
+        let mut history = History::default();
+        assert!(history.record(&device(88, false), NOW));
+        history.record(&device(87, true), NOW + 59);
+        assert_eq!(history.summary(&device(87, true), NOW + 59, 1).count, 1);
+        assert!(history.record(&device(87, true), NOW + 60));
+        assert!(!history.record(&device(88, true), NOW + 1859));
+        assert!(history.record(&device(89, true), NOW + 1860));
+        assert!(!history.record(&device(-1, false), NOW + 4000));
+        assert!(!history.record(&device(101, true), NOW + 4000));
+        let mut d = device(80, false);
+        d.asleep = true;
+        assert!(!history.record(&d, NOW + 4000));
+        d.asleep = false;
+        d.connected = false;
+        assert!(!history.record(&d, NOW + 4000));
+        let summary = history.summary(&d, NOW + 4000, 1);
+        assert_eq!(summary.count, 3);
+        assert_eq!(summary.min, Some(87));
+        assert_eq!(summary.max, Some(89));
+        assert_eq!(summary.latest, Some(89));
+        assert_eq!(summary.change, Some(1));
+    }
+
+    #[test]
+    fn time_ranges_roundtrip_and_clear_are_per_device() {
+        let mut history = History::default();
+        let d = device(75, false);
+        let other = Device {
+            key: "other".into(),
+            ..d.clone()
+        };
+        history.record(&d, NOW - RETENTION - 1);
+        history.record(&d, NOW - 2 * DAY);
+        history.record(&d, NOW);
+        history.record(&other, NOW);
+        let bytes = serde_json::to_vec(&history).unwrap();
+        let mut restored: History = serde_json::from_slice(&bytes).unwrap();
+        assert!(!restored.prune(NOW));
+        assert_eq!(restored.summary(&d, NOW, 1).count, 1);
+        assert_eq!(restored.summary(&d, NOW, 7).count, 2);
+        assert_eq!(restored.summary(&d, NOW, 30).count, 2);
+        assert!(restored.clear(Some(&d.key)));
+        assert_eq!(restored.summary(&d, NOW, 30).count, 0);
+        assert_eq!(restored.summary(&other, NOW, 30).count, 1);
+        assert!(restored.clear(None));
+        assert!(!restored.clear(None));
+    }
+
+    #[test]
+    fn estimate_requires_recent_stable_numeric_discharge() {
+        let mut history = History::default();
+        let mut d = device(68, false);
+        for (i, level) in [80, 77, 74, 71, 68].into_iter().enumerate() {
+            history.record(&device(level, false), NOW - (8 - 2 * i as i64) * HOUR);
+        }
+        let summary = history.summary(&d, NOW, 1);
+        assert_eq!(summary.percent_per_hour, Some(1.5));
+        assert_eq!(summary.remaining_hours, Some(68.0 / 1.5));
+        assert_eq!(summary.full_hours, Some(100.0 / 1.5));
+        assert!(
+            history
+                .summary(&d, NOW + MAX_AGE + 1, 1)
+                .remaining_hours
+                .is_none()
+        );
+        d.level = "Medium".into();
+        let summary = history.summary(&d, NOW, 1);
+        assert!(summary.remaining_hours.is_none() && summary.full_hours.is_none());
+        d.level.clear();
+        d.charging = true;
+        assert!(history.summary(&d, NOW, 1).remaining_hours.is_none());
+        d.charging = false;
+        d.asleep = true;
+        assert!(history.summary(&d, NOW, 1).remaining_hours.is_none());
+    }
+
+    #[test]
+    fn jumps_and_long_gaps_break_forecasts_and_chart_lines() {
+        for (last, gap) in [(33, HOUR), (90, HOUR), (60, MAX_GAP + 1)] {
+            let mut history = History::default();
+            for i in 0..4 {
+                history.record(&device(70 - i, false), NOW - (3 - i as i64) * HOUR);
+            }
+            let d = device(last, false);
+            history.record(&d, NOW + gap);
+            let summary = history.summary(&d, NOW + gap, 1);
+            assert!(summary.remaining_hours.is_none());
+            assert_eq!(
+                summary.points[4].gap,
+                gap > MAX_GAP || (last - 67).abs() > 25
+            );
+        }
+    }
+
+    #[test]
+    fn charge_sessions_track_polls_between_chart_samples() {
+        let mut history = History::default();
+        history.record(&device(60, true), NOW);
+        let d = device(70, true);
+        history.record(&d, NOW + 600);
+        let summary = history.summary(&d, NOW + 600, 1);
+        assert_eq!(summary.minutes_to_full, Some(30));
+        assert_eq!(summary.count, 1);
+        assert!(summary.sessions[0].active);
+        history.record(&device(68, true), NOW + 720);
+        assert!(history.summary(&d, NOW + 720, 1).minutes_to_full.is_none());
+        let d = device(99, false);
+        history.record(&d, NOW + 2100);
+        let summary = history.summary(&d, NOW + 2100, 1);
+        let session = summary.sessions[0];
+        assert!(session.completed && !session.active);
+        assert_eq!(session.end - session.start, 2100);
+        assert_eq!((session.from, session.to), (60, 99));
+    }
+
+    #[test]
+    fn demo_matches_current_devices_and_has_visible_cycles() {
+        let devices = [
+            device(86, false),
+            Device {
+                key: "other".into(),
+                ..device(58, true)
+            },
+        ];
+        let demo = History::demo(&devices, NOW);
+        for d in &devices {
+            let summary = demo.summary(d, NOW, 1);
+            assert_eq!(summary.latest, Some(d.percent));
+            assert_eq!(summary.count, 49);
+            assert_eq!(summary.sessions[0].active, d.charging);
+            assert_eq!(summary.remaining_hours.is_some(), !d.charging);
+            assert_eq!(summary.minutes_to_full.is_some(), d.charging);
+            assert!(demo.summary(d, NOW, 30).count > 300);
+        }
+    }
+
+    #[test]
+    fn global_caps_keep_newest_samples_and_sessions() {
+        let mut history = History::default();
+        for i in 0..=MAX_SAMPLES {
+            history.record(&device(90, i % 2 == 0), NOW + i as i64 * 60);
+        }
+        let summary = history.summary(&device(90, true), NOW + MAX_SAMPLES as i64 * 60, 30);
+        assert_eq!(summary.count, MAX_SAMPLES);
+        assert_eq!(summary.points[0].time, NOW + 60);
+        assert_eq!(summary.sessions.len(), MAX_SESSIONS);
+        assert!(serde_json::to_vec(&history).unwrap().len() < 2 * 1024 * 1024);
+    }
+}
