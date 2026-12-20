@@ -650,12 +650,20 @@ mod tests {
                 pixels.as_slice(),
                 Meter::from_level(Some(pct), levels).image().rgba()
             );
-            assert!(pixels.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
+            assert!(
+                pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[0] == p[1] && p[1] == p[2])
+            );
         }
         for (left, right) in [(0, 1), (1, 2), (0, 2)] {
             let changed = previews[left]
-                .chunks_exact(4)
-                .zip(previews[right].chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(previews[right].as_chunks::<4>().0)
                 .filter(|(a, b)| a[0].abs_diff(b[0]) > 100)
                 .count();
             assert!(changed > 90, "only {changed} high-contrast pixels changed");
