@@ -34,6 +34,8 @@ pub struct Settings {
     pub offline: bool,
     pub strip: bool,
     pub floating: bool,
+    pub lock_position: bool,
+    pub all_monitors: bool,
     pub position: Option<(i32, i32)>,
     pub style: u8,
     pub dark: Option<bool>,
@@ -55,6 +57,8 @@ impl Default for Settings {
             offline: false,
             strip: true,
             floating: false,
+            lock_position: false,
+            all_monitors: true,
             position: None,
             style: 0,
             dark: None,
@@ -269,14 +273,33 @@ impl Monitor {
             "devices":devices})
     }
 
+    #[cfg(windows)]
+    pub fn import(&mut self, old_key: &str, new_key: &str) -> Result<usize, String> {
+        if self.demo || self.dir.is_none() {
+            return Err("History is read-only".into());
+        }
+        let count =
+            crate::legacy::import(&mut self.history, old_key, new_key, Utc::now().timestamp())?;
+        self.dirty |= count > 0;
+        self.persist(false);
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        Ok(count)
+    }
+
     pub fn clear(&mut self, key: Option<&str>) {
         self.dirty |= self.history.clear(key);
         self.persist(false)
     }
 
     pub fn persist(&mut self, settings_changed: bool) {
-        self.devices
-            .sort_by_key(|d| self.settings.devices.get(&d.key).map_or(0, |p| p.order));
+        self.devices.sort_by_key(|d| {
+            (
+                self.settings.devices.get(&d.key).map_or(0, |p| p.order),
+                !d.connected,
+            )
+        });
         let Some(dir) = &self.dir else { return };
         let write = || -> io::Result<()> {
             if settings_changed {

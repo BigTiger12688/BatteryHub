@@ -127,6 +127,84 @@ impl App {
         }
         sub
     }
+    fn import_history(&mut self, key: &str) {
+        let sources = match batteryhub::legacy::sources(Utc::now().timestamp()) {
+            Ok(sources) if !sources.is_empty() => sources,
+            Ok(_) => {
+                message(
+                    self.window,
+                    self.t(
+                        "没有找到原版最近 30 天的电量记录。",
+                        "No original history in the last 30 days.",
+                    ),
+                    MB_ICONINFORMATION,
+                );
+                return;
+            }
+            Err(e) => {
+                message(self.window, &e, MB_ICONERROR);
+                return;
+            }
+        };
+        let menu = Menu::new();
+        menu.item(
+            0,
+            self.t("选择原版设备记录", "Select previous device"),
+            false,
+        );
+        for (i, s) in sources.iter().take(256).enumerate() {
+            menu.item(
+                i + 1,
+                &format!(
+                    "{}   ·   {}%   ·   {} {}",
+                    s.key,
+                    s.last_percent,
+                    s.count,
+                    self.t("条", "samples")
+                ),
+                false,
+            );
+        }
+        let id = menu.show(self.window);
+        let Some(old) = sources.get(id.wrapping_sub(1)) else {
+            return;
+        };
+        let target = self
+            .monitor
+            .devices
+            .iter()
+            .find(|d| d.key == key)
+            .map_or(key, |d| self.settings().name(d));
+        let question = format!(
+            "{}\n\n{}  →  {}",
+            self.t(
+                "将历史记录合并到此设备？",
+                "Merge history into this device?"
+            ),
+            old.key,
+            target
+        );
+        if message(
+            self.window,
+            &question,
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+        ) != IDYES
+        {
+            return;
+        }
+        match self.monitor.import(&old.key, key) {
+            Ok(n) => {
+                message(
+                    self.window,
+                    &format!("{}  {n}", self.t("新增记录数", "Samples added")),
+                    MB_ICONINFORMATION,
+                );
+            }
+            Err(e) => {
+                message(self.window, &e, MB_ICONERROR);
+            }
+        }
+    }
     fn device_menu(&self, d: &Device) -> Menu {
         let t = |a, b| self.t(a, b);
         let menu = Menu::new();
@@ -185,6 +263,13 @@ impl App {
             }
             menu.sub(t("耳机设置", "Headset settings"), commands);
         }
+        if !self.monitor.demo {
+            menu.item(
+                27,
+                t("从原版导入电量历史…", "Import original history…"),
+                false,
+            )
+        }
         menu.item(6, t("清空此设备历史…", "Clear history…"), false);
         menu.sep();
         menu.item(7, t("全部设置…", "All settings…"), false);
@@ -240,6 +325,8 @@ impl App {
         }
         display.sep();
         display.item(4, t("桌面悬浮", "Float on desktop"), s.floating);
+        display.item(28, t("在所有任务栏显示", "All taskbars"), s.all_monitors);
+        display.item(29, t("锁定位置", "Lock position"), s.lock_position);
         display.item(5, t("重置位置", "Reset position"), false);
         display.item(6, t("品牌配色", "Brand colors"), s.brand);
         display.item(
@@ -361,6 +448,7 @@ impl App {
                 }
                 7 => self.menu(None),
                 9 => pref.keep_connected = !pref.keep_connected,
+                27 => self.import_history(&key),
                 500..=599 => {
                     if let Some(choice) = batteryhub::headset::choices(&key).get(id - 500)
                         && !self.monitor.demo
@@ -399,6 +487,8 @@ impl App {
                     s.floating = false;
                     s.position = None
                 }
+                28 => s.all_monitors = !s.all_monitors,
+                29 => s.lock_position = !s.lock_position,
                 6 => s.brand = !s.brand,
                 7 => s.offline = !s.offline,
                 10..=12 => {

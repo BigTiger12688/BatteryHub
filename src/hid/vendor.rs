@@ -1,9 +1,13 @@
 //! Receiver-specific battery requests derived from the upstream SteelSeries and
 //! Razer drivers. Validating the HID interface is as important as the product ID.
+mod corsair;
 mod hyperx;
+mod jabra_jbl;
 mod razer;
+mod rog;
 use super::{Reading, lengths, query};
 use crate::Device;
+pub(super) use corsair::poll_receivers;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 
 fn aerox(pid: u16) -> Option<(u16, &'static str)> {
@@ -271,15 +275,24 @@ impl Steel {
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     match vid {
+        0x1b1c => corsair::matched(pid),
         0x03f0 | 0x0951 => hyperx::model(vid, pid).is_some(),
         0x1038 => Steel::model(pid).is_some(),
         0x1532 => razer::matched(pid),
+        0x0b05 => rog::matched(pid),
+        0x0b0e | 0x0ecb => jabra_jbl::matched(vid, pid),
         _ => false,
     }
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
+    if vid == 0x0b05 {
+        return rog::poll(api, info, usage);
+    }
+    if matches!(vid, 0x0b0e | 0x0ecb) {
+        return jabra_jbl::poll(api, info, usage);
+    }
     if matches!(vid, 0x03f0 | 0x0951) {
         return hyperx::poll(api, info, usage);
     }

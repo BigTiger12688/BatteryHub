@@ -2,6 +2,7 @@
 //! the message thread. Device queries run in a separate worker.
 mod draw;
 mod menu;
+mod placement;
 mod tray;
 mod ui;
 use batteryhub::{
@@ -130,6 +131,8 @@ struct Hit {
 struct App {
     window: HWND,
     strip: HWND,
+    mirrors: Vec<(HWND, HWND)>,
+    placement: placement::Placement,
     edit: HWND,
     monitor: Monitor,
     poll: Option<mpsc::Receiver<Vec<Device>>>,
@@ -178,6 +181,9 @@ impl App {
         unsafe {
             InvalidateRect(self.window, null(), 0);
             InvalidateRect(self.strip, null(), 0);
+            for &(_, hwnd) in &self.mirrors {
+                InvalidateRect(hwnd, null(), 0);
+            }
         }
     }
     fn theme(&mut self) {
@@ -534,8 +540,13 @@ impl App {
     }
 
     fn pointer(&mut self, hwnd: HWND, msg: u32, lp: LPARAM) {
-        let strip = hwnd == self.strip;
-        let (x, y) = point(lp);
+        let strip = hwnd != self.window;
+        let (mut x, mut y) = point(lp);
+        if strip && hwnd != self.strip {
+            let scale = dpi(self.strip) / dpi(hwnd);
+            x = px(x, scale);
+            y = px(y, scale);
+        }
         let hits = if strip { &self.strip_hits } else { &self.hits };
         let index = hit(hits, x, y);
         let action = index.map(|i| hits[i].action);
@@ -548,7 +559,7 @@ impl App {
                     };
                     self.menu(i);
                 }
-                WM_LBUTTONDOWN if strip => {
+                WM_LBUTTONDOWN if strip && !self.settings().lock_position => {
                     let mut p = POINT::default();
                     GetCursorPos(&mut p);
                     self.dragging = Some((p, rect(hwnd)));
@@ -632,6 +643,9 @@ impl App {
                     }
                     self.check_audio();
                     if self.dragging.is_none() && (self.settings().strip || self.settings().media) {
+                        if !self.settings().floating && self.placement.tick(false) {
+                            self.position()
+                        }
                         self.keep_visible()
                     }
                 }
@@ -778,6 +792,8 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
         let mut app = App {
             window,
             strip,
+            mirrors: vec![],
+            placement: Default::default(),
             edit: null_mut(),
             monitor,
             poll: None,
@@ -801,6 +817,9 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
         };
         if let Some(d) = app.current() {
             app.selected = d.key.clone()
+        }
+        if !app.settings().floating {
+            app.placement.tick(true);
         }
         app.sync();
         app.bind_keys();
@@ -834,7 +853,11 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        APP.with(|cell| cell.borrow_mut().take());
+        if let Some(app) = APP.with(|cell| cell.borrow_mut().take()) {
+            for (_, hwnd) in app.mirrors {
+                DestroyWindow(hwnd);
+            }
+        }
         DestroyWindow(strip);
         DestroyWindow(window);
         DestroyIcon(icon);

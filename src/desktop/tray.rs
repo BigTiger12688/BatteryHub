@@ -115,23 +115,75 @@ impl App {
             Shell_NotifyIconW(NIM_MODIFY, &data);
         }
     }
-    pub(super) fn position(&self) {
+    pub(super) fn position(&mut self) {
         if self.dragging.is_some() {
             return;
         }
+        let bars = placement::bars();
+        let copies = if self.settings().all_monitors && !self.settings().floating {
+            &bars[1..]
+        } else {
+            &[]
+        };
+        self.mirrors.retain(|&(bar, hwnd)| {
+            if copies.contains(&bar) {
+                true
+            } else {
+                unsafe {
+                    DestroyWindow(hwnd);
+                }
+                false
+            }
+        });
+        for &bar in copies {
+            if !self.mirrors.iter().any(|&(old, _)| old == bar) {
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                        wide(STRIP_CLASS).as_ptr(),
+                        wide("BatteryHub").as_ptr(),
+                        WS_POPUP,
+                        0,
+                        0,
+                        1,
+                        1,
+                        null_mut(),
+                        null_mut(),
+                        GetModuleHandleW(null()),
+                        null(),
+                    )
+                };
+                if !hwnd.is_null() {
+                    self.mirrors.push((bar, hwnd));
+                }
+            }
+        }
+        self.place(bars[0], self.strip);
+        for &(bar, hwnd) in &self.mirrors {
+            self.place(bar, hwnd)
+        }
+        self.keep_visible()
+    }
+    fn place(&self, task: HWND, strip: HWND) {
         let s = self.settings();
         let n = self.monitor.visible().count().min(8) as i32;
         let width = if s.strip { n * slot(s.style) } else { 0 } + media_width(self);
         unsafe {
             if width == 0 {
-                ShowWindow(self.strip, SW_HIDE);
+                ShowWindow(strip, SW_HIDE);
                 return;
             }
-            let task = taskbar();
-            let mut bar = rect(task);
-            let mut work = RECT::default();
-            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
-            let sc = dpi(self.strip);
+            let bar = rect(task);
+            let mut monitor = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(
+                MonitorFromWindow(task, MONITOR_DEFAULTTOPRIMARY),
+                &mut monitor,
+            );
+            let work = monitor.rcWork;
+            let sc = if s.floating { dpi(strip) } else { dpi(task) };
             let w = px(width + 12, sc);
             let h = px(40, sc);
             let mut x = work.right - w - px(12, sc);
@@ -156,18 +208,23 @@ impl App {
                 let notify =
                     FindWindowExW(task, null_mut(), wide("TrayNotifyWnd").as_ptr(), null());
                 let limit = if notify.is_null() {
-                    bar.right - px(340, sc)
+                    bar.right - px(140, sc)
                 } else {
                     rect(notify).left
                 };
-                bar.right = limit - px(6, sc);
-                if bar.right - w > bar.left + px(240, sc) {
-                    x = bar.right - w;
+                if let Some(start) = self.placement.spot(
+                    task,
+                    bar.left + px(12, sc),
+                    limit - px(8, sc),
+                    w,
+                    px(6, sc),
+                ) {
+                    x = start;
                     y = bar.top + (bar.bottom - bar.top - h) / 2;
                 }
             }
             SetWindowPos(
-                self.strip,
+                strip,
                 HWND_TOPMOST,
                 x,
                 y,
@@ -175,24 +232,28 @@ impl App {
                 h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            self.keep_visible();
+            InvalidateRect(strip, null(), 0);
         }
     }
     pub(super) fn keep_visible(&self) {
+        if self.settings().floating {
+            return;
+        }
+        self.visibility(taskbar(), self.strip);
+        for &(bar, hwnd) in &self.mirrors {
+            self.visibility(bar, hwnd)
+        }
+    }
+    fn visibility(&self, bar: HWND, strip: HWND) {
         unsafe {
-            // Taskbar mode follows auto-hide and yields to fullscreen applications.
-            if self.settings().floating {
-                return;
-            }
             let hwnd = GetForegroundWindow();
-            let bar = taskbar();
             let r = rect(bar);
             let mut monitor = MONITORINFO {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
             if GetMonitorInfoW(
-                MonitorFromWindow(self.strip, MONITOR_DEFAULTTOPRIMARY),
+                MonitorFromWindow(strip, MONITOR_DEFAULTTOPRIMARY),
                 &mut monitor,
             ) == 0
             {
@@ -209,18 +270,18 @@ impl App {
                 && f.bottom >= screen.bottom;
             let off = !bar.is_null() && (r.top >= screen.bottom - 3 || r.bottom <= screen.top + 3);
             if hide || off {
-                if IsWindowVisible(self.strip) != 0 {
-                    ShowWindow(self.strip, SW_HIDE);
+                if IsWindowVisible(strip) != 0 {
+                    ShowWindow(strip, SW_HIDE);
                 }
             } else if self.settings().strip && self.monitor.visible().next().is_some()
                 || media_width(self) > 0
             {
-                if IsWindowVisible(self.strip) == 0 {
-                    ShowWindow(self.strip, SW_SHOWNOACTIVATE);
+                if IsWindowVisible(strip) == 0 {
+                    ShowWindow(strip, SW_SHOWNOACTIVATE);
                 }
                 if hwnd == bar {
                     SetWindowPos(
-                        self.strip,
+                        strip,
                         HWND_TOPMOST,
                         0,
                         0,

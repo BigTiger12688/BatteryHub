@@ -1,6 +1,7 @@
 //! Battery queries for known HID collections. Never open an arbitrary device to
 //! guess a protocol. See README.md for transport assumptions and attribution.
 
+mod controllers;
 mod headsets;
 mod keyboards;
 mod keychron;
@@ -121,6 +122,7 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || mice::matched(vid, pid)
         || headsets::matched(vid, pid)
         || keyboards::matched(vid, pid)
+        || controllers::matched(vid, pid)
 }
 
 fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
@@ -138,6 +140,9 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     }
     if vid == 0x3434 {
         return keychron::poll(api, info, usage);
+    }
+    if controllers::matched(vid, pid) {
+        return controllers::poll(api, info, usage);
     }
     if keyboards::matched(vid, pid) {
         return keyboards::poll(api, info, usage);
@@ -168,6 +173,7 @@ fn poll(tx: mpsc::Sender<Device>) {
         }
     }
     logitech::poll(&api, &tx);
+    vendor::poll_receivers(&api, &tx);
 }
 
 /// Bound total wait time, including synchronous feature reports inside the OS

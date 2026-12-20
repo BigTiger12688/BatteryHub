@@ -22,8 +22,8 @@ winreg = "0.56"
 windows-future = "0.3.2"
 windows = { version = "0.62.2", features = [
   "Win32_System_Threading", "Win32_Foundation", "Foundation", "Gaming_Input", "Devices_Power", "System_Power", "Win32_System_WinRT",
-  "Devices_Bluetooth_Advertisement", "Storage_Streams", "Media_Control", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
-  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+  "Devices_Bluetooth_Advertisement", "Storage_Streams", "Win32_UI_Accessibility", "Media_Control", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole",
 ] }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Devices_Bluetooth", "Win32_Foundation", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties",
@@ -34,6 +34,9 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemServices", "Win32_System_DataExchange",
   "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_Globalization"
 ] }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3.7"
 
 [profile.release]
 opt-level = "s"

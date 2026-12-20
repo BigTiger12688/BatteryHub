@@ -149,3 +149,5 @@ pub mod audio;
 pub mod headset;
 #[cfg(windows)]
 pub mod idle;
+#[cfg(windows)]
+pub mod legacy;

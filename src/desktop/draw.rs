@@ -398,7 +398,9 @@ impl App {
                         (w as f32 / sc).round() as i32,
                         (h as f32 / sc).round() as i32,
                     );
-                    self.strip_hits = std::mem::take(&mut cv.hits)
+                    if hwnd == self.strip {
+                        self.strip_hits = std::mem::take(&mut cv.hits)
+                    }
                 }
             }
             BitBlt(screen, 0, 0, w, h, dc, 0, 0, SRCCOPY);
