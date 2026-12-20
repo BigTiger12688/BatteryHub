@@ -52,11 +52,11 @@ Suppose BatteryHub does not recognize your wireless mouse. The numbers below ill
 1. Plug in the receiver and wake the mouse. If several receivers of the same model are connected, temporarily unplug all except the one you want to test. Open **Custom devices → Choose device → Auto-detect**.
 2. Review the results. If a field looks like a battery level but you are unsure, check the current percentage in the manufacturer’s app or on the device display. Suppose it shows 73%. Record that reference reading in BatteryHub. Wait for the actual level to change, for example to 69%, then record a second reference reading for the same device. If the first sample already gave you a reliable rule, go straight to a test reading.
 3. In the notes, include any useful model details, firmware version, public protocol specifications or changes in charging status that coincided with the readings. **Numbers in the notes cannot replace independent reference readings.** A URL alone is also insufficient because the built-in tools cannot browse the web.
-4. Select **Built-in AI → Start analysis**. The model can compare local samples, check a rule’s format, propose one rule and request one read-only test. Local tools record the progress. The model may simply suggest a next step, such as taking another reference reading at a different battery level.
+4. Select **Built-in AI → Start analysis**. The model can compare local samples, check a rule’s format, propose one rule and request one direct read. If a query is required, the model waits for your approval in the desktop app. Local tools record the progress. The model may simply suggest a next step, such as taking another reference reading at a different battery level.
 5. Check the actual result on your device. If the rule has yet to be tested, select **Test again**. Compare the result with the manufacturer’s app or the device display. Ideally, wait for another change in battery level and check that the reading follows it. If the rule includes charging status, check what happens when you plug in and unplug the charging cable.
 6. Select **Confirm and monitor** only after verifying the result. If the reading is wrong, never changes or comes from a different device, stop and run detection again. A model’s conclusion, a valid rule format or a numeric response alone cannot prove that the value represents battery level.
 
-If you have neither a reference reading nor a verifiable public protocol, the task may end with insufficient evidence. The current read-only rules cannot support devices that require a special write command, an encrypted handshake or a firmware operation first. Switching models cannot grant additional hardware access. See the [custom devices guide](custom-devices.en.md) for the two ways BatteryHub can read data.
+Without a reference level or a reliable protocol, the model should identify the missing evidence. A profile can include a fixed vendor battery request. Dynamic handshakes, settings changes and firmware operations are outside this workflow. See [Fixed queries and multiple reports](custom-devices.en.md#fixed-queries-and-multiple-reports).
 
 ## Check just the parts you use
 
@@ -65,38 +65,44 @@ In **Custom devices → Auto-detect → Compare readings**, choose the device ty
 | Device | Setup | What to verify |
 | --- | --- | --- |
 | Wireless keyboard | Select **Keyboard**. A single battery needs no part name. | Wait until the level changes, then compare the second reading with the keyboard display or manufacturer's app. |
-| Shared keyboard and mouse receiver | If one report contains both levels, choose **Other** and add **Keyboard** and **Mouse**. | Record the two levels separately. Use just the mouse for a while and check that its reading changes under the right name. |
+| Shared keyboard and mouse receiver | If one interface provides both levels, choose **Other** and add **Keyboard** and **Mouse**. | Record the two levels separately. Use just the mouse for a while and check that its reading changes under the right name. |
 | Gamepad with several batteries | Choose **Gamepad** and add only the batteries that report individual levels. | If the device reports only a combined level, keep a single reading. |
 | Wireless headset or microphone | Add either earbud and the case independently. Add as many microphones as needed and use names such as Host or Guest. | Disconnect one part at a time and check the remaining levels and offline status. |
 
-Check separate receivers or reports individually. AI cannot combine them into one profile.
+Combine up to eight reports on one HID interface. Configure different receivers or interfaces separately.
 
 Select one part, enter its actual percentage and compare. Repeat when the level changes. **Each part needs at least two different valid percentages.** Two readings of 80% count as one level. A mouse and keyboard need at least four readings in total. BatteryHub keeps the last four distinct levels per part. You can pause the task and reconnect the same receiver later. Manual comparisons run locally and do not use model requests. The automatic window reader accepts only one clearly labelled percentage.
 
-Reordering keeps the readings for parts with unchanged names. A renamed part, or one that you remove and later add back, needs fresh readings. The next successful comparison saves your selection. Each part needs one unambiguous match on the same directly readable report. If two parts show the same level, try using one by itself and compare again once their levels differ. Names and display order cannot tell you the byte positions.
+Reordering keeps the readings for parts with unchanged names. A renamed part, or one that you remove and later add back, needs fresh readings. The next successful comparison saves your selection. Each part needs one unambiguous match across directly readable reports on the same interface. If two parts show the same level, try using one by itself and compare again once their levels differ. Names and display order cannot tell you the byte positions.
 
 AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. To check this workflow without hardware, see [the offline examples](../skills/batteryhub/SKILL.en.md#try-the-workflow-without-connecting-hardware).
+
+### How to work with a receiver that needs a query
+
+1. Supply protocol details for the exact firmware. Include request type, complete bytes, reply type, ID, length, prefix, timeout, battery and state fields for each part. Keep keys and private captures out of the notes.
+2. AI can put fixed requests in `query` and additional replies in `source.reports`. For example, use `charge.report` 1 when the main report holds the level and the next one indicates charging. Replay complete public or synthetic replies offline. Check one part offline, an online 0% reading and charging.
+3. **AI cannot send a query on your behalf.** Review the source, bytes, receiver and interval in BatteryHub before approving a test. Use only known battery or status queries. Enabling monitoring repeats the request. AI can review the resulting readings.
 
 ## What the model can do
 
 | Tool | Permitted action |
 | --- | --- |
-| `inspect` | View the authorized device’s model, device type, part names, readable reports, existing samples and an example of the rule format. The example illustrates the format only. |
+| `inspect` | View the authorized device’s model, device type, part names, readable reports, supported request IDs and lengths, existing samples and an example of the rule format. The example illustrates the format only. |
 | `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
-| `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. |
-| `compose` | Pair names with independently identified candidate positions from the same report and combine them into one profile. |
-| `replay` | Decode up to eight public or synthetic examples, checking expected levels and states locally. This does not read the device. |
-| `audit` | Compare a proposed mapping with the independent evidence and identify missing test readings by part. |
+| `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. |
+| `compose` | Pair names with independently identified candidate positions across reports on the same interface and combine them into one profile. |
+| `replay` | Check up to eight frames offline. Use one string in each `hex` or an array of complete replies in profile order. No device I/O occurs. |
+| `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
-| `test` | Request one read-only test on the actual device after successfully proposing a rule. |
+| `test` | Try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
 | `status` | Check progress and test results for this task. |
 
-Only the desktop user can confirm that a device should be monitored. These tools cannot run arbitrary scripts, read or write files, update firmware, send custom commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.
+Only the desktop user can approve a query and enable monitoring. These tools cannot run arbitrary scripts, read or write files, update firmware, independently send commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.
 
 The copied prompt follows the current display language. Simplified and Traditional Chinese each have their own prompts. All other languages use English. Copy the prompt again after changing languages. This does not change when the current task expires.
 
@@ -104,7 +110,7 @@ If you already use an MCP-compatible client, select **My AI client** and use **C
 
 ## Data, costs and cancellation
 
-- **What gets sent.** The provider receives the selected device’s name, vendor and product IDs, report descriptions, candidate fields and percentages, rules, comparison results, notes and any necessary test results. Each request includes the conversation context needed for this analysis. BatteryHub excludes device paths, serial number fields, complete raw input reports and local task credentials. Review names and notes before sending them because they can contain free text.
+- **What gets sent.** The provider receives the selected device’s name, vendor and product IDs, report descriptions, candidate fields and percentages, rules including proposed query bytes, comparison results, notes and any necessary test results. Each request includes the conversation context needed for this analysis. BatteryHub excludes device paths, serial number fields, complete raw input reports and local task credentials. Review names and notes before sending them because they can contain free text.
 - **API key.** BatteryHub sends the key only to the configured endpoint in the authentication header for the selected format. Remote endpoints require HTTPS. HTTP is allowed only on the local loopback interface. The client does not follow redirects, retry automatically or use the system proxy. Never give a provider’s key to a gateway or local program you do not trust.
 - **Local storage.** BatteryHub saves settings in `%LOCALAPPDATA%\BatteryHub-Rust\ai.json`. The URL and model name are readable. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the key for the current Windows user. BatteryHub also binds the key to the API format and full service URL. You may need to enter it again after changing Windows accounts or computers. Keep your Windows account secure. **Clear settings** removes local AI settings. It leaves the provider’s key and request history intact and keeps devices you have added.
 - **Usage limits.** Each analysis allows up to 6 model requests and 10 local tool calls, including at most one sample, one successful proposal and one test reading. The output limit is 1,200 tokens per analysis request and 32 tokens for a connection test. Once total usage reported by the provider reaches 32,000 tokens, BatteryHub sends no further requests for that analysis. Providers may charge for input. The final request can exceed the threshold, and some services omit usage data. A zero counter does not guarantee free use. Check your provider’s bill.

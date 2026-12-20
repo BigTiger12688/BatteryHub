@@ -33,6 +33,10 @@ struct Report {
     usage: u16,
     report_id: u8,
     length: u16,
+    output_ids: Vec<u8>,
+    output_length: u16,
+    feature_ids: Vec<u8>,
+    feature_length: u16,
     release: u16,
 }
 impl Report {
@@ -56,6 +60,8 @@ impl Report {
             min: Some(0),
             max: Some(100),
             prefix: vec![],
+            query: None,
+            reports: vec![],
             charge: None,
             batteries: None,
             connection: None,
@@ -160,7 +166,7 @@ impl Inventory {
         if super::super::ignored(pair.0, pair.1) {
             return Err("设备已被忽略，请先在设置中恢复读取".into());
         }
-        if matched(pair.0, pair.1) {
+        if matched(pair.0, pair.1) && pair != (0x3547, 0x0411) {
             found.status = "builtin";
             return Ok(found);
         }
@@ -218,6 +224,10 @@ impl Inventory {
                         usage: c.usage(),
                         report_id: id,
                         length: len,
+                        output_ids: d.safe_ids(HidP_Output),
+                        output_length: d.caps.OutputReportByteLength,
+                        feature_ids: d.safe_ids(HidP_Feature),
+                        feature_length: d.caps.FeatureReportByteLength,
                         release,
                     })
                 }
@@ -404,6 +414,9 @@ fn observe(
     let mut count = 0;
     let mut truncated = inventory.reports.len() > MAX_READS;
     for r in inventory.reports.iter().take(MAX_READS) {
+        if (r.vid, r.pid) == (0x3547, 0x0411) {
+            continue;
+        }
         if Instant::now() >= deadline {
             return Err("设备读取超时".into());
         }
@@ -491,8 +504,7 @@ fn trial(
     {
         return Err(CHANGED.into());
     }
-    let bytes = d.read(l, input)?;
-    let reading = profile.decode("test", &bytes)?;
+    let reading = profile.collect("test", api, c, &d, deadline, || true)?;
     require_reading(&reading)?;
     Ok((
         Tested {
@@ -562,6 +574,7 @@ impl State {
 
 fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result<Value> {
     let p = proposal(data, pair)?;
+    p.require_query_consent(data)?;
     let old = with_state(|s| {
         let now = Instant::now();
         s.pending
@@ -641,6 +654,10 @@ mod tests {
             usage: 1,
             report_id: 1,
             length: 4,
+            output_ids: vec![],
+            output_length: 0,
+            feature_ids: vec![1],
+            feature_length: 4,
             release: 256,
         }
     }

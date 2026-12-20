@@ -14,6 +14,7 @@ use tokio::{
     runtime::{Builder, Runtime},
     time::timeout,
 };
+const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 const LIMIT: usize = 256 * 1024;
 const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
@@ -51,7 +52,7 @@ async fn send<T: tokio::io::AsyncWrite + Unpin>(stream: &mut T, value: Value) ->
     stream.flush().await
 }
 async fn serve(server: &mut NamedPipeServer, token: &str) -> io::Result<()> {
-    let message = frame(server, 16 * 1024).await?;
+    let message = frame(server, REQUEST_FRAME).await?;
     if message["task"] != token || !external_alive(token) {
         return Err(io::Error::other("inactive task"));
     }
@@ -218,14 +219,14 @@ fn line(input: &mut impl BufRead) -> Result<Option<String>> {
     use std::io::Read;
     let mut s = String::new();
     if input
-        .take(65537)
+        .take(REQUEST_FRAME as u64 + 1)
         .read_line(&mut s)
         .map_err(|e| e.to_string())?
         == 0
     {
         return Ok(None);
     }
-    if s.len() > 65536 {
+    if s.len() > REQUEST_FRAME {
         return Err("message too long".into());
     }
     Ok(Some(s.trim_start_matches('\u{feff}').trim().to_owned()))
@@ -329,7 +330,28 @@ mod tests {
         let mut guard = super::super::guard().unwrap();
         let session = guard.as_mut().unwrap();
         assert_eq!(session.test["percent"], 15, "retain desktop approval data");
-        session.test = Value::Null;
+        session.draft.profile =
+            json!({"source":{"reports":[{"query":{"type":"output","bytes":[1,2]}}]}});
+        drop(guard);
+        let cached = request(&id, "test", json!({})).unwrap();
+        assert_eq!(cached["hardwareRead"], false);
+        assert_eq!(cached["cached"], true);
+        assert_eq!(cached["level"], "Low");
+        assert!(cached.get("percent").is_none());
+        super::super::guard().unwrap().as_mut().unwrap().test = Value::Null;
+        let pending = dispatch(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"test","arguments":{"task":id}}})).unwrap();
+        let payload: Value =
+            serde_json::from_str(pending["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(payload["requiresConfirmation"], true);
+        assert_eq!(payload["hardwareRead"], false);
+        for name in ["test", "retry", "approve", "send", "query", "write"] {
+            assert!(request(&id, name, json!({"confirmQuery":true})).is_err());
+        }
+        let mut guard = super::super::guard().unwrap();
+        let session = guard.as_mut().unwrap();
+        assert_eq!(session.remaining, 24);
+        session.draft.profile = Value::Null;
         drop(guard);
         let p = request(
             &id,

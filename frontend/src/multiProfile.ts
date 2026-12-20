@@ -30,23 +30,26 @@ export type DeviceStatus = (typeof deviceStatuses)[number]
 export type Mode = "feature" | "input"
 export type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
 export type Report = Endpoint & { type: Mode; reportId: number; length: number }
-type Flag<T> = { offset: T; mask: T; inverted?: boolean }
+export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number }
+export type Reply = Pick<Report, "type" | "reportId" | "length"> & { prefix: number[]; query?: Query }
+type Flag<T> = { report?: number; offset: T; mask: T; inverted?: boolean }
 type Encoding = "u8" | "u16le" | "u16be"
 type Level<T> = { offset: T; mask: T; min: T; max: T; charge?: Flag<T> }
 type Part<T> = Level<T> & {
+  report?: number
   name: string
   role?: PartRole
   encoding?: Encoding
   inverted?: boolean
   scale?: Scale
   states?: { raw: T; label: Status }[]
-  status?: { offset: T; mask: T; states: { raw: T; label: DeviceStatus }[] }
+  status?: { report?: number; offset: T; mask: T; states: { raw: T; label: DeviceStatus }[] }
   online?: Flag<T>
   full?: Flag<T>
   mute?: Flag<T>
 }
 export type PartDraft = Part<string> & { suspendedStatus?: Part<string>["status"] }
-type Source = Report & { prefix: number[]; connection?: "usb" | "2.4g" }
+type Source = Report & Reply & { reports?: Reply[]; connection?: "usb" | "2.4g" }
 export type MultiLayout = Source & { batteries: Part<number>[] }
 export type Layout = Source & Level<number> & { batteries?: undefined }
 export type Profile = { name: string; kind: string; intervalSec: number; source: Layout | MultiLayout }
@@ -117,6 +120,7 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
     const next: PartDraft = {
       name: p.name,
       role: p.role,
+      report: p.report,
       offset: String(p.offset),
       mask: hex(p.mask),
       min: String(p.min),
@@ -126,6 +130,7 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
       scale: p.scale,
       states: p.states?.map(({ raw, label }) => ({ raw: String(raw), label })),
       status: p.status && {
+        report: p.status.report,
         offset: String(p.status.offset),
         mask: hex(p.status.mask),
         states: p.status.states.map(({ raw, label }) => ({ raw: String(raw), label })),
@@ -133,7 +138,7 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
     }
     for (const key of flagKeys) {
       const flag = p[key]
-      if (flag) next[key] = { offset: String(flag.offset), mask: hex(flag.mask), inverted: flag.inverted }
+      if (flag) next[key] = { report: flag.report, offset: String(flag.offset), mask: hex(flag.mask), inverted: flag.inverted }
     }
     return next
   })
@@ -142,10 +147,15 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
 export function addPart(parts: PartDraft[], prefix: string, length: number): PartDraft {
   const used = new Set<number>()
   for (const p of parts) {
-    used.add(Number(p.offset))
-    if (p.encoding && p.encoding !== "u8") used.add(Number(p.offset) + 1)
-    if (p.status) used.add(Number(p.status.offset))
-    for (const key of flagKeys) if (p[key] && (!p.status || key === "mute")) used.add(Number(p[key]?.offset))
+    if (!p.report) {
+      used.add(Number(p.offset))
+      if (p.encoding && p.encoding !== "u8") used.add(Number(p.offset) + 1)
+    }
+    if (p.status && !(p.status.report ?? p.report)) used.add(Number(p.status.offset))
+    for (const key of flagKeys) {
+      const flag = p[key]
+      if (flag && !(flag.report ?? p.report) && (!p.status || key === "mute")) used.add(Number(flag.offset))
+    }
   }
   let index = 1
   const label = local("部件", "部件", "Part") + " "
@@ -173,6 +183,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
     const next: Part<number> = {
       name: p.name.trim(),
       role: p.role,
+      report: p.report,
       offset: read(p.offset, t("电量位置")),
       mask: read(p.mask, t("电量掩码"), 16),
       min: read(p.min, t("最小值")),
@@ -186,6 +197,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
       ...(p.status
         ? {
             status: {
+              report: p.status.report,
               offset: read(p.status.offset, statusByte()),
               mask: read(p.status.mask, statusByte(), 16),
               states: p.status.states.map(({ raw, label }) => ({ raw: read(raw, rawLabel()), label })),
@@ -198,6 +210,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
       const flag = p[key]
       if (flag)
         next[key] = {
+          report: flag.report,
           offset: read(flag.offset, flagLabel(key)),
           mask: read(flag.mask, flagLabel(key), 16),
           inverted: flag.inverted,
@@ -220,8 +233,11 @@ export function flagLabel(key: (typeof flagKeys)[number]) {
 // complete profile at every import, simulation, real read and save boundary.
 export function checkParts(source: MultiLayout) {
   if (!source.batteries.length || source.batteries.length > 8) throw Error(t("部件数量应为 1 至 8 个"))
-  if (source.prefix.length + 1 >= source.length) throw Error(t("固定前缀最多 16 字节，不能覆盖电量字节"))
-  const used = Array.from({ length: source.length }, () => [] as { mask: number; field: string }[])
+  const reports: Reply[] = [source, ...(source.reports ?? [])]
+  if (reports.some((r) => r.prefix.length + 1 >= r.length))
+    throw Error(t("固定前缀最多 16 字节，不能覆盖电量字节"))
+  const used = reports.map((r) => Array.from({ length: r.length }, () => [] as { mask: number; field: string }[]))
+  const referenced = new Set<number>()
   const names = new Set<string>()
   for (const p of source.batteries) {
     const name = p.name.trim().toLowerCase()
@@ -229,19 +245,22 @@ export function checkParts(source: MultiLayout) {
     if (!name || [...name].length > 24 || names.has(name))
       throw Error(t("部件名称需为 1 至 24 个字符，不能含控制字符或重复"))
     names.add(name)
-    function claim(index: number, mask: number, type: string) {
-      const field = label + " · " + type
-      if (index >= source.length || index <= source.prefix.length)
+    function claim(index: number, mask: number, type: string, report = p.report ?? 0) {
+      const r = reports[report]
+      if (!r) throw Error(label + " · " + local("请选择有效的报告", "請選擇有效的報告", "Select an available report"))
+      referenced.add(report)
+      const field = label + " · " + type + (reports.length > 1 ? " · #" + report : "")
+      if (index >= r.length || index <= r.prefix.length)
         throw Error(
           field +
             " · " +
             local("可用位置", "可用位置", "Allowed positions") +
             " " +
-            (source.prefix.length + 1) +
+            (r.prefix.length + 1) +
             "–" +
-            (source.length - 1),
+            (r.length - 1),
         )
-      const conflict = used[index].find((previous) => previous.mask & mask)
+      const conflict = used[report][index].find((previous) => previous.mask & mask)
       if (conflict)
         throw Error(
           field +
@@ -253,7 +272,7 @@ export function checkParts(source: MultiLayout) {
             index +
             ")",
         )
-      used[index].push({ mask, field })
+      used[report][index].push({ mask, field })
     }
     const wide = p.encoding && p.encoding !== "u8"
     const be = p.encoding === "u16be"
@@ -306,31 +325,52 @@ export function checkParts(source: MultiLayout) {
           "狀態位元組的原始值不可重複，且須在遮罩允許的範圍內。",
           "Use distinct status codes within the mask range.",
         ))
-      claim(offset, mask, statusByte())
+      claim(offset, mask, statusByte(), p.status.report)
     }
     for (const key of flagKeys) {
       const flag = p[key]
       if (!flag) continue
       if (!flag.mask || flag.mask > 255 || flag.mask & (flag.mask - 1))
         throw Error(label + " · " + flagLabel(key) + " · " + t("状态掩码只能包含一位"))
-      claim(flag.offset, flag.mask, flagLabel(key))
+      claim(flag.offset, flag.mask, flagLabel(key), flag.report)
     }
   }
+  const unused = reports.findIndex((_, i) => !referenced.has(i))
+  if (unused !== -1) throw Error("#" + unused + " · " + local(
+    "请把此报告分配给电量或状态字段，或移除它。",
+    "請將此報告指定給電量或狀態欄位，或移除它。",
+    "Assign this report to a level or status field, or remove it.",
+  ))
+}
+
+export function replyPackets(source: Profile["source"], packet: string): string | string[] {
+  if (!source.reports?.length) return packet
+  const packets = packet.trim().split(/\r?\n/).map((s) => s.trim())
+  if (packets.length !== source.reports.length + 1 || packets.some((s) => !s))
+    throw Error(local("每行填写一份报告，按编号从 0 开始。", "每行填寫一份報告，依編號從 0 開始。", "Enter one report per line, starting at #0."))
+  return packets
 }
 
 // Only used in the web preview without Tauri. Production previews and any
 // operation that can change a stored profile always go through the Rust parser.
 export function browserPreview(source: MultiLayout, packet: string): Reading {
-  const text = packet.replace(/\s/g, "")
-  const data = (text.match(/../g) ?? []).map((n) => parseInt(n, 16))
-  if (
-    !/^(?:[a-f\d]{2})+$/i.test(text) ||
-    data.length !== source.length ||
-    data[0] !== source.reportId ||
-    source.prefix.some((v, i) => data[i + 1] !== v)
-  )
-    throw Error(t("报告长度、报告 ID 或固定前缀不匹配"))
+  const packets = replyPackets(source, packet)
+  const reports = [source, ...(source.reports ?? [])]
+  const frames = (typeof packets === "string" ? [packets] : packets).map((value, index) => {
+    const text = value.replace(/\s/g, "")
+    const data = (text.match(/../g) ?? []).map((n) => parseInt(n, 16))
+    const r = reports[index]
+    if (
+      !/^(?:[a-f\d]{2})+$/i.test(text) ||
+      data.length !== r.length ||
+      data[0] !== r.reportId ||
+      r.prefix.some((v, i) => data[i + 1] !== v)
+    )
+      throw Error("#" + index + " · " + t("报告长度、报告 ID 或固定前缀不匹配"))
+    return data
+  })
   const batteries = source.batteries.map((p) => {
+    const data = frames[p.report ?? 0]
     const wide = p.encoding && p.encoding !== "u8"
     const be = p.encoding === "u16be"
     const unit = p.mask & -p.mask
@@ -342,12 +382,12 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
     const raw = (value & p.mask) / unit
     function read(flag: Flag<number> | undefined, fallback = false) {
       if (!flag) return fallback
-      return Boolean(data[flag.offset] & flag.mask) !== !!flag.inverted
+      return Boolean((frames[flag.report ?? p.report ?? 0])[flag.offset] & flag.mask) !== !!flag.inverted
     }
     let status: DeviceStatus | undefined
     if (p.status) {
       const { offset, mask, states } = p.status
-      const code = (data[offset] & mask) / (mask & -mask)
+      const code = (frames[p.status.report ?? p.report ?? 0][offset] & mask) / (mask & -mask)
       status = states.find((s) => s.raw === code)?.label ?? "unknown"
     }
     const available = !status || status === "normal" || status === "charging" || status === "full"
@@ -370,9 +410,10 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
         if (p.scale === "estimate") level = "~" + percent + "%"
       }
     }
+    const charging = online && (status ? status === "charging" : read(p.charge))
     const full = status
       ? status === "full"
-      : label === "full" || read(p.full, (p.scale ?? "percent") === "percent" && percent === 100)
+      : read(p.full, (label === "full" && !charging) || ((p.scale ?? "percent") === "percent" && percent === 100))
     return {
       name: p.name,
       role: p.role,
@@ -380,7 +421,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
       level,
       status,
       online,
-      charging: online && (status ? status === "charging" : read(p.charge)),
+      charging,
       full: online && full,
       muted: online && read(p.mute),
     }

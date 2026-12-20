@@ -56,10 +56,10 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 Open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
 
-Select **Add battery** or enter a name to add a custom part. A report can contain **one to eight parts**. Give each part a unique name. You can remove parts or change their order.
+Select **Add battery** or enter a name to add a custom part. A profile can contain **one to eight parts**. Give each part a unique name. You can remove parts or change their order.
 
 - **One keyboard** — Choose **Keyboard** and keep just one battery.
-- **Keyboard and mouse** — Choose **Other** and add two parts named “Keyboard” and “Mouse”. For a real device, check that the receiver reports both levels in the same report.
+- **Keyboard and mouse** — Choose **Other** and add two parts named “Keyboard” and “Mouse”. For a real device, check that the receiver reports both levels on the same interface.
 - **Four microphones** — Only **Microphone** shows the **Microphone count** control. Set it to 4 to see TX1 through TX4.
 - **Charging case only** — Only **Headset** shows the **Left**, **Right** and **Case** buttons. Select just **Case**. You can add or remove each earbud independently.
 
@@ -76,7 +76,19 @@ Select **Add battery** or enter a name to add a custom part. A report can contai
 
 In **Advanced**, select your receiver and choose **Build your own**. Choose the device type and add batteries or custom parts. You can also select **Edit this template** in a sample. Enter the battery offset, range and status flags for each part from its protocol. Even if you put the keyboard before the mouse in the list, their offsets must match the receiver’s report.
 
-Check that all parts share a single readable report. Select **Save and test** and verify each live reading before enabling monitoring.
+Select **Save and test** and verify each live reading before enabling monitoring. Check the online flag for a disconnected part so its last reading cannot affect the minimum.
+
+### What if levels and states arrive separately?
+
+Combine 1–8 reports from one USB HID interface. For example, the first report may contain keyboard and mouse levels while the second holds connection and charging flags. Ask AI to draft a profile from the protocol, then import and check it. The main report has `report: 0` and the first additional one has `report: 1`. Count offsets from byte 0 of each report.
+
+For offline testing, supply complete data from a single poll, main report first, then additional reports in order. Missing or mismatched replies invalidate the whole poll. Never fill a gap with an older state.
+
+### What if the receiver needs a query first?
+
+Some receivers only return battery levels after a fixed request. Confirm the request and response format with the manufacturer. Ask AI for a profile with `query` and replay known responses offline. Neither importing nor simulation sends commands.
+
+**Check the request first.** Verify the model, interface, command bytes and interval before approving a test in the desktop app. Monitoring repeats the request periodically. A valid format does not establish safety. Decline unknown requests and anything that changes settings, pairs, resets or updates firmware.
 
 ### What if I only see bars or text?
 
@@ -104,7 +116,7 @@ Select Pause task. When you reconnect the same device, select Resume. BatteryHub
 
 ### What if I already have a profile?
 
-Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have an 8,192-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
+Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have a 65,536-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
 
 Use Advanced to review or edit existing rules. Under My rules, select Copy profile to share a rule. Check any custom name for personal details before sharing. See the [custom device guide](custom-devices.en.md) for field descriptions.
 
@@ -116,7 +128,7 @@ A **reference level** is the current percentage you can independently verify in 
 
 1. In **Compare readings**, add only parts whose percentages you can check independently. If the manufacturer’s app shows separate percentages for your keyboard and mouse, add those two names. The next comparison keeps readings for parts with matching names. Collect new readings for parts you add or rename.
 2. Select a part, enter its current percentage from the manufacturer’s app and choose Compare once. Repeat when the level changes. Each part needs at least two different readings of its own. A mouse reading cannot count toward the keyboard.
-3. BatteryHub tests the parts together once each one matches a distinct, unambiguous field in the same report. Check every reading before you confirm. If the keyboard and mouse always show the same level, try using one alone for a while so their readings differ.
+3. BatteryHub tests the parts together once each one matches a distinct, unambiguous field on the same interface. Check every reading before you confirm. If the keyboard and mouse always show the same level, try using one alone for a while so their readings differ.
 
 ### Read the manufacturer’s window
 
@@ -165,7 +177,7 @@ If you already have a desktop AI client that can run local tools, you can skip b
 
 The prompt includes a temporary access code. Keep it out of public websites, issue reports and screenshots. Authorization expires 30 minutes after the task was created. Pausing or ending the task also revokes access. After it expires, resume or restart the task in BatteryHub and copy a fresh prompt.
 
-BatteryHub tools cannot enable a rule, flash firmware or send arbitrary device commands. Your client may have separate control over your computer. Grant only the permissions needed for this device.
+Both AI options can draft queries and replay multiple reports. Profiles with a query require your approval in the desktop app for a live test. BatteryHub tools cannot enable a rule, flash firmware or send arbitrary device commands. Your client may have separate control over your computer. Grant only the permissions needed for this device.
 
 ## No battery level in the manufacturer’s app
 
@@ -178,9 +190,9 @@ Check the connection first. The same mouse may provide different information ove
 
 ### What should I ask the manufacturer?
 
-“My device uses a wireless receiver. Can Windows read the battery level without sending a proprietary command? For this model and firmware version, could you provide the report type, report ID, length, battery field position, value range and charging flag?”
+“Can Windows read the receiver’s battery directly? If it needs a fixed status request, please provide the send type, complete bytes, timeout and minimum interval. For each reply, please include the type, ID, length, prefix, level offsets, ranges, online and charging flags for each part, and an example with known readings.”
 
-A report is a set of data sent from the device to the computer. Generic rules may be unable to read the battery if the device first requires a proprietary operation or never reports a battery level. Keep a record of the model and connection type in case the manufacturer or device library adds support.
+A report is a set of data sent from the device to the computer. Dynamic handshakes or multi-step interactions may need a dedicated driver. If a device never sends battery information, the software has no reading to display.
 
 ## Building firmware
 
@@ -199,7 +211,7 @@ For a keyboard with a 2.4 GHz receiver, the keyboard must measure the battery le
 1. Follow the [QMK build guide](https://docs.qmk.fm/newbs_building_firmware) to prepare the environment and identify the keyboard directory and keymap name. Try building an existing configuration first.
 2. The command takes the form `qmk compile -kb KEYBOARD -km KEYMAP`. Replace both uppercase placeholders with the actual names. This step only builds the file.
 3. Developers can consult the [QMK Raw HID guide](https://docs.qmk.fm/features/rawhid). Enabling Raw HID provides a communication channel. You still need battery sensing hardware, a defined data format in the firmware and support for the computer’s read method.
-4. For a custom rule, a receiver can expose a dedicated vendor HID interface that answers read-only Feature or Input queries. Record the report ID, length, battery byte and charging flag. Verify the data at different levels before testing in Advanced. Firmware that only replies after a specific command needs a dedicated driver.
+4. For a custom rule, a receiver can expose a dedicated vendor HID interface that answers read-only Feature or Input queries. Record the report ID, length, battery byte and charging flag. Verify the data at different levels before testing in Advanced. If a fixed query is needed, document request bytes, interval and reply prefix.
 
 ### ZMK keyboards
 

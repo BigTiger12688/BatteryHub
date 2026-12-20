@@ -254,3 +254,37 @@ fn custom_sample_combinations_round_trip_through_stdin_and_the_profile_reader() 
         }
     }
 }
+
+#[test]
+fn large_query_profile_replays_eight_full_reports_without_hardware() {
+    let mut reports = Vec::new();
+    let mut batteries = Vec::new();
+    let mut packets = Vec::new();
+    for i in 0..8u8 {
+        let mut bytes = [0u8; 256];
+        bytes[0] = 42;
+        bytes[1] = i;
+        reports.push(
+            json!({"type":"input","reportId":1,"length":256,"prefix":[i],
+            "query":{"type":"output","bytes":bytes.as_slice(),"timeoutMs":150}}),
+        );
+        batteries.push(json!({"name":format!("Cell {i}"), "report":i,"offset":255,"mask":255,"min":0,"max":100}));
+        packets.push(format!("01 {i:02X} {}{:02X}", "00 ".repeat(253), 80 - i));
+    }
+    let mut source = reports.remove(0);
+    source["vid"] = json!(4660);
+    source["pid"] = json!(49154);
+    source["usagePage"] = json!(65281);
+    source["usage"] = json!(1);
+    source["reports"] = json!(reports);
+    source["batteries"] = json!(batteries);
+    let p = json!({"name":"Set","kind":"other","intervalSec":30,"source":source});
+    let profile = serde_json::to_string_pretty(&p).unwrap();
+    assert!(profile.len() > 8192);
+    let request = json!({"json":profile,"packets":vec![packets;32],"expected":vec![73;32]});
+    assert!(request.to_string().len() > 65536);
+    let result = profile_lab(request);
+    assert_eq!(result["isolated"], true);
+    assert_eq!(result["readings"][31]["batteries"][7]["percent"], 73);
+    assert_eq!(result["readings"][31]["batteries"][0]["percent"], 80);
+}

@@ -41,12 +41,19 @@ body:
     validations:
       required: true
   - type: textarea
+    id: protocol
+    attributes:
+      label: 厂商查询依据 / Vendor query reference
+      description: |
+        含 query 时，请说明协议来源、每条查询的用途及验证方法，方便他人在授权前核对。请勿分享未知命令或修改设置的命令。
+        If the profile contains a query, cite the protocol, explain each request and describe how you verified it. Keep unknown commands and settings changes out of shared profiles.
+  - type: textarea
     id: profile
     attributes:
       label: 单份配置 / One profile (JSON)
       description: |
-        自定义设备 → 个人规则 → 复制配置。粘贴一个完整的 JSON 对象，最多 8 KiB，请勿粘贴整个 profiles.json。
-        Custom devices → My rules → Copy profile. Paste one complete JSON object up to 8 KiB. Keep your full profiles.json private.
+        自定义设备 → 个人规则 → 复制配置。粘贴一个完整的 JSON 对象，最多 64 KiB，请勿粘贴整个 profiles.json。
+        Custom devices → My rules → Copy profile. Paste one complete JSON object up to 64 KiB. Keep your full profiles.json private.
       render: json
     validations:
       required: true

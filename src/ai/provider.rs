@@ -23,7 +23,7 @@ pub(super) fn system_message(locale: &str) -> String {
         .map_or("en", |v| v.0);
     format!(
         "{SYSTEM}\n{}\n\
-        The first JSON already contains inspect data. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. Use sample, propose and test at most once each. Wait for propose to succeed in this run before test. If blocked, explain what is missing.\n\
+        The first JSON already contains inspect data. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. Use sample, propose and test at most once each. Only test passive rules after propose succeeds in this run. For any vendor query, stop after propose and explain the required desktop review. Never send a command or approve a test. If blocked, explain what is missing.\n\
         Write the answer and evidence in the application's selected language (BCP 47 code {tag}). Keep tool names and JSON keys unchanged.",
         crate::assist::recognition_guide(tag)
     )
@@ -300,7 +300,7 @@ impl<'a> Api<'a> {
                     || !ids.insert(id)
                     || !NAMES.contains(&name)
                     || !schemas.iter().any(|s| s["function"]["name"] == name)
-                    || raw.len() > 8192
+                    || raw.len() > crate::assist::MAX_TOOL_ARGS
                 {
                     return Err(UNSAFE.into());
                 }
@@ -435,6 +435,7 @@ fn limited(name: &str, mut value: Value) -> Value {
             "sample",
             "notes",
             "candidate",
+            "requiresConfirmation",
         ],
         "status" => &[
             "remaining",
@@ -444,6 +445,7 @@ fn limited(name: &str, mut value: Value) -> Value {
             "components",
             "componentKind",
             "tested",
+            "requiresConfirmation",
             "profile",
             "evidence",
         ],
@@ -454,6 +456,32 @@ fn limited(name: &str, mut value: Value) -> Value {
         && let Some(m) = value.as_object_mut()
     {
         m.retain(|k, _| keys.contains(&k.as_str()));
+    }
+    // Only a profile's declared outgoing query is useful to the model.
+    // Preserve it at exact profile paths. Never forward observed HID bytes,
+    // including fields named query in a sample, test result or device note.
+    let profiles: &[&str] = match name {
+        "inspect" => &["/candidate", "/ruleExample"],
+        "status" | "compare" | "compose" | "template" => &["/profile"],
+        "validate" | "propose" => &[""],
+        _ => &[],
+    };
+    let mut commands = Vec::new();
+    for base in profiles {
+        let root = format!("{base}/source");
+        for path in
+            std::iter::once(root.clone()).chain((0..7).map(|i| format!("{root}/reports/{i}")))
+        {
+            let path = format!("{path}/query");
+            if let Some(q) = value.pointer(&path)
+                && matches!(q["type"].as_str(), Some("output" | "feature"))
+                && let Some(bytes) = q["bytes"].as_array()
+                && (2..=256).contains(&bytes.len())
+                && bytes.iter().all(|b| b.as_u64().is_some_and(|n| n <= 255))
+            {
+                commands.push((path, q["bytes"].clone()));
+            }
+        }
     }
     fn trim(v: &mut Value, in_states: bool, static_schema: bool) {
         match v {
@@ -467,8 +495,11 @@ fn limited(name: &str, mut value: Value) -> Value {
                         .and_then(Value::as_u64)
                         .is_some_and(|n| n <= u16::MAX.into()))
                     || (static_schema && m.get("raw").is_some_and(|s| s["type"] == "integer"));
+                let query_schema = static_schema
+                    && m.get("bytes")
+                        .is_some_and(|b| b["type"] == "array" && b["items"]["type"] == "integer");
                 m.retain(|k, _| {
-                    if k == "raw" && keep_code {
+                    if (k == "raw" && keep_code) || (k == "bytes" && query_schema) {
                         return true;
                     }
                     !matches!(
@@ -510,5 +541,10 @@ fn limited(name: &str, mut value: Value) -> Value {
         }
     }
     trim(&mut value, false, name == "schema");
+    for (path, bytes) in commands {
+        if let Some(query) = value.pointer_mut(&path) {
+            query["bytes"] = bytes;
+        }
+    }
     value
 }

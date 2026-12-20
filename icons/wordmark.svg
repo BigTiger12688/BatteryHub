@@ -19,5 +19,5 @@
     <path d="M144 51c3-4 9-1 8 4l-17 55h27c6 0 8 5 5 10l-65 85c-3 4-9 1-8-4l17-55H84c-6 0-8-5-5-10Z"/>
   </g>
   </g>
-  <text class="ink" x="48" y="29.6" font-family="Segoe UI, system-ui, sans-serif" font-weight="600" font-size="32" textLength="168" lengthAdjust="spacingAndGlyphs">BatteryHub</text>
+  <text class="ink" x="48" y="31" font-family="Segoe UI, system-ui, sans-serif" font-weight="600" font-size="32" textLength="168" lengthAdjust="spacingAndGlyphs">BatteryHub</text>
 </svg>

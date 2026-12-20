@@ -186,13 +186,15 @@ fn profile_lab(args: &[String]) -> Result<(), String> {
     use std::io::Read;
     let payload = match args {
         [arg] if arg == "--stdin" => {
+            // A profile plus up to 32 sets of eight full-length hex reports.
+            const MAX_LAB: usize = 384 * 1024;
             let mut bytes = Vec::new();
             io::stdin()
-                .take(65537)
+                .take(MAX_LAB as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
-            if bytes.len() > 65536 {
-                return Err("The profile and reports must fit in 64 KiB".into());
+            if bytes.len() > MAX_LAB {
+                return Err("The profile and reports must fit in 384 KiB".into());
             }
             serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
         }

@@ -1,5 +1,5 @@
-//! A single HID reply can describe several independently powered parts.
-//! Resolve ranges in report coordinates, including the report ID at byte 0.
+//! Decode one complete poll, which may span several HID reports.
+//! Offsets are local to a report and include its ID at byte zero.
 use super::*;
 use crate::Component;
 use std::borrow::Cow;
@@ -120,6 +120,12 @@ fn validate_states<T>(states: &[StateMapping<T>], min: u16, max: u16) -> Result<
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StatusField {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified"
+    )]
+    report: Option<u8>,
     offset: u16,
     mask: u8,
     states: Vec<StateMapping<Status>>,
@@ -144,6 +150,12 @@ fn specified<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Flag {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified"
+    )]
+    pub(super) report: Option<u8>,
     pub(super) offset: u16,
     pub(super) mask: u8,
     #[serde(default)]
@@ -186,6 +198,12 @@ pub(super) struct Battery {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "specified"
+    )]
+    report: Option<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "explicit_role"
     )]
     role: Option<Role>,
@@ -225,7 +243,20 @@ pub(super) struct Battery {
     mute: Option<Flag>,
 }
 
+// Each slot owns independent bytes, even when two replies reuse an ID.
+struct UsedBits {
+    bytes: Vec<u8>,
+    start: usize,
+    referenced: bool,
+}
+
 impl Battery {
+    // An explicit 0 on a flag addresses the primary reply even when its
+    // battery lives elsewhere. Omitting the slot inherits the battery's.
+    fn slot(&self, override_slot: Option<u8>) -> usize {
+        usize::from(override_slot.or(self.report).unwrap_or(0))
+    }
+
     fn effective_role(&self) -> Option<Role> {
         self.role
             .or_else(|| match self.name.trim().to_ascii_lowercase().as_str() {
@@ -241,7 +272,7 @@ impl Battery {
 
     // Validate the whole layout before reading any bytes. Bit-disjoint fields
     // may share a byte, including bits unused by an adjacent 16-bit reading.
-    fn validate(&self, used: &mut [u8]) -> Result<()> {
+    fn validate(&self, used: &mut [UsedBits]) -> Result<()> {
         if self.mask == 0 || self.min >= self.max {
             return Err("掩码不能为零，最小值须小于最大值".into());
         }
@@ -267,24 +298,34 @@ impl Battery {
         } else if self.states.is_some() {
             return Err("仅状态模式可配置状态码".into());
         }
-        let mut claim = |index: usize, mask: u8| -> Result<()> {
-            let Some(byte) = used.get_mut(index).filter(|byte| **byte & mask == 0) else {
+        let mut claim = |report: Option<u8>, index: usize, mask: u8| -> Result<()> {
+            let slot = used
+                .get_mut(self.slot(report))
+                .ok_or("字段引用了不存在的报告")?;
+            // A two-byte encoding must fit in full even when a mask ignores
+            // all bits in the first or last byte of that word.
+            let Some(byte) = slot
+                .bytes
+                .get_mut(index)
+                .filter(|byte| index >= slot.start && **byte & mask == 0)
+            else {
                 return Err("电量或状态位超出报告范围、占用前缀或与其他字段重叠".into());
             };
             *byte |= mask;
+            slot.referenced = true;
             Ok(())
         };
         let pos = usize::from(self.offset);
         let [lo, hi] = self.mask.to_le_bytes();
         match self.encoding {
-            Encoding::U8 => claim(pos, lo)?,
+            Encoding::U8 => claim(None, pos, lo)?,
             Encoding::U16Le => {
-                claim(pos, lo)?;
-                claim(pos + 1, hi)?;
+                claim(None, pos, lo)?;
+                claim(None, pos + 1, hi)?;
             }
             Encoding::U16Be => {
-                claim(pos, hi)?;
-                claim(pos + 1, lo)?;
+                claim(None, pos, hi)?;
+                claim(None, pos + 1, lo)?;
             }
         }
         if let Some(status) = &self.status {
@@ -297,7 +338,7 @@ impl Battery {
                 return Err("状态码掩码需为非零连续位".into());
             }
             validate_states(&status.states, 0, bits)?;
-            claim(usize::from(status.offset), status.mask)?;
+            claim(status.report, usize::from(status.offset), status.mask)?;
         }
         for f in [self.online, self.charge, self.full, self.mute]
             .into_iter()
@@ -306,7 +347,7 @@ impl Battery {
             if !f.mask.is_power_of_two() {
                 return Err("状态掩码只能包含一位".into());
             }
-            claim(usize::from(f.offset), f.mask)?;
+            claim(f.report, usize::from(f.offset), f.mask)?;
         }
         Ok(())
     }
@@ -335,9 +376,11 @@ impl Battery {
         }
     }
 
-    fn read(&self, packet: &[u8]) -> Component {
-        let status = self.status.as_ref().map(|s| s.read(packet));
-        if status == Some(Status::Offline) || self.online.is_some_and(|f| !f.read(packet)) {
+    fn read(&self, packets: &[impl AsRef<[u8]>]) -> Component {
+        let packet = |report| packets[self.slot(report)].as_ref();
+        let flag = |f: Flag| f.read(packet(f.report));
+        let status = self.status.as_ref().map(|s| s.read(packet(s.report)));
+        if status == Some(Status::Offline) || self.online.is_some_and(|f| !flag(f)) {
             return self.offline();
         }
         // Unknown levels can still report independent state flags.
@@ -345,10 +388,9 @@ impl Battery {
             name: self.name.trim().to_string(),
             percent: -1,
             status: status.map_or_else(String::new, |s| s.name().into()),
-            charging: status == Some(Status::Charging)
-                || self.charge.is_some_and(|f| f.read(packet)),
-            full: status == Some(Status::Full) || self.full.is_some_and(|f| f.read(packet)),
-            muted: self.mute.is_some_and(|f| f.read(packet)),
+            charging: status == Some(Status::Charging) || self.charge.is_some_and(flag),
+            full: status == Some(Status::Full) || self.full.is_some_and(flag),
+            muted: self.mute.is_some_and(flag),
             ..Default::default()
         };
         // These states invalidate the battery bytes, which can contain stale values.
@@ -358,7 +400,7 @@ impl Battery {
         ) {
             return cell;
         }
-        let raw = self.raw(packet);
+        let raw = self.raw(packet(None));
         if !(self.min..=self.max).contains(&raw) {
             return cell;
         }
@@ -403,6 +445,14 @@ impl Battery {
 }
 
 impl Layout {
+    fn headers(&self) -> impl Iterator<Item = (u8, u16, &[u8])> {
+        std::iter::once((self.report_id, self.length, self.prefix.as_slice())).chain(
+            self.reports
+                .iter()
+                .map(|r| (r.report_id, r.length, r.prefix.as_slice())),
+        )
+    }
+
     fn fields(&self) -> Result<Cow<'_, [Battery]>> {
         let invalid = "请在单电量字段和多部件列表中选择一种";
         if let Some(batteries) = &self.batteries {
@@ -433,8 +483,12 @@ impl Layout {
             }
             return Ok(Cow::Borrowed(batteries));
         }
+        if !self.reports.is_empty() {
+            return Err("多份报告请使用 batteries 指定每个部件的电量和状态".into());
+        }
         Ok(Cow::Owned(vec![Battery {
             name: String::new(),
+            report: None,
             role: None,
             offset: self.offset.ok_or(invalid)?,
             mask: self.mask.ok_or(invalid)?.into(),
@@ -453,26 +507,27 @@ impl Layout {
     }
 
     fn validated(&self) -> Result<Cow<'_, [Battery]>> {
-        if !accepts_product(self.vid, self.pid) {
+        if !accepts_product(self.vid, self.pid) && !self.is_lark_query() {
             return Err("标识无效、属于固件接口或已由内置驱动管理".into());
         }
         if self.usage_page < 0xff00 || self.usage == 0 {
             return Err("只可读取厂商自定义用途页及非零用途".into());
         }
-        if !(2..=256).contains(&self.length) {
-            return Err("报告长度应为 2 至 256，电量偏移须在报告 ID 之后且小于长度".into());
-        }
-        if self.prefix.len() > 16 || self.prefix.len() + 1 >= usize::from(self.length) {
-            return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
-        }
+        self.validate_reports()?;
         let fields = self.fields()?;
-        let mut used = [0u8; 256];
-        used[..=self.prefix.len()].fill(255);
+        let mut used = self
+            .headers()
+            .map(|(_, length, prefix)| UsedBits {
+                bytes: vec![0; usize::from(length)],
+                start: 1 + prefix.len(),
+                referenced: false,
+            })
+            .collect::<Vec<_>>();
         for field in fields.iter() {
-            if usize::from(field.offset) <= self.prefix.len() {
-                return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
-            }
-            field.validate(&mut used[..usize::from(self.length)])?;
+            field.validate(&mut used)?;
+        }
+        if used.iter().any(|slot| !slot.referenced) {
+            return Err("每份报告必须至少提供一个电量或状态字段".into());
         }
         Ok(fields)
     }
@@ -490,15 +545,31 @@ impl Layout {
     }
 
     pub(super) fn decode(&self, packet: &[u8], device: &mut Device) -> Result<()> {
+        self.decode_set(&[packet], device)
+    }
+
+    pub(super) fn decode_set(
+        &self,
+        packets: &[impl AsRef<[u8]>],
+        device: &mut Device,
+    ) -> Result<()> {
         let fields = self.validated()?;
-        if packet.len() != usize::from(self.length)
-            || packet[0] != self.report_id
-            || !packet[1..].starts_with(&self.prefix)
-        {
-            return Err("报告长度、报告 ID 或固定前缀不匹配".into());
+        // Validate the entire set before updating a single component. Missing
+        // replies must never be filled in from a previous observation.
+        if packets.len() != self.reports.len() + 1 {
+            return Err("本次收到的报告数量与配置不符".into());
+        }
+        for ((id, length, prefix), packet) in self.headers().zip(packets) {
+            let packet = packet.as_ref();
+            if packet.len() != usize::from(length)
+                || packet.first() != Some(&id)
+                || !packet[1..].starts_with(prefix)
+            {
+                return Err("报告长度、报告 ID 或固定前缀不匹配".into());
+            }
         }
         if self.batteries.is_none() {
-            let cell = fields[0].read(packet);
+            let cell = fields[0].read(packets);
             if cell.percent < 0 {
                 return Err("原始电量超出量程，已丢弃读数".into());
             }
@@ -506,7 +577,7 @@ impl Layout {
             device.charging = cell.charging;
             return Ok(());
         }
-        device.batteries = fields.iter().map(|f| f.read(packet)).collect();
+        device.batteries = fields.iter().map(|f| f.read(packets)).collect();
         device.connected = device.batteries.iter().any(|c| c.online);
         device.asleep = device.connected
             && device
@@ -559,6 +630,162 @@ mod tests {
             {"raw":4,"label":"sleeping"},{"raw":5,"label":"error"},
             {"raw":6,"label":"unknown"}
         ]})
+    }
+
+    fn split_profile() -> Value {
+        let mut left = part("Left", 2);
+        left["status"] = status_field(3, 7);
+        left["status"]["report"] = json!(1);
+        let mut right = part("Right", 2);
+        right["report"] = json!(1);
+        right["online"] = json!({"offset":3,"mask":8});
+        right["charge"] = json!({"report":0,"offset":3,"mask":1});
+        right["full"] = json!({"report":0,"offset":3,"mask":2});
+        right["mute"] = json!({"offset":3,"mask":16});
+        let mut p = setup(json!([left, right]));
+        p["source"]["length"] = json!(4);
+        p["source"]["reports"] = json!([
+            {"type":"input","reportId":2,"length":4,"prefix":[187]}
+        ]);
+        p
+    }
+
+    #[test]
+    fn fields_use_local_offsets_and_flags_inherit_the_battery_report() {
+        let p = parse_profile(&json!({"profile":split_profile()})).unwrap();
+        // Slot 0 owns the left reading and right charge flags, slot 1
+        // carries the right reading, left status and right link/mute.
+        let read = |a, b| {
+            p.decode_set("a", &[vec![1, 170, 70, a], vec![2, 187, 25, b]])
+                .unwrap()
+        };
+        let d = read(1, 0x1a);
+        let cells = &d.batteries;
+        assert_eq!(
+            (cells[0].percent, cells[0].status.as_str()),
+            (70, "charging")
+        );
+        assert!(cells[0].charging && cells[1].charging && cells[1].muted);
+        assert_eq!((d.percent, d.charging), (25, true));
+        let d = read(2, 0x0c);
+        assert_eq!(d.batteries[0].status, "sleeping");
+        assert_eq!(d.batteries[0].percent, -1);
+        assert!(d.batteries[1].full && !d.batteries[1].charging);
+        assert_eq!((d.percent, d.asleep, d.charging), (25, false, false));
+        let d = read(0, 4);
+        assert!(d.asleep && d.connected && !d.live());
+        assert!(!d.batteries[1].online);
+        let d = read(0, 0);
+        assert!(!d.connected && !d.live());
+        let encoded = json!(p);
+        assert_eq!(encoded["source"]["batteries"][1]["charge"]["report"], 0);
+        assert!(
+            encoded["source"]["batteries"][1]["online"]
+                .get("report")
+                .is_none()
+        );
+        assert_eq!(parse_profile(&json!({"profile":encoded})).unwrap(), p);
+    }
+
+    #[test]
+    fn invalid_report_sets_cannot_partially_update_a_reading() {
+        let p = parse_profile(&json!({"profile":split_profile()})).unwrap();
+        let a = vec![1, 170, 70, 1];
+        let b = vec![2, 187, 25, 9];
+        let original = p.decode_set("a", &[a.clone(), b.clone()]).unwrap();
+        let mut current = original.clone();
+        let changed = vec![1, 170, 0, 0];
+        for invalid in [
+            vec![],
+            vec![changed.clone()],
+            vec![changed.clone(), b.clone(), b.clone()],
+            vec![b, changed.clone()],
+            vec![changed.clone(), a.clone()],
+            vec![changed.clone(), vec![2, 187, 10]],
+            vec![changed.clone(), vec![2, 187, 10, 1, 2]],
+            vec![changed.clone(), vec![2, 188, 10, 1]],
+            vec![changed, vec![3, 187, 10, 1]],
+        ] {
+            assert!(p.layout().decode_set(&invalid, &mut current).is_err());
+            assert_eq!(current, original);
+        }
+        assert!(p.decode("a", &a).is_err());
+    }
+
+    #[test]
+    fn report_references_and_field_ownership_are_validated_before_polling() {
+        let reject = |p: Value| assert!(parse_profile(&json!({"profile":p})).is_err(), "{p}");
+        for key in ["0/status", "1", "1/charge", "1/full", "1/mute", "1/online"] {
+            for report in [json!(2), json!(255), json!(-1), json!(null), json!("1")] {
+                let mut p = split_profile();
+                p.pointer_mut(&format!("/source/batteries/{key}")).unwrap()["report"] = report;
+                reject(p);
+            }
+        }
+        for field in [
+            json!({"offset":0,"mask":1}),
+            json!({"offset":1,"mask":1}),
+            json!({"offset":4,"mask":1}),
+            json!({"offset":3,"mask":1}),
+            json!({"report":0,"offset":3,"mask":2}),
+            json!({"report":0,"offset":2,"mask":4}),
+        ] {
+            let mut p = split_profile();
+            p["source"]["batteries"][1]["mute"] = field;
+            reject(p);
+        }
+        for field in [
+            json!({"name":"Extra","report":1,"offset":1,"mask":255,"min":0,"max":100,"encoding":"u16be"}),
+            json!({"name":"Extra","report":1,"offset":3,"mask":128,"min":0,"max":1,"encoding":"u16le"}),
+        ] {
+            let mut p = split_profile();
+            p["source"]["batteries"].as_array_mut().unwrap().push(field);
+            reject(p);
+        }
+        for report in [0, 1] {
+            let mut p = split_profile();
+            let mut only = part("Left", 2);
+            only["report"] = json!(report);
+            p["source"]["batteries"] = json!([only]);
+            reject(p);
+        }
+        let mut p: Value =
+            serde_json::from_str(include_str!("../../../docs/custom-device.example.json")).unwrap();
+        p["source"]["reports"] = split_profile()["source"]["reports"].clone();
+        p["source"]["charge"]["report"] = json!(1);
+        reject(p);
+    }
+
+    #[test]
+    fn eight_independent_reports_can_share_byte_positions() {
+        let mut p = setup(json!([]));
+        let mut packets = vec![];
+        let mut reports = vec![];
+        let mut fields = vec![];
+        for slot in 0..8 {
+            let mut part = part(&format!("TX{}", slot + 1), 2);
+            part["report"] = json!(slot);
+            part["status"] = status_field(3, 7);
+            fields.push(part);
+            if slot != 0 {
+                reports.push(json!({"type":"feature","reportId":slot+1,"length":4,"prefix":[170]}));
+            }
+            packets.push(vec![
+                slot + 1,
+                170,
+                100 - slot,
+                if slot == 7 { 2 } else { 1 },
+            ]);
+        }
+        p["source"]["length"] = json!(4);
+        p["source"]["batteries"] = json!(fields);
+        p["source"]["reports"] = json!(reports);
+        let p = parse_profile(&json!({"profile":p})).unwrap();
+        let d = p.decode_set("a", &packets).unwrap();
+        assert_eq!(d.batteries.len(), 8);
+        assert_eq!((d.percent, d.charging), (93, true));
+        assert!(d.batteries[..7].iter().all(|c| !c.charging));
+        assert!(d.batteries[7].charging);
     }
 
     #[test]

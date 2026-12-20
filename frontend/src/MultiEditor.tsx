@@ -25,6 +25,7 @@ import {
   type Status,
 } from "./multiProfile"
 import { PartsPicker, OrderButtons, movePart, roleOf, type PartOrder } from "./PartsPicker"
+import { ReportIndex } from "./ReportPlan"
 import "./multi-editor.css"
 
 const positions = () => local("字节位置", "位元組位置", "Byte position")
@@ -303,6 +304,8 @@ interface Props {
   problem: string
   prefix: string
   setPrefix: (s: string) => void
+  reports: string[]
+  hasQuery: boolean
   busy: boolean
 }
 
@@ -318,6 +321,8 @@ export function MultiEditor({
   problem,
   prefix,
   setPrefix,
+  reports,
+  hasQuery,
   busy,
 }: Props) {
   const [selected, select] = useState(0)
@@ -379,6 +384,13 @@ export function MultiEditor({
           )
         })}
       </div>
+      <ReportIndex
+        label={t("电量报告")}
+        labels={reports}
+        value={part.report}
+        change={(report) => patch({ report })}
+        busy={busy}
+      />
       <div className="multi-main">
         <Field
           label={local("部件名称", "部件名稱", "Part name")}
@@ -540,6 +552,14 @@ export function MultiEditor({
                     "This replaces the online, charging and full flags. Codes 0 to 4 are examples only. Use the actual device codes. Unlisted values mean unknown.",
                   )}
                 </p>
+                <ReportIndex
+                  label={local("状态报告", "狀態報告", "Status report")}
+                  labels={reports}
+                  value={status.report}
+                  parent={part.report ?? 0}
+                  change={(report) => patch({ status: { ...status, report } })}
+                  busy={busy}
+                />
                 <div className="multi-numbers">
                   <Field
                     label={statusByte()}
@@ -580,6 +600,14 @@ export function MultiEditor({
                   />
                   {f && (
                     <>
+                      <ReportIndex
+                        labels={reports}
+                        label={label + " · " + local("报告", "報告", "Report")}
+                        value={f.report}
+                        parent={part.report ?? 0}
+                        change={(report) => patch({ [key]: { ...f, report } })}
+                        busy={busy}
+                      />
                       <Field
                         label={positions()}
                         value={f.offset}
@@ -604,32 +632,40 @@ export function MultiEditor({
                 </div>
               )
             })}
-            <Field
-              label={t("固定前缀（可选）")}
-              value={prefix}
-              limit={48}
-              disabled={busy}
-              change={setPrefix}
-              placeholder="AA 0F"
-            />
-            <p>{t("报告 ID 后始终相同的十六进制字节，用于排除其他消息。")}</p>
+            {!hasQuery && (
+              <>
+                <Field
+                  label={(reports.length > 1 ? "#0 · " : "") + t("固定前缀（可选）")}
+                  value={prefix}
+                  limit={48}
+                  disabled={busy}
+                  change={setPrefix}
+                  placeholder="AA 0F"
+                />
+                <p>{t("报告 ID 后始终相同的十六进制字节，用于排除其他消息。")}</p>
+              </>
+            )}
           </Disclosure.Body>
         </Disclosure.Content>
       </Disclosure>
       <TextField className="min-w-0" value={packet} isDisabled={busy} onChange={setPacket}>
         <Label>
-          {local("离线试算", "離線試算", "Test report")} · {length} B
+          {local("离线试算", "離線試算", "Test report")} · {reports.length === 1 ? length + " B" : local(
+            "从 #0 开始，每行一份回包，含报告 ID",
+            "從 #0 開始，每行一份回覆，含報告 ID",
+            "One reply per line from #0, including each report ID",
+          )}
         </Label>
         <TextArea
           className="w-full min-w-0 font-mono text-xs"
           spellCheck={false}
-          maxLength={1024}
+          maxLength={1024 * reports.length + reports.length - 1}
           placeholder={local(
             "粘贴包含报告 ID 的十六进制数据",
             "貼上包含報告 ID 的十六進位資料",
             "Paste hex bytes including the report ID",
           )}
-          rows={packet.length > 100 ? 4 : 2}
+          rows={Math.max(reports.length, packet.length > 100 ? 4 : 2)}
         />
       </TextField>
       <div className="multi-preview" role="status">

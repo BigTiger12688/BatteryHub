@@ -20,6 +20,8 @@ use std::{
     time::{Duration, Instant},
 };
 type Result<T> = std::result::Result<T, String>;
+// Eight 256-byte replies can exceed 8 KiB even before adding a query profile.
+pub(crate) const MAX_TOOL_ARGS: usize = 64 * 1024;
 const TTL: Duration = Duration::from_secs(1800);
 static SESSION: Mutex<Option<Task>> = Mutex::new(None);
 
@@ -84,17 +86,69 @@ fn reports(target: &Value) -> &[Value] {
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
+// Additional reports inherit the primary device and collection. Each reply and
+// each outgoing ID must be described by that collection, never a sibling HID.
+fn profile_reports(source: &Value) -> impl Iterator<Item = &Value> {
+    std::iter::once(source).chain(source["reports"].as_array().into_iter().flatten())
+}
+
+fn has_query(profile: &Value) -> bool {
+    profile_reports(&profile["source"]).any(|report| !report["query"].is_null())
+}
+
+fn fits_query(report: &Value, query: &Value) -> bool {
+    if query.is_null() {
+        return true;
+    }
+    let (ids, length) = match query["type"].as_str() {
+        Some("output") => ("outputIds", "outputLength"),
+        Some("feature") => ("featureIds", "featureLength"),
+        _ => return false,
+    };
+    let Some(bytes) = query["bytes"].as_array() else {
+        return false;
+    };
+    (2..=256).contains(&bytes.len())
+        && report[length].as_u64() == Some(bytes.len() as u64)
+        && report[ids]
+            .as_array()
+            .is_some_and(|allowed| allowed.contains(&bytes[0]))
+}
+
 fn fits(target: &Value, src: &Value) -> bool {
     ["vid", "pid"]
         .iter()
         .all(|k| target[k].as_u64().is_some() && target[k] == src[k])
-        && reports(target).iter().any(|r| {
-            ["type", "usagePage", "usage", "length", "reportId"]
-                .iter()
-                .all(|k| r[k] == src[k])
+        && profile_reports(src).all(|part| {
+            reports(target).iter().any(|r| {
+                ["vid", "pid", "usagePage", "usage"]
+                    .iter()
+                    .all(|k| r[k] == src[k])
+                    && ["type", "length", "reportId"]
+                        .iter()
+                        .all(|k| r[k] == part[k])
+                    && fits_query(r, &part["query"])
+            })
         })
 }
 fn example(target: &Value, preferred: Option<&str>) -> Value {
+    // LARK A2's documented HEART_GET template is bound to the PC receiver.
+    // Never suggest changing its PID to fit the camera or another model.
+    if target["vid"] == 0x3547 {
+        if target["pid"] == 0x0412 {
+            return Value::Null;
+        }
+        if target["pid"] == 0x0411 {
+            let profile: Value =
+                serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json"))
+                    .expect("embedded LARK A2 profile");
+            return if fits(target, &profile["source"]) {
+                profile
+            } else {
+                Value::Null
+            };
+        }
+    }
     let Some(r) = reports(target).first() else {
         return Value::Null;
     };
@@ -221,22 +275,25 @@ impl Task {
             "references":self.draft.references.iter().filter(|r|r["component"].as_str().unwrap_or("").is_empty()).map(|r|&r["percent"]).collect::<Vec<_>>(),
             "componentReferences":self.component_references(),"components":self.draft.components,"componentKind":self.draft.component_kind,
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
+            "requiresConfirmation":has_query(&self.draft.profile) && self.test.is_null(),
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
             "watching":self.watching.is_some()})
     }
     fn inspect(&self) -> Value {
         let mut d = self.draft.target.clone();
-        d["ruleExample"] = if self.draft.components.is_empty() {
-            example(&d, self.draft.component_kind.as_deref())
-        } else {
-            Value::Null
-        };
+        d["ruleExample"] =
+            if self.draft.components.is_empty() || (d["vid"] == 0x3547 && d["pid"] == 0x0411) {
+                example(&d, self.draft.component_kind.as_deref())
+            } else {
+                Value::Null
+            };
         d["guide"] = json!(self.guide);
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
         d["sample"] = self.draft.sample.clone();
         d["notes"] = json!(self.draft.notes);
         d["candidate"] = self.draft.profile.clone();
+        d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
         d
     }
     fn sample(&mut self, reference: Option<Reference<'_>>) -> Result<Value> {
@@ -315,8 +372,16 @@ impl Task {
         self.log("已校验候选规则，等待实机试读");
         Ok(p)
     }
+    // Only a desktop action that displays this exact candidate can authorize
+    // one live transaction. There is no reusable grant in a draft or task.
+    fn allows_query(&self, data: &Value) -> bool {
+        !has_query(&self.draft.profile)
+            || (data["confirmQuery"] == true && data["profile"] == self.draft.profile)
+    }
+
     fn confirmed(&self, data: &Value) -> bool {
-        !self.test.is_null()
+        self.allows_query(data)
+            && !self.test.is_null()
             && data["confirm"] == true
             && data["profile"] == self.draft.profile
             && data["percent"] == self.test["percent"]
@@ -324,15 +389,33 @@ impl Task {
                 || (self.test["batteries"].is_array()
                     && data["batteries"] == self.test["batteries"]))
     }
-    fn read(&mut self, approve: bool) -> Result<Value> {
+    fn query_test_status(&self) -> Value {
+        if self.test.is_null() {
+            return json!({"requiresConfirmation":true,"hardwareRead":false,
+                "next":"Review the exact query and run a one-time test in BatteryHub. No command has been sent."});
+        }
+        let mut prior = self.test.clone();
+        hide_ranking_values(&mut prior);
+        prior["cached"] = json!(true);
+        prior["hardwareRead"] = json!(false);
+        prior
+    }
+
+    fn read(&mut self, approve: bool, desktop: &Value) -> Result<Value> {
         if self.draft.profile.is_null() {
             return Err("还没有候选规则".into());
         }
         if approve && self.test.is_null() {
             return Err("请先试读并核对电量".into());
         }
+        if !self.allows_query(desktop) {
+            return Err("请在桌面核对并确认当前厂商查询指令".into());
+        }
         let mut d = self.request();
         d["profile"] = self.draft.profile.clone();
+        if has_query(&self.draft.profile) {
+            d["confirmQuery"] = json!(true);
+        }
         d["confirm"] = json!(approve);
         self.test = Value::Null;
         let value = custom::command(if approve { "approve" } else { "test" }, d)?;
@@ -362,7 +445,7 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if t.id != token {
         return Err("任务编号无效".into());
     }
-    if args.to_string().len() > 8192
+    if args.to_string().len() > MAX_TOOL_ARGS
         || !(tool_args(name, &args) || (name == "open" && args == json!({})))
     {
         return Err("工具参数超出范围".into());
@@ -384,6 +467,7 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
         "compose" => return t.compose(&args),
         "replay" => return t.replay(&args),
         "validate" => return t.validated(&args),
+        "test" if has_query(&t.draft.profile) => return Ok(t.query_test_status()),
         "sample" | "propose" | "test" => {}
         _ => return Err("工具未开放".into()),
     }
@@ -400,7 +484,7 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
             if name == "sample" {
                 t.sample(None)
             } else {
-                t.read(false).map(|mut reading| {
+                t.read(false, &Value::Null).map(|mut reading| {
                     hide_ranking_values(&mut reading);
                     reading
                 })
@@ -445,13 +529,13 @@ impl Task {
             let evidence = if components.is_empty() {
                 "同一设备多次参考电量变化，仅此字段匹配"
             } else {
-                "每个部件至少两次不同参考电量，均在同一报告中找到唯一字段"
+                "每个部件至少两次不同参考电量，在同一接口中分别找到唯一字段"
             };
             self.propose(&json!({"profile":p,"evidence":evidence}))?;
             // Preserve all successful per-part comparisons even if the final
             // verification cannot contact the receiver. Test state is never saved.
             self.save()?;
-            let reading = self.read(false)?;
+            let reading = self.read(false, &Value::Null)?;
             let matches = if components.is_empty() {
                 reading["percent"] == pct
             } else {
@@ -476,15 +560,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = format!("& '{quoted}' assist open {token} --json | Out-String");
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n遵循隨任務傳回的 inspect.guide 或 device.guide，無須另找文件。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n遵循随任务返回的 inspect.guide 或 device.guide，无需另找文档。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow the included inspect.guide or device.guide. No separate document is needed. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -557,7 +641,9 @@ fn start(d: Value, resume: bool) -> Result<Value> {
                     "index": 0,
                     "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
                 });
-                let check = task.propose(&hint).and_then(|_| task.read(false));
+                let check = task
+                    .propose(&hint)
+                    .and_then(|_| task.read(false, &Value::Null));
                 if let Err(e) = check {
                     task.log(e);
                 }
@@ -652,15 +738,18 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             t.log("已停止窗口比对");
         }
         "retry" => {
+            if !t.allows_query(&data) {
+                return Err("请在桌面核对并确认当前厂商查询指令".into());
+            }
             t.check_device()?;
-            t.read(false)?;
+            t.read(false, &data)?;
         }
         "approve" => {
             if !t.confirmed(&data) {
                 return Err("候选结果已变化，请重新核对。".into());
             }
             t.check_device()?;
-            let value = t.read(true)?;
+            let value = t.read(true, &data)?;
             *slot = None;
             forget();
             return Ok(value);
@@ -703,7 +792,14 @@ mod matching_tests {
                     "& 'C:\\O''Brien\\App\\BatteryHub.exe' assist open {token} --json | Out-String"
                 )
             );
-            for term in ["inspect.guide", "device.guide", "--stdin", "task=", "30"] {
+            for term in [
+                "inspect.guide",
+                "device.guide",
+                "--stdin",
+                "task=",
+                "30",
+                "query",
+            ] {
                 assert!(text.contains(term), "{locale} missing {term}");
             }
             let guide = recognition_guide(locale);
@@ -734,6 +830,13 @@ mod matching_tests {
                 "estimate",
                 "expect.level",
                 "expect.batteries[].status",
+                "query.bytes",
+                "source.reports",
+                "reportIndices",
+                "requiresConfirmation",
+                "frames[].hex",
+                "HEART_GET",
+                "0412",
             ] {
                 assert!(guide.contains(term), "{locale} missing {term}");
             }
@@ -803,6 +906,43 @@ mod matching_tests {
             );
         }
         assert!(unique(&[frame(88, vec![original]), frame(87, vec![source(3, 255)])]).is_none());
+    }
+
+    #[test]
+    fn lark_pc_receiver_gets_exact_query_and_dual_transmitter_replay() {
+        let p: Value =
+            serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json")).unwrap();
+        let target = json!({"vid":13639,"pid":1041,"name":"USB","reports":[
+            {"type":"input","vid":13639,"pid":1041,"usagePage":65424,"usage":1,"reportId":85,"length":64,
+             "outputIds":[85],"outputLength":64}
+        ]});
+        let t = Task::new(Draft {
+            target: target.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(t.inspect()["ruleExample"], p);
+        let mut frame = [0u8; 64];
+        frame[..11].copy_from_slice(&[85, 187, 221, 16, 128, 0, 16, 1, 0, 96, 0]);
+        let hex = frame.iter().map(|b| format!("{b:02X}")).collect::<String>();
+        let replay = t
+            .replay(
+                &json!({"profile":p,"frames":[{"hex":hex,"expect":{"percent":96,"batteries":[
+                    {"name":"TX1","online":true,"percent":96},{"name":"TX2","online":false}
+                ]}}]}),
+            )
+            .unwrap();
+        assert_eq!(replay["hardwareRead"], false);
+        assert_eq!(replay["results"][0]["matches"], true);
+        assert!(t.test.is_null());
+        let mut wrong = target;
+        wrong["reports"][0]["outputIds"] = json!([84]);
+        assert!(example(&wrong, None).is_null());
+        wrong["pid"] = json!(0x0412);
+        assert!(example(&wrong, None).is_null());
+        let mut invalid = p;
+        invalid["source"]["query"]["bytes"][3] = json!(17);
+        assert!(t.validated(&json!({"profile":invalid})).is_err());
     }
 
     #[test]

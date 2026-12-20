@@ -20,7 +20,8 @@ import {
 } from "lucide-react"
 import { call, type Cell } from "./model"
 import { formatReading } from "./reading"
-import { referenceHint } from "./multiProfile"
+import { local, referenceHint, type Profile } from "./multiProfile"
+import { ConfirmTaskQuery, hasQuery, queryHint } from "./ReportPlan"
 import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
@@ -39,7 +40,7 @@ type Job = Device & {
   componentReferences?: { name: string; percent: number }[]
   notes: string
   tested: { percent: number; level?: string; charging: boolean; batteries?: Cell[] } | null
-  profile: unknown
+  profile: Profile | null
   evidence: string
   log: string[]
   external: boolean
@@ -446,6 +447,30 @@ function Session({
   const [model, setModel] = useState<Service>()
   const [configure, config] = useState(false)
   const blocked = !!busy
+  const querying = hasQuery(job.profile)
+  type Request = { profile: Profile; enable: boolean; tested: Job["tested"] }
+  const [review, setReview] = useState<Request>()
+  function submit({ profile, enable, tested }: Request) {
+    const consent = hasQuery(profile) ? { profile, confirmQuery: true } : {}
+    if (!enable) send("retry", consent)
+    else if (tested) send("approve", {
+      ...consent,
+      confirm: true,
+      profile,
+      percent: tested.percent,
+      level: tested.level,
+      batteries: tested.batteries ?? [],
+    })
+  }
+  function request(enable: boolean) {
+    if (!job.profile) return
+    const action = { profile: job.profile, enable, tested: job.tested }
+    if (querying) setReview(action)
+    else submit(action)
+  }
+  useEffect(() => {
+    if (review && JSON.stringify(review.profile) !== JSON.stringify(job.profile)) setReview(undefined)
+  }, [job.profile, review])
   useEffect(() => {
     if (method !== "ai") return
     let stopped = false
@@ -503,20 +528,26 @@ function Session({
         {!!job.profile && (
           <>
             <p>{localizeMessage(job.evidence)}</p>
+            {querying && <p>{queryHint()}</p>}
+            {review && (
+              <ConfirmTaskQuery
+                profile={review.profile}
+                enable={review.enable}
+                retest
+                busy={blocked || job.watching || (review.enable && switched)}
+                cancel={() => setReview(undefined)}
+                proceed={() => {
+                  setReview(undefined)
+                  submit(review)
+                }}
+              />
+            )}
             <div className="bh-bar">
               {job.tested && (
                 <Button
                   size="sm"
                   isDisabled={blocked || job.watching || switched}
-                  onPress={() =>
-                    send("approve", {
-                      confirm: true,
-                      profile: job.profile,
-                      percent: job.tested?.percent,
-                      level: job.tested?.level,
-                      batteries: job.tested?.batteries ?? [],
-                    })
-                  }
+                  onPress={() => request(true)}
                 >
                   <Check size={15} />
                   {t("确认并加入监测")}
@@ -526,9 +557,9 @@ function Session({
                 size="sm"
                 variant="secondary"
                 isDisabled={blocked || job.watching}
-                onPress={() => send("retry")}
+                onPress={() => request(false)}
               >
-                {t("重新试读")}
+                {querying ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : t("重新试读")}
               </Button>
             </div>
           </>

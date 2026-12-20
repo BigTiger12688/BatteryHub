@@ -6,7 +6,7 @@ The [native Rust driver](../src/hid/lark.rs) uses the project's HEART_GET protoc
 
 ## Identifying the interface
 
-The driver accesses only the `FF90:0001` HID collection on USB model `3547:0411`. Both input and output reports must be exactly 64 bytes long, including the report ID `55` in the first byte. Do not prepend an extra zero byte to the buffer passed to the HID API. The camera version (`3547:0412`) does not use this protocol. BatteryHub excludes both products from experimental generic FF90 probing and custom profiles. It also skips devices the user has chosen to ignore and interfaces used for firmware updates.
+The driver accesses only the `FF90:0001` HID collection on USB model `3547:0411`. Both input and output reports must be exactly 64 bytes long, including the report ID `55` in the first byte. Do not prepend an extra zero byte to the buffer passed to the HID API. The camera version (`3547:0412`) does not use this protocol. BatteryHub excludes both products from experimental generic FF90 probing. It also skips devices the user has chosen to ignore and interfaces used for firmware updates.
 
 The only command the driver sends is a status query. Append 57 bytes of `00` to the following sequence to form the full 64-byte output report.
 
@@ -15,6 +15,12 @@ The only command the driver sends is a status query. Append 57 bytes of `00` to 
 ```
 
 The driver skips unrelated or damaged reports during the 750-millisecond input window. If no valid response arrives, the query produces no reading. A timeout never appears as an empty battery in the app.
+
+## Custom decoding
+
+If the built-in readings are correct, skip setup. To change the parts or their fields, download the [LARK A2 profile](custom-device.lark-a2.json) and [replay four sample frames offline](custom-devices.en.md#devices-that-need-a-vendor-query). Check the model, interface and complete request bytes before approving a live test in BatteryHub. The generic dual microphone demo uses fictional IDs and cannot be applied directly to hardware.
+
+`3547:0411` permits only the `HEART_GET` request above at a three-second interval. When enabled, the custom profile decodes the same reply collected by the built-in poller. It does not start another polling cycle. Disabling the profile restores built-in decoding. The `3547:0412` camera receiver cannot use this profile.
 
 ## Interpreting the response
 
@@ -45,6 +51,7 @@ The offline tests cover the complete example report, combinations of online and 
 
 ```powershell
 cargo test --lib hid::lark::
+cargo test --lib hid::custom::lab::tests::lark_query_profile_replays_the_capture_without_sending_a_command
 ```
 
 The separate hardware test below sends HEART_GET only to matching LARK A2 devices. Its output shows only the number of receivers whose responses were successfully decoded. A count of zero means the test could not verify a hardware response.

@@ -21,13 +21,15 @@ mod assistant;
 mod catalog;
 mod lab;
 mod layout;
+mod transaction;
 pub use catalog::{activate_library, validate_library};
 use layout::{Battery, Connection, Flag};
+use transaction::{ExtraReport, Query};
 
 type Result<T> = std::result::Result<T, String>;
 type Product = (u16, u16);
 const MAX_PROFILES: usize = 64;
-const MAX_IMPORT: usize = 8192;
+const MAX_IMPORT: usize = 64 * 1024;
 const MAX_STORE: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,10 @@ struct Layout {
     prefix: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connection: Option<Connection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query: Option<Query>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reports: Vec<ExtraReport>,
     // Each report carries either a single scalar or a named group of fields.
     // Keep both forms strict without serde(flatten), which would lose unknown
     // field rejection in signed rules and profile imports.
@@ -124,10 +130,14 @@ impl Profile {
         if !(3..=3600).contains(&self.interval_sec) {
             return Err("轮询间隔应为 3 至 3600 秒".into());
         }
-        self.layout().validate()
+        self.layout().validate()?;
+        self.validate_plan()
     }
 
     fn via(&self) -> &'static str {
+        if self.layout().is_lark_query() {
+            return crate::monitor::LARK_VIA;
+        }
         match self.layout().connection {
             Some(Connection::Receiver) => "2.4 GHz",
             Some(Connection::Usb) => "USB HID",
@@ -137,6 +147,10 @@ impl Profile {
     }
 
     fn decode(&self, id: &str, packet: &[u8]) -> Result<Device> {
+        self.decode_set(id, &[packet])
+    }
+
+    fn decode_set(&self, id: &str, packets: &[impl AsRef<[u8]>]) -> Result<Device> {
         let f = self.layout();
         let mut device = Device {
             key: format!("custom:{id}"),
@@ -146,7 +160,18 @@ impl Profile {
             detail: format!("{:04X}:{:04X}", f.vid, f.pid),
             ..Default::default()
         };
-        f.decode(packet, &mut device)?;
+        if f.is_lark_query() {
+            let native = packets
+                .first()
+                .and_then(|p| super::lark::decode(p.as_ref(), id))
+                .ok_or("LARK A2 心跳回包无效")?;
+            device.detail = native.detail;
+        }
+        if let [packet] = packets {
+            f.decode(packet.as_ref(), &mut device)?;
+        } else {
+            f.decode_set(packets, &mut device)?;
+        }
         Ok(device)
     }
 }
@@ -164,6 +189,17 @@ fn accepts_product(vid: u16, pid: u16) -> bool {
         && !matches!(pid, 0 | 0xffff)
         && !matches!((vid, pid), (0x1915, 0xac0b) | (0x3554, 0xfb40))
         && !matched(vid, pid)
+}
+
+fn packets(value: &Value) -> Result<Vec<Vec<u8>>> {
+    match value {
+        Value::Array(items) if (1..=8).contains(&items.len()) => items
+            .iter()
+            .map(|v| packet(v.as_str().unwrap_or_default()))
+            .collect(),
+        Value::String(text) => Ok(vec![packet(text)?]),
+        _ => Err("请按配置顺序提供 1 至 8 份报告".into()),
+    }
 }
 
 fn packet(text: &str) -> Result<Vec<u8>> {
@@ -385,6 +421,9 @@ impl State {
                 "delete" if data["confirm"] == true => records.retain(|r| r.id != id),
                 "toggle" => {
                     let enabled = data["enabled"].as_bool().ok_or("请指定要启用还是停用")?;
+                    if enabled {
+                        self.lookup(id)?.profile.require_query_consent(data)?;
+                    }
                     if enabled && (data["confirm"] != true || !self.verified.contains(id)) {
                         return Err("启用前，请先确认设备协议并成功读取一次".into());
                     }
@@ -405,7 +444,7 @@ impl State {
 fn parse_profile(data: &Value) -> Result<Profile> {
     let p: Profile = if let Some(raw) = data["json"].as_str() {
         if raw.len() > MAX_IMPORT {
-            return Err("导入文件不能超过 8 KiB".into());
+            return Err("导入文件不能超过 64 KiB".into());
         }
         serde_json::from_str(raw.trim_start_matches('\u{feff}'))
     } else {
@@ -422,7 +461,7 @@ fn parse_profile(data: &Value) -> Result<Profile> {
             .as_str()
             .is_some_and(|kind| !matches!(kind, "input" | "feature"))
         {
-            "仅支持 HID Input 和 HID Feature，最大 8 KB。".to_string()
+            "回包需使用 HID Input 或 Feature，配置最大 64 KiB。".to_string()
         } else {
             format!("配置格式错误。{e}")
         }
@@ -506,6 +545,8 @@ impl Descriptor {
         let c = &self.caps;
         let (mut n, mut m) = if ty == HidP_Input {
             (c.NumberInputValueCaps, c.NumberInputButtonCaps)
+        } else if ty == HidP_Output {
+            (c.NumberOutputValueCaps, c.NumberOutputButtonCaps)
         } else {
             (c.NumberFeatureValueCaps, c.NumberFeatureButtonCaps)
         };
@@ -536,6 +577,10 @@ impl Descriptor {
     }
 
     fn read(&self, layout: &Layout, input: bool) -> Result<Vec<u8>> {
+        self.read_id(layout.report_id, layout.length, input)
+    }
+
+    fn read_id(&self, report_id: u8, length: u16, input: bool) -> Result<Vec<u8>> {
         let read = if input {
             HidD_GetInputReport
         } else {
@@ -546,11 +591,11 @@ impl Descriptor {
         } else {
             (HidP_Feature, self.caps.FeatureReportByteLength)
         };
-        if layout.length != len || !self.report_ids(ty).contains(&layout.report_id) {
+        if length != len || !self.report_ids(ty).contains(&report_id) {
             return Err("报告长度或 ID 与设备声明不符，已停止读取".into());
         }
         let mut r = vec![0; usize::from(len)];
-        r[0] = layout.report_id;
+        r[0] = report_id;
         // SAFETY: the report ID and byte length match capabilities from this
         // very handle. Neither of these Win32 calls sends an output payload.
         if !unsafe {
@@ -562,7 +607,7 @@ impl Descriptor {
         } {
             return Err("设备不支持读取所选报告或正在被占用".into());
         }
-        if r.first() != Some(&layout.report_id) {
+        if r.first() != Some(&report_id) {
             return Err("返回的报告 ID 不匹配，请重新选择报告".into());
         }
         Ok(r)
@@ -598,7 +643,9 @@ fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
             c.usage_page() >= 0xff00
                 && c.usage() != 0
                 && !excluded.contains(&(vid, pid))
-                && accepts_product(vid, pid)
+                && (accepts_product(vid, pid)
+                    || ((vid, pid) == (0x3547, 0x0411)
+                        && (c.usage_page(), c.usage()) == (0xff90, 1)))
         })
         .collect()
 }
@@ -645,6 +692,7 @@ fn list_candidates(api: &HidApi) -> Value {
             "vid":key.0,"pid":key.1,"usagePage":key.2,"usage":key.3,
             "release":d.release,
             "name":product(c,"USB HID"), "input":input,"feature":feature,
+            "output":d.caps.OutputReportByteLength,"outputIds":d.safe_ids(HidP_Output),
             "inputIds":ins,"featureIds":features, "ambiguous":duplicates.contains(&key)
         }));
     }
@@ -682,16 +730,43 @@ fn open_report<'a>(api: &'a HidApi, layout: &Layout) -> Result<(&'a DeviceInfo, 
     Ok((c, desc))
 }
 
-fn read_one(api: &HidApi, record: &Record) -> Result<Device> {
+fn read_one(api: &HidApi, record: &Record, deadline: Instant) -> Result<Device> {
     let p = &record.profile;
     p.validate()?;
-    let packet = read_report(
-        api,
-        p.layout(),
-        matches!(p.source, Source::Input(_)),
-        || record.current(),
-    )?;
-    p.decode(&record.id, &packet)
+    let (c, d) = open_report(api, p.layout())?;
+    if p.layout().has_query()
+        && !p.layout().is_lark_query()
+        && assistant::has_standard_battery(api, p.ids())
+    {
+        return Err("该设备已由标准电量接口管理".into());
+    }
+    p.collect(&record.id, api, c, &d, deadline, || record.current())
+}
+
+// Keep the receiver's native timer, path key and history. A confirmed personal
+// rule can reinterpret the same response without polling the microphone twice.
+pub(super) struct LarkOverride(Profile);
+
+impl LarkOverride {
+    pub(super) fn timeout(&self) -> u64 {
+        self.0.layout().query_timeout().unwrap_or(750)
+    }
+    pub(super) fn decode(&self, packet: &[u8], key: &str) -> Option<Device> {
+        let mut d = self.0.decode("lark", packet).ok()?;
+        d.key = key.to_owned();
+        Some(d)
+    }
+}
+
+pub(super) fn lark_override() -> Option<LarkOverride> {
+    let profile = with_state(|s| {
+        Ok(s.records
+            .iter()
+            .find(|r| r.enabled && r.profile.layout().is_lark_query())
+            .map(|r| r.profile.clone()))
+    })
+    .ok()??;
+    Some(LarkOverride(profile))
 }
 
 #[derive(Deserialize)]
@@ -741,6 +816,8 @@ impl Sample {
             report_id: self.report_id,
             length: self.length,
             prefix: vec![],
+            query: None,
+            reports: vec![],
             offset: Some(1),
             mask: Some(0xff),
             min: Some(0),
@@ -907,6 +984,7 @@ pub fn poll() -> Vec<Device> {
             .iter()
             .filter(|r| {
                 r.enabled
+                    && !r.profile.layout().is_lark_query()
                     && s.cache.get(&r.id).is_none_or(|(t, _)| {
                         t.elapsed().as_secs() >= u64::from(r.profile.interval_sec)
                     })
@@ -924,7 +1002,7 @@ pub fn poll() -> Vec<Device> {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let d = read_one(api, &r).unwrap_or_else(|_| r.offline());
+                let d = read_one(api, &r, deadline).unwrap_or_else(|_| r.offline());
                 with_state(|s| {
                     if s.records.contains(&r) && Instant::now() < deadline {
                         s.cache.insert(r.id, (started, d));
@@ -939,7 +1017,7 @@ pub fn poll() -> Vec<Device> {
     let mut rows: Vec<Device> = with_state(|s| {
         Ok(s.records
             .iter()
-            .filter(|r| r.enabled)
+            .filter(|r| r.enabled && !r.profile.layout().is_lark_query())
             .map(|r| {
                 let (vid, pid) = r.profile.ids();
                 if !super::ignored(vid, pid)
@@ -973,8 +1051,8 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         "validate" => Ok(json!(parse_profile(&data)?)),
         "preview" => {
             let p = parse_profile(&data)?;
-            let bytes = packet(data["packet"].as_str().unwrap_or_default())?;
-            Ok(json!(p.decode("preview", &bytes)?))
+            let frames = packets(&data["packet"])?;
+            Ok(json!(p.decode_set("preview", &frames)?))
         }
         "list" => with_state(|s| Ok(json!(s.records))),
         "candidates" => bounded(|api| Ok(list_candidates(api))),
@@ -1017,12 +1095,14 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
                 }) {
                     return Err("该设备已由其他配置读取，请先停用冲突的配置".into());
                 }
+                r.profile.require_query_consent(&data)?;
                 let r = r.clone();
                 s.verified.remove(&id);
                 Ok(r)
             })?;
             let current = record.clone();
-            let d = bounded(move |api| read_one(api, &current))?;
+            let deadline = Instant::now() + Duration::from_millis(1650);
+            let d = bounded(move |api| read_one(api, &current, deadline))?;
             with_state(|s| s.verify_read(&record, &d))?;
             Ok(json!(d))
         }
@@ -1130,6 +1210,7 @@ mod tests {
         f.min = Some(2);
         f.max = Some(10);
         f.charge = Some(Flag {
+            report: None,
             offset: 2,
             mask: 1,
             inverted: true,

@@ -208,8 +208,12 @@ impl Task {
         let Some(first) = sources.first() else {
             return Err("没有可比对的报告".into());
         };
-        if sources.iter().any(|s| !same_report(s, first)) {
-            return Err("各部件需要来自同一条报告".into());
+        if sources.iter().any(|s| {
+            ["vid", "pid", "usagePage", "usage"]
+                .iter()
+                .any(|k| s[k] != first[k])
+        }) {
+            return Err("各部件需要来自同一设备的同一接口".into());
         }
         let mut src = channel(first);
         if names.is_empty() {
@@ -219,9 +223,36 @@ impl Task {
             if names.len() != sources.len() {
                 return Err("请选择设备部件".into());
             }
-            src["batteries"] = json!(names.iter().zip(sources).map(|(name,s)|json!({
-                "name":name,"offset":s["offset"],"mask":s["mask"],"min":s["min"],"max":s["max"]
-            })).collect::<Vec<_>>());
+            // Profile slots are local and ordered by first use. They are not
+            // descriptor indices. Reuse one slot for fields on the same report.
+            let mut slots = vec![first];
+            let mut cells = Vec::new();
+            for (name, source) in names.iter().zip(sources) {
+                let index = slots
+                    .iter()
+                    .position(|r| same_report(source, r))
+                    .unwrap_or_else(|| {
+                        slots.push(source);
+                        slots.len() - 1
+                    });
+                let mut cell = json!({"name":name,"offset":source["offset"],"mask":source["mask"],
+                    "min":source["min"],"max":source["max"]});
+                if index != 0 {
+                    cell["report"] = json!(index);
+                }
+                cells.push(cell);
+            }
+            src["batteries"] = json!(cells);
+            if slots.len() > 1 {
+                src["reports"] = json!(
+                    slots[1..]
+                        .iter()
+                        .map(|r| json!({
+                            "type":r["type"],"reportId":r["reportId"],"length":r["length"]
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
         }
         let selected = kind.or(self.draft.component_kind.as_deref());
         let mut p = field_profile(&self.draft.target, &src, selected);
@@ -301,17 +332,33 @@ impl Task {
         if names.len().max(1) != offsets.len() {
             return Err("请选择设备部件".into());
         }
+        let indices = args
+            .get("reportIndices")
+            .map(|v| {
+                v.as_array()
+                    .filter(|slots| slots.len() == offsets.len() && slots[0] == args["report"])
+                    .ok_or("报告列表需要按部件顺序填写，并以主报告开头")
+            })
+            .transpose()?;
         let sources = offsets
             .iter()
-            .map(|at| {
-                let mut source = channel(r);
+            .enumerate()
+            .map(|(i, at)| {
+                let selected = if let Some(slots) = indices {
+                    reports(&self.draft.target)
+                        .get(position(&slots[i])?)
+                        .ok_or("候选字段不存在")?
+                } else {
+                    r
+                };
+                let mut source = channel(selected);
                 source["offset"] = at.clone();
                 source["mask"] = json!(255);
                 source["min"] = json!(0);
                 source["max"] = json!(100);
-                source
+                Ok(source)
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>>>()?;
         Ok(
             json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?)?}),
         )
@@ -344,7 +391,12 @@ impl Task {
         let source = &profile["source"];
         let reference_source = matching.as_ref().map(|p| &p["source"]);
         let consistent = reference_source.map(|r| {
+            // A field at the same byte in another report is not the
+            // independently verified field. Do not attest query semantics.
             if !same_report(source, r)
+                || source["reports"] != r["reports"]
+                || source["query"] != r["query"]
+                || source["prefix"] != r["prefix"]
                 || source["batteries"].as_array().is_some_and(|cells| {
                     cells
                         .iter()
@@ -357,6 +409,7 @@ impl Task {
                 ["offset", "mask", "min", "max"]
                     .iter()
                     .all(|k| a[*k] == b[*k])
+                    && a["report"].as_u64().unwrap_or(0) == b["report"].as_u64().unwrap_or(0)
                     && a["inverted"] != true
                     && a.get("encoding").is_none_or(|v| v == "u8")
             };
@@ -397,7 +450,14 @@ impl Task {
             {
                 return Err("工具参数超出范围".into());
             }
-            let hex = f["hex"].as_str().ok_or("工具参数超出范围")?;
+            let hex = &f["hex"];
+            if !(hex.is_string()
+                || hex.as_array().is_some_and(|items| {
+                    (1..=8).contains(&items.len()) && items.iter().all(Value::is_string)
+                }))
+            {
+                return Err("工具参数超出范围".into());
+            }
             let decoded = custom::command("preview", json!({"profile":p,"packet":hex}));
             match decoded {
                 Ok(mut d) => {
@@ -860,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn template_and_composition_reject_overlap_mixed_reports_and_unauthorized_inputs() {
+    fn template_and_composition_reject_overlap_mixed_interfaces_and_unauthorized_inputs() {
         let mut t = target();
         let a = json!({"report":0,"layout":"dualMic","offsets":[2,3]});
         let b = json!({"components":[{"name":"TX1","index":0},{"name":"TX2","index":1}]});
@@ -876,6 +936,14 @@ mod tests {
             );
         }
         t.draft.sample["fields"][1]["source"]["reportId"] = json!(2);
+        assert_eq!(
+            t.compose(&b).unwrap()["profile"]["source"]["reports"][0]["reportId"],
+            2
+        );
+        t.draft.sample["fields"][1]["source"]["reportId"] = json!(3);
+        assert!(t.compose(&b).is_err());
+        t.draft.sample["fields"][1]["source"]["reportId"] = json!(2);
+        t.draft.sample["fields"][1]["source"]["usage"] = json!(7);
         assert!(t.compose(&b).is_err());
         assert!(
             t.compose(&json!({"components":[{"index":0,"name":"TX1","write":true}]}))
@@ -890,6 +958,123 @@ mod tests {
         assert!(!tool_args("validate", &json!({"index":0,"profile":{}})));
         assert!(!tool_args("audit", &json!({"percent":42})));
         assert!(t.test.is_null() && t.draft.profile.is_null());
+    }
+
+    #[test]
+    fn template_compose_compare_and_audit_follow_report_slots_not_byte_offsets() {
+        let mut t = target();
+        let names = ["Keyboard", "Mouse", "Spare"].map(String::from);
+        let second = &mut t.draft.sample["fields"][1]["source"];
+        second["reportId"] = json!(2);
+        second["offset"] = json!(2);
+        let compose = json!({"components":[{"name":names[0],"index":1},{"name":names[1],"index":0},{"name":names[2],"index":2}]});
+        let profile = t.compose(&compose).unwrap()["profile"].clone();
+        let src = &profile["source"];
+        assert_eq!(src["reportId"], 2);
+        assert_eq!(src["reports"].as_array().unwrap().len(), 1);
+        assert_eq!(src["reports"][0]["reportId"], 1);
+        assert_eq!(src["batteries"][1]["report"], 1);
+        assert_eq!(src["batteries"][2]["report"], 1);
+        let mut template =
+            json!({"report":1,"reportIndices":[1,0,0],"components":names,"offsets":[2,2,4]});
+        assert!(tool_args("template", &template));
+        assert_eq!(t.template(&template).unwrap()["profile"], profile);
+        for ids in [
+            json!([0, 1, 0]),
+            json!([1, 0]),
+            json!([1, 0, 256]),
+            json!([1, 0, "0"]),
+        ] {
+            template["reportIndices"] = ids;
+            assert!(!tool_args("template", &template));
+            assert!(t.template(&template).is_err());
+        }
+        for (part, idx) in [(0, 1), (1, 0), (2, 2)] {
+            reference(&mut t, &names, part, 91, &[idx]);
+            reference(&mut t, &names, part, 86, &[idx]);
+        }
+        assert_eq!(t.compare()["profile"], profile);
+        assert_eq!(t.candidates()["combinable"], true);
+        t.propose(&json!({"profile":profile,"evidence":"three distinct report fields"}))
+            .unwrap();
+        assert_eq!(t.audit()["levelFieldsMatchReferences"], true);
+        t.draft.profile["source"]["batteries"][2]["report"] = json!(0);
+        assert_eq!(t.audit()["levelFieldsMatchReferences"], false);
+        let frames = json!([
+            {"hex":["02 AA 18 00 00 00 00 00","01 AA 25 00 3C 00 00 00"],"expect":{"percent":24,"batteries":[
+                {"name":"Keyboard","percent":24},{"name":"Mouse","percent":37},{"name":"Spare","percent":60}]}},
+            {"hex":["01 AA 25 00 3C 00 00 00","02 AA 18 00 00 00 00 00"]},
+            {"hex":["02 AA 18 00 00 00 00 00"]}
+        ]);
+        let result = t
+            .replay(&json!({"profile":profile,"frames":frames}))
+            .unwrap();
+        assert_eq!(result["hardwareRead"], false);
+        assert_eq!(result["results"][0]["matches"], true);
+        assert_eq!(result["results"][1]["decoded"], false);
+        assert_eq!(result["results"][2]["decoded"], false);
+        assert!(t.test.is_null());
+    }
+
+    #[test]
+    fn query_and_every_reply_are_scoped_to_one_authorized_collection() {
+        let mut t = target();
+        let r = &mut t.draft.target["reports"][1];
+        r["type"] = json!("input");
+        r["outputIds"] = json!([3]);
+        r["outputLength"] = json!(4);
+        r["featureIds"] = json!([4]);
+        r["featureLength"] = json!(3);
+        let mut profile = t
+            .template(&json!({"report":0,"components":["Receiver"],"offsets":[2]}))
+            .unwrap()["profile"]
+            .clone();
+        let src = &mut profile["source"];
+        src["reports"] = json!([{"type":"input","reportId":2,"length":8,"prefix":[187],
+            "query":{"type":"output","bytes":[3,16,0,0],"timeoutMs":500}}]);
+        src["batteries"][0]["charge"] = json!({"report":1,"offset":2,"mask":4});
+        let mut proposal =
+            json!({"profile":profile,"evidence":"documented receiver battery status"});
+        let p = t.propose(&proposal).unwrap();
+        assert_eq!(t.view()["requiresConfirmation"], true);
+        assert_eq!(t.inspect()["requiresConfirmation"], true);
+        assert_eq!(t.query_test_status()["requiresConfirmation"], true);
+        assert_eq!(t.query_test_status()["hardwareRead"], false);
+        assert!(t.read(false, &Value::Null).is_err());
+        assert!(!t.allows_query(&json!({"profile":p})));
+        assert!(!t.allows_query(&json!({"confirmQuery":true})));
+        assert!(t.allows_query(&json!({"profile":p,"confirmQuery":true})));
+        let simulation=t.replay(&json!({"profile":p,"frames":[{"hex":["01 AA 49 00 00 00 00 00","02 BB 04 00 00 00 00 00"],"expect":{"percent":73,"charging":true}}]})).unwrap();
+        assert_eq!(simulation["results"][0]["matches"], true);
+        assert_eq!(simulation["hardwareRead"], false);
+        assert!(t.test.is_null());
+        t.test =
+            json!({"percent":73,"batteries":[{"name":"Receiver","charging":true,"percent":73}]});
+        let mut data =
+            json!({"confirm":true,"profile":p,"percent":73,"batteries":t.test["batteries"]});
+        assert!(!t.confirmed(&data));
+        data["confirmQuery"] = json!(true);
+        assert!(t.confirmed(&data));
+        assert_eq!(t.query_test_status()["cached"], true);
+        assert_eq!(t.query_test_status()["hardwareRead"], false);
+        assert_eq!(t.query_test_status()["percent"], 73);
+        let extra = &mut proposal["profile"]["source"]["reports"][0];
+        for (key, bad) in [
+            ("reportId", json!(99)),
+            ("length", json!(5)),
+            ("type", json!("feature")),
+            ("query", json!({"type":"output","bytes":[4,16,0,0]})),
+            ("query", json!({"type":"output","bytes":[3,16,0]})),
+            ("query", json!({"type":"feature","bytes":[3,16,0]})),
+        ] {
+            let mut invalid = p.clone();
+            invalid["source"]["reports"][0][key] = bad;
+            assert!(t.validated(&json!({"profile":invalid})).is_err(), "{key}");
+        }
+        extra["query"] = json!({"type":"feature","bytes":[4,16,0]});
+        t.propose(&proposal).unwrap();
+        assert!(t.test.is_null());
+        assert!(!t.allows_query(&data));
     }
 
     #[test]

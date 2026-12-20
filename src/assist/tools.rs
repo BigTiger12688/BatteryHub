@@ -54,35 +54,50 @@ fn profile_schema() -> Value {
     let byte = json!({"type":"integer","minimum":0,"maximum":255});
     let offset = json!({"type":"integer","minimum":1,"maximum":255});
     let word = json!({"type":"integer","minimum":0,"maximum":65535});
+    let report = json!({"type":"integer","minimum":0,"maximum":7});
+    let response = json!({"type":"string","enum":["feature","input"]});
+    let length = json!({"type":"integer","minimum":2,"maximum":256});
+    let prefix = json!({"type":"array","items":byte,"maxItems":16});
+    let query = json!({
+        "type":"object","additionalProperties":false,"required":["type","bytes"],
+        "description":"Documented battery request only. Include ID and padding. Requires response prefix and desktop approval.",
+        "properties":{"type":{"type":"string","enum":["output","feature"]},
+            "bytes":{"type":"array","items":byte,"minItems":2,"maxItems":256},
+            "timeoutMs":{"type":"integer","minimum":100,"maximum":1000}}
+    });
+    let extra = json!({
+        "type":"object","additionalProperties":false,"required":["type","reportId","length"],
+        "properties":{"type":response,"reportId":byte,"length":length,"prefix":prefix,"query":query}
+    });
     let flag = json!({
         "type":"object","additionalProperties":false,"required":["offset","mask"],
-        "properties":{"offset":offset,"mask":{"type":"integer","enum":[1,2,4,8,16,32,64,128]},"inverted":{"type":"boolean"}}
+        "properties":{"report":report,"offset":offset,"mask":{"type":"integer","enum":[1,2,4,8,16,32,64,128]},"inverted":{"type":"boolean"}}
     });
     let cell = json!({
         "type":"object","additionalProperties":false,"required":["name","offset","mask","min","max"],
         "properties":{
             "name":{"type":"string","minLength":1,"maxLength":24},
-            "offset":offset,"mask":word,"min":word,"max":word,"inverted":{"type":"boolean"},
+            "report":report,"offset":offset,"mask":word,"min":word,"max":word,"inverted":{"type":"boolean"},
             "encoding":{"type":"string","enum":["u8","u16le","u16be"]},
             "scale":{"type":"string","enum":["percent","bars","state","estimate"],
                 "description":"Default percent. bars uses max minus min segments (1..100). estimate is linear and approximate. state requires states and forbids inversion."},
             "states":state_map(&LEVEL_LABELS, u16::MAX),
             "status":{"type":"object","additionalProperties":false,"required":["offset","mask","states"],
                 "description":"Independent device status code. Use a contiguous mask. Excludes online, charge and full flags. May coexist with mute.",
-                "properties":{"offset":offset,"mask":{"type":"integer","minimum":1,"maximum":255},
+                "properties":{"report":report,"offset":offset,"mask":{"type":"integer","minimum":1,"maximum":255},
                     "states":state_map(&STATUS_LABELS, 255)}},
             "online":flag,"charge":flag,"full":flag,"mute":flag
         }
     });
     let source = json!({
         "type":"object","additionalProperties":false,
-        "description":"Copy one authorized report without release. Use offset/mask/min/max and optional charge OR batteries. Offset 0 is the ID. No overlapping bits or invented flags.",
+        "description":"Copy primary report 0 without metadata. Append up to 7 reports on the same collection. Multiple reports require batteries. Set report on each part (default 0). Flags and status inherit it unless overridden. Offset 0 is the ID.",
         "required":["type","vid","pid","usagePage","usage","reportId","length"],
         "properties":{
-            "type":{"type":"string","enum":["feature","input"]},
+            "type":response,
             "vid":word,"pid":word,"usagePage":word,"usage":word,
-            "reportId":byte,"length":{"type":"integer","minimum":2,"maximum":256},
-            "prefix":{"type":"array","items":byte,"maxItems":16},
+            "reportId":byte,"length":length,"prefix":prefix,"query":query,
+            "reports":{"type":"array","items":extra,"maxItems":7},
             "connection":{"type":"string","enum":["usb","2.4g"]},
             "offset":offset,"mask":byte,"min":byte,"max":byte,"charge":flag,
             "batteries":{"type":"array","items":cell,"minItems":1,"maxItems":8}
@@ -119,7 +134,7 @@ fn definitions() -> Value {
         ),
         (
             "compare",
-            "Combine independent desktop references. Every selected component needs a unique match at two different levels on the same report.",
+            "Combine independent desktop references. Require two distinct levels with a unique match per component. Reports can differ within one collection.",
         ),
         (
             "candidates",
@@ -131,11 +146,11 @@ fn definitions() -> Value {
         ),
         (
             "schema",
-            "Get the identification guide, read rule schema, supported units (percent, bars, state, estimate), bit fields and limits.",
+            "Get profile schema, vendor battery query limits, report references, units and bit fields.",
         ),
         (
             "test",
-            "Read the proposed rule once. Use level verbatim for bars, states and estimates. Never convert them to exact percentages. No activation.",
+            "Test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
         ),
         (
             "audit",
@@ -147,9 +162,9 @@ fn definitions() -> Value {
     }
     add(
         "template",
-        "For any device kind, use one authorized report. Preserve inspect.componentKind if set. Supply any 1-8 part names and one documented byte offset per name in matching order for 0–100% readings. Omit names for a single scalar level. No assumed positions or states.",
+        "Build a passive percent profile. Supply inspect.reports index in report. For multiple reports set reportIndices in part order starting with report. Give one documented offset per part. Omit names for a single scalar.",
         json!({
-            "report":index,"kind":{"type":"string","enum":KINDS},
+            "report":index,"reportIndices":{"type":"array","items":index,"minItems":1,"maxItems":8},"kind":{"type":"string","enum":KINDS},
             "components":{"type":"array","items":{"type":"string","minLength":1,"maxLength":24},"minItems":1,"maxItems":8},
             "offsets":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255},"minItems":1,"maxItems":8}
         }),
@@ -157,7 +172,7 @@ fn definitions() -> Value {
     );
     add(
         "compose",
-        "Combine 1-8 confirmed percent fields from sample.fields in user order on one report. Keep the device kind. For other units submit a full profile instead.",
+        "Combine 1-8 confirmed percent fields from sample.fields in user order across reports on one collection. Keep the device kind. For other units submit a full profile instead.",
         json!({
             "kind":{"type":"string","enum":KINDS},
             "components":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","index"],
@@ -174,13 +189,14 @@ fn definitions() -> Value {
           "properties":{"name":{"type":"string"},"percent":percent,"level":level,
             "status":{"type":"string","enum":STATUS_LABELS},"charging":boolean,"online":boolean,"full":boolean,"muted":boolean}}}
     }});
+    let hex = json!({"type":"string","maxLength":1024});
     add(
         "replay",
-        "Decode up to eight documented or synthetic hex examples locally. Optional expect checks named parts. No USB access or proposal changes. Never supply captured private reports.",
+        "Offline only. Decode up to eight public or synthetic examples. For each frame supply one hex string or an ordered array of all replies, starting at report 0. No commands are sent. Never supply private reports.",
         json!({
             "profile":profile,
             "frames":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["hex"],
-                "properties":{"hex":{"type":"string","maxLength":1024},"expect":expected}}}
+                "properties":{"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]},"expect":expected}}}
         }),
         &["profile", "frames"],
     );
@@ -194,7 +210,7 @@ fn definitions() -> Value {
     choice["evidence"] = json!({"type":"string","minLength":4,"maxLength":800});
     add(
         "propose",
-        "Submit one evidenced profile or index for testing. Cannot enable monitoring.",
+        "Propose one profile or index with evidence. For query document the source and purpose of each command. Only the desktop user can authorize sending or activation.",
         choice,
         &["evidence"],
     );
@@ -210,6 +226,9 @@ pub(super) fn schema(guide: &str) -> Value {
     json!({"profile":profile_schema(),
         "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
+        "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID, PID, usagePage and usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
+        "query":"Use only documented battery/status requests. Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
+        "confirmation":"Validate, replay and propose. A query needs manual desktop review before a one-time test. Then inspect status or audit. Never request approval through tool arguments.",
         "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",
         "scales":{
             "percent":"Default. Only for documented percentage readings. Do not convert segments or codes to percentages.",
@@ -220,7 +239,7 @@ pub(super) fn schema(guide: &str) -> Value {
         "stateExample":[{"raw":1,"label":"low"},{"raw":2,"label":"normal"}],
         "status":"Optional independent status in source.batteries[].status. Use a contiguous one-byte mask and 1..32 unique codes. Excludes online, charge and full flags. Allows mute. Sleeping, offline, unknown, error and unmapped codes contribute no level. Test with expect.batteries[].status.",
         "flags":"One independent bit per state. Inverted means active low. Omit unknown flags.",
-        "kind":"Use inspect.componentKind if selected. One kind per profile. A shared keyboard and mouse receiver may use other when both levels share one report. Device kind cannot grant access to additional reports.",
+        "kind":"Use inspect.componentKind if selected. One kind per profile. A shared keyboard and mouse receiver may use other when both levels share one collection. Device kind cannot grant access to additional reports.",
         "components":"Choose 1 to 8 independent names in any order. Include only installed parts. Assign an explicit offset to each name. No required roles.",
         "aggregate":"Lowest valid online battery. Test and replay return level instead of a numeric percent for bars, states and estimates. Check each part separately. Offline and unknown are not zero."})
 }
@@ -278,6 +297,13 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
                     (1..=8).contains(&v.len())
                         && v.iter()
                             .all(|at| at.as_u64().is_some_and(|n| (1..=255).contains(&n)))
+                        && map.get("reportIndices").is_none_or(|indices| {
+                            indices.as_array().is_some_and(|list| {
+                                list.len() == v.len()
+                                    && list[0] == args["report"]
+                                    && list.iter().all(|id| id.as_u64().is_some_and(|n| n <= 255))
+                            })
+                        })
                         && (legacy
                             || map.get("components").map_or(v.len() == 1, |names| {
                                 names.as_array().is_some_and(|ns| ns.len() == v.len())

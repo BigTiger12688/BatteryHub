@@ -70,7 +70,7 @@ In Custom devices, select your receiver and choose Auto-detect. BatteryHub will 
 
 ### Why is my receiver missing from automatic detection?
 
-First check the dashboard, personal rules and ignored models. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices, input-only keyboards and protocols that require a special command may need a dedicated driver.
+First check the dashboard, personal rules and ignored models. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible. If the receiver needs a fixed request, confirm the protocol with its manufacturer.
 
 ### Which receiver should I choose if the names match?
 
@@ -98,7 +98,19 @@ In Custom devices, copy the configuration from your personal rules. Save it as U
 
 ### Why is my imported configuration rejected?
 
-Paste a single JSON rule. Remove explanations and code fences from chat responses. Use straight double quotes and stay within 8,192 bytes. Check device IDs, report length and battery offset. Sample IDs are fictional and cannot be used unchanged on real hardware.
+Paste a single JSON rule. Remove explanations and code fences from chat responses. Use straight double quotes and stay within 65,536 bytes. Check device IDs, report length and battery offset. The simulated samples’ IDs are fictional and cannot be used unchanged on real hardware.
+
+### Can I combine battery and charging fields from different reports?
+
+Yes. One profile can use 1–8 reports on the same interface. Use `report` 0 for the main report and 1 for the first additional report. When the main report holds the level and the second holds the charging bit, set `charge.report` to 1. If a poll fails, check every ID, length and prefix, and the replay order.
+
+### Why approve a query after a successful AI simulation?
+
+Replay only checks that the supplied replies decode correctly. A live query sends bytes to the receiver. Monitoring repeats the request periodically. Verify the model, firmware and official protocol. Decline unfamiliar commands. AI cannot approve a send on your behalf.
+
+### Should I import a profile if my LARK A2 already works?
+
+No. The built-in driver supports `3547:0411`. Use a custom profile only to change the decoding rules. This model permits only the fixed `HEART_GET` query every three seconds and shares the built-in polling cycle. The `0412` camera model is incompatible.
 
 ### Why is a personal rule still active after a library update?
 

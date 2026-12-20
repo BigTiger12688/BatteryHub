@@ -31,7 +31,7 @@
 
 ## 🌟 Highlights
 
-- 🧩 **[Add custom devices](docs/custom-devices.en.md)** — Import a community profile or compare readings with the vendor app. Map up to eight batteries in one report, with optional AI assistance, then test on your device before enabling.
+- 🧩 **[Add custom devices](docs/custom-devices.en.md)** — Import a community profile or compare readings with the vendor app. Combine up to eight reports on one USB HID interface, including replies to documented vendor queries. AI can draft and replay the profile. You approve the live test and polling separately.
 - 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
@@ -91,7 +91,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part. [Try it without hardware](docs/custom-devices.en.md#test-without-hardware).
 
-Arrange **one to eight parts per report** in any order. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
+Arrange **one to eight parts** in any order, even when battery levels and charging flags arrive in separate reports. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
@@ -113,7 +113,7 @@ Open **Custom devices**, plug in your receiver, select it and start **Auto-detec
   <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Dark mode with battery levels for four wireless microphones, TX1 through TX4" title="Build your own · Four wireless microphones"></a>
 </p>
 
-Confirm the reading before turning on monitoring. Custom profiles require a readable USB HID report. If the manufacturer’s app has no reading, [check what the hardware reports](docs/help.en.md#no-battery-level-in-the-manufacturers-app) before exploring [firmware options](docs/help.en.md#building-firmware).
+Try a [keyboard and mouse with separate status data](docs/custom-device.multi-report.json) or the [LARK A2 PC receiver](docs/custom-device.lark-a2.json). Check the exact query against the device protocol before allowing it to run. Importing a profile and replaying samples never send a command. If the manufacturer’s app has no reading, [check what the hardware reports](docs/help.en.md#no-battery-level-in-the-manufacturers-app) before exploring [firmware options](docs/help.en.md#building-firmware).
 
 ## 📊 Alerts and battery life
 

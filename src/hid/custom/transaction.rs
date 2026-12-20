@@ -1,0 +1,697 @@
+//! A poll is one bounded transaction on one collection. Never combine data
+//! from separate polls and never infer a command from a report descriptor.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ReportMode {
+    Input,
+    Feature,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SendMode {
+    Output,
+    Feature,
+}
+fn default_timeout() -> u16 {
+    500
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Query {
+    #[serde(rename = "type")]
+    mode: SendMode,
+    bytes: Vec<u8>,
+    #[serde(default = "default_timeout")]
+    timeout_ms: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct ExtraReport {
+    #[serde(rename = "type")]
+    mode: ReportMode,
+    pub(super) report_id: u8,
+    pub(super) length: u16,
+    #[serde(default)]
+    pub(super) prefix: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    query: Option<Query>,
+}
+
+#[derive(Clone, Copy)]
+struct Reply<'a> {
+    mode: ReportMode,
+    id: u8,
+    length: u16,
+    prefix: &'a [u8],
+    query: Option<&'a Query>,
+}
+
+impl Reply<'_> {
+    fn accepts(self, packet: &[u8]) -> bool {
+        packet.len() == usize::from(self.length)
+            && packet.first() == Some(&self.id)
+            && packet[1..].starts_with(self.prefix)
+    }
+}
+
+impl Layout {
+    fn plan(&self, mode: ReportMode) -> Vec<Reply<'_>> {
+        std::iter::once(Reply {
+            mode,
+            id: self.report_id,
+            length: self.length,
+            prefix: &self.prefix,
+            query: self.query.as_ref(),
+        })
+        .chain(self.reports.iter().map(|r| Reply {
+            mode: r.mode,
+            id: r.report_id,
+            length: r.length,
+            prefix: &r.prefix,
+            query: r.query.as_ref(),
+        }))
+        .collect()
+    }
+
+    pub(super) fn has_query(&self) -> bool {
+        self.query.is_some() || self.reports.iter().any(|r| r.query.is_some())
+    }
+
+    pub(super) fn query_timeout(&self) -> Option<u64> {
+        self.query.as_ref().map(|q| q.timeout_ms.into())
+    }
+
+    pub(super) fn is_lark_query(&self) -> bool {
+        (
+            self.vid,
+            self.pid,
+            self.usage_page,
+            self.usage,
+            self.report_id,
+            self.length,
+        ) == (0x3547, 0x0411, 0xff90, 1, 0x55, 64)
+            && self.reports.is_empty()
+            && self.prefix.starts_with(&[0xbb, 0xdd, 0x10])
+            && self.query.as_ref().is_some_and(|q| {
+                q.mode == SendMode::Output && q.bytes == super::super::lark::HEART_GET
+            })
+    }
+
+    pub(super) fn validate_reports(&self) -> Result<()> {
+        if self.reports.len() > 7 || (!self.reports.is_empty() && self.batteries.is_none()) {
+            return Err("同一接口最多组合 8 份报告，多报告需使用部件列表".into());
+        }
+        let mut unique: Vec<&Query> = Vec::new();
+        for r in self.plan(ReportMode::Input) {
+            if !(2..=256).contains(&r.length) {
+                return Err("报告长度应为 2 至 256，电量偏移须在报告 ID 之后且小于长度".into());
+            }
+            if r.prefix.len() > 16 || r.prefix.len() + 1 >= usize::from(r.length) {
+                return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
+            }
+            if let Some(q) = r.query {
+                if !(2..=256).contains(&q.bytes.len())
+                    || !(100..=1000).contains(&q.timeout_ms)
+                    || r.prefix.is_empty()
+                {
+                    return Err(
+                        "查询需指定包含 ID 的 2 至 256 字节、100 至 1000 毫秒超时和非空回包前缀"
+                            .into(),
+                    );
+                }
+                if let Some(previous) = unique
+                    .iter()
+                    .find(|v| v.mode == q.mode && v.bytes == q.bytes)
+                {
+                    if *previous != q {
+                        return Err("同一查询的超时必须一致".into());
+                    }
+                } else {
+                    unique.push(q);
+                }
+            }
+        }
+        if unique.iter().map(|q| q.timeout_ms).sum::<u16>() > 1400 {
+            return Err("一轮查询的累计等待时间不能超过 1400 毫秒".into());
+        }
+        Ok(())
+    }
+}
+
+impl Profile {
+    fn plan(&self) -> Vec<Reply<'_>> {
+        self.layout().plan(match &self.source {
+            Source::Input(_) => ReportMode::Input,
+            Source::Feature(_) => ReportMode::Feature,
+        })
+    }
+    pub(super) fn validate_plan(&self) -> Result<()> {
+        if self.layout().is_lark_query()
+            && (!matches!(self.source, Source::Input(_)) || self.interval_sec != 3)
+        {
+            return Err("LARK A2 仅支持每 3 秒读取 HEART_GET 输入报告".into());
+        }
+        let plan = self.plan();
+        for (i, r) in plan.iter().enumerate() {
+            for other in &plan[..i] {
+                if r.mode != other.mode || r.id != other.id || r.query != other.query {
+                    continue;
+                }
+                if r.query.is_none()
+                    || r.mode == ReportMode::Feature
+                    || r.prefix.starts_with(other.prefix)
+                    || other.prefix.starts_with(r.prefix)
+                {
+                    return Err("无法区分重复报告，请检查报告 ID、查询和回包前缀".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+impl Descriptor {
+    pub(super) fn safe_ids(&self, ty: HIDP_REPORT_TYPE) -> Vec<u8> {
+        self.fields(ty)
+            .map(|fields| fields.ids(true))
+            .unwrap_or_default()
+    }
+}
+
+const TIMEOUT: &str = "设备读取超时";
+const MISMATCH: &str = "报告长度、ID 或用途与设备声明不符，已停止读取";
+
+struct Capabilities {
+    input: (u16, Vec<u8>),
+    feature: (u16, Vec<u8>),
+    output: (u16, Vec<u8>),
+}
+impl Capabilities {
+    fn from_descriptor(d: &Descriptor, strict: bool) -> Self {
+        let ids = |ty| {
+            if strict {
+                d.safe_ids(ty)
+            } else {
+                d.report_ids(ty)
+            }
+        };
+        Self {
+            input: (d.caps.InputReportByteLength, ids(HidP_Input)),
+            feature: (d.caps.FeatureReportByteLength, ids(HidP_Feature)),
+            output: (d.caps.OutputReportByteLength, d.safe_ids(HidP_Output)),
+        }
+    }
+    fn check(&self, r: Reply<'_>) -> Result<()> {
+        let (len, ids) = match r.mode {
+            ReportMode::Input => &self.input,
+            ReportMode::Feature => &self.feature,
+        };
+        if r.length != *len || !ids.contains(&r.id) {
+            return Err(MISMATCH.into());
+        }
+        if let Some(q) = r.query {
+            let (size, send_ids) = match q.mode {
+                SendMode::Output => &self.output,
+                SendMode::Feature => &self.feature,
+            };
+            if q.bytes.len() != usize::from(*size) || !send_ids.contains(&q.bytes[0]) {
+                return Err("查询的报告 ID、长度或用途不符合设备声明".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+trait Transport {
+    fn prepare(&mut self) -> Result<()> {
+        Ok(())
+    }
+    fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>>;
+    fn send(&mut self, q: &Query) -> Result<()>;
+    fn receive(&mut self, unnumbered: bool, deadline: Instant) -> Result<Vec<u8>>;
+}
+
+struct Usb<'a> {
+    api: &'a HidApi,
+    info: &'a DeviceInfo,
+    desc: &'a Descriptor,
+    device: Option<hidapi::HidDevice>,
+}
+
+impl Transport for Usb<'_> {
+    fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>> {
+        if r.query.is_some() {
+            // Feature responses must use the same handle as the preceding request.
+            let mut bytes = vec![0; usize::from(r.length)];
+            bytes[0] = r.id;
+            let n = self
+                .device
+                .as_ref()
+                .ok_or(MISMATCH)?
+                .get_feature_report(&mut bytes)
+                .map_err(|_| "无法读取查询回包")?;
+            if n != bytes.len() {
+                return Err(MISMATCH.into());
+            }
+            Ok(bytes)
+        } else {
+            self.desc
+                .read_id(r.id, r.length, r.mode == ReportMode::Input)
+        }
+    }
+    fn prepare(&mut self) -> Result<()> {
+        // A fresh input queue for each distinct request. Never reuse a previous poll's data.
+        let dev = self
+            .info
+            .open_device(self.api)
+            .map_err(|_| "无法打开查询接口")?;
+        self.device = Some(dev);
+        Ok(())
+    }
+    fn send(&mut self, q: &Query) -> Result<()> {
+        let dev = self.device.as_ref().ok_or(MISMATCH)?;
+        match q.mode {
+            SendMode::Output => {
+                // The native hidapi backend returns 0 on synchronous WriteFile success.
+                let sent = dev.write(&q.bytes).map_err(|_| "无法发送 Output 查询")?;
+                if sent != 0 && sent != q.bytes.len() {
+                    return Err("未完整发送查询".into());
+                }
+            }
+            SendMode::Feature => dev
+                .send_feature_report(&q.bytes)
+                .map_err(|_| "无法发送 Feature 查询")?,
+        }
+        Ok(())
+    }
+    fn receive(&mut self, unnumbered: bool, deadline: Instant) -> Result<Vec<u8>> {
+        let mut bytes = vec![0; 256];
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(TIMEOUT)?;
+        // Windows hidapi strips only a zero report ID. Restore it for profile offsets.
+        let skip = usize::from(unnumbered);
+        let n = self
+            .device
+            .as_ref()
+            .ok_or(MISMATCH)?
+            .read_timeout(&mut bytes[skip..], remaining.as_millis().max(1) as i32)
+            .map_err(|_| "无法读取查询回包")?;
+        if n == 0 {
+            return Err(TIMEOUT.into());
+        }
+        bytes.truncate(n + skip);
+        Ok(bytes)
+    }
+}
+
+impl Profile {
+    pub(super) fn require_query_consent(&self, data: &Value) -> Result<()> {
+        if self.layout().has_query()
+            && (data["confirmQuery"] != true
+                || parse_profile(&json!({"profile":data["profile"]})).as_ref() != Ok(self))
+        {
+            return Err("请先在桌面核对并授权当前配置的厂商查询".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn collect(
+        &self,
+        id: &str,
+        api: &HidApi,
+        info: &DeviceInfo,
+        desc: &Descriptor,
+        deadline: Instant,
+        permission: impl Fn() -> bool,
+    ) -> Result<Device> {
+        let _lark_guard = if self.layout().is_lark_query() {
+            Some(
+                super::super::lark::TRANSACTION
+                    .try_lock()
+                    .map_err(|_| "LARK A2 正在读取，请稍后重试")?,
+            )
+        } else {
+            None
+        };
+        let strict = self.layout().has_query() || !self.layout().reports.is_empty() || id == "test";
+        let caps = Capabilities::from_descriptor(desc, strict);
+        let mut transport = Usb {
+            api,
+            info,
+            desc,
+            device: None,
+        };
+        self.run_plan(id, &caps, &mut transport, deadline, || {
+            !blocked(info) && info.release_number() == desc.release && permission()
+        })
+    }
+
+    fn run_plan(
+        &self,
+        id: &str,
+        caps: &Capabilities,
+        io: &mut impl Transport,
+        deadline: Instant,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Device> {
+        self.validate()?;
+        let plan = self.plan();
+        // Authorize the complete plan before the first hardware operation.
+        for &r in &plan {
+            caps.check(r)?;
+        }
+        let guard = |end| -> Result<()> {
+            if Instant::now() >= end {
+                return Err(TIMEOUT.into());
+            }
+            if !allowed() {
+                return Err("设备已被忽略或配置已变更".into());
+            }
+            Ok(())
+        };
+        let mut frames = vec![Vec::new(); plan.len()];
+        for (i, &r) in plan.iter().enumerate() {
+            if !frames[i].is_empty() {
+                continue;
+            }
+            guard(deadline)?;
+            let Some(query) = r.query else {
+                let packet = io.fetch(r)?;
+                if !r.accepts(&packet) {
+                    return Err(MISMATCH.into());
+                }
+                frames[i] = packet;
+                continue;
+            };
+            let end = deadline.min(Instant::now() + Duration::from_millis(query.timeout_ms.into()));
+            io.prepare()?;
+            // Device opening may block. Recheck both the deadline and approval
+            // before writing, even if the caller already timed out.
+            guard(end)?;
+            io.send(query)?;
+            let mut pending = Vec::new();
+            // Each command executes once, even when it produces multiple replies.
+            for (j, &reply) in plan
+                .iter()
+                .enumerate()
+                .filter(|(_, x)| x.query == Some(query))
+            {
+                if reply.mode == ReportMode::Input {
+                    pending.push(j);
+                } else {
+                    guard(end)?;
+                    let packet = io.fetch(reply)?;
+                    if !reply.accepts(&packet) {
+                        return Err(MISMATCH.into());
+                    }
+                    frames[j] = packet;
+                }
+            }
+            for _ in 0..64 {
+                if pending.is_empty() {
+                    break;
+                }
+                guard(end)?;
+                let packet = io.receive(plan[pending[0]].id == 0, end)?;
+                if let Some(pos) = pending.iter().position(|&j| plan[j].accepts(&packet)) {
+                    let j = pending.swap_remove(pos);
+                    frames[j] = packet;
+                }
+            }
+            if !pending.is_empty() {
+                return Err(TIMEOUT.into());
+            }
+            guard(end)?;
+        }
+        guard(deadline)?;
+        self.decode_set(id, &frames)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const LARK: &str = include_str!("../../../docs/custom-device.lark-a2.json");
+    const MULTI: &str = include_str!("../../../docs/custom-device.multi-report.json");
+    fn profile(s: &str) -> Profile {
+        parse_profile(&json!({"json":s})).unwrap()
+    }
+
+    #[test]
+    #[ignore = "One documented HEART_GET on the attached LARK A2 PC receiver only"]
+    fn attached_custom_lark() {
+        let p = profile(LARK);
+        assert!(p.layout().is_lark_query());
+        let info = command("inspect", json!({"vid":0x3547,"pid":0x0411})).unwrap();
+        eprintln!("reported capabilities: {}", info["reports"]);
+        assert!(
+            info["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["type"] == "input"
+                    && r["reportId"] == 85
+                    && r["outputIds"].as_array().unwrap().contains(&json!(85)))
+        );
+        let reading = bounded(move |api| {
+            let (c, d) = open_report(api, p.layout())?;
+            p.collect(
+                "test",
+                api,
+                c,
+                &d,
+                Instant::now() + Duration::from_millis(1550),
+                || true,
+            )
+        })
+        .unwrap();
+        eprintln!("LARK A2 components: {:?}", reading.batteries);
+        assert_eq!(reading.batteries.len(), 2);
+        assert!(
+            reading
+                .batteries
+                .iter()
+                .all(|c| c.online == (0..=100).contains(&c.percent))
+        );
+    }
+
+    use std::collections::VecDeque;
+    #[derive(Default)]
+    struct Mock {
+        sends: Vec<Vec<u8>>,
+        incoming: VecDeque<Vec<u8>>,
+        passive: VecDeque<Vec<u8>>,
+    }
+    impl Transport for Mock {
+        fn send(&mut self, q: &Query) -> Result<()> {
+            self.sends.push(q.bytes.clone());
+            Ok(())
+        }
+        fn receive(&mut self, _: bool, _: Instant) -> Result<Vec<u8>> {
+            self.incoming.pop_front().ok_or(TIMEOUT.into())
+        }
+        fn fetch(&mut self, _: Reply<'_>) -> Result<Vec<u8>> {
+            self.passive.pop_front().ok_or(TIMEOUT.into())
+        }
+    }
+    fn caps() -> Capabilities {
+        Capabilities {
+            input: (4, vec![2, 3]),
+            feature: (4, vec![3, 9]),
+            output: (4, vec![7]),
+        }
+    }
+    fn reply() -> Vec<u8> {
+        vec![2, 161, 75, 33]
+    }
+    fn status() -> Vec<u8> {
+        vec![3, 177, 3, 2]
+    }
+    fn request() -> Value {
+        json!({"type":"output","bytes":[7,32,0,0]})
+    }
+    fn queried() -> Value {
+        let mut v = json!(profile(MULTI));
+        v["source"]["query"] = request();
+        v["source"]["reports"][0]["type"] = json!("input");
+        v["source"]["reports"][0]["query"] = request();
+        v
+    }
+    fn run(p: &Profile, io: &mut Mock) -> Result<Device> {
+        p.run_plan(
+            "trial",
+            &caps(),
+            io,
+            Instant::now() + Duration::from_secs(1),
+            || true,
+        )
+    }
+    #[test]
+    fn one_query_matches_out_of_order_duplicates_and_ignores_unrelated_reports() {
+        let p = profile(&queried().to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([vec![2, 162, 1, 2], status(), status(), reply()]),
+            ..Default::default()
+        };
+        let d = run(&p, &mut io).unwrap();
+        assert_eq!(io.sends, vec![vec![7, 32, 0, 0]]);
+        assert_eq!(d.percent, 33);
+        assert!(d.charging && d.batteries[1].charging && !d.batteries[0].charging);
+        assert_eq!(d.batteries[0].percent, 75);
+        // A new poll cannot borrow the missing status from the successful one.
+        io.incoming.push_back(reply());
+        assert!(run(&p, &mut io).is_err());
+        assert_eq!(io.sends.len(), 2);
+    }
+    #[test]
+    fn shared_id_distinguishes_prefixes_and_rejects_overlapping_matches() {
+        let mut v = queried();
+        v["source"]["reports"][0]["reportId"] = json!(2);
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([vec![2, 177, 3, 2], reply()]),
+            ..Default::default()
+        };
+        assert_eq!(run(&p, &mut io).unwrap().percent, 33);
+        v["source"]["reports"][0]["prefix"] = json!([161]);
+        assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+    #[test]
+    fn passive_input_and_feature_read_on_one_collection_without_any_send() {
+        let mut io = Mock {
+            passive: VecDeque::from([reply(), status()]),
+            ..Default::default()
+        };
+        assert_eq!(run(&profile(MULTI), &mut io).unwrap().percent, 33);
+        assert!(io.sends.is_empty());
+    }
+    #[test]
+    fn distinct_queries_can_use_output_and_feature_in_the_same_cycle() {
+        let mut v = json!(profile(MULTI));
+        v["source"]["query"] = request();
+        v["source"]["reports"][0]["query"] = json!({"type":"feature","bytes":[9,3,0,0]});
+        let mut io = Mock {
+            incoming: VecDeque::from([reply()]),
+            passive: VecDeque::from([status()]),
+            ..Default::default()
+        };
+        let d = run(&profile(&v.to_string()), &mut io).unwrap();
+        assert_eq!(d.percent, 33);
+        assert_eq!(io.sends, [vec![7, 32, 0, 0], vec![9, 3, 0, 0]]);
+        v["source"]["query"]["timeoutMs"] = json!(1000);
+        assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+    #[test]
+    fn validate_every_destination_before_first_send_and_honor_expiry() {
+        let p = profile(&queried().to_string());
+        let mut io = Mock::default();
+        let time = Instant::now() + Duration::from_secs(1);
+        let mut invalid = caps();
+        invalid.input.1.pop();
+        assert!(
+            p.run_plan("trial", &invalid, &mut io, time, || true)
+                .is_err()
+        );
+        invalid = caps();
+        invalid.output.1.clear();
+        assert!(
+            p.run_plan("trial", &invalid, &mut io, time, || true)
+                .is_err()
+        );
+        invalid = caps();
+        invalid.output.0 = 3;
+        assert!(
+            p.run_plan("trial", &invalid, &mut io, time, || true)
+                .is_err()
+        );
+        assert!(
+            p.run_plan("trial", &caps(), &mut io, time, || false)
+                .is_err()
+        );
+        assert!(
+            p.run_plan("trial", &caps(), &mut io, Instant::now(), || true)
+                .is_err()
+        );
+        let first = std::cell::Cell::new(true);
+        assert!(
+            p.run_plan("trial", &caps(), &mut io, time, || first.replace(false))
+                .is_err()
+        );
+        assert!(io.sends.is_empty());
+    }
+    #[test]
+    fn command_requires_exact_review_and_never_comes_from_library_or_import_consent() {
+        let v = queried();
+        let p = profile(&v.to_string());
+        let mut data = json!({"profile":v,"confirm":true});
+        assert!(p.require_query_consent(&data).is_err());
+        data["confirmQuery"] = json!(true);
+        assert!(p.require_query_consent(&data).is_ok());
+        data["profile"]["source"]["query"]["bytes"][1] = json!(19);
+        assert!(p.require_query_consent(&data).is_err());
+        let doc =
+            json!({"schema":1,"version":1,"rules":[{"id":"no-sends","release":1,"profile":p}]});
+        assert!(validate_library(&serde_json::to_vec(&doc).unwrap()).is_err());
+        let mut state = State::default();
+        state
+            .apply(
+                "save",
+                &json!({"profile":v,"enabled":true,"confirmQuery":true}),
+                |_| Ok(()),
+            )
+            .unwrap();
+        let r = state.records[0].clone();
+        assert!(!r.enabled);
+        state.verified.insert(r.id.clone());
+        let mut attempt = json!({"id":r.id,"enabled":true,"confirm":true,"profile":v});
+        assert!(state.replace("toggle", &attempt).is_err());
+        attempt["confirmQuery"] = json!(true);
+        assert!(state.replace("toggle", &attempt).unwrap()[0].enabled);
+    }
+    #[test]
+    fn active_lark_rule_keeps_the_native_identity_transport_and_timeout() {
+        let mut v = json!(profile(LARK));
+        v["source"]["query"]["timeoutMs"] = json!(600);
+        v["source"].as_object_mut().unwrap().remove("connection");
+        v["source"]["batteries"][0]["name"] = json!("Host");
+        let rule = LarkOverride(profile(&v.to_string()));
+        assert_eq!(rule.timeout(), 600);
+        let mut sample = [0u8; 64];
+        sample[..14].copy_from_slice(&[0x55, 0xbb, 0xdd, 0x10, 0x80, 0, 16, 1, 0, 96, 0, 0, 0, 2]);
+        let device = rule.decode(&sample, "lark:a2:physical").unwrap();
+        assert_eq!(device.key, "lark:a2:physical");
+        assert_eq!(device.via, "2.4 GHz");
+        assert_eq!(device.batteries[0].name, "Host");
+        assert_eq!(device.detail, "Noise reduction 2");
+        assert_eq!(device.percent, 96);
+        sample[6] = 15;
+        assert!(rule.decode(&sample, "lark:a2:physical").is_none());
+    }
+    #[test]
+    fn camera_and_other_lark_commands_always_rejected() {
+        let p = profile(LARK);
+        let mut raw = json!(p);
+        raw["source"]["pid"] = json!(0x0412);
+        assert!(parse_profile(&json!({"profile":raw})).is_err());
+        for (key, value) in [
+            ("length", json!(63)),
+            ("type", json!("feature")),
+            ("usage", json!(2)),
+            ("prefix", json!([])),
+            ("reportId", json!(1)),
+        ] {
+            let mut v = json!(p);
+            v["source"][key] = value;
+            assert!(parse_profile(&json!({"profile":v})).is_err());
+        }
+        for i in [0, 1, 3, 4, 63] {
+            let mut v = json!(p);
+            v["source"]["query"]["bytes"][i] = json!(1);
+            assert!(parse_profile(&json!({"profile":v})).is_err());
+        }
+    }
+}

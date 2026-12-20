@@ -34,6 +34,9 @@ fn parse(bytes: &[u8]) -> Result<Vec<Rule>> {
     let mut targets = BTreeSet::new();
     for rule in &mut doc.rules {
         rule.profile.validate()?;
+        if rule.profile.layout().has_query() {
+            return Err("厂商查询仅可在个人配置中经本机确认后启用".into());
+        }
         if rule.id.is_empty()
             || rule.id.len() > 64
             || !rule
@@ -205,8 +208,7 @@ pub(super) fn read(api: &HidApi, rule: &Rule, deadline: Instant) -> Result<Devic
     {
         return Err("设备型号、版本或规则状态已变化".into());
     }
-    let bytes = d.read(p.layout(), input)?;
-    p.decode(&rule.id, &bytes)
+    p.collect(&rule.id, api, c, &d, deadline, || available(rule))
 }
 
 // Do not open absent products, issue vendor writes or publish a library rule

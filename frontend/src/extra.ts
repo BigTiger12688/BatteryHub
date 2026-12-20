@@ -128,7 +128,7 @@ export const extra: Record<string, string> = {
   "启用前，请先确认设备协议并成功读取一次":
     "Confirm the protocol and verify a live reading before enabling polling.",
   请确认要执行的操作: "Confirm the action to continue.",
-  "导入文件不能超过 8 KiB": "Import limit is 8 KiB.",
+  "导入文件不能超过 64 KiB": "Import limit is 64 KiB.",
   "报告长度或 ID 与设备声明不符，已停止读取":
     "Read cancelled. The report length or ID does not match the descriptor.",
   设备不支持读取所选报告或正在被占用: "The device is busy or does not support this report.",

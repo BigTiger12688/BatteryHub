@@ -1,3 +1,5 @@
+import larkSample from "../../docs/custom-device.lark-a2.json"
+import combinedSample from "../../docs/custom-device.multi-report.json"
 import { useEffect, useState, useRef, useLayoutEffect } from "react"
 import { isTauri } from "@tauri-apps/api/core"
 import {
@@ -48,6 +50,9 @@ import featureSample from "../../docs/custom-device.example.json"
 
 import { copy } from "./clipboard"
 import { buildTitle, kindHint, deviceKinds } from "./PartsPicker"
+import {
+  ReportPlan, ConfirmTaskQuery, buildPlan, editPlan, hasQuery, replyLabels, queryHint, queryTitle,
+} from "./ReportPlan"
 import { MultiEditor, PartReadings, ScaleSelect } from "./MultiEditor"
 import {
   browserPreview,
@@ -58,6 +63,7 @@ import {
   multiTitle,
   partName,
   referenceHint,
+  replyPackets,
   scaleNames,
   setScale,
   templates,
@@ -77,6 +83,8 @@ type Candidate = Endpoint & {
   name: string
   input: number
   feature: number
+  output?: number
+  outputIds?: number[]
   inputIds: number[]
   featureIds: number[]
   ambiguous: boolean
@@ -162,6 +170,7 @@ function fields(p?: Profile) {
   return {
     batteries: p?.source.batteries ? editParts(p.source.batteries) : undefined,
     connection: p?.source.connection,
+    plan: editPlan(p?.source),
     name: p?.name ?? "",
     kind: p?.kind ?? "other",
     interval: String(p?.intervalSec ?? 60),
@@ -190,7 +199,7 @@ function build(report: Report, d: Draft): Profile {
   const intervalSec = integer(d.interval, t("读取间隔"))
   if (intervalSec < 3 || intervalSec > 3600) throw Error(t("读取间隔须为 3 至 3600 秒。"))
   const { vid, pid, type, usagePage, usage, reportId, length } = report
-  // Reconstruct only the declared layout. Imports cannot supply commands or approval state.
+  // Only the declared fields are serialized. Local approval is never part of a profile.
   const source = {
     vid,
     pid,
@@ -200,6 +209,7 @@ function build(report: Report, d: Draft): Profile {
     reportId,
     length,
     prefix: (prefix.match(/../g) ?? []).map((v) => parseInt(v, 16)),
+    ...buildPlan(d.plan, d.prefix),
     ...(d.connection ? { connection: d.connection } : {}),
   }
   return {
@@ -363,6 +373,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const [problem, setProblem] = useState("")
   const [verified, setVerified] = useState<Reading>()
   const [confirm, setConfirm] = useState<Request>()
+  const [review, setReview] = useState<{ op: "test" | "enable"; profile: Profile }>()
   const [importing, setImporting] = useState(importFirst)
   const [raw, setRaw] = useState("")
   const file = useRef<HTMLInputElement>(null)
@@ -379,6 +390,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const tooMany = !single && options.length > 12
   const requests = samples[0]?.readable ?? (single && chosen ? [chosen] : options)
   const multi = draft.batteries
+  const sends = !!draft.plan.query || draft.plan.reports.some((r) => r.query)
+  const channel = report && candidates.find((c) => ids(c) === ids(report))
   const sampleId = multi && report && templateOf(report)
   const availableReports = channels
     .filter((c) => !c.ambiguous)
@@ -471,7 +484,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setDraft(fields(p))
     setReport(p?.source)
     setBinding(id)
-    const k = p?.source.batteries && templateOf(p.source)
+    const k = !hasQuery(p) && p?.source.batteries && templateOf(p.source)
     setSimulated(sample && !k)
     setPacket(
       k &&
@@ -485,7 +498,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
           : "",
     )
     setSingle(!!p)
-    setStep(sample || (!id && p?.source.batteries) ? 1 : p ? 2 : 0)
+    setStep(sample || (!id && (p?.source.batteries || hasQuery(p))) ? 1 : p ? 2 : 0)
   }
   function preset(k: Template) {
     load({ ...templates[k].profile, name: title(k) }, "", true)
@@ -514,13 +527,25 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   function ask(request: Request) {
     setError("")
     setNote("")
+    if (sends && (request === "test" || request === "enable")) {
+      // Review the canonical profile including defaults. Never authorize a later rule by ID alone.
+      void run(async () => {
+        const snapshot = !dirty && current
+          ? current.profile
+          : await api<Profile>("validate", { profile: profile() })
+        if (!hasQuery(snapshot)) throw Error(t("设备或规则已变化，请重新测试"))
+        setReview({ op: request, profile: snapshot })
+      })
+      return
+    }
     setConfirm(request)
   }
   function profile(layoutOnly = false) {
     if (!report) throw Error(t("请先选择设备。"))
     if (!draft.name.trim()) throw Error(t("请填写设备名称"))
     // An unfinished interval in step 3 must not block navigation from step 2.
-    const p = build(report, layoutOnly ? { ...draft, interval: "60" } : draft)
+    const incomplete = !/^\d{1,4}$/.test(draft.interval) || Number(draft.interval) < 3 || Number(draft.interval) > 3600
+    const p = build(report, layoutOnly && incomplete ? { ...draft, interval: "60" } : draft)
     if (p.source.batteries) checkParts(p.source)
     return p
   }
@@ -532,7 +557,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
         const p = profile(true)
         if (!p.source.batteries || !packet.trim()) return
         const reading = desktop
-          ? await api<Reading>("preview", { profile: p, packet })
+          ? await api<Reading>("preview", { profile: p, packet: replyPackets(p.source, packet) })
           : browserPreview(p.source, packet)
         if (!stale) setPreview(reading)
       } catch (e) {
@@ -548,7 +573,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   async function simulate() {
     const p = profile(true)
     setPreview(undefined)
-    if (desktop) setPreview(await api<Reading>("preview", { profile: p, packet }))
+    if (desktop) setPreview(await api<Reading>("preview", { profile: p, packet: replyPackets(p.source, packet) }))
     else {
       // Browser-only preview for the included examples. Desktop validation,
       // verification and persistence are always performed by Rust.
@@ -588,8 +613,11 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
       })
     }
   }
-  async function apply(request: Request) {
+  async function apply(request: Request, reviewed?: Profile) {
     if (locked || simulated) return
+    if (sends && (request === "test" || request === "enable") && !reviewed)
+      throw Error(t("请先确认设备及读取协议"))
+    const consent = reviewed ? { confirmQuery: true, profile: reviewed } : {}
     if (request === "sample" && report) {
       const percent = Number(reference)
       const response = await api<({ matches: Omit<Match, "report">[] } | null)[]>("sample", {
@@ -634,7 +662,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
       setVerified(undefined)
       let id = binding
       if (!id || dirty) {
-        const rows = await api<RecordRow[]>("save", { id, profile: profile() })
+        const rows = await api<RecordRow[]>("save", { id, profile: reviewed ?? profile() })
         const row = id ? rows.find((r) => r.id === id) : rows.at(-1)
         setSaved(rows)
         if (!row) throw Error(t("找不到该设备，请刷新列表"))
@@ -642,7 +670,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
         setBinding(id)
         setDirty(false)
       }
-      if (request === "test") setVerified(await api<Reading>("read", { id, confirm: true }))
+      if (request === "test") setVerified(await api<Reading>("read", { id, confirm: true, ...consent }))
       else setNote(t("已保存为停用状态。测试成功后即可启用。"))
       return
     }
@@ -651,6 +679,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
       id: current.id,
       confirm: true,
       enabled: request === "enable",
+      ...consent,
     })
     setSaved(rows)
     const row = rows.find((r) => r.id === current.id)
@@ -930,6 +959,19 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                     </Button>
                   )}
                   {presets}
+                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => {
+                    load(larkSample as Profile, "", true)
+                    setPacket(templates.microphones.packet)
+                  }}>
+                    {local("LARK A2 · 厂商查询", "LARK A2 · 廠商查詢", "LARK A2 · Vendor query")}
+                  </Button>
+                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => {
+                    load(combinedSample as Profile, "", true)
+                    setPacket("02 A1 4B 21\n03 B1 03 02")
+                    setSimulated(true)
+                  }}>
+                    {local("键鼠 · 跨报告", "鍵鼠 · 跨報告", "Keyboard + mouse · Multiple reports")}
+                  </Button>
                   {types.map((mode) => (
                     <Button
                       size="sm"
@@ -963,7 +1005,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
-                      isDisabled={busy || locked || !!current?.enabled}
+                      isDisabled={busy || locked || !!current?.enabled || sends}
                       aria-pressed={!protocol}
                       variant={protocol ? "ghost" : "secondary"}
                       onPress={() => {
@@ -1031,8 +1073,13 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                             ),
                           ]}
                           hint={
-                            sampleId
+                            sends || draft.plan.reports.length
                               ? local(
+                                  "此配置绑定到指定接口。请先移除查询和附加报告，再更换接收器。",
+                                  "此設定已綁定指定介面。請先移除查詢和附加報告，再更換接收器。",
+                                  "This profile is bound to one interface. Remove queries and extra reports before switching receivers.",
+                                )
+                              : sampleId ? local(
                                   "切换至较短的报告时只保留部件名称。请按实机协议填写位置和状态位。",
                                   "切換至較短的報告時只保留部件名稱。請依實機協定填寫位置及狀態位。",
                                   "For a shorter report, only the part names carry over. Check the byte positions and flags against the device protocol.",
@@ -1074,7 +1121,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                               )
                             setPacket("")
                           }}
-                          disabled={busy || !availableReports.length}
+                          disabled={busy || !availableReports.length || sends || !!draft.plan.reports.length}
                         />
                         <Button
                           className="self-start"
@@ -1103,7 +1150,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                           hint={t(
                             "Input 读取当前输入快照，Feature 读取功能报告。ID 区分报告，B 表示字节数。请按设备文档选择。",
                           )}
-                          disabled={busy || (options.length < 2 && !!chosen)}
+                          disabled={busy || sends || (options.length < 2 && !!chosen)}
                           change={(v) => {
                             const option = options.find((r) => keyOf(r) === v)
                             if (option && option !== chosen) {
@@ -1142,6 +1189,18 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   )
                 )}
               </>
+            )}
+            {protocol && report && (
+              <ReportPlan
+                report={report}
+                plan={draft.plan}
+                prefix={draft.prefix}
+                change={(plan, prefix) => change({ plan, prefix })}
+                parts={multi}
+                available={options}
+                channel={channel}
+                busy={busy}
+              />
             )}
             {!multi && (
               <div className="flex min-w-0 flex-wrap items-end gap-3">
@@ -1250,6 +1309,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 prefix={draft.prefix}
                 setPrefix={(prefix) => change({ prefix })}
                 length={report.length}
+                reports={replyLabels(report, draft.plan)}
+                hasQuery={!!draft.plan.query}
                 packet={packet}
                 setPacket={(value) => {
                   reset()
@@ -1299,7 +1360,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   {field("min", t("最小值"), t("对应 0% 的原始数值。"), "0", 3)}
                   {field("max", t("最大值"), t("对应 100% 的原始数值。"), "100", 3)}
                 </div>
-                {field(
+                {!draft.plan.query && field(
                   "prefix",
                   t("固定前缀（可选）"),
                   t("报告 ID 后始终相同的十六进制字节，用于排除其他消息。"),
@@ -1356,10 +1417,11 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               <div className="rounded-xl bg-surface-secondary px-4 py-3">
                 <h3 className="flex items-center gap-2 text-sm font-medium">
                   <ShieldCheck size={16} />
-                  {t("只读监测")}
+                  {sends ? queryTitle() : t("只读监测")}
+                  {!!draft.plan.reports.length && " · " + (draft.plan.reports.length + 1) + " " + local("份报告", "份報告", "reports")}
                 </h3>
 
-                <p className={caption}>{t("测试读数与实际电量一致后，再启用自动读取。")}</p>
+                <p className={caption}>{sends ? queryHint() : t("测试读数与实际电量一致后，再启用自动读取。")}</p>
               </div>
             </div>
             <div className={columns}>
@@ -1520,7 +1582,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                       onPress={() => ask("test")}
                     >
                       <ScanLine size={15} />
-                      {dirty ? t("保存并测试") : t("读取一次")}
+                      {sends ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : dirty ? t("保存并测试") : t("读取一次")}
                     </Button>
                   )}
                   {verified && !dirty && !current?.enabled && (
@@ -1564,7 +1626,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   if (f)
                     void run(async () => {
                       setRaw("")
-                      if (f.size > 8192) throw Error(t("文件不能超过 8 KB。"))
+                      if (f.size > 65536) throw Error(t("文件不能超过 64 KiB。"))
                       setRaw((await f.text()).trim())
                     })
                 }}
@@ -1591,11 +1653,15 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 <TextArea
                   className="font-mono text-xs shadow-none"
                   rows={7}
-                  maxLength={8192}
+                  maxLength={65536}
                   spellCheck={false}
                 />
                 <Description className={caption}>
-                  {t("仅支持 HID Input 和 HID Feature，最大 8 KB。")}
+                  {local(
+                    "支持 HID Input 与 Feature 回包、厂商查询和多份报告，最大 64 KiB。",
+                    "支援 HID Input 與 Feature 回覆、廠商查詢與多份報告，最大 64 KiB。",
+                    "HID Input and Feature replies, vendor queries and multiple reports. Up to 64 KiB.",
+                  )}
                 </Description>
               </TextField>
               {importing && errorLine}
@@ -1618,7 +1684,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   void run(async () => {
                     const next = await api<Profile>("validate", { json: raw })
                     if (!types.includes(next.source.type))
-                      throw Error(t("仅支持 HID Input 和 HID Feature，最大 8 KB。"))
+                      throw Error(t("回包需使用 HID Input 或 Feature，配置最大 64 KiB。"))
                     load(next)
                     setImporting(false)
                     setRaw("")
@@ -1632,6 +1698,19 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+      {review && (
+        <ConfirmTaskQuery
+          profile={review.profile}
+          enable={review.op === "enable"}
+          busy={busy}
+          cancel={() => setReview(undefined)}
+          save={dirty}
+          proceed={() => {
+            setReview(undefined)
+            void run(() => apply(review.op, review.profile))
+          }}
+        />
+      )}
       <AlertDialog.Backdrop
         isOpen={!!confirm}
         onOpenChange={(v) => {

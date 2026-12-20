@@ -2,11 +2,9 @@
 //! implement this protocol. Send only the read-only HEART_GET output report.
 use super::{Device, HidApi, blocked, ignored, lengths, opaque, query};
 use crate::Component;
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{sync::Mutex, time::Duration};
 
+pub(super) static TRANSACTION: Mutex<()> = Mutex::new(());
 pub const LARK_INTERVAL: Duration = Duration::from_millis(3000);
 const VID: u16 = 0x3547;
 const RX: u16 = 0x0411;
@@ -84,25 +82,31 @@ pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
 /// One direct poll, scheduled every 3 s by the desktop. No state is carried
 /// across requests, so a disconnected TX cannot inherit a previous reading.
 pub fn poll_lark() -> Vec<Device> {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if ignored(VID, RX) || BUSY.swap(true, Ordering::AcqRel) {
+    let Ok(_guard) = TRANSACTION.try_lock() else {
+        return Vec::new();
+    };
+    if ignored(VID, RX) {
         return Vec::new();
     }
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            BUSY.store(false, Ordering::Release);
-        }
-    }
-    let _guard = Guard;
     let Ok(api) = HidApi::new() else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for info in api
+    let receivers = api
         .device_list()
-        .filter(|c| (c.vendor_id(), c.product_id()) == (VID, RX) && !blocked(c))
-    {
+        .filter(|c| {
+            (c.vendor_id(), c.product_id(), c.usage_page(), c.usage()) == (VID, RX, 0xff90, 1)
+                && !blocked(c)
+        })
+        .collect::<Vec<_>>();
+    // An imported rule is valid for one unambiguous collection only.
+    let custom = if receivers.len() == 1 {
+        super::custom::lark_override()
+    } else {
+        None
+    };
+    let timeout = custom.as_ref().map_or(750, |rule| rule.timeout());
+    for info in receivers {
         let Some(size) = lengths(info) else { continue };
         if !accepts(
             info.vendor_id(),
@@ -117,7 +121,10 @@ pub fn poll_lark() -> Vec<Device> {
         };
         let key = format!("lark:a2:{}", opaque(info.path().to_bytes()));
         if !ignored(VID, RX)
-            && let Some(reading) = query(&device, &HEART_GET, 750, |r| decode(r, &key))
+            && let Some(reading) = query(&device, &HEART_GET, timeout, |r| match &custom {
+                Some(rule) => rule.decode(r, &key),
+                None => decode(r, &key),
+            })
         {
             out.push(reading);
         }

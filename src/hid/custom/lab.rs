@@ -1,6 +1,6 @@
 //! Replay example or user-supplied reports in an isolated profile store.
 //! No global State, device handles, disk writes or AI calls in this module.
-use super::{Device, Record, Result, State, Value, decode_store, json, packet};
+use super::{Device, Record, Result, State, Value, decode_store, json, packets};
 
 fn fixture(kind: &str) -> Result<Value> {
     let (profile, frames, expected) = match kind {
@@ -183,10 +183,10 @@ pub(super) fn run(data: Value) -> Result<Value> {
         (None, None) => data,
         _ => return Err("未知的示例设备".into()),
     };
-    let packets = input["packets"]
+    let frames = input["packets"]
         .as_array()
         .filter(|items| (1..=32).contains(&items.len()))
-        .ok_or("请输入 1 至 32 份十六进制报告")?;
+        .ok_or("请输入 1 至 32 组十六进制报告")?;
     let mut state = State::default();
     let mut store = Vec::new();
     // Save through the same transaction and reopen the exact serialized profile.
@@ -200,16 +200,13 @@ pub(super) fn run(data: Value) -> Result<Value> {
     )?;
     let mut state = decode_store(&store)?;
     let record = state.records.first().ok_or("未能恢复测试设备")?.clone();
-    let toggle = json!({"id":record.id,"confirm":true,"enabled":true});
+    let toggle = json!({"id":record.id,"confirm":true,"enabled":true,"confirmQuery":true,"profile":record.profile});
     if record.enabled || state.replace("toggle", &toggle).is_ok() {
         return Err("试读前不应允许启用".into());
     }
-    let readings: Vec<Device> = packets
+    let readings: Vec<Device> = frames
         .iter()
-        .map(|p| {
-            let bytes = packet(p.as_str().unwrap_or_default())?;
-            record.profile.decode(&record.id, &bytes)
-        })
+        .map(|frame| record.profile.decode_set(&record.id, &packets(frame)?))
         .collect::<Result<_>>()?;
     let levels = readings
         .iter()
@@ -243,7 +240,7 @@ pub(super) fn run(data: Value) -> Result<Value> {
         false
     };
     Ok(
-        json!({"isolated":true,"profile":record.profile,"packets":packets,
+        json!({"isolated":true,"profile":record.profile,"packets":frames,
         "readings":readings,"levels":levels,"enabled":enabled}),
     )
 }
@@ -251,6 +248,43 @@ pub(super) fn run(data: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_combines_only_reports_from_the_same_frame() {
+        let mut data = json!({
+            "profile":{"name":"Receiver","kind":"keyboard","intervalSec":60,"source":{
+                "type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,
+                "reportId":1,"length":4,"prefix":[170],
+                "reports":[{"type":"input","reportId":2,"length":2}],
+                "batteries":[{"name":"Main","offset":2,"encoding":"u16le","mask":65535,"min":0,"max":100,
+                    "online":{"report":1,"offset":1,"mask":1},
+                    "charge":{"report":1,"offset":1,"mask":2}}]
+            }},
+            "packets":[["01 AA 32 00","02 03"],["01 AA 32 00","02 00"],["01 AA 00 00","02 01"]],
+            "expected":[50,-1,0]
+        });
+        let replay = run(data.clone()).unwrap();
+        assert_eq!(replay["packets"], data["packets"]);
+        assert_eq!(replay["enabled"], true);
+        assert_eq!(replay["isolated"], true);
+        assert_eq!(replay["readings"][0]["charging"], true);
+        assert_eq!(replay["readings"][1]["connected"], false);
+        assert_eq!(replay["readings"][2]["connected"], true);
+        data.as_object_mut().unwrap().remove("expected");
+        for broken in [
+            json!("01 AA 32 00"),
+            json!(["01 AA 32 00"]),
+            json!(["02 03", "01 AA 32 00"]),
+            json!(["01 AA 32 00", ""]),
+            json!(["01 AA 32 00", "02 01", "02 01"]),
+            json!(["01 AA 32 00", null]),
+            json!([]),
+        ] {
+            data["packets"][1] = broken;
+            assert!(run(data.clone()).is_err());
+        }
+    }
+
     #[test]
     fn both_examples_pass_the_real_save_reload_and_enable_gate() {
         let ears = run(json!({"example":"earbuds"})).unwrap();
@@ -265,6 +299,48 @@ mod tests {
         assert_eq!(mic["readings"][1]["batteries"][0]["muted"], true);
         assert_eq!(mic["readings"][1]["batteries"][1]["charging"], true);
         assert_eq!(mic["readings"][0]["batteries"][1]["online"], false);
+    }
+
+    #[test]
+    fn documented_multi_report_profile_ignores_a_disconnected_mouse() {
+        let replay = run(json!({
+            "json":include_str!("../../../docs/custom-device.multi-report.json"),
+            "packets":[["02 A1 4B 26","03 B1 03 02"],["02 A1 4B 26","03 B1 01 00"]],
+            "expected":[38, 75]
+        }))
+        .unwrap();
+        assert_eq!(replay["isolated"], true);
+        assert_eq!(replay["enabled"], true);
+        assert_eq!(replay["readings"][0]["batteries"][1]["charging"], true);
+        assert_eq!(replay["readings"][1]["batteries"][1]["online"], false);
+        assert_eq!(replay["readings"][1]["batteries"][0]["percent"], 75);
+    }
+
+    #[test]
+    fn lark_query_profile_replays_the_capture_without_sending_a_command() {
+        let mut data = fixture("dual-mic").unwrap();
+        data["json"] = json!(include_str!("../../../docs/custom-device.lark-a2.json"));
+        let replay = run(data.clone()).unwrap();
+        assert_eq!(
+            replay["profile"]["source"]["query"]["bytes"],
+            json!(super::super::super::lark::HEART_GET.as_slice())
+        );
+        assert_eq!(replay["levels"], json!([96, 18, 0, -1]));
+        assert_eq!(replay["isolated"], true);
+        assert_eq!(replay["enabled"], true);
+        let cells = &replay["readings"][0]["batteries"];
+        assert_eq!(cells[0]["percent"], 96);
+        assert_eq!(cells[0]["online"], true);
+        assert_eq!(cells[0]["charging"], false);
+        assert_eq!(cells[0]["muted"], false);
+        assert_eq!(cells[1]["online"], false);
+        assert_eq!(replay["readings"][1]["batteries"][0]["muted"], true);
+        assert_eq!(replay["readings"][1]["batteries"][1]["charging"], true);
+        // An invalid payload length must fail even if all configured byte
+        // positions still contain values that look like battery readings.
+        let first = data["packets"][0].as_str().unwrap();
+        data["packets"][0] = json!(first.replacen("80 00 10", "80 00 0F", 1));
+        assert!(run(data).is_err());
     }
 
     #[test]

@@ -181,11 +181,11 @@ export const profileLabels: Record<string, string> = {
   启用监测: "Enable monitoring",
   "选择或粘贴可信的 JSON 配置。导入后先核对，保存前不会自动读取设备。":
     "Choose or paste a trusted JSON profile. Check the imported settings before reading your device.",
-  "文件不能超过 8 KB。": "File size must not exceed 8 KB.",
+  "文件不能超过 64 KiB。": "File size must not exceed 64 KiB.",
   选择文件: "Choose file",
   配置内容: "Profile JSON",
-  "仅支持 HID Input 和 HID Feature，最大 8 KB。":
-    "Only HID Input and HID Feature are supported. Maximum size 8 KB.",
+  "回包需使用 HID Input 或 Feature，配置最大 64 KiB。":
+    "Use HID Input or Feature for replies. Profile limit 64 KiB.",
   "请在桌面应用中验证并导入。": "Validate and import in the desktop app.",
   "已导入，请核对设备型号并测试。": "Imported. Check the model and test your device.",
   验证并导入: "Validate and import",

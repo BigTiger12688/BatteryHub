@@ -781,6 +781,89 @@ fn model_gets_unit_guidance_and_only_declared_numeric_state_codes() {
 }
 
 #[test]
+fn model_can_prepare_queries_and_split_reports_but_never_authorize_or_observe_raw_frames() {
+    let query = json!({"type":"output","bytes":[9,16,0,0],"timeoutMs":500});
+    let profile = json!({"source":{"query":query,"reports":[{"query":query}],"bytes":[55,66]}});
+    let (answer, requests) = mock(
+        &Job::new(),
+        vec![
+            tool("status", json!({})),
+            tool("schema", json!({})),
+            tool(
+                "propose",
+                json!({"profile":profile,"evidence":"documented battery request"}),
+            ),
+            tool("test", json!({})),
+            done(),
+        ],
+        |name, _| match name {
+            "status" => Ok(
+                json!({"requiresConfirmation":true,"profile":profile,"tested":{"query":query,"bytes":[9,16,0,0],"raw":"private-path"}}),
+            ),
+            "schema" => Ok(
+                json!({"query":{"properties":{"bytes":{"type":"array","items":{"type":"integer"}}}}}),
+            ),
+            "propose" => Ok(profile.clone()),
+            "test" => Ok(json!({"requiresConfirmation":true,"hardwareRead":false})),
+            _ => panic!("unexpected tool"),
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let tool_fields = |name: &str| {
+        &tools
+            .iter()
+            .find(|t| t["function"]["name"] == name)
+            .unwrap()["function"]["parameters"]["properties"]
+    };
+    let fields = &tool_fields("propose")["profile"]["properties"]["source"]["properties"];
+    assert_eq!(fields["query"]["properties"]["bytes"]["maxItems"], 256);
+    assert_eq!(fields["reports"]["maxItems"], 7);
+    assert_eq!(
+        fields["reports"]["items"]["properties"]["query"]["properties"]["timeoutMs"]["maximum"],
+        1000
+    );
+    let part = &fields["batteries"]["items"]["properties"];
+    for field in [
+        part,
+        &part["status"]["properties"],
+        &part["charge"]["properties"],
+    ] {
+        assert_eq!(field["report"]["maximum"], 7);
+    }
+    assert_eq!(tool_fields("template")["reportIndices"]["maxItems"], 8);
+    assert_eq!(
+        tool_fields("replay")["frames"]["items"]["properties"]["hex"]["anyOf"][1]["type"],
+        "array"
+    );
+    let result = |idx: usize| {
+        serde_json::from_str::<Value>(
+            requests.last().unwrap()["messages"][idx]["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let status = result(3);
+    assert_eq!(status["requiresConfirmation"], true);
+    assert!(status["profile"]["source"].get("bytes").is_none());
+    assert_eq!(status["profile"]["source"]["query"], query);
+    assert_eq!(status["profile"]["source"]["reports"][0]["query"], query);
+    assert!(status["tested"]["query"].get("bytes").is_none());
+    assert!(status["tested"].get("bytes").is_none());
+    assert_eq!(result(5)["query"]["properties"]["bytes"]["type"], "array");
+    assert_eq!(result(7)["source"]["query"], query);
+    assert_eq!(result(9)["requiresConfirmation"], true);
+    assert_eq!(result(9)["hardwareRead"], false);
+    let (err, _) = mock(
+        &Job::new(),
+        vec![tool("test", json!({"confirmQuery":true}))],
+        no_tool,
+    );
+    assert!(err.is_err());
+}
+
+#[test]
 fn native_connection_probes_are_one_short_user_message_only() {
     for (format, reply) in [
         (

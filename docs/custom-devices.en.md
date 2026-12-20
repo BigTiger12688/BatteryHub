@@ -13,7 +13,8 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | --- | --- |
 | No receiver, but you want to try a keyboard or combine several parts | [Test without hardware](#test-without-hardware) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
-| Known offsets and flags for batteries in a single report | [Choose parts for a real device](#choose-parts-for-a-real-device) |
+| Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
+| A receiver needs a query first or splits its reply across reports | [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports) |
 | An AI client or access to a model API | [Get help from AI](#get-help-from-ai) |
 | An exact percentage in the manufacturer's app or on the device | [Find the battery field with two readings](#find-the-battery-field-with-two-readings) |
 | You want to find a profile for your model or share one you tested | [Community profiles](#community-profiles) |
@@ -22,7 +23,7 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
 
 > [!IMPORTANT]
-> **Find devices** lists readable interfaces. Finding a device does not guarantee that it exposes a battery reading. This method cannot read Bluetooth-only devices, devices that only push updates or devices that require a proprietary command first. Never apply a sample for another model directly to your hardware.
+> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If the receiver needs a command first, check the manufacturer’s battery protocol. This workflow cannot handle Bluetooth-only devices or unsolicited events alone.
 
 ## Test without hardware
 
@@ -32,7 +33,7 @@ Open **Custom devices → Build your own**, or select **Build your own** under *
 
 Choose a **Device type**. The default is **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone. Only Headset shows the Left, Right and Case buttons. Only Microphone shows the microphone count.
 
-**For any type, select Add battery or enter a name and select Add part.** A report can contain **one to eight parts**. Give each part a unique name. You can remove individual parts and change their order.
+**For any type, select Add battery or enter a name and select Add part.** A profile can contain **one to eight parts**. Give each part a unique name. You can remove individual parts and change their order.
 
 | What to try | What to do | What to check in the sample |
 | --- | --- | --- |
@@ -55,7 +56,7 @@ Under **Try sample devices**, choose either example below. Each uses a fixed set
 
 1. Select **Earbuds and case → Right charging**. Left is at 84%, Right is charging at 38% and Case is at 71%. The tray uses the lowest valid online level, so it shows 38%.
 2. Expand **Inspect report and profile**, then select **Edit this template**. In **Test report**, change `26` in `01 AA 54 26 47 07 02 00` to `14`. Hexadecimal `14` means decimal 20. The right earbud should change to 20% while the two other readings stay the same. Now change `07` to `05`. The right earbud goes offline, making the case the lowest at 71%.
-3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. **Custom profiles never send LARK query commands.** The [built-in LARK A2 driver](lark-a2.en.md) handles the actual device.
+3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. The demo decodes locally. For hardware, use the [built-in driver](lark-a2.en.md) or see the [profile with a query](custom-device.lark-a2.json).
 
 ### Repeat the test in PowerShell
 
@@ -91,7 +92,7 @@ $mic.levels
 
 For the fixed examples, expect `38, 24, 100, -1` for earbuds and `96, 18, 0, -1` for microphones. Check that `isolated` is true. The `enabled` flag applies only to the in-memory test.
 
-To check your own profile, use the result of `Get-Content -LiteralPath '.\my-profile.json' -Raw -Encoding UTF8 | ConvertFrom-Json` in place of `$buds.profile`. Supply 1–32 complete hexadecimal reports in `packets`, including the report ID. The optional `expected` array checks the lowest level in each frame. The command fails if any value differs.
+To check your own profile, use the result of `Get-Content -LiteralPath '.\my-profile.json' -Raw -Encoding UTF8 | ConvertFrom-Json` in place of `$buds.profile`. Supply 1–32 frames in `packets`. Each frame is a complete hex string including the ID, or an array of report strings in profile order. The optional `expected` array checks the lowest level in each frame. The command fails if any value differs.
 
 ```powershell
 $body = @{
@@ -122,7 +123,7 @@ For devices without a known rule, the local assistant checks the value ranges in
 
 For client setup, `assist open` returns the guide in `device.guide`. MCP sends the English guide in `initialize` and the task guide in `inspect` under `guide`. Connecting to MCP alone grants no access to a device.
 
-Both options can [check evidence for each part, combine fields, replay examples locally and request a test read](ai.en.md#what-the-model-can-do). Review the result and confirm it in BatteryHub. **The tools cannot enable a rule or read and write arbitrary USB data.** If a desktop client has other ways to control your PC, BatteryHub cannot restrict those tools. Grant only the access needed for the task.
+Both options can [check evidence for each part, combine fields, replay examples locally and request a test read](ai.en.md#what-the-model-can-do). If a profile includes a query, review the command and approve a test in BatteryHub. **The tools cannot enable a rule or read and write arbitrary USB data.** If a desktop client has other ways to control your PC, BatteryHub cannot restrict those tools. Grant only the access needed for the task.
 
 ### Read a reference level from the manufacturer's app
 
@@ -147,11 +148,58 @@ When you select **Read and compare** in **Advanced**, the confirmation dialog sh
 | HID Feature | Reads a feature report once with `GetFeature` | The manufacturer includes the level in status or feature information. |
 | HID Input | Reads a single snapshot with `GetInputReport` | The device can return a current status snapshot on request. |
 
-Input reads only the selected vendor-defined report. BatteryHub does not listen to a continuous stream of keyboard, mouse or controller events. **Find devices** inspects interface descriptions. Reading the report contents requires selecting the report and confirming the read.
+Without a query, Input reads only the selected vendor-defined report. BatteryHub does not listen to a continuous stream of keyboard, mouse or controller events. **Find devices** inspects interface descriptions. Reading the report contents requires selecting the report and confirming the read.
+
+## Fixed queries and multiple reports
+
+**Check how the device returns a reading.** Omit `query` for direct reads. If one receiver returns levels and states separately, list the required reports in one profile. If a reply needs a fixed request, attach the query to that reply. You can use both features together.
+
+### Keyboard and mouse on one receiver
+
+Download the [multi-report profile](custom-device.multi-report.json) into the folder containing `BatteryHub.exe`. The command below replays samples without contacting hardware. The device IDs are fictional.
+
+```powershell
+$profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+@{
+    profile = $profile
+    packets = @(
+        @("02 A1 4B 26", "03 B1 03 02"),
+        @("02 A1 4B 26", "03 B1 01 00")
+    )
+    expected = @(38, 75)
+} | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdin
+```
+
+| Poll | Levels | States | Expected result |
+| --- | --- | --- | --- |
+| First | `02 A1 4B 26` | `03 B1 03 02` | Keyboard at 75%, mouse charging at 38%. Minimum 38%. |
+| Second | `02 A1 4B 26` | `03 B1 01 00` | Mouse offline. Its old value is still present, but the minimum is now the keyboard at 75%. |
+
+1. `source` is report `0`. List up to seven additional reports in `source.reports`, starting at index `1`. Specify `type`, `reportId`, `length` and any documented `prefix` for each. They share the same VID, PID, usage page and usage. Every report must supply at least one field.
+2. Multiple reports require `source.batteries`. Here the level offsets are 2 and 3 in the main report. Both `online.report` and `charge.report` are `1`, selecting the first additional report. `report` is the **position in this profile**. The device’s `reportId` is a separate number.
+3. Count from byte 0, the ID, in each report. Fields within one report cannot share bits. A missing reply, wrong length, ID or prefix invalidates the entire poll. BatteryHub never fills gaps with older data.
+
+### Devices that need a vendor query
+
+The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. Every three seconds the receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the built-in polling cycle. The `0412` camera receiver is incompatible.
+
+Try this profile without hardware. Download the JSON above into the folder containing `BatteryHub.exe`. Replay the four replies from the built-in dual microphone example. Expect `isolated` to be true and `levels` to show `96, 18, 0, -1`. The third frame contains an online empty battery. Both transmitters are offline in the fourth. No command reaches the receiver.
+
+```powershell
+$profile = Get-Content -LiteralPath '.\custom-device.lark-a2.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+$sample = '{"example":"dual-mic"}' | .\BatteryHub.exe profile-lab --stdin | ConvertFrom-Json
+$body = @{ profile = $profile; packets = $sample.packets; expected = @(96, 18, 0, -1) }
+$body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdin | ConvertFrom-Json |
+    Select-Object isolated, levels
+```
+
+- Place the request in `source.query` or the corresponding `source.reports[].query`. Choose `output` or `feature` for its `type`. Supply all 2–256 bytes as decimal numbers in `bytes`, including the request ID and required padding. The reply still uses `input` or `feature` and must specify a fixed `prefix` after its ID.
+- `timeoutMs` defaults to 500 and accepts 100–1000. If one request produces several replies, repeat the identical query and timeout on each. The sum for distinct requests must stay within 1400 ms per poll.
+- **Only use documented battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Dynamic handshakes and multi-step protocols need a dedicated driver.
 
 ## Compare individual parts
 
-If the manufacturer's app shows separate percentages, BatteryHub can look for each part independently. All parts must share **one directly readable report**. Separate report IDs cannot be combined into a single profile.
+If the manufacturer’s app shows individual percentages, BatteryHub can look for each part in directly readable reports with different IDs on the same interface. If the receiver requires a request first, see [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports).
 
 1. Under **Custom devices**, select **Auto-detect** beside your receiver and open **Compare readings**. Choose a device type and add only parts whose percentages you can check independently. For a shared receiver, choose **Other** and add “Keyboard” and “Mouse”. If a headset reports just the case and the right earbud, choose **Headset** and add only those two.
 2. Select a part, enter its current whole-number percentage from 1 to 100 and choose **Compare once**. For a case at 71% and a right earbud at 38%, select Case and compare 71, then select Right and compare 38.
@@ -189,7 +237,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 ## Choose parts for a real device
 
 1. **Choose the parts.** Go to **Custom devices → Advanced**, select your receiver and choose **Build your own**. Choose a device type, then select **Add battery** or enter a name to add a custom part. Use the arrows to adjust the order. You can also start with **Edit this template** in a sample.
-2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are for practice. Check the actual protocol for each field.
+2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are for practice. Check the actual protocol for each field. For multiple reports, check each one and the `report` index on status fields.
 3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, mask and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
 4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual readings, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
 
@@ -212,9 +260,9 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 ## Import one profile
 
 1. Check the **exact device model, receiver revision and connection type**. Models from the same brand can return very different data.
-2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 8 KiB. You can practice with the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
+2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 64 KiB. You can practice with the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
 3. Multi-part profiles open in **Find battery level**. Check **Receiver and report**, review each part and use **Test report**. Single-level profiles open in **Verify and enable**. Select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the author.
-4. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state.
+4. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state. A profile with `query` includes the request bytes in the export. Review them before use.
 
 ## Example 1. Read a percentage
 
@@ -306,6 +354,8 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 | Usage `source.usage` | Specific function within that group | Filled in from the device, for example `0001`. Cannot be `0000`. |
 | Report ID `source.reportId` | Report to read on the chosen interface | Use an ID declared by the device, such as `01`. If the device uses unnumbered reports, put `00` in byte 0. |
 | Report length `source.length` | Full length Windows provides for this report type | Filled in from the device. Use 2–256 bytes, including byte 0 and any trailing zero padding. |
+| Additional reports `source.reports` | Combine replies on one interface | Optionally list 1–7 more. See [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports). |
+| Fixed request `query` | Request a specific battery or status reply | Optional. Use only for a documented protocol when direct reads are insufficient. |
 
 ### Multi-part fields
 
@@ -313,7 +363,8 @@ Use `source.batteries` for one to eight parts, including a single battery that r
 
 | Field | How to use it |
 | --- | --- |
-| `name` | Use 1–8 parts per report. Each name must contain 1–24 characters and be unique regardless of case. Choose your own names such as “Keyboard”, “Mouse” or “Main battery”. Each part uses its own `offset` wherever it appears in the array. |
+| `name` | Use 1–8 parts per profile. Each name must contain 1–24 characters and be unique regardless of case. Choose your own names such as “Keyboard”, “Mouse” or “Main battery”. Each part uses its own `offset` wherever it appears in the array. |
+| `report` | The level defaults to report `0`. Each of `status`, `online`, `charge`, `full` and `mute` can set its own `report`. Omitted indices inherit the part’s report. |
 | `role` | Optional. Choose `microphone` (repeatable), `Left`, `Right` or `Case`. If omitted, BatteryHub recognizes the names `TX1` through `TX8`, `Left`, `Right` and `Case`. When you rename `TX1` to “Host” in the editor, keep its `microphone` role so it still counts as a microphone. |
 | `offset`, `encoding` | Count from the report ID at byte 0. The level must start after the prefix. Default `u8` reads one byte. Use `u16le` or `u16be` for two consecutive bytes in little-endian or big-endian order. |
 | `mask`, `min`, `max`, `inverted` | Select contiguous bits. For ordinary percentages use `255`, `0` and `100` in JSON. A full 16-bit mask is `65535`. Set `inverted` to `true` for a reversed scale. |
@@ -328,7 +379,7 @@ Offline and out-of-range values do not affect the minimum. If the receiver also 
 
 | Field | Meaning | What to enter |
 | --- | --- | --- |
-| Fixed prefix `source.prefix` | Constant bytes that identify the reply | Optional. Use up to 16 fixed bytes immediately after the report ID. Form value `AA 0F` becomes `[170,15]` in JSON. Exclude changing values such as battery level or charging status. |
+| Fixed prefix `source.prefix` | Constant bytes that identify the reply | Optional for direct reads. Use up to 16 fixed bytes immediately after the report ID. Form value `AA 0F` becomes `[170,15]` in JSON. Exclude changing values such as battery level or charging status. |
 | Battery offset `source.offset` | Byte containing the level | Byte 0 is reserved for the report ID. Use `1` through `length − 1`, counting the prefix too. |
 | Battery mask `source.mask` | Bits holding the level | `FF` selects the whole byte, `7F` the low seven bits and `0F` the low four. Select one contiguous group of bits. BatteryHub shifts higher bits to the right automatically. |
 | Minimum `source.min` | Raw value for an empty battery | Usually `0`. Must be less than the maximum. |
@@ -349,7 +400,7 @@ Search for the full model name, receiver revision and `HID battery report`. Star
 
 You can send the manufacturer this request.
 
-> I would like to read this device's battery level on Windows without writing to the device. Does the USB receiver support GetFeature or GetInputReport directly, without a preliminary command? If so, could you provide the VID, PID, usage page, usage, report ID and total byte count including the ID? What are the battery offset, mask, minimum and maximum values? Which bit indicates charging, and does 0 or 1 mean charging? Could you share two example reports with known battery levels, one while charging and one while unplugged?
+> I would like to check this device’s battery on Windows. Does its USB receiver support GetFeature or GetInputReport directly? If a status request is needed, could you provide the send type, complete bytes, timeout and minimum polling interval? Please include the VID, PID, usage page, usage, type, ID, full length including ID and fixed prefix for each reply. Which offsets, masks, ranges and flags represent each battery, connection state and charging status? Could you share sample replies with known battery levels while charging and unplugged?
 
 Some specifications describe only the payload and list the report ID separately. If the first payload byte contains the battery level, the BatteryHub offset is usually `1`. Reconstruct a full sample report and try a simulation. Ask the manufacturer to clarify any remaining gaps.
 
@@ -372,4 +423,4 @@ BatteryHub stores up to 64 personal rules in `%LOCALAPPDATA%\BatteryHub-Rust\pro
 
 You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields, reference percentages and notes. Keep the full data directory private.
 
-Custom devices accept no scripts, firmware commands, output reports or arbitrary outgoing data. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Discovery and comparison keep hardware paths, serial numbers and raw reports from real devices out of the interface.
+Profiles cannot run scripts. Importing and offline replay send no requests. Review a query in the desktop app before a live test. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Discovery and comparison keep hardware paths, serial numbers and raw reports from real devices out of the interface.
