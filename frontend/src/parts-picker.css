@@ -1,0 +1,131 @@
+.parts-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--foreground);
+}
+.parts-top,
+.parts-controls,
+.parts-mics,
+.parts-presets,
+.parts-custom,
+.parts-order,
+.parts-chip,
+.multi-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.parts-top {
+  justify-content: space-between;
+}
+.parts-top strong {
+  font-weight: 600;
+}
+.parts-top span,
+.parts-top small {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.parts-controls {
+  gap: 10px 16px;
+}
+.parts-mics {
+  font-size: 13px;
+  font-weight: 500;
+}
+.parts-count {
+  width: 112px;
+  min-width: 0;
+}
+.parts-count .number-field__group {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  height: 34px;
+  box-shadow: none;
+  background: var(--surface-secondary);
+}
+.parts-count .number-field__input {
+  min-width: 0;
+  width: 34px;
+  flex: 1;
+  padding: 0;
+  text-align: center;
+}
+.parts-count button {
+  min-width: 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+.parts-custom {
+  flex: 1 1 268px;
+}
+.parts-custom > input {
+  flex: 1 1 155px;
+  min-width: 0;
+  max-width: 320px;
+  height: 34px;
+  font-size: 13px;
+}
+.parts-chip {
+  flex-wrap: nowrap;
+  gap: 0;
+  max-width: 100%;
+  padding: 3px 5px 3px 11px;
+  background: var(--surface-secondary);
+  border-radius: 11px;
+  font-size: 13px;
+}
+.parts-chip span {
+  margin-right: 5px;
+  overflow-wrap: anywhere;
+}
+.parts-chip .button {
+  min-width: 27px;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+}
+.parts-picker > p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.multi-actions {
+  gap: 3px;
+}
+
+.parts-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 8px;
+}
+.parts-picker {
+  container-type: inline-size;
+}
+@container (min-width: 540px) {
+  .parts-kinds {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.parts-kinds .button {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  height: auto;
+  padding: 8px 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: 8px;
+}
+.parts-top {
+  margin-top: 5px;
+}

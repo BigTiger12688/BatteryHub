@@ -15,6 +15,21 @@ description: 在 Windows 上通过 BatteryHub 用户授权的本机 MCP 或 assi
 
 ```powershell
 $exe = (Resolve-Path -LiteralPath '.\BatteryHub.exe').Path
+$set = @{example='custom'; kind='other'; components=@('键盘','鼠标')}
+$lab = & {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $set | ConvertTo-Json -Compress | & $exe profile-lab --stdin | Out-String | ConvertFrom-Json
+}
+$lab.profile.kind
+$lab.readings[0].batteries.name
+$lab.levels
+```
+
+键鼠共用接收器的样例应保留两个部件的名称，返回 `84, 96, 100, -1`。第一帧键盘 96%、鼠标 84%。第二帧鼠标离线，最低有效电量为 96%。要测试单键盘，把 `$set` 换成 `@{example='custom'; kind='keyboard'; components=@('Main')}` 并重新运行。预期为 `96, -1, 100, -1`。这些数据只用于核对计算过程，不能证明某个真实型号已支持。
+
+也可以运行耳机和双麦样例。
+
+```powershell
 $buds = & $exe profile-lab earbuds | Out-String | ConvertFrom-Json
 $buds.levels
 $buds.readings[0].batteries
@@ -24,7 +39,21 @@ $mic.levels
 
 耳机示例应返回 `38, 24, 100, -1`。第一帧左耳 84%，右耳 38% 正在充电，充电盒 71%。双麦示例应返回 `96, 18, 0, -1`。其中 `0` 表示在线发射器的电量耗尽，最后一帧的 `-1` 表示两个发射器均无有效读数。请确认 `isolated` 为真。`enabled` 只表示本次内存模拟通过了启用检查，命令退出后会被丢弃。
 
+以下命令可以测试任意命名和顺序的八支麦克风。`dual-mic` 是麦克风样例的命令参数，实际数量由 `components` 决定。应返回原有的八个名称和 `12, 24, 100, -1`。把 `$set` 改为 `@{example='earbuds'; components=@('Case')}` 再执行，即可单独测试充电盒，预期为 `96, -1, 100, -1`。示例生成的位置仅用于离线测试。
+
+```powershell
+$set = @{example='dual-mic'; components=@('Host','Guest','Room','Stage','A','B','C','D')}
+$lab = & {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $set | ConvertTo-Json -Compress | & $exe profile-lab --stdin | Out-String | ConvertFrom-Json
+}
+$lab.readings[0].batteries.name
+$lab.levels
+```
+
 也可以通过单行 UTF-8 JSON 验证自定义配置。`packets` 包含 1 至 32 份公开或合成报告，首字节为报告 ID。可选的 `expected` 数组逐帧核对在线部件的最低有效电量。不符合预期时命令会失败。无硬件测试仅使用此本地模拟，不能以此取得设备操作权限。
+
+接下来用上面的耳机样例核对一份已知报告。
 
 ```powershell
 $body = @{profile=$buds.profile; packets=@('01 AA 54 26 47 07 02 00'); expected=@(38)}
@@ -66,8 +95,8 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 | `schema` | `{}` | 查看规则字段、编码和掩码要求。 |
 | `candidates` | `{}` | 分部件查看还可能匹配的位置、缺少的证据。所有部件在同一报告中可合并时 `combinable` 为真。 |
 | `diff` | `{}` | 按报告和偏移比较最近两次过滤后的候选字段。`before` 为空表示没有对应的前一次读数。 |
-| `template` | `{"report":0,"layout":"dualMic","offsets":[9,10]}` | 按已知百分比字节位置生成草稿，`report` 是 `inspect.reports` 从 0 开始的序号。布局可选 `single`、`earbuds`、`earbudsCase`、`dualMic`。 |
-| `compose` | `{"components":[{"name":"TX1","index":0},{"name":"TX2","index":1}]}` | 按已核实的部件名和最近一次 `sample.fields` 序号合并同一报告内的字段，结果仍需验证。 |
+| `template` | `{"report":0,"kind":"keyboard","offsets":[2]}` | 使用 `inspect.reports` 从 0 开始的序号和实际协议定义的百分比位置。此例是只有一个电量的键盘。添加部件时，名称和偏移按顺序一一对应。 |
+| `compose` | `{"kind":"other","components":[{"name":"键盘","index":1},{"name":"鼠标","index":0}]}` | 根据最近一次 `sample.fields` 的序号组合已核实的部件。仅支持同一报告，序号和实际字节位置是两个概念。 |
 | `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | 仅针对已授权设备的规则，离线演算最多 8 份公开或合成样例。逐条检查 `decoded` 和可选的 `matches`。不会读取设备、提交或确认。 |
 | `audit` | `{}` | 核对候选与已有独立参考值，查看 `test` 后是否有离线或读不到的部件。比对结果为空表示独立证据不足。各状态位仍需单独验证。 |
 | `validate` | `{"index":i}` 或 `{"profile":p}` | 校验候选或完整规则的格式及设备范围。`i` 是整数，`p` 是对象。校验通过仅说明规则可解析。 |
@@ -84,6 +113,7 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 
 ## 同一接收器有多个电池
 
-1. 先看 `inspect.components`。按部件比对时要保留用户选择的全部部件。耳机使用 `Left`、`Right`、`Case`，双麦使用 `TX1`、`TX2`。自定名称最多 24 个字符，不能重复。请用户在应用里为**每个部件分别提供至少两个不同的实际电量**。左右耳电量相同时，容易误认字段。等待左右耳各自变化后再查看 `candidates` 和 `compare`。
-2. 有明确协议时，保留同一条报告描述，把电量字段移入 `source.batteries`，支持 1 至 8 项。每项需要 `name`、`offset`、连续位掩码 `mask`、`min`、`max`。可选的 `encoding` 支持 `u8`、`u16le`、`u16be`。反向量程可用 `inverted`。独立状态位 `online`、`charge`、`full`、`mute` 分别设置偏移、单比特掩码以及可选的低电平有效 `inverted`。各字段不可重叠。移除原来与 `batteries` 同层的单电量字段。明确连接方式时可设置 `source.connection` 为 `usb` 或 `2.4g`。
-3. 分开记录公开样例和实际读数。分别测试单侧离线、单侧充电和两侧在线电量不同的情况。需要写入命令或握手的接收器仍需专用驱动。双麦示例仅演示解码，LARK A2 的查询指令由内置驱动处理。
+1. 先看 `inspect.componentKind` 和 `inspect.components`，保留用户所选类型、名称和顺序。每条规则只有一个整机类型 `kind`，可为 `mouse`、`keyboard`、`headset`、`gamepad`、`microphone`、`speaker`、`phone` 或 `other`。各类均可只读一个电量，也可保留 1 至 8 个名称。共用接收器的键鼠可使用 `{"report":0,"kind":"other","components":["键盘","鼠标"],"offsets":[2,3]}`，前提是两者来自同一条可读报告并且位置已核实。只有不需要名称的单个电量才省略 `components`。各名称最多 24 个字符，不能重复。表格中的位置仅用于说明格式，实际偏移不能由名称和顺序推断。
+2. 若依赖百分比比对，请用户在桌面端为每个部件提供至少两个不同的实际电量。8 支麦克风至少要 16 条参考值。这些比对在本机完成，AI 不能传入参考值或用连续 `sample` 代替。查看 `candidates` 和 `compare`，全部部件唯一匹配时一次提交完整规则。调整顺序会保留同名部件的参考值，新部件或改名的部件需要重新核对。
+3. 有明确协议时，保留同一条报告描述，把电量字段移入 `source.batteries`，支持 1 至 8 项。每项需要 `name`、`offset`、连续位掩码 `mask`、`min`、`max`。可选的 `encoding` 支持 `u8`、`u16le`、`u16be`。反向量程可用 `inverted`。独立状态位 `online`、`charge`、`full`、`mute` 分别设置偏移、单比特掩码以及可选的低电平有效 `inverted`。各字段不可重叠。移除原来与 `batteries` 同层的单电量字段。明确连接方式时可设置 `source.connection` 为 `usb` 或 `2.4g`。
+4. 分开记录公开样例和实际读数。分别测试单个部件离线、单个部件充电和多个部件在线且电量不同的情况。需要写入命令或握手的接收器仍需专用驱动。双麦示例仅演示解码，LARK A2 的查询指令由内置驱动处理。

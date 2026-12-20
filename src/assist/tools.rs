@@ -2,6 +2,27 @@
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+pub(super) const KINDS: [&str; 8] = [
+    "mouse",
+    "keyboard",
+    "headset",
+    "gamepad",
+    "microphone",
+    "speaker",
+    "phone",
+    "other",
+];
+
+pub(super) fn part_kind(args: &Value) -> Result<Option<&str>, String> {
+    args.get("kind")
+        .map(|v| {
+            v.as_str()
+                .filter(|k| KINDS.contains(k))
+                .ok_or_else(|| "设备类型无效".into())
+        })
+        .transpose()
+}
+
 fn profile_schema() -> Value {
     let byte = json!({"type":"integer","minimum":0,"maximum":255});
     let offset = json!({"type":"integer","minimum":1,"maximum":255});
@@ -38,7 +59,7 @@ fn profile_schema() -> Value {
         "required":["name","kind","intervalSec","source"],
         "properties":{
             "name":{"type":"string","minLength":1,"maxLength":64},
-            "kind":{"type":"string","enum":["mouse","keyboard","headset","gamepad","microphone","speaker","phone","other"]},
+            "kind":{"type":"string","enum":KINDS},
             "intervalSec":{"type":"integer","minimum":3,"maximum":3600},
             "source":source
         }
@@ -92,17 +113,19 @@ fn definitions() -> Value {
     }
     add(
         "template",
-        "Create an unverified example for one reports index with documented 0..100 byte offsets in role order. Never treat the template as evidence.",
+        "For any device kind, use one authorized report. Preserve inspect.componentKind if set. Supply any 1-8 part names and one documented byte offset per name in matching order for 0–100% readings. Omit names for a single scalar level. No assumed positions or states.",
         json!({
-            "report":index,"layout":{"type":"string","enum":["single","earbuds","earbudsCase","dualMic"]},
-            "offsets":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255},"minItems":1,"maxItems":3}
+            "report":index,"kind":{"type":"string","enum":KINDS},
+            "components":{"type":"array","items":{"type":"string","minLength":1,"maxLength":24},"minItems":1,"maxItems":8},
+            "offsets":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255},"minItems":1,"maxItems":8}
         }),
-        &["report", "layout", "offsets"],
+        &["report", "offsets"],
     );
     add(
         "compose",
-        "Build one unverified profile from named sample.fields indices on the same report. Confirm role assignments independently.",
+        "Keep the selected device kind. Combine 1-8 independently confirmed names and sample.fields indices in user order. All positions must belong to the same report.",
         json!({
+            "kind":{"type":"string","enum":KINDS},
             "components":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","index"],
                 "properties":{"name":{"type":"string","minLength":1,"maxLength":24},"index":index}}}
         }),
@@ -152,7 +175,8 @@ pub(super) fn schema() -> Value {
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
         "levels":"Continuous mask, shift to bit zero, min < max, scale to 0..100, optionally invert. Default u8. u16le and u16be span two bytes.",
         "flags":"One independent bit per state. Inverted means active low. Omit unknown flags.",
-        "roles":["Left","Right","Case","TX1","TX2"],
+        "kind":"Use inspect.componentKind if selected. One kind per profile. A shared keyboard and mouse receiver may use other when both levels share one report. Device kind cannot grant access to additional reports.",
+        "components":"Choose 1 to 8 independent names in any order. Include only installed parts. Assign an explicit offset to each name. No required roles.",
         "aggregate":"Lowest valid online battery. Offline components cannot trigger zero-percent alerts."})
 }
 
@@ -171,7 +195,17 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     };
     let params = &item["function"]["parameters"];
-    if map.keys().any(|k| params["properties"].get(k).is_none())
+    // Accept previously generated CLI calls, without suggesting fixed layouts to models.
+    let legacy = name == "template"
+        && !map.contains_key("components")
+        && matches!(
+            args["layout"].as_str(),
+            Some("single" | "earbuds" | "earbudsCase" | "dualMic")
+        );
+    if part_kind(args).is_err()
+        || map
+            .keys()
+            .any(|k| params["properties"].get(k).is_none() && !(legacy && k == "layout"))
         || params["required"]
             .as_array()
             .unwrap()
@@ -190,9 +224,20 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
                 })
         }
         "template" => {
-            args["report"].is_u64() && args["layout"].is_string() && args["offsets"].is_array()
+            args["report"].is_u64()
+                && args["offsets"].as_array().is_some_and(|v| {
+                    (1..=8).contains(&v.len())
+                        && v.iter()
+                            .all(|at| at.as_u64().is_some_and(|n| (1..=255).contains(&n)))
+                        && (legacy
+                            || map.get("components").map_or(v.len() == 1, |names| {
+                                names.as_array().is_some_and(|ns| ns.len() == v.len())
+                            }))
+                })
         }
-        "compose" => args["components"].is_array(),
+        "compose" => args["components"]
+            .as_array()
+            .is_some_and(|v| (1..=8).contains(&v.len())),
         "replay" => args["profile"].is_object() && args["frames"].is_array(),
         _ => map.is_empty(),
     }

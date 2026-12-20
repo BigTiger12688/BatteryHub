@@ -2,7 +2,8 @@ import earbuds from "../../docs/custom-device.earbuds.json"
 import microphones from "../../docs/custom-device.dual-mic.json"
 import { localeCode, t } from "./i18n"
 import type { Device } from "./model"
-import { earsTitle, micsTitle, partName } from "./ProfileLab"
+import { earsTitle, micsTitle } from "./ProfileLab"
+import { partName, type PartRole } from "./PartsPicker"
 export { partName }
 
 export type Reading = Pick<Device, "percent" | "charging" | "batteries">
@@ -14,6 +15,7 @@ type Encoding = "u8" | "u16le" | "u16be"
 type Level<T> = { offset: T; mask: T; min: T; max: T; charge?: Flag<T> }
 type Part<T> = Level<T> & {
   name: string
+  role?: PartRole
   encoding?: Encoding
   inverted?: boolean
   online?: Flag<T>
@@ -60,6 +62,7 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
   return parts.map((p) => {
     const next: PartDraft = {
       name: p.name,
+      role: p.role,
       offset: String(p.offset),
       mask: hex(p.mask),
       min: String(p.min),
@@ -107,6 +110,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
     }
     const next: Part<number> = {
       name: p.name.trim(),
+      role: p.role,
       offset: read(p.offset, t("电量位置")),
       mask: read(p.mask, t("电量掩码"), 16),
       min: read(p.min, t("最小值")),
@@ -139,6 +143,7 @@ export function flagLabel(key: (typeof flagKeys)[number]) {
 // Name the conflicting part in the editor. Rust independently validates the
 // complete profile at every import, simulation, real read and save boundary.
 export function checkParts(source: MultiLayout) {
+  if (!source.batteries.length || source.batteries.length > 8) throw Error(t("部件数量应为 1 至 8 个"))
   if (source.prefix.length + 1 >= source.length) throw Error(t("固定前缀最多 16 字节，不能覆盖电量字节"))
   const used = Array.from({ length: source.length }, () => [] as { mask: number; field: string }[])
   const names = new Set<string>()
@@ -228,6 +233,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
         : Math.round(((p.inverted ? p.max - raw : raw - p.min) * 100) / (p.max - p.min))
     return {
       name: p.name,
+      role: p.role,
       percent,
       online,
       charging: online && charging,

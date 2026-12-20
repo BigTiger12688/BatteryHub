@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Copy,
   FileJson,
+  LayoutGrid,
   FlaskConical,
   Monitor,
   RefreshCw,
@@ -19,18 +20,8 @@ import {
 } from "lucide-react"
 import { call, type Cell } from "./model"
 import { localizeMessage, t } from "./i18n"
-import {
-  ProfileLab,
-  type Example,
-  say,
-  partName,
-  earParts,
-  micParts,
-  labTitle,
-  earsTitle,
-  micsTitle,
-  PartLevels,
-} from "./ProfileLab"
+import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
+import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
 import { Profiles } from "./Profiles"
 import { formatName, AISettings, service, type Service } from "./AI"
 
@@ -42,6 +33,7 @@ type Job = Device & {
   samples: number
   references: number[]
   components?: string[]
+  componentKind?: string | null
   componentReferences?: { name: string; percent: number }[]
   notes: string
   tested: { percent: number; charging: boolean; batteries?: Cell[] } | null
@@ -62,7 +54,12 @@ const id = (d: Device) => hex(d.vid) + ":" + hex(d.pid)
 
 export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) {
   const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
-  const [draft, setDraft] = useState<{ profile: unknown; packet: string; example: Example; index: number }>()
+  const [draft, setDraft] = useState<{ profile: unknown; packet: string }>()
+  const [selection, setSelection] = useState<LabSelection>()
+  function startLab(custom: boolean) {
+    setSelection({ example: custom ? "custom" : "earbuds", index: 0, components: [] })
+    open("lab")
+  }
   const [state, show] = useState<State>({ active: false })
   const [devices, list] = useState<Device[]>([])
   const [personal, save] = useState<Row[]>([])
@@ -166,9 +163,10 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     return (
       <ProfileLab
         back={() => open("auto")}
-        initial={draft}
-        edit={(profile, packet, example, index) => {
-          setDraft({ profile, packet, example, index })
+        initial={selection}
+        edit={(profile, packet, picked) => {
+          setSelection(picked)
+          setDraft({ profile, packet })
           open("template")
         }}
       />
@@ -186,12 +184,17 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             }}
           >
             <ArrowLeft size={15} />
-            {mode === "template" ? labTitle() : t("返回自动识别")}
+            {mode === "template"
+              ? selection?.example === "custom"
+                ? buildTitle()
+                : labTitle()
+              : t("返回自动识别")}
           </Button>
         </div>
         <Profiles
           demo={demo}
           importFirst={mode === "import"}
+          onBuild={() => startLab(true)}
           initialProfile={mode === "template" ? draft?.profile : undefined}
           initialPacket={mode === "template" ? draft?.packet : undefined}
         />
@@ -333,7 +336,11 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             )}
           </Card>
           <div className="bh-bar">
-            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("lab")}>
+            <Button size="sm" isDisabled={!!busy} onPress={() => startLab(true)}>
+              <LayoutGrid size={15} />
+              {buildTitle()}
+            </Button>
+            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => startLab(false)}>
               <FlaskConical size={15} />
               {labTitle()}
             </Button>
@@ -426,13 +433,12 @@ function Session({
   const [parts, selectParts] = useState<string[]>(job.components ?? [])
   const [part, selectPart] = useState(job.components?.[0] ?? "")
   const multi = parts.length > 0
-  const switched = parts.join(",") !== (job.components ?? []).join(",")
-  const groups: [string[], string][] = [
-    [[], say("单电池", "Single battery", "單電池")],
-    [earParts.slice(0, 2), say("左右耳", "Left and right", "左右耳")],
-    [earParts, earsTitle()],
-    [micParts, micsTitle()],
-  ]
+  const previousKind = job.componentKind ?? kindHint(job.name)
+  const [kind, setKind] = useState(previousKind)
+  const switched =
+    kind !== previousKind ||
+    parts.length !== (job.components?.length ?? 0) ||
+    parts.some((name, i) => job.components?.[i] !== name)
   const [notes, edit] = useState(job.notes)
   const [preview, setPreview] = useState("")
   const [model, setModel] = useState<Service>()
@@ -499,7 +505,7 @@ function Session({
               {job.tested && (
                 <Button
                   size="sm"
-                  isDisabled={blocked || job.watching}
+                  isDisabled={blocked || job.watching || switched}
                   onPress={() =>
                     send("approve", {
                       confirm: true,
@@ -554,31 +560,46 @@ function Session({
       {method === "reference" && (
         <Card className="bh-panel">
           <h2>{t("对照厂商显示的电量")}</h2>
-          <div className="bh-bar">
-            {groups.map(([names, label]) => (
-              <Button
-                size="sm"
-                key={label}
-                isDisabled={blocked || job.watching}
-                aria-pressed={names.join(",") === parts.join(",")}
-                variant={names.join(",") === parts.join(",") ? "primary" : "secondary"}
-                onPress={() => {
-                  selectParts(names)
-                  selectPart(names[0] ?? "")
-                  input("")
-                }}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
+          <PartsPicker
+            names={parts}
+            kind={kind}
+            onKindChange={setKind}
+            disabled={blocked || job.watching}
+            onChange={(order, focus) => {
+              const names = resolveNames(parts, order)
+              selectParts(names)
+              selectPart(names[focus] ?? "")
+              input("")
+            }}
+          />
+          {!!parts.length && (
+            <Button
+              className="self-start"
+              size="sm"
+              variant="ghost"
+              isDisabled={blocked || job.watching}
+              onPress={() => {
+                selectParts([])
+                selectPart("")
+                input("")
+              }}
+            >
+              {say("切回单电池", "Switch to single battery", "切回單電池")}
+            </Button>
+          )}
           {switched && (!!job.components?.length || !!job.references.length) && (
             <p>
-              {say(
-                "换组后首次比对会清除上一组的参考值和试读结果。",
-                "The first comparison in another group clears previous references and test results.",
-                "換組後首次比對會清除上一組的參考值和試讀結果。",
-              )}
+              {!multi && job.components?.length
+                ? say(
+                    "先手动比对一次单电池读数，即可清除多部件参考值并使用窗口比对。",
+                    "Compare a single reading manually to clear the part references and enable window comparison.",
+                    "先手動比對一次單電池讀數，即可清除多部件參考值並使用視窗比對。",
+                  )
+                : say(
+                    "下次比对会保留同名部件的读数。新增或改名后需重新比对。",
+                    "The next comparison keeps readings for matching names. Collect new readings for added or renamed parts.",
+                    "下次比對會保留同名部件的讀數。新增或改名後需重新比對。",
+                  )}
             </p>
           )}
           {multi ? (
@@ -604,11 +625,10 @@ function Session({
                     }}
                   >
                     {partName(name)}
-                    {!switched &&
-                      job.componentReferences
-                        ?.filter((item) => item.name === name)
-                        .map((item) => item.percent + "%")
-                        .join(" / ")}
+                    {job.componentReferences
+                      ?.filter((item) => item.name === name)
+                      .map((item) => item.percent + "%")
+                      .join(" / ")}
                   </Button>
                 ))}
               </div>
@@ -624,7 +644,7 @@ function Session({
                 <Button
                   size="sm"
                   isDisabled={blocked || !!job.components?.length}
-                  onPress={() => send(job.watching ? "unwatch" : "watch")}
+                  onPress={() => (job.watching ? send("unwatch") : send("watch", { kind }))}
                 >
                   {job.watching ? t("停止比对") : t("开始窗口比对")}
                 </Button>
@@ -657,6 +677,7 @@ function Session({
                   onPress={() => {
                     send("reference", {
                       percent: Number(reference),
+                      kind,
                       ...(multi ? { component: part, components: parts } : {}),
                     })
                     input("")

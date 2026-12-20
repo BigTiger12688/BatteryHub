@@ -144,5 +144,6 @@ jobs:
         run: |
           $verified = ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action verify -Directory verified
           $assets = $verified.Assets
-          gh release create $verified.Tag --draft --prerelease --latest=false --target $env:GITHUB_SHA --title $verified.Tag --notes "Unpublished review draft only." @assets
+          $title = if ($env:PRODUCT -eq 'software') { "BatteryHub $($verified.Tag)" } else { $verified.Tag }
+          gh release create $verified.Tag --draft --prerelease --latest=false --target $env:GITHUB_SHA --title "$title" --notes "Unpublished review draft only." @assets
           if ($LASTEXITCODE) { throw 'Creating the draft failed' }

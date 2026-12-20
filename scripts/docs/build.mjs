@@ -3,6 +3,7 @@ import path from "node:path"
 import { marked } from "marked"
 import Slugger from "github-slugger"
 import { entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
+import { checkDownloads } from "./check-downloads.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
 const base = "https://bigtiger12688.github.io/BatteryHub/"
@@ -10,6 +11,7 @@ const output = "target/docs-site"
 process.chdir(path.resolve(import.meta.dirname, "../.."))
 const pages = [
   ["index", "README", "首页", "Home"],
+  ["download", "scripts/docs/download", "下载", "Download"],
   ["help", "docs/help", "使用帮助", "User guide"],
   ["devices", "docs/devices", "设备索引", "Device index"],
   ["custom-devices", "docs/custom-devices", "自定义设备", "Custom devices"],
@@ -24,8 +26,7 @@ const pages = [
 ]
 // Documentation should stay current when a release is published. Check local
 // help bundled with Windows as well as both languages served on GitHub Pages.
-function evergreen(source) {
-  const markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")
+function evergreen(source, markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")) {
   const version = /(?<![\d.])\bv?\d+\.\d+\.\d+\b(?!\.\d)|\/releases\/download\/v?\d|\b(?:beta|preview|pre-release|prerelease|release candidate)\b|预览|預覽|预发布|預釋出|测试版|測試版/iu
   const line = markdown.split("\n").findIndex(s => version.test(s))
   if (line >= 0) throw Error(source + ":" + (line + 1) + " — use evergreen wording and /releases/latest")
@@ -35,6 +36,7 @@ for (const source of ["docs/help.zh-TW.md", "docs/faq.zh-TW.md"]) evergreen(sour
 const locales = ["zh", "en"]
 const docs = new Map()
 const write = (name, content) => {
+  if (name.endsWith("download.html")) evergreen(name, content)
   const file = path.join(output, name)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content)
@@ -48,7 +50,7 @@ for (const item of pages) {
       : stem + (lang === "zh" ? ".md" : ".en.md")
     const markdown = evergreen(source)
       .replace(/^---\n[\s\S]+?\n---\n/, "")
-      .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/.*<\/p>$/m, "")
+      .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")
       .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")
     const slugger = new Slugger()
     const headings = []
@@ -60,6 +62,7 @@ for (const item of pages) {
     docs.set(source, { source, lang, id, html, headings, url:lang+"/"+id+".html" })
   }
 }
+checkDownloads(docs, base, repo)
 
 function helpContents(doc, content) {
   // The source keeps these topics at H2 for the in-app reader. Use the same
@@ -88,6 +91,13 @@ function helpContents(doc, content) {
 
 const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 function link(doc, href) {
+  // Keep GitHub README links absolute in Markdown and local on the docs site.
+  if (href.startsWith(base) && href.includes("download.html")) {
+    const url = base + route(doc.lang, "download")
+    if (![url, url + "#installer", url + "#portable"].includes(href))
+      throw Error(doc.source + " invalid download link " + href)
+    return "download.html" + href.slice(url.length)
+  }
   if (/^https:\/\//.test(href)) return href
   const [file, anchor] = href.split("#")
   const local = file ? path.posix.join(path.posix.dirname(doc.source), file) : doc.source
@@ -110,7 +120,7 @@ for (const [id] of pages) {
   const file = id+".html"
   write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en")}
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
-<body><main class="choose">${entrySummary(id)}<a href="${route("en", id)}">English</a> · <a lang="zh-Hans" href="${route("zh", id)}">简体中文</a> · <a href="${repo}">GitHub</a></main></body></html>`)
+<body><main class="choose">${entrySummary(id)}<a href="${route("en", id)}">English</a> · <a lang="zh-Hans" href="${route("zh", id)}">简体中文</a> · <a href="${id === "download" ? repo + "/releases/latest" : repo}">GitHub</a></main></body></html>`)
 }
 for (const doc of docs.values()) {
   const {lang, id} = doc
@@ -119,9 +129,10 @@ for (const doc of docs.values()) {
   const alt = [...docs.values()].find(d => d.id === id && d.lang === other)
   if (doc.headings.map(h=>h.level).join() !== alt.headings.map(h=>h.level).join())
     throw Error("Section order differs in " + doc.source)
-  const content = doc.html.replace(/<p align="center">\s*<a href="https:\/\/github.com\/BigTiger12688\/BatteryHub\/releases\/latest">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
-    .replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
-    attr+'="'+link(doc,value)+'"').replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
+  const content = doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
+    attr+'="'+link(doc,value)+'"')
+    .replace(/<p align="center">\s*<a href="download\.html">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
+    .replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
   const nav = pages.map(([page,,cn,en])=>`<a href="${route("", page) || "./"}"${page===id?' aria-current="page"':''}>${zh?cn:en}</a>`).join("")
   const home = id === "index"
   const guide = zh ? "文档目录" : "All guides"
@@ -132,7 +143,7 @@ for (const doc of docs.values()) {
 ${metadata(base, repo, id, lang)}
 <link rel="icon" href="../icons/128x128.png">
 <link rel="stylesheet" href="../style.css">
-<script defer src="../language.js"></script>
+<script defer src="../language.js"></script>${id === "download" ? '<script type="module" src="../download.js"></script>' : ""}
 </head>
 <body id="top">
 <header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
@@ -147,5 +158,5 @@ ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
 </div></body></html>`)
 }
 for (const name of assets) write(name, fs.readFileSync(name))
-for (const name of ["style.css","language.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+for (const name of ["style.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

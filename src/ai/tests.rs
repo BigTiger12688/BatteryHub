@@ -542,6 +542,78 @@ fn complete_profiles_use_the_actual_validator_and_decoder() {
 }
 
 #[test]
+fn provider_can_template_a_keyboard_or_compose_a_shared_receiver() {
+    for (tool_name, args) in [
+        (
+            "template",
+            json!({"kind":"keyboard","report":0,"offsets":[2]}),
+        ),
+        (
+            "compose",
+            json!({"kind":"other","components":[{"name":"Travel Board","index":1},{"name":"茶室鼠标","index":0}]}),
+        ),
+    ] {
+        let (answer, seen) = mock(
+            &Job::new(),
+            vec![tool(tool_name, args.clone()), done()],
+            |name, data| {
+                assert_eq!(name, tool_name);
+                assert_eq!(args, data);
+                Ok(json!({"verified":false}))
+            },
+        );
+        assert!(answer.is_ok(), "{answer:?}");
+        let spec = seen[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["function"]["name"] == tool_name)
+            .unwrap();
+        assert_eq!(
+            spec["function"]["parameters"]["properties"]["kind"]["enum"],
+            json!([
+                "mouse",
+                "keyboard",
+                "headset",
+                "gamepad",
+                "microphone",
+                "speaker",
+                "phone",
+                "other"
+            ])
+        );
+    }
+}
+
+#[test]
+fn provider_accepts_eight_custom_names_and_offsets_in_one_call() {
+    let args = json!({"kind":"microphone","report":0,"components":["Host","Guest","Mixer","Spare","采访一","采访二","B","A"],"offsets":[9,5,8,6,3,2,4,7]});
+    let job = Job::new();
+    let (answer, seen) = mock(
+        &job,
+        vec![tool("template", args.clone()), done()],
+        |name, data| {
+            assert_eq!(name, "template");
+            assert_eq!(data, args);
+            Ok(json!({"verified":false}))
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(job.tools.load(SeqCst), 1);
+    assert_eq!(seen.len(), 2);
+    let spec = seen[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "template")
+        .unwrap();
+    let fields = &spec["function"]["parameters"]["properties"];
+    assert_eq!(fields["components"]["maxItems"], 8);
+    assert_eq!(fields["offsets"]["maxItems"], 8);
+    assert!(fields.get("layout").is_none());
+}
+
+#[test]
 fn model_receives_component_fields_and_replay_results_without_a_device_read() {
     let p: Value =
         serde_json::from_str(include_str!("../../docs/custom-device.earbuds.json")).unwrap();

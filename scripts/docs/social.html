@@ -3,37 +3,55 @@
 <meta charset="utf-8">
 <title>BatteryHub · 1280 × 640</title>
 <style>
-  * { box-sizing: border-box }
-  body {
-    margin: 0; width: 1280px; height: 640px; padding: 88px 0 86px 86px;
-    font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
-    color: #131313; background: #f4f4f4;
-    display: flex; flex-direction: column; justify-content: space-between;
-  }
-  header { display: flex; align-items: center; gap: 19px; font-size: 43px; font-weight: 700; letter-spacing: -1.8px }
-  h1 { font-size: 76px; line-height: 1.07; margin: 0; letter-spacing: -3.4px }
-  p { margin: 24px 0 0; font-size: 28px; color: #4d4d4d; letter-spacing: -.6px }
-  footer { display: flex; gap: 26px; align-items: center; font-size: 22px; font-weight: 600; color: #333 }
-  footer span + span { border-left: 1px solid #aaa; padding-left: 26px }
-  #tray { position: absolute; left: 757px; top: 20px; height: 600px }
-  html:lang(zh) h1 { font-size: 68px; line-height: 1.25; letter-spacing: -1.5px }
-  html:lang(zh) :lang(en), html:lang(en) :lang(zh) { display: none }
+  * {box-sizing:border-box}
+  body {margin:0;width:1280px;height:640px;overflow:hidden;background:#f3f3f3;color:#141414;font:24px "Segoe UI","Microsoft YaHei UI",sans-serif}
+  .copy {position:absolute;left:80px;top:70px;bottom:74px;display:flex;flex-direction:column;justify-content:space-between}
+  header {display:flex;align-items:center;gap:16px;font-size:40px;letter-spacing:-1.6px;font-weight:700}
+  h1 {font-size:74px;line-height:1.05;letter-spacing:-3.5px;margin:0;font-weight:750}
+  p {margin:24px 0 0;color:#515151;font-size:27px;letter-spacing:-.55px;line-height:1.43}
+  footer {display:flex;align-items:center;gap:20px;font-size:21px;color:#333;letter-spacing:-.4px;font-weight:600}
+  footer span+span {border-left:1px solid #b3b3b3;padding-left:20px}
+  #shot {position:absolute;right:78px;top:20px;height:600px}
+  html:lang(zh) h1 {font-size:72px;line-height:1.21;letter-spacing:-2px}
+  html:lang(zh) p {letter-spacing:0}
+  html:lang(zh) :lang(en),html:lang(en) :lang(zh),.overview .tray,.popup .main {display:none}
+  .overview {background:#151515;color:#fafafa}
+  .overview .copy {left:65px;top:84px;bottom:86px}
+  .overview header img {filter:invert(1)}
+  .overview h1 {font-size:60px;letter-spacing:-2.8px;line-height:1.12}
+  html:lang(zh) .overview h1 {font-size:57px;line-height:1.27;letter-spacing:-1.6px}
+  .overview p {color:#c0c0c0;font-size:24px}
+  .overview footer {color:#e0e0e0;font-size:18px;gap:12px}
+  .overview footer span+span {border-color:#666;padding-left:12px}
+  .overview #shot {right:17px;top:50%;transform:translateY(-50%);width:767px;height:auto}
 </style>
-<header><img width="64" height="64" src="../../icons/128x128.png" alt="">BatteryHub</header>
-<section lang="en">
-  <h1>One tray icon.<br>See what’s low.</h1>
-  <p>Bluetooth and 2.4 GHz battery monitor for Windows</p>
-</section>
-<section lang="zh">
-  <h1>一个托盘图标，<br>看清无线外设电量。</h1>
-  <p>支持 Windows 蓝牙设备与 2.4 GHz 无线接收器</p>
-</section>
-<footer lang="en"><span>500+ models &amp; variants</span><span>26 languages</span><span>Open source</span></footer>
-<footer lang="zh"><span>500+ 个型号与版本</span><span>26 种语言</span><span>免费开源</span></footer>
-<img id="tray" alt="">
+<div class="copy">
+  <header><img width="57" height="57" src="../../icons/128x128.png" alt="">BatteryHub</header>
+  <section lang="en" class="main">
+    <h1>Not on the list?<br>Add your own.</h1>
+    <p>Create custom battery profiles.<br>No coding. No reinstall.</p>
+  </section>
+  <section lang="zh" class="main">
+    <h1>型号没收录？<br>自己添加设备。</h1>
+    <p>自定义电量规则，支持多块电池。<br>不用写代码，不用重装。</p>
+  </section>
+  <section lang="en" class="tray">
+    <h1>Custom devices.<br>One tray icon.</h1>
+    <p>Add your own USB profiles without code.<br>See which battery needs a charge first.</p>
+  </section>
+  <section lang="zh" class="tray">
+    <h1>自定义添加设备，<br>托盘里看电量。</h1>
+    <p>键鼠套装、耳机、无线麦克风……<br>按需组合，哪块电池先充一眼就知道。</p>
+  </section>
+  <footer lang="en"><span>500+ models &amp; variants</span><span>26 languages</span><span>Windows</span></footer>
+  <footer lang="zh"><span>500+ 型号与版本</span><span>26 种语言</span><span>Windows</span></footer>
+</div>
+<img id="shot" alt="">
 <script>
-  const zh = location.search === "?zh"
+  const params = new URLSearchParams(location.search)
+  const zh = params.has("zh"), main = params.has("main")
   document.documentElement.lang = zh ? "zh" : "en"
-  document.querySelector("#tray").src = "../../docs/" + (zh ? "" : "screenshots-en/") + "hover-dark.png"
+  document.body.className = main ? "overview" : "popup"
+  document.getElementById("shot").src = "../../docs/" + (zh ? "" : "screenshots-en/") + (main ? "dashboard.png" : "hover-dark.png")
 </script>
 </html>

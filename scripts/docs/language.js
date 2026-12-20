@@ -10,6 +10,11 @@ if (page) {
   const anchors = JSON.parse(link.dataset.anchors)
   const headings = [...document.querySelectorAll("main [data-index]")]
   const changeTarget = () => {
+    const option = document.querySelector(".download-options section:target")
+    if (option) {
+      link.hash = option.id
+      return
+    }
     const active = headings.findLast(h => h.getBoundingClientRect().top <= 105)
     link.hash = active && active.dataset.index !== "0" ? anchors[active.dataset.index] : ""
   }

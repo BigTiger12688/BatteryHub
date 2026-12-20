@@ -85,6 +85,36 @@ fn initialize_and_list_match_local_tool_contract() {
             );
             assert_eq!(schema["properties"]["task"]["type"], "string");
             assert!(schema["properties"].get("apiKey").is_none());
+            if matches!(item["name"].as_str(), Some("template" | "compose")) {
+                assert_eq!(
+                    schema["properties"]["kind"]["enum"],
+                    json!([
+                        "mouse",
+                        "keyboard",
+                        "headset",
+                        "gamepad",
+                        "microphone",
+                        "speaker",
+                        "phone",
+                        "other"
+                    ])
+                );
+            }
+            if item["name"] == "template" {
+                assert_eq!(schema["properties"]["components"]["maxItems"], 8);
+                assert_eq!(schema["properties"]["offsets"]["maxItems"], 8);
+                assert!(
+                    schema["properties"]["components"]["items"]
+                        .get("enum")
+                        .is_none()
+                );
+                assert!(
+                    !schema["required"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("layout"))
+                );
+            }
             item["name"].as_str().unwrap()
         })
         .collect();

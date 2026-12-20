@@ -55,11 +55,22 @@ Suppose BatteryHub does not recognize your wireless mouse. The numbers below ill
 
 If you have neither a reference reading nor a verifiable public protocol, the task may end with insufficient evidence. The current read-only rules cannot support devices that require a special write command, an encrypted handshake or a firmware operation first. Switching models cannot grant additional hardware access. See the [custom devices guide](custom-devices.en.md) for the two ways BatteryHub can read data.
 
-## How to check two earbuds and their charging case
+## Check just the parts you use
 
-Suppose the left and right buds are both at 80%. A single comparison can match either side. In the manufacturer's app, check each part separately. In BatteryHub select the layout with two earbuds and a case. Enter the actual percentage for one part at a time, then repeat when its level changes. Two readings of 80% count as one level. Use the same procedure for TX1 and TX2 on a dual microphone.
+In **Custom devices → Auto-detect → Compare readings**, choose the device type. Mice, keyboards, headsets, gamepads, microphones, speakers, phones and other devices can all use a single level or 1–8 individually named parts. The type sets the device category in the app. Reading the battery still requires an accessible report containing the level.
 
-The comparison needs two distinct readings **for each selected part** and one unambiguous match per part in a single report. If the case does not report a level, select the layout with two earbuds only and collect fresh readings. Switching layouts starts a new comparison. Use the manual comparison for this workflow. The automatic window reader accepts a single clearly labelled battery level.
+| Device | Setup | What to verify |
+| --- | --- | --- |
+| Wireless keyboard | Select **Keyboard**. A single battery needs no part name. | Wait until the level changes, then compare the second reading with the keyboard display or manufacturer's app. |
+| Shared keyboard and mouse receiver | If one report contains both levels, choose **Other** and add **Keyboard** and **Mouse**. | Record the two levels separately. Use just the mouse for a while and check that its reading changes under the right name. |
+| Gamepad with several batteries | Choose **Gamepad** and add only the batteries that report individual levels. | If the device reports only a combined level, keep a single reading. |
+| Wireless headset or microphone | Add either earbud and the case independently. Add as many microphones as needed and use names such as Host or Guest. | Disconnect one part at a time and check the remaining levels and offline status. |
+
+Check separate receivers or reports individually. AI cannot combine them into one profile.
+
+Select one part, enter its actual percentage and compare. Repeat when the level changes. **Each part needs at least two different valid percentages.** Two readings of 80% count as one level. A mouse and keyboard need at least four readings in total. BatteryHub keeps the last four distinct levels per part. You can pause the task and reconnect the same receiver later. Manual comparisons run locally and do not use model requests. The automatic window reader accepts only one clearly labelled percentage.
+
+Reordering keeps the readings for parts with unchanged names. A renamed part, or one that you remove and later add back, needs fresh readings. The next successful comparison saves your selection. Each part needs one unambiguous match on the same directly readable report. If two parts show the same level, try using one by itself and compare again once their levels differ. Names and display order cannot tell you the byte positions.
 
 AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. To check this workflow without hardware, see [the offline examples](../skills/batteryhub/SKILL.en.md#try-the-workflow-without-connecting-hardware).
 
@@ -67,14 +78,14 @@ AI can show which part still needs another reading. If you have a public protoco
 
 | Tool | Permitted action |
 | --- | --- |
-| `inspect` | View the authorized device’s model, readable reports, existing samples and an example of the rule format. The example illustrates the format only. |
+| `inspect` | View the authorized device’s model, device type, part names, readable reports, existing samples and an example of the rule format. The example illustrates the format only. |
 | `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
-| `template` | Create an unverified draft for a single battery, earbuds, earbuds plus a case or two microphones at documented byte positions. |
-| `compose` | Combine named fields from a single report into one profile. |
+| `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. |
+| `compose` | Pair names with independently identified candidate positions from the same report and combine them into one profile. |
 | `replay` | Decode up to eight public or synthetic examples, checking expected levels and states locally. This does not read the device. |
 | `audit` | Compare a proposed mapping with the independent evidence and identify missing test readings by part. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |

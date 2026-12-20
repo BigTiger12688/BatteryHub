@@ -1,9 +1,10 @@
 import { useState } from "react"
 import { Button, Disclosure, Input, Label, ListBox, Select, Switch, TextArea, TextField } from "@heroui/react"
-import { Plus, SlidersHorizontal, Trash2 } from "lucide-react"
+import { SlidersHorizontal, Trash2 } from "lucide-react"
 import { t } from "./i18n"
 import type { Cell } from "./model"
 import { addPart, flagKeys, flagLabel, local, partName, type PartDraft, type Reading } from "./multiProfile"
+import { PartsPicker, OrderButtons, movePart, roleOf, type PartOrder } from "./PartsPicker"
 import "./multi-editor.css"
 
 const positions = () => local("字节位置", "位元組位置", "Byte position")
@@ -92,6 +93,8 @@ function Toggle({
 }
 
 interface Props {
+  kind: string
+  setKind: (kind: string) => void
   parts: PartDraft[]
   change: (parts: PartDraft[]) => void
   packet: string
@@ -105,6 +108,8 @@ interface Props {
 }
 
 export function MultiEditor({
+  kind,
+  setKind,
   parts,
   change,
   packet,
@@ -117,11 +122,34 @@ export function MultiEditor({
   busy,
 }: Props) {
   const [selected, select] = useState(0)
-  const index = Math.min(selected, parts.length - 1)
+  const index = Math.max(0, Math.min(selected, parts.length - 1))
   const part = parts[index]
   function patch(diff: Partial<PartDraft>) {
     change(parts.map((p, i) => (index === i ? { ...p, ...diff } : p)))
   }
+  function arrange(order: PartOrder, focus: number) {
+    const occupied = order.flatMap((i) => (typeof i === "number" ? [parts[i]] : []))
+    const next = order.map((item) => {
+      if (typeof item === "number") return parts[item]
+      const added = { ...addPart(occupied, prefix, length), name: item }
+      occupied.push(added)
+      return added
+    })
+    select(focus)
+    change(next)
+  }
+  const picker = (
+    <PartsPicker
+      kind={kind}
+      onKindChange={setKind}
+      names={parts.map((p) => p.name)}
+      roles={parts.map((p) => p.role)}
+      onChange={arrange}
+      disabled={busy}
+      showOrder={false}
+    />
+  )
+  if (!part) return picker
   const encodings = [
     ["u8", local("1 字节", "1 位元組", "1 byte")],
     ["u16le", local("2 字节 · 小端", "2 位元組 · 小端", "2 bytes · little-endian")],
@@ -129,24 +157,7 @@ export function MultiEditor({
   ]
   return (
     <div className="multi-editor">
-      <div className="multi-line">
-        <strong>
-          {local("电池部件", "電池部件", "Battery parts")}{" "}
-          <span className="ml-1 font-normal text-muted">{parts.length} / 8</span>
-        </strong>
-        <Button
-          size="sm"
-          variant="secondary"
-          isDisabled={busy || parts.length >= 8}
-          onPress={() => {
-            select(parts.length)
-            change([...parts, addPart(parts, prefix, length)])
-          }}
-        >
-          <Plus size={14} />
-          {local("添加部件", "新增部件", "Add part")}
-        </Button>
-      </div>
+      {picker}
       <div
         className="multi-tabs"
         role="group"
@@ -172,7 +183,7 @@ export function MultiEditor({
           label={local("部件名称", "部件名稱", "Part name")}
           limit={24}
           value={part.name}
-          change={(name) => patch({ name })}
+          change={(name) => patch({ name, role: part.role ?? roleOf(part.name) })}
           disabled={busy}
         />
         <Field
@@ -181,24 +192,35 @@ export function MultiEditor({
           change={(offset) => patch({ offset })}
           disabled={busy}
         />
-        <Button
-          variant="ghost"
-          size="sm"
-          isDisabled={busy || parts.length === 1}
-          onPress={() => {
-            select(Math.max(0, index - 1))
-            change(parts.filter((_, i) => i !== index))
-          }}
-        >
-          <Trash2 size={15} />
-          {local("移除部件", "移除部件", "Remove part")}
-        </Button>
+        <div className="multi-actions">
+          {parts.length > 1 && (
+            <OrderButtons
+              name={partName(part.name)}
+              index={index}
+              length={parts.length}
+              disabled={busy}
+              onMove={(to) => arrange(movePart(parts.length, index, to), to)}
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            isDisabled={busy}
+            onPress={() => {
+              select(Math.max(0, index - 1))
+              change(parts.filter((_, i) => i !== index))
+            }}
+          >
+            <Trash2 size={15} />
+            {local("移除部件", "移除部件", "Remove part")}
+          </Button>
+        </div>
       </div>
       <p>
         {local(
-          "第 0 字节是报告 ID。只有在线且有效的电量会参与最低值比较。",
-          "第 0 位元組是報告 ID。僅比較在線且有效的電量。",
-          "Byte 0 is the report ID. Only valid levels from online parts count toward the lowest reading.",
+          "第 0 字节是报告 ID。移动只改变显示顺序，每个部件的电量位置可单独修改。",
+          "第 0 位元組是報告 ID。移動只改變顯示順序，每個部件的電量位置可單獨修改。",
+          "Byte 0 is the report ID. Reordering parts leaves their byte positions unchanged. Edit each position separately.",
         )}
       </p>
       <Disclosure>

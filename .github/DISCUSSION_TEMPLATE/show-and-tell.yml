@@ -1,0 +1,52 @@
+title: "[Profile] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **每帖分享一份实机验证过的配置。** 请在标题中写上品牌、型号和连接方式。
+        **Share one profile tested on real hardware.** Include the brand, model and connection in the title.
+
+        这里公开可见。请先从名称和内容中移除个人信息、序列号、地址、设备路径和密钥。只粘贴配置文本，请勿上传可执行文件、脚本、压缩包或日志。
+        This post is public. Remove personal details, serial numbers, device addresses, paths and keys from names and text. Paste the profile only. No executables, scripts, archives or logs.
+  - type: input
+    id: model
+    attributes:
+      label: 设备型号 / Device model
+      description: 请注明品牌、完整型号及已知的接收器或固件版本。 / Include the brand, exact model and receiver or firmware revision if known.
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 连接方式 / Connection
+      options:
+        - 2.4 GHz 接收器 / 2.4 GHz receiver
+        - USB 直连 / Direct USB
+    validations:
+      required: true
+  - type: input
+    id: interface
+    attributes:
+      label: HID 接口 / HID interface
+      description: 从配置的 source 中复制以下字段即可。 / Copy these values from the profile’s source field.
+      placeholder: "vid, pid, usagePage, usage, type, reportId, length"
+    validations:
+      required: true
+  - type: input
+    id: readings
+    attributes:
+      label: 实机验证结果 / Hardware test results
+      description: 写出与设备屏幕或厂商软件核对过的读数、充电状态和已知限制。 / Give readings checked against the device or vendor app, charging status and known limitations.
+      placeholder: "键盘 78% → 72%，未验证充电 / Keyboard 78% → 72%, charging untested"
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: 单份配置 / One profile (JSON)
+      description: |
+        自定义设备 → 个人规则 → 复制配置。粘贴一个完整的 JSON 对象，最多 8 KiB，请勿粘贴整个 profiles.json。
+        Custom devices → My rules → Copy profile. Paste one complete JSON object up to 8 KiB. Keep your full profiles.json private.
+      render: json
+    validations:
+      required: true

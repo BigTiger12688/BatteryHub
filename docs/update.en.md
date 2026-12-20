@@ -28,6 +28,8 @@ Each app update requires three files under the same tag. For x64, replace `{vers
 | `BatteryHub-{version}-windows-x64-Setup.exe.sha256` | One line containing the hexadecimal SHA-256 digest, two spaces and the complete filename |
 | `BatteryHub-{version}-windows-x64-Setup.exe.sha256.sig` | A 64-byte Ed25519 signature over the original bytes of the checksum file |
 
+Each release also includes a portable ZIP and its SHA-256 checksum. Release preparation verifies the archive name and checksum. Automatic updates use the installer with its signed checksum.
+
 BatteryHub builds the download URL from the fixed repository name, version and architecture. It allows one redirect to a GitHub release asset host. The installer must pass checks for the filename, file length, file header and signed digest. BatteryHub caches the downloaded installer at `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`. At installation time, it verifies the installer again, then locks and rechecks the staged file before launching Windows Setup. If the cache is damaged, BatteryHub downloads the installer again. If the app closes during installation, the staging directory may remain until you remove it. The update signature is specific to BatteryHub. Windows Authenticode code signing is a separate process.
 
 ## Device library updates

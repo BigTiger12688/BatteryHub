@@ -52,12 +52,29 @@ Battery life estimates need a continuous set of readings while the battery drain
 
 ### Try setup without a receiver
 
-Open **Custom devices → Try sample devices**. Choose a device and switch between scenarios.
+Open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
 
-- **Earbuds and case**. In “Right charging”, the left earbud reads 84%, the right 38% and the case 71%. The sample tray level shows the lowest reading, 38%.
-- **Dual microphones**. In “TX1 only”, the first microphone reads 96% and TX2 is offline. Compare “TX2 at 0%” with “All offline” to see how an empty battery differs from a disconnected one.
+Select **Add battery** or enter a name to add a custom part. A report can contain **one to eight parts**. Give each part a unique name. You can remove parts or change their order.
 
-The message **Simulated setup passed** means BatteryHub saved and reloaded the profile in memory, tested the readings and verified that monitoring could be enabled. Samples stay out of live monitoring. Select **Edit this template** to set up one to eight parts. Each has its own battery field, range and flags for connection, charging, full charge and mute. To use your own receiver, select it, check its protocol and test a live reading.
+- **One keyboard** — Choose **Keyboard** and keep just one battery.
+- **Keyboard and mouse** — Choose **Other** and add two parts named “Keyboard” and “Mouse”. For a real device, check that the receiver reports both levels in the same report.
+- **Four microphones** — Only **Microphone** shows the **Microphone count** control. Set it to 4 to see TX1 through TX4.
+- **Charging case only** — Only **Headset** shows the **Left**, **Right** and **Case** buttons. Select just **Case**. You can add or remove each earbud independently.
+
+### Check the results against known readings
+
+**Try sample devices** includes two sets of fixed reports for checking how the readings change across scenarios.
+
+- **Earbuds and case** — In “Right charging”, the left earbud reads 84%, the right 38% and the case 71%. The sample tray level shows the lowest reading, 38%.
+- **Dual microphones** — In “TX1 only”, the first microphone reads 96% and TX2 is offline. Compare “TX2 at 0%” with “All offline” to see how an empty battery differs from a disconnected one. BatteryHub uses a built-in driver for the actual LARK A2.
+
+**Simulated setup passed** means BatteryHub saved and reloaded the profile in memory, tested the readings and verified that monitoring could be enabled. Samples stay out of live monitoring.
+
+### Use the parts with your own device
+
+In **Advanced**, select your receiver and choose **Build your own**. Choose the device type and add batteries or custom parts. You can also select **Edit this template** in a sample. Enter the battery offset, range and status flags for each part from its protocol. Even if you put the keyboard before the mouse in the list, their offsets must match the receiver’s report.
+
+Check that all parts share a single readable report. Select **Save and test** and verify each live reading before enabling monitoring.
 
 ### Connect your own device
 
@@ -85,15 +102,17 @@ Use Advanced to review or edit existing rules. Under My rules, select Copy profi
 
 A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage.
 
-### Compare earbuds, the case or two microphones
+### Choose which parts to compare
 
-1. In Compare readings, choose Left and right, Earbuds and case or Dual microphones. Choose a group only if you can see a percentage for each part. The first comparison in a different group clears the previous references and test results.
-2. Select a part, enter its current percentage from the manufacturer’s app and choose Compare once. Repeat when the level changes. Each part needs at least two different readings of its own. A reading from the right earbud cannot count toward the left.
-3. BatteryHub tests the parts together once each one matches a distinct, unambiguous field in the same report. Check every reading before you confirm. If the earbuds always show the same level, try using one alone for a while so their readings differ.
+1. In **Compare readings**, add only parts whose percentages you can check independently. If the manufacturer’s app shows separate percentages for your keyboard and mouse, add those two names. The next comparison keeps readings for parts with matching names. Collect new readings for parts you add or rename.
+2. Select a part, enter its current percentage from the manufacturer’s app and choose Compare once. Repeat when the level changes. Each part needs at least two different readings of its own. A mouse reading cannot count toward the keyboard.
+3. BatteryHub tests the parts together once each one matches a distinct, unambiguous field in the same report. Check every reading before you confirm. If the keyboard and mouse always show the same level, try using one alone for a while so their readings differ.
 
 ### Read the manufacturer’s window
 
-1. Open the device details in the manufacturer’s app. Make sure the window shows one clearly labeled battery percentage for just one device, such as “Battery level 73%”.
+Window comparison works only in single-battery mode. Enter readings manually when you select a named part, even if you select only one. If **Compare with window** stays disabled after switching back to a single battery, enter the current percentage and select **Compare once**. A successful match clears the earlier part references and makes window comparison available.
+
+1. For a single battery, leave the parts list empty. If you have already selected parts, choose **Switch to single battery**. Open the device details in the manufacturer’s app. Make sure the window shows one clearly labeled percentage, such as “Battery level 73%”.
 2. In BatteryHub, choose Compare readings and select Compare with window. **Switch to the manufacturer’s window within five seconds** and keep it in front until the countdown ends.
 3. Once BatteryHub has selected the window, you can use other apps. Leave that window open on the battery page without minimizing it. BatteryHub checks about every 60 seconds and compares again when it sees a different nonzero percentage.
 4. Use the device normally and wait for its battery level to change. When only one matching field remains, BatteryHub attempts a test reading. Check the result before enabling monitoring.

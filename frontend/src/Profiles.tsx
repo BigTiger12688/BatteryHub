@@ -44,6 +44,7 @@ import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 
 import { copy } from "./clipboard"
+import { buildTitle, kindHint, deviceKinds } from "./PartsPicker"
 import { MultiEditor, PartReadings } from "./MultiEditor"
 import {
   browserPreview,
@@ -106,16 +107,6 @@ function reports(c: Candidate): Report[] {
 
 const modelId = (c: Endpoint) => hex(c.vid, 4) + ":" + hex(c.pid, 4)
 const keyOf = (r: Report) => ids(r) + " · " + reportName(r)
-// A display hint only. The user can change this before saving.
-function kindHint(name: string) {
-  if (/head(set|phone)|ear(bud|phone)|耳机|耳麦/i.test(name)) return "headset"
-  if (/mic(rophone)?\b|麦克风|话筒/i.test(name)) return "microphone"
-  if (/keyboard|键盘/i.test(name)) return "keyboard"
-  if (/mouse|鼠标/i.test(name)) return "mouse"
-  if (/gamepad|controller|手柄/i.test(name)) return "gamepad"
-  if (/speaker|音箱/i.test(name)) return "speaker"
-  return "other"
-}
 function devices(rows: Candidate[]) {
   const grouped = new Map<string, Candidate[]>()
   for (const c of rows) {
@@ -340,13 +331,14 @@ function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; ch
 type ProfileProps = {
   demo?: boolean
   importFirst?: boolean
+  onBuild?: () => void
   initialProfile?: unknown
   initialPacket?: string
 }
 export function Profiles(props: ProfileProps = {}) {
   return <Wizard key={String(props.demo)} {...props} />
 }
-function Wizard({ demo = false, importFirst = false, initialProfile, initialPacket }: ProfileProps) {
+function Wizard({ demo = false, importFirst = false, initialProfile, initialPacket, onBuild }: ProfileProps) {
   // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
   const input = initialProfile as Profile | undefined
   const presetKey = input && templateOf(input.source)
@@ -397,17 +389,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     .flatMap((c) => c.options.map((r) => ({ label: c.name || t("未命名设备"), report: r })))
   const steps = [t("选择设备"), t("识别电量"), t("验证并启用")]
   const matches = samples.length === 2 ? common(samples[0], samples[1]) : []
-  const allowed = protocol || matches.length === 1
-  const modes: [string, string][] = [
-    ["mouse", t("鼠标")],
-    ["keyboard", t("键盘")],
-    ["headset", t("耳机")],
-    ["gamepad", t("手柄")],
-    ["microphone", t("麦克风")],
-    ["speaker", t("音箱")],
-    ["phone", t("手机")],
-    ["other", t("其他")],
-  ]
+  const allowed = multi ? multi.length > 0 : protocol || matches.length === 1
+  const modes: [string, string][] = deviceKinds().map(([key, label]) => [key, label])
   const titles = {
     sample: t("确认只读比对？"),
     test: t("从设备读取一次电量？"),
@@ -475,41 +458,22 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setBinding(id)
     const k = p?.source.batteries && templateOf(p.source)
     setSimulated(sample && !p?.source.batteries)
-    setPacket(k ? templates[k].packet : sample ? (p?.source.type === "input" ? "02 88" : "01 AA 4B 01") : "")
+    setPacket(
+      k &&
+        p?.source.reportId === templates[k].profile.source.reportId &&
+        p.source.length === templates[k].profile.source.length
+        ? templates[k].packet
+        : sample
+          ? p?.source.type === "input"
+            ? "02 88"
+            : "01 AA 4B 01"
+          : "",
+    )
     setSingle(!!p)
     setStep(sample || (!id && p?.source.batteries) ? 1 : p ? 2 : 0)
   }
   function preset(k: Template) {
-    const p = templates[k].profile
-    if (!report || sampleId) {
-      if (sampleId === k && multi) return
-      load({ ...p, name: title(k) }, "", true)
-      return
-    }
-    reset()
-    setProtocol(true)
-    setSamples([])
-    setSingle(true)
-    setReference("")
-    setDirty(true)
-    // On real hardware inherit the chosen report. Never assume the example
-    // receiver's status bits, prefix or command applies to another product.
-    const batteries = p.source.batteries!.map(({ name }, i) => ({
-      name,
-      offset: i + 1 < report.length ? String(i + 1) : "",
-      mask: "FF",
-      min: "0",
-      max: "100",
-    }))
-    setDraft({
-      ...fields(),
-      name: draft.name,
-      kind: p.kind,
-      interval: draft.interval,
-      connection: draft.connection ?? "2.4g",
-      batteries,
-    })
-    setPacket("")
+    load({ ...templates[k].profile, name: title(k) }, "", true)
   }
 
   function pick(r: Report, c?: Candidate) {
@@ -944,6 +908,12 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 <div className="flex flex-wrap items-center gap-2">
                   <FlaskConical size={16} aria-hidden className="text-muted" />
                   <span className="mr-auto text-sm font-medium">{t("试用示例")}</span>
+                  {onBuild && (
+                    <Button size="sm" variant="secondary" isDisabled={busy} onPress={onBuild}>
+                      <Plus size={15} />
+                      {buildTitle()}
+                    </Button>
+                  )}
                   {presets}
                   {types.map((mode) => (
                     <Button
@@ -974,9 +944,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               </div>
             ) : (
               <>
-                {multi ? (
-                  sampleId && !binding && <div className="flex flex-wrap gap-2">{presets}</div>
-                ) : (
+                {!multi && (
                   <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
@@ -1006,25 +974,26 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                     >
                       {t("高级设置")}
                     </Button>
-                    {presets}
                     <Button
                       size="sm"
                       variant="secondary"
                       isDisabled={busy}
                       onPress={() => {
                         change({
-                          batteries: [
-                            {
-                              name: local("电池", "電池", "Battery"),
-                              offset: draft.offset || "1",
-                              mask: draft.mask,
-                              min: draft.min,
-                              max: draft.max,
-                              charge: draft.charging
-                                ? { offset: draft.flag, mask: draft.bit, inverted: draft.inverted }
-                                : undefined,
-                            },
-                          ],
+                          batteries: draft.offset
+                            ? [
+                                {
+                                  name: local("电池", "電池", "Battery"),
+                                  offset: draft.offset,
+                                  mask: draft.mask,
+                                  min: draft.min,
+                                  max: draft.max,
+                                  charge: draft.charging
+                                    ? { offset: draft.flag, mask: draft.bit, inverted: draft.inverted }
+                                    : undefined,
+                                },
+                              ]
+                            : [],
                         })
                         setProtocol(true)
                         setSamples([])
@@ -1033,7 +1002,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                       }}
                     >
                       <Plus size={15} />
-                      {local("自定义部件", "自訂部件", "Custom parts")}
+                      {buildTitle()}
                     </Button>
                   </div>
                 )}
@@ -1090,8 +1059,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                               ...(short
                                 ? {
                                     prefix: "",
-                                    batteries: multi.map(({ name }, i) => ({
+                                    batteries: multi.map(({ name, role }, i) => ({
                                       name,
+                                      role,
                                       offset: i + 1 < entry.report.length ? String(i + 1) : "",
                                       mask: "FF",
                                       min: "0",
@@ -1255,6 +1225,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               <MultiEditor
                 key={keyOf(report)}
                 parts={multi}
+                kind={draft.kind}
+                setKind={(kind) => change({ kind })}
                 change={(batteries) => change({ batteries })}
                 prefix={draft.prefix}
                 setPrefix={(prefix) => change({ prefix })}

@@ -1,6 +1,6 @@
 //! Offline analysis of already filtered observations. None of these operations
 //! can initiate a hardware read, submit a proposal or mark a test as passed.
-use super::{Result, Task, custom, field_profile, reports};
+use super::{Reference, Result, Task, custom, field_profile, reports};
 use serde_json::{Value, json};
 
 const CHANNEL: [&str; 7] = [
@@ -96,22 +96,26 @@ pub(super) fn unique(refs: &[Value]) -> Option<Value> {
 }
 
 fn group_kind(names: &[String]) -> Option<&'static str> {
-    match names.first().map(String::as_str) {
-        Some("Left" | "Right" | "Case") => Some("headset"),
-        Some("TX1" | "TX2") => Some("microphone"),
-        _ => None,
+    if names.is_empty() {
+        return None;
+    }
+    if names
+        .iter()
+        .all(|n| matches!(n.as_str(), "Left" | "Right" | "Case"))
+    {
+        Some("headset")
+    } else if names.iter().all(|n| {
+        n.strip_prefix("TX")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        Some("microphone")
+    } else {
+        None
     }
 }
 
-pub(super) fn selection(data: &Value) -> Result<(String, Vec<String>)> {
-    if data.get("component").is_none() && data.get("components").is_none() {
-        return Ok((String::new(), vec![]));
-    }
-    let names: Vec<String> =
-        serde_json::from_value(data["components"].clone()).map_err(|_| "请选择设备部件")?;
-    let name = data["component"].as_str().ok_or("请选择设备部件")?;
+fn check_names(names: &[String]) -> Result<()> {
     if !(1..=8).contains(&names.len())
-        || !names.iter().any(|n| n == name)
         || names.iter().enumerate().any(|(i, n)| {
             n.is_empty()
                 || n.trim() != n
@@ -126,17 +130,31 @@ pub(super) fn selection(data: &Value) -> Result<(String, Vec<String>)> {
     {
         return Err("请选择设备部件".into());
     }
+    Ok(())
+}
+
+pub(super) fn selection(data: &Value) -> Result<(String, Vec<String>)> {
+    if data.get("component").is_none() && data.get("components").is_none() {
+        return Ok((String::new(), vec![]));
+    }
+    let names: Vec<String> =
+        serde_json::from_value(data["components"].clone()).map_err(|_| "请选择设备部件")?;
+    let name = data["component"].as_str().ok_or("请选择设备部件")?;
+    check_names(&names)?;
+    if !names.iter().any(|n| n == name) {
+        return Err("请选择设备部件".into());
+    }
     Ok((name.to_owned(), names))
 }
 
 impl Task {
-    pub(super) fn add_reference(
-        &mut self,
-        percent: u64,
-        component: &str,
-        components: &[String],
-        sample: &Value,
-    ) -> Result<()> {
+    pub(super) fn add_reference(&mut self, reference: Reference<'_>, sample: &Value) -> Result<()> {
+        let Reference {
+            percent,
+            component,
+            components,
+            kind,
+        } = reference;
         let sources: Vec<_> = sample["fields"]
             .as_array()
             .ok_or("没有可比对的报告")?
@@ -147,10 +165,15 @@ impl Task {
         if sources.is_empty() {
             return Err("未匹配到参考电量，暂时无法确定读取位置。".into());
         }
+        if let Some(kind) = kind {
+            self.draft.component_kind = Some(kind.to_owned());
+        }
         let refs = &mut self.draft.references;
         if self.draft.components != components {
             self.draft.components = components.to_vec();
-            refs.clear();
+            // Reference evidence is keyed by the exact part name, not its slot.
+            // A reorder or a new part must not erase the other parts.
+            refs.retain(|r| components.iter().any(|name| name == label(r)));
         }
         refs.retain(|r| label(r) != component || r["percent"] != percent);
         if refs.iter().filter(|r| label(r) == component).count() >= 4
@@ -181,7 +204,7 @@ impl Task {
                 .collect()
         }
     }
-    fn combine(&self, names: &[String], sources: &[Value]) -> Result<Value> {
+    fn combine(&self, names: &[String], sources: &[Value], kind: Option<&str>) -> Result<Value> {
         let Some(first) = sources.first() else {
             return Err("没有可比对的报告".into());
         };
@@ -192,6 +215,7 @@ impl Task {
         if names.is_empty() {
             src = first.clone()
         } else {
+            check_names(names)?;
             if names.len() != sources.len() {
                 return Err("请选择设备部件".into());
             }
@@ -199,8 +223,14 @@ impl Task {
                 "name":name,"offset":s["offset"],"mask":s["mask"],"min":s["min"],"max":s["max"]
             })).collect::<Vec<_>>());
         }
-        let mut p = field_profile(&self.draft.target, &src);
-        if let Some(k) = group_kind(names) {
+        let selected = kind.or(self.draft.component_kind.as_deref());
+        let mut p = field_profile(&self.draft.target, &src, selected);
+        // Generic labels like Left or TX1 must never override the chosen kind
+        // or a known device type. Retain label hints for untyped receivers.
+        if selected.is_none()
+            && p["kind"] == "other"
+            && let Some(k) = group_kind(names)
+        {
             p["kind"] = json!(k)
         }
         self.validated(&json!({"profile":p}))
@@ -211,7 +241,7 @@ impl Task {
             .iter()
             .map(Evidence::unique)
             .collect::<Option<Vec<_>>>()?;
-        self.combine(&self.draft.components, &sources).ok()
+        self.combine(&self.draft.components, &sources, None).ok()
     }
     pub(super) fn candidates(&self) -> Value {
         let groups = self
@@ -249,11 +279,22 @@ impl Task {
         let r = reports(&self.draft.target)
             .get(position(&args["report"])?)
             .ok_or("候选字段不存在")?;
-        let names: &[&str] = match args["layout"].as_str() {
-            Some("single") => &[],
-            Some("earbuds") => &["Left", "Right"],
-            Some("earbudsCase") => &["Left", "Right", "Case"],
-            Some("dualMic") => &["TX1", "TX2"],
+        let names: Vec<String> = match (args.get("components"), args.get("layout")) {
+            (Some(value), None) => {
+                let names: Vec<String> =
+                    serde_json::from_value(value.clone()).map_err(|_| "请选择设备部件")?;
+                check_names(&names)?;
+                names
+            }
+            (None, None) => vec![],
+            // Compatibility with prompts saved before arbitrary part lists.
+            (None, Some(layout)) => match layout.as_str() {
+                Some("single") => vec![],
+                Some("earbuds") => vec!["Left".into(), "Right".into()],
+                Some("earbudsCase") => vec!["Left".into(), "Right".into(), "Case".into()],
+                Some("dualMic") => vec!["TX1".into(), "TX2".into()],
+                _ => return Err("请选择设备部件".into()),
+            },
             _ => return Err("请选择设备部件".into()),
         };
         let offsets = args["offsets"].as_array().ok_or("请选择设备部件")?;
@@ -271,8 +312,9 @@ impl Task {
                 source
             })
             .collect::<Vec<_>>();
-        let names = names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        Ok(json!({"verified":false,"profile":self.combine(&names,&sources)?}))
+        Ok(
+            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?)?}),
+        )
     }
     pub(super) fn compose(&self, args: &Value) -> Result<Value> {
         let components = args["components"]
@@ -291,7 +333,9 @@ impl Task {
                 .ok_or("候选字段不存在")?;
             sources.push(field["source"].clone());
         }
-        Ok(json!({"verified":false,"profile":self.combine(&names,&sources)?}))
+        Ok(
+            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?)?}),
+        )
     }
     pub(super) fn audit(&self) -> Value {
         let profile = &self.draft.profile;
@@ -442,12 +486,283 @@ mod tests {
             .map(|i| json!({"source":t.draft.sample["fields"][i]["source"],"percent":percent}))
             .collect::<Vec<_>>();
         t.add_reference(
-            percent.into(),
-            &names[role],
-            names,
+            Reference {
+                percent: percent.into(),
+                component: &names[role],
+                components: names,
+                kind: None,
+            },
             &json!({"fields":samples,"truncated":false}),
         )
         .unwrap()
+    }
+
+    fn desktop(t: &mut Task, data: Value, index: usize) {
+        let (component, components) = selection(&data).unwrap();
+        let reading = Reference {
+            percent: data["percent"].as_u64().unwrap(),
+            component: &component,
+            components: &components,
+            kind: super::super::tools::part_kind(&data).unwrap(),
+        };
+        let sample = json!({"fields":[{"source":t.draft.sample["fields"][index]["source"],"percent":reading.percent}],"truncated":false});
+        t.add_reference(reading, &sample).unwrap();
+    }
+
+    #[test]
+    fn every_device_kind_survives_scalar_comparison_index_proposal_and_named_templates() {
+        for k in super::super::tools::KINDS {
+            let mut t = target();
+            t.draft.target["name"] = json!("Wireless Headphones");
+            desktop(&mut t, json!({"percent":80,"kind":k}), 1);
+            desktop(&mut t, json!({"percent":73}), 1);
+            let p = t.matched().unwrap();
+            assert_eq!(p["kind"], k);
+            assert_eq!(t.inspect()["ruleExample"]["kind"], k);
+            assert_eq!(t.inspect()["componentKind"], k);
+            assert_eq!(t.view()["componentKind"], k);
+            assert_eq!(t.validated(&json!({"index":1})).unwrap(), p);
+            assert_eq!(
+                t.template(&json!({"report":0,"offsets":[3]})).unwrap()["profile"],
+                p
+            );
+            assert_eq!(
+                t.propose(&json!({"index":1,"evidence":"documented single level"}))
+                    .unwrap(),
+                p
+            );
+            let wrong = if k == "other" { "mouse" } else { "other" };
+            let mut bad = p.clone();
+            bad["kind"] = json!(wrong);
+            assert!(t.validated(&json!({"profile":bad})).is_err());
+            let one = json!({"report":0,"offsets":[3],"components":["Left"],"kind":k});
+            let named = t.template(&one).unwrap();
+            assert_eq!(named["profile"]["kind"], k);
+            assert_eq!(
+                named,
+                t.compose(&json!({"components":[{"name":"Left","index":1}]}))
+                    .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn keyboard_and_named_receiver_replay_keep_user_order_and_independent_levels() {
+        let mut keyboard = target();
+        desktop(&mut keyboard, json!({"percent":90,"kind":"keyboard"}), 0);
+        desktop(&mut keyboard, json!({"percent":84,"kind":"keyboard"}), 0);
+        let p = keyboard.compare()["profile"].clone();
+        assert_eq!(p["kind"], "keyboard");
+        let frame = "01 AA 54 26 47 07 02 00";
+        let read = keyboard
+            .replay(&json!({"profile":p,"frames":[{"hex":frame,"expect":{"percent":84}}]}))
+            .unwrap();
+        assert_eq!(read["results"][0]["matches"], true);
+        let mut receiver = target();
+        let names = ["茶室鼠标", "Travel Board"];
+        for (i, level) in [(0, 45), (1, 90), (0, 38), (1, 84)] {
+            let data =
+                json!({"percent":level,"component":names[i],"components":names,"kind":"other"});
+            desktop(&mut receiver, data, 1 - i);
+        }
+        let p = receiver.matched().unwrap();
+        assert_eq!(p["kind"], "other");
+        let template = json!({"report":0,"components":names,"offsets":[3,2],"kind":"other"});
+        assert_eq!(receiver.template(&template).unwrap()["profile"], p);
+        let compose =
+            json!({"components":[{"name":names[0],"index":1},{"name":names[1],"index":0}]});
+        assert_eq!(receiver.compose(&compose).unwrap()["profile"], p);
+        let mut reversed = p.clone();
+        reversed["source"]["batteries"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        assert!(receiver.validated(&json!({"profile":reversed})).is_err());
+        let expect = json!({"percent":38,"batteries":[{"name":names[0],"percent":38},{"name":names[1],"percent":84}]});
+        let read = receiver
+            .replay(&json!({"profile":p,"frames":[{"hex":frame,"expect":expect}]}))
+            .unwrap();
+        assert_eq!(read["results"][0]["matches"], true);
+        assert_eq!(
+            receiver
+                .propose(&json!({"profile":p,"evidence":"two independent pairs"}))
+                .unwrap(),
+            p
+        );
+        assert!(receiver.test.is_null());
+    }
+
+    #[test]
+    fn names_and_explicit_offsets_work_for_any_subset_and_order() {
+        let mut task = target();
+        for (names, offsets) in [
+            (json!(["Case"]), json!([4])),
+            (json!(["Left"]), json!([2])),
+            (json!(["Right"]), json!([3])),
+            (json!(["Case", "Left"]), json!([4, 2])),
+            (json!(["Right", "Case", "Left"]), json!([3, 4, 2])),
+            (json!(["主麦"]), json!([4])),
+            (
+                json!(["Channel C", "Channel A", "Channel B"]),
+                json!([4, 2, 3]),
+            ),
+        ] {
+            let kind = if names[0] == "主麦" || names[0] == "Channel C" {
+                "microphone"
+            } else {
+                "headset"
+            };
+            let args = json!({"components":names,"offsets":offsets,"kind":kind,"report":0});
+            assert!(tool_args("template", &args));
+            let built = task.template(&args).unwrap();
+            let indices = names
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, n)| json!({"name":n,"index":offsets[i].as_u64().unwrap()-2}))
+                .collect::<Vec<_>>();
+            let args = json!({"components":indices,"kind":kind});
+            assert!(tool_args("compose", &args));
+            assert_eq!(task.compose(&args).unwrap(), built);
+            assert_eq!(built["profile"]["kind"], kind);
+            for (i, cell) in built["profile"]["source"]["batteries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(cell["name"], names[i]);
+                assert_eq!(cell["offset"], offsets[i]);
+            }
+        }
+        assert_eq!(
+            group_kind(&["TX8".into(), "TX3".into()]),
+            Some("microphone")
+        );
+        for req in [
+            json!({"report":0,"offsets":[1,2],"components":["One"]}),
+            json!({"report":0,"offsets":[1,2],"components":["Left","left"]}),
+            json!({"report":0,"offsets":[1],"components":["   "]}),
+            json!({"report":0,"offsets":[1],"components":["One"],"layout":"single"}),
+            json!({"report":0,"offsets":[1],"components":["One"],"kind":"not-a-kind"}),
+            json!({"report":0,"components":["One"]}),
+            json!({"report":0,"offsets":[1,2]}),
+            json!({"report":0,"components":vec!["a";9],"offsets":vec![1;9]}),
+        ] {
+            assert!(task.template(&req).is_err(), "{req}")
+        }
+        let original = ["Left".into(), "Case".into()];
+        reference(&mut task, &original, 0, 81, &[0]);
+        reference(&mut task, &original, 0, 75, &[0]);
+        reference(&mut task, &original, 1, 36, &[2]);
+        let reordered = ["Case".into(), "Left".into()];
+        reference(&mut task, &reordered, 0, 31, &[2]);
+        let p = task.matched().unwrap();
+        assert_eq!(p["source"]["batteries"][0]["name"], "Case");
+        assert_eq!(p["source"]["batteries"][1]["name"], "Left");
+        let trimmed = ["Left".into()];
+        reference(&mut task, &trimmed, 0, 72, &[0]);
+        assert_eq!(task.component_references().len(), 3);
+        let restored = ["Case".into(), "Left".into()];
+        reference(&mut task, &restored, 0, 29, &[2]);
+        assert!(
+            task.matched().is_none(),
+            "removed part must not inherit stale data"
+        );
+        assert_eq!(task.candidates()["groups"][0]["state"], "needsChange");
+        assert_eq!(task.candidates()["groups"][1]["state"], "unique");
+    }
+
+    #[test]
+    fn eight_custom_mics_save_resume_and_replay_within_task_limits() {
+        let mut t = target();
+        let dir = std::env::temp_dir().join(format!("batteryhub-assist-{}", t.id));
+        let offsets = [9u8, 3, 11, 8, 10, 6, 2, 5];
+        let names = (0..8)
+            .map(|i| format!("采访组第{}号", i + 1))
+            .collect::<Vec<_>>();
+        let base = &mut t.draft.target["reports"][0];
+        base["length"] = json!(16);
+        let fields = offsets
+            .iter()
+            .enumerate()
+            .map(|(i, offset)| {
+                let mut source = channel(base);
+                source["offset"] = json!(offset);
+                source["mask"] = json!(255);
+                source["min"] = json!(0);
+                source["max"] = json!(100);
+                json!({"source":source,"percent":70+i})
+            })
+            .collect::<Vec<_>>();
+        t.draft.sample = json!({"fields":fields,"truncated":false});
+        for (pass, level) in [70, 64].into_iter().enumerate() {
+            for i in 0..8 {
+                let args = json!({"component":names[i],"components":names,"kind":"microphone"});
+                let (part, parts) = selection(&args).unwrap();
+                t.draft.component_kind = super::super::tools::part_kind(&args)
+                    .unwrap()
+                    .map(str::to_owned);
+                let sources = if pass == 0 {
+                    vec![i, (i + 3) % 8]
+                } else {
+                    vec![i]
+                };
+                assert_eq!(part, parts[i]);
+                reference(&mut t, &parts, i, level + i as u8, &sources);
+                if pass == 0 || i < 7 {
+                    assert!(t.matched().is_none())
+                }
+            }
+            t.save_to(&dir).unwrap();
+            let restored = super::super::load_from(&dir).unwrap();
+            assert_eq!(restored.references.len(), (pass + 1) * 8);
+            assert_eq!(restored.components, names);
+            t = Task::new(restored).unwrap();
+            assert_eq!(t.remaining, 24);
+            assert!(t.test.is_null());
+        }
+        std::fs::remove_file(dir.join("pending-device.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        let profile = t.matched().unwrap();
+        assert_eq!(profile["kind"], "microphone");
+        assert_eq!(t.view()["componentKind"], "microphone");
+        assert_eq!(
+            t.view()["componentReferences"].as_array().unwrap().len(),
+            16
+        );
+        let a = json!({"report":0,"components":names,"offsets":offsets});
+        assert_eq!(t.template(&a).unwrap()["profile"], profile);
+        let b = json!({"components":names.iter().enumerate().map(|(i,n)|json!({"name":n,"index":i})).collect::<Vec<_>>()});
+        assert_eq!(t.compose(&b).unwrap()["profile"], profile);
+        let args = json!({"profile":profile,"evidence":"eight independent reference pairs"});
+        assert!(super::super::tool_args("propose", &args));
+        assert!(args.to_string().len() < 8192);
+        assert_eq!(t.propose(&args).unwrap(), profile);
+        let mut packet = [0u8; 16];
+        packet[0] = 1;
+        for (i, at) in offsets.iter().enumerate() {
+            packet[usize::from(*at)] = 64 + i as u8;
+        }
+        let hex = packet
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let frame = json!({"hex":hex,"expect":{"percent":64}});
+        let replay = json!({"profile":profile,"frames":vec![frame;8]});
+        assert!(replay.to_string().len() < 8192);
+        let simulated = t.replay(&replay).unwrap();
+        for r in simulated["results"].as_array().unwrap() {
+            assert_eq!(r["matches"], true);
+            assert_eq!(r["batteries"].as_array().unwrap().len(), 8);
+            for (i, n) in names.iter().enumerate() {
+                assert_eq!(r["batteries"][i]["name"], *n);
+                assert_eq!(r["batteries"][i]["percent"], 64 + i);
+            }
+        }
+        assert!(t.test.is_null());
+        assert_eq!(t.remaining, 24);
     }
 
     #[test]

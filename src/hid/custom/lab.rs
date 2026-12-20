@@ -38,17 +38,138 @@ fn fixture(kind: &str) -> Result<Value> {
         }
         _ => return Err("未知的示例设备".into()),
     };
-    let packets = frames
+    Ok(json!({"json":profile,"packets":hex_packets(&frames),"expected":expected}))
+}
+
+fn hex_packets<T: AsRef<[u8]>>(frames: &[T]) -> Vec<String> {
+    frames
         .iter()
         .map(|bytes| {
             bytes
+                .as_ref()
                 .iter()
                 .map(|b| format!("{b:02X}"))
                 .collect::<Vec<_>>()
                 .join(" ")
         })
-        .collect::<Vec<_>>();
-    Ok(json!({"json":profile,"packets":packets,"expected":expected}))
+        .collect()
+}
+
+/// Build a fictional report, never an altered recording. A distinct ID keeps
+/// the editor from filling in the recorded LARK or stock earbud test packet.
+/// Eight slots and the same flag offsets leave space to add parts later.
+fn synthetic(example: &str, components: &Value, data: &Value) -> Result<Value> {
+    const REPORT_ID: u8 = 0x31;
+    const LENGTH: usize = 14;
+    const LEVELS: [u8; 8] = [96, 84, 72, 60, 48, 36, 24, 12];
+    const ONLINE: usize = 10;
+    const CHARGE: usize = 11;
+    const FULL: usize = 12;
+    const MUTE: usize = 13;
+    let kind = match example {
+        "custom" => data
+            .get("kind")
+            .map_or(Ok("other"), |v| v.as_str().ok_or("设备类型无效"))?,
+        "dual-mic" => "microphone",
+        "earbuds" => "headset",
+        _ => return Err("未知的示例设备".into()),
+    };
+    let (name, device_kind, pid, mode, page, interval) = match kind {
+        "headset" => ("Earbuds", kind, 0xc001, "feature", 0xff01, 10),
+        "microphone" => ("Microphones", kind, 0xc002, "input", 0xff90, 3),
+        "gamepad" => ("Controller", kind, 0xc001, "input", 0xff01, 10),
+        _ => ("Custom device", kind, 0xc001, "feature", 0xff01, 10),
+    };
+    let microphones = kind == "microphone";
+    let names = components
+        .as_array()
+        .filter(|v| (1..=LEVELS.len()).contains(&v.len()))
+        .ok_or("部件数量应为 1 至 8 个")?;
+    // Keep each simulated report field with its part when the user reorders
+    // the display. The CLI defaults to consecutive slots in insertion order.
+    let invalid = "示例位置必须与部件一一对应";
+    let slots: Vec<usize> = match data.get("slots") {
+        Some(items) => serde_json::from_value(items.clone()).map_err(|_| invalid)?,
+        None => (0..names.len()).collect(),
+    };
+    if slots.len() != names.len() {
+        return Err(invalid.into());
+    }
+    let numbered_mic = |s: &str| {
+        matches!(
+            s.trim().to_ascii_uppercase().as_bytes(),
+            [b'T', b'X', b'1'..=b'8']
+        )
+    };
+    let has_mic = names.iter().filter_map(Value::as_str).any(numbered_mic);
+    let mut all = 0u8;
+    let mut mics = 0u8;
+    let mut parts = Vec::with_capacity(names.len());
+    for (&index, label) in slots.iter().zip(names) {
+        if index >= LEVELS.len() || all & (1 << index) != 0 {
+            return Err(invalid.into());
+        }
+        all |= 1 << index;
+        // State::apply checks these names for uniqueness with the same rules
+        // as a real profile. Check controls before trimming the label.
+        let label = label
+            .as_str()
+            .filter(|s| super::valid_label(s, 24))
+            .ok_or("部件名称需为 1 至 24 个字符，不能含控制字符或重复")?;
+        let flag = |offset: usize| json!({"offset":offset,"mask":1u8 << index});
+        let mut part = json!({
+            "name":label.trim(),"offset":index + 2,"mask":255,"min":0,"max":100,
+            "online":flag(ONLINE),"charge":flag(CHARGE),"full":flag(FULL)
+        });
+        if microphones
+            && (example != "custom" || !has_mic || numbered_mic(label))
+            && !matches!(
+                label.trim().to_ascii_lowercase().as_str(),
+                "left" | "right" | "case"
+            )
+        {
+            mics |= 1 << index;
+            part["mute"] = flag(MUTE);
+        }
+        parts.push(part);
+    }
+    let profile = json!({"name":name,"kind":device_kind,"intervalSec":interval,"source":{
+        "type":mode,"vid":0x1234,"pid":pid,"usagePage":page,"usage":1,
+        "reportId":REPORT_ID,"length":LENGTH,"prefix":[170],"connection":"2.4g",
+        "batteries":parts
+    }});
+    let frame = |online: u8, full: bool| {
+        let mut bytes = [0xff; LENGTH];
+        bytes[0] = REPORT_ID;
+        bytes[1] = 0xaa;
+        for (i, &level) in LEVELS.iter().enumerate() {
+            if online & (1 << i) != 0 {
+                bytes[2 + i] = if full { 100 } else { level };
+            }
+        }
+        bytes[ONLINE] = online;
+        bytes[CHARGE] = if full { 0 } else { online & 2 };
+        bytes[FULL] = if full { online } else { 0 };
+        bytes[MUTE] = if full { 0 } else { online & mics & 1 };
+        bytes
+    };
+    let partial = all & !(1 << slots[names.len() - 1]);
+    let frames = [
+        frame(all, false),
+        frame(partial, false),
+        frame(all, true),
+        frame(0, false),
+    ];
+    let lowest = |mask: u8| {
+        slots
+            .iter()
+            .filter(|&&i| mask & (1 << i) != 0)
+            .map(|&i| i32::from(LEVELS[i]))
+            .min()
+            .unwrap_or(-1)
+    };
+    let expected = [lowest(all), lowest(partial), 100, -1];
+    Ok(json!({"profile":profile,"packets":hex_packets(&frames),"expected":expected}))
 }
 
 fn serialize(records: &[Record]) -> Result<Vec<u8>> {
@@ -56,9 +177,11 @@ fn serialize(records: &[Record]) -> Result<Vec<u8>> {
 }
 
 pub(super) fn run(data: Value) -> Result<Value> {
-    let input = match data.get("example").and_then(Value::as_str) {
-        Some(kind) => fixture(kind)?,
-        None => data,
+    let input = match (data.get("example"), data.get("components")) {
+        (Some(Value::String(kind)), Some(names)) => synthetic(kind, names, &data)?,
+        (Some(Value::String(kind)), None) => fixture(kind)?,
+        (None, None) => data,
+        _ => return Err("未知的示例设备".into()),
     };
     let packets = input["packets"]
         .as_array()
@@ -134,6 +257,80 @@ mod tests {
         assert_eq!(mic["readings"][1]["batteries"][0]["muted"], true);
         assert_eq!(mic["readings"][1]["batteries"][1]["charging"], true);
         assert_eq!(mic["readings"][0]["batteries"][1]["online"], false);
+    }
+
+    #[test]
+    fn custom_replay_accepts_all_device_kinds_and_named_components() {
+        for kind in [
+            "mouse",
+            "keyboard",
+            "gamepad",
+            "headset",
+            "microphone",
+            "speaker",
+            "phone",
+            "other",
+        ] {
+            let replay =
+                run(json!({"example":"custom","kind":kind,"components":["Main"]})).unwrap();
+            assert_eq!(replay["profile"]["kind"], kind);
+            assert_eq!(replay["levels"], json!([96, -1, 100, -1]));
+            assert_eq!(
+                replay["readings"][0]["batteries"][0]["muted"],
+                kind == "microphone"
+            );
+        }
+        let combo = run(json!({"example":"custom","components":["键盘","鼠标"]})).unwrap();
+        assert_eq!(combo["profile"]["kind"], "other");
+        assert_eq!(combo["levels"], json!([84, 96, 100, -1]));
+        assert!(run(json!({"example":"custom","kind":"unknown","components":["Main"]})).is_err());
+    }
+
+    #[test]
+    fn reordering_simulated_parts_does_not_move_fields_or_flags() {
+        let mut data =
+            json!({"example":"dual-mic","components":["Right","TX1","Case"],"slots":[2,1,0]});
+        let r = run(data.clone()).unwrap();
+        assert_eq!(r["levels"], json!([72, 72, 100, -1]));
+        let b = &r["profile"]["source"]["batteries"];
+        assert_eq!(b[0]["offset"], 4);
+        assert_eq!(b[1]["charge"]["mask"], 2);
+        assert_eq!(b[2]["offset"], 2);
+        assert!(b[2].get("mute").is_none());
+        assert_eq!(r["readings"][1]["batteries"][2]["online"], false);
+        for invalid in [
+            json!([1, 2]),
+            json!([1, 2, 1]),
+            json!([0, 1, 8]),
+            json!([-1, 2, 3]),
+        ] {
+            data["slots"] = invalid;
+            assert!(run(data.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_component_lists_never_fall_back_to_a_recording() {
+        for components in [
+            Value::Null,
+            json!("TX1"),
+            json!([]),
+            json!(vec!["A"; 9]),
+            json!(["A", false]),
+            json!([""]),
+            json!(["   "]),
+            json!(["TX1", " tx1 "]),
+            json!(["a".repeat(25)]),
+            json!(["\u{202e}"]),
+            json!(["TX1\n"]),
+        ] {
+            assert!(
+                run(json!({"example":"dual-mic","components":components})).is_err(),
+                "{components}"
+            );
+        }
+        assert!(run(json!({"example":"unknown","components":["a"]})).is_err());
+        assert!(run(json!({"components":["a"]})).is_err());
     }
 
     #[test]

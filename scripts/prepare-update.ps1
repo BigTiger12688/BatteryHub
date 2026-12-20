@@ -82,6 +82,20 @@ if ($Action -eq 'prepare') {
 }
 
 $assets = @($file, $metadata)
+# Portable downloads are separate from the signed installer used by the updater.
+if ($Product -eq 'software') {
+    $zipName = "BatteryHub-$version-windows-$arch.zip"
+    $zipFile = Join-Path $Directory $zipName
+    if ($Action -eq 'prepare') {
+        Copy-Item -LiteralPath (Join-Path $root "dist/$zipName") -Destination $zipFile
+        Copy-Item -LiteralPath (Join-Path $root "dist/$zipName.sha256") -Destination "$zipFile.sha256"
+    }
+    $zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipFile).Hash.ToLowerInvariant()
+    if ([IO.File]::ReadAllText("$zipFile.sha256", $utf8).TrimEnd() -cne "$zipHash  $zipName") {
+        throw 'Portable archive checksum or filename mismatch.'
+    }
+    $assets += @($zipFile, "$zipFile.sha256")
+}
 if ($Action -ne 'prepare') {
     if ($Action -eq 'sign') {
         . (Join-Path $PSScriptRoot 'update-keys.ps1')

@@ -8,11 +8,12 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 
 | What you have | Where to start |
 | --- | --- |
-| No new device, but you want to try earbuds or dual microphones | [Test without hardware](#test-without-hardware) |
+| No receiver, but you want to try a keyboard or combine several parts | [Test without hardware](#test-without-hardware) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
-| Documented positions and flags for several batteries on one report | [Connect a real device with a template](#connect-a-real-device-with-a-template) |
+| Known offsets and flags for batteries in a single report | [Choose parts for a real device](#choose-parts-for-a-real-device) |
 | An AI client or access to a model API | [Get help from AI](#get-help-from-ai) |
 | An exact percentage in the manufacturer's app or on the device | [Find the battery field with two readings](#find-the-battery-field-with-two-readings) |
+| You want to find a profile for your model or share one you tested | [Community profiles](#community-profiles) |
 | A BatteryHub profile for the same model and receiver revision | [Import one profile](#import-one-profile) |
 | Protocol documentation, or an interest in trying sample data | [Example 1. Read a percentage](#example-1-read-a-percentage) and [Example 2. Read a battery level](#example-2-read-a-battery-level) |
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
@@ -22,9 +23,27 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 
 ## Test without hardware
 
-### Check the results in the app
+### Build your own set of parts
 
-Open **Custom devices** and select **Try sample devices** beside **Import profile**. This works even with no available receiver. BatteryHub saves a profile in memory, reloads it, tests the readings and checks that monitoring can be enabled. Samples stay out of your dashboard.
+Open **Custom devices → Build your own**, or select **Build your own** under **Try sample devices**. You can practice without a receiver or an AI service.
+
+Choose a **Device type**. The default is **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone. Only Headset shows the Left, Right and Case buttons. Only Microphone shows the microphone count.
+
+**For any type, select Add battery or enter a name and select Add part.** A report can contain **one to eight parts**. Give each part a unique name. You can remove individual parts and change their order.
+
+| What to try | What to do | What to check in the sample |
+| --- | --- | --- |
+| One keyboard | Choose **Keyboard**, select **Add battery** and keep just one battery. | The level appears while the battery is online and clears when it goes offline. |
+| Keyboard and mouse | Choose **Other**. Enter “Keyboard” and select **Add part**. Repeat with “Mouse”. | Starting from an empty list gives 96% and 84%. When the mouse goes offline, the lowest level rises to 96%. |
+| Main and spare batteries | Choose **Controller** or **Speaker** and add two parts named “Main” and “Spare”. | Use the arrows to change the order. Each level stays with its part. |
+| Four microphones | Choose **Microphone** and set **Microphone count** to 4. Keep only TX1 through TX4. | With all four online, the levels are 96%, 84%, 72% and 60%. When the last microphone goes offline, the lowest level rises to 72%. |
+| Charging case with an optional right earbud | Choose **Headset**, select only **Case**, then add **Right**. | The list grows from one part to two. Select **Right** again to remove it. You can add and remove **Left** independently, too. |
+
+BatteryHub generates sample reports, saves the profile in memory, reloads it, tests the readings and checks that monitoring can be enabled. Sample devices stay out of your dashboard. For real hardware, you choose the names and display order. **The receiver’s protocol determines the battery offsets.**
+
+### Check two fixed examples
+
+Under **Try sample devices**, choose either example below. Each uses a fixed set of reports so you can repeat the same test.
 
 | Sample and profile | Select each scenario | Expected tray level |
 | --- | --- | --- |
@@ -37,7 +56,27 @@ Open **Custom devices** and select **Try sample devices** beside **Import profil
 
 ### Repeat the test in PowerShell
 
-Open PowerShell in the folder containing `BatteryHub.exe`. These commands need no USB device, AI service or task ID. They show the lowest level in each frame and the individual batteries in the first frame.
+Open PowerShell in the folder containing `BatteryHub.exe`. Send `"example":"custom"` to `profile-lab --stdin`. Use `kind` for the [device type](#field-reference) and `components` for the part names and order. The default `kind` is `other`. These examples simulate a keyboard, four microphones, then a charging case with the right earbud.
+
+```powershell
+$one = '{"example":"custom","kind":"keyboard","components":["Main"]}'
+$keyboard = $one | .\BatteryHub.exe profile-lab --stdin | Out-String | ConvertFrom-Json
+$keyboard.levels -join ', '
+
+$four = '{"example":"dual-mic","components":["TX1","TX2","TX3","TX4"]}'
+$mics = $four | .\BatteryHub.exe profile-lab --stdin | Out-String | ConvertFrom-Json
+$mics.readings[0].batteries | Format-Table name, percent, online, charging, muted
+$mics.levels -join ', '
+
+$pair = '{"example":"earbuds","components":["Case","Right"]}'
+$parts = $pair | .\BatteryHub.exe profile-lab --stdin | Out-String | ConvertFrom-Json
+$parts.readings[0].batteries | Format-Table name, percent, online, charging
+$parts.levels -join ', '
+```
+
+Expect `96, -1, 100, -1` for the keyboard, `60, 72, 100, -1` for the four mics and `84, 96, 100, -1` for the case and right earbud. The four values show the lowest level with all parts online, the last part offline, all parts fully charged and all parts offline. A value of `-1` means there is no valid reading, as when the keyboard’s only battery goes offline.
+
+Use `earbuds` or `dual-mic` without `components` to replay the two fixed examples from the table above.
 
 ```powershell
 $buds = .\BatteryHub.exe profile-lab earbuds | Out-String | ConvertFrom-Json
@@ -47,7 +86,7 @@ $mic = .\BatteryHub.exe profile-lab dual-mic | Out-String | ConvertFrom-Json
 $mic.levels
 ```
 
-Expect `38, 24, 100, -1` for earbuds and `96, 18, 0, -1` for microphones. The value `-1` means no valid reading. Check that `isolated` is true. The `enabled` flag applies only to the in-memory test.
+For the fixed examples, expect `38, 24, 100, -1` for earbuds and `96, 18, 0, -1` for microphones. Check that `isolated` is true. The `enabled` flag applies only to the in-memory test.
 
 To check your own profile, use the result of `Get-Content -LiteralPath '.\my-profile.json' -Raw -Encoding UTF8 | ConvertFrom-Json` in place of `$buds.profile`. Supply 1–32 complete hexadecimal reports in `packets`, including the report ID. The optional `expected` array checks the lowest level in each frame. The command fails if any value differs.
 
@@ -82,7 +121,9 @@ Both options can [check evidence for each part, combine fields, replay examples 
 
 ### Read a reference level from the manufacturer's app
 
-1. For a single reading, choose **Auto-detect → Compare readings → Single battery**. Open the device details in the manufacturer's app. Make sure only one battery percentage is visible. Recognizable text includes “Battery level 75%” and “电池电量 75%”.
+Window comparison works only in single-battery mode. For named parts, [compare each reading manually](#compare-individual-parts). If **Compare with window** stays disabled after switching back to a single battery, enter the current percentage and select **Compare once**. A successful match clears previous part references and makes window comparison available.
+
+1. In **Auto-detect → Compare readings**, leave the parts list empty for a single battery. If you have already selected parts, choose **Switch to single battery**. Open the device details in the manufacturer’s app. Make sure only one clearly labeled battery percentage is visible, such as “Battery level 75%”.
 2. In BatteryHub, select **Compare readings** and then **Compare with window**. **Switch to the manufacturer's window within 5 seconds.** At the end of the countdown, BatteryHub selects the foreground window and its process. After the first successful check, you can use other apps. Keep the selected window open and unminimized.
 3. BatteryHub uses Windows accessibility features locally to read visible, static text outside password fields. It accepts only a single whole-number percentage clearly labeled as a battery level. It does not save the window title, upload the full window text or take screenshots. It checks about once a minute and compares again only when the reading changes to a different nonzero percentage. Select **Stop comparison** at any time.
 4. Comparison may stop if the window closes or changes identity, multiple battery levels appear, the task expires or the app draws the level as an image. You can enter the visible percentage yourself. Avoid granting administrator privileges just to keep the comparison running.
@@ -107,9 +148,9 @@ Input reads only the selected vendor-defined report. BatteryHub does not listen 
 
 If the manufacturer's app shows separate percentages, BatteryHub can look for each part independently. All parts must share **one directly readable report**. Separate report IDs cannot be combined into a single profile.
 
-1. In **Custom devices**, select **Auto-detect** beside the receiver, then **Compare readings**. Choose **Left and right** for earbuds, **Earbuds and case** if you can also check the case or **Dual microphones** for two transmitters.
-2. Select the left earbud and enter its current whole-number percentage from 1 to 100. Select **Compare once**. Repeat for the right earbud and the case, or select TX1 and TX2 separately for microphones. The numbers only help identify the fields.
-3. Wait for each level to change. **Every part needs at least two distinct readings.** For example, Left goes from 84% to 81%, Right from 38% to 44% and Case from 71% to 69%. If both earbuds stay at the same level, try using one at a time. Pause the task if the case needs more time. The first successful comparison in a different group clears the old group's readings.
+1. Under **Custom devices**, select **Auto-detect** beside your receiver and open **Compare readings**. Choose a device type and add only parts whose percentages you can check independently. For a shared receiver, choose **Other** and add “Keyboard” and “Mouse”. If a headset reports just the case and the right earbud, choose **Headset** and add only those two.
+2. Select a part, enter its current whole-number percentage from 1 to 100 and choose **Compare once**. For a case at 71% and a right earbud at 38%, select Case and compare 71, then select Right and compare 38.
+3. Wait for each level to change. **Every part needs at least two distinct readings.** For example, the case might drop from 71% to 69% while the right earbud charges from 38% to 44%. Pause the task if a level takes longer to change. After a list change, the next comparison keeps readings for parts with matching names. Collect new readings for parts you add or rename.
 4. When every part has a unique match, BatteryHub combines the fields and reads them together. Check each result before choosing **Confirm and monitor**. Comparison identifies battery levels only. To set connection, charging or mute flags, use the documented bit positions in **Advanced** and test again.
 
 ## Find the battery field with two readings
@@ -140,12 +181,28 @@ Bytes 2 and 3 both start at 75. Only byte 2 follows the battery level down to 71
 
 Comparison checks the full byte and the low seven bits, using masks `FF` and `7F` respectively. A device may use the top bit for another status. Never assume it means charging. Consult the protocol if the battery uses four bars, 16 levels, millivolts or multiple bytes. Empty fields often contain zeros, so comparison requires nonzero readings. Monitoring supports a genuine 0%.
 
-## Connect a real device with a template
+## Choose parts for a real device
 
-1. **Start with the receiver.** Go to **Custom devices → Advanced** and select your receiver. In **Find battery level**, select an earbud or microphone template. For other combinations, select **Custom parts** and adjust the list with **Add part** and **Remove part**. You can also start from **Edit this template** in a sample.
-2. **Select a report.** Expand **Receiver and report** and select the actual **Battery report**. Check the VID, PID, usage page, usage, report type, ID and total length. Switching a sample to a shorter report clears its flags. Changing the device IDs alone cannot confirm where the levels are stored.
-3. **Set each field.** Select each part, supply a name and enter the byte position. Expand **Encoding, range and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
+1. **Choose the parts.** Go to **Custom devices → Advanced**, select your receiver and choose **Build your own**. Choose a device type, then select **Add battery** or enter a name to add a custom part. Use the arrows to adjust the order. You can also start with **Edit this template** in a sample.
+2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are for practice. Check the actual protocol for each field.
+3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, range and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
 4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual percentages, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
+
+## Community profiles
+
+[Browse shared profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell) · [Share my profile](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell)
+
+### Use a shared profile
+
+1. Search GitHub Discussions for the brand and exact model. Check the receiver revision, connection, VID, PID and report ID. Even the same model can send different data with another receiver.
+2. Copy only the JSON code block, from the opening `{` to the final `}`. In BatteryHub, open **Custom devices → Import profile**, paste into **Profile JSON** and select **Validate and import**. You can skip all attachments.
+3. Check each part using the [import steps](#import-one-profile). Connect the device, select **Save and test** and compare the readings with the display or vendor app. When the level changes, select **Read once** again. If the profile includes a charging flag, test it with the cable plugged in and unplugged. [Enable monitoring](#save-and-verify) only if the readings agree. Otherwise, keep the rule disabled and reply to the original post with your model, connection and the discrepancy.
+
+### Share a profile you tested
+
+1. Open **Custom devices → My rules**. Select **Copy profile** beside the device you tested. Copy one profile at a time and keep the interface details in `source`.
+2. Review the copy in a local text editor. Replace personal names and account details in device and part names with generic labels. Remove serial numbers, device addresses, local paths and keys. Keep your full `profiles.json` private. Do not upload logs, executables, scripts or archives.
+3. Sign in to GitHub and select [Share my profile](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell). Put the brand, model and connection in the title. Fill in the interface details, readings you verified and any untested features. Paste the single JSON object and review it before posting. Your GitHub username is public on the post. Sharing does not automatically add the profile to the official library.
 
 ## Import one profile
 
@@ -233,7 +290,7 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 | Field | Meaning | Where to find it or what to enter |
 | --- | --- | --- |
 | Device name `name` | Name on the Dashboard | Choose 1–64 characters. Exclude line breaks and other control characters. |
-| Device type `kind` | Controls the icon and category without changing how BatteryHub reads the device | `mouse`, `keyboard`, `headset`, `gamepad`, `microphone`, `speaker`, `phone` or `other` |
+| Device type `kind` | Sets the icon and shortcuts for adding parts. The device’s protocol determines how to read its battery. | `mouse`, `keyboard`, `headset`, `gamepad`, `microphone`, `speaker`, `phone` or `other` |
 | Read interval `intervalSec` | Time between battery checks | 3–3600 seconds. The desktop app checks for due rules every 3 seconds, so a read may occur slightly later. Longer intervals wake devices less often. |
 | Report type `source.type` | How to request the report | Select `feature` or `input` based on the documentation or available reports. |
 | Vendor ID `source.vid` | Manufacturer | Filled in from the device, for example `1234`. |
@@ -249,7 +306,8 @@ For several batteries in one report, put the individual fields in `source.batter
 
 | Field | How to use it |
 | --- | --- |
-| `name` | Use 1–8 parts with distinct names of 1–24 characters each. Use `Left`, `Right` and `Case` for earbuds, or `TX1` and `TX2` for microphones. |
+| `name` | Use 1–8 parts per report. Each name must contain 1–24 characters and be unique regardless of case. Choose your own names such as “Keyboard”, “Mouse” or “Main battery”. Each part uses its own `offset` wherever it appears in the array. |
+| `role` | Optional. Choose `microphone` (repeatable), `Left`, `Right` or `Case`. If omitted, BatteryHub recognizes the names `TX1` through `TX8`, `Left`, `Right` and `Case`. When you rename `TX1` to “Host” in the editor, keep its `microphone` role so it still counts as a microphone. |
 | `offset`, `encoding` | Count from the report ID at byte 0. The level must start after the prefix. Default `u8` reads one byte. Use `u16le` or `u16be` for two consecutive bytes in little-endian or big-endian order. |
 | `mask`, `min`, `max`, `inverted` | Select contiguous bits. For ordinary percentages use `255`, `0` and `100` in JSON. A full 16-bit mask is `65535`. Set `inverted` to `true` for a reversed scale. |
 | `online`, `charge`, `full`, `mute` | Configure each state separately with `offset`, a single-bit `mask` and optional `inverted`. For example, `"online":{"offset":5,"mask":2}` means the part is online when bit 1 of byte 5 is set, counting bits from 0. Fields cannot share bits. |

@@ -1,43 +1,47 @@
-<p align="center">
-  <img src="icons/128x128.png" width="76" alt="BatteryHub">
-</p>
-
 <h1 align="center">BatteryHub</h1>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 Online docs</a></p>
 
-<p align="center"><strong>One tray icon tells you which wireless device needs a charge.</strong></p>
-
 <p align="center">
-  BatteryHub is a free Windows battery monitor for Bluetooth and 2.4 GHz wireless devices.<br>
-  Built-in drivers cover <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> across keyboards, mice, headphones, controllers and wireless microphones.<br>
-  Can’t find yours? Try <a href="docs/custom-devices.en.md"><strong>adding a custom USB device</strong></a> without writing code or reinstalling.
+  <a href="https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell"><strong>🧩 Community profiles</strong></a> ·
+  <a href="https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell">Share a profile</a> ·
+  <a href="docs/custom-devices.en.md">Custom device guide</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><strong>⬇ Windows x64</strong></a> ·
+  <a href="docs/custom-devices.en.md"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
+</p>
+
+<p align="center">
+  A free, open-source Windows battery monitor for Bluetooth and 2.4 GHz devices. <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> built in.<br>
+  Can’t find your model? Try a community profile or <strong>create your own</strong> for a USB device that reports battery levels.<br>
+  From a keyboard and mouse combo to a set of wireless mics, name, reorder and track each battery separately.
+</p>
+
+<p align="center">
+  <a href="https://bigtiger12688.github.io/BatteryHub/en/download.html"><strong>⬇ Windows x64</strong></a> ·
   <a href="docs/devices.en.md">🔎 Find a model</a> ·
   <a href="docs/help.en.md">📖 Help</a> ·
   <a href="src/lang/README.en.md">🌐 26 languages</a>
 </p>
 
-<p align="center">
-  <a href="docs/screenshots-en/dashboard.png"><img src="docs/screenshots-en/dashboard.png" width="49%" alt="Light dashboard with six devices"></a>
-  <a href="docs/screenshots-en/dashboard-dark.png"><img src="docs/screenshots-en/dashboard-dark.png" width="49%" alt="Dark dashboard with two microphone battery levels"></a>
-</p>
-
 ## 🌟 Highlights
 
+- 🧩 **[Add custom devices](docs/custom-devices.en.md)** — Import a community profile or compare readings with the vendor app. Map up to eight batteries in one report, with optional AI assistance, then test on your device before enabling.
 - 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
 - 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
 - 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
 - 📈 **Up to 30 days of history**　Review charging sessions, compare two devices and estimate remaining runtime from your discharge history.
-- 🧩 **Custom USB devices**　Try automatic detection, compare readings with the manufacturer's app, import a profile or ask your own AI client to help verify a rule.
 - 🔒 **Works offline**　Monitor devices, check your history and read the guide without an account. The app and device library update independently.
 
 ## 🖥️ Which device needs charging?
+
+<p align="center">
+  <a href="docs/screenshots-en/dashboard.png"><img src="docs/screenshots-en/dashboard.png" width="49%" alt="Light dashboard with six devices"></a>
+  <a href="docs/screenshots-en/dashboard-dark.png"><img src="docs/screenshots-en/dashboard-dark.png" width="49%" alt="Dark dashboard with two microphone battery levels"></a>
+</p>
 
 Just before you go live, one microphone has **96%** left and the other has **18%**. The tray icon reflects the lower reading. Hover to see that it’s **TX1**.
 
@@ -58,8 +62,8 @@ Choose a Windows x64 download from [GitHub Releases](https://github.com/BigTiger
 
 | Download | How to use it |
 | --- | --- |
-| 📦 [Installer · EXE](https://github.com/BigTiger12688/BatteryHub/releases/latest) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
-| 🗂️ [Portable · ZIP](https://github.com/BigTiger12688/BatteryHub/releases/latest) | Download the `.zip` file, extract it to its own folder and run `BatteryHub.exe`. |
+| 📦 [Installer · EXE](https://bigtiger12688.github.io/BatteryHub/en/download.html#installer) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
+| 🗂️ [Portable · ZIP](https://bigtiger12688.github.io/BatteryHub/en/download.html#portable) | Download the `.zip` file, extract it to its own folder and run `BatteryHub.exe`. |
 
 1. Connect your Bluetooth device in Windows or plug in its 2.4 GHz receiver.
 2. Launch BatteryHub, wake the device and press `F5` to refresh.
@@ -81,22 +85,25 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 ## 🧩 Add an unlisted device
 
-**No spare hardware?** Open **Custom devices → Try sample devices**. Switch between earbuds with a charging case and two wireless microphones. Watch the tray level change as parts go offline, then open the template in the editor.
+**One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part. [Try it without hardware](docs/custom-devices.en.md#test-without-hardware).
 
-A custom profile can read up to **eight batteries from one report**. Each part can have its own connection, charging, full and mute indicators.
+Arrange **one to eight parts per report** in any order. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 
 Open **Custom devices**, plug in your receiver, select it and start **Auto-detect**. If the battery field is still unclear, choose the option that matches what you have.
 
 | What you have | Where to start | Next step |
 | --- | --- | --- |
-| A reading on a screen or in the manufacturer's app | [Compare readings](docs/help.en.md#compare-readings) | Compare two different levels to rule out a coincidental match. |
-| A shared profile | [Import a profile](docs/custom-devices.en.md) | Import the JSON, confirm the model and test the reading. |
+| A reading on a screen or in the manufacturer's app | [Compare readings](docs/custom-devices.en.md#compare-individual-parts) | Add only the parts you can check. Compare two different readings for each one. |
+| Documented battery fields | [Advanced](docs/custom-devices.en.md#choose-parts-for-a-real-device) | Choose the parts, set their offsets and flags, then test a live reading. |
+| A shared profile | [Import a profile](docs/custom-devices.en.md#import-one-profile) | Import the JSON, confirm the model and test the reading. |
 | An API key | [Built-in AI](docs/ai.en.md) | Choose OpenAI Chat Completions, Responses, Anthropic Messages or Gemini. |
 | An AI client with access to your computer | [My AI client](docs/help.en.md#my-ai-client) | Copy the prompt and let the client use the local CLI or MCP tools. |
 
+### Build your own · Keyboard and mouse / Four microphones
+
 <p align="center">
-  <a href="docs/screenshots-en/custom.png"><img src="docs/screenshots-en/custom.png" width="49%" alt="Left and right earbud levels and the charging case"></a>
-  <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Two wireless microphones with independent mute and charging status"></a>
+  <a href="docs/screenshots-en/custom.png"><img src="docs/screenshots-en/custom.png" width="49%" alt="Light mode with Other selected and separate batteries named Keyboard and Mouse" title="Build your own · Keyboard and mouse"></a>
+  <a href="docs/screenshots-en/custom-dark.png"><img src="docs/screenshots-en/custom-dark.png" width="49%" alt="Dark mode with battery levels for four wireless microphones, TX1 through TX4" title="Build your own · Four wireless microphones"></a>
 </p>
 
 Confirm the reading before turning on monitoring. Custom profiles require a readable USB HID report. If the manufacturer’s app has no reading, [check what the hardware reports](docs/help.en.md#no-battery-level-in-the-manufacturers-app) before exploring [firmware options](docs/help.en.md#building-firmware).

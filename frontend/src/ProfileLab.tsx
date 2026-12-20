@@ -7,25 +7,28 @@ import {
   Headphones,
   Mic,
   MicOff,
+  LayoutGrid,
   PlugZap,
   SlidersHorizontal,
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { call, type Cell, type Device } from "./model"
 import { copy } from "./clipboard"
-import { localizeMessage, localeCode, t } from "./i18n"
+import { PartsPicker, say, buildTitle, deviceKinds, partName, partLimit, resolveNames } from "./PartsPicker"
+import { localizeMessage, t } from "./i18n"
 import "./profile-lab.css"
 
-export const say = (zh: string, en: string, tw: string) =>
-  localeCode() === "zh-CN" ? zh : localeCode() === "zh-TW" ? tw : en
-export const partName = (name: string) =>
-  name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
-export const earParts = ["Left", "Right", "Case"]
-export const micParts = ["TX1", "TX2"]
 export const labTitle = () => say("试用示例设备", "Try sample devices", "試用範例裝置")
 export const earsTitle = () => say("左右耳与充电盒", "Earbuds and case", "左右耳與充電盒")
 export const micsTitle = () => say("双麦克风", "Dual microphones", "雙麥克風")
-export type Example = "earbuds" | "dual-mic"
+export type Example = "earbuds" | "dual-mic" | "custom"
+export type LabSelection = {
+  example: Example
+  index: number
+  components: string[]
+  slots?: number[]
+  kind?: string
+}
 type Result = { profile: unknown; packets: string[]; readings: Device[]; levels: number[]; enabled: boolean }
 export function PartLevels({ cells }: { cells: Cell[] }) {
   return (
@@ -66,17 +69,23 @@ export function ProfileLab({
   initial,
 }: {
   back: () => void
-  edit: (profile: unknown, packet: string, example: Example, index: number) => void
-  initial?: { example: Example; index: number }
+  edit: (profile: unknown, packet: string, selection: LabSelection) => void
+  initial?: LabSelection
 }) {
   const [example, select] = useState<Example>(initial?.example ?? "earbuds")
+  const [components, setComponents] = useState<string[]>(initial?.components ?? [])
+  const [slots, setSlots] = useState<number[]>(initial?.slots ?? [])
+  const [kind, setKind] = useState(initial?.kind ?? "other")
+  const custom = example === "custom"
   const [result, setResult] = useState<Result>()
   const [index, setIndex] = useState(initial?.index ?? 0)
   const [error, tell] = useState("")
   const [copied, mark] = useState(false)
   useEffect(() => {
     let current = true
-    call<Result>("profiles", { action: "lab", data: { example } })
+    if (custom && !components.length) return
+    const data = custom ? { example, kind, components, slots } : { example }
+    call<Result>("profiles", { action: "lab", data })
       .then((r) => {
         if (current) setResult(r)
       })
@@ -86,10 +95,12 @@ export function ProfileLab({
     return () => {
       current = false
     }
-  }, [example])
+  }, [example, components, custom, slots, kind])
   const reading = result?.readings[index]
-  const labels =
-    example === "earbuds"
+  const last = partName(components.at(-1) ?? "")
+  const labels = custom
+    ? [say("全部在线", "All online", "全部在線"), last + " " + t("离线"), t("已充满")]
+    : example === "earbuds"
       ? [
           say("右耳充电", "Right charging", "右耳充電"),
           say("左耳离线", "Left offline", "左耳離線"),
@@ -111,39 +122,70 @@ export function ProfileLab({
       </div>
       <Card className="bh-panel">
         <div>
-          <h2>{labTitle()}</h2>
+          <h2>{custom ? buildTitle() : labTitle()}</h2>
           <p>
-            {say(
-              "无需连接设备。用示例报告测试添加流程，切换场景查看每个部件的变化。",
-              "No device needed. Test setup with sample reports and switch scenarios to see each battery change.",
-              "無需連接裝置。用範例報告測試新增流程，切換情境查看每個部件的變化。",
-            )}
+            {custom
+              ? say(
+                  "选择设备类型，按需添加电池。先用模拟数据试算，再到编辑器选择实际接收器。",
+                  "Choose a device type and add its batteries. Try sample readings, then select your receiver in the editor.",
+                  "選擇裝置類型，按需新增電池。先用模擬資料試算，再到編輯器選擇實際接收器。",
+                )
+              : say(
+                  "无需连接设备。用示例报告测试添加流程，切换场景查看每个部件的变化。",
+                  "No device needed. Test setup with sample reports and switch scenarios to see each battery change.",
+                  "無需連接裝置。用範例報告測試新增流程，切換情境查看每個部件的變化。",
+                )}
           </p>
         </div>
-        <div className="lab-types">
-          {(["earbuds", "dual-mic"] as const).map((key) => {
-            const Icon = key === "earbuds" ? Headphones : Mic
-            return (
-              <Button
-                key={key}
-                variant="secondary"
-                aria-pressed={example === key}
-                onPress={() => {
-                  if (example !== key) {
-                    setIndex(0)
-                    tell("")
-                    setResult(undefined)
-                    mark(false)
-                    select(key)
-                  }
-                }}
-              >
-                <Icon size={19} />
-                {key === "earbuds" ? earsTitle() : micsTitle()}
-              </Button>
-            )
-          })}
-        </div>
+        {!custom && (
+          <div className="lab-types">
+            {(["custom", "earbuds", "dual-mic"] as const).map((key) => {
+              const Icon = key === "custom" ? LayoutGrid : key === "earbuds" ? Headphones : Mic
+              return (
+                <Button
+                  key={key}
+                  variant="secondary"
+                  aria-pressed={example === key}
+                  onPress={() => {
+                    if (example !== key) {
+                      setIndex(0)
+                      tell("")
+                      setResult(undefined)
+                      mark(false)
+                      select(key)
+                    }
+                  }}
+                >
+                  <Icon size={19} />
+                  {key === "custom" ? buildTitle() : key === "earbuds" ? earsTitle() : micsTitle()}
+                </Button>
+              )
+            })}
+          </div>
+        )}
+        {custom && (
+          <PartsPicker
+            names={components}
+            kind={kind}
+            onKindChange={(value) => {
+              setKind(value)
+              setIndex(0)
+              tell("")
+              setResult(undefined)
+              mark(false)
+            }}
+            onChange={(order) => {
+              const used = new Set(order.flatMap((i) => (typeof i === "number" ? [slots[i]] : [])))
+              const free = Array.from({ length: partLimit }, (_, i) => i).filter((i) => !used.has(i))
+              setSlots(order.map((i) => (typeof i === "number" ? slots[i] : free.shift()!)))
+              setComponents(resolveNames(components, order))
+              setIndex(0)
+              tell("")
+              setResult(undefined)
+              mark(false)
+            }}
+          />
+        )}
         {error && (
           <div role="alert" className="bh-message">
             {error}
@@ -152,20 +194,23 @@ export function ProfileLab({
         {result && reading && (
           <>
             <div className="bh-bar lab-steps">
-              {labels.map((s, i) => (
-                <Button
-                  key={s}
-                  size="sm"
-                  variant={index === i ? "primary" : "ghost"}
-                  aria-pressed={index === i}
-                  onPress={() => {
-                    setIndex(i)
-                    mark(false)
-                  }}
-                >
-                  {s}
-                </Button>
-              ))}
+              {labels.map((s, i) =>
+                custom && components.length === 1 && i === 1 ? null : (
+                  <Button
+                    key={i}
+                    size="sm"
+                    className="max-w-full [overflow-wrap:anywhere]"
+                    variant={index === i ? "primary" : "ghost"}
+                    aria-pressed={index === i}
+                    onPress={() => {
+                      setIndex(i)
+                      mark(false)
+                    }}
+                  >
+                    {s}
+                  </Button>
+                ),
+              )}
             </div>
             <div aria-live="polite">
               <PartLevels cells={reading.batteries ?? []} />
@@ -226,7 +271,15 @@ export function ProfileLab({
             )}
           </p>
           <div className="bh-bar">
-            <Button size="sm" onPress={() => edit(result.profile, result.packets[index], example, index)}>
+            <Button
+              size="sm"
+              onPress={() => {
+                const name =
+                  kind === "other" ? t("自定义设备") : deviceKinds().find(([id]) => id === kind)?.[1]
+                const profile = custom ? { ...(result.profile as object), name } : result.profile
+                edit(profile, result.packets[index], { example, index, components, kind, slots })
+              }}
+            >
               <SlidersHorizontal size={15} />
               {say("用此模板编辑", "Edit this template", "用此範本編輯")}
               <ChevronRight size={14} />

@@ -290,13 +290,15 @@ mod tests {
         let p = request(
             &id,
             "template",
-            json!({"report":0,"layout":"earbudsCase","offsets":[2,3,4]}),
+            json!({"report":0,"kind":"headset","components":["Right","Left","Case"],"offsets":[3,2,4]}),
         )
         .unwrap();
         let a=dispatch(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"replay","arguments":{"task":id,"profile":p["profile"],"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38}}]}}})).unwrap();
         let data: Value =
             serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(data["results"][0]["matches"], true);
+        assert_eq!(data["results"][0]["batteries"][0]["name"], "Right");
+        assert_eq!(data["results"][0]["batteries"][0]["percent"], 38);
         assert_eq!(data["results"][0]["batteries"][2]["name"], "Case");
         assert!(request(&id, "status", json!({})).unwrap()["tested"].is_null());
         assert!(

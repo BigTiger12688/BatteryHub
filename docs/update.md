@@ -28,6 +28,8 @@ BatteryHub 有两条独立的更新通道。软件安装需要用户确认。设
 | `BatteryHub-{version}-windows-x64-Setup.exe.sha256` | 一行十六进制 SHA-256、两个空格和完整文件名 |
 | `BatteryHub-{version}-windows-x64-Setup.exe.sha256.sig` | 对校验文件原始字节生成的 64 字节 Ed25519 签名 |
 
+便携版另附 ZIP 文件和对应的 SHA-256 校验文件。发布流程会检查压缩包的文件名和摘要，软件自动更新只使用带签名摘要的安装包。
+
 下载地址由固定仓库名、版本和架构生成，只允许一次跳转到 GitHub 发布资源主机。安装包必须同时满足文件名、文件长度、文件头和签名摘要校验。预下载缓存位于 `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`。安装时再次校验，并在启动安装向导前锁定和复核暂存文件。缓存损坏时重新获取安装包。若安装期间程序被关闭，暂存目录可能保留至用户清理。此处的签名用于 BatteryHub 更新验证，不能代替 Windows Authenticode 代码签名。
 
 ## 设备库更新

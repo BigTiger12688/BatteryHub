@@ -1,8 +1,12 @@
 // Keep page titles specific enough to stand on their own outside the sidebar.
 const summaries = {
+  download: {
+    en: ["Download for Windows x64", "Choose the BatteryHub installer or portable ZIP for Windows x64. Both downloads come from the latest stable release on GitHub."],
+    zh: ["下载 Windows x64 版", "选择 BatteryHub 安装包或免安装 ZIP 压缩包，两个文件都来自 GitHub 最新正式版。"],
+  },
   index: {
-    en: ["BatteryHub – Bluetooth and 2.4 GHz battery monitor for Windows", "Check wireless keyboards, mice, headsets and more from one Windows tray icon. Get low battery alerts, explore 500+ models and variants, or add a custom USB device."],
-    zh: ["BatteryHub – Windows 蓝牙与 2.4G 无线外设电量监控", "在 Windows 系统托盘查看蓝牙和 2.4 GHz 键盘、鼠标、耳机、手柄及无线麦克风的电量。支持三档低电提醒、充电记录和自定义 USB 设备，内置驱动收录 500 多个型号与版本。"],
+    en: ["BatteryHub – Bluetooth and 2.4 GHz battery monitor for Windows", "Add custom USB battery profiles without coding. Monitor Bluetooth and 2.4 GHz devices from one tray icon, with built-in support for 500+ models and variants."],
+    zh: ["BatteryHub – Windows 蓝牙与 2.4G 无线外设电量监控", "型号没收录？自定义添加能上报电量的 USB 设备，按需组合多块电池，无需编程。内置 500 多个型号与版本，在 Windows 托盘查看蓝牙与 2.4 GHz 外设电量。"],
   },
   devices: {
     en: ["Supported wireless devices and receivers", "Look up a keyboard, mouse, headset, controller or wireless microphone by brand and model. Check Bluetooth and receiver requirements before connecting."],
@@ -65,8 +69,10 @@ export function metadata(base, repo, id, lang) {
   const zh = lang === "zh"
   const title = home ? heading : heading + " · BatteryHub"
   const url = base + route(lang, id)
-  const image = base + preview(lang)
-  const alt = zh ? "BatteryHub 托盘列表显示键盘、鼠标、耳机、双麦克风和手柄电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds, two microphones and a gamepad"
+  const image = base + (home ? (zh ? "docs/social-main.zh.png" : "docs/social-main.png") : preview(lang))
+  const alt = home
+    ? (zh ? "BatteryHub 主界面，查看无线外设电量并自定义添加设备" : "BatteryHub dashboard for wireless batteries and custom device profiles")
+    : zh ? "BatteryHub 托盘列表显示键盘、鼠标、耳机、双麦克风和手柄电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds, two microphones and a gamepad"
   const tags = {
     "og:site_name": "BatteryHub", "og:type": home ? "website" : "article",
     "og:title": title, "og:description": description, "og:url": url,

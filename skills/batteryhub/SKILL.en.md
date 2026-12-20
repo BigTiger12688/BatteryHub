@@ -10,6 +10,21 @@ For an offline check, open PowerShell beside the trusted Windows executable. The
 
 ```powershell
 $exe = (Resolve-Path -LiteralPath '.\BatteryHub.exe').Path
+$set = @{example='custom'; kind='other'; components=@('Keyboard','Mouse')}
+$lab = & {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $set | ConvertTo-Json -Compress | & $exe profile-lab --stdin | Out-String | ConvertFrom-Json
+}
+$lab.profile.kind
+$lab.readings[0].batteries.name
+$lab.levels
+```
+
+The shared receiver example should preserve both names and return `84, 96, 100, -1`. The first frame shows Keyboard 96% and Mouse 84%. The mouse goes offline in the second frame, leaving 96% as the lowest valid reading. To try a single keyboard, change `$set` to `@{example='custom'; kind='keyboard'; components=@('Main')}` and run the block again. Expect `96, -1, 100, -1`. These fixtures check the calculations only. Real hardware needs separate verification.
+
+You can also try earbuds and dual microphones.
+
+```powershell
 $buds = & $exe profile-lab earbuds | Out-String | ConvertFrom-Json
 $buds.levels
 $buds.readings[0].batteries
@@ -19,7 +34,21 @@ $mic.levels
 
 The earbud example should return `38, 24, 100, -1`. The first frame shows Left 84%, Right 38% charging and Case 71%. The dual microphone example should return `96, 18, 0, -1`. Here `0` means an online transmitter reports an empty battery. The final `-1` means neither transmitter has a valid reading. Check that `isolated` is true. The `enabled` flag applies only inside the simulation. BatteryHub discards it at the end of the command.
 
+Try eight microphones with your own names in any order. The `dual-mic` value identifies the microphone example. The `components` list determines the actual count. Expect the same eight names and `12, 24, 100, -1`. To test only a charging case, set `$set` to `@{example='earbuds'; components=@('Case')}` and repeat the command. Expect `96, -1, 100, -1`. The generated positions apply only to these offline examples.
+
+```powershell
+$set = @{example='dual-mic'; components=@('Host','Guest','Room','Stage','A','B','C','D')}
+$lab = & {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $set | ConvertTo-Json -Compress | & $exe profile-lab --stdin | Out-String | ConvertFrom-Json
+}
+$lab.readings[0].batteries.name
+$lab.levels
+```
+
 To check a profile against 1–32 documented or synthetic reports, pass one line of UTF-8 JSON. Include the report ID in the first byte. The optional `expected` array checks the lowest valid online percentage in each frame. A mismatch makes the command fail. Use only this local simulation for a hardware-free check. It does not authorize the AI to interact with a device.
+
+Use the earlier earbud example to check one known report.
 
 ```powershell
 $body = @{profile=$buds.profile; packets=@('01 AA 54 26 47 07 02 00'); expected=@(38)}
@@ -61,8 +90,8 @@ The CLI syntax is `assist TOOL TASK [--stdin] --json`. Omit `--stdin` when there
 | `schema` | `{}` | Check profile fields, encoding and bit rules. |
 | `candidates` | `{}` | Review each component's surviving positions and why the evidence may be insufficient. `combinable` requires every field to fit one report. |
 | `diff` | `{}` | Compare the last two filtered observations by report and offset. A null `before` means no earlier match. |
-| `template` | `{"report":0,"layout":"dualMic","offsets":[9,10]}` | Create a draft from known 0–100 byte positions. The zero-based report index refers to `inspect.reports`. Layouts are `single`, `earbuds`, `earbudsCase` and `dualMic`. |
-| `compose` | `{"components":[{"name":"TX1","index":0},{"name":"TX2","index":1}]}` | Combine independently identified positions from the latest `sample.fields` on one report. The result remains unverified. |
+| `template` | `{"report":0,"kind":"keyboard","offsets":[2]}` | Use the zero-based `inspect.reports` index and documented percentage offsets. This keyboard has one battery. For named parts, list offsets in the same order as the names. |
+| `compose` | `{"kind":"other","components":[{"name":"Keyboard","index":1},{"name":"Mouse","index":0}]}` | Map independently identified parts from a single report. Each index refers to the latest `sample.fields` list. A field index can differ from its byte offset. |
 | `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | Run up to eight public or synthetic examples against a profile for the authorized device. Check each `decoded` result and optional `matches`. No read, submission or approval occurs. |
 | `audit` | `{}` | Check the proposal against prior level comparisons and look for offline or unreadable parts after `test`. A null comparison result means insufficient independent evidence. Flags still need separate verification. |
 | `validate` | `{"index":i}` or `{"profile":p}` | Check the format and device scope of a candidate or complete rule. Use an integer for `i` and an object for `p`. Passing validation establishes only that the rule can be parsed. |
@@ -79,6 +108,7 @@ The CLI syntax is `assist TOOL TASK [--stdin] --json`. Omit `--stdin` when there
 
 ## Several batteries on one receiver
 
-1. Check `inspect.components`. A named comparison must include all selected components. Keep `Left`, `Right` and `Case` for earbuds, or `TX1` and `TX2` for a dual microphone. Custom names must be unique and at most 24 characters long. Wait for at least two distinct desktop reference percentages **per component**. Equal levels in the two earbuds can identify the wrong field. Check `candidates` and `compare` after they change independently.
-2. For a documented multi-battery protocol, keep one report descriptor. Move the level fields into `source.batteries` with 1–8 entries. Each needs `name`, `offset`, a continuous `mask`, `min` and `max`. Optional `encoding` values are `u8`, `u16le` and `u16be`. Use `inverted` for a reversed scale. Each state (`online`, `charge`, `full` or `mute`) has an offset, a single-bit mask and an optional active-low `inverted` flag. No fields may overlap. Omit the old scalar fields. Set `source.connection` to `usb` or `2.4g` only when known.
-3. Keep protocol examples separate from measured evidence. Test one side offline, one side charging and both online with different percentages. A receiver requiring a custom write or handshake needs a dedicated driver. The dual microphone fixture demonstrates decoding, and the built-in LARK A2 driver handles its own request.
+1. Check `inspect.componentKind` and `inspect.components`. Preserve the selected kind, names and order. Each profile has one device `kind` from `mouse`, `keyboard`, `headset`, `gamepad`, `microphone`, `speaker`, `phone` or `other`. Every kind supports a single level or 1–8 named parts. A shared receiver can use `{"report":0,"kind":"other","components":["Keyboard","Mouse"],"offsets":[2,3]}` only if both levels appear in the same readable report at independently verified offsets. Omit `components` only for a single unnamed level. Use distinct names of up to 24 characters each. The sample positions illustrate the format only. Never infer offsets from names or display order.
+2. When relying on independent reference percentages, ask the user to enter at least two different actual levels per part in the desktop app. Eight microphones need at least 16 readings. This runs locally. The model cannot supply reference percentages or substitute repeated `sample` calls. Check `candidates` and `compare`. Submit a single profile when all parts have unique matches. Reordering keeps evidence under the same names. New and renamed parts need fresh evidence.
+3. For a documented multi-battery protocol, keep one report descriptor. Move the level fields into `source.batteries` with 1–8 entries. Each needs `name`, `offset`, a continuous `mask`, `min` and `max`. Optional `encoding` values are `u8`, `u16le` and `u16be`. Use `inverted` for a reversed scale. Each state (`online`, `charge`, `full` or `mute`) has an offset, a single-bit mask and an optional active-low `inverted` flag. No fields may overlap. Omit the old scalar fields. Set `source.connection` to `usb` or `2.4g` only when known.
+4. Keep protocol examples separate from measured evidence. Test one part offline, one part charging and several parts online with different percentages. A receiver requiring a custom write or handshake needs a dedicated driver. The dual microphone fixture demonstrates decoding, and the built-in LARK A2 driver handles its own request.

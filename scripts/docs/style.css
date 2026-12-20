@@ -85,9 +85,22 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .home p[align]:has(> a > img) { display:flex; gap:1%; justify-content:center; align-items:center }
 .home a:has(img) { width:49.5% }
 .home a:has(img[width="40%"]) { width:38% }
+.home a:has(img[width="100%"]) { width:100% }
+.home img[src*="social-main"] { border-radius:14px }
 .home a img { width:100% }
-.home p[align]:has(a[href$="/latest"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
-.home p[align] a[href$="/latest"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }
+.home p[align]:has(a[href="download.html"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
+.home p[align] a[href="download.html"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }
+.home p[align] a[href="download.html"]:focus-visible { outline-color:var(--ink) }
+.download-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,268px),1fr)); gap:16px; margin:28px 0 20px }
+.download-options section { scroll-margin-top:88px; display:flex; flex-direction:column; padding:24px; border-radius:16px; background:var(--soft) }
+.download-options section:target { outline:2px solid var(--ink); outline-offset:2px }
+.download-options h2 { margin:0; border:0; padding:0; font-size:1.25rem }
+.download-options p { color:var(--muted); margin:12px 0 24px }
+.download-button { display:block; margin-top:auto; background:var(--bg); color:var(--ink); text-decoration:none; font-weight:600; text-align:center; line-height:1.4; padding:12px; border-radius:9px }
+.download-options :target .download-button, .download-options:not(:has(:target)) #installer .download-button { background:var(--ink); color:var(--bg) }
+.download-button:hover { text-decoration:underline }
+.download-button:focus-visible { outline-color:var(--ink) }
+#download-note { font-size:.94rem; color:var(--muted) }
 footer { display:flex; flex-wrap:wrap; gap:8px 14px; justify-content:space-between; margin-top:48px; padding:18px 0; font-size:.9rem; border-top:1px solid var(--line); color:var(--muted) }
 .choose { max-width:640px; margin:auto; text-align:center; padding:12vh 18px 0 }
 @media(max-width:850px) {

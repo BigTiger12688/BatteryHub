@@ -277,7 +277,7 @@ fn wait(token: &str, w: Window, delay: Duration) -> bool {
     session(token, w.generation, |_| ()).is_some()
 }
 
-fn run(token: &str, mut w: Window) -> Option<&'static str> {
+fn run(token: &str, mut w: Window, mut kind: Option<&str>) -> Option<&'static str> {
     if !wait(token, w, PREPARE) {
         return None;
     }
@@ -313,7 +313,7 @@ fn run(token: &str, mut w: Window) -> Option<&'static str> {
                     t.log("参考读数为 0%，等待非零电量后再比对。");
                     return true;
                 }
-                if let Err(e) = t.compare_reference(n, "", &[]) {
+                if let Err(e) = t.compare_reference(n, "", &[], kind.take()) {
                     t.log(e);
                     t.watching = None;
                     return false;
@@ -335,7 +335,7 @@ fn run(token: &str, mut w: Window) -> Option<&'static str> {
     }
 }
 
-pub(super) fn begin(token: String) -> Result<Value> {
+pub(super) fn begin(token: String, kind: Option<String>) -> Result<Value> {
     let w = Window {
         generation: NEXT.fetch_add(1, Ordering::Relaxed),
         hwnd: 0,
@@ -361,7 +361,7 @@ pub(super) fn begin(token: String) -> Result<Value> {
     let worker = thread::Builder::new()
         .name("battery-reference".into())
         .spawn(move || {
-            let message = run(&key, w).unwrap_or(UNAVAILABLE);
+            let message = run(&key, w, kind.as_deref()).unwrap_or(UNAVAILABLE);
             session(&key, w.generation, |t| {
                 t.watching = None;
                 t.log(message)

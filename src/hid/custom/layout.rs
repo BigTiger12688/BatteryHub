@@ -36,10 +36,35 @@ impl Flag {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+enum Role {
+    Left,
+    Right,
+    Case,
+    #[serde(rename = "microphone")]
+    Microphone,
+}
+
+// A missing field permits inference. If present, accept only a role string,
+// never null or an externally tagged JSON object.
+fn explicit_role<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Role>, D::Error> {
+    use serde::de::IntoDeserializer;
+    let name = String::deserialize(d)?;
+    Role::deserialize(name.into_deserializer()).map(Some)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Battery {
     name: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "explicit_role"
+    )]
+    role: Option<Role>,
     offset: u16,
     mask: u16,
     min: u16,
@@ -59,6 +84,19 @@ pub(super) struct Battery {
 }
 
 impl Battery {
+    fn effective_role(&self) -> Option<Role> {
+        self.role
+            .or_else(|| match self.name.trim().to_ascii_lowercase().as_str() {
+                "left" | "左耳" => Some(Role::Left),
+                "right" | "右耳" => Some(Role::Right),
+                "case" | "充电盒" | "充電盒" => Some(Role::Case),
+                name if matches!(name.as_bytes(), [b't', b'x', b'1'..=b'8']) => {
+                    Some(Role::Microphone)
+                }
+                _ => None,
+            })
+    }
+
     // Validate the whole layout before reading any bytes. Bit-disjoint fields
     // may share a byte, including bits unused by an adjacent 16-bit reading.
     fn validate(&self, used: &mut [u8]) -> Result<()> {
@@ -167,16 +205,24 @@ impl Layout {
                 return Err("部件数量应为 1 至 8 个".into());
             }
             let mut names = BTreeSet::new();
+            let mut roles = BTreeSet::new();
             for field in batteries {
                 if !valid_label(&field.name, 24) || !names.insert(field.name.trim().to_lowercase())
                 {
                     return Err("部件名称需为 1 至 24 个字符，不能含控制字符或重复".into());
+                }
+                if let Some(role) = field.effective_role()
+                    && role != Role::Microphone
+                    && !roles.insert(role)
+                {
+                    return Err("左耳、右耳和充电盒分别只能添加一次".into());
                 }
             }
             return Ok(Cow::Borrowed(batteries));
         }
         Ok(Cow::Owned(vec![Battery {
             name: String::new(),
+            role: None,
             offset: self.offset.ok_or(invalid)?,
             mask: self.mask.ok_or(invalid)?.into(),
             min: self.min.ok_or(invalid)?.into(),
@@ -276,6 +322,44 @@ mod tests {
 
     fn profile(parts: Value) -> Profile {
         parse_profile(&json!({"profile":setup(parts)})).unwrap()
+    }
+
+    #[test]
+    fn roles_are_strict_and_unique_except_for_microphones() {
+        let default = profile(json!([part("Left", 2), part("tX8", 3)]));
+        let encoded = json!(default);
+        assert!(encoded["source"]["batteries"][0].get("role").is_none());
+        let fields = default.layout().fields().unwrap();
+        assert_eq!(fields[0].effective_role(), Some(Role::Left));
+        assert_eq!(fields[1].effective_role(), Some(Role::Microphone));
+        for (role, inferred) in [
+            ("Left", " lEfT "),
+            ("Right", "RIGHT"),
+            ("Case", "case"),
+            ("Case", "充電盒"),
+        ] {
+            let mut alias = part("Alias", 2);
+            alias["role"] = json!(role);
+            let mut other = part("Other", 3);
+            other["role"] = json!(role);
+            for second in [part(inferred, 3), other] {
+                let setup = setup(json!([alias, second]));
+                assert!(parse_profile(&json!({"profile":setup})).is_err());
+            }
+        }
+        for role in [
+            json!("left"),
+            json!("Microphone"),
+            json!("TX1"),
+            json!(""),
+            json!(null),
+            json!(1),
+            json!({"Left":null}),
+        ] {
+            let mut field = part("Alias", 2);
+            field["role"] = role;
+            assert!(parse_profile(&json!({"profile":setup(json!([field]))})).is_err());
+        }
     }
 
     #[test]
