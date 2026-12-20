@@ -2,6 +2,8 @@
 
 内置英语、简体中文和 24 种其他语言。语言代码、名称和部分译文取自原项目的 [lang 目录](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/lang)，遵循 GPL-3.0-or-later。
 
+内置菜单、设置、设备接入和托盘用语从 [labels.tsv](labels.tsv) 读取，繁体中文的补充词条由 [zh-TW.tsv](zh-TW.tsv) 提供。尚未翻译的内容回退到英文。离线帮助正文提供简体中文、繁体中文和英文，其他语言可通过本地语言包逐段补充。复制给外部 AI 客户端的提示词跟随简体或繁体中文界面，其他语言统一使用英文。
+
 ## 添加本地语言包
 
 1. 在资源管理器地址栏输入 `%LOCALAPPDATA%\BatteryHub-Rust`，新建 `lang` 文件夹。

@@ -2,6 +2,7 @@
 //! Keep latches in memory, independently of whether history is enabled.
 
 use crate::Device;
+use crate::localize::translate;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,38 @@ pub enum Alert {
     Full,
     ChargeLimit,
     Today,
+}
+
+impl Alert {
+    /// Translate fixed status labels only. The user's alias and hardware name
+    /// are data and must never be interpreted as language-pack keys.
+    pub fn notification(self, locale: &str, name: &str, device: &Device) -> (&'static str, String) {
+        let title = match self {
+            Self::Low => translate(locale, "电量偏低", "Low battery"),
+            Self::Critical => translate(locale, "电量不足", "Battery critical"),
+            Self::Emergency => translate(locale, "即将耗尽", "Almost empty"),
+            Self::Today => translate(
+                locale,
+                "预计续航不足 8 小时",
+                "Less than 8 hours of battery life remaining",
+            ),
+            Self::Full => translate(locale, "已充满", "Fully charged"),
+            Self::ChargeLimit => translate(locale, "已达到充电目标", "Charge target reached"),
+        };
+        let status = match device.level.as_str() {
+            "Empty" => translate(locale, "电量耗尽", "Empty"),
+            "Critical" => translate(locale, "电量极低", "Critical"),
+            "Low" => translate(locale, "电量低", "Low"),
+            "Medium" => translate(locale, "电量适中", "Medium"),
+            "Good" => translate(locale, "电量充足", "Good"),
+            "Full" => translate(locale, "已充满", "Full"),
+            "Charging" => translate(locale, "充电中", "Charging"),
+            _ => return (title, format!("{name} · {}", device.display_level())),
+        };
+        // Keep the same charging, full and last-known indicators as the meter.
+        let level = device.display_level().replacen(&device.level, status, 1);
+        (title, format!("{name} · {level}"))
+    }
 }
 
 pub const DEFAULT_LEVELS: [i32; 3] = [20, 10, 5];
@@ -151,6 +184,32 @@ mod tests {
             connected: true,
             ..Device::default()
         }
+    }
+
+    #[test]
+    fn localized_notifications_preserve_device_names_and_coarse_levels() {
+        let mut d = reading(4, false);
+        let event = Alert::Emergency;
+        assert_eq!(
+            event.notification("en", "设置", &d),
+            ("Almost empty", "设置 · 4%".into())
+        );
+        d.level = "Critical".into();
+        assert_eq!(
+            event.notification("zh-CN", "Settings", &d),
+            ("即将耗尽", "Settings · 电量极低".into())
+        );
+        assert_eq!(
+            Alert::ChargeLimit.notification("en", "test", &d).0,
+            "Charge target reached"
+        );
+        d.charging = true;
+        d.percent = 100;
+        d.level = "Full".into();
+        assert_eq!(
+            Alert::Full.notification("zh-CN", "test", &d).1,
+            "test · ✓ 已充满"
+        );
     }
 
     #[test]

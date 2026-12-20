@@ -430,20 +430,34 @@ impl Task {
         Ok(())
     }
 }
-fn external(t: &mut Task) -> Result<Value> {
+fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
+    let quoted = exe.replace('\'', "''");
+    let command = format!("& '{quoted}' assist open {token} --json | Out-String");
+    if crate::localize::is_traditional(locale) {
+        format!(
+            "請協助我讀取 BatteryHub 目前裝置的電量，僅限這個 30 分鐘的本機工作。如果已設定 BatteryHub MCP，請先呼叫 inspect，將 task 設為 {token}。否則請用 PowerShell 執行以下指令取得裝置資訊與工具清單。\n{command}\n後續指令將 open 換成工具名稱，參數以 UTF-8 JSON 經標準輸入傳入並加上 --stdin。請查閱廠商公開資料及本機介面資訊，用 sample 和 compare 驗證。有可靠依據時才使用 validate、propose（附 evidence）和 test。不要直接把 0 到 100 的數字當作電量。若證據不足，請說明還需要什麼資料。僅透過本工作提供的工具讀取裝置，禁止記錄按鍵、傳送廠商指令、變更硬體或修改本機設定。不要上傳工作碼或路徑。請以繁體中文說明結果。最後由我在 BatteryHub 內確認啟用。"
+        )
+    } else if crate::localize::is_chinese(locale) {
+        format!(
+            "请帮我完成 BatteryHub 当前设备的电量适配，仅限这个 30 分钟的本机任务。若已接入 BatteryHub MCP，先调用 inspect，task 传 {token}。否则请用 PowerShell 运行下面一行获取设备资料与可用工具。\n{command}\n后续命令将 open 换成工具名，参数以 UTF-8 JSON 通过标准输入传入并追加 --stdin。请查阅厂商公开资料与本机接口特征，用 sample 和 compare 验证。仅在有可靠依据时用 validate、propose（附 evidence）和 test。不要把 0 到 100 的数字直接判为电量。缺少证据时说明还需哪种参考信息。只通过本任务工具读取设备，不能记录按键、发送厂商命令、更改硬件或修改本机配置。不要上传任务编号或路径。请用中文说明结果。最终由我在 BatteryHub 内确认启用。"
+        )
+    } else {
+        format!(
+            "Help me read the battery of the currently selected device in BatteryHub. Use only this 30-minute local task. If BatteryHub MCP is configured, call inspect first with task set to {token}. Otherwise run this line in PowerShell to get the device information and available tools.\n{command}\nFor subsequent calls, replace open with the tool name, append --stdin and pass UTF-8 JSON via standard input. Check public manufacturer documentation and the local interface details. Verify with sample and compare. Only with reliable evidence, use validate, propose (include evidence), then test. A number between 0 and 100 alone does not identify a battery reading. If the evidence is insufficient, explain what is missing. Access the device only through these task tools. Do not record keystrokes, send vendor commands, change hardware or local settings, or upload the task ID or path. Summarize the result. I will confirm activation in BatteryHub myself."
+        )
+    }
+}
+
+fn external(t: &mut Task, locale: &str) -> Result<Value> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if !t.external {
         bridge::start(t.id.clone())?;
         t.external = true;
         t.log("本机客户端可接手，授权在任务创建 30 分钟后失效");
     }
-    let path = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = path.to_string_lossy().replace('\'', "''");
-    let token = &t.id;
-    let text = format!(
-        "请帮我完成 BatteryHub 当前设备的电量适配。仅限这个 30 分钟的本机任务。若已接入 BatteryHub MCP，先调用 inspect，task 传 {token}。否则用 PowerShell 运行下面一行获取设备资料与可用工具：\n& '{path}' assist open {token} --json | Out-String\n后续命令将 open 换成工具名。参数以 JSON 通过标准输入传入并追加 --stdin，使用 UTF-8。请查阅厂商公开资料与本机接口特征，使用 sample / compare 验证。仅在有可靠依据时用 validate、propose（附 evidence）、test，完成后说明结果。不要把 0 到 100 的数字直接判为电量。缺少证据时说明还需哪种参考信息。只通过本任务工具读取设备，不能记录按键、运行厂商命令、更改硬件或修改本机配置。不要上传任务编号或路径。最终启用由我在 BatteryHub 内完成。"
-    );
+    let text = client_prompt(locale, &exe.to_string_lossy(), &t.id);
     Ok(
-        json!({"prompt":text,"config":{"mcpServers":{"batteryhub":{"command":std::env::current_exe().ok(),"args":["mcp","--stdio"]}}}}),
+        json!({"prompt":text,"config":{"mcpServers":{"batteryhub":{"command":exe,"args":["mcp","--stdio"]}}}}),
     )
 }
 
@@ -510,7 +524,7 @@ fn start(d: Value, resume: bool) -> Result<Value> {
     *slot = Some(task);
     Ok(view)
 }
-pub fn command(action: &str, data: Value) -> Result<Value> {
+pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     match action {
         "start" | "resume" => return start(data, action == "resume"),
         "state" => {
@@ -541,6 +555,8 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
                 t.log("正在调用已配置的模型");
                 (t.id.clone(), t.inspect())
             };
+            let mut context = context;
+            context["language"] = json!(locale);
             let reply = crate::ai::run(&token, context);
             let mut slot = guard()?;
             let t = active(&mut slot)?;
@@ -561,7 +577,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     match action {
-        "external" => return external(t),
+        "external" => return external(t, locale),
         "notes" => {
             t.draft.notes = data["text"]
                 .as_str()
@@ -608,6 +624,43 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
 #[cfg(test)]
 mod matching_tests {
     use super::*;
+
+    #[test]
+    fn client_prompts_follow_the_ui_language_and_preserve_the_same_task() {
+        let exe = r"C:\O'Brien\App\BatteryHub.exe";
+        let token = "123456789abcdef0".repeat(3);
+        let english = client_prompt("en", exe, &token);
+        assert!(english.starts_with("Help me"));
+        for locale in crate::localize::languages().iter().map(|v| v.0).chain([
+            "zh",
+            "zh-HK",
+            "ZH_Hant",
+            "zh-Hans-SG",
+            "en-GB",
+            "custom",
+            "zhx",
+        ]) {
+            let text = client_prompt(locale, exe, &token);
+            match locale {
+                "zh-TW" | "zh-HK" | "ZH_Hant" => assert!(text.starts_with("請")),
+                "zh-CN" | "zh" | "zh-Hans-SG" => assert!(text.starts_with("请")),
+                _ => assert_eq!(text, english),
+            }
+            assert_eq!(text.matches(&token).count(), 2);
+            assert_eq!(
+                text.lines().nth(1).unwrap(),
+                format!(
+                    "& 'C:\\O''Brien\\App\\BatteryHub.exe' assist open {token} --json | Out-String"
+                )
+            );
+            for term in [
+                "inspect", "sample", "compare", "validate", "propose", "evidence", "test",
+                "--stdin",
+            ] {
+                assert!(text.contains(term), "{locale} missing {term}");
+            }
+        }
+    }
 
     fn source(offset: u16, mask: u8) -> Value {
         json!({"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,

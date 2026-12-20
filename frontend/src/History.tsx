@@ -1,4 +1,4 @@
-import { t } from "./i18n"
+import { t, localizeMessage, dateLocale } from "./i18n"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertDialog, Button, Card, ListBox, Select, Spinner } from "@heroui/react"
 import {
@@ -56,8 +56,9 @@ const pad = (value: number) => String(value).padStart(2, "0")
 function date(time: number, part: "time" | "day" | "both" = "both") {
   const d = new Date(time * 1000)
   const hours = pad(d.getHours()) + ":" + pad(d.getMinutes())
-  const md = d.getMonth() + 1 + "/" + d.getDate()
-  return part === "time" ? hours : part === "day" ? md : md + " " + hours
+  if (part === "time") return hours
+  const md = d.toLocaleDateString(dateLocale(), { month: "numeric", day: "numeric" })
+  return part === "day" ? md : md + " " + hours
 }
 function duration(minutes: number | null) {
   if (minutes == null) return "—"
@@ -75,7 +76,7 @@ function duration(minutes: number | null) {
 }
 const hours = (value: number | null) => duration(value == null ? null : value * 60)
 const percent = (value: number | null) => (value == null ? "—" : value + "%")
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const errorText = localizeMessage
 
 function Choose({
   label,

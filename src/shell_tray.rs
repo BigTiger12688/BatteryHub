@@ -1,8 +1,9 @@
 //! One Windows notification-area icon, shared by the meter, popup menu and
 //! battery notifications. The hover WebView is created once by the desktop.
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
+use batteryhub::localize::translate;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -330,6 +331,7 @@ impl Panel {
 }
 
 thread_local! {
+    static TRAY_LANGUAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
         popup: Popup::Ready,
         meter: None,
@@ -601,15 +603,68 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
     }
 }
 
-struct PinItem(MenuItem<tauri::Wry>);
+struct TrayItems {
+    handles: [MenuItem<tauri::Wry>; 5],
+    demo: bool,
+}
 
-fn pin_text(pinned: bool) -> &'static str {
-    match (batteryhub::localize::system().starts_with("zh"), pinned) {
-        (true, false) => "固定浮窗",
-        (true, true) => "取消固定浮窗",
-        (false, false) => "Pin device list",
-        (false, true) => "Unpin device list",
+fn menu_labels(locale: &str, pinned: bool) -> [&'static str; 5] {
+    [
+        translate(locale, "打开 BatteryHub", "Open BatteryHub"),
+        translate(locale, "立即刷新", "Refresh now"),
+        translate(locale, "设置", "Settings"),
+        if pinned {
+            translate(locale, "取消固定浮窗", "Unpin device list")
+        } else {
+            translate(locale, "固定浮窗", "Pin device list")
+        },
+        translate(locale, "退出 BatteryHub", "Exit BatteryHub"),
+    ]
+}
+
+pub(super) fn main_title(locale: &str, demo: bool) -> String {
+    if demo {
+        format!("BatteryHub · {}", translate(locale, "演示", "Demo"))
+    } else {
+        "BatteryHub".into()
     }
+}
+
+pub(super) fn hover_title(locale: &str) -> String {
+    format!("BatteryHub · {}", translate(locale, "电量", "Battery"))
+}
+
+// Keep the original menu and event handlers. Only mutate native handles on
+// the UI thread, and never hold the monitor or language borrow across a call.
+fn relabel(app: &AppHandle, locale: &str, pinned: bool, pin_changed: bool) {
+    let changed = TRAY_LANGUAGE.with_borrow(|old| old != locale);
+    if !changed && !pin_changed {
+        return;
+    }
+    let Some(menu) = app.try_state::<TrayItems>() else {
+        return;
+    };
+    let mut ok = true;
+    for (item, label) in menu.handles.iter().zip(menu_labels(locale, pinned)) {
+        ok &= item.set_text(label).is_ok();
+    }
+    if changed {
+        if menu.demo
+            && let Some(main) = app.get_webview_window("main")
+        {
+            ok &= main.set_title(&main_title(locale, true)).is_ok();
+        }
+        if let Some(hover) = app.get_webview_window("hover") {
+            ok &= hover.set_title(&hover_title(locale)).is_ok();
+        }
+    }
+    // Retry failed shell calls on the next read.
+    TRAY_LANGUAGE.with_borrow_mut(|old| {
+        old.clear();
+        if ok {
+            old.push_str(locale);
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -638,19 +693,17 @@ fn visibility(old: Panel, next: Panel, visible: bool) -> Visibility {
     }
 }
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
     if app.tray_by_id(ID).is_some() {
         return Ok(());
     }
-    let zh = batteryhub::localize::system().starts_with("zh");
-    let item = |id: &str, cn: &str, en: &str| {
-        MenuItem::with_id(app, id, if zh { cn } else { en }, true, None::<&str>)
-    };
-    let open = item("tray.open", "打开 BatteryHub", "Open BatteryHub")?;
-    let refresh = item("tray.refresh", "立即刷新", "Refresh now")?;
-    let settings = item("tray.settings", "设置", "Settings")?;
-    let pin = MenuItem::with_id(app, "tray.pin", pin_text(false), true, None::<&str>)?;
-    let exit = item("tray.exit", "退出 BatteryHub", "Exit BatteryHub")?;
+    let [open, refresh, settings, pin, exit] = menu_labels(locale, false);
+    let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
+    let open = item("tray.open", open)?;
+    let refresh = item("tray.refresh", refresh)?;
+    let settings = item("tray.settings", settings)?;
+    let pin = item("tray.pin", pin)?;
+    let exit = item("tray.exit", exit)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &refresh, &settings, &pin, &sep, &exit])?;
     TrayIconBuilder::with_id(ID)
@@ -675,7 +728,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(on_tray)
         .build(app)?;
-    app.manage(PinItem(pin));
+    app.manage(TrayItems {
+        handles: [open, refresh, settings, pin, exit],
+        demo,
+    });
+    TRAY_LANGUAGE.set(locale.to_owned());
     Ok(())
 }
 
@@ -686,6 +743,7 @@ pub fn update(
     pinned: bool,
     show_hover: bool,
     levels: [i32; 3],
+    locale: String,
 ) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -704,10 +762,8 @@ pub fn update(
         panel.pinned = pinned;
         if previous.pinned != pinned {
             panel.left = None;
-            if let Some(pin) = app.try_state::<PinItem>() {
-                let _ = pin.0.set_text(pin_text(pinned));
-            }
         }
+        relabel(app, &locale, pinned, previous.pinned != pinned);
         let Some(hwnd) = hover(app) else {
             PANEL.set(panel);
             return;
@@ -810,6 +866,38 @@ mod tests {
         assert_eq!(pixel(30, 16)[3], 255);
         assert_eq!(pixel(0, 0)[3], 0);
         assert_ne!(zero.image().rgba(), img.rgba());
+    }
+
+    #[test]
+    fn tray_labels_use_the_application_locale_and_pin_state() {
+        let zh = menu_labels("zh-CN", false);
+        let en = menu_labels("en", false);
+        assert_eq!(
+            zh,
+            [
+                "打开 BatteryHub",
+                "立即刷新",
+                "设置",
+                "固定浮窗",
+                "退出 BatteryHub"
+            ]
+        );
+        assert_eq!(
+            en,
+            [
+                "Open BatteryHub",
+                "Refresh now",
+                "Settings",
+                "Pin device list",
+                "Exit BatteryHub"
+            ]
+        );
+        assert_eq!(menu_labels("en", true)[3], "Unpin device list");
+        assert_eq!(menu_labels("zh-CN", true)[3], "取消固定浮窗");
+        assert_eq!(menu_labels("ja-JP", false)[2], "設定");
+        assert_eq!(main_title("en", true), "BatteryHub · Demo");
+        assert_eq!(main_title("zh-CN", false), "BatteryHub");
+        assert_eq!(hover_title("en"), "BatteryHub · Battery");
     }
 
     #[test]

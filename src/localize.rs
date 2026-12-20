@@ -7,12 +7,16 @@
 //! gives locale codes and native names. English and Simplified Chinese are
 //! supplied by the caller to allow new labels to work immediately. Other
 //! languages use upstream @code and @name, translated synonyms and shorter
-//! native labels. Untranslated or absent labels use the English source.
+//! native labels. zh-TW.tsv supplements missing interface strings, keyed by
+//! the static Simplified Chinese source. Other missing labels use English.
 
 use std::{collections::BTreeMap, sync::OnceLock};
 use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 
 const DATA: &str = include_str!("lang/labels.tsv");
+// Traditional Chinese terms adapted from OpenCC's Taiwan conversion and
+// reviewed for the device names and terminology used in the interface.
+const TRADITIONAL: &str = include_str!("lang/zh-TW.tsv");
 
 #[derive(Debug)]
 struct Pack {
@@ -138,12 +142,7 @@ fn resolve(locale: &str) -> usize {
     }
     let base = locale.split(['-', '_']).next().unwrap_or_default();
     if base.eq_ignore_ascii_case("zh") {
-        let traditional = locale.split(['-', '_']).any(|part| {
-            ["TW", "HK", "MO", "Hant"]
-                .iter()
-                .any(|v| v.eq_ignore_ascii_case(part))
-        });
-        return if traditional {
+        return if is_traditional(locale) {
             languages()
                 .iter()
                 .position(|(tag, _)| *tag == "zh-TW")
@@ -162,6 +161,22 @@ fn resolve(locale: &str) -> usize {
         .unwrap_or(1)
 }
 
+pub fn is_chinese(locale: &str) -> bool {
+    locale
+        .split(['-', '_'])
+        .next()
+        .is_some_and(|base| base.eq_ignore_ascii_case("zh"))
+}
+
+pub fn is_traditional(locale: &str) -> bool {
+    is_chinese(locale)
+        && locale.split(['-', '_']).any(|part| {
+            ["TW", "HK", "MO", "Hant"]
+                .iter()
+                .any(|v| v.eq_ignore_ascii_case(part))
+        })
+}
+
 pub fn system() -> String {
     let mut name = [0u16; 85];
     // SAFETY: buffer size in UTF-16 code units, including the terminating NUL.
@@ -174,11 +189,17 @@ pub fn system() -> String {
 }
 
 pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
+    translate_with_packs(locale, cn, en, local_packs())
+}
+
+fn translate_with_packs<'a>(locale: &str, cn: &'a str, en: &'a str, packs: &'a [Pack]) -> &'a str {
     static ROWS: OnceLock<BTreeMap<&str, Vec<&str>>> = OnceLock::new();
+    static TW: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
     let index = resolve(locale);
-    if let Some(value) = local_packs()
+    let language = languages()[index].0;
+    if let Some(value) = packs
         .iter()
-        .find(|p| p.code.eq_ignore_ascii_case(languages()[index].0))
+        .find(|p| p.code.eq_ignore_ascii_case(language))
         .and_then(|p| p.entries.get(en))
     {
         return value;
@@ -200,6 +221,19 @@ pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
             .and_then(|row| row.get(index - 2))
             .copied()
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if !is_traditional(language) {
+                    return None;
+                }
+                TW.get_or_init(|| {
+                    TRADITIONAL
+                        .lines()
+                        .filter_map(|line| line.split_once('\t'))
+                        .collect()
+                })
+                .get(cn)
+                .copied()
+            })
             .unwrap_or(en),
     }
 }
@@ -207,6 +241,57 @@ pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn traditional_supplement_is_static_and_respects_priority() {
+        let source = "设备读取超时";
+        let english = "Device read timed out.";
+        let custom =
+            [
+                Pack::parse(
+                    "@code = zh_TW\n@name = 私人用語\nDevice read timed out. = 讀取等待過久",
+                )
+                .unwrap(),
+            ];
+        assert_eq!(
+            translate_with_packs("zh-TW", source, english, &custom),
+            "讀取等待過久"
+        );
+        assert_eq!(translate("zh-Hant", source, english), "裝置讀取逾時");
+        assert_eq!(translate("zh-HK", source, english), "裝置讀取逾時");
+        assert_eq!(translate("zh-TW", source, "Settings"), "設定");
+        assert_eq!(translate("zh-CN", source, english), source);
+        assert_eq!(translate("en", source, english), english);
+        assert_eq!(
+            translate("zh-TW", "未收錄測試文字", "Unknown phrase"),
+            "Unknown phrase"
+        );
+    }
+
+    #[test]
+    fn traditional_supplement_has_unique_keys_and_preserves_fields() {
+        let mut seen = std::collections::BTreeSet::new();
+        for line in TRADITIONAL.lines() {
+            let (key, text) = line
+                .split_once('\t')
+                .expect("Traditional Chinese dictionary row");
+            assert!(seen.insert(key), "Duplicate key {key}");
+            for cell in [key, text] {
+                assert!(
+                    !cell.is_empty() && cell.trim() == cell && !cell.chars().any(char::is_control),
+                    "{key}"
+                );
+            }
+            let fields = |s: &str| {
+                s.split('{')
+                    .skip(1)
+                    .map(|v| v.split('}').next().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(fields(key), fields(text), "{key}");
+            assert_eq!(translate("zh-TW", key, "unused fallback"), text);
+        }
+    }
 
     #[test]
     fn custom_pack_is_bounded_plain_text() {
@@ -260,6 +345,16 @@ mod tests {
             "Dashboard",
             "Settings",
             "Battery history",
+            "Custom devices",
+            "Help",
+            "About the author",
+            "General",
+            "AI service",
+            "API format",
+            "Disconnect idle Bluetooth devices",
+            "Startup apps",
+            "Device detection",
+            "Updates",
             "Low battery alert",
             "Refresh",
             "Save",

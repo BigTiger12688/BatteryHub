@@ -1,5 +1,6 @@
-//! User-initiated, single-task Chat Completions client. There is no background
+//! User-initiated, single-task model client. There is no background
 //! queue, auto-retry, or route for a model to approve or enable a device.
+mod protocol;
 mod provider;
 mod settings;
 #[cfg(test)]
@@ -95,7 +96,7 @@ pub fn cancel() {
 
 fn view(saved: &Stored, job: Option<&Job>) -> Value {
     json!({
-        "baseUrl":saved.base_url,"model":saved.model,"hasKey":saved.has_key(),
+        "format":saved.format,"baseUrl":saved.base_url,"model":saved.model,"hasKey":saved.has_key(),
         "running":job.is_some_and(|j|j.running.load(SeqCst)),
         "requests":job.map_or(0,|j|j.requests.load(SeqCst)),
         "toolCalls":job.map_or(0,|j|j.tools.load(SeqCst)),

@@ -4,7 +4,6 @@ mod platform;
 mod updates;
 use batteryhub::{
     Device,
-    alerts::Alert,
     monitor::{Feed, Monitor, Settings, data_dir},
 };
 use chrono::Utc;
@@ -31,6 +30,9 @@ struct Runtime {
     launch_history: bool,
 }
 impl Runtime {
+    fn locale(&self) -> String {
+        language(&self.guard().settings)
+    }
     fn guard(&self) -> MutexGuard<'_, Monitor> {
         self.monitor.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -38,18 +40,25 @@ impl Runtime {
         self.refresh.fetch_add(1, Ordering::Relaxed);
     }
 }
+fn language(settings: &Settings) -> String {
+    settings
+        .language
+        .clone()
+        .unwrap_or_else(batteryhub::localize::system)
+}
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let ((min, levels), count, pinned, hover) = {
+    let ((min, levels), count, pinned, hover, locale) = {
         let m = rt.guard();
         (
             m.tray_reading(),
             m.visible().count(),
             m.settings.pinned,
             m.settings.hover,
+            language(&m.settings),
         )
     };
-    crate::shell_tray::update(app, min, count, pinned, hover, levels);
+    crate::shell_tray::update(app, min, count, pinned, hover, levels, locale);
     let _ = app.emit("changed", ());
 }
 fn reveal(app: &AppHandle, route: &str) {
@@ -87,6 +96,20 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     }
 }
 
+fn update_idle(rt: &Runtime, m: &Monitor) {
+    let minutes = if m.demo { 0 } else { m.settings.idle_minutes };
+    let devices = m.devices.iter().filter(|d| {
+        !m.settings
+            .devices
+            .get(&d.key)
+            .is_some_and(|p| p.keep_connected || p.hidden)
+    });
+    rt.idle
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .configure(minutes, devices);
+}
+
 fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
     let rt = app.state::<Runtime>();
     let (alerts, changed) = {
@@ -97,38 +120,12 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
         let before = m.devices.clone();
         let events = m.receive(feed, rows, Utc::now().timestamp());
         if feed == Feed::Standard {
-            let targets = m
-                .devices
-                .iter()
-                .filter(|d| {
-                    d.connected
-                        && d.kind == "gamepad"
-                        && d.key.starts_with("bt:{")
-                        && !m.settings.pref(&d.key).keep_connected
-                })
-                .map(|d| d.key.clone())
-                .collect();
-            rt.idle
-                .lock()
-                .unwrap()
-                .configure(m.settings.idle_minutes, targets);
+            update_idle(&rt, &m);
         }
+        let locale = language(&m.settings);
         let alerts = events
             .into_iter()
-            .map(|(d, event)| {
-                let title = match event {
-                    Alert::Low => "电量偏低",
-                    Alert::Critical => "电量不足",
-                    Alert::Emergency => "即将耗尽",
-                    Alert::Today => "预计续航不足 8 小时",
-                    Alert::Full => "已充满",
-                    Alert::ChargeLimit => "已达到充电目标",
-                };
-                (
-                    title,
-                    format!("{} · {}", m.settings.name(&d), d.display_level()),
-                )
-            })
+            .map(|(d, event)| event.notification(&locale, m.settings.name(&d), &d))
             .collect::<Vec<_>>();
         (alerts, before != m.devices)
     };
@@ -171,7 +168,12 @@ fn poller(app: AppHandle, feed: Feed) {
             if let Ok(rows) = result {
                 handle_readings(&app, feed, rows)
             } else {
-                let _ = app.emit("notice", "本次设备读取失败，稍后将重试");
+                let text = batteryhub::localize::translate(
+                    &rt.locale(),
+                    "本次设备读取失败，稍后将重试",
+                    "Could not read devices. Retrying shortly.",
+                );
+                let _ = app.emit("notice", text);
             }
             next = match feed {
                 Feed::Standard => {
@@ -184,12 +186,13 @@ fn poller(app: AppHandle, feed: Feed) {
 }
 #[tauri::command]
 fn snapshot(state: State<'_, Runtime>) -> Value {
+    let startup = if state.guard().demo {
+        "off"
+    } else {
+        platform::startup_status()
+    };
     let m = state.guard();
-    let locale = m
-        .settings
-        .language
-        .clone()
-        .unwrap_or_else(batteryhub::localize::system);
+    let locale = language(&m.settings);
     let devices: Vec<_> = m
         .devices
         .iter()
@@ -198,6 +201,7 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["title"] = m.settings.name(d).into();
             row["health"] = d.health().into();
             row["live"] = d.live().into();
+            row["idleSupported"] = batteryhub::idle::supported(d).into();
             row["pref"] = json!(m.settings.pref(&d.key));
             row
         })
@@ -212,7 +216,8 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
         "error": m.error,
         "polling": state.polling.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
-        "startup": !m.demo && platform::startup(),
+        "startup": matches!(startup,"on"|"external"),
+        "startupStatus": startup,
         "locale": locale,
         "languages": batteryhub::localize::languages(),
         "history": state.launch_history,
@@ -263,6 +268,9 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
     let error = {
         let mut m = state.guard();
         patch_settings(&mut m, &patch)?;
+        if patch.get("idle_minutes").is_some() {
+            update_idle(&state, &m);
+        }
         m.persist(true);
         m.error.clone()
     };
@@ -298,6 +306,7 @@ fn device(
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
     *m.settings.edit(&key) = p;
+    update_idle(&state, &m);
     m.persist(true);
     let error = m.error.clone();
     drop(m);
@@ -361,7 +370,9 @@ async fn assistant(
         if scope != "task" {
             return Err("未知助手操作".into());
         }
-        let value = batteryhub::assist::command(&action, data)?;
+        // Resolve the live preference each time. A resumed task may outlive a language switch.
+        let locale = rt.locale();
+        let value = batteryhub::assist::command(&action, data, &locale)?;
         if action == "approve" || value["official"] == true {
             rt.request();
             let _ = app.emit("changed", ());
@@ -387,7 +398,8 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         "project" => platform::project().map_err(|e| e.to_string())?,
         "helpReference" => platform::help_reference(data["topic"].as_str().unwrap_or_default())
             .map_err(|e| e.to_string())?,
-        "helpOnline" => platform::help_online().map_err(|e| e.to_string())?,
+        "helpOnline" => platform::help_online(data["locale"].as_str().unwrap_or("en"))
+            .map_err(|e| e.to_string())?,
         "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
         "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
         "clear" => {
@@ -403,7 +415,14 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         "ids" if demo => return Ok(json!([])),
         _ if demo => return Err("此操作需要退出演示模式".into()),
         "startup" => {
-            platform::toggle_startup().map_err(|e| e.to_string())?;
+            let enabled = data["enabled"].as_bool().ok_or("Invalid startup state")?;
+            let result = platform::set_startup(enabled);
+            platform::refresh_startup();
+            present(&app);
+            result.map_err(|e| e.to_string())?;
+        }
+        "startupSettings" => {
+            platform::open_startup_settings().map_err(|e| e.to_string())?;
             present(&app);
         }
         "ids" => {
@@ -466,6 +485,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         return Ok(());
     }
     let m = Monitor::open(demo);
+    let locale = language(&m.settings);
     if !demo {
         m.settings.configure_drivers()
     }
@@ -493,11 +513,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         ])
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title(if demo {
-                    "BatteryHub · 演示"
-                } else {
-                    "BatteryHub"
-                })
+                .title(crate::shell_tray::main_title(&locale, demo))
                 .decorations(false)
                 // WebView2's undecorated shadow includes a bright 1 px frame.
                 .shadow(false)
@@ -508,7 +524,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 .build()?;
             platform::style_frame(&main);
             WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
-                .title("BatteryHub · 电量")
+                .title(crate::shell_tray::hover_title(&locale))
                 .inner_size(344., 166.)
                 .resizable(false)
                 .decorations(false)
@@ -520,7 +536,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 .focused(false)
                 .build()?;
             let handle = app.handle();
-            crate::shell_tray::setup(handle)?;
+            crate::shell_tray::setup(handle, &locale, demo)?;
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
@@ -535,6 +551,10 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             Ok(())
         })
         .on_window_event(|win, event| {
+            if win.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
+                platform::refresh_startup();
+                let _ = win.emit("changed", ());
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {

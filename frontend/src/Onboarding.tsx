@@ -17,8 +17,9 @@ import {
   Terminal,
 } from "lucide-react"
 import { call } from "./model"
+import { localizeMessage, t } from "./i18n"
 import { Profiles } from "./Profiles"
-import { AISettings, service, type Service } from "./AI"
+import { formatName, AISettings, service, type Service } from "./AI"
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
 type Row = { id: string; enabled: boolean; profile: { name: string; source: Device } }
@@ -84,21 +85,21 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       }
       if (token === loaded.current) list([...found.values()])
     } catch (e) {
-      tell(String(e))
+      tell(localizeMessage(e))
     } finally {
       if (token === loaded.current) scan(false)
     }
   }
   useEffect(() => {
     if (demo || mode !== "auto") return
-    void sync().catch((e) => tell(String(e)))
+    void sync().catch((e) => tell(localizeMessage(e)))
     if (state.active) {
       let polling = false
       const timer = setInterval(() => {
         if (polling) return
         polling = true
         void sync()
-          .catch((e) => tell(String(e)))
+          .catch((e) => tell(localizeMessage(e)))
           .finally(() => {
             polling = false
           })
@@ -125,12 +126,12 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     try {
       await fn()
     } catch (e) {
-      tell(String(e))
+      tell(localizeMessage(e))
     } finally {
       try {
         if (!demo) await sync()
       } catch (e) {
-        tell(String(e))
+        tell(localizeMessage(e))
       }
       work("")
     }
@@ -139,10 +140,10 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     void run(name, async () => {
       const result = await task<{ official?: boolean } | null>(name, data)
       if (result?.official) {
-        tell("已匹配设备库。请到设备总览查看电量。")
+        tell(t("已匹配设备库。请到设备总览查看电量。"))
         void refresh()
       }
-      if (name === "approve") tell("已加入监测。设备总览会在下次刷新时显示电量。")
+      if (name === "approve") tell(t("已加入监测。设备总览会在下次刷新时显示电量。"))
     })
   }
   if (mode !== "auto")
@@ -158,7 +159,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             }}
           >
             <ArrowLeft size={15} />
-            返回自动识别
+            {t("返回自动识别")}
           </Button>
         </div>
         <Profiles demo={demo} importFirst={mode === "import"} />
@@ -166,17 +167,17 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     )
   const discard = confirm ? (
     <>
-      <span>删除这次识别记录？</span>
+      <span>{t("删除这次识别记录？")}</span>
       <Button size="sm" variant="secondary" onPress={() => send("cancel")}>
-        确认删除
+        {t("确认删除")}
       </Button>
       <Button size="sm" variant="ghost" onPress={() => ask(false)}>
-        保留
+        {t("保留")}
       </Button>
     </>
   ) : (
     <Button size="sm" variant="ghost" isDisabled={blocked} onPress={() => ask(true)}>
-      放弃任务
+      {t("放弃任务")}
     </Button>
   )
   return (
@@ -184,12 +185,12 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       <div className="bh-bar">
         <p className="mr-auto">
           {state.active
-            ? "核对读数后，再把设备加入监测。"
-            : "已支持的设备会自动出现在总览中。这里用于接入新设备。"}
+            ? t("核对读数后，再把设备加入监测。")
+            : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
         </p>
         <Button size="sm" variant="ghost" onPress={help}>
           <BookOpen size={15} />
-          使用帮助
+          {t("使用帮助")}
         </Button>
       </div>
       {message && (
@@ -201,17 +202,17 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
         <>
           <Session job={state} busy={busy} send={send} run={run} tell={tell} />
           <div className="bh-bar">
-            <span className="mr-auto">暂停后，本机保留进度 7 天。</span>
+            <span className="mr-auto">{t("暂停后，本机保留进度 7 天。")}</span>
             <Button
               size="sm"
               variant="secondary"
               isDisabled={blocked && busy !== "ai"}
               onPress={() => {
-                if (busy === "ai") void service("cancel")
+                if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
                 else send("pause")
               }}
             >
-              {busy === "ai" ? "停止分析" : "暂停任务"}
+              {busy === "ai" ? t("停止分析") : t("暂停任务")}
             </Button>
             {discard}
           </div>
@@ -223,10 +224,10 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
               <div className="bh-bar">
                 <div className="mr-auto">
                   <h2>{state.pending}</h2>
-                  <p>上次的识别尚未完成，请接回同一台设备。</p>
+                  <p>{t("上次的识别尚未完成，请接回同一台设备。")}</p>
                 </div>
                 <Button size="sm" isDisabled={blocked} onPress={() => send("resume")}>
-                  继续识别
+                  {t("继续识别")}
                 </Button>
                 {discard}
               </div>
@@ -234,34 +235,40 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
           )}
           <Card className="bh-panel">
             <div className="bh-bar">
-              <h2 className="mr-auto">选择设备</h2>
+              <h2 className="mr-auto">{t("选择设备")}</h2>
               <Button
                 size="sm"
                 variant="ghost"
                 isDisabled={scanning || !!busy || demo}
                 onPress={() => {
                   tell("")
-                  void sync()
+                  void sync().catch((e) => tell(localizeMessage(e)))
                   void refresh()
                 }}
               >
                 <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
-                重新扫描
+                {t("重新扫描")}
               </Button>
             </div>
             <p>
-              插入 USB 接收器，唤醒设备。选中后只读取该设备开放的状态数据。蓝牙设备请先在 Windows 中配对。
+              {t(
+                "插入 USB 接收器，唤醒设备。选中后只读取该设备开放的状态数据。蓝牙设备请先在 Windows 中配对。",
+              )}
             </p>
             {!devices.length ? (
               <div className="bh-blank">
                 <Cable size={26} />
                 <strong>
-                  {demo ? "演示模式不会扫描硬件" : scanning ? "正在查找接收器…" : "暂时没有可添加的设备"}
+                  {demo
+                    ? t("演示模式不会扫描硬件")
+                    : scanning
+                      ? t("正在查找接收器…")
+                      : t("暂时没有可添加的设备")}
                 </strong>
                 <p>
                   {demo
-                    ? "可在使用帮助里查看完整接入步骤。"
-                    : "检查接收器是否插好。已识别的设备和不提供可用接口的设备不会列在这里。"}
+                    ? t("可在使用帮助里查看完整接入步骤。")
+                    : t("检查接收器是否插好。已识别的设备和不提供可用接口的设备不会列在这里。")}
                 </p>
               </div>
             ) : (
@@ -273,7 +280,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                       <strong>{d.name}</strong>
                       <p>
                         {id(d)}
-                        {d.ambiguous ? " · 请先拔掉另一个同型号接收器" : ""}
+                        {d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
                       </p>
                     </div>
                     <Button
@@ -281,7 +288,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                       isDisabled={blocked || !!state.pending || d.ambiguous}
                       onPress={() => send("start", { vid: d.vid, pid: d.pid })}
                     >
-                      {busy === "start" ? "识别中…" : "自动识别"}
+                      {busy === "start" ? t("识别中…") : t("自动识别")}
                       <ChevronRight size={14} />
                     </Button>
                   </div>
@@ -292,25 +299,25 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
           <div className="bh-bar">
             <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("import")}>
               <FileJson size={15} />
-              导入配置
+              {t("导入配置")}
             </Button>
             <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => open("advanced")}>
               <SlidersHorizontal size={15} />
-              高级管理
+              {t("高级管理")}
             </Button>
           </div>
           {[personal, library].map(
             (rows, i) =>
               rows.length > 0 && (
                 <Card key={i} className="bh-panel">
-                  <h2>{i ? "设备库规则" : "个人规则"}</h2>
+                  <h2>{i ? t("设备库规则") : t("个人规则")}</h2>
                   <div className="bh-rows">
                     {rows.map((r) => (
                       <div key={r.id} className="bh-bar">
                         <div className="mr-auto">
                           <strong>{r.profile.name}</strong>
                           <p>
-                            {id(r.profile.source)} · {r.enabled ? "已启用" : "已停用"}
+                            {id(r.profile.source)} · {r.enabled ? t("已启用") : t("已停用")}
                           </p>
                         </div>
                         {i ? (
@@ -326,7 +333,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                               )
                             }
                           >
-                            {r.enabled ? "停用" : "启用"}
+                            {r.enabled ? t("停用") : t("启用")}
                           </Button>
                         ) : (
                           <Button
@@ -338,12 +345,12 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                                 await copy(
                                   JSON.stringify(await profiles("export", { id: r.id }), null, 2),
                                 )
-                                tell("已复制设备配置，可在另一台电脑上导入。")
+                                tell(t("已复制设备配置，可在另一台电脑上导入。"))
                               })
                             }
                           >
                             <Copy size={14} />
-                            复制配置
+                            {t("复制配置")}
                           </Button>
                         )}
                       </div>
@@ -381,7 +388,7 @@ function Session({
   )
   const [reference, input] = useState("")
   const [notes, edit] = useState(job.notes)
-  const [handoff, receive] = useState<HandOff>()
+  const [preview, setPreview] = useState("")
   const [model, setModel] = useState<Service>()
   const [configure, config] = useState(false)
   const blocked = !!busy
@@ -393,7 +400,9 @@ function Session({
         .then((s) => {
           if (!stopped) setModel(s)
         })
-        .catch((e) => tell(String(e)))
+        .catch((e) => {
+          if (!stopped) tell(localizeMessage(e))
+        })
     update()
     const timer = setInterval(update, 1400)
     return () => {
@@ -403,13 +412,14 @@ function Session({
   }, [method])
   function sendToClient(kind: "prompt" | "config") {
     void run("client", async () => {
-      const data = handoff ?? (await task<HandOff>("external"))
-      receive(data)
+      setPreview("")
+      const data = await task<HandOff>("external")
+      setPreview(data.prompt)
       await copy(kind === "prompt" ? data.prompt : JSON.stringify(data.config, null, 2))
       tell(
         kind === "prompt"
-          ? "提示词已复制。请粘贴给这台电脑上的 AI 客户端。"
-          : "已复制 MCP 配置。添加到客户端后，还需复制本次任务的提示词。",
+          ? t("提示词已复制。请粘贴给这台电脑上的 AI 客户端。")
+          : t("已复制 MCP 配置。添加到客户端后，还需复制本次任务的提示词。"),
       )
     })
   }
@@ -422,22 +432,22 @@ function Session({
           <div className="mr-auto">
             <h2>{job.name}</h2>
             <p>
-              {id(job)} · {job.reports} 个可读报告 · {job.samples} 个候选字段
+              {id(job)} · {t("可读报告")} {job.reports} · {t("候选字段")} {job.samples}
             </p>
           </div>
           {job.tested && (
             <strong className="bh-percent">
-              {job.tested.percent}%{job.tested.charging && <small> 充电中</small>}
+              {job.tested.percent}%{job.tested.charging && <small> {t("充电中")}</small>}
             </strong>
           )}
         </div>
         <p role="status">
-          {job.watching ? "正在比对 · " : ""}
-          {job.log.at(-1)}
+          {job.watching && <>{t("正在比对")} · </>}
+          {localizeMessage(job.log.at(-1) ?? "")}
         </p>
         {!!job.profile && (
           <>
-            <p>{job.evidence}</p>
+            <p>{localizeMessage(job.evidence)}</p>
             <div className="bh-bar">
               {job.tested && (
                 <Button
@@ -448,7 +458,7 @@ function Session({
                   }
                 >
                   <Check size={15} />
-                  确认并加入监测
+                  {t("确认并加入监测")}
                 </Button>
               )}
               <Button
@@ -457,21 +467,21 @@ function Session({
                 isDisabled={blocked || job.watching}
                 onPress={() => send("retry")}
               >
-                重新试读
+                {t("重新试读")}
               </Button>
             </div>
           </>
         )}
         {job.log.length > 1 && (
           <details>
-            <summary>查看识别过程</summary>
+            <summary>{t("查看识别过程")}</summary>
             {job.log.map((entry, i) => (
-              <p key={i}>{entry}</p>
+              <p key={i}>{localizeMessage(entry)}</p>
             ))}
           </details>
         )}
       </Card>
-      <h2>{job.tested ? "读数不符？换一种方式验证" : "还需要一些线索"}</h2>
+      <h2>{job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
       <div className="bh-methods">
         {methods.map(([key, title, desc, Icon]) => (
           <Button
@@ -483,18 +493,19 @@ function Session({
           >
             <Icon size={19} />
             <span>
-              {title}
-              <small>{desc}</small>
+              {t(title)}
+              <small>{t(desc)}</small>
             </span>
           </Button>
         ))}
       </div>
       {method === "reference" && (
         <Card className="bh-panel">
-          <h2>对照厂商显示的电量</h2>
+          <h2>{t("对照厂商显示的电量")}</h2>
           <p>
-            打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub
-            将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。
+            {t(
+              "打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub 将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。",
+            )}
           </p>
           <div className="bh-bar">
             <Button
@@ -502,23 +513,23 @@ function Session({
               isDisabled={blocked}
               onPress={() => send(job.watching ? "unwatch" : "watch")}
             >
-              {job.watching ? "停止比对" : "开始窗口比对"}
+              {job.watching ? t("停止比对") : t("开始窗口比对")}
             </Button>
             <span>
               {job.references.length
-                ? "已比对 " + job.references.map((n) => n + "%").join("、")
-                : "至少需要两次不同的电量读数"}
+                ? t("已比对") + " " + job.references.map((n) => n + "%").join(" / ")
+                : t("至少需要两次不同的电量读数")}
             </span>
           </div>
           {!job.watching && (
             <details>
-              <summary>从手机或设备屏幕看到电量？</summary>
+              <summary>{t("从手机或设备屏幕看到电量？")}</summary>
               <div className="bh-bar mt-3">
                 <Input
-                  aria-label="参考电量"
+                  aria-label={t("参考电量")}
                   className="max-w-48"
                   inputMode="numeric"
-                  placeholder="当前电量 1–100"
+                  placeholder={t("当前电量 1–100")}
                   value={reference}
                   onChange={(e) => input(e.target.value.trim())}
                 />
@@ -531,10 +542,10 @@ function Session({
                     input("")
                   }}
                 >
-                  比对一次
+                  {t("比对一次")}
                 </Button>
               </div>
-              <p>等电量变化后再输入一次。无法确定时可暂停任务，稍后继续。</p>
+              <p>{t("等电量变化后再输入一次。无法确定时可暂停任务，稍后继续。")}</p>
             </details>
           )}
         </Card>
@@ -560,16 +571,19 @@ function Session({
                   isDisabled={blocked || model.running}
                   onPress={() => config(true)}
                 >
-                  更改配置
+                  {t("更改配置")}
                 </Button>
               </div>
               <p>
-                分析时会把这台设备的接口信息、候选读数、下方备注和工具结果发给 {model.baseUrl}
-                。服务商可能计费。请勿填入密钥或隐私信息。
+                {formatName(model.format)} · {t("API 地址")} <bdi>{model.baseUrl}</bdi>
+                <br />
+                {t(
+                  "分析时会向该地址发送这台设备的接口信息、候选读数、下方备注和工具结果。服务商可能计费。请勿填入密钥或隐私信息。",
+                )}
               </p>
               <TextArea
-                aria-label="设备备注"
-                placeholder="可选，补充准确型号、厂商协议说明或已知的电量显示方式。"
+                aria-label={t("设备备注")}
+                placeholder={t("可选，补充准确型号、厂商协议说明或已知的电量显示方式。")}
                 value={notes}
                 maxLength={2000}
                 disabled={blocked || model.running}
@@ -577,8 +591,11 @@ function Session({
               />
               <div className="bh-bar">
                 {model.running || busy === "ai" ? (
-                  <Button size="sm" onPress={() => void service("cancel")}>
-                    停止分析
+                  <Button
+                    size="sm"
+                    onPress={() => void service("cancel").catch((e) => tell(localizeMessage(e)))}
+                  >
+                    {t("停止分析")}
                   </Button>
                 ) : (
                   <Button
@@ -591,13 +608,13 @@ function Session({
                       })
                     }
                   >
-                    开始分析
+                    {t("开始分析")}
                   </Button>
                 )}
                 {model.requests > 0 && (
                   <span>
-                    {model.requests} 次请求 · {model.toolCalls} 次工具调用
-                    {model.totalTokens > 0 ? " · " + model.totalTokens + " tokens" : ""}
+                    {t("请求次数")} {model.requests} · {t("工具调用次数")} {model.toolCalls}
+                    {model.totalTokens > 0 && <> · {t("Token 用量")} {model.totalTokens}</>}
                   </span>
                 )}
               </div>
@@ -608,18 +625,21 @@ function Session({
       )}
       {method === "client" && (
         <Card className="bh-panel">
-          <h2>让本机 AI 接手</h2>
+          <h2>{t("让本机 AI 接手")}</h2>
           <p>
-            把提示词粘贴给能运行本机命令的 Codex、Claude 等客户端。AI
-            可以对当前设备取样、比对和试读，结果会自动回到这里。一般无需配置 MCP。
+            {t(
+              "把提示词粘贴给能运行本机命令的 Codex、Claude 等客户端。AI 可以对当前设备取样、比对和试读，结果会自动回到这里。一般无需配置 MCP。",
+            )}
           </p>
           <p>
-            提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。
+            {t(
+              "提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。",
+            )}
           </p>
           <div className="bh-bar">
             <Button size="sm" isDisabled={blocked} onPress={() => sendToClient("prompt")}>
               <Copy size={15} />
-              复制提示词
+              {t("复制提示词")}
             </Button>
             <Button
               size="sm"
@@ -627,17 +647,17 @@ function Session({
               isDisabled={blocked}
               onPress={() => sendToClient("config")}
             >
-              复制 MCP 配置
+              {t("复制 MCP 配置")}
             </Button>
           </div>
-          {handoff && (
+          {preview && (
             <details>
-              <summary>查看提示词</summary>
+              <summary>{t("查看提示词")}</summary>
               <TextArea
-                aria-label="本机任务提示词"
+                aria-label={t("本机任务提示词")}
                 readOnly
                 className="mt-3 h-36 w-full"
-                value={handoff.prompt}
+                value={preview}
               />
             </details>
           )}

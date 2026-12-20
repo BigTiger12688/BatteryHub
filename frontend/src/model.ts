@@ -59,6 +59,7 @@ export type Device = {
   designMwh?: number
   fullMwh?: number
   health: number | null
+  idleSupported: boolean
   live: boolean
   pref: Preference
 }
@@ -88,6 +89,7 @@ export type Snapshot = {
   error: string | null
   polling: boolean
   startup: boolean
+  startupStatus: "on" | "off" | "disabled" | "external" | "stale" | "unknown"
   version: string
   locale: string
   languages: [string, string][]

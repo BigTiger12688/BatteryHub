@@ -1,4 +1,4 @@
-import { t } from "./i18n"
+import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
 import { AISettings } from "./AI"
 import { useEffect, useState, type ReactNode } from "react"
@@ -127,8 +127,8 @@ function Choice({
         if (typeof key === "string") set(key)
       }}
     >
-      <Select.Trigger className="w-full min-w-0">
-        <Select.Value className="truncate" />
+      <Select.Trigger className="h-auto! min-h-9 w-full min-w-0 py-1.5">
+        <Select.Value className="whitespace-normal! break-words text-start" />
         <Select.Indicator />
       </Select.Trigger>
       <Select.Popover>
@@ -250,8 +250,16 @@ function General({
   change,
   run,
   busy,
-}: GroupProps & { run: (name: string) => void; busy: boolean }) {
+}: GroupProps & { run: Run; busy: boolean }) {
   const s = snap.settings
+  const status = snap.startupStatus
+  const managed = status === "disabled" || status === "external" || status === "unknown"
+  const startupHint = {
+    disabled: t("已在 Windows 中禁用，请在启动应用中开启。"),
+    external: t("其他启动项已指向本程序。"),
+    unknown: t("无法确认启动状态，请检查 Windows 设置。"),
+    stale: t("自启路径已失效，开启后将修复。"),
+  }
   return (
     <>
       <Section title={t("外观与启动")} icon={Palette}>
@@ -279,13 +287,21 @@ function General({
             set={(v) => change({ language: v === "system" ? null : v })}
           />
         </Row>
-        <Toggle
-          title={t("开机自启")}
-          hint={t("登录 Windows 后自动启动 BatteryHub。")}
-          value={snap.startup}
-          disabled={snap.demo || busy}
-          set={() => run("startup")}
-        />
+        {managed ? (
+          <Row title={t("开机自启")} hint={startupHint[status]}>
+            <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => run("startupSettings")}>
+              {t("启动应用")}
+            </Button>
+          </Row>
+        ) : (
+          <Toggle
+            title={t("开机自启")}
+            hint={status === "stale" ? startupHint.stale : t("登录 Windows 后自动启动 BatteryHub。")}
+            value={snap.startup}
+            disabled={snap.demo || busy}
+            set={(enabled) => run("startup", { enabled })}
+          />
+        )}
       </Section>
       <Section title={t("系统托盘")} icon={SlidersHorizontal}>
         <Toggle
@@ -326,7 +342,7 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
           unit={t("秒")}
           set={(interval) => change({ interval })}
         />
-        <Row title={t("蓝牙手柄闲置断开")} hint={t("仅适用于支持闲置检测的蓝牙手柄。")}>
+        <Row title={t("蓝牙设备闲置断开")} hint={t("适用于支持的键盘、鼠标、手柄和音频设备，详见使用帮助。")}>
           <Choice
             label={t("闲置时间")}
             value={String(s.idle_minutes)}
@@ -504,7 +520,7 @@ function Identification({ snap, change }: GroupProps) {
 
 function updateHint(row: UpdateResult | null | undefined, library = false) {
   const checked = row?.checked
-    ? new Date(row.checked * 1000).toLocaleString(undefined, {
+    ? new Date(row.checked * 1000).toLocaleString(dateLocale(), {
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -526,7 +542,7 @@ function updateHint(row: UpdateResult | null | undefined, library = false) {
       message = t("已更新并生效")
       break
     case "error":
-      message = row.error || t("检查失败，请稍后重试。")
+      message = localizeMessage(row.error) || t("检查失败，请稍后重试。")
   }
   return [message, checked].filter(Boolean).join(" · ")
 }
@@ -587,7 +603,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
             }
             hint={
               software.trusted
-                ? software.downloadError
+                ? localizeMessage(software.downloadError)
                 : t("此安装包无法在应用内安装，请前往发布页查看。")
             }
           >
@@ -607,7 +623,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
                 <Confirm
                   key={version}
                   label={software.downloaded ? t("安装更新") : t("下载并安装")}
-                  title={t("安装 BatteryHub") + " " + version + "？"}
+                  title={t("安装 BatteryHub") + " " + version + t("？")}
                   body={t(
                     "安装包通过校验后将启动 Windows 安装向导。安装期间 BatteryHub 会退出，请先保存更改。",
                   )}
@@ -678,7 +694,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
         </Row>
         {info?.cacheError && (
           <p className="py-3 text-sm" role="alert">
-            {info.cacheError}
+            {localizeMessage(info.cacheError)}
           </p>
         )}
         {library?.state === "available" && (
@@ -784,7 +800,7 @@ export function SettingsPage({
   const change: Patch = (patch) => {
     setError("")
     setStatus("")
-    void save(patch).catch((e) => setError(String(e)))
+    void save(patch).catch((e) => setError(localizeMessage(e)))
   }
   async function run(name: string, data?: Record<string, unknown>) {
     if (pending || snap.demo) return
@@ -797,7 +813,7 @@ export function SettingsPage({
       if (name === "predownload") setStatus(t("安装包已下载并通过校验。"))
       if (name === "clear") setStatus(t("已清除全部电量历史。"))
     } catch (e) {
-      setError(String(e))
+      setError(localizeMessage(e))
     } finally {
       setPending("")
     }

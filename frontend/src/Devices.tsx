@@ -35,7 +35,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
-import { t } from "./i18n"
+import { t, localizeMessage, dateLocale } from "./i18n"
 import { deviceLevels, LevelEditor, warningLabel } from "./Levels"
 import type { Levels } from "./model"
 
@@ -71,12 +71,18 @@ function color(d: Device, low: number) {
   if (d.charging) return "charging"
   return low > 0 && d.percent <= low ? "critical" : "normal"
 }
+function connectionName(via: string) {
+  return via.replace("2.4 GHz receiver", () => t("2.4 GHz 接收器"))
+}
+function cellName(name: string) {
+  return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
+}
 function Connection({ d }: { d: Device }) {
   const Icon = /bluetooth|^bt|ble/i.test(d.via) ? Bluetooth : /usb|hid/i.test(d.via) ? Usb : Radio
   return d.via ? (
     <span className="via">
       <Icon size={14} aria-hidden />
-      {d.via}
+      {connectionName(d.via)}
     </span>
   ) : null
 }
@@ -87,7 +93,7 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
         const linked = cell.online && d.connected
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
-            {cell.name}{" "}
+            {cellName(cell.name)}{" "}
             <b>{linked ? (percent && cell.percent >= 0 ? cell.percent + "%" : t("在线")) : t("离线")}</b>
             {linked && cell.charging && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
@@ -102,7 +108,7 @@ function Cells({ d, percent = true }: { d: Device; percent?: boolean }) {
 
 function lastReadingTime(d: Device) {
   if (d.cachedAt == null) return undefined
-  return t("上次更新") + " " + new Date(d.cachedAt * 1000).toLocaleString()
+  return t("上次更新") + " " + new Date(d.cachedAt * 1000).toLocaleString(dateLocale())
 }
 
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
@@ -255,7 +261,7 @@ export function Overview({ snap, inspect }: { snap: Snapshot; inspect: (key: str
       ? all.filter((d) => d.pref.hidden)
       : visible.filter((d) => key === "all" || phase(d) === key)
   const shown = by(filter).filter((d) =>
-    [d.title, d.name, d.via, d.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    [d.title, d.name, d.via, connectionName(d.via), d.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
   )
   const tabs = [
     ["all", t("全部")],
@@ -358,7 +364,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
             >
               <SymbolIcon d={d} small />
               <span className="min-w-0 flex-1 flex flex-col gap-1">
-                <span className="text-sm truncate font-semibold">{d.title}</span>
+                <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
                 <span className="text-xs text-muted truncate">
                   {d.batteries?.length && d.connected && !d.asleep ? (
                     <Cells d={d} percent={hover_percent} />
@@ -415,7 +421,7 @@ export function Details({
     try {
       await fn()
     } catch (e) {
-      setError(String(e))
+      setError(localizeMessage(e))
     } finally {
       setBusy(false)
     }
@@ -437,7 +443,7 @@ export function Details({
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
-                    {d.via} · {status(d, deviceLevels(d, snap.settings))}{" "}
+                    {connectionName(d.via)} · {status(d, deviceLevels(d, snap.settings))}{" "}
                     {d.live
                       ? d.level || d.percent + "%"
                       : d.percent >= 0
@@ -456,7 +462,7 @@ export function Details({
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
                     {d.batteries?.map((cell) => (
                       <div className="flex items-center justify-between gap-3" key={cell.name}>
-                        <strong>{cell.name}</strong>
+                        <strong>{cellName(cell.name)}</strong>
                         {cell.online && d.connected ? (
                           <div className="flex gap-2 items-center">
                             {cell.muted && (
@@ -480,7 +486,7 @@ export function Details({
                     ))}
                     {d.detail && (
                       <p className="text-xs text-muted">
-                        {d.detail.replace("Noise reduction", t("降噪档位"))}
+                        {localizeMessage(d.detail).replace("Noise reduction", () => t("降噪档位"))}
                       </p>
                     )}
                     {d.health != null && (
@@ -584,7 +590,7 @@ export function Details({
                 {(
                   [
                     ["hidden", t("隐藏设备并停用提醒")],
-                    ...(d.kind === "gamepad" && d.key.startsWith("bt:")
+                    ...(d.idleSupported
                       ? [["keep_connected", t("空闲时保持连接")]]
                       : []),
                   ] as const

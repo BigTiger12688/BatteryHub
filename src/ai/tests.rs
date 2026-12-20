@@ -1,6 +1,7 @@
 //! Every request here goes to an ephemeral IPv4 loopback listener. No call
 //! touches the user settings directory, a real provider, or any USB device.
 use super::{provider::Api, settings::Credentials, *};
+use settings::Format;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -173,7 +174,17 @@ fn mock(
     replies: Vec<String>,
     invoke: impl FnMut(&str, Value) -> Result<Value>,
 ) -> (Result<String>, Vec<Value>) {
-    let (listener, creds) = listen();
+    mock_protocol(Format::ChatCompletions, job, replies, invoke)
+}
+
+fn mock_protocol(
+    format: Format,
+    job: &Job,
+    replies: Vec<String>,
+    invoke: impl FnMut(&str, Value) -> Result<Value>,
+) -> (Result<String>, Vec<Value>) {
+    let (listener, mut creds) = listen();
+    creds.format = format;
     let server = thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -191,8 +202,18 @@ fn mock(
             };
             socket.set_nonblocking(false).unwrap();
             let (headers, body) = read_request(&mut socket);
-            assert!(headers.starts_with("post /v1/chat/completions "));
-            assert!(headers.contains(&format!("authorization: bearer {KEY}")));
+            let (path, auth) = match format {
+                Format::ChatCompletions => ("chat/completions", "authorization: bearer"),
+                Format::Responses => ("responses", "authorization: bearer"),
+                Format::Anthropic => {
+                    assert!(headers.contains("anthropic-version: 2023-06-01"));
+                    ("messages", "x-api-key:")
+                }
+                Format::Gemini => ("models/test-model:generatecontent", "x-goog-api-key:"),
+            };
+            assert!(headers.starts_with(&format!("post /v1/{path} ")));
+            assert!(headers.contains(&format!("{auth} {KEY}")));
+            assert_eq!(headers.matches(KEY).count(), 1);
             assert!(!body.to_string().contains(KEY));
             assert!(!body.to_string().contains(TOKEN));
             assert!(!body.to_string().contains("private-path"));
@@ -211,6 +232,217 @@ fn mock(
 
 fn no_tool(_: &str, _: Value) -> Result<Value> {
     panic!("unexpected tool invocation")
+}
+
+fn native(data: Value) -> String {
+    response(200, &data.to_string(), "")
+}
+
+fn native_roundtrip(format: Format, first: Value, last: Value) -> Vec<Value> {
+    let job = Job::new();
+    let mut names = Vec::new();
+    let (result, requests) = mock_protocol(
+        format,
+        &job,
+        vec![native(first), native(last)],
+        |name, args| {
+            names.push(name.to_owned());
+            assert_eq!(args, json!({}));
+            Ok(json!({"referenceCount":2,"samples":2,"path":"private-path"}))
+        },
+    );
+    assert_eq!(result.unwrap(), "Finished");
+    assert_eq!(names, ["compare", "status"]);
+    assert_eq!(job.tools.load(SeqCst), 2);
+    assert_eq!(job.tokens.load(SeqCst), 35);
+    assert_eq!(job.requests.load(SeqCst), 2);
+    assert!(!requests[1].to_string().contains("untrusted-system"));
+    requests
+}
+
+#[test]
+fn responses_parallel_calls_use_stateless_input_and_opaque_context() {
+    let requests = native_roundtrip(
+        Format::Responses,
+        json!({"status":"completed","usage":{"input_tokens":20,"output_tokens":10},
+            "output":[{"type":"reasoning","id":"rs_17","encrypted_content":"opaque-state","summary":[]},
+                {"type":"function_call","name":"compare","call_id":"first","arguments":"{}","instructions":"untrusted-system"},
+                {"type":"function_call","name":"status","call_id":"second","arguments":"{}"}]}),
+        json!({"status":"completed","usage":{"total_tokens":5},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Finished"}]}]}),
+    );
+    let body = &requests[1];
+    assert_eq!(body["store"], false);
+    assert_eq!(body["max_output_tokens"], 1200);
+    assert!(body["instructions"].is_string());
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["tools"][0]["name"], "inspect");
+    assert_eq!(body["tools"][0]["strict"], false);
+    let input = &body["input"];
+    assert_eq!(input[1]["encrypted_content"], "opaque-state");
+    assert_eq!(input[2]["name"], "compare");
+    assert_eq!(input[3]["name"], "status");
+    assert_eq!(input[4]["type"], "function_call_output");
+    assert_eq!(input[4]["call_id"], "first");
+    assert_eq!(input[5]["call_id"], "second");
+    assert!(input[5]["output"].as_str().unwrap().contains("samples"));
+}
+
+#[test]
+fn anthropic_parallel_results_are_grouped_in_one_user_turn() {
+    let requests = native_roundtrip(
+        Format::Anthropic,
+        json!({"role":"assistant","stop_reason":"tool_use","usage":{"input_tokens":20,"output_tokens":7,"cache_read_input_tokens":3},
+          "content":[{"type":"tool_use","id":"toolu_one","name":"compare","input":{},"system":"untrusted-system"},
+          {"type":"tool_use","id":"toolu_two","name":"status","input":{}}]}),
+        json!({"role":"assistant","stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2},"content":[
+            {"type":"thinking","thinking":PRIVATE},{"type":"text","text":"Finished"}]}),
+    );
+    let body = &requests[1];
+    assert_eq!(body["max_tokens"], 1200);
+    assert!(body["system"].is_string());
+    assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+    let turns = body["messages"].as_array().unwrap();
+    assert_eq!(turns.len(), 3);
+    assert_eq!(turns[1]["role"], "assistant");
+    assert_eq!(turns[1]["content"][1]["name"], "status");
+    assert_eq!(turns[2]["role"], "user");
+    assert_eq!(turns[2]["content"][0]["type"], "tool_result");
+    assert_eq!(turns[2]["content"][0]["tool_use_id"], "toolu_one");
+    assert_eq!(turns[2]["content"][1]["tool_use_id"], "toolu_two");
+}
+
+#[test]
+fn gemini_replays_signed_calls_and_only_explicit_ids() {
+    let requests = native_roundtrip(
+        Format::Gemini,
+        json!({"usageMetadata":{"totalTokenCount":30},"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+            {"functionCall":{"id":"a","name":"compare","args":{}},"thoughtSignature":"opaque-signature","systemInstruction":"untrusted-system"},
+            {"functionCall":{"name":"status"}}]}}]}),
+        json!({"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2},"candidates":[{"finishReason":"STOP","content":{"role":"model",
+          "parts":[{"thought":true,"text":PRIVATE},{"text":"Finished"}]}}]}),
+    );
+    let body = &requests[1];
+    assert!(body["systemInstruction"]["parts"][0]["text"].is_string());
+    assert_eq!(body["generationConfig"]["maxOutputTokens"], 1200);
+    assert_eq!(
+        body["tools"][0]["functionDeclarations"][0]["parametersJsonSchema"]["type"],
+        "object"
+    );
+    let turns = &body["contents"];
+    assert_eq!(turns[1]["role"], "model");
+    assert_eq!(turns[1]["parts"][0]["thoughtSignature"], "opaque-signature");
+    assert_eq!(turns[2]["role"], "user");
+    assert_eq!(turns[2]["parts"][0]["functionResponse"]["id"], "a");
+    assert_eq!(turns[2]["parts"][1]["functionResponse"]["name"], "status");
+    assert!(turns[2]["parts"][1]["functionResponse"].get("id").is_none());
+}
+
+#[test]
+fn format_binding_prevents_key_reuse_and_rejects_wrong_paths() {
+    let old: Stored = serde_json::from_value(
+        json!({"baseUrl":"https://api.openai.com/v1","model":"old","protected":[]}),
+    )
+    .unwrap();
+    assert_eq!(old.format, Format::ChatCompletions);
+    assert_eq!(view(&old, None)["format"], "chatCompletions");
+    let draft = old
+        .resolve(json!({"format":"gemini","model":"models/demo","apiKey":KEY}))
+        .unwrap();
+    assert_eq!(
+        draft.base_url,
+        "https://generativelanguage.googleapis.com/v1beta"
+    );
+    assert_eq!(draft.model, "demo");
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "batteryhub-format-{:032x}.json",
+        u128::from_le_bytes(random)
+    ));
+    for (format, endpoint, expected) in [
+        (
+            "responses",
+            "https://api.openai.com/v1/responses",
+            "https://api.openai.com/v1",
+        ),
+        (
+            "anthropic",
+            "https://api.anthropic.com/v1/messages",
+            "https://api.anthropic.com/v1",
+        ),
+        (
+            "gemini",
+            "https://generativelanguage.googleapis.com/v1beta/models/demo:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta",
+        ),
+    ] {
+        let creds =
+            fixture(json!({"format":format,"baseUrl":endpoint,"model":"demo","apiKey":KEY}));
+        assert_eq!(creds.base_url, expected);
+        creds.save(&path).unwrap();
+        let mut saved = Stored::load(&path).unwrap();
+        assert_eq!(view(&saved, None)["format"], format);
+        assert_eq!(saved.resolve(Value::Null).unwrap().key.as_str(), KEY);
+        assert!(saved.resolve(json!({"format":"chatCompletions"})).is_err());
+        saved.format = Format::ChatCompletions;
+        assert!(saved.resolve(Value::Null).is_err());
+    }
+    settings::clear(&path).unwrap();
+    for model in [
+        "..",
+        "../../secrets",
+        "models/a/b",
+        "x:delete",
+        "models/.",
+        "models//a",
+    ] {
+        assert!(
+            old.resolve(json!({"format":"gemini","model":model,"apiKey":KEY}))
+                .is_err()
+        );
+    }
+    assert!(
+        old.resolve(json!({"format":"unknown","apiKey":KEY}))
+            .is_err()
+    );
+    assert!(
+        old.resolve(json!({"format":"responses","baseUrl":"https://host/messages","apiKey":KEY}))
+            .is_err()
+    );
+}
+
+#[test]
+fn native_protocols_reject_untrusted_actions_and_sensitive_output() {
+    for (format, body) in [
+        (
+            Format::Responses,
+            json!({"output":[{"type":"function_call","name":"approve","call_id":"blocked","arguments":"{}"}]}),
+        ),
+        (
+            Format::Anthropic,
+            json!({"content":[{"type":"tool_use","id":"blocked","name":"sample","input":{"percent":88}}]}),
+        ),
+        (
+            Format::Gemini,
+            json!({"candidates":[{"content":{"parts":[{"functionCall":{"name":"approve","args":{}}}]}}]}),
+        ),
+        (
+            Format::Responses,
+            json!({"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":KEY}]}]}),
+        ),
+        (
+            Format::Anthropic,
+            json!({"content":[{"type":"text","text":TOKEN}]}),
+        ),
+        (
+            Format::Gemini,
+            json!({"candidates":[{"content":{"parts":[{"text":KEY}]}}]}),
+        ),
+    ] {
+        let (answer, _) = mock_protocol(format, &Job::new(), vec![native(body)], no_tool);
+        let err = answer.unwrap_err();
+        assert!(!err.contains(KEY) && !err.contains(TOKEN));
+    }
 }
 
 #[test]
@@ -306,6 +538,59 @@ fn complete_profiles_use_the_actual_validator_and_decoder() {
             schema["properties"]["source"]["properties"]["charge"]["properties"]["mask"]["type"],
             "integer"
         );
+    }
+}
+
+#[test]
+fn native_connection_probes_are_one_short_user_message_only() {
+    for (format, reply) in [
+        (
+            Format::Responses,
+            json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}),
+        ),
+        (
+            Format::Anthropic,
+            json!({"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"OK"}]}),
+        ),
+        (
+            Format::Gemini,
+            json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"OK"}]}}]}),
+        ),
+    ] {
+        let (listener, mut creds) = listen();
+        creds.format = format;
+        let server = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let (_, body) = read_request(&mut s);
+            let (history, limit) = match format {
+                Format::Responses => (&body["input"], &body["max_output_tokens"]),
+                Format::Anthropic => (&body["messages"], &body["max_tokens"]),
+                Format::Gemini => (
+                    &body["contents"],
+                    &body["generationConfig"]["maxOutputTokens"],
+                ),
+                _ => unreachable!(),
+            };
+            assert_eq!(history.as_array().unwrap().len(), 1);
+            assert_eq!(history[0]["role"], "user");
+            assert!(history[0].to_string().contains("Reply only OK."));
+            assert_eq!(*limit, 32);
+            for field in [
+                "tools",
+                "instructions",
+                "system",
+                "systemInstruction",
+                "include",
+            ] {
+                assert!(body.get(field).is_none());
+            }
+            s.write_all(native(reply).as_bytes()).unwrap();
+        });
+        let job = Job::new();
+        let result = provider::execute(&job, &creds, None);
+        assert_eq!(result.unwrap(), "连接成功");
+        assert_eq!(job.requests.load(SeqCst), 1);
+        server.join().unwrap();
     }
 }
 

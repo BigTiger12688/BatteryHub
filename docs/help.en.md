@@ -1,0 +1,177 @@
+# BatteryHub help
+## Quick start
+
+**Check the Dashboard first.** If your device already shows the correct battery level, you can start using BatteryHub right away. You can skip custom profiles, AI setup and extra drivers.
+
+1. Turn on the device. Plug its wireless receiver into your computer or pair and connect it in Windows if you use Bluetooth.
+2. Start BatteryHub. Move the mouse or press a key to wake the device, then open Dashboard and select Refresh.
+3. Find the device card and check its name and battery level. Some earbuds report separate levels for the left earbud, right earbud and charging case.
+4. If the device is missing, clear your search and check Hidden and Offline. For a USB receiver, try Custom devices next.
+
+### Check battery levels from the taskbar
+
+Hover over the battery icon in the system tray to see your devices. If you can’t find the icon, click the small arrow near the clock. Select the pin to keep the list on screen.
+
+The tray icon shows the lowest valid battery level among connected devices you haven’t hidden. A slash means there is no current reading. A value marked “Last known” can be out of date if the device is asleep or offline.
+
+Click the tray icon to open the main window. Closing the window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose Exit.
+
+## Alerts and history
+
+### Change alerts for one device
+
+1. On the Dashboard, select a device card to change its alias, sort order or alerts.
+2. Under Low battery alert, select Use defaults, Custom or Mute. For example, if you want more time to charge your mouse, set a higher percentage for just that device.
+3. Set a Charge target alert to get a notification when the battery reaches a specific level. Enter `0` to turn it off. This alert cannot stop the device from charging.
+4. Select Save. To change the levels for all devices using the defaults, open Low battery alert in Settings.
+
+### See how long a charge lasts
+
+In Settings → Monitoring and alerts, enable Record battery history. Open Battery history and select a device and time range to see discharge and charging patterns. Turning off logging keeps your existing records.
+
+Battery life estimates need a continuous set of readings while the battery drains. You may see no estimate for a new device, one that was offline for a long time or one that reports only broad levels. Gaming, lighting and changes in use can affect runtime.
+
+## Custom devices
+
+If your wireless mouse or keyboard works through its receiver but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
+
+**Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a built-in driver and those with no suitable interface may be absent from this list.
+
+1. Open Custom devices. Under Choose device, find the device and select Auto-detect next to it.
+2. BatteryHub checks the battery level reported by Windows, built-in drivers and the official device library. If an official rule matches, monitoring starts automatically. Check the Dashboard for the result.
+3. A candidate is a number that might represent the battery level. Signal strength and volume can also be percentages. Check the device display or the manufacturer’s app before accepting it.
+4. If you’re unsure, choose Compare readings, Built-in AI or My AI client. If you can see an exact percentage, start with a comparison.
+5. Once you have a candidate rule, select Test again. If the reading matches, choose Confirm and monitor. Repeat the test if more than five minutes have passed, the device has reconnected or the rule has changed.
+
+### Can I pause while the battery level changes?
+
+Select Pause task. When you reconnect the same device, select Resume. BatteryHub can restore the most recent progress for seven days after you save it. It checks the device when you resume, and you’ll need a fresh test before enabling monitoring. To work on another device, finish or discard the pending task first. Discard task deletes its progress after you confirm.
+
+### What if I already have a profile?
+
+Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have an 8,192-byte limit. Check the model in the preview, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
+
+Use Advanced to review or edit existing rules. Under My rules, select Copy profile to share a rule. Check any custom name for personal details before sharing. See the [custom device guide](custom-devices.md) for field descriptions.
+
+## Compare readings
+
+A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage.
+
+### Read the manufacturer’s window
+
+1. Open the device details in the manufacturer’s app. Make sure the window shows one clearly labeled battery percentage for just one device, such as “Battery level 73%”.
+2. In BatteryHub, choose Compare readings and select Compare with window. **Switch to the manufacturer’s window within five seconds** and keep it in front until the countdown ends.
+3. Once BatteryHub has selected the window, you can use other apps. Leave that window open on the battery page without minimizing it. BatteryHub checks about every 60 seconds and compares again when it sees a different nonzero percentage.
+4. Use the device normally and wait for its battery level to change. When only one matching field remains, BatteryHub attempts a test reading. Check the result before enabling monitoring.
+
+BatteryHub uses Windows accessibility features to check visible static text in the selected window locally. It may stop if the window has multiple battery levels, displays the battery as an image, closes or becomes hidden. Select Stop comparison to switch to manual entry.
+
+### Enter a reference level yourself
+
+1. Under Compare readings, expand the option for reading the level on a phone or device screen. If that option is missing, stop the window comparison first.
+2. If the manufacturer’s app currently shows 73%, enter `73` and choose Compare once. Use a whole number from 1 to 100 without the percent sign.
+3. If the app later shows 69%, enter `69` and choose Compare once again. Any change is useful as long as each number is the actual reading at that moment.
+4. Two different readings can still match several fields. Wait for another change and compare again, or pause the task and return later.
+
+Each comparison reads the device at that moment. Entering two different numbers in quick succession cannot simulate a change. Use your own readings in place of the examples.
+
+## Built-in AI
+
+Built-in AI can use local tools to examine candidates for this device, check a documented protocol, submit a proposed rule and try a reading. Only you can approve monitoring.
+
+### Connect your model provider
+
+1. Go to Settings → AI service. Select the API format specified by your provider and a model with tool support. For DeepSeek and compatible endpoints, choose OpenAI Chat Completions.
+2. Check the base URL. OpenAI Responses uses `https://api.openai.com/v1`, Anthropic Messages uses `https://api.anthropic.com/v1` and Gemini generateContent uses `https://generativelanguage.googleapis.com/v1beta`. For DeepSeek, use `https://api.deepseek.com`.
+3. Enter the model ID in Model name and the provider’s access key in API key. Windows encrypts the saved key for your user account. Enter the key again if you change the address.
+4. Select Test connection. If it succeeds, select Save. The test sends a short request without device details. Saving alone does not connect to the service.
+5. Return to device detection, choose Built-in AI and select Start analysis. Check any test reading in BatteryHub. If the model needs more evidence, provide real readings or the manufacturer’s protocol details.
+
+**Costs and privacy.** Your provider may charge for both testing and analysis. Analysis sends the selected device name, interface descriptions, candidate readings, relevant tool results and your notes to the provider. Use a trusted service and keep passwords and keys out of notes. Stop analysis prevents follow-up requests. You may still be charged for requests already sent.
+
+Each analysis allows up to six model requests and ten local tool calls. See the [built-in AI setup guide](ai.md) for detailed limits, troubleshooting and local model options.
+
+## My AI client
+
+If you already have a desktop AI client that can run local tools, you can skip built-in AI setup. An ordinary browser chat cannot directly operate BatteryHub on your computer.
+
+1. Choose My AI client on the device detection page and leave BatteryHub running.
+2. If your client supports MCP, select Copy MCP config and add the service following your client’s instructions. MCP lets an AI client discover and call local tools.
+3. Select Copy prompt. The Simplified and Traditional Chinese interfaces copy prompts in their respective languages. All other interface languages use English. Paste the prompt into a trusted client. Even with MCP configured, the prompt identifies this particular device task. Without MCP, a client that can run local commands can follow the prompt to call BatteryHub.
+4. Have the client check the information and candidate rule. Return to BatteryHub to review the evidence, select Test again and check the reading before choosing Confirm and monitor.
+
+The prompt includes a temporary access code. Keep it out of public websites, issue reports and screenshots. Authorization expires 30 minutes after the task was created. Pausing or ending the task also revokes access. After it expires, resume or restart the task in BatteryHub and copy a fresh prompt.
+
+BatteryHub tools cannot enable a rule, flash firmware or send arbitrary device commands. Your client may have separate control over your computer. Grant only the permissions needed for this device.
+
+## No battery level in the manufacturer’s app
+
+Check the connection first. The same mouse may provide different information over Bluetooth, its receiver and a charging cable. Some cables only supply power.
+
+- **Bluetooth.** Check the Bluetooth device list in Windows for a percentage, then refresh the Dashboard. Custom USB rules require a readable USB interface.
+- **Receiver.** Wake the device and check that the manufacturer’s app matches your model. If the device itself displays an exact percentage, you can use that reading for comparison.
+- **Battery bars only.** Keep the original scale. Three bars do not necessarily mean 75%. Avoid estimating a percentage for use as a reference.
+- **No independent reading.** Ask the manufacturer whether this model lets a computer read battery data directly over USB and whether it can provide the report format.
+
+### What should I ask the manufacturer?
+
+“My device uses a wireless receiver. Can Windows read the battery level without sending a proprietary command? For this model and firmware version, could you provide the report type, report ID, length, battery field position, value range and charging flag?”
+
+A report is a set of data sent from the device to the computer. Generic rules may be unable to read the battery if the device first requires a proprietary operation or never reports a battery level. Keep a record of the model and connection type in case the manufacturer or device library adds support.
+
+## Building firmware
+
+**Most users can skip this chapter.** Firmware is software that runs inside your keyboard or receiver. Building creates a file from source code. Flashing writes that file to the hardware. You can install BatteryHub, import rules and use AI without flashing firmware.
+
+### Decide whether to build your own firmware
+
+Proceed only if you can identify the hardware model, board revision, controller and matching source code and know how to restore the original firmware. Devices sold under one name may use different boards. Never flash firmware intended for another model.
+
+### Check the entire path from battery to computer
+
+For a keyboard with a 2.4 GHz receiver, the keyboard must measure the battery level, the wireless protocol must transfer it to the receiver and the receiver must report it to the computer over USB. Changing a keymap alone cannot make a receiver forward battery levels. If the receiver runs closed firmware, try Bluetooth first.
+
+### QMK keyboards
+
+1. Follow the [QMK build guide](https://docs.qmk.fm/newbs_building_firmware) to prepare the environment and identify the keyboard directory and keymap name. Try building an existing configuration first.
+2. The command takes the form `qmk compile -kb KEYBOARD -km KEYMAP`. Replace both uppercase placeholders with the actual names. This step only builds the file.
+3. Developers can consult the [QMK Raw HID guide](https://docs.qmk.fm/features/rawhid). Enabling Raw HID provides a communication channel. You still need battery sensing hardware, a defined data format in the firmware and support for the computer’s read method.
+4. For a custom rule, a receiver can expose a dedicated vendor HID interface that answers read-only Feature or Input queries. Record the report ID, length, battery byte and charging flag. Verify the data at different levels before testing in Advanced. Firmware that only replies after a specific command needs a dedicated driver.
+
+### ZMK keyboards
+
+Use the [ZMK battery guide](https://zmk.dev/docs/features/battery) to confirm the board has a battery sensor, then check the [ZMK battery configuration](https://zmk.dev/docs/config/battery) for sensing and Bluetooth reporting. Split keyboards may report only the central half’s level by default. Check which readings the system actually receives before deciding whether to change the firmware.
+
+If you cannot identify the board, lack sensor information or have no recovery plan, stop at research and build checks. Ask the hardware maintainer before proceeding.
+
+## App and device library updates
+
+**App updates** upgrade BatteryHub and its built-in drivers. **Device library updates** add or fix read-only rules for specific models. Neither update flashes device firmware.
+
+1. Open Settings → Updates. Select Check for updates separately under App updates and Device library updates.
+2. If you want support for a new device, try updating the library first. When a new version appears, select Download and enable. Once verified, the rules take effect immediately. Refresh the Dashboard without reinstalling BatteryHub.
+3. Save your work before selecting Download and install. The “Download installers automatically” option prepares the file in advance, and you still confirm before installation. For everyday use, set the update channel to Stable.
+
+If no release is available, the selected channel has no public version to offer. If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/BatteryHub/releases). If verification fails, stop the installation. Learn more about [app and library updates](update.md).
+
+## Frequently asked questions
+
+### Why can I use my mouse or keyboard but see no battery level?
+
+Movement and key presses may use a different interface from battery data. Check the selected device, receiver and connection type. If several devices of the same model are detected, unplug the extra receivers temporarily. If an interface is busy, note the current level, close the manufacturer’s app and retry.
+
+### How do Hide, Ignore and Remove differ?
+
+- Hide takes a device off the main list and silences its alerts. You can restore it under Hidden.
+- Ignore stops queries for all devices with the same vendor and product IDs. This can affect multiple units of one model. Choose Resume polling in the ignore list in Settings to undo it.
+- Remove takes the device off the list and keeps its battery history. A connected device may be discovered again.
+
+### Why does the reading stay the same?
+
+Check the card for a “Last known” value, wake the device and refresh. If a new rule always reports the same number, check the manufacturer’s app again. If the reported battery level follows the volume control, disable the rule and repeat the comparison.
+
+### How do I report a problem?
+
+Include your BatteryHub version, device brand and exact model, connection type, expected and actual readings and steps to reproduce the issue. Remove account details, keys, task codes, serial numbers and private paths from screenshots and diagnostic reports before [opening an issue](https://github.com/BigTiger12688/BatteryHub/issues).
+
+[More frequently asked questions](faq.en.md)

@@ -37,7 +37,7 @@ import {
   Upload,
   Usb,
 } from "lucide-react"
-import { t } from "./i18n"
+import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 
 type Mode = "feature" | "input"
@@ -75,7 +75,7 @@ const reportName = (r: Report) =>
   "HID " + (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId) + " · " + r.length + " B"
 const types: Mode[] = ["input", "feature"]
 const api = <T,>(op: string, data: unknown = {}) => call<T>("profiles", { action: op, data })
-const errorMessage = (e: unknown) => t(e instanceof Error ? e.message : String(e))
+const errorMessage = localizeMessage
 
 function reports(c: Candidate): Report[] {
   const { vid, pid, usagePage, usage } = c

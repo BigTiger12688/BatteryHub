@@ -81,8 +81,8 @@
 
 ### 连接自己的模型服务
 
-1. 打开「设置 → AI 服务」。选择支持工具调用的 OpenAI 兼容对话接口。仅有聊天网页账号时，还需要向服务商确认是否能使用开发者接口。
-2. 「API 地址」填服务商提供的接口地址。DeepSeek 可以填 `https://api.deepseek.com`，OpenAI 可以填 `https://api.openai.com/v1`。
+1. 打开「设置 → AI 服务」。按服务商文档选择 API 格式，模型必须支持工具调用。DeepSeek 等兼容服务通常选 OpenAI Chat Completions。
+2. 核对「API 地址」。OpenAI Responses 可填 `https://api.openai.com/v1`，Anthropic Messages 填 `https://api.anthropic.com/v1`，Gemini generateContent 填 `https://generativelanguage.googleapis.com/v1beta`。DeepSeek 可填 `https://api.deepseek.com`。
 3. 「模型名称」填同一服务商提供的模型编号。「API Key」填该服务商的访问密钥。密钥由当前 Windows 用户加密保存，换地址时需重新填写。
 4. 点击「测试连接」，成功后点击「保存」。测试会发出一条简短请求，不发送设备资料。只保存配置不会联网。
 5. 回到设备识别页，选择「内置 AI」，点击「开始分析」。如果得到候选，请在 BatteryHub 中核对试读结果。如果提示依据不足，按提示补充真实读数或厂商协议。
@@ -97,7 +97,7 @@
 
 1. 在设备识别页选择「我的 AI 客户端」，保持 BatteryHub 运行。
 2. 若客户端支持 MCP，可点「复制 MCP 配置」，按客户端说明添加服务。MCP 是让 AI 客户端找到并调用本机工具的一种连接方式。
-3. 点击「复制提示词」，将内容粘贴到信任的客户端。即使已配置 MCP，也需要这段提示词指明本次设备任务。没有 MCP 时，支持本机命令的客户端可以按提示调用 BatteryHub。
+3. 点击「复制提示词」，简体和繁体中文界面会分别复制对应的中文提示词，其他界面语言统一复制英文。请将内容粘贴到信任的客户端。即使已配置 MCP，也需要这段提示词指明本次设备任务。没有 MCP 时，支持本机命令的客户端可以按提示调用 BatteryHub。
 4. 让客户端检查资料和候选规则。回到 BatteryHub 查看依据，点击「重新试读」，核对后再点「确认并加入监测」。
 
 提示词含临时授权编号，不要贴到公开网页、问题反馈或截图中。授权从任务创建时起有效 30 分钟，暂停或结束任务也会撤销授权。过期后请在 BatteryHub 恢复或重新创建设备任务，再复制新的提示词。
@@ -173,3 +173,5 @@ BatteryHub 的工具不提供启用规则、刷写固件或任意发送设备命
 ### 怎样反馈问题
 
 请说明 BatteryHub 版本、设备品牌与完整型号、连接方式、预期电量、实际读数和出现问题的操作步骤。分享截图或诊断内容前，遮住账户、密钥、任务编号、序列号和私人路径。可以通过[项目问题反馈页](https://github.com/BigTiger12688/BatteryHub/issues)提交。
+
+[更多常见问题](faq.md)

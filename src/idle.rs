@@ -1,6 +1,7 @@
-//! Optional idle disconnect for directly mapped Bluetooth game controllers.
-//! Only a gamepad or joystick input collection with a verified PnP container
-//! and a single Bluetooth peer is eligible. No HID commands are sent.
+//! Optional idle disconnect for Bluetooth peripherals. Verify the physical
+//! container and one unambiguous peer before closing a link. Never disable
+//! a USB receiver or infer inactivity from missing battery reports.
+mod audio;
 
 use crate::windows_devices::pnp::Devices;
 use std::{
@@ -23,14 +24,40 @@ use windows_sys::Win32::{
     },
     System::{
         IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
-        Threading::CreateEventW,
+        RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
+        Threading::{CreateEventW, GetCurrentProcessId},
     },
+    UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Gamepad,
+    Input,
+    Audio,
+}
+
+fn target(d: &crate::Device) -> Option<(String, Kind)> {
+    if d.via != "Bluetooth" {
+        return None;
+    }
+    let kind = match d.kind.as_str() {
+        "gamepad" => Kind::Gamepad,
+        "mouse" | "keyboard" => Kind::Input,
+        "speaker" | "headset" | "microphone" => Kind::Audio,
+        _ => return None,
+    };
+    Some((container(&d.key)?, kind))
+}
+
+pub fn supported(d: &crate::Device) -> bool {
+    target(d).is_some()
+}
 
 #[derive(Default)]
 pub struct Watcher {
     minutes: u32,
-    jobs: BTreeMap<String, Job>,
+    jobs: BTreeMap<(String, Kind), Job>,
 }
 
 struct Job {
@@ -45,9 +72,11 @@ impl Drop for Job {
 }
 
 impl Watcher {
-    /// Pass connected gamepad keys, excluding per-device opt-outs. No worker
-    /// is created unless the user chose one of the supported idle intervals.
-    pub fn configure(&mut self, minutes: u32, targets: Vec<String>) {
+    pub fn configure<'a>(
+        &mut self,
+        minutes: u32,
+        devices: impl IntoIterator<Item = &'a crate::Device>,
+    ) {
         if self.minutes != minutes || !matches!(minutes, 10 | 15 | 30 | 60) {
             self.jobs.clear();
             self.minutes = minutes;
@@ -55,9 +84,10 @@ impl Watcher {
         if !matches!(minutes, 10 | 15 | 30 | 60) {
             return;
         }
-        let keys: BTreeSet<_> = targets
-            .iter()
-            .filter_map(|key| container(key))
+        let keys: BTreeSet<_> = devices
+            .into_iter()
+            .filter(|d| d.connected && !d.asleep)
+            .filter_map(target)
             .take(16)
             .collect();
         self.jobs
@@ -68,12 +98,17 @@ impl Watcher {
             }
             let cancel = Arc::new(AtomicBool::new(false));
             let signal = Arc::clone(&cancel);
-            let id = key.clone();
+            let (id, kind) = key.clone();
             if let Ok(thread) =
                 thread::Builder::new()
-                    .name("gamepad-idle".into())
+                    .name("bluetooth-idle".into())
                     .spawn(move || {
-                        let _ = watch(&id, Duration::from_secs(u64::from(minutes) * 60), &signal);
+                        let interval = Duration::from_secs(u64::from(minutes) * 60);
+                        if kind == Kind::Gamepad {
+                            let _ = watch(&id, interval, &signal);
+                        } else {
+                            let _ = watch_peripheral(&id, kind, interval, &signal);
+                        }
                     })
             {
                 self.jobs.insert(key, Job { cancel, thread });
@@ -431,6 +466,103 @@ impl Reader {
     }
 }
 
+// GetLastInputInfo is session-wide. Any input resets the timer for all
+// Bluetooth keyboards and mice. We never open an input stream or read keys.
+fn input_stamp() -> Option<u32> {
+    let mut session = 0;
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: the outputs are valid stack-allocated Windows structures.
+    unsafe {
+        let active = WTSGetActiveConsoleSessionId();
+        if active == u32::MAX
+            || ProcessIdToSessionId(GetCurrentProcessId(), &mut session) == 0
+            || active != session
+            || GetLastInputInfo(&mut info) == 0
+        {
+            return None;
+        }
+    }
+    Some(info.dwTime)
+}
+
+fn input_device(id: &str) -> Option<bool> {
+    let mut matched = false;
+    let list = Devices::present(Some(&GUID_DEVINTERFACE_HID))?;
+    for (path, node) in list.interfaces(GUID_DEVINTERFACE_HID) {
+        if node.container("") != id || !bluetooth_hid(&path) {
+            continue;
+        }
+        let (_, caps) = Descriptor::load(&open(&path, 0)?)?;
+        match (caps.UsagePage, caps.Usage) {
+            (1, 2 | 6 | 7) => matched = true,
+            (1, 4 | 5) => return None,
+            _ => {}
+        }
+    }
+    Some(matched)
+}
+
+struct IdlePeriod {
+    since: Instant,
+    tick: Instant,
+    stamp: u32,
+}
+
+impl IdlePeriod {
+    fn check(&mut self, now: Instant, stamp: u32, quiet: bool, interval: Duration) -> bool {
+        // Compare the stamp only for equality. Its 32-bit value may wrap or
+        // move backwards, and its epoch is unrelated to Rust's Instant.
+        if stamp != self.stamp || !quiet || now.duration_since(self.tick) > Duration::from_secs(5) {
+            self.since = now;
+        }
+        self.stamp = stamp;
+        self.tick = now;
+        now.duration_since(self.since) >= interval
+    }
+}
+
+fn watch_peripheral(id: &str, kind: Kind, interval: Duration, cancel: &AtomicBool) -> Option<()> {
+    let address = peer(id)?;
+    if input_device(id)? != (kind == Kind::Input) {
+        return None;
+    }
+    let stamp = || {
+        if kind == Kind::Input {
+            input_stamp()
+        } else {
+            Some(0)
+        }
+    };
+    let quiet = || kind != Kind::Audio || audio::inactive(id);
+    let now = Instant::now();
+    let mut period = IdlePeriod {
+        since: now,
+        tick: now,
+        stamp: stamp()?,
+    };
+    loop {
+        thread::sleep(Duration::from_secs(2));
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
+        let inactive = quiet();
+        if !period.check(Instant::now(), stamp()?, inactive, interval) {
+            continue;
+        }
+        if peer(id)? != address || input_device(id)? != (kind == Kind::Input) {
+            return None;
+        }
+        let inactive = quiet();
+        if period.check(Instant::now(), stamp()?, inactive, interval) {
+            disconnect(address, cancel);
+            return Some(());
+        }
+    }
+}
+
 fn watch(id: &str, interval: Duration, cancel: &AtomicBool) -> Option<()> {
     let address = peer(id)?;
     let path = gamepad_path(id)?;
@@ -529,11 +661,78 @@ mod tests {
     fn rejects_invalid_intervals_and_non_bluetooth_targets_without_starting_a_worker() {
         let mut watcher = Watcher::default();
         for m in [0, 1, 9, 11, 61] {
-            watcher.configure(m, vec!["bt:{AABBCCDD-1122-3344-5566-778899AABBCC}".into()]);
+            watcher.configure(
+                m,
+                [&crate::Device {
+                    key: "bt:{AABBCCDD-1122-3344-5566-778899AABBCC}".into(),
+                    kind: "mouse".into(),
+                    via: "Bluetooth".into(),
+                    ..Default::default()
+                }],
+            );
             assert!(watcher.jobs.is_empty());
         }
-        watcher.configure(10, vec!["xinput:1".into()]);
+        watcher.configure(
+            10,
+            [&crate::Device {
+                key: "xinput:1".into(),
+                ..Default::default()
+            }],
+        );
         assert!(watcher.jobs.is_empty());
+    }
+
+    #[test]
+    fn bluetooth_kinds_exclude_receivers_unknowns_and_advertisements() {
+        let mut d = crate::Device {
+            key: "bt:{AABBCCDD-1122-3344-5566-778899AABBCC}".into(),
+            via: "Bluetooth".into(),
+            ..Default::default()
+        };
+        for kind in [
+            "keyboard",
+            "mouse",
+            "gamepad",
+            "headset",
+            "speaker",
+            "microphone",
+        ] {
+            d.kind = kind.into();
+            assert!(supported(&d))
+        }
+        d.kind = "phone".into();
+        assert!(!supported(&d));
+        d.kind = "keyboard".into();
+        for via in ["2.4 GHz receiver", "USB", "BLE advertisement"] {
+            d.via = via.into();
+            assert!(!supported(&d))
+        }
+    }
+
+    #[test]
+    fn inactivity_resets_on_user_input_audio_activity_and_resume() {
+        let now = Instant::now();
+        let mut timer = IdlePeriod {
+            since: now,
+            tick: now,
+            stamp: u32::MAX,
+        };
+        let mut sample = |s, stamp, quiet| {
+            timer.check(
+                now + Duration::from_secs(s),
+                stamp,
+                quiet,
+                Duration::from_secs(6),
+            )
+        };
+        assert!(!sample(4, u32::MAX, true));
+        assert!(!sample(6, 1, true));
+        assert!(!sample(10, 1, true));
+        assert!(!sample(12, 1, false));
+        assert!(!sample(20, 1, true));
+        assert!(!sample(24, 1, true));
+        assert!(sample(26, 1, true));
+        assert!(!sample(26, 2, true));
     }
 
     #[test]

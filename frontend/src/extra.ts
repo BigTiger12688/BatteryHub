@@ -66,9 +66,14 @@ export const extra: Record<string, string> = {
   "常规设备每 5–3600 秒读取一次。LARK A2 单独每 3 秒读取。":
     "Check devices every 5–3600 seconds. LARK A2 updates separately every 3 seconds.",
   秒: "sec",
-  蓝牙手柄闲置断开: "Disconnect idle Bluetooth controllers",
-  "仅适用于支持闲置检测的蓝牙手柄。":
-    "Only available for Bluetooth controllers that support idle detection.",
+  "已在 Windows 中禁用，请在启动应用中开启。": "Disabled in Windows. Enable it in Startup apps.",
+  "其他启动项已指向本程序。": "Another startup entry already launches this copy.",
+  "自启路径已失效，开启后将修复。": "The saved startup path is invalid. Turn on to repair it.",
+  "无法确认启动状态，请检查 Windows 设置。": "Unable to verify startup status. Check Windows settings.",
+  启动应用: "Startup apps",
+  蓝牙设备闲置断开: "Disconnect idle Bluetooth devices",
+  "适用于支持的键盘、鼠标、手柄和音频设备，详见使用帮助。":
+    "For supported keyboards, mice, controllers and audio devices. See Help for details.",
   闲置时间: "Idle time",
   从不: "Never",
   "10 分钟": "10 min",

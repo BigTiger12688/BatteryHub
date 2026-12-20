@@ -41,7 +41,12 @@
     --good: var(--ink-line);
     --warning-ink: var(--foreground);
     accent-color: var(--accent);
-    /* Also neutralize native-colored glyphs in user supplied device names. */
+  }
+  /* A filter on any ancestor would desaturate the tiger too. Filter the other
+     branches on the author page, including overlays rendered outside #root. */
+  html:root:not(:has(.author-logo)),
+  :is(body, #root, .shell, .workspace, .content, .bh-author, .author-header):has(.author-logo)
+    > :not(.author-logo, :has(.author-logo)) {
     filter: grayscale(1);
   }
   html:root:lang(zh-CN) {
@@ -108,13 +113,14 @@
 @layer components {
   .shell {
     display: grid;
-    grid-template-columns: 196px minmax(0, 1fr);
+    grid-template-columns: fit-content(300px) minmax(0, 1fr);
     grid-template-rows: 36px minmax(0, 1fr);
     height: 100%;
     user-select: none;
   }
   .sidebar {
     grid-row: 1/-1;
+    min-width: 196px;
     display: flex;
     flex-direction: column;
     padding: 24px 14px 15px;
@@ -151,6 +157,7 @@
   }
   .sidebar nav {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     margin-top: 34px;
     gap: 6px;
   }
@@ -166,6 +173,13 @@
     font-size: 14px;
     font-weight: 500;
     transition: color 0.15s;
+  }
+  .nav-label {
+    min-width: 0;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .sidebar nav svg {
     flex: none;
@@ -248,6 +262,7 @@
     gap: 16px;
   }
   .heading {
+    flex-wrap: wrap;
     margin-bottom: 22px;
     min-height: 38px;
   }
@@ -265,6 +280,18 @@
   .device-dialog .button {
     border-radius: var(--field-radius);
     font-weight: 500;
+  }
+  :is(.setting-row, .bh-panel, .level-card, .settings-section, .mode-buttons, .device-dialog) .button:not(.button--icon-only) {
+    max-width: 100%;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+    padding-block: 6px;
+  }
+  :is(.settings-page, .device-dialog, .bh-methods, .history-page) {
+    overflow-wrap: anywhere;
   }
   .icon-tool.button {
     width: 36px;
@@ -472,6 +499,7 @@
   }
   .title-copy {
     min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
     gap: 6px;
   }
@@ -679,6 +707,15 @@
     padding: 0 9px;
     border-top: 1px solid var(--separator);
   }
+  .panel footer .button {
+    min-width: 0;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    line-height: 16px;
+    text-align: center;
+    padding-inline: 7px;
+  }
   .panel footer .button:last-child {
     color: var(--accent-ink);
   }
@@ -711,7 +748,9 @@
     stroke-width: 6;
   }
   .peek .last-reading {
-    width: 52px;
+    width: auto;
+    max-width: 94px;
+    overflow-wrap: anywhere;
     height: auto;
     min-width: 48px;
     gap: 2px;
@@ -750,17 +789,20 @@
     color: var(--muted);
   }
   .settings-tabs {
+    container-type: inline-size;
     gap: 0;
   }
-  .settings-tabs .tabs__list {
+  .settings-tabs .tabs__list[data-orientation="horizontal"] {
+    width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-start;
-    gap: 12px;
+    gap: 2px;
   }
   .settings-tabs .tabs__tab {
     width: auto;
     flex: 0 0 auto;
     min-width: auto;
-    padding: 10px 16px;
+    padding: 8px clamp(8px, 1vw, 14px);
     font-size: 14px;
     line-height: 20px;
   }
@@ -809,6 +851,8 @@
   }
   .mode-buttons {
     display: flex;
+    max-width: 100%;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
   }
@@ -853,6 +897,7 @@
     margin-top: 4px;
   }
   .level-fields {
+    container-type: inline-size;
     margin-top: 16px;
     display: grid;
     flex: 1;
@@ -868,6 +913,8 @@
     border-top: 1px solid var(--separator);
   }
   .level-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: grid;
     gap: 3px;
   }
@@ -1011,6 +1058,7 @@
       grid-template-columns: 76px minmax(0, 1fr);
     }
     .sidebar {
+      min-width: 0;
       padding-inline: 12px;
     }
     .brand,
@@ -1121,15 +1169,13 @@
  .ai-form label {display:grid;gap:6px;font-weight:500}
  .ai-form input {width:100%;font-weight:400}
  .settings-page.ai:not([hidden]),.settings-page.about:not([hidden]) {grid-template-columns:minmax(0,1fr)}
- .settings-tabs .tabs__list {gap:6px}
- .settings-tabs .tabs__tab {padding:10px 13px}
  .bh-search {position:relative;flex:1;min-width:154px;display:flex;align-items:center}
  .bh-search>svg {position:absolute;left:13px;color:var(--muted);z-index:1}
  .bh-search button {position:absolute;right:12px;cursor:pointer}
  .bh-search input {padding-inline:38px;width:100%;box-shadow:none;background:var(--surface)}
  .bh-reader {display:grid;grid-template-columns:minmax(150px,23%) minmax(0,1fr);gap:18px;align-items:start}
  .bh-reader nav {display:grid;gap:3px;position:sticky;top:8px}
- .bh-reader nav button {text-align:left;line-height:1.5;padding:10px 14px;border-radius:10px;font-weight:500;cursor:pointer;color:var(--muted);font-size:14px}
+ .bh-reader nav button {overflow-wrap:anywhere;text-align:left;line-height:1.5;padding:10px 14px;border-radius:10px;font-weight:500;cursor:pointer;color:var(--muted);font-size:14px}
  .bh-reader nav button:hover {background:var(--surface-tertiary)}
  .bh-reader nav button[aria-current] {background:var(--surface);color:var(--foreground);font-weight:600}
  .bh-article,.bh-author {padding:clamp(20px,2.25vw,36px)}
@@ -1152,13 +1198,18 @@
  .author-links,.author-email {display:flex;align-items:center;flex-wrap:wrap}
  .author-links {gap:4px 20px;margin:5px 0 0 -6px}
  .author-contact.button {gap:6px;padding-inline:6px;font-size:14px;font-weight:500;border-radius:7px}
- .author-contact svg,.author-email .button[aria-label="复制邮箱地址"] {color:var(--muted)}
+ .author-contact svg,.author-email > .button:not(.author-contact) {color:var(--muted)}
  .author-email .author-contact span {user-select:text}
  .author-email [role="status"] {font-size:12px;color:var(--muted)}
 
+ @container (max-width: 960px) {
+  .settings-tabs .tabs__tab {padding-inline:6px;font-size:13px}
+ }
+ @container (max-width: 480px) {
+  .level-row:not(:lang(zh)) .preview-trigger {width:34px;min-width:34px;padding-inline:0}
+  .level-row:not(:lang(zh)) .preview-trigger span {display:none}
+ }
  @media(max-width:960px){
-  .settings-tabs .tabs__list {gap:2px}
-  .settings-tabs .tabs__tab {padding:10px 9px;font-size:13px}
   .bh-methods .button {align-items:flex-start;flex-direction:column}
  }
  @media(max-width:780px){

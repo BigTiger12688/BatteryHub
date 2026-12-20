@@ -9,7 +9,8 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
-use winreg::{RegKey, enums::*};
+mod autostart;
+pub(super) use autostart::{refresh_startup, set_startup, startup_status};
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const REFRESH: u32 = WM_APP + 5;
@@ -60,18 +61,32 @@ fn message(hwnd: HWND, text: &str, flags: u32) -> i32 {
     }
 }
 pub fn request_support(path: &Path) -> io::Result<()> {
-    let settings = Settings::load_current();
-    let language = settings
-        .language
-        .unwrap_or_else(batteryhub::localize::system);
-    let text = batteryhub::localize::translate(
-        &language,
-        "设备支持申请\n\n是   打开本地诊断报告和 GitHub 申请草稿\n否   仅在记事本中检查报告\n取消   关闭\n\n报告不会自动上传。请先检查内容，再自行决定是否提交。",
-        "Request device support\n\nYes   Review diagnostics and open a GitHub draft\nNo   Review the local report only\nCancel   Close\n\nNothing is uploaded automatically. Review the report before sharing.",
+    use batteryhub::localize::translate;
+    let locale = language(&Settings::load_current());
+    let text = format!(
+        "{}\n\n{}   {}\n{}   {}\n\n{}",
+        translate(&locale, "设备支持申请", "Request device support"),
+        translate(&locale, "是", "Yes"),
+        translate(
+            &locale,
+            "打开本地诊断报告和 GitHub 申请草稿",
+            "Review diagnostics and open a GitHub draft"
+        ),
+        translate(&locale, "否", "No"),
+        translate(
+            &locale,
+            "仅在记事本中检查报告",
+            "Review the local report only"
+        ),
+        translate(
+            &locale,
+            "报告不会自动上传。请先检查内容，再自行决定是否提交。",
+            "Nothing is uploaded automatically. Review the report before sharing."
+        ),
     );
     let choice = message(
         null_mut(),
-        text,
+        &text,
         MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
     );
     if choice == IDYES || choice == IDNO {
@@ -99,12 +114,21 @@ pub(super) fn author_email() -> io::Result<()> {
 pub(super) fn project() -> io::Result<()> {
     open_page("https://github.com/BigTiger12688/BatteryHub")
 }
-pub(super) fn help_online() -> io::Result<()> {
-    open_page("https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.md")
+pub(super) fn help_online(locale: &str) -> io::Result<()> {
+    open_page(if batteryhub::localize::is_traditional(locale) {
+        "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.zh-TW.md"
+    } else if batteryhub::localize::is_chinese(locale) {
+        "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.md"
+    } else {
+        "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.en.md"
+    })
 }
 
 pub(super) fn help_reference(topic: &str) -> io::Result<()> {
     let url = match topic {
+        "faq.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.md",
+        "faq.zh-TW.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.zh-TW.md",
+        "faq.en.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.en.md",
         "ai.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/ai.md",
         "custom-devices.md" => {
             "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md"
@@ -131,7 +155,11 @@ pub(super) fn tutorial() -> io::Result<()> {
     open_page(TUTORIAL)
 }
 
-// Only allowlisted pages and the author's fixed mailto URI reach ShellExecuteW.
+pub(super) fn open_startup_settings() -> io::Result<()> {
+    open_page("ms-settings:startupapps")
+}
+
+// Only fixed settings, page and contact URIs reach ShellExecuteW.
 fn open_page(url: &'static str) -> io::Result<()> {
     // SAFETY: both NUL-terminated strings live through ShellExecuteW.
     let status = unsafe {
@@ -168,25 +196,6 @@ pub fn quit(demo: bool) -> io::Result<()> {
         }
     }
     Ok(())
-}
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const NAME: &str = "BatteryHubRust";
-pub(super) fn startup() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(RUN)
-        .and_then(|k| k.get_value::<String, _>(NAME))
-        .is_ok()
-}
-pub(super) fn toggle_startup() -> io::Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
-    if startup() {
-        key.delete_value(NAME)
-    } else {
-        key.set_value(
-            NAME,
-            &format!("\"{}\" --tray", std::env::current_exe()?.display()),
-        )
-    }
 }
 
 pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {

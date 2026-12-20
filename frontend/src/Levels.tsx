@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Button, Card, NumberField, Switch } from "@heroui/react"
+import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, RotateCcw } from "lucide-react"
 import { call, type Levels, type Settings, type Device } from "./model"
 import { t } from "./i18n"
@@ -99,17 +99,20 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
                 <NumberField.IncrementButton />
               </NumberField.Group>
             </NumberField>
-            <Button
-              className="preview-trigger"
-              variant={i === active ? "secondary" : "ghost"}
-              size="sm"
-              aria-pressed={active === i}
-              aria-label={t("预览") + " " + t(label)}
-              onPress={() => select(i)}
-            >
-              <Eye size={15} />
-              {!compact && t("预览")}
-            </Button>
+            <Tooltip delay={350}>
+              <Button
+                className="preview-trigger"
+                variant={i === active ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={active === i}
+                aria-label={t("预览") + " " + t(label)}
+                onPress={() => select(i)}
+              >
+                <Eye size={15} />
+                {!compact && <span>{t("预览")}</span>}
+              </Button>
+              <Tooltip.Content>{t("预览") + " " + t(label)}</Tooltip.Content>
+            </Tooltip>
           </div>
         )
       })}

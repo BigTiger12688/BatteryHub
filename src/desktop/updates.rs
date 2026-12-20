@@ -120,12 +120,27 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
     }
     let _ = app.emit("changed", ());
     if automatic && row["state"] == "available" && !rt.stopped.load(Ordering::Relaxed) {
+        // A language switch may have completed while the request was in flight.
+        let locale = rt.locale();
         let title = if software {
-            "BatteryHub 有新版本"
+            batteryhub::localize::translate(
+                &locale,
+                "BatteryHub 有新版本",
+                "A new version of BatteryHub is available",
+            )
         } else {
-            "设备库可更新"
+            batteryhub::localize::translate(
+                &locale,
+                "设备库可更新",
+                "Device library update available",
+            )
         };
-        crate::shell_tray::notify(app, title, "请在设置的「更新」页面查看。");
+        let body = batteryhub::localize::translate(
+            &locale,
+            "请在设置的「更新」页面查看。",
+            "Open Settings → Updates for details.",
+        );
+        crate::shell_tray::notify(app, title, body);
     }
     save?;
     result

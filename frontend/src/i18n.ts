@@ -1,10 +1,24 @@
 import { profileLabels } from "./profileLabels"
+import { assistLabels } from "./assistLabels"
+import { helpLabels } from "./helpLabels"
+import { runtimeLabels, localizeRuntime } from "./runtimeLabels"
+import { updateLabels } from "./updateLabels"
 import { extra } from "./extra"
 import { call } from "./model"
 
 const labels: Record<string, string> = {
+  ...helpLabels,
+  ...runtimeLabels,
+  ...updateLabels,
+  ...assistLabels,
   ...extra,
   ...profileLabels,
+  "请在 BatteryHub 桌面窗口中打开此页面。": "Open this page in the BatteryHub desktop app.",
+  "2.4 GHz 接收器": "2.4 GHz receiver",
+  "左耳": "Left",
+  "右耳": "Right",
+  "充电盒": "Case",
+  "？": "?",
   使用帮助: "Help",
   关于作者: "About the author",
   "AI 服务": "AI service",
@@ -95,6 +109,20 @@ const labels: Record<string, string> = {
 }
 let table = new Map<string, string>()
 let current = ""
+export function localeCode(): string {
+  return current || "en"
+}
+export function dateLocale(): string {
+  try {
+    return Intl.getCanonicalLocales(localeCode())[0]
+  } catch {
+    return "en"
+  }
+}
+export function localizeMessage(input: unknown): string {
+  return localizeRuntime(input instanceof Error ? input.message : String(input ?? ""), t)
+}
+
 export async function prepare(locale: string) {
   if (locale === current) return
   const entries = Object.entries(labels)

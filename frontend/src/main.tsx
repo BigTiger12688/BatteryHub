@@ -25,7 +25,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import { type Settings, type Snapshot, call, action } from "./model"
-import { t, prepare } from "./i18n"
+import { t, prepare, localizeMessage } from "./i18n"
 import { Overview, Hover, Details } from "./Devices"
 import { History } from "./History"
 import { Onboarding } from "./Onboarding"
@@ -117,7 +117,7 @@ function App() {
   }
   useEffect(() => {
     if (!win) {
-      tell("请在 BatteryHub 桌面窗口中打开此页面。")
+      tell(t("请在 BatteryHub 桌面窗口中打开此页面。"))
       return
     }
     let stop = false,
@@ -196,7 +196,7 @@ function App() {
     return hover ? null : (
       <div className="h-screen grid place-content-center text-muted gap-4">
         <Frame />
-        {notice || t("正在读取设备…")}
+        {localizeMessage(notice) || t("正在读取设备…")}
         {notice && <Button onPress={() => location.reload()}>{t("重新加载")}</Button>}
       </div>
     )
@@ -225,7 +225,7 @@ function App() {
             >
               {id === page && (
                 <motion.span
-                  layoutId="active"
+                  layoutId={"active-" + snap.locale}
                   className="active"
                   transition={{ type: "spring", stiffness: 430, damping: 38 }}
                 />
@@ -271,7 +271,7 @@ function App() {
               className="p-3 mb-4 bg-danger-soft text-danger-soft-foreground rounded-xl text-sm"
               role="alert"
             >
-              {snap.error}
+              {localizeMessage(snap.error)}
             </div>
           )}
           <motion.div
@@ -304,7 +304,7 @@ function App() {
       {notice && (
         <div role="alert" className="message">
           <CircleAlert size={17} />
-          {notice}
+          {localizeMessage(notice)}
           <button onClick={() => tell("")} aria-label={t("取消")}>
             <X size={15} />
           </button>
