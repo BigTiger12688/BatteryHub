@@ -1206,6 +1206,9 @@ mod tests {
             assert_eq!(d["percent"], pct);
             assert_eq!(d["charging"], charging);
             assert_eq!(d["via"], "HID Input");
+            let bars = u8::from_str_radix(&bytes[3..], 16).unwrap() & 0x0f;
+            assert_eq!(d["level"], format!("{bars}/15"));
+            assert_eq!(d["batteries"][0]["level"], d["level"]);
         }
         assert!(command("preview", json!({"json":INPUT,"packet":"03 88"})).is_err());
     }

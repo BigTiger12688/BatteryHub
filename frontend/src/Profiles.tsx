@@ -42,10 +42,13 @@ import {
 } from "lucide-react"
 import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
+import { formatReading } from "./reading"
+import inputSample from "../../docs/custom-device.input.json"
+import featureSample from "../../docs/custom-device.example.json"
 
 import { copy } from "./clipboard"
 import { buildTitle, kindHint, deviceKinds } from "./PartsPicker"
-import { MultiEditor, PartReadings } from "./MultiEditor"
+import { MultiEditor, PartReadings, ScaleSelect } from "./MultiEditor"
 import {
   browserPreview,
   buildParts,
@@ -54,6 +57,9 @@ import {
   local,
   multiTitle,
   partName,
+  referenceHint,
+  scaleNames,
+  setScale,
   templates,
   templateKeys,
   templateOf,
@@ -63,6 +69,7 @@ import {
   type Profile,
   type Reading,
   type Report,
+  type Scale,
   type Template,
 } from "./multiProfile"
 
@@ -138,26 +145,15 @@ function decodeRound(
 }
 
 function example(type: Mode): Profile {
-  const input = type === "input"
+  // Use the same fixtures as the downloadable guide so the byte layouts
+  // cannot drift from the examples people import.
+  if (type === "feature") return { ...(featureSample as Profile), name: t("示例接收器") }
+  const preset = structuredClone(inputSample) as Profile
+  if (preset.source.batteries?.length === 1)
+    preset.source.batteries[0].name = local("电池", "電池", "Battery")
   return {
-    name: input ? t("示例手柄") : t("示例接收器"),
-    kind: input ? "gamepad" : "headset",
-    intervalSec: 60,
-    source: {
-      vid: 4660,
-      pid: input ? 43982 : 43981,
-      usagePage: input ? 65281 : 65280,
-      usage: input ? 2 : 1,
-      type,
-      reportId: input ? 2 : 1,
-      length: input ? 2 : 4,
-      prefix: input ? [] : [170],
-      offset: input ? 1 : 2,
-      mask: input ? 15 : 127,
-      min: 0,
-      max: input ? 15 : 100,
-      charge: { offset: input ? 1 : 3, mask: input ? 128 : 1, inverted: false },
-    },
+    ...preset,
+    name: t("示例手柄"),
   }
 }
 
@@ -318,7 +314,7 @@ function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; ch
     >
       <Icon size={18} aria-hidden />
       {simulated ? t("模拟结果") : t("实机读数")}
-      <strong className="text-base tabular-nums">{r.percent >= 0 ? r.percent + "%" : t("暂无读数")}</strong>
+      <strong className="text-base tabular-nums">{formatReading(r)}</strong>
       {r.batteries?.length ? (
         <PartReadings cells={r.batteries} />
       ) : (
@@ -447,6 +443,25 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setDraft((d) => ({ ...d, ...diff }))
     setDirty(true)
   }
+  function editBatteries(scale?: Scale) {
+    // A single part also supports named states, bar counts and an independent
+    // status byte. Keep the user's existing byte and charge flag when switching.
+    const part = {
+      name: local("电池", "電池", "Battery"),
+      offset: draft.offset,
+      mask: draft.mask,
+      min: draft.min,
+      max: draft.max,
+      charge: draft.charging
+        ? { offset: draft.flag, mask: draft.bit, inverted: draft.inverted }
+        : undefined,
+    }
+    change({ batteries: scale || draft.offset ? [setScale(part, scale ?? "percent")] : [] })
+    setProtocol(true)
+    setSamples([])
+    setSingle(true)
+    setReference("")
+  }
   function load(p?: Profile, id = "", sample = false) {
     reset()
     setSamples([])
@@ -457,7 +472,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setReport(p?.source)
     setBinding(id)
     const k = p?.source.batteries && templateOf(p.source)
-    setSimulated(sample && !p?.source.batteries)
+    setSimulated(sample && !k)
     setPacket(
       k &&
         p?.source.reportId === templates[k].profile.source.reportId &&
@@ -978,28 +993,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                       size="sm"
                       variant="secondary"
                       isDisabled={busy}
-                      onPress={() => {
-                        change({
-                          batteries: draft.offset
-                            ? [
-                                {
-                                  name: local("电池", "電池", "Battery"),
-                                  offset: draft.offset,
-                                  mask: draft.mask,
-                                  min: draft.min,
-                                  max: draft.max,
-                                  charge: draft.charging
-                                    ? { offset: draft.flag, mask: draft.bit, inverted: draft.inverted }
-                                    : undefined,
-                                },
-                              ]
-                            : [],
-                        })
-                        setProtocol(true)
-                        setSamples([])
-                        setSingle(true)
-                        setReference("")
-                      }}
+                      onPress={() => editBatteries()}
                     >
                       <Plus size={15} />
                       {buildTitle()}
@@ -1149,6 +1143,28 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 )}
               </>
             )}
+            {!multi && (
+              <div className="flex min-w-0 flex-wrap items-end gap-3">
+                <div className="min-w-40 flex-1">
+                  <ScaleSelect
+                    disabled={busy}
+                    change={(scale) => {
+                      if (scale !== "percent") editBatteries(scale)
+                    }}
+                  />
+                </div>
+                <p className={"min-w-48 flex-[2] " + caption}>
+                  {local(
+                    "单块电池也可设置格数、状态码或估算值。要为在线、充电和休眠使用同一个状态字节，请打开电池设置。",
+                    "單顆電池也可設定格數、狀態碼或估算值。若在線、充電和休眠共用同一個狀態位元組，請開啟電池設定。",
+                    "A single battery can use bars, codes or an estimate. Open battery settings to configure a shared byte for online, charging and sleep.",
+                  )}
+                </p>
+                <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => editBatteries("percent")}>
+                  {local("电池设置", "電池設定", "Battery settings")}
+                </Button>
+              </div>
+            )}
             {tooMany && !protocol ? (
               <p className={caption}>{t("报告超过 12 份，请按设备说明指定一份报告，或导入配置。")}</p>
             ) : !protocol ? (
@@ -1183,6 +1199,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                       {t("重新比对")}
                     </Button>
                   </div>
+                )}
+                {samples.length < 2 && samples[0]?.matches.length !== 0 && (
+                  <p className={caption}>{referenceHint()}</p>
                 )}
                 {samples.length < 2 && samples[0]?.matches.length !== 0 && (
                   <div className="flex flex-wrap items-end gap-3">
@@ -1362,7 +1381,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               {multi && (
                 <div className="min-w-0 space-y-2 self-center">
                   <strong className="text-sm">
-                    {multiTitle()} · {multi.length}
+                    {multi.length === 1 ? scaleNames()[multi[0].scale ?? "percent"] : multiTitle() + " · " + multi.length}
                   </strong>
                   <div className="text-sm break-words">{multi.map((c) => partName(c.name)).join(" · ")}</div>
                   {sampleId && !locked && (

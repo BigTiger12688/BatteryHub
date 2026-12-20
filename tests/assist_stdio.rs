@@ -71,6 +71,11 @@ fn initialize_and_list_match_local_tool_contract() {
     assert_eq!(init["serverInfo"]["name"], "BatteryHub");
     assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(init["capabilities"]["tools"].is_object());
+    assert!(init["capabilities"]["resources"].is_object());
+    assert_eq!(
+        init["instructions"],
+        include_str!("../src/assist/guide.en.md").trim()
+    );
     assert_eq!(r[2]["result"], json!({}));
     let list = r[1]["result"]["tools"].as_array().unwrap();
     let names: BTreeSet<_> = list
@@ -187,4 +192,33 @@ fn assist_help_and_cli_failures_keep_stdout_script_friendly() {
         assert!(result.stdout.is_empty());
         assert!(!result.stderr.is_empty());
     }
+}
+
+#[test]
+fn mcp_only_serves_embedded_guides_without_a_device_task() {
+    let manuals = [
+        ("en", include_str!("../src/assist/guide.en.md")),
+        ("zh-CN", include_str!("../src/assist/guide.zh-CN.md")),
+        ("zh-TW", include_str!("../src/assist/guide.zh-TW.md")),
+    ];
+    let mut requests = vec![json!({"jsonrpc":"2.0","id":0,"method":"resources/list"})];
+    for (locale, _) in manuals {
+        requests.push(
+            json!({"jsonrpc":"2.0","id":locale,"method":"resources/read",
+            "params":{"uri":format!("batteryhub://guide/{locale}")}}),
+        );
+    }
+    requests.push(json!({"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"file:///anything.md"}}));
+    let replies = messages(&requests);
+    let resources = replies[0]["result"]["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), manuals.len());
+    for (i, (locale, document)) in manuals.iter().enumerate() {
+        let uri = format!("batteryhub://guide/{locale}");
+        assert!(resources.iter().any(|r| r["uri"] == uri));
+        let content = &replies[i + 1]["result"]["contents"][0];
+        assert_eq!(content["uri"], uri);
+        assert_eq!(content["mimeType"], "text/markdown");
+        assert_eq!(content["text"], document.trim());
+    }
+    assert_eq!(replies[4]["error"]["code"], -32002);
 }

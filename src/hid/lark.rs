@@ -67,6 +67,8 @@ pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
         d.batteries.push(Component {
             name: format!("TX{}", i + 1),
             percent,
+            level: String::new(),
+            status: String::new(),
             charging,
             muted,
             online,

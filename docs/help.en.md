@@ -78,6 +78,14 @@ In **Advanced**, select your receiver and choose **Build your own**. Choose the 
 
 Check that all parts share a single readable report. Select **Save and test** and verify each live reading before enabling monitoring.
 
+### What if I only see bars or text?
+
+Select the receiver in **Advanced**, then open **Battery settings** or **Build your own**. Choose a reading type for each part. In the **Controller · Input** sample, `02 88` means **8/15 bars, charging**.
+
+- **Battery bars** uses the raw range from empty to full. **Status codes** maps numbers to labels such as Low and Normal. Unlisted codes give no reading.
+- **Estimated percentage** shows a linear estimate marked with `~`. Use it only when you know the range.
+- For a separate operating status code, open **Encoding, mask and status flags → Use a shared status byte**. Replace the example codes with your device’s values. Sleeping, unknown and error states suppress the reading.
+
 ### Connect your own device
 
 If your device works but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
@@ -102,7 +110,7 @@ Use Advanced to review or edit existing rules. Under My rules, select Copy profi
 
 ## Compare readings
 
-A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage.
+A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage. If the device shows only bars or text, choose the matching reading type in Advanced. Do not convert it to a percentage.
 
 ### Choose which parts to compare
 

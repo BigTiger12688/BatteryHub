@@ -1,0 +1,48 @@
+import type { Cell } from "./model"
+import { t } from "./i18n"
+
+type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; batteries?: Cell[] }
+
+// Translations are applied at render time so language changes also update cached readings.
+export function stateLabel(level?: string): string | undefined {
+  switch (level) {
+    case "Empty": return t("电量耗尽")
+    case "Critical": return t("电量极低")
+    case "Low": return t("电量低")
+    case "Normal": return t("正常")
+    case "Medium": return t("电量适中")
+    case "High": return t("电量较高")
+    case "Good": return t("电量充足")
+    case "Full": return t("满格")
+    case "Charging": return t("充电中")
+  }
+}
+
+export function formatReading({ level, percent, charging, full, batteries }: Reading) {
+  if (level === "Full") {
+    // A receiver may report the top level before the separate charge status
+    // changes. Match the same component as Device::reported_full in Rust.
+    const selected = batteries?.find((cell) =>
+      cell.online && cell.level === level && cell.percent === percent && cell.charging === charging,
+    )
+    if (full ?? selected?.full ?? !charging) return t("已充满")
+  }
+  if (level) return stateLabel(level) ?? level
+  return percent >= 0 && percent <= 100 ? percent + "%" : t("暂无读数")
+}
+
+export function lowReading({ level, percent }: Reading, threshold: number) {
+  if (threshold <= 0 || percent < 0) return false
+  if (stateLabel(level)) return level === "Empty" || level === "Critical" || level === "Low"
+  return percent <= threshold
+}
+
+export function formatCellStatus(cell: Cell) {
+  if (!cell.online || cell.status === "offline") return t("离线")
+  if (cell.status === "sleeping") return t("休眠")
+  if (cell.status === "error") return t("设备异常")
+  if (cell.status === "unknown") return t("未知")
+  if (cell.full) return t("已充满")
+  if (cell.charging) return t("充电中")
+  return t("在线")
+}

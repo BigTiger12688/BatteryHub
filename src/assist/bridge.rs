@@ -1,6 +1,6 @@
 //! A local named pipe exists only for a user-created external session.
 //! Only the desktop process owns hardware. No TCP listener or API key here.
-use super::{Result, external_alive, invoke, tools};
+use super::{Result, external_alive, invoke, recognition_guide, tools};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -148,6 +148,13 @@ fn mcp_tools() -> Value {
     }
     json!({"tools":exposed})
 }
+// Static resources only. A client-provided URI never becomes a file path.
+const GUIDES: [(&str, &str); 3] = [
+    ("batteryhub://guide/en", "en"),
+    ("batteryhub://guide/zh-CN", "zh-CN"),
+    ("batteryhub://guide/zh-TW", "zh-TW"),
+];
+
 fn dispatch(msg: &Value) -> Option<Value> {
     let id = msg.get("id")?;
     let error = |code: i64, s: &str| {
@@ -163,9 +170,22 @@ fn dispatch(msg: &Value) -> Option<Value> {
                 .as_str()
                 .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
                 .unwrap_or("2025-11-25");
-            json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"BatteryHub","version":env!("CARGO_PKG_VERSION")},"instructions":"Use only the task provided by the user. No tool enables or publishes rules."})
+            json!({"protocolVersion":version,"capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"BatteryHub","version":env!("CARGO_PKG_VERSION")},"instructions":recognition_guide("en")})
         }
         "ping" => json!({}),
+        "resources/list" => {
+            let resources = GUIDES.map(|(uri, locale)| json!({
+                "uri":uri,"name":format!("BatteryHub device guide ({locale})"),"mimeType":"text/markdown"
+            }));
+            json!({"resources":resources})
+        }
+        "resources/read" => {
+            let Some((uri, locale)) = GUIDES.into_iter().find(|(uri, _)| params["uri"] == *uri)
+            else {
+                return error(-32002, "Unknown BatteryHub guide");
+            };
+            json!({"contents":[{"uri":uri,"mimeType":"text/markdown","text":recognition_guide(locale)}]})
+        }
         "tools/list" => mcp_tools(),
         "tools/call" => {
             let Some(name) = params["name"].as_str() else {
@@ -283,10 +303,34 @@ mod tests {
         })
         .unwrap();
         let id = s.id.clone();
-        s.external = true;
-        *super::super::guard().unwrap() = Some(s);
-        start(id.clone()).unwrap();
-        assert_eq!(request(&id, "inspect", json!({})).unwrap()["name"], "QA");
+        s.test = json!({"percent":15,"level":"Low","batteries":[{"name":"Cell","percent":15,"level":"Low","status":"normal"}]});
+        let mut slot = super::super::guard().unwrap();
+        let handoff = super::super::external(&mut s, "zh-CN").unwrap();
+        assert!(handoff["prompt"].as_str().unwrap().contains(&id));
+        *slot = Some(s);
+        drop(slot);
+        let opened = request(&id, "open", json!({})).unwrap();
+        assert_eq!(opened["device"]["name"], "QA");
+        assert_eq!(opened["device"]["guide"], recognition_guide("zh-CN"));
+        let inspected = dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect","arguments":{"task":id}}})).unwrap();
+        let device: Value =
+            serde_json::from_str(inspected["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(device, opened["device"]);
+        assert_eq!(
+            request(&id, "schema", json!({})).unwrap()["guide"],
+            device["guide"]
+        );
+        let status = request(&id, "status", json!({})).unwrap();
+        assert_eq!(status["tested"]["level"], "Low");
+        assert!(status["tested"].get("percent").is_none());
+        assert_eq!(status["tested"]["batteries"][0]["status"], "normal");
+        assert!(status["tested"]["batteries"][0].get("percent").is_none());
+        let mut guard = super::super::guard().unwrap();
+        let session = guard.as_mut().unwrap();
+        assert_eq!(session.test["percent"], 15, "retain desktop approval data");
+        session.test = Value::Null;
+        drop(guard);
         let p = request(
             &id,
             "template",

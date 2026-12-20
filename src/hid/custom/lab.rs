@@ -213,7 +213,15 @@ pub(super) fn run(data: Value) -> Result<Value> {
         .collect::<Result<_>>()?;
     let levels = readings
         .iter()
-        .map(|d| if d.live() { d.percent } else { -1 })
+        .map(|d| {
+            if !d.live() {
+                json!(-1)
+            } else if !d.level.is_empty() {
+                json!(d.level)
+            } else {
+                json!(d.percent)
+            }
+        })
         .collect::<Vec<_>>();
     if let Some(expected) = input.get("expected")
         && *expected != json!(levels)

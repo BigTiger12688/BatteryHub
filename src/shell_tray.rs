@@ -742,7 +742,7 @@ pub fn update(
     count: usize,
     pinned: bool,
     show_hover: bool,
-    levels: [i32; 3],
+    severity: Severity,
     locale: String,
 ) {
     let app_handle = app.clone();
@@ -753,7 +753,10 @@ pub fn update(
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        let meter = Meter::from_level(min, levels);
+        let meter = Meter {
+            pct: min.map(|n| n as u8),
+            severity,
+        };
         if panel.meter != Some(meter) && tray.set_icon(Some(meter.image())).is_ok() {
             panel.meter = Some(meter);
         }

@@ -57,6 +57,8 @@ export const assistLabels: Record<string, string> = {
   "厂商软件比对": "Compare readings",
   "能在其他地方看到电量": "Use a known battery level",
   "用自己的 API Key 分析": "Use your own API key",
+  "AI 会自动获取设备接入指南，无需另传文档。":
+    "AI receives the device setup guide automatically. No document upload is needed.",
   "我的 AI 客户端": "My AI client",
   "交给能操作电脑的 AI": "Use a client with PC access",
   "提示词已复制。请粘贴给这台电脑上的 AI 客户端。": "Prompt copied. Paste it into your AI client on this computer.",

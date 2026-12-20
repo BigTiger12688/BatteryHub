@@ -199,6 +199,7 @@ impl Cache {
                 // Preserve the driver's link state. In particular, a Keychron
                 // B2 online reply is authoritative even when A4 times out.
                 d.percent = old.percent;
+                d.level.clone_from(&old.level);
                 d.cached_at = Some(*time);
                 d.charging = false;
             }
@@ -434,15 +435,34 @@ impl Monitor {
 
     /// Select the lowest fresh reading. For equal percentages the more
     /// urgent per-device rule wins, regardless of display ordering.
-    pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
+    fn lowest_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
         self.visible()
             .filter(|d| d.live())
-            .map(|d| (d.percent, self.settings.display_levels(&d.key)))
-            .min_by_key(|&(pct, levels)| (pct, std::cmp::Reverse(Severity::at(pct, levels))))
-            .map_or((None, self.settings.levels), |(pct, levels)| {
+            .map(|d| {
+                let levels = self.settings.display_levels(&d.key);
+                (
+                    d.percent,
+                    levels,
+                    Severity::reading(&d.level, d.percent, levels),
+                )
+            })
+            .min_by_key(|&(pct, _, severity)| (pct, std::cmp::Reverse(severity)))
+    }
+
+    pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
+        self.lowest_reading()
+            .map_or((None, self.settings.levels), |(pct, levels, _)| {
                 (Some(pct), levels)
             })
     }
+
+    pub fn tray_meter(&self) -> (Option<i32>, Severity) {
+        self.lowest_reading()
+            .map_or((None, Severity::Normal), |(pct, _, severity)| {
+                (Some(pct), severity)
+            })
+    }
+
     pub fn forget(&mut self, key: &str) -> bool {
         if !self.devices.iter().any(|d| d.key == key && !d.connected) {
             return false;
@@ -472,22 +492,24 @@ impl Monitor {
         let devices: Vec<_> = self
             .visible()
             .map(|d| {
-                let mut item = serde_json::to_value(d).unwrap();
+                let mut item = d.external_reading();
                 item["name"] = self.settings.name(d).into();
                 item["live"] = d.live().into();
                 item["healthPercent"] = d.health().into();
                 let stats = self.history.summary(d, self.updated, 7);
                 item["remainingHours"] = stats.remaining_hours.into();
                 item["minutesToFull"] = stats.minutes_to_full.into();
-                let threshold = self.settings.display_levels(&d.key)[0];
+                let limits = self.settings.display_levels(&d.key);
                 let low = if d.batteries.is_empty() {
-                    !d.charging && d.percent <= threshold
+                    !d.charging
+                        && Severity::reading(&d.level, d.percent, limits) != Severity::Normal
                 } else {
                     d.batteries.iter().any(|part| {
                         part.online
                             && !part.charging
                             && !part.full
-                            && (0..=threshold).contains(&part.percent)
+                            && Severity::reading(&part.level, part.percent, limits)
+                                != Severity::Normal
                     })
                 };
                 item["low"] = (d.live() && low).into();
@@ -673,6 +695,40 @@ mod tests {
         let next = vec![device("a", 13), device("b", 15), device("c", 19)];
         assert!(m.accept(next, 1_760_000_120).is_empty());
         assert_eq!(m.tray_reading(), (Some(13), DEFAULT_LEVELS));
+    }
+
+    #[test]
+    fn named_custom_readings_do_not_leak_sorting_weights_or_fake_history() {
+        for (level, weight, levels, severity) in [
+            ("Normal", 50, [80, 70, 60], Severity::Normal),
+            ("Low", 15, [7, 5, 2], Severity::Low),
+        ] {
+            let mut monitor = Monitor::default();
+            monitor.settings.record = true;
+            monitor.settings.levels = levels;
+            let device = Device {
+                key: "custom:state".into(),
+                percent: weight,
+                level: level.into(),
+                batteries: vec![crate::Component {
+                    name: "Speaker".into(),
+                    percent: weight,
+                    level: level.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let now = 1_760_000_000;
+            let alerts = monitor.receive(Feed::Custom, vec![device.clone()], now);
+            assert_eq!(alerts.is_empty(), severity == Severity::Normal);
+            assert_eq!(monitor.tray_meter(), (Some(weight), severity));
+            let current = &monitor.status()["devices"][0];
+            assert_eq!(current["levelText"], level);
+            assert_eq!(current["low"], severity != Severity::Normal);
+            assert!(current["percent"].is_null());
+            assert!(current["batteries"][0]["percent"].is_null());
+            assert!(monitor.history.summary(&device, now, 7).points.is_empty());
+        }
     }
 
     #[test]

@@ -107,10 +107,88 @@ fn personal_profile_roundtrip() {
     }
 }
 
-#[test]
-fn custom_sample_combinations_round_trip_through_stdin_and_the_profile_reader() {
+fn profile_lab(input: Value) -> Value {
     use std::process::Stdio;
 
+    let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
+        .args(["profile-lab", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), &input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{input} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn profile_lab_replays_coarse_levels_and_status_without_converting_unknown_to_empty() {
+    let profile = json!({"name":"Combined receiver","kind":"other","intervalSec":10,
+    "source":{"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,
+        "reportId":1,"length":5,"prefix":[170],
+        "batteries":[
+            {"name":"Keyboard","offset":2,"mask":7,"min":0,"max":4,"scale":"bars",
+             "status":{"offset":2,"mask":112,"states":[{"raw":0,"label":"offline"},
+                {"raw":1,"label":"normal"},{"raw":2,"label":"charging"},{"raw":3,"label":"full"},
+                {"raw":4,"label":"sleeping"},{"raw":5,"label":"error"}]}},
+            {"name":"Mouse","offset":3,"mask":255,"min":0,"max":100,"scale":"state",
+             "states":[{"raw":0,"label":"offline"},{"raw":1,"label":"low"},{"raw":2,"label":"normal"}]},
+            {"name":"Dock","offset":4,"mask":255,"min":0,"max":200,"scale":"estimate",
+             "online":{"offset":2,"mask":128}}
+        ]
+    }});
+    let packets = [
+        "01 AA 12 02 00",
+        "01 AA A4 02 54",
+        "01 AA 34 01 00",
+        "01 AA 44 00 00",
+        "01 AA 54 00 00",
+        "01 AA 00 00 00",
+        "01 AA 10 00 00",
+    ];
+    let data = profile_lab(
+        json!({"profile":profile,"packets":packets,"expected":["2/4","~42%","Low",-1,-1,-1,"0/4"]}),
+    );
+    assert_eq!(data["isolated"], true);
+    assert_eq!(data["enabled"], true);
+    let readings = &data["readings"];
+    for (i, text) in ["2/4", "~42%", "Low", "", "", "", "0/4"].iter().enumerate() {
+        assert_eq!(readings[i]["level"], *text);
+        let preview = command(
+            "preview",
+            json!({"profile":data["profile"],"packet":packets[i]}),
+        )
+        .unwrap();
+        assert_eq!(preview["level"], *text);
+        let device: batteryhub::Device = serde_json::from_value(preview).unwrap();
+        assert_eq!(
+            device.external_reading()["batteries"],
+            readings[i]["batteries"]
+        );
+        if !text.is_empty() {
+            assert!(readings[i]["percent"].is_null());
+        }
+    }
+    assert_eq!(readings[1]["batteries"][0]["status"], "charging");
+    assert_eq!(readings[1]["batteries"][0]["full"], false);
+    assert_eq!(readings[2]["batteries"][0]["full"], true);
+    assert_eq!(readings[3]["asleep"], true);
+    assert_eq!(readings[4]["batteries"][0]["status"], "error");
+    assert_eq!(readings[5]["connected"], false);
+    let invalid = profile_lab(json!({"profile":data["profile"],
+        "packets":["01 AA 27 00 00","01 AA 40 00 00","01 AA 50 00 00"],"expected":[-1,-1,-1]}));
+    assert_eq!(invalid["enabled"], false);
+    assert_eq!(invalid["readings"][0]["batteries"][0]["charging"], true);
+}
+
+#[test]
+fn custom_sample_combinations_round_trip_through_stdin_and_the_profile_reader() {
     for (kind, names, expected) in [
         ("dual-mic", vec!["TX3"], [96, -1, 100, -1]),
         (
@@ -128,25 +206,7 @@ fn custom_sample_combinations_round_trip_through_stdin_and_the_profile_reader() 
         ("earbuds", vec!["Case", "Right"], [84, 96, 100, -1]),
         ("dual-mic", vec!["主持人", "TX2", "嘉宾"], [72, 84, 100, -1]),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
-            .args(["profile-lab", "--stdin"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        serde_json::to_writer(
-            child.stdin.take().unwrap(),
-            &json!({"example":kind,"components":names}),
-        )
-        .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{kind} {names:?} {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let data = profile_lab(json!({"example":kind,"components":names}));
         assert_eq!(data["isolated"], true);
         assert_eq!(data["enabled"], true);
         assert_eq!(data["levels"], json!(expected));

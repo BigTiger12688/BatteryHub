@@ -19,6 +19,8 @@ import {
   Terminal,
 } from "lucide-react"
 import { call, type Cell } from "./model"
+import { formatReading } from "./reading"
+import { referenceHint } from "./multiProfile"
 import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
@@ -36,7 +38,7 @@ type Job = Device & {
   componentKind?: string | null
   componentReferences?: { name: string; percent: number }[]
   notes: string
-  tested: { percent: number; charging: boolean; batteries?: Cell[] } | null
+  tested: { percent: number; level?: string; charging: boolean; batteries?: Cell[] } | null
   profile: unknown
   evidence: string
   log: string[]
@@ -489,7 +491,7 @@ function Session({
           </div>
           {job.tested && (
             <strong className="bh-percent">
-              {job.tested.percent}%{job.tested.charging && <small> {t("充电中")}</small>}
+              {formatReading(job.tested)}{job.tested.charging && <small> {t("充电中")}</small>}
             </strong>
           )}
         </div>
@@ -511,6 +513,7 @@ function Session({
                       confirm: true,
                       profile: job.profile,
                       percent: job.tested?.percent,
+                      level: job.tested?.level,
                       batteries: job.tested?.batteries ?? [],
                     })
                   }
@@ -557,6 +560,9 @@ function Session({
           </Button>
         ))}
       </div>
+      {(method === "ai" || method === "client") && (
+        <p>{t("AI 会自动获取设备接入指南，无需另传文档。")}</p>
+      )}
       {method === "reference" && (
         <Card className="bh-panel">
           <h2>{t("对照厂商显示的电量")}</h2>
@@ -661,6 +667,7 @@ function Session({
               <summary>
                 {multi ? partName(part) + " · " + t("参考电量") : t("从手机或设备屏幕看到电量？")}
               </summary>
+              <p className="mt-2">{referenceHint()}</p>
               <div className="bh-bar mt-3">
                 <Input
                   aria-label={t("参考电量")}

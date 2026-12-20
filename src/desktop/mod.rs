@@ -50,17 +50,17 @@ fn language(settings: &Settings) -> String {
 }
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let ((min, levels), count, pinned, hover, locale) = {
+    let ((min, severity), count, pinned, hover, locale) = {
         let m = rt.guard();
         (
-            m.tray_reading(),
+            m.tray_meter(),
             m.visible().count(),
             m.settings.pinned,
             m.settings.hover,
             language(&m.settings),
         )
     };
-    crate::shell_tray::update(app, min, count, pinned, hover, levels, locale);
+    crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
     let _ = app.emit("changed", ());
 }
 fn reveal(app: &AppHandle, route: &str) {

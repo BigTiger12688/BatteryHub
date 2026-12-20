@@ -120,7 +120,13 @@ fn format_devices(devices: &[Device], mode: &Mode) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        _ => serde_json::to_string(devices).expect("serializable device fields"),
+        _ => serde_json::to_string(
+            &devices
+                .iter()
+                .map(Device::external_reading)
+                .collect::<Vec<_>>(),
+        )
+        .expect("serializable device fields"),
     }
 }
 
@@ -195,7 +201,16 @@ fn profile_lab(args: &[String]) -> Result<(), String> {
         }
         _ => return Err("Usage: BatteryHub profile-lab earbuds|dual-mic|--stdin".into()),
     };
-    let result = batteryhub::hid::custom::command("lab", payload)?;
+    let mut result = batteryhub::hid::custom::command("lab", payload)?;
+    if let Some(readings) = result
+        .get_mut("readings")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for row in readings {
+            let device: Device = serde_json::from_value(row.take()).map_err(|e| e.to_string())?;
+            *row = device.external_reading();
+        }
+    }
     writeln!(io::stdout().lock(), "{result}").map_err(|e| e.to_string())
 }
 

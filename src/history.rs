@@ -89,6 +89,10 @@ impl Series {
     /// Track the endpoints at poll resolution, even if a chart sample isn't due.
     /// Do not force a disk write for every poll during a long charge.
     fn observe_charge(&mut self, d: &Device, now: i64) -> bool {
+        // An explicit status can still say "charging" at 100%, or "full"
+        // before the final percentage arrives. Keep the legacy heuristic only
+        // when the selected device doesn't supply this information.
+        let completed = d.reported_full().unwrap_or(d.percent >= 98);
         let mut changed = false;
         if let Some(last) = self.sessions.back_mut().filter(|s| s.active) {
             if now - last.end > MAX_GAP {
@@ -101,7 +105,7 @@ impl Series {
                 }
                 last.end = now;
                 last.to = d.percent;
-                last.completed |= d.percent >= 98;
+                last.completed |= completed;
                 last.active = d.charging;
                 changed = !d.charging;
             }
@@ -117,7 +121,7 @@ impl Series {
                 end: now,
                 from: d.percent,
                 to: d.percent,
-                completed: d.percent >= 98,
+                completed,
                 active: true,
             });
             self.charge_start = Some((now, d.percent));
@@ -153,7 +157,8 @@ impl Series {
 impl History {
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
-        if !valid_key(&device.key) || !valid_time(now) || !device.live() {
+        if !valid_key(&device.key) || !valid_time(now) || !device.live() || !device.level.is_empty()
+        {
             return false;
         }
         let series = self.series.entry(device.key.clone()).or_default();
@@ -343,7 +348,10 @@ impl History {
                     .back()
                     .is_some_and(|s| (0..=MAX_AGE).contains(&now.saturating_sub(s.end)))
             {
-                summary.minutes_to_full = series.minutes_to_full();
+                // The UI renders zero minutes as "fully charged".
+                summary.minutes_to_full = series
+                    .minutes_to_full()
+                    .filter(|&m| m != 0 || d.reported_full() != Some(false));
             }
         }
         points.retain(|p| p.time >= since);
@@ -369,7 +377,10 @@ impl History {
             .copied()
             .filter(|s| (since..=now).contains(&s.end))
             .map(|mut s| {
-                s.active &= d.live() && d.charging && now.saturating_sub(s.end) <= MAX_GAP;
+                s.active &= d.live()
+                    && d.level.is_empty()
+                    && d.charging
+                    && now.saturating_sub(s.end) <= MAX_GAP;
                 s
             })
             .filter(|s| s.active || s.end.saturating_sub(s.start) >= 60)
@@ -620,6 +631,64 @@ mod tests {
         assert!(session.completed && !session.active);
         assert_eq!(session.end - session.start, 2100);
         assert_eq!((session.from, session.to), (60, 99));
+    }
+
+    #[test]
+    fn explicit_status_overrides_the_legacy_full_threshold_and_zero_minute_eta() {
+        let reading = |percent, status: &str| {
+            let mut d = device(percent, status == "charging");
+            d.batteries = vec![
+                crate::Component {
+                    name: "Left".into(),
+                    percent: 100,
+                    status: "full".into(),
+                    full: true,
+                    ..Default::default()
+                },
+                crate::Component {
+                    name: "Right".into(),
+                    percent,
+                    status: status.into(),
+                    charging: d.charging,
+                    full: status == "full",
+                    ..Default::default()
+                },
+            ];
+            d
+        };
+        let mut h = History::default();
+        h.record(&reading(98, "charging"), NOW);
+        let top = reading(100, "charging");
+        h.record(&top, NOW + 600);
+        let summary = h.summary(&top, NOW + 600, 1);
+        assert!(summary.sessions[0].active && !summary.sessions[0].completed);
+        assert_eq!(summary.minutes_to_full, None);
+        let unplugged = reading(99, "normal");
+        h.record(&unplugged, NOW + 660);
+        let ended = h.summary(&unplugged, NOW + 660, 1).sessions[0];
+        assert!(!ended.completed && !ended.active);
+
+        h.record(&reading(85, "charging"), NOW + 700);
+        let full = reading(97, "full");
+        h.record(&full, NOW + 1300);
+        let completed = h.summary(&full, NOW + 1300, 1).sessions[0];
+        assert!(completed.completed && !completed.active);
+        assert_eq!(completed.to, 97);
+    }
+
+    #[test]
+    fn coarse_readings_never_display_an_older_numeric_session_as_active() {
+        let mut h = History::default();
+        h.record(&device(65, true), NOW);
+        h.record(&device(75, true), NOW + 600);
+        let mut coarse = device(50, true);
+        coarse.level = "2/4".into();
+        assert!(!h.record(&coarse, NOW + 660));
+        let summary = h.summary(&coarse, NOW + 660, 1);
+        assert_eq!(summary.latest, Some(65));
+        assert_eq!(summary.minutes_to_full, None);
+        assert!(!summary.sessions[0].active && !summary.sessions[0].completed);
+        assert_eq!(summary.sessions[0].to, 75);
     }
 
     #[test]

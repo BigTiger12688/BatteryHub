@@ -52,7 +52,12 @@ impl Alert {
             "Critical" => translate(locale, "电量极低", "Critical"),
             "Low" => translate(locale, "电量低", "Low"),
             "Medium" => translate(locale, "电量适中", "Medium"),
+            "Normal" => translate(locale, "正常", "Normal"),
+            "High" => translate(locale, "电量较高", "High"),
             "Good" => translate(locale, "电量充足", "Good"),
+            "Full" if device.reported_full() == Some(false) => {
+                translate(locale, "满格", "Full bars")
+            }
             "Full" => translate(locale, "已充满", "Full"),
             "Charging" => translate(locale, "充电中", "Charging"),
             _ => return device.display_level(),
@@ -82,6 +87,18 @@ pub enum Severity {
 }
 
 impl Severity {
+    /// For a named state the device already made the low-battery decision.
+    /// Its internal sorting weight must not override that decision.
+    pub fn reading(level: &str, percent: i32, thresholds: [i32; 3]) -> Self {
+        match level {
+            "Empty" => Self::Emergency,
+            "Critical" => Self::Critical,
+            "Low" => Self::Low,
+            "Normal" | "Medium" | "High" | "Good" | "Full" | "Charging" => Self::Normal,
+            _ => Self::at(percent, thresholds),
+        }
+    }
+
     /// Compare the most urgent limit first, including its exact boundary.
     pub fn at(percent: i32, [a, b, c]: [i32; 3]) -> Self {
         match percent {
@@ -124,6 +141,7 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         asleep: device.asleep,
         cached_at: device.cached_at,
         percent: cell.percent,
+        level: cell.level.clone(),
         charging: cell.charging,
         batteries: vec![cell.clone()],
         ..Device::default()
@@ -132,8 +150,13 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
 
 /// Some devices drop the charging flag as soon as they finish charging.
 pub fn fully_charged(reading: &Device) -> bool {
-    (reading.charging && reading.percent == 100)
-        || matches!(reading.batteries.as_slice(), [c] if c.full)
+    if let Some(full) = reading.reported_full() {
+        return full;
+    }
+    matches!(reading.batteries.as_slice(), [cell] if cell.full)
+        || (reading.charging
+            && reading.percent == 100
+            && (reading.level.is_empty() || reading.level == "Full"))
 }
 
 impl Alerts {
@@ -210,7 +233,7 @@ impl State {
         charge_limit: i32,
         hidden: bool,
     ) -> Option<Alert> {
-        let limit_enabled = (1..100).contains(&charge_limit);
+        let limit_enabled = device.level.is_empty() && (1..100).contains(&charge_limit);
         if !low_enabled {
             self.severity = Severity::Normal;
         }
@@ -232,8 +255,11 @@ impl State {
         if device.charging || charged {
             self.severity = Severity::Normal;
             if charged {
-                // A device already full on startup stays quiet until unplugged.
-                let notify = full && !self.full && previous.is_some_and(|p| p < 100);
+                // An explicit full signal can arrive after a long plateau at
+                // the top bar or 100%. Stay quiet on startup and reconnection.
+                let notify = full
+                    && !self.full
+                    && previous.is_some_and(|p| p < 100 || device.reported_full() == Some(true));
                 self.full = true;
                 return notify.then_some(Alert::Full);
             }
@@ -254,11 +280,14 @@ impl State {
 
         self.full = false;
         self.limit = false;
-        if !low_enabled || level > levels[0] + 10 {
+        let severity = Severity::reading(&device.level, level, levels);
+        if !low_enabled
+            || (severity == Severity::Normal
+                && (level > levels[0] + 10 || !device.level.is_empty()))
+        {
             self.severity = Severity::Normal;
             return None;
         }
-        let severity = Severity::at(level, levels);
         let alert = match severity {
             Severity::Normal => return None,
             Severity::Low => Alert::Low,
@@ -286,6 +315,41 @@ mod tests {
             connected: true,
             ..Device::default()
         }
+    }
+
+    #[test]
+    fn named_states_use_the_hardware_warning_not_the_sorting_weight() {
+        let mut alerts = Alerts::default();
+        let mut check = |label: &str, percent, charging, full| {
+            let mut d = reading(percent, charging);
+            d.batteries = vec![Component {
+                name: "Headset".into(),
+                percent,
+                charging,
+                full,
+                level: label.into(),
+                ..Default::default()
+            }];
+            alerts.evaluate_notice(&d, [7, 5, 2], true, true, 40, false)
+        };
+        assert!(check("Normal", 50, false, false).is_none());
+        let (part, event) = check("Low", 15, false, false).unwrap();
+        assert_eq!(event, Alert::Low);
+        assert_eq!(part.level, "Low");
+        assert_eq!(event.reading("zh-CN", &part), "电量低");
+        assert!(check("Low", 15, false, false).is_none());
+        assert_eq!(
+            check("Critical", 5, false, false).unwrap().1,
+            Alert::Critical
+        );
+        assert!(check("Normal", 50, false, false).is_none());
+        assert_eq!(check("Low", 15, false, false).unwrap().1, Alert::Low);
+        assert!(check("2/4", 50, true, false).is_none());
+        assert!(check("4/4", 100, true, false).is_none());
+        assert_eq!(
+            Severity::reading("Normal", 50, [90, 70, 60]),
+            Severity::Normal
+        );
     }
 
     #[test]
@@ -473,6 +537,66 @@ mod tests {
         d.batteries[0].percent = 100;
         d.batteries[0].full = true;
         assert_eq!(poll(&d), None);
+    }
+
+    #[test]
+    fn an_explicit_full_signal_after_a_plateau_alerts_once_per_part() {
+        for (level, status) in [
+            ("", "charging"),
+            ("4/4", "charging"),
+            ("~100%", "charging"),
+            ("Full", "charging"),
+            ("4/4", ""),
+        ] {
+            let mut alerts = Alerts::default();
+            let mut poll = |full: bool| {
+                // The other battery stays lower than this one throughout.
+                let mut d = multi(45, 100);
+                let c = &mut d.batteries[1];
+                c.level = level.into();
+                c.charging = !full;
+                c.full = full;
+                c.status = if full && !status.is_empty() {
+                    "full"
+                } else {
+                    status
+                }
+                .into();
+                alerts.evaluate_notice(&d, DEFAULT_LEVELS, true, true, 80, false)
+            };
+            assert!(poll(false).is_none());
+            assert!(poll(false).is_none());
+            let (part, event) = poll(true).unwrap();
+            assert_eq!(event, Alert::Full);
+            assert_eq!(part.batteries[0].name, "Right");
+            assert_eq!(part.level, level);
+            assert!(poll(true).is_none());
+        }
+    }
+
+    #[test]
+    fn startup_and_reconnection_do_not_create_a_full_transition() {
+        let mut alerts = Alerts::default();
+        let mut poll = |status: &str| {
+            let mut d = multi(45, 100);
+            let c = &mut d.batteries[1];
+            c.status = status.into();
+            c.full = status == "full";
+            c.online = status != "offline";
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 80, false)
+        };
+        assert_eq!(poll("full"), None);
+        assert_eq!(poll("normal"), None);
+        assert_eq!(poll("offline"), None);
+        assert_eq!(poll("full"), None);
+        assert_eq!(poll("normal"), None);
+        assert_eq!(poll("full"), Some(Alert::Full));
+
+        let mut d = reading(100, true);
+        for level in ["~100%", "4/4", "Charging"] {
+            d.level = level.into();
+            assert!(!fully_charged(&d));
+        }
     }
 
     #[test]

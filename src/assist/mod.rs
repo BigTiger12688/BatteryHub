@@ -4,7 +4,9 @@ mod reference;
 mod tools;
 mod workbench;
 pub use bridge::cli;
+pub(crate) use tools::recognition_guide;
 pub use tools::{tool_args, tools};
+pub(crate) use workbench::hide_ranking_values;
 #[cfg(test)]
 use workbench::unique;
 
@@ -49,6 +51,7 @@ struct Task {
     previous: Value,
     log: Vec<String>,
     external: bool,
+    guide: &'static str,
     remaining: u8,
     reply: String,
     watching: Option<reference::Window>,
@@ -167,6 +170,7 @@ impl Task {
             previous: Value::Null,
             log: vec![],
             external: false,
+            guide: recognition_guide("en"),
             remaining: 24,
             reply: String::new(),
             watching: None,
@@ -227,9 +231,7 @@ impl Task {
         } else {
             Value::Null
         };
-        d["instructions"] = json!(
-            "Example is schema only. Select only evidenced fields. Never invent reference percentages. Unknown vendor commands are unsupported. Use propose with evidence and then test, or describe what information is missing. The desktop user alone can enable."
-        );
+        d["guide"] = json!(self.guide);
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
         d["sample"] = self.draft.sample.clone();
@@ -368,12 +370,16 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     match name {
         "open" => return Ok(json!({"device":t.inspect(),"tools":tools()})),
         "inspect" => return Ok(t.inspect()),
-        "status" => return Ok(t.view()),
+        "status" => {
+            let mut status = t.view();
+            hide_ranking_values(&mut status["tested"]);
+            return Ok(status);
+        }
         "compare" => return Ok(t.compare()),
         "candidates" => return Ok(t.candidates()),
         "diff" => return Ok(t.diff()),
         "audit" => return Ok(t.audit()),
-        "schema" => return Ok(tools::schema()),
+        "schema" => return Ok(tools::schema(t.guide)),
         "template" => return t.template(&args),
         "compose" => return t.compose(&args),
         "replay" => return t.replay(&args),
@@ -394,7 +400,10 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
             if name == "sample" {
                 t.sample(None)
             } else {
-                t.read(false)
+                t.read(false).map(|mut reading| {
+                    hide_ranking_values(&mut reading);
+                    reading
+                })
             }
         }
         _ => t.propose(&args),
@@ -467,15 +476,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = format!("& '{quoted}' assist open {token} --json | Out-String");
     if crate::localize::is_traditional(locale) {
         format!(
-            "請協助我讀取 BatteryHub 目前裝置的電量，僅限這個 30 分鐘的本機工作。如果已設定 BatteryHub MCP，請先呼叫 inspect，將 task 設為 {token}。否則請用 PowerShell 執行以下指令取得裝置資訊與工具清單。\n{command}\n後續指令將 open 換成工具名稱，參數以 UTF-8 JSON 經標準輸入傳入並加上 --stdin。請查閱廠商公開資料及本機介面資訊，用 sample、diff、candidates 和 compare 核對每個部件。保留 inspect.componentKind 指定的整台裝置類型及 1 至 8 個部件的名稱和順序。kind 可為 mouse、keyboard、headset、gamepad、microphone、speaker、phone 或 other。單一鍵盤可以只有一個電量。鍵鼠共用接收器時，只有同一份報告包含兩個電量才能合併。查看 schema，用 template 傳 components 及一一對應的 offsets，或用 compose 組裝同一報告的已知欄位。不要假設部件位置，以 replay 檢查公開範例，試讀後用 audit 核對。範例不算實測。有可靠依據時才使用 validate、propose（附 evidence）和 test。不要直接把 0 到 100 的數字當作電量。若證據不足，請說明還需要什麼資料。僅透過本工作提供的工具讀取裝置，禁止記錄按鍵、傳送廠商指令、變更硬體或修改本機設定。不要上傳工作碼或路徑。請以繁體中文說明結果。最後由我在 BatteryHub 內確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n遵循隨任務傳回的 inspect.guide 或 device.guide，無須另找文件。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请帮我完成 BatteryHub 当前设备的电量适配，仅限这个 30 分钟的本机任务。若已接入 BatteryHub MCP，先调用 inspect，task 传 {token}。否则请用 PowerShell 运行下面一行获取设备资料与可用工具。\n{command}\n后续命令将 open 换成工具名，参数以 UTF-8 JSON 通过标准输入传入并追加 --stdin。请查阅厂商公开资料与本机接口特征，用 sample、diff、candidates 和 compare 核对每个部件。保留 inspect.componentKind 指定的整台设备类型及 1 至 8 个部件的名称和顺序。kind 可为 mouse、keyboard、headset、gamepad、microphone、speaker、phone 或 other。单个键盘可以只有一个电量。键鼠共用接收器时，只有同一条报告包含两个电量才能合并。查看 schema，用 template 传 components 及一一对应的 offsets，或用 compose 组装同一报告的已知字段。不要假定部件位置，以 replay 检查公开示例，试读后用 audit 核对。样例不算实测。仅在有可靠依据时用 validate、propose（附 evidence）和 test。不要把 0 到 100 的数字直接判为电量。缺少证据时说明还需哪种参考信息。只通过本任务工具读取设备，不能记录按键、发送厂商命令、更改硬件或修改本机配置。不要上传任务编号或路径。请用中文说明结果。最终由我在 BatteryHub 内确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n遵循随任务返回的 inspect.guide 或 device.guide，无需另找文档。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me read the battery of the currently selected device in BatteryHub. Use only this 30-minute local task. If BatteryHub MCP is configured, call inspect first with task set to {token}. Otherwise run this line in PowerShell to get the device information and available tools.\n{command}\nFor subsequent calls, replace open with the tool name, append --stdin and pass UTF-8 JSON via standard input. Check public manufacturer documentation and the local interface details. Check each component with sample, diff, candidates and compare. Preserve inspect.componentKind for the whole device and the order of the 1 to 8 selected names. Supported kinds are mouse, keyboard, headset, gamepad, microphone, speaker, phone and other. A keyboard may have one battery. A shared receiver can combine mouse and keyboard levels only if both appear in the same report. Consult schema and pass components and matching offsets to template, or compose confirmed fields from one report. Never assume byte positions. Use replay for public examples and audit the measured result. Examples cannot substitute for evidence. Only with reliable evidence, use validate, propose (include evidence), then test. A number between 0 and 100 alone does not identify a battery reading. If the evidence is insufficient, explain what is missing. Access the device only through these task tools. Do not record keystrokes, send vendor commands, change hardware or local settings, or upload the task ID or path. Summarize the result. I will confirm activation in BatteryHub myself."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow the included inspect.guide or device.guide. No separate document is needed. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -487,6 +496,7 @@ fn external(t: &mut Task, locale: &str) -> Result<Value> {
         t.external = true;
         t.log("本机客户端可接手，授权在任务创建 30 分钟后失效");
     }
+    t.guide = recognition_guide(locale);
     let text = client_prompt(locale, &exe.to_string_lossy(), &t.id);
     Ok(
         json!({"prompt":text,"config":{"mcpServers":{"batteryhub":{"command":exe,"args":["mcp","--stdio"]}}}}),
@@ -535,7 +545,7 @@ fn start(d: Value, resume: bool) -> Result<Value> {
         if auto["matched"] == true {
             task.log("已匹配官方设备库，软件会自动监测。");
             return Ok(
-                json!({"official":true,"percent":auto["percent"],"batteries":auto["batteries"]}),
+                json!({"official":true,"percent":auto["percent"],"level":auto["level"],"batteries":auto["batteries"]}),
             );
         }
         match task.sample(None) {
@@ -693,8 +703,15 @@ mod matching_tests {
                     "& 'C:\\O''Brien\\App\\BatteryHub.exe' assist open {token} --json | Out-String"
                 )
             );
+            for term in ["inspect.guide", "device.guide", "--stdin", "task=", "30"] {
+                assert!(text.contains(term), "{locale} missing {term}");
+            }
+            let guide = recognition_guide(locale);
+            assert!(
+                !text.contains(guide),
+                "the handoff should not carry a copy of the operating manual"
+            );
             for term in [
-                "inspect",
                 "sample",
                 "compare",
                 "validate",
@@ -711,12 +728,14 @@ mod matching_tests {
                 "components",
                 "offsets",
                 "componentKind",
-                "--stdin",
-            ]
-            .into_iter()
-            .chain(tools::KINDS)
-            {
-                assert!(text.contains(term), "{locale} missing {term}");
+                "source.batteries[]",
+                "bars",
+                "state",
+                "estimate",
+                "expect.level",
+                "expect.batteries[].status",
+            ] {
+                assert!(guide.contains(term), "{locale} missing {term}");
             }
         }
     }

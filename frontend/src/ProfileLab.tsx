@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { call, type Cell, type Device } from "./model"
+import { formatCellStatus, formatReading } from "./reading"
 import { copy } from "./clipboard"
 import { PartsPicker, say, buildTitle, deviceKinds, partName, partLimit, resolveNames } from "./PartsPicker"
 import { localizeMessage, t } from "./i18n"
@@ -29,7 +30,7 @@ export type LabSelection = {
   slots?: number[]
   kind?: string
 }
-type Result = { profile: unknown; packets: string[]; readings: Device[]; levels: number[]; enabled: boolean }
+type Result = { profile: unknown; packets: string[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
 export function PartLevels({ cells }: { cells: Cell[] }) {
   return (
     <div className="part-levels">
@@ -37,7 +38,7 @@ export function PartLevels({ cells }: { cells: Cell[] }) {
         <div key={cell.name}>
           <div>
             <strong>{partName(cell.name)}</strong>
-            <b>{!cell.online ? t("离线") : cell.percent >= 0 ? cell.percent + "%" : t("在线")}</b>
+            <b>{!cell.online ? formatCellStatus(cell) : formatReading(cell)}</b>
           </div>
           <span>
             {cell.online && cell.muted && (
@@ -46,17 +47,8 @@ export function PartLevels({ cells }: { cells: Cell[] }) {
                 {t("已静音")}
               </>
             )}
-            {cell.online &&
-              (cell.full ? (
-                t("已充满")
-              ) : cell.charging ? (
-                <>
-                  <PlugZap size={14} />
-                  {t("充电中")}
-                </>
-              ) : !cell.muted ? (
-                t("在线")
-              ) : null)}
+            {cell.online && cell.charging && <PlugZap size={14} />}
+            {cell.online && formatReading(cell) !== formatCellStatus(cell) && formatCellStatus(cell)}
           </span>
         </div>
       ))}
@@ -215,12 +207,13 @@ export function ProfileLab({
             <div aria-live="polite">
               <PartLevels cells={reading.batteries ?? []} />
               <div className="lab-lowest">
-                {reading.connected && result.levels[index] >= 0 ? (
+                {reading.connected && reading.percent >= 0 ? (
                   <>
                     {say("托盘电量", "Tray level", "系統匣電量")}
-                    <strong>{result.levels[index]}%</strong>
+                    <strong>{formatReading(reading)}</strong>
                     {partName(
-                      reading.batteries?.find((c) => c.online && c.percent === reading.percent)?.name ?? "",
+                      reading.batteries?.find((c) => c.online && c.percent === reading.percent &&
+                        c.charging === reading.charging && (c.level ?? "") === (reading.level ?? ""))?.name ?? "",
                     )}
                   </>
                 ) : (

@@ -105,10 +105,10 @@ impl Notice {
             Alert::Full => settings.full && fully_charged(device),
             Alert::ChargeLimit => {
                 device.charging
+                    && device.level.is_empty()
                     && !fully_charged(device)
                     && (1..100).contains(&pref.charge_limit)
                     && device.percent >= pref.charge_limit
-                    && device.percent < 100
             }
             event => {
                 if device.charging
@@ -118,10 +118,17 @@ impl Notice {
                 {
                     return false;
                 }
-                let severity = Severity::at(device.percent, settings.display_levels(&device.key));
+                let severity = Severity::reading(
+                    &device.level,
+                    device.percent,
+                    settings.display_levels(&device.key),
+                );
                 match event {
                     Alert::Today => {
-                        settings.warn_today && settings.record && severity == Severity::Normal
+                        settings.warn_today
+                            && settings.record
+                            && device.level.is_empty()
+                            && severity == Severity::Normal
                     }
                     Alert::Low => severity == Severity::Low,
                     Alert::Critical => severity == Severity::Critical,
@@ -552,6 +559,59 @@ mod tests {
         d.batteries[0].online = false;
         assert!(waiting[0].refreshed(&settings, &d).is_none());
         assert!(waiting[1].refreshed(&settings, &d).is_some());
+    }
+
+    #[test]
+    fn charge_target_survives_a_jump_to_100_until_the_device_confirms_full() {
+        let mut settings = Settings {
+            language: Some("en".into()),
+            ..Default::default()
+        };
+        let mut d = Device {
+            key: "custom:target".into(),
+            name: "Earbuds".into(),
+            percent: 42,
+            batteries: vec![
+                batteryhub::Component {
+                    name: "Left".into(),
+                    percent: 42,
+                    ..Default::default()
+                },
+                batteryhub::Component {
+                    name: "Right".into(),
+                    percent: 79,
+                    status: "charging".into(),
+                    charging: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        settings.edit(&d.key).charge_limit = 80;
+        let mut alerts = batteryhub::alerts::Alerts::default();
+        let mut poll =
+            |device: &Device| alerts.evaluate_notice(device, [20, 10, 5], true, true, 80, false);
+        assert!(poll(&d).is_none());
+        d.batteries[1].percent = 100;
+        let (part, event) = poll(&d).unwrap();
+        assert_eq!(event, Alert::ChargeLimit);
+        let notice = Notice::new("en", &settings, &part, event);
+        let refreshed = notice.refreshed(&settings, &d).unwrap();
+        assert_eq!(refreshed.card["stage"], "target");
+        assert_eq!(refreshed.card["percent"], 100);
+        assert_eq!(refreshed.card["name"], "Earbuds · Right");
+
+        // A full bar or a legacy 100% charge must not keep a stale target.
+        d.batteries[1].level = "4/4".into();
+        assert!(notice.refreshed(&settings, &d).is_none());
+        d.batteries[1].level.clear();
+        d.batteries[1].status.clear();
+        assert!(notice.refreshed(&settings, &d).is_none());
+        d.batteries[1].status = "full".into();
+        d.batteries[1].charging = false;
+        d.batteries[1].full = true;
+        assert!(notice.refreshed(&settings, &d).is_none());
+        assert_eq!(poll(&d).unwrap().1, Alert::Full);
     }
 
     #[test]

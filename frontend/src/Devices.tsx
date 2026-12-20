@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { motion } from "motion/react"
 import { Button, Card, Input, Modal, Switch } from "@heroui/react"
 import {
@@ -62,14 +63,22 @@ const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "o
 function status(d: Device, levels: Levels, compact = false) {
   if (!d.connected) return t("未连接")
   if (d.asleep) return t("休眠")
-  if (!d.live) return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
-  if (d.charging) return d.percent === 100 ? t("已充满") : t("充电中")
+  if (!d.live) {
+    const only = d.batteries?.filter((cell) => cell.online)
+    if (only?.length === 1 && only[0].status) return formatCellStatus(only[0])
+    return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
+  }
+  if (d.charging) {
+    const part = d.batteries?.find((cell) => cell.online && cell.charging && cell.percent === d.percent)
+    return (part ? part.full : d.percent === 100 && !d.level) ? t("已充满") : t("充电中")
+  }
+  if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
 function color(d: Device, low: number) {
   if (!d.live) return "faded"
   if (d.charging) return "charging"
-  return low > 0 && d.percent <= low ? "critical" : "normal"
+  return lowReading(d, low) ? "critical" : "normal"
 }
 function connectionName(via: string) {
   return via.replace("2.4 GHz receiver", () => t("2.4 GHz 接收器"))
@@ -89,12 +98,12 @@ function Connection({ d }: { d: Device }) {
 function Cells({ d, percent = true, compact = false }: { d: Device; percent?: boolean; compact?: boolean }) {
   const all = d.batteries ?? []
   const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name).length > 9))
-  const lowest = all.find((c) => c.online && c.percent === d.percent && c.charging === d.charging)
+  const lowest = all.find((c) => c.online && c.percent === d.percent && (c.level ?? "") === d.level && c.charging === d.charging)
     ?? all.find((c) => c.online)
     ?? all[0]
   const shown = summary ? [lowest] : all
   const title = summary ? all.map((cell) => cellName(cell.name) + " " +
-    (!cell.online ? t("离线") : percent && cell.percent >= 0 ? cell.percent + "%" : t("在线"))).join(" · ") : undefined
+    (!cell.online ? t("离线") : percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell))).join(" · ") : undefined
   return (
     <span className={summary ? "cells cells-summary" : "cells"} title={title}>
       {shown.map((cell, i) => {
@@ -102,8 +111,8 @@ function Cells({ d, percent = true, compact = false }: { d: Device; percent?: bo
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
             <span className="cell-name" title={cellName(cell.name)}>{cellName(cell.name)}</span>{" "}
-            <b>{linked ? (percent && cell.percent >= 0 ? cell.percent + "%" : t("在线")) : t("离线")}</b>
-            {linked && cell.full && !cell.charging && cell.percent !== 100 && <Check size={12} aria-label={t("已充满")} />}
+            <b>{linked ? (percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell)) : t("离线")}</b>
+            {linked && cell.full && !cell.charging && (!cell.level ? cell.percent !== 100 : cell.level !== "Full") && <Check size={12} aria-label={t("已充满")} />}
             {linked && cell.charging && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
             )}
@@ -123,7 +132,7 @@ function lastReadingTime(d: Device) {
 
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
   const known = d.percent >= 0 && d.percent <= 100
-  const value = d.level || (known ? d.percent + "%" : "")
+  const value = known ? formatReading(d) : ""
   // A gauge always represents a fresh measurement. Never draw an empty gauge
   // or an apparent zero for a disconnected peripheral.
   if (!d.live) {
@@ -144,6 +153,9 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
       </span>
     )
   }
+  // A binary state such as Normal conveys no fill ratio.
+  if (show && (stateLabel(d.level) || value.length > 5))
+    return <span className="last-reading"><strong>{value}</strong></span>
   const useText = d.level && d.level !== d.percent + "%"
   return (
     <span className={"gauge" + (useText ? " approximate" : "")} aria-label={show ? value : undefined}>
@@ -164,7 +176,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
       {show ? (
         <span>
           {useText ? (
-            d.level
+            formatReading(d)
           ) : (
             <>
               {d.percent}
@@ -185,8 +197,8 @@ function CardReading({ d }: { d: Device }) {
     return (
       <span className="previous" title={lastReadingTime(d)}>
         <Icon size={16} strokeWidth={1.7} aria-hidden />
-        {last ? t("上次电量") : !d.connected ? t("等待重连") : t("等待读数")}
-        {last && <strong>{d.level || d.percent + "%"}</strong>}
+        {last ? t("上次电量") : !d.connected ? t("等待重连") : d.asleep ? t("休眠") : t("等待读数")}
+        {last && <strong>{formatReading(d)}</strong>}
       </span>
     )
   }
@@ -196,7 +208,7 @@ function CardReading({ d }: { d: Device }) {
       <span className="readout">
         <strong className={approximate ? "label-value" : undefined}>
           {approximate ? (
-            d.level
+            formatReading(d)
           ) : (
             <>
               {d.percent}
@@ -214,13 +226,15 @@ function CardReading({ d }: { d: Device }) {
           <span>{(d.millivolts / 1000).toFixed(2)} V</span>
         ) : null}
       </span>
-      <span className="charge-track" aria-hidden>
-        <motion.span
-          initial={false}
-          animate={{ width: d.percent + "%" }}
-          transition={{ duration: 0.3 }}
-        />
-      </span>
+      {!stateLabel(d.level) && (
+        <span className="charge-track" aria-hidden>
+          <motion.span
+            initial={false}
+            animate={{ width: d.percent + "%" }}
+            transition={{ duration: 0.3 }}
+          />
+        </span>
+      )}
     </span>
   )
 }
@@ -244,7 +258,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
                   <Moon size={13} />
                 ) : d.live && d.charging ? (
                   <Zap size={13} fill="currentColor" />
-                ) : low > 0 && d.live && d.percent <= low ? (
+                ) : d.live && lowReading(d, low) ? (
                   <CircleAlert size={14} strokeWidth={2.3} />
                 ) : (
                   <i />
@@ -455,9 +469,9 @@ export function Details({
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
                     {connectionName(d.via)} · {status(d, deviceLevels(d, snap.settings))}{" "}
                     {d.live
-                      ? d.level || d.percent + "%"
+                      ? formatReading(d)
                       : d.percent >= 0
-                        ? t("上次电量") + " " + d.percent + "%"
+                        ? t("上次电量") + " " + formatReading(d)
                         : d.connected && !d.asleep
                           ? t("等待读数")
                           : ""}
@@ -481,14 +495,16 @@ export function Details({
                                 {t("已静音")}
                               </span>
                             )}
-                            {cell.full && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
+                            {cell.full && cell.level !== "Full" && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
                             {!cell.full && cell.charging && (
                               <span className="inline-flex gap-1 items-center">
                                 <Zap size={14} />
                                 {t("充电中")}
                               </span>
                             )}
-                            {cell.percent >= 0 ? cell.percent + "%" : t("在线")}
+                            {cell.percent >= 0
+                              ? formatReading(cell)
+                              : !cell.full && !cell.charging && formatCellStatus(cell)}
                           </div>
                         ) : (
                           <span className="text-muted">{t("离线")}</span>

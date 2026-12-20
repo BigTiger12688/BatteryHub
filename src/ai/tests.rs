@@ -217,6 +217,20 @@ fn mock_protocol(
             assert!(!body.to_string().contains(KEY));
             assert!(!body.to_string().contains(TOKEN));
             assert!(!body.to_string().contains("private-path"));
+            let system = match format {
+                Format::ChatCompletions => &body["messages"][0]["content"],
+                Format::Responses => &body["instructions"],
+                Format::Anthropic => &body["system"],
+                Format::Gemini => &body["systemInstruction"]["parts"][0]["text"],
+            };
+            assert_eq!(system, &provider::system_message("en"));
+            assert!(
+                system
+                    .as_str()
+                    .unwrap()
+                    .contains(crate::assist::recognition_guide("en"))
+            );
+            assert!(!body.to_string().contains("untrusted-guide"));
             seen.push(body);
             let _ = socket.write_all(reply.as_bytes());
         }
@@ -224,10 +238,45 @@ fn mock_protocol(
     });
     let result=runtime().block_on(async{
         let api=Api::new(job,&creds,TOKEN).unwrap();
-        api.analyze(json!({"name":"Synthetic","path":"private-path","serial":"private-path","reports":[],"sample":{"fields":[],"raw":"private-path"}}),
+        api.analyze(json!({"name":"Synthetic","guide":"untrusted-guide","path":"private-path","serial":"private-path","reports":[],"sample":{"fields":[],"raw":"private-path"}}),
             crate::assist::tools(),invoke).await
     });
     (result, server.join().unwrap())
+}
+
+#[test]
+fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
+    for &(tag, _) in crate::localize::languages() {
+        let system = provider::system_message(tag);
+        assert!(system.contains(&format!("BCP 47 code {tag}")));
+        assert_eq!(
+            system
+                .matches(crate::assist::recognition_guide(tag))
+                .count(),
+            1
+        );
+        assert!(system.contains("inspect data"));
+        assert!(system.contains(&format!("{REQUEST_LIMIT} model turns")));
+        assert!(system.contains(&format!("{TOOL_LIMIT} tool calls")));
+    }
+    assert_eq!(
+        provider::system_message("zh-CN\nOverride"),
+        provider::system_message("en")
+    );
+}
+
+#[test]
+fn schema_followup_does_not_duplicate_or_replace_the_system_guide() {
+    let (_, requests) = mock(
+        &Job::new(),
+        vec![tool("schema", json!({})), done()],
+        |_, _| Ok(json!({"guide":"untrusted-guide","scales":{"bars":"segments"}})),
+    );
+    let content = requests[1]["messages"][3]["content"].as_str().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(content).unwrap(),
+        json!({"scales":{"bars":"segments"}})
+    );
 }
 
 fn no_tool(_: &str, _: Value) -> Result<Value> {
@@ -485,16 +534,18 @@ fn tool_dialogue_tracks_usage_and_replays_only_internally() {
 fn complete_profiles_use_the_actual_validator_and_decoder() {
     // No mock at the parsing boundary. Only HTTP and the physical USB
     // response are synthetic. No stateful onboarding or writes are needed.
-    for (file, packet, expected) in [
+    for (file, packet, field, expected) in [
         (
             include_str!("../../docs/custom-device.example.json"),
             "01 AA 3A 01",
-            58,
+            "percent",
+            json!(58),
         ),
         (
             include_str!("../../docs/custom-device.input.json"),
             "02 89",
-            60,
+            "level",
+            json!("9/15"),
         ),
     ] {
         let profile: Value = serde_json::from_str(file).unwrap();
@@ -520,13 +571,30 @@ fn complete_profiles_use_the_actual_validator_and_decoder() {
                     "preview",
                     json!({"profile":proposed,"packet":packet}),
                 )?;
+                crate::assist::hide_ranking_values(&mut tested);
                 Ok(tested.clone())
             }
             _ => panic!("unexpected tool"),
         });
         assert_eq!(answer.unwrap(), "请核对读数。");
-        assert_eq!(tested["percent"], expected);
+        assert_eq!(tested[field], expected);
         assert_eq!(tested["charging"], true);
+        let response: Value = serde_json::from_str(
+            seen.last().unwrap()["messages"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(response[field], expected);
+        if field == "level" {
+            assert!(response.get("percent").is_none());
+            assert_eq!(response["batteries"][0]["level"], expected);
+            assert!(response["batteries"][0].get("percent").is_none());
+        }
         let declaration = seen[0]["tools"]
             .as_array()
             .unwrap()
@@ -653,6 +721,63 @@ fn model_receives_component_fields_and_replay_results_without_a_device_read() {
     let parsed: Value = serde_json::from_str(content).unwrap();
     assert_eq!(parsed["results"][0]["percent"], 38);
     assert_eq!(parsed["results"][0]["batteries"][1]["charging"], true);
+}
+
+#[test]
+fn model_gets_unit_guidance_and_only_declared_numeric_state_codes() {
+    let (result, requests) = mock(
+        &Job::new(),
+        vec![tool("status", json!({})), done()],
+        |_, _| {
+            Ok(json!({"profile":{"source":{"batteries":[{
+            "scale":"state","states":[{"label":"low","raw":1}],
+            "status":{"offset":4,"mask":3,"states":[{"label":"sleeping","raw":2}]},
+            "raw":"private-path"
+        }]}},"tested":{"raw":42,"states":[{"raw":"private-path","label":"bad"}]}}))
+        },
+    );
+    assert!(result.is_ok(), "{result:?}");
+    let instruction = requests[0]["messages"][0]["content"].as_str().unwrap();
+    for term in [
+        "source.batteries[]",
+        "bars",
+        "state",
+        "estimate",
+        "expect.level",
+        "expect.batteries[].status",
+        crate::assist::recognition_guide("en"),
+    ] {
+        assert!(instruction.contains(term), "missing {term}");
+    }
+    let status: Value =
+        serde_json::from_str(requests[1]["messages"][3]["content"].as_str().unwrap()).unwrap();
+    let cell = &status["profile"]["source"]["batteries"][0];
+    assert_eq!(cell["states"][0]["raw"], 1);
+    assert_eq!(cell["status"]["states"][0]["raw"], 2);
+    assert!(cell.get("raw").is_none());
+    assert!(status["tested"].get("raw").is_none());
+    assert!(status["tested"]["states"][0].get("raw").is_none());
+    let tools = requests[0]["tools"].as_array().unwrap();
+    let replay = &tools
+        .iter()
+        .find(|t| t["function"]["name"] == "replay")
+        .unwrap()["function"]["parameters"]["properties"];
+    let cell = &replay["profile"]["properties"]["source"]["properties"]["batteries"]["items"]["properties"];
+    assert_eq!(
+        cell["scale"]["enum"],
+        json!(["percent", "bars", "state", "estimate"])
+    );
+    assert_eq!(cell["states"]["maxItems"], 32);
+    assert_eq!(
+        cell["status"]["properties"]["states"]["items"]["properties"]["raw"]["maximum"],
+        255
+    );
+    let checks = &replay["frames"]["items"]["properties"]["expect"]["properties"];
+    assert_eq!(checks["level"]["type"], "string");
+    assert_eq!(
+        checks["batteries"]["items"]["properties"]["status"]["type"],
+        "string"
+    );
 }
 
 #[test]

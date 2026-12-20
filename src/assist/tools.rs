@@ -13,6 +13,26 @@ pub(super) const KINDS: [&str; 8] = [
     "other",
 ];
 
+// Keep all transports on the same evidence and units contract. The model
+// always receives these rules independently of untrusted device notes.
+pub(crate) fn recognition_guide(locale: &str) -> &'static str {
+    if crate::localize::is_traditional(locale) {
+        include_str!("guide.zh-TW.md")
+    } else if crate::localize::is_chinese(locale) {
+        include_str!("guide.zh-CN.md")
+    } else {
+        include_str!("guide.en.md")
+    }
+    .trim()
+}
+
+const LEVEL_LABELS: [&str; 9] = [
+    "empty", "critical", "low", "normal", "medium", "high", "full", "unknown", "offline",
+];
+const STATUS_LABELS: [&str; 7] = [
+    "normal", "offline", "sleeping", "charging", "full", "unknown", "error",
+];
+
 pub(super) fn part_kind(args: &Value) -> Result<Option<&str>, String> {
     args.get("kind")
         .map(|v| {
@@ -21,6 +41,13 @@ pub(super) fn part_kind(args: &Value) -> Result<Option<&str>, String> {
                 .ok_or_else(|| "设备类型无效".into())
         })
         .transpose()
+}
+
+fn state_map(labels: &[&str], max_raw: u16) -> Value {
+    json!({"type":"array","minItems":1,"maxItems":32,
+        "description":"Map unique raw values after masking and shifting. Unmapped values are unknown.",
+        "items":{"type":"object","additionalProperties":false,"required":["raw","label"],
+            "properties":{"raw":{"type":"integer","minimum":0,"maximum":max_raw},"label":{"type":"string","enum":labels}}}})
 }
 
 fn profile_schema() -> Value {
@@ -37,6 +64,13 @@ fn profile_schema() -> Value {
             "name":{"type":"string","minLength":1,"maxLength":24},
             "offset":offset,"mask":word,"min":word,"max":word,"inverted":{"type":"boolean"},
             "encoding":{"type":"string","enum":["u8","u16le","u16be"]},
+            "scale":{"type":"string","enum":["percent","bars","state","estimate"],
+                "description":"Default percent. bars uses max minus min segments (1..100). estimate is linear and approximate. state requires states and forbids inversion."},
+            "states":state_map(&LEVEL_LABELS, u16::MAX),
+            "status":{"type":"object","additionalProperties":false,"required":["offset","mask","states"],
+                "description":"Independent device status code. Use a contiguous mask. Excludes online, charge and full flags. May coexist with mute.",
+                "properties":{"offset":offset,"mask":{"type":"integer","minimum":1,"maximum":255},
+                    "states":state_map(&STATUS_LABELS, 255)}},
             "online":flag,"charge":flag,"full":flag,"mute":flag
         }
     });
@@ -77,7 +111,7 @@ fn definitions() -> Value {
     for (name, description) in [
         (
             "inspect",
-            "Read the authorized model, reports, sample, component selection and notes.",
+            "Read the task guide, authorized model, reports, sample, component selection and notes. ruleExample illustrates syntax only.",
         ),
         (
             "sample",
@@ -97,15 +131,15 @@ fn definitions() -> Value {
         ),
         (
             "schema",
-            "Describe the exact read rule format, bit fields, encoding and limits.",
+            "Get the identification guide, read rule schema, supported units (percent, bars, state, estimate), bit fields and limits.",
         ),
         (
             "test",
-            "Read the proposed rule on the selected device once. No activation.",
+            "Read the proposed rule once. Use level verbatim for bars, states and estimates. Never convert them to exact percentages. No activation.",
         ),
         (
             "audit",
-            "Check the proposal against independent references and summarize which parts have a current test reading.",
+            "Check percent fields against independent percentage references and identify which parts have test readings. Cannot verify non-percent scales or flags.",
         ),
         ("status", "Get task progress and the last measured result."),
     ] {
@@ -123,7 +157,7 @@ fn definitions() -> Value {
     );
     add(
         "compose",
-        "Keep the selected device kind. Combine 1-8 independently confirmed names and sample.fields indices in user order. All positions must belong to the same report.",
+        "Combine 1-8 confirmed percent fields from sample.fields in user order on one report. Keep the device kind. For other units submit a full profile instead.",
         json!({
             "kind":{"type":"string","enum":KINDS},
             "components":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name","index"],
@@ -132,11 +166,13 @@ fn definitions() -> Value {
         &["components"],
     );
     let percent = json!({"type":"integer","minimum":-1,"maximum":100});
+    let level = json!({"type":"string","maxLength":16,"description":"Exact display label, e.g. 2/4, Low or ~42%. Use instead of percent for non-percent readings."});
     let boolean = json!({"type":"boolean"});
     let expected = json!({"type":"object","additionalProperties":false,"properties":{
-        "percent":percent,"charging":boolean,
+        "percent":percent,"level":level,"charging":boolean,
         "batteries":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["name"],
-          "properties":{"name":{"type":"string"},"percent":percent,"charging":boolean,"online":boolean,"full":boolean,"muted":boolean}}}
+          "properties":{"name":{"type":"string"},"percent":percent,"level":level,
+            "status":{"type":"string","enum":STATUS_LABELS},"charging":boolean,"online":boolean,"full":boolean,"muted":boolean}}}
     }});
     add(
         "replay",
@@ -151,7 +187,7 @@ fn definitions() -> Value {
     let mut choice = json!({"profile":profile,"index":index});
     add(
         "validate",
-        "Validate one full rule or one sample.fields index for the selected report. Supply exactly one.",
+        "Validate one full rule or one confirmed percent candidate index. Non-percent readings require a full profile with source.batteries[].",
         choice.clone(),
         &[],
     );
@@ -170,14 +206,27 @@ pub fn tools() -> Value {
     DEFINITIONS.clone()
 }
 
-pub(super) fn schema() -> Value {
+pub(super) fn schema(guide: &str) -> Value {
     json!({"profile":profile_schema(),
+        "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
-        "levels":"Continuous mask, shift to bit zero, min < max, scale to 0..100, optionally invert. Default u8. u16le and u16be span two bytes.",
+        "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",
+        "scales":{
+            "percent":"Default. Only for documented percentage readings. Do not convert segments or codes to percentages.",
+            "bars":"Raw min to max means empty to full. max-min must be 1..100. Can invert. Example level 2/4.",
+            "state":"Only this scale takes states. Map 1..32 unique raw codes within min..max. Do not invert. Example level Low. Unknown, unmapped or out-of-range codes have no reading (-1). offline is disconnected.",
+            "estimate":"Linear approximation with supported endpoints, optionally inverted. Keep the tilde in level, e.g. ~42%."
+        },
+        "stateExample":[{"raw":1,"label":"low"},{"raw":2,"label":"normal"}],
+        "status":"Optional independent status in source.batteries[].status. Use a contiguous one-byte mask and 1..32 unique codes. Excludes online, charge and full flags. Allows mute. Sleeping, offline, unknown, error and unmapped codes contribute no level. Test with expect.batteries[].status.",
         "flags":"One independent bit per state. Inverted means active low. Omit unknown flags.",
         "kind":"Use inspect.componentKind if selected. One kind per profile. A shared keyboard and mouse receiver may use other when both levels share one report. Device kind cannot grant access to additional reports.",
         "components":"Choose 1 to 8 independent names in any order. Include only installed parts. Assign an explicit offset to each name. No required roles.",
-        "aggregate":"Lowest valid online battery. Offline components cannot trigger zero-percent alerts."})
+        "aggregate":"Lowest valid online battery. Test and replay return level instead of a numeric percent for bars, states and estimates. Check each part separately. Offline and unknown are not zero."})
+}
+
+pub(super) fn valid_status(v: &Value) -> bool {
+    v.as_str().is_some_and(|s| STATUS_LABELS.contains(&s))
 }
 
 // Enforce the same top-level allowlist on both transports. Typed profile validation

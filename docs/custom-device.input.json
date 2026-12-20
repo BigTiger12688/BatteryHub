@@ -11,14 +11,20 @@
     "reportId": 2,
     "length": 2,
     "prefix": [],
-    "offset": 1,
-    "mask": 15,
-    "min": 0,
-    "max": 15,
-    "charge": {
-      "offset": 1,
-      "mask": 128,
-      "inverted": false
-    }
+    "batteries": [
+      {
+        "name": "Battery",
+        "scale": "bars",
+        "offset": 1,
+        "mask": 15,
+        "min": 0,
+        "max": 15,
+        "charge": {
+          "offset": 1,
+          "mask": 128,
+          "inverted": false
+        }
+      }
+    ]
   }
 }

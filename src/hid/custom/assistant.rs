@@ -255,6 +255,18 @@ impl Inventory {
     }
 }
 
+fn reading_json(device: &Device) -> Value {
+    let mut reading = json!({
+        "percent": device.percent,
+        "charging": device.charging,
+        "batteries": device.batteries
+    });
+    if !device.level.is_empty() {
+        reading["level"] = json!(device.level);
+    }
+    reading
+}
+
 fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value> {
     let Some(rule) = &inventory.rule else {
         let reason = match inventory.status {
@@ -266,9 +278,11 @@ fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value>
         return Ok(json!({"matched":false,"reason":reason}));
     };
     let d = catalog::read(api, rule, deadline)?;
-    Ok(
-        json!({"matched":true,"id":rule.id,"profile":rule.profile,"percent":d.percent,"charging":d.charging,"batteries":d.batteries}),
-    )
+    let mut result = reading_json(&d);
+    result["matched"] = json!(true);
+    result["id"] = json!(rule.id);
+    result["profile"] = json!(rule.profile);
+    Ok(result)
 }
 
 // Only a scalar, absolute, byte-aligned vendor value with a declared percentage
@@ -285,21 +299,47 @@ fn percentage(c: &HIDP_VALUE_CAPS) -> bool {
         && c.LogicalMax == 100
 }
 
-fn offsets(d: &Descriptor, r: &Report, caps: &ReportCaps) -> BTreeSet<u16> {
+// A reference percentage matching a 0..4 or a 0..15 field by chance
+// must not turn that field into a precise percentage.
+fn discrete(c: &HIDP_VALUE_CAPS) -> bool {
+    c.IsAbsolute
+        && !c.IsRange
+        && !c.IsAlias
+        && c.UsagePage >= 0xff00
+        && c.BitSize == 8
+        && c.ReportCount == 1
+        && c.LogicalMin >= 0
+        && c.LogicalMax > c.LogicalMin
+        && c.LogicalMax < 100
+}
+
+fn offsets(d: &Descriptor, r: &Report, caps: &ReportCaps, for_reference: bool) -> BTreeSet<u16> {
     let mut out = BTreeSet::new();
     for cap in caps
         .values
         .iter()
-        .filter(|c| c.ReportID == r.report_id && percentage(c))
+        .filter(|c| {
+            c.ReportID == r.report_id
+                && if for_reference {
+                    discrete(c)
+                } else {
+                    percentage(c)
+                }
+        })
         .take(MAX_FIELDS)
     {
-        // SAFETY: percentage() rejected range descriptors. The HID parser sees
+        // SAFETY: both predicates reject range descriptors. The HID parser sees
         // only synthetic local test vectors, never a device handle or real input.
         let usage = unsafe { cap.Anonymous.NotRange.Usage };
+        let probe = if for_reference {
+            cap.LogicalMax as u8
+        } else {
+            73
+        };
         let mut synthetic = vec![0; usize::from(r.length)];
         synthetic[0] = r.report_id;
         for offset in 1..r.length {
-            synthetic[usize::from(offset)] = 73;
+            synthetic[usize::from(offset)] = probe;
             let mut value = 0u32;
             // SAFETY: descriptor and byte slice live for the entire parse.
             let status = unsafe {
@@ -315,7 +355,7 @@ fn offsets(d: &Descriptor, r: &Report, caps: &ReportCaps) -> BTreeSet<u16> {
                 )
             };
             synthetic[usize::from(offset)] = 0;
-            if status == HIDP_STATUS_SUCCESS && value == 73 {
+            if status == HIDP_STATUS_SUCCESS && value == u32::from(probe) {
                 out.insert(offset);
                 break;
             }
@@ -341,6 +381,7 @@ fn fields(
         .filter_map(|(index, b)| {
             let at = index as u16;
             let (percent, mask) = match reference {
+                Some(_) if declared.contains(&at) => return None,
                 Some(n) if n == b => (n, 255),
                 Some(n) if n == b & 0x7f => (n, 127),
                 None if declared.contains(&at) && b <= 100 => (b, 255),
@@ -375,11 +416,9 @@ fn observe(
         if !caps.ids(true).contains(&r.report_id) {
             return Err(CHANGED.into());
         }
-        let declared = if reference.is_none() {
-            offsets(&d, r, &caps)
-        } else {
-            BTreeSet::new()
-        };
+        // Without a reference this is the allowlist of percentage fields.
+        // With a reference it is the exclusion list of declared coarse fields.
+        let declared = offsets(&d, r, &caps, reference.is_some());
         if reference.is_none() && declared.is_empty() {
             continue;
         }
@@ -514,9 +553,10 @@ impl State {
         let mut d = reading.clone();
         d.key = format!("custom:{id}");
         self.cache.insert(id.clone(), (Instant::now(), d));
-        Ok(
-            json!({"id":id,"enabled":true,"percent":reading.percent,"charging":reading.charging,"batteries":reading.batteries}),
-        )
+        let mut result = reading_json(reading);
+        result["id"] = json!(id);
+        result["enabled"] = json!(true);
+        Ok(result)
     }
 }
 
@@ -557,7 +597,7 @@ fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result
                 return Err("待确认设备过多，请稍后重试".into());
             }
             s.pending.insert(pair, tested);
-            Ok(json!({"percent":d.percent,"charging":d.charging,"batteries":d.batteries}))
+            Ok(reading_json(&d))
         })
     }
 }
@@ -644,6 +684,12 @@ mod tests {
             ..Default::default()
         };
         assert!(percentage(&cap));
+        assert!(!discrete(&cap));
+        cap.LogicalMax = 4;
+        assert!(discrete(&cap));
+        let f = fields(&report(), &[1, 2, 2, 3], Some(2), &BTreeSet::from([1]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["source"]["offset"], 2);
         cap.LogicalMax = 255;
         assert!(!percentage(&cap));
         cap.LogicalMax = 100;
@@ -733,6 +779,41 @@ mod tests {
         assert_eq!(saved["percent"], 35);
         assert!(state.records[0].enabled);
     }
+    #[test]
+    fn approval_compares_level_labels_and_status_even_at_the_same_rank() {
+        let mut state = State::default();
+        let mut t = sample();
+        t.profile=serde_json::from_value(json!({
+            "name":"Keyboard","kind":"keyboard","intervalSec":10,
+            "source":{"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,
+                "reportId":1,"length":4,"prefix":[170],
+                "batteries":[{"name":"Main","offset":2,"mask":255,"min":1,"max":2,
+                    "scale":"state","states":[{"raw":1,"label":"medium"},{"raw":2,"label":"normal"}],
+                    "status":{"offset":3,"mask":3,"states":[{"raw":0,"label":"normal"},{"raw":1,"label":"charging"}]}
+                }]
+            }
+        })).unwrap();
+        let read = |code, flags| t.profile.decode("test", &[1, 170, code, flags]).unwrap();
+        let first = read(1, 0);
+        let test = reading_json(&first);
+        assert_eq!(test["level"], "Medium");
+        assert_eq!(test["batteries"][0]["status"], "normal");
+        assert_eq!(test["batteries"][0]["level"], test["level"]);
+        t.batteries = first.batteries.clone();
+        state.pending.insert(t.profile.ids(), t.clone());
+        for changed in [read(2, 0), read(1, 1)] {
+            assert_eq!(first.percent, changed.percent);
+            assert!(
+                state
+                    .approve(&t, &changed, |_| panic!("changed reading persisted"))
+                    .is_err()
+            );
+        }
+        let saved = state.approve(&t, &first, |_| Ok(())).unwrap();
+        assert_eq!(saved["level"], test["level"]);
+        assert_eq!(saved["batteries"], test["batteries"]);
+    }
+
     #[test]
     fn wrong_ids_and_injected_commands_rejected_before_any_io() {
         let p = sample().profile;

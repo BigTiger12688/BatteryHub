@@ -115,10 +115,12 @@ For devices without a known rule, the local assistant checks the value ranges in
 
 ## Get help from AI
 
-Both options use the same local tools. A task lasts 30 minutes and covers only the device you select.
+**BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, authorize the device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each task covers one device for up to 30 minutes. Only you can enable monitoring.
 
 - With **built-in AI**, configure the service URL, model and API key on this PC, then start the analysis from the device task. The service may receive the product name, interface IDs, candidate readings, notes and rules. Use a trusted service and keep secrets and personal information out of your notes. See [Set up built-in AI](ai.en.md).
 - With **My AI client**, copy the generated prompt into a trusted desktop client that can run local commands. An MCP client can use the generated configuration. Alternatively, the client can follow the prompt to run BatteryHub's command-line tools. A regular web chat cannot access these tools directly. Keep the prompt private because it contains a temporary authorization.
+
+For client setup, `assist open` returns the guide in `device.guide`. MCP sends the English guide in `initialize` and the task guide in `inspect` under `guide`. Connecting to MCP alone grants no access to a device.
 
 Both options can [check evidence for each part, combine fields, replay examples locally and request a test read](ai.en.md#what-the-model-can-do). Review the result and confirm it in BatteryHub. **The tools cannot enable a rule or read and write arbitrary USB data.** If a desktop client has other ways to control your PC, BatteryHub cannot restrict those tools. Grant only the access needed for the task.
 
@@ -188,8 +190,8 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 
 1. **Choose the parts.** Go to **Custom devices → Advanced**, select your receiver and choose **Build your own**. Choose a device type, then select **Add battery** or enter a name to add a custom part. Use the arrows to adjust the order. You can also start with **Edit this template** in a sample.
 2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are for practice. Check the actual protocol for each field.
-3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, range and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
-4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual percentages, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
+3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, mask and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
+4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual readings, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
 
 ## Community profiles
 
@@ -241,27 +243,29 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 
 ## Example 2. Read a battery level
 
-[Open the Input sample JSON](custom-device.input.json). This fictional controller protocol stores a **level from 0 to 15** and a charging flag in the same byte. It illustrates how masks and ranges work. A direct percentage comparison usually misses this format.
+[Open the Input sample JSON](custom-device.input.json). This example controller reports 0 to 15 bars and a charging flag in the same byte. **Only enter percentages the device actually shows when comparing readings.** Never convert bars or text labels into a reference percentage.
 
-1. In **Advanced → Choose device**, select **Controller · Input**, or import the Input sample. Check the fields against the table.
-2. Enter `02 88` and select **Simulate**. Expect **53%, charging**.
-3. Try `02 08` for **53%, not charging**, `02 8F` for **100%, charging** and `02 00` for **0%, not charging**.
+1. In **Advanced**, choose **Controller · Input** or import the sample file.
+2. In **Test report**, enter `02 88`. The result updates automatically to **8/15 bars, charging**.
+3. Try `02 08`. The level stays at **8/15** and the charging symbol disappears. `02 8F` gives **15/15, charging** and `02 00` gives **0/15**.
 
 | Field | Value in the app | Why |
 | --- | --- | --- |
-| Name, device type, interval | Sample controller, controller, 60 seconds | Affects how the device appears and how often it updates. |
-| Report type | HID Input | The device can return a current snapshot. |
-| VID / PID | `1234` / `ABCE` | The product ID differs from Example 1. |
-| Usage page / usage | `FF01` / `0002` | Selects the sample interface. |
-| Report ID / length | `02` / `2` | One byte for the ID and one for the status. |
-| Fixed prefix | Leave blank | The status follows the ID immediately. |
-| Battery offset / mask | `1` / `0F` | Reads the low four bits of byte 1. |
-| Minimum / maximum | `0` / `15` | There are 16 levels, numbered 0 through 15. |
-| Read charging status | On | The status byte also holds the charging flag. |
-| Charge offset / mask | `1` / `80` | Reads the top bit of the same byte without overlapping the battery bits. |
-| Invert charging flag | Off | A top bit of 1 means charging. |
+| VID / PID and usage page / usage | `1234` / `ABCE` and `FF01` / `0002` | These IDs are for practice. |
+| Input report ID / length | `02` / `2` | One byte for the ID, another for the data. Leave the prefix blank. |
+| Reading type | Battery bars (`bars`) | Set the minimum to `0` and maximum to `15`. |
+| Battery offset / mask | `1` / `0F` | The low four bits of `88` give `8`. |
+| Charging | Byte `1`, mask `80`, inversion off | The high bit is set in `88` and clear in `08`. |
 
-The low four bits of `88` give `8` and its top bit is 1. The calculation `8 ÷ 15 × 100` rounds to 53%. The low four bits of `08` also give `8`, but its top bit is 0. Only the charging status changes.
+### Choose a reading type
+
+In **Advanced**, select your receiver. Use **Battery settings** for a single battery or **Build your own** for several. Set **Reading type** for each part.
+
+- **Battery bars** shows how many bars remain. For a four-bar display numbered 0 to 4, set the range to `0` and `4`. A value of `2` shows **2/4**.
+- **Status codes** maps each raw value to a label. For example, `1` might mean low and `2` normal. Check your device’s actual codes. Unlisted values give no reading.
+- **Estimated percentage** uses a linear scale when the endpoints are known. A raw value of `5` on a scale of 0 to 12 shows **~42%**. The tilde marks an estimate.
+
+If the device reports its operating status separately from the level, open **Encoding, mask and status flags → Use a shared status byte**. Enter the byte position, mask and codes for your model. The preset codes 0 to 4 are examples. This replaces the individual online, charging and full flags. You can still use a separate mute flag. Sleeping, unknown and error states suppress the battery value.
 
 ## Save and verify
 
@@ -305,7 +309,7 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 
 ### Multi-part fields
 
-For several batteries in one report, put the individual fields in `source.batteries`. Keep the shared report descriptor and `source.prefix`. Remove `offset`, `mask`, `min`, `max` and `charge` from the top level of `source`. All fields below except `source.connection` belong to a single entry in the array.
+Use `source.batteries` for one to eight parts, including a single battery that reports bars or states. Keep the shared report descriptor and `source.prefix`. Remove `offset`, `mask`, `min`, `max` and `charge` from the top level of `source`. All fields below except `source.connection` belong to a single entry in the array.
 
 | Field | How to use it |
 | --- | --- |
@@ -313,6 +317,8 @@ For several batteries in one report, put the individual fields in `source.batter
 | `role` | Optional. Choose `microphone` (repeatable), `Left`, `Right` or `Case`. If omitted, BatteryHub recognizes the names `TX1` through `TX8`, `Left`, `Right` and `Case`. When you rename `TX1` to “Host” in the editor, keep its `microphone` role so it still counts as a microphone. |
 | `offset`, `encoding` | Count from the report ID at byte 0. The level must start after the prefix. Default `u8` reads one byte. Use `u16le` or `u16be` for two consecutive bytes in little-endian or big-endian order. |
 | `mask`, `min`, `max`, `inverted` | Select contiguous bits. For ordinary percentages use `255`, `0` and `100` in JSON. A full 16-bit mask is `65535`. Set `inverted` to `true` for a reversed scale. |
+| `scale`, `states` | Use `percent` (default), `bars`, `estimate` or `state`. For `state`, map codes in `states`, for example `[{"raw":1,"label":"low"},{"raw":2,"label":"normal"}]`. Leave inversion off. |
+| `status` | A separate status byte uses `offset`, `mask` and its own `states`. For example `{"offset":3,"mask":255,"states":[{"raw":2,"label":"charging"}]}`. Unlisted values mean unknown. |
 | `online`, `charge`, `full`, `mute` | Configure each state separately with `offset`, a single-bit `mask` and optional `inverted`. For example, `"online":{"offset":5,"mask":2}` means the part is online when bit 1 of byte 5 is set, counting bits from 0. Fields cannot share bits. |
 | `source.connection` | Optional `usb` or `2.4g` changes the connection label. Both still read the selected USB interface. |
 
@@ -326,7 +332,7 @@ Offline and out-of-range values do not affect the minimum. If the receiver also 
 | Battery offset `source.offset` | Byte containing the level | Byte 0 is reserved for the report ID. Use `1` through `length − 1`, counting the prefix too. |
 | Battery mask `source.mask` | Bits holding the level | `FF` selects the whole byte, `7F` the low seven bits and `0F` the low four. Select one contiguous group of bits. BatteryHub shifts higher bits to the right automatically. |
 | Minimum `source.min` | Raw value for an empty battery | Usually `0`. Must be less than the maximum. |
-| Maximum `source.max` | Raw value for a full battery | Use `100` for percentages or `15` for levels from 0 to 15. The value must fit in the selected bits. |
+| Maximum `source.max` | Raw value for a full battery | Use `100` for percentages. For bars, choose **Battery bars** as in Example 2. |
 | Read charging status `source.charge` | Whether to read a separate charging flag | If the flag is undocumented, leave this off and omit the entire `charge` object in JSON. The device may still be charging even without a charging indicator. |
 | Charge offset `source.charge.offset` | Byte containing the charging flag | Count as for the battery offset. You can use the same byte if the bits do not overlap. |
 | Charge mask `source.charge.mask` | Single bit indicating charging | Choose exactly one of `01`, `02`, `04`, `08`, `10`, `20`, `40` or `80`. |
@@ -335,7 +341,7 @@ Offline and out-of-range values do not affect the minimum. If the receiver also 
 
 A mask keeps only the bits you need. With `88`, the mask `0F` keeps the rightmost `8`. The mask `80` tests whether the top bit is set.
 
-BatteryHub applies the mask, calculates `(raw value − minimum) ÷ (maximum − minimum) × 100` and rounds to the nearest whole percent. It discards out-of-range readings. If a protocol defines `FF` as “unknown”, raising the maximum to 255 to suppress an error would turn an unknown reading into a false full charge.
+The percentage setting scales the masked value to the specified range. A value outside that range gives no reading. If `FF` means unknown, keep it outside the valid range so it cannot appear as a full battery.
 
 ## Ask the manufacturer about the report format
 

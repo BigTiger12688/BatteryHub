@@ -38,11 +38,29 @@
 .multi-main,
 .multi-tabs,
 .multi-numbers,
+.multi-scale,
+.multi-state,
 .multi-flag {
   display: grid;
   align-items: end;
   gap: 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.multi-scale > .select {
+  grid-column: 1 / -1;
+}
+.multi-states {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.multi-state {
+  grid-template-columns: minmax(68px, 0.45fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.multi-state .button {
+  align-self: end;
 }
 .multi-tabs {
   grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
@@ -105,10 +123,15 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) auto;
   }
 }
-@container (min-width: 530px) {
-  .multi-numbers {
-    grid-template-columns: minmax(0, 2fr) minmax(130px, 1fr) repeat(2, minmax(0, 1fr));
+@container (min-width: 425px) {
+  .multi-scale {
+    grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
   }
+  .multi-scale > .select {
+    grid-column: auto;
+  }
+}
+@container (min-width: 530px) {
   .multi-flag {
     grid-template-columns: minmax(0, 1fr) repeat(2, minmax(135px, 1fr)) minmax(0, 0.75fr);
   }

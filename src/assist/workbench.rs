@@ -344,7 +344,13 @@ impl Task {
         let source = &profile["source"];
         let reference_source = matching.as_ref().map(|p| &p["source"]);
         let consistent = reference_source.map(|r| {
-            if !same_report(source, r) {
+            if !same_report(source, r)
+                || source["batteries"].as_array().is_some_and(|cells| {
+                    cells
+                        .iter()
+                        .any(|c| c.get("scale").is_some_and(|s| s != "percent"))
+                })
+            {
                 return false;
             }
             let same_level = |a: &Value, b: &Value| {
@@ -365,9 +371,15 @@ impl Task {
                 same_level(source, r)
             }
         });
-        let parts=test["batteries"].as_array().into_iter().flatten().map(|c|json!({
-            "name":c["name"],"online":c["online"],"hasReading":c["online"]==true && c["percent"].as_i64().is_some_and(|n|(0..=100).contains(&n))
-        })).collect::<Vec<_>>();
+        let parts = test["batteries"].as_array().into_iter().flatten().map(|c| {
+            let scale = source["batteries"].as_array()
+                .and_then(|v| v.iter().find(|b| b["name"] == c["name"]))
+                .and_then(|b| b["scale"].as_str())
+                .unwrap_or("percent");
+            let valid = c["online"] == true && c["percent"].as_i64().is_some_and(|n| (0..=100).contains(&n));
+            json!({"name": c["name"], "online": c["online"], "scale": scale, "status":c["status"],
+                "hasReading": valid, "hasExactPercent": valid && scale == "percent" && !has_label(c)})
+        }).collect::<Vec<_>>();
         json!({"proposed":!profile.is_null(),"tested":!test.is_null(),"levelFieldsMatchReferences":consistent,"parts":parts,
             "requiresUserConfirmation":true,"flagsVerified":false})
     }
@@ -388,18 +400,45 @@ impl Task {
             let hex = f["hex"].as_str().ok_or("工具参数超出范围")?;
             let decoded = custom::command("preview", json!({"profile":p,"packet":hex}));
             match decoded {
-                Ok(d) => {
+                Ok(mut d) => {
+                    hide_ranking_values(&mut d);
                     let matches = f
                         .get("expect")
                         .map(|e| compare_expected(&d, e))
                         .transpose()?;
-                    results.push(json!({"decoded":true,"matches":matches,"percent":d["percent"],"charging":d["charging"],
-                        "batteries":d.get("batteries").cloned().unwrap_or_else(||json!([]))}));
+                    let mut row = json!({"decoded":true,"matches":matches,"charging":d["charging"],
+                        "batteries":d.get("batteries").cloned().unwrap_or_else(||json!([]))});
+                    if has_label(&d) {
+                        row["level"] = d["level"].clone();
+                    } else {
+                        row["percent"] = d["percent"].clone();
+                    }
+                    results.push(row);
                 }
                 Err(error) => results.push(json!({"decoded":false,"error":error})),
             }
         }
         Ok(json!({"hardwareRead":false,"results":results}))
+    }
+}
+
+fn has_label(v: &Value) -> bool {
+    v["level"].as_str().is_some_and(|s| !s.is_empty())
+}
+
+// A nonempty level is the device-facing unit. Keep internal ranking numbers
+// out of model/CLI/MCP results, without changing the desktop confirmation.
+pub(crate) fn hide_ranking_values(reading: &mut Value) {
+    fn trim(v: &mut Value) {
+        if has_label(v)
+            && let Some(map) = v.as_object_mut()
+        {
+            map.remove("percent");
+        }
+    }
+    trim(reading);
+    if let Some(cells) = reading.get_mut("batteries").and_then(Value::as_array_mut) {
+        cells.iter_mut().for_each(trim);
     }
 }
 
@@ -421,8 +460,14 @@ fn compare_expected(reading: &Value, expected: &Value) -> Result<bool> {
                 "batteries" if !cell => continue,
                 "name" if cell && v.is_string() => continue,
                 "online" | "full" | "muted" if cell && v.is_boolean() => (),
+                "status" if cell && super::tools::valid_status(v) => (),
                 "charging" if v.is_boolean() => (),
                 "percent" if v.as_i64().is_some_and(|x| (-1..=100).contains(&x)) => (),
+                "level" if v.as_str().is_some_and(|s| s.chars().count() <= 16) => {
+                    matched &= actual.is_object()
+                        && actual[k].as_str().unwrap_or_default() == v.as_str().unwrap();
+                    continue;
+                }
                 _ => return Err("工具参数超出范围".into()),
             }
             matched &= actual[k] == *v;
@@ -876,6 +921,84 @@ mod tests {
             t.replay(&json!({"profile":p,"frames":vec![input["frames"][0].clone();9]}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn mixed_units_report_labels_without_implying_reference_percentages() {
+        let mut t = target();
+        let mut p = t.template(&json!({"report":0,"components":["Bar","State","Estimate","Exact"],"offsets":[2,3,4,5]})).unwrap()["profile"].clone();
+        let cells = &mut p["source"]["batteries"];
+        cells[0]["scale"] = json!("bars");
+        cells[0]["max"] = json!(4);
+        cells[1]["scale"] = json!("state");
+        cells[1]["states"] = json!([{"raw":1,"label":"low"},{"raw":9,"label":"offline"}]);
+        cells[2]["scale"] = json!("estimate");
+        let input = json!({"profile":p,"frames":[
+            {"hex":"01 AA 02 01 2A 57 00 00","expect":{"level":"Low","batteries":[
+                {"name":"Bar","level":"2/4"},{"name":"State","level":"Low"},
+                {"name":"Estimate","level":"~42%"},{"name":"Exact","percent":87}]}},
+            {"hex":"01 AA 02 01 2A 57 00 00","expect":{"percent":15}},
+            {"hex":"01 AA 02 09 2A 57 00 00","expect":{"level":"~42%","batteries":[{"name":"State","online":false}]}},
+            {"hex":"01 AA 02 02 55 57 00 00","expect":{"level":"2/4","batteries":[{"name":"State","online":true,"percent":-1}]}},
+            {"hex":"01 AA 02 01 2A 57 00 00","expect":{"batteries":[{"name":"Bar","percent":50}]}}
+        ]});
+        let replay = t.replay(&input).unwrap();
+        let rows = &replay["results"];
+        for (i, expected) in [true, false, true, true, false].iter().enumerate() {
+            assert_eq!(rows[i]["matches"], *expected, "{rows}");
+        }
+        assert!(rows[0].get("percent").is_none());
+        for i in 0..3 {
+            assert!(rows[0]["batteries"][i].get("percent").is_none());
+        }
+        assert!(t.test.is_null());
+        let names = ["Keyboard".to_string()];
+        reference(&mut t, &names, 0, 85, &[0]);
+        reference(&mut t, &names, 0, 75, &[0]);
+        let mut p = t.matched().unwrap();
+        p["source"]["batteries"][0]["scale"] = json!("estimate");
+        t.propose(&json!({"profile":p,"evidence":"Synthetic test of documented linear endpoints"}))
+            .unwrap();
+        t.test = custom::command(
+            "preview",
+            json!({"profile":p,"packet":"01 AA 4B 00 00 00 00 00"}),
+        )
+        .unwrap();
+        let audit = t.audit();
+        assert_eq!(audit["levelFieldsMatchReferences"], false);
+        assert_eq!(audit["parts"][0]["hasExactPercent"], false);
+        assert_eq!(audit["parts"][0]["hasReading"], true);
+        assert_eq!(audit["parts"][0]["scale"], "estimate");
+    }
+
+    #[test]
+    fn replay_checks_independent_status_codes_and_rejects_mixed_flags() {
+        let t = target();
+        let mut p = t
+            .template(&json!({"report":0,"components":["Unit"],"offsets":[2]}))
+            .unwrap()["profile"]
+            .clone();
+        let cell = &mut p["source"]["batteries"][0];
+        cell["status"] = json!({"offset":3,"mask":7,"states":[
+            {"raw":0,"label":"normal"},{"raw":1,"label":"sleeping"},{"raw":2,"label":"charging"},
+            {"raw":3,"label":"offline"},{"raw":4,"label":"error"}]});
+        let frames = json!([
+            {"hex":"01 AA 50 00 00 00 00 00","expect":{"percent":80,"batteries":[{"name":"Unit","status":"normal"}]}},
+            {"hex":"01 AA 50 01 00 00 00 00","expect":{"percent":-1,"batteries":[{"name":"Unit","status":"sleeping"}]}},
+            {"hex":"01 AA 50 02 00 00 00 00","expect":{"charging":true,"batteries":[{"name":"Unit","status":"charging"}]}},
+            {"hex":"01 AA 50 03 00 00 00 00","expect":{"percent":-1,"batteries":[{"name":"Unit","status":"offline","online":false}]}},
+            {"hex":"01 AA 50 04 00 00 00 00","expect":{"percent":-1,"batteries":[{"name":"Unit","status":"error"}]}},
+            {"hex":"01 AA 50 05 00 00 00 00","expect":{"percent":-1,"batteries":[{"name":"Unit","status":"unknown"}]}}
+        ]);
+        let replay = t.replay(&json!({"profile":p,"frames":frames})).unwrap();
+        for row in replay["results"].as_array().unwrap() {
+            assert_eq!(row["matches"], true, "{row}");
+        }
+        let mut invalid = frames[0].clone();
+        invalid["expect"]["batteries"][0]["status"] = json!("fake");
+        assert!(t.replay(&json!({"profile":p,"frames":[invalid]})).is_err());
+        p["source"]["batteries"][0]["charge"] = json!({"offset":4,"mask":1});
+        assert!(t.validated(&json!({"profile":p})).is_err());
     }
 
     #[test]

@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 pub struct Component {
     pub name: String,
     pub percent: i32,
+    /// Nonempty for a coarse or estimated reading. In that case percent is a
+    /// normalized value for comparisons and meters, not a measured percentage.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub level: String,
+    /// Independent device status, when a profile defines a status field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
     pub charging: bool,
     pub full: bool,
     pub online: bool,
@@ -15,6 +22,8 @@ impl Default for Component {
         Self {
             name: String::new(),
             percent: 0,
+            level: String::new(),
+            status: String::new(),
             charging: false,
             full: false,
             online: true,
@@ -86,6 +95,26 @@ pub mod windows_devices;
 pub mod monitor;
 
 impl Device {
+    /// The public JSON feed must never advertise an ordinal rank as a real percentage.
+    /// Internal snapshots and persisted device records keep it for sorting and the tray.
+    pub fn external_reading(&self) -> serde_json::Value {
+        let mut value = serde_json::json!(self);
+        if !self.level.is_empty() {
+            value["percent"] = serde_json::Value::Null;
+        }
+        if let Some(parts) = value
+            .get_mut("batteries")
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            for (part, cell) in parts.iter_mut().zip(&self.batteries) {
+                if !cell.level.is_empty() {
+                    part["percent"] = serde_json::Value::Null;
+                }
+            }
+        }
+        value
+    }
+
     pub fn live(&self) -> bool {
         self.connected
             && !self.asleep
@@ -101,6 +130,21 @@ impl Device {
         })
     }
 
+    /// A device can sit at its top bar while still charging. When its
+    /// protocol supplies a status, use the actual flag on the selected part.
+    pub fn reported_full(&self) -> Option<bool> {
+        self.batteries
+            .iter()
+            .find(|cell| {
+                cell.online
+                    && cell.percent == self.percent
+                    && cell.charging == self.charging
+                    && cell.level == self.level
+            })
+            .filter(|c| !c.status.is_empty() || !c.level.is_empty())
+            .map(|c| c.full)
+    }
+
     pub fn display_level(&self) -> String {
         if !self.connected {
             return "×".into();
@@ -114,7 +158,11 @@ impl Device {
         };
         if self.asleep || self.cached_at.is_some() {
             format!("~{value}")
-        } else if self.charging && self.percent == 100 {
+        } else if self.charging
+            && self
+                .reported_full()
+                .unwrap_or(self.percent == 100 && (self.level.is_empty() || self.level == "Full"))
+        {
             format!("✓ {value}")
         } else if self.charging {
             format!("⚡ {value}")

@@ -6,7 +6,27 @@ import { earsTitle, micsTitle } from "./ProfileLab"
 import { partName, type PartRole } from "./PartsPicker"
 export { partName }
 
-export type Reading = Pick<Device, "percent" | "charging" | "batteries">
+export type Reading = Pick<Device, "percent" | "charging" | "batteries"> & { level?: string }
+export type Scale = "percent" | "bars" | "state" | "estimate"
+// The numbers are only for comparison in the browser simulator. Always render
+// the status label, never these relative values as a device percentage.
+const stateRanks = {
+  empty: 0,
+  critical: 5,
+  low: 15,
+  normal: 50,
+  medium: 50,
+  high: 80,
+  full: 100,
+  unknown: -1,
+  offline: -1,
+}
+export type Status = keyof typeof stateRanks
+export const statusKeys = Object.keys(stateRanks) as Status[]
+export const statusLimit = 32
+export const statusName = (key: Status | DeviceStatus) => key[0].toUpperCase() + key.slice(1)
+export const deviceStatuses = ["normal", "offline", "sleeping", "charging", "full", "unknown", "error"] as const
+export type DeviceStatus = (typeof deviceStatuses)[number]
 export type Mode = "feature" | "input"
 export type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
 export type Report = Endpoint & { type: Mode; reportId: number; length: number }
@@ -18,11 +38,14 @@ type Part<T> = Level<T> & {
   role?: PartRole
   encoding?: Encoding
   inverted?: boolean
+  scale?: Scale
+  states?: { raw: T; label: Status }[]
+  status?: { offset: T; mask: T; states: { raw: T; label: DeviceStatus }[] }
   online?: Flag<T>
   full?: Flag<T>
   mute?: Flag<T>
 }
-export type PartDraft = Part<string>
+export type PartDraft = Part<string> & { suspendedStatus?: Part<string>["status"] }
 type Source = Report & { prefix: number[]; connection?: "usb" | "2.4g" }
 export type MultiLayout = Source & { batteries: Part<number>[] }
 export type Layout = Source & Level<number> & { batteries?: undefined }
@@ -56,6 +79,37 @@ export function title(k: Template) {
   return k === "earbuds" ? earsTitle() : micsTitle()
 }
 export const multiTitle = () => local("多部件", "多部件", "Multiple batteries")
+export const rawLabel = () => local("原始值", "原始值", "Raw value")
+export const referenceHint = () => local(
+  "只填设备实际显示的百分比。若只有格数或文字状态，请在「高级管理」中选择对应的读数类型，不要自行折算。",
+  "只填裝置實際顯示的百分比。若只有格數或文字狀態，請在「進階管理」中選擇對應的讀數類型，請勿自行換算。",
+  "Enter only a percentage shown by the device. For bars or text, select the matching reading type in Advanced. Do not convert it yourself.",
+)
+export const statusByte = () => local("状态字节", "狀態位元組", "Status byte")
+export const scaleNames = (): Record<Scale, string> => ({
+  percent: local("百分比", "百分比", "Percentage"),
+  bars: local("电量格数", "電量格數", "Battery bars"),
+  state: local("状态码", "狀態碼", "Status codes"),
+  estimate: local("估算百分比", "估算百分比", "Estimated percentage"),
+})
+
+export function setScale(part: PartDraft, scale: Scale): PartDraft {
+  if (scale === (part.scale ?? "percent")) return part
+  const next = { ...part, scale }
+  if (scale === "bars" && part.min === "0" && part.max === "100") next.max = "4"
+  if (scale === "state") {
+    next.inverted = false
+    // A single status bit can only contain 0 and 1. Prefer a pair inside
+    // the existing range so switching formats keeps imported limits intact.
+    const min = /^\d{1,5}$/.test(part.min) ? Number(part.min) : 0
+    const start = min === 0 && Number(part.max) > 1 ? 1 : min
+    next.states ??= [
+      { raw: String(start), label: "low" },
+      { raw: String(start + 1), label: "normal" },
+    ]
+  }
+  return next
+}
 
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
 export function editParts(parts: Part<number>[]): PartDraft[] {
@@ -69,6 +123,13 @@ export function editParts(parts: Part<number>[]): PartDraft[] {
       max: String(p.max),
       encoding: p.encoding,
       inverted: p.inverted,
+      scale: p.scale,
+      states: p.states?.map(({ raw, label }) => ({ raw: String(raw), label })),
+      status: p.status && {
+        offset: String(p.status.offset),
+        mask: hex(p.status.mask),
+        states: p.status.states.map(({ raw, label }) => ({ raw: String(raw), label })),
+      },
     }
     for (const key of flagKeys) {
       const flag = p[key]
@@ -83,7 +144,8 @@ export function addPart(parts: PartDraft[], prefix: string, length: number): Par
   for (const p of parts) {
     used.add(Number(p.offset))
     if (p.encoding && p.encoding !== "u8") used.add(Number(p.offset) + 1)
-    for (const key of flagKeys) if (p[key]) used.add(Number(p[key]?.offset))
+    if (p.status) used.add(Number(p.status.offset))
+    for (const key of flagKeys) if (p[key] && (!p.status || key === "mute")) used.add(Number(p[key]?.offset))
   }
   let index = 1
   const label = local("部件", "部件", "Part") + " "
@@ -117,8 +179,22 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
       max: read(p.max, t("最大值")),
       encoding: p.encoding,
       inverted: p.inverted,
+      ...(p.scale && p.scale !== "percent" ? { scale: p.scale } : {}),
+      ...(p.scale === "state"
+        ? { states: p.states?.map(({ raw, label }) => ({ raw: read(raw, rawLabel()), label })) }
+        : {}),
+      ...(p.status
+        ? {
+            status: {
+              offset: read(p.status.offset, statusByte()),
+              mask: read(p.status.mask, statusByte(), 16),
+              states: p.status.states.map(({ raw, label }) => ({ raw: read(raw, rawLabel()), label })),
+            },
+          }
+        : {}),
     }
     for (const key of flagKeys) {
+      if (p.status && key !== "mute") continue
       const flag = p[key]
       if (flag)
         next[key] = {
@@ -185,8 +261,53 @@ export function checkParts(source: MultiLayout) {
     if (!p.mask || p.min >= p.max) throw Error(label + " · " + t("掩码不能为零，最小值须小于最大值"))
     if (p.mask > (wide ? 65535 : 255) || p.max > bits || bits & (bits + 1))
       throw Error(label + " · " + t("电量掩码需为连续位，且能表示整个量程"))
+    if (p.scale === "bars" && p.max - p.min > 100)
+      throw Error(label + " · " + local("格数须为 1 到 100。", "格數須為 1 到 100。", "Use 1 to 100 bars."))
+    if (p.scale === "state") {
+      if (!p.states?.length || p.states.length > statusLimit || p.inverted)
+        throw Error(label + " · " + local(
+          "状态码需要 1 到 32 条映射，不能反转量程。",
+          "狀態碼需要 1 到 32 筆對應設定，不可反轉量程。",
+          "Define 1 to 32 codes and turn off range inversion.",
+        ))
+      const seen = new Set<number>()
+      for (const state of p.states) {
+        if (state.raw < p.min || state.raw > p.max || seen.has(state.raw) || !statusKeys.includes(state.label))
+          throw Error(label + " · " + local(
+            "每个状态码都要在量程内，原始值不能重复。",
+            "每個狀態碼都要在量程內，原始值不可重複。",
+            "Use distinct raw codes within the specified range.",
+          ))
+        seen.add(state.raw)
+      }
+    }
     claim(p.offset, be ? p.mask >>> 8 : p.mask & 255, t("电量位置"))
     if (wide) claim(p.offset + 1, be ? p.mask & 255 : p.mask >>> 8, t("电量位置"))
+    if (p.status) {
+      const { offset, mask, states } = p.status
+      const top = mask / (mask & -mask)
+      if (p.online || p.charge || p.full)
+        throw Error(label + " · " + local(
+          "状态字节不能与独立的在线、充电或充满标志共用。",
+          "狀態位元組不可與獨立的在線、充電或充滿旗標共用。",
+          "A status byte replaces separate online, charging and full flags.",
+        ))
+      if (!mask || mask > 255 || top & (top + 1))
+        throw Error(label + " · " + local(
+          "状态字节掩码只能使用一个字节内的连续位。",
+          "狀態位元組遮罩只能使用一個位元組內的連續位元。",
+          "The status mask must select consecutive bits in one byte.",
+        ))
+      const seen = new Set(states.map((r) => r.raw))
+      if (!states.length || states.length > statusLimit || seen.size !== states.length ||
+          states.some((r) => r.raw < 0 || r.raw > top || !deviceStatuses.includes(r.label)))
+        throw Error(label + " · " + local(
+          "状态字节的原始值不能重复，且须在掩码允许的范围内。",
+          "狀態位元組的原始值不可重複，且須在遮罩允許的範圍內。",
+          "Use distinct status codes within the mask range.",
+        ))
+      claim(offset, mask, statusByte())
+    }
     for (const key of flagKeys) {
       const flag = p[key]
       if (!flag) continue
@@ -223,26 +344,49 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
       if (!flag) return fallback
       return Boolean(data[flag.offset] & flag.mask) !== !!flag.inverted
     }
-    const online = read(p.online, true)
-    const charging = read(p.charge),
-      full = read(p.full),
-      muted = read(p.mute)
-    const percent =
-      !online || raw < p.min || raw > p.max
-        ? -1
-        : Math.round(((p.inverted ? p.max - raw : raw - p.min) * 100) / (p.max - p.min))
+    let status: DeviceStatus | undefined
+    if (p.status) {
+      const { offset, mask, states } = p.status
+      const code = (data[offset] & mask) / (mask & -mask)
+      status = states.find((s) => s.raw === code)?.label ?? "unknown"
+    }
+    const available = !status || status === "normal" || status === "charging" || status === "full"
+    const label = available && p.scale === "state" ? p.states?.find((s) => s.raw === raw)?.label : undefined
+    const online = status ? status !== "offline" && label !== "offline" : read(p.online, true) && label !== "offline"
+    if (status && !online) status = "offline"
+    let percent = -1
+    let level: string | undefined
+    if (online && available && raw >= p.min && raw <= p.max) {
+      if (p.scale === "state") {
+        if (label && stateRanks[label] >= 0) {
+          percent = stateRanks[label]
+          level = statusName(label)
+        }
+      } else {
+        const amount = p.inverted ? p.max - raw : raw - p.min
+        const range = p.max - p.min
+        percent = Math.round((amount * 100) / range)
+        if (p.scale === "bars") level = amount + "/" + range
+        if (p.scale === "estimate") level = "~" + percent + "%"
+      }
+    }
+    const full = status
+      ? status === "full"
+      : label === "full" || read(p.full, (p.scale ?? "percent") === "percent" && percent === 100)
     return {
       name: p.name,
       role: p.role,
       percent,
+      level,
+      status,
       online,
-      charging: online && charging,
-      full: online && (p.full ? full : percent === 100),
-      muted: online && muted,
+      charging: online && (status ? status === "charging" : read(p.charge)),
+      full: online && full,
+      muted: online && read(p.mute),
     }
   })
   const lowest = batteries
     .filter((c) => c.online && c.percent >= 0)
     .sort((a, b) => a.percent - b.percent || Number(a.charging) - Number(b.charging))[0]
-  return { batteries, percent: lowest?.percent ?? -1, charging: lowest?.charging ?? false }
+  return { batteries, percent: lowest?.percent ?? -1, level: lowest?.level, charging: lowest?.charging ?? false }
 }

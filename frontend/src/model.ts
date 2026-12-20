@@ -34,6 +34,8 @@ export type Settings = {
   devices: Record<string, Preference>
 }
 export type Cell = {
+  status?: string
+  level?: string
   name: string
   percent: number
   charging: boolean
