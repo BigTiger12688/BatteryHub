@@ -1,0 +1,708 @@
+//! All application, CLI and assistant paths share one constrained data model.
+//! A report description, a comparison and an approval are distinct operations.
+//! No HID handles, paths, serials, raw input buffers or write primitive leave
+//! this module. Device names are untrusted display metadata.
+use super::*;
+
+const MAX_READS: usize = 12;
+const MAX_FIELDS: usize = 16;
+const APPROVAL_TTL: Duration = Duration::from_secs(300);
+const NO_TARGET: &str = "未找到对应的 USB 接口，请重新连接并查找设备";
+const AMBIGUOUS: &str = "多个接口同时匹配，请仅连接一台目标设备";
+const MANAGED: &str = "此设备已有内置或标准电量支持，请先查看设备总览";
+const CHANGED: &str = "设备或规则已变化，请重新测试";
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Tested {
+    profile: Profile,
+    // This private binding never enters a profile, export, model context or log.
+    path: Vec<u8>,
+    release: u16,
+    when: Instant,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    #[serde(rename = "type")]
+    mode: &'static str,
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
+    report_id: u8,
+    length: u16,
+    release: u16,
+}
+impl Report {
+    fn ty(&self) -> HIDP_REPORT_TYPE {
+        if self.mode == "input" {
+            HidP_Input
+        } else {
+            HidP_Feature
+        }
+    }
+    fn layout(&self, offset: u16, mask: u8) -> Layout {
+        Layout {
+            vid: self.vid,
+            pid: self.pid,
+            usage_page: self.usage_page,
+            usage: self.usage,
+            report_id: self.report_id,
+            length: self.length,
+            offset,
+            mask,
+            min: 0,
+            max: 100,
+            prefix: vec![],
+            charge: None,
+        }
+    }
+    fn source(&self, offset: u16, mask: u8) -> Source {
+        let layout = self.layout(offset, mask);
+        if self.mode == "input" {
+            Source::Input(layout)
+        } else {
+            Source::Feature(layout)
+        }
+    }
+}
+
+fn target(data: &Value) -> Result<Product> {
+    let number = |key: &str| {
+        data[key]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| !matches!(*n, 0 | 0xffff))
+            .ok_or("请指定目标设备的厂商编号与产品编号")
+    };
+    Ok((number("vid")?, number("pid")?))
+}
+
+fn same(c: &DeviceInfo, pair: Product) -> bool {
+    (c.vendor_id(), c.product_id()) == pair
+}
+
+fn label(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric() || " .-_+()".contains(*c))
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn is_battery(c: &HIDP_VALUE_CAPS) -> bool {
+    let usage = match c.UsagePage {
+        0x06 => 0x20,
+        0x85 => 0x65,
+        _ => return false,
+    };
+    // SAFETY: IsRange selects the actual Windows discriminated union field.
+    unsafe {
+        if c.IsRange {
+            let range = c.Anonymous.Range;
+            (range.UsageMin..=range.UsageMax).contains(&usage)
+        } else {
+            c.Anonymous.NotRange.Usage == usage
+        }
+    }
+}
+
+// Read metadata only. The generic reader owns devices that declare a standard
+// battery usage, even if the same product advertises vendor collections.
+pub(super) fn has_standard_battery(api: &HidApi, pair: Product) -> bool {
+    pair == (0x3654, 0x4a55)
+        || api
+            .device_list()
+            .filter(|c| {
+                same(c, pair) && !blocked(c) && matches!(c.bus_type(), hidapi::BusType::Usb)
+            })
+            .any(|c| {
+                let Some(d) = Descriptor::open(c) else {
+                    return false;
+                };
+                [HidP_Input, HidP_Feature].into_iter().any(|ty| {
+                    d.fields(ty)
+                        .is_some_and(|caps| caps.values.iter().any(is_battery))
+                })
+            })
+}
+
+fn matches_rule(r: &Report, rule: &catalog::Rule) -> bool {
+    let p = &rule.profile;
+    let l = p.layout();
+    r.release == rule.release
+        && (r.vid, r.pid) == p.ids()
+        && (r.usage_page, r.usage, r.report_id, r.length)
+            == (l.usage_page, l.usage, l.report_id, l.length)
+        && (r.mode == "input") == matches!(p.source, Source::Input(_))
+}
+
+struct Inventory {
+    name: String,
+    status: &'static str,
+    reports: Vec<Report>,
+    rule: Option<catalog::Rule>,
+}
+
+impl Inventory {
+    fn find(api: &HidApi, pair: Product) -> Result<Self> {
+        let mut found = Self {
+            name: "USB HID".into(),
+            status: "available",
+            reports: vec![],
+            rule: None,
+        };
+        if super::super::ignored(pair.0, pair.1) {
+            return Err("设备已被忽略，请先在设置中恢复读取".into());
+        }
+        if matched(pair.0, pair.1) {
+            found.status = "builtin";
+            return Ok(found);
+        }
+        if accepts_product(pair.0, pair.1) && has_standard_battery(api, pair) {
+            found.status = "standard";
+            return Ok(found);
+        }
+        let mut channels: Vec<_> = candidates(api)
+            .into_iter()
+            .filter(|c| same(c, pair))
+            .collect();
+        if channels.is_empty() {
+            return Err(NO_TARGET.into());
+        }
+        // Enumeration order can change on reconnect. A restored task
+        // compares its complete descriptor list against this stable order.
+        channels.sort_by_key(|c| identity(c));
+        let name = label(&product(channels[0], "USB HID"));
+        if !name.is_empty() {
+            found.name = name
+        }
+        let mut unique = BTreeSet::new();
+        let release = channels[0].release_number();
+        if channels
+            .iter()
+            .any(|c| !unique.insert(identity(c)) || release != c.release_number())
+        {
+            found.status = "ambiguous";
+            return Ok(found);
+        }
+        for c in channels {
+            let Some(d) = Descriptor::open(c) else {
+                continue;
+            };
+            if release != d.release {
+                return Err(CHANGED.into());
+            }
+            for (mode, ty, len) in [
+                ("feature", HidP_Feature, d.caps.FeatureReportByteLength),
+                ("input", HidP_Input, d.caps.InputReportByteLength),
+            ] {
+                if !(2..=256).contains(&len) {
+                    continue;
+                }
+                let Some(caps) = d.fields(ty) else { continue };
+                for id in caps.ids(true) {
+                    if found.reports.len() >= 256 {
+                        return Err("设备声明的报告过多，请按协议导入配置".into());
+                    }
+                    found.reports.push(Report {
+                        mode,
+                        vid: pair.0,
+                        pid: pair.1,
+                        usage_page: c.usage_page(),
+                        usage: c.usage(),
+                        report_id: id,
+                        length: len,
+                        release,
+                    })
+                }
+            }
+        }
+        if found.reports.is_empty() {
+            return Err("没有可安全读取的厂商数值报告".into());
+        }
+        if with_state(|s| {
+            Ok(s.records
+                .iter()
+                .any(|r| r.enabled && r.profile.ids() == pair))
+        })? {
+            found.status = "personal";
+        } else if let Some(rule) = catalog::enabled()
+            .into_iter()
+            .find(|rule| found.reports.iter().any(|r| matches_rule(r, rule)))
+        {
+            found.status = "official";
+            found.rule = Some(rule);
+        }
+        Ok(found)
+    }
+    fn require_available(&self) -> Result<()> {
+        match self.status {
+            "ambiguous" => Err(AMBIGUOUS.into()),
+            "builtin" | "standard" => Err(MANAGED.into()),
+            "personal" => Err("正在监测该设备，请先停用原配置再比对".into()),
+            "official" => Err("此设备已匹配官方规则，请先停用该规则".into()),
+            _ => Ok(()),
+        }
+    }
+    fn inspect(&self, pair: Product) -> Value {
+        json!({"name":self.name,"status":self.status,"vid":pair.0,"pid":pair.1,"reports":self.reports})
+    }
+}
+
+fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value> {
+    let Some(rule) = &inventory.rule else {
+        let reason = match inventory.status {
+            "builtin" | "standard" => MANAGED,
+            "personal" => "设备正在使用个人规则",
+            "ambiguous" => AMBIGUOUS,
+            _ => "未匹配已验证的官方规则，可尝试只读比对",
+        };
+        return Ok(json!({"matched":false,"reason":reason}));
+    };
+    let d = catalog::read(api, rule, deadline)?;
+    Ok(
+        json!({"matched":true,"id":rule.id,"profile":rule.profile,"percent":d.percent,"charging":d.charging}),
+    )
+}
+
+// Only a scalar, absolute, byte-aligned vendor value with a declared percentage
+// range can be offered without an independent reading. No buttons, arrays,
+// relative controls, 0..255 opaque packets, ranges or padding are candidates.
+fn percentage(c: &HIDP_VALUE_CAPS) -> bool {
+    c.IsAbsolute
+        && !c.IsRange
+        && !c.IsAlias
+        && c.UsagePage >= 0xff00
+        && c.BitSize == 8
+        && c.ReportCount == 1
+        && c.LogicalMin == 0
+        && c.LogicalMax == 100
+}
+
+fn offsets(d: &Descriptor, r: &Report, caps: &ReportCaps) -> BTreeSet<u16> {
+    let mut out = BTreeSet::new();
+    for cap in caps
+        .values
+        .iter()
+        .filter(|c| c.ReportID == r.report_id && percentage(c))
+        .take(MAX_FIELDS)
+    {
+        // SAFETY: percentage() rejected range descriptors. The HID parser sees
+        // only synthetic local test vectors, never a device handle or real input.
+        let usage = unsafe { cap.Anonymous.NotRange.Usage };
+        let mut synthetic = vec![0; usize::from(r.length)];
+        synthetic[0] = r.report_id;
+        for offset in 1..r.length {
+            synthetic[usize::from(offset)] = 73;
+            let mut value = 0u32;
+            // SAFETY: descriptor and byte slice live for the entire parse.
+            let status = unsafe {
+                HidP_GetUsageValue(
+                    r.ty(),
+                    cap.UsagePage,
+                    cap.LinkCollection,
+                    usage,
+                    &mut value,
+                    d.data,
+                    synthetic.as_ptr(),
+                    r.length.into(),
+                )
+            };
+            synthetic[usize::from(offset)] = 0;
+            if status == HIDP_STATUS_SUCCESS && value == 73 {
+                out.insert(offset);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn fields(
+    r: &Report,
+    packet: &[u8],
+    reference: Option<u8>,
+    declared: &BTreeSet<u16>,
+) -> Vec<Value> {
+    if packet.len() != usize::from(r.length) || packet.first() != Some(&r.report_id) {
+        return vec![];
+    }
+    packet
+        .iter()
+        .copied()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(index, b)| {
+            let at = index as u16;
+            let (percent, mask) = match reference {
+                Some(n) if n == b => (n, 255),
+                Some(n) if n == b & 0x7f => (n, 127),
+                None if declared.contains(&at) && b <= 100 => (b, 255),
+                _ => return None,
+            };
+            Some(json!({"source":r.source(at,mask),"percent":percent}))
+        })
+        .take(MAX_FIELDS + 1)
+        .collect()
+}
+
+fn observe(
+    api: &HidApi,
+    inventory: &Inventory,
+    reference: Option<u8>,
+    deadline: Instant,
+) -> Result<Value> {
+    inventory.require_available()?;
+    let mut out = Vec::new();
+    let mut count = 0;
+    let mut truncated = inventory.reports.len() > MAX_READS;
+    for r in inventory.reports.iter().take(MAX_READS) {
+        if Instant::now() >= deadline {
+            return Err("设备读取超时".into());
+        }
+        let l = r.layout(1, 255);
+        let (c, d) = open_report(api, &l)?;
+        if d.release != r.release {
+            return Err(CHANGED.into());
+        }
+        let caps = d.fields(r.ty()).ok_or("无法检查设备描述符")?;
+        if !caps.ids(true).contains(&r.report_id) {
+            return Err(CHANGED.into());
+        }
+        let declared = if reference.is_none() {
+            offsets(&d, r, &caps)
+        } else {
+            BTreeSet::new()
+        };
+        if reference.is_none() && declared.is_empty() {
+            continue;
+        }
+        if blocked(c) || Instant::now() >= deadline {
+            return Err(CHANGED.into());
+        }
+        let packet = match d.read(&l, r.mode == "input") {
+            Ok(bytes) => bytes,
+            Err(e) if e == "设备不支持读取所选报告或正在被占用" => {
+                // A failed report may hide a competing match. Retain visible
+                // candidates but never claim uniqueness on partial evidence.
+                truncated = true;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        count += 1;
+        out.extend(fields(r, &packet, reference, &declared));
+        if out.len() > MAX_FIELDS {
+            truncated = true;
+            out.truncate(MAX_FIELDS);
+            break;
+        }
+    }
+    Ok(
+        json!({"fields":out,"reportsRead":count,"truncated":truncated,"needsReference":reference.is_none()&&out.is_empty()}),
+    )
+}
+
+fn proposal(data: &Value, pair: Product) -> Result<Profile> {
+    let profile = parse_profile(data)?;
+    if profile.ids() != pair {
+        return Err("规则与选中的设备不一致".into());
+    }
+    Ok(profile)
+}
+
+impl Tested {
+    fn verify(&self, p: &Profile, when: Instant) -> Result<()> {
+        if self.profile != *p || when.saturating_duration_since(self.when) > APPROVAL_TTL {
+            return Err("仅可确认最近五分钟内实测成功的同一规则".into());
+        }
+        Ok(())
+    }
+}
+
+fn trial(
+    api: &HidApi,
+    profile: Profile,
+    old: Option<&Tested>,
+    deadline: Instant,
+) -> Result<(Tested, Device)> {
+    let inventory = Inventory::find(api, profile.ids())?;
+    inventory.require_available()?;
+    let l = profile.layout();
+    let (c, d) = open_report(api, l)?;
+    let input = matches!(profile.source, Source::Input(_));
+    let ty = if input { HidP_Input } else { HidP_Feature };
+    if !d
+        .fields(ty)
+        .is_some_and(|caps| caps.ids(true).contains(&l.report_id))
+    {
+        return Err("所选报告含按钮或不支持的输入字段".into());
+    }
+    let path = c.path().to_bytes();
+    if blocked(c)
+        || d.release != c.release_number()
+        || old.is_some_and(|tested| tested.path != path || tested.release != d.release)
+        || Instant::now() >= deadline
+    {
+        return Err(CHANGED.into());
+    }
+    let bytes = d.read(l, input)?;
+    let reading = profile.decode("test", &bytes)?;
+    Ok((
+        Tested {
+            profile,
+            path: path.to_vec(),
+            release: d.release,
+            when: Instant::now(),
+        },
+        reading,
+    ))
+}
+
+impl State {
+    fn approve(
+        &mut self,
+        prior: &Tested,
+        reading: &Device,
+        write: impl FnOnce(&[Record]) -> Result<()>,
+    ) -> Result<Value> {
+        let profile = &prior.profile;
+        let pair = profile.ids();
+        prior.verify(profile, Instant::now())?;
+        if self.pending.get(&pair) != Some(prior)
+            || self
+                .records
+                .iter()
+                .any(|r| r.enabled && r.profile.ids() == pair)
+            || super::super::ignored(pair.0, pair.1)
+        {
+            return Err(CHANGED.into());
+        }
+        let mut records = self.records.clone();
+        // Reuse only an identical, disabled personal record. An assistant
+        // never replaces a different saved profile or any library entry.
+        let id = if let Some(r) = records.iter_mut().find(|r| r.profile == *profile) {
+            r.enabled = true;
+            r.id.clone()
+        } else {
+            let id = new_id();
+            records.push(Record {
+                id: id.clone(),
+                enabled: true,
+                profile: profile.clone(),
+            });
+            id
+        };
+        check_records(&records)?;
+        write(&records)?;
+        self.records = records;
+        self.pending.remove(&pair);
+        self.verified.remove(&id);
+        let mut d = reading.clone();
+        d.key = format!("custom:{id}");
+        self.cache.insert(id.clone(), (Instant::now(), d));
+        Ok(json!({"id":id,"enabled":true,"percent":reading.percent,"charging":reading.charging}))
+    }
+}
+
+fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result<Value> {
+    let p = proposal(data, pair)?;
+    let old = with_state(|s| {
+        let now = Instant::now();
+        s.pending
+            .retain(|_, v| now.saturating_duration_since(v.when) <= APPROVAL_TTL);
+        if !approve {
+            s.pending.remove(&pair);
+            return Ok(None);
+        }
+        if data["confirm"] != true {
+            return Err("请在桌面端确认启用".into());
+        }
+        let tested = s.pending.get(&pair).ok_or("请先测试当前设备和规则")?;
+        tested.verify(&p, now)?;
+        Ok(Some(tested.clone()))
+    })?;
+    let prior = old.clone();
+    // Perform no persistent operation inside a worker that could outlive its
+    // caller on timeout. Commit only a successful fresh read, on this thread.
+    let (tested, d) = bounded(move |api| {
+        let _guard = Sampling::start(pair)?;
+        trial(api, p, prior.as_ref(), deadline)
+    })?;
+    if Instant::now() >= deadline {
+        return Err("设备读取超时".into());
+    }
+    if let Some(stored) = old {
+        let result = with_state(|s| s.approve(&stored, &d, persist))?;
+        super::super::notify_change();
+        Ok(result)
+    } else {
+        with_state(|s| {
+            if s.pending.len() >= MAX_PROFILES {
+                return Err("待确认设备过多，请稍后重试".into());
+            }
+            s.pending.insert(pair, tested);
+            Ok(json!({"percent":d.percent,"charging":d.charging}))
+        })
+    }
+}
+
+pub(super) fn command(action: &str, data: Value) -> Result<Value> {
+    let pair = target(&data)?;
+    let deadline = Instant::now() + Duration::from_millis(1650);
+    if matches!(action, "test" | "approve") {
+        return test(&data, pair, action == "approve", deadline);
+    }
+    let reference = match data.get("percent") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|n| (1..=100).contains(n))
+                .ok_or("请填写设备当前显示的 1 至 100 的整数电量")? as u8,
+        ),
+    };
+    let op = action.to_owned();
+    bounded(move |api| {
+        let _guard = Sampling::start(pair)?;
+        let inventory = Inventory::find(api, pair)?;
+        match op.as_str() {
+            "inspect" => Ok(inventory.inspect(pair)),
+            "auto" => auto(api, &inventory, deadline),
+            "observe" => observe(api, &inventory, reference, deadline),
+            _ => Err("未知的设备操作".into()),
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn report() -> Report {
+        Report {
+            mode: "feature",
+            vid: 4660,
+            pid: 43981,
+            usage_page: 65280,
+            usage: 1,
+            report_id: 1,
+            length: 4,
+            release: 256,
+        }
+    }
+    fn sample() -> Tested {
+        Tested {
+            profile: serde_json::from_str(include_str!("../../../docs/custom-device.example.json"))
+                .unwrap(),
+            path: vec![1],
+            release: 256,
+            when: Instant::now(),
+        }
+    }
+    #[test]
+    fn exact_official_binding_needs_the_release_type_and_shape() {
+        let mut rule = catalog::Rule {
+            id: "official-test".into(),
+            release: 256,
+            profile: sample().profile,
+        };
+        let mut r = report();
+        assert!(matches_rule(&r, &rule));
+        r.mode = "input";
+        assert!(!matches_rule(&r, &rule));
+        r.mode = "feature";
+        r.length += 1;
+        assert!(!matches_rule(&r, &rule));
+        r.length -= 1;
+        rule.release += 1;
+        assert!(!matches_rule(&r, &rule));
+    }
+    #[test]
+    fn reference_free_candidates_must_be_declared_percentage_values() {
+        let mut cap = HIDP_VALUE_CAPS {
+            UsagePage: 0xff01,
+            BitSize: 8,
+            ReportCount: 1,
+            LogicalMin: 0,
+            LogicalMax: 100,
+            IsAbsolute: true,
+            ..Default::default()
+        };
+        assert!(percentage(&cap));
+        cap.LogicalMax = 255;
+        assert!(!percentage(&cap));
+        cap.LogicalMax = 100;
+        cap.ReportCount = 2;
+        assert!(!percentage(&cap));
+        cap.ReportCount = 1;
+        cap.IsRange = true;
+        assert!(!percentage(&cap));
+        let packet = [1, 66, 75, 211];
+        assert!(fields(&report(), &packet, None, &BTreeSet::new()).is_empty());
+        let f = fields(&report(), &packet, None, &BTreeSet::from([2]));
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0]["source"]["offset"], 2);
+        assert_eq!(f[0]["percent"], 75);
+        assert!(f[0].get("bytes").is_none());
+        assert!(fields(&report(), &[2, 66, 75, 211], Some(75), &BTreeSet::new()).is_empty());
+    }
+    #[test]
+    fn known_reference_exposes_only_matching_fields() {
+        let f = fields(&report(), &[1, 77, 75, 203], Some(75), &BTreeSet::new());
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0]["source"]["mask"], 255);
+        assert_eq!(f[1]["source"]["mask"], 127);
+        assert_eq!(f[1]["source"]["offset"], 3);
+        assert_eq!(f[1]["percent"], 75);
+        let caps = ReportCaps {
+            values: vec![HIDP_VALUE_CAPS {
+                UsagePage: 0xff00,
+                ReportID: 1,
+                ..Default::default()
+            }],
+            buttons: vec![HIDP_BUTTON_CAPS {
+                UsagePage: 0xff00,
+                ReportID: 1,
+                ..Default::default()
+            }],
+        };
+        assert!(caps.ids(true).is_empty());
+    }
+    #[test]
+    fn approval_is_exact_short_lived_and_atomic() {
+        let mut state = State::default();
+        let t = sample();
+        let d = t.profile.decode("test", &[1, 170, 75, 1]).unwrap();
+        let pair = t.profile.ids();
+        assert!(state.approve(&t, &d, |_| Ok(())).is_err());
+        state.pending.insert(pair, t.clone());
+        let mut other = t.clone();
+        other.profile.name.push('!');
+        assert!(t.verify(&other.profile, Instant::now()).is_err());
+        assert!(
+            t.verify(&t.profile, t.when + Duration::from_secs(301))
+                .is_err()
+        );
+        assert!(state.approve(&other, &d, |_| Ok(())).is_err());
+        assert!(state.approve(&t, &d, |_| Err("full".into())).is_err());
+        assert!(state.records.is_empty());
+        let saved = state.approve(&t, &d, |_| Ok(())).unwrap();
+        assert_eq!(saved["percent"], 75);
+        assert!(state.records[0].enabled);
+        assert!(state.approve(&t, &d, |_| Ok(())).is_err());
+        assert!(state.pending.is_empty());
+    }
+    #[test]
+    fn wrong_ids_and_injected_commands_rejected_before_any_io() {
+        let p = sample().profile;
+        assert!(proposal(&json!({"profile":p}), (123, 456)).is_err());
+        for id in [0, 65535, 100000] {
+            assert!(target(&json!({"vid":123,"pid":id})).is_err());
+        }
+        let mut data = json!({"profile":p});
+        data["profile"]["source"]["payload"] = json!([255, 8]);
+        assert!(proposal(&data, p.ids()).is_err());
+    }
+}

@@ -5,6 +5,9 @@ import { call } from "./model"
 const labels: Record<string, string> = {
   ...extra,
   ...profileLabels,
+  使用帮助: "Help",
+  关于作者: "About the author",
+  "AI 服务": "AI service",
   等待重连: "Waiting to reconnect",
   切换浅色模式: "Switch to light mode",
   切换深色模式: "Switch to dark mode",

@@ -9,7 +9,7 @@ use tauri::{
     AppHandle, Manager,
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
@@ -273,11 +273,45 @@ fn placement(anchor: Bounds, work: Bounds, dpi: u32, count: usize, keep: Option<
     }
 }
 
-// Tray callbacks are dispatched by Tauri's UI thread. Background updates
-// explicitly marshal to the same thread. No user-data pointer, worker thread
-// or timer survives a hidden/pinned panel.
+// TrackPopupMenu pumps nested messages. Enter and Move can arrive during the
+// menu, or be dispatched after it has already closed. A click is not a leave.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Popup {
+    #[default]
+    Ready,
+    Menu,
+    // Defer restoration by one UI timer turn to let the menu command (notably
+    // Unpin or Exit) and queued pre-menu pointer messages finish dispatching.
+    Closing {
+        preserve_pin: bool,
+    },
+    UntilLeave,
+    Exiting,
+}
+
+impl Popup {
+    fn blocks(self, pinned: bool) -> bool {
+        match self {
+            Self::Ready => false,
+            Self::UntilLeave => !pinned,
+            Self::Menu | Self::Closing { .. } | Self::Exiting => true,
+        }
+    }
+
+    fn after_timer(self, outside: bool) -> Self {
+        match self {
+            Self::Closing { .. } | Self::UntilLeave if outside => Self::Ready,
+            Self::Closing { .. } => Self::UntilLeave,
+            other => other,
+        }
+    }
+}
+
+// All mutations run on Tauri's UI thread. No worker or app lock is held
+// through the native menu loop.
 #[derive(Clone, Copy)]
 struct Panel {
+    popup: Popup,
     meter: Option<Meter>,
     rows: usize,
     enabled: bool,
@@ -285,8 +319,19 @@ struct Panel {
     anchor: Option<Bounds>,
     left: Option<Instant>,
 }
+
+impl Panel {
+    fn may_preview(self, anchor: Bounds, current: Option<POINT>) -> bool {
+        self.enabled
+            && !self.pinned
+            && self.popup == Popup::Ready
+            && current.is_some_and(|p| anchor.contains(p))
+    }
+}
+
 thread_local! {
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
+        popup: Popup::Ready,
         meter: None,
         rows: 1,
         enabled: true,
@@ -294,12 +339,38 @@ thread_local! {
         anchor: None,
         left: None,
     }) };
+    static TIMER_SEQUENCE: Cell<usize> = const { Cell::new(TIMER) };
+    static ACTIVE_TIMER: Cell<usize> = const { Cell::new(0) };
+}
+
+fn stop_timer(hwnd: HWND) {
+    let timer = ACTIVE_TIMER.replace(0);
+    if timer != 0 {
+        // SAFETY: only a timer registered on our hover window is cancelled.
+        unsafe {
+            KillTimer(hwnd, timer);
+        }
+    }
+}
+
+fn start_timer(hwnd: HWND) -> bool {
+    stop_timer(hwnd);
+    // KillTimer cannot retract an already queued WM_TIMER. Give each new
+    // timer a fresh ID so an old callback cannot dismiss or reopen a panel.
+    let id = TIMER_SEQUENCE.get().wrapping_add(1).max(TIMER);
+    TIMER_SEQUENCE.set(id);
+    // SAFETY: static callback, no borrowed data, tied to this window's lifetime.
+    if unsafe { SetTimer(hwnd, id, 75, Some(check_pointer)) } == 0 {
+        return false;
+    }
+    ACTIVE_TIMER.set(id);
+    true
 }
 
 fn hide(hwnd: HWND) {
-    // SAFETY: both operations target only this window and this module's timer.
+    stop_timer(hwnd);
+    // SAFETY: only the hover window is hidden.
     unsafe {
-        KillTimer(hwnd, TIMER);
         ShowWindow(hwnd, SW_HIDE);
     }
 }
@@ -312,12 +383,28 @@ fn hide_due(outside: &mut Option<Instant>, inside: bool, now: Instant) -> bool {
     now.saturating_duration_since(*outside.get_or_insert(now)) >= DELAY
 }
 
-unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, _timer: usize, _time: u32) {
+unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _time: u32) {
+    if timer != ACTIVE_TIMER.get() || timer == 0 {
+        return;
+    }
     let mut panel = PANEL.get();
-    if panel.pinned || unsafe { IsWindowVisible(hwnd) } == 0 {
-        unsafe {
-            KillTimer(hwnd, TIMER);
+    let previous = panel.popup;
+    if matches!(previous, Popup::Closing { .. } | Popup::UntilLeave) {
+        let outside = cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
+        panel.popup = previous.after_timer(outside || panel.pinned);
+        PANEL.set(panel);
+        if panel.popup == Popup::Ready || panel.pinned {
+            stop_timer(hwnd)
         }
+        if let Popup::Closing { preserve_pin } = previous
+            && panel.pinned
+        {
+            present(hwnd, panel, preserve_pin);
+        }
+        return;
+    }
+    if panel.popup.blocks(panel.pinned) || panel.pinned || unsafe { IsWindowVisible(hwnd) } == 0 {
+        stop_timer(hwnd);
         return;
     }
     let inside = cursor().is_some_and(|p| {
@@ -332,6 +419,9 @@ unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, _timer: usize, _t
 }
 
 fn present(hwnd: HWND, panel: Panel, preserve: bool) {
+    if panel.popup.blocks(panel.pinned) {
+        return;
+    }
     let old = preserve.then(|| window_bounds(hwnd)).flatten();
     // At sign-in Explorer can hide the icon in a closed overflow panel.
     // A pinned list then belongs at the corner of the primary work area.
@@ -383,8 +473,8 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
             return;
         }
         if panel.pinned {
-            KillTimer(hwnd, TIMER);
-        } else if SetTimer(hwnd, TIMER, 75, Some(check_pointer)) == 0 {
+            stop_timer(hwnd);
+        } else if !start_timer(hwnd) {
             // Without a working leave timer, do not strand an unpinned panel.
             hide(hwnd);
         }
@@ -395,14 +485,72 @@ fn hover(app: &AppHandle) -> Option<HWND> {
     Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
 }
 
-fn on_tray(app: &AppHandle, event: TrayIconEvent) {
+fn open_menu(tray: &TrayIcon<tauri::Wry>, anchor: Bounds) {
+    track_menu(
+        || hover(tray.app_handle()),
+        anchor,
+        || {
+            // tray-icon releases its borrow and calls TrackPopupMenu synchronously
+            // on Windows. This returns on selection, Esc, outside click or failure.
+            let _ = tray.show_menu();
+        },
+    );
+}
+
+fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOnce()) {
     let mut panel = PANEL.get();
+    if matches!(panel.popup, Popup::Menu | Popup::Exiting) {
+        return;
+    }
+    let window = lookup();
+    let preserve_pin = panel.pinned
+        && (matches!(panel.popup, Popup::Closing { preserve_pin: true })
+            || window.is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) } != 0));
+    panel.popup = Popup::Menu;
+    panel.anchor = Some(anchor);
+    panel.left = None;
+    PANEL.set(panel);
+    if let Some(hwnd) = window {
+        hide(hwnd)
+    }
+
+    show();
+
+    // Pin/exit or a data refresh could have run during the nested event loop.
+    let mut panel = PANEL.get();
+    if panel.popup != Popup::Menu {
+        return;
+    }
+    panel.popup = Popup::Closing { preserve_pin };
+    PANEL.set(panel);
+    let Some(hwnd) = lookup() else {
+        panel.popup = Popup::UntilLeave;
+        PANEL.set(panel);
+        return;
+    };
+    if !start_timer(hwnd) {
+        panel.popup = Popup::UntilLeave;
+        PANEL.set(panel);
+        if panel.pinned {
+            present(hwnd, panel, preserve_pin)
+        }
+    }
+}
+
+fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
+    let app = tray.app_handle();
+    let mut panel = PANEL.get();
+    if matches!(panel.popup, Popup::Menu | Popup::Exiting) {
+        return;
+    }
     match event {
-        TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. }
-            if panel.enabled && !panel.pinned =>
-        {
+        TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. } => {
+            let rect = Bounds::tray(rect);
+            if !panel.may_preview(rect, cursor()) {
+                return;
+            }
             let Some(hwnd) = hover(app) else { return };
-            let anchor = Some(Bounds::tray(rect));
+            let anchor = Some(rect);
             let changed = anchor != panel.anchor;
             panel.anchor = anchor;
             panel.left = None;
@@ -411,15 +559,39 @@ fn on_tray(app: &AppHandle, event: TrayIconEvent) {
                 present(hwnd, panel, false);
             }
         }
+        TrayIconEvent::Leave { .. } if panel.popup == Popup::UntilLeave => {
+            if cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p))) {
+                panel.popup = Popup::Ready;
+                PANEL.set(panel);
+                if let Some(hwnd) = hover(app) {
+                    stop_timer(hwnd)
+                }
+            }
+        }
+        TrayIconEvent::Click {
+            button: MouseButton::Right,
+            button_state: MouseButtonState::Up,
+            rect,
+            ..
+        } => {
+            open_menu(tray, Bounds::tray(rect));
+        }
         TrayIconEvent::Click {
             button,
             button_state,
+            rect,
             ..
         } => {
             if !panel.pinned
+                && !matches!(panel.popup, Popup::Closing { .. })
                 && let Some(hwnd) = hover(app)
             {
+                panel.anchor = Some(Bounds::tray(rect));
+                panel.popup = Popup::UntilLeave;
+                panel.left = None;
+                PANEL.set(panel);
                 hide(hwnd);
+                start_timer(hwnd);
             }
             if button == MouseButton::Left && button_state == MouseButtonState::Up {
                 crate::desktop::tray_action(app, "open");
@@ -448,6 +620,13 @@ enum Visibility {
 }
 
 fn visibility(old: Panel, next: Panel, visible: bool) -> Visibility {
+    if next.popup.blocks(next.pinned) {
+        return if visible {
+            Visibility::Hide
+        } else {
+            Visibility::Keep
+        };
+    }
     // Unpin dismisses the floating list where the user left it. Moving the
     // pointer over the tray will open a fresh preview at the tray position.
     if visible && !next.pinned && (old.pinned || !next.enabled) {
@@ -478,15 +657,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .icon(Meter::from_level(None, DEFAULT_LEVELS).image())
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .show_menu_on_right_click(true)
+        .show_menu_on_right_click(false)
         .on_menu_event(|app, event| {
             if let Some(action) = event.id().as_ref().strip_prefix("tray.")
                 && matches!(action, "open" | "refresh" | "settings" | "pin" | "exit")
             {
+                if action == "exit" {
+                    let mut panel = PANEL.get();
+                    panel.popup = Popup::Exiting;
+                    PANEL.set(panel);
+                    if let Some(hwnd) = hover(app) {
+                        hide(hwnd)
+                    }
+                }
                 crate::desktop::tray_action(app, action);
             }
         })
-        .on_tray_icon_event(|tray, event| on_tray(tray.app_handle(), event))
+        .on_tray_icon_event(on_tray)
         .build(app)?;
     app.manage(PinItem(pin));
     Ok(())
@@ -591,6 +778,9 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
         }
     });
 }
+
+#[cfg(test)]
+mod native_test;
 
 #[cfg(test)]
 mod tests {
@@ -740,6 +930,98 @@ mod tests {
             assert_eq!(visibility(pin, plain, true), Visibility::Hide);
             assert_eq!(visibility(pin, plain, false), Visibility::Keep);
         }
+    }
+
+    #[test]
+    fn menu_blocks_nested_motion_refresh_and_pin_updates() {
+        let anchor = bounds(10, 10, 34, 34);
+        let old = PANEL.get();
+        for popup in [
+            Popup::Menu,
+            Popup::Closing { preserve_pin: true },
+            Popup::Closing {
+                preserve_pin: false,
+            },
+            Popup::Exiting,
+        ] {
+            for pinned in [true, false] {
+                let next = Panel {
+                    popup,
+                    pinned,
+                    rows: 6,
+                    ..old
+                };
+                assert!(!next.may_preview(anchor, Some(anchor.center())));
+                assert_eq!(visibility(old, next, true), Visibility::Hide);
+                assert_eq!(visibility(old, next, false), Visibility::Keep);
+            }
+        }
+        // No timer, no matter how late, can end a still-open native menu.
+        for popup in [Popup::Menu, Popup::Exiting] {
+            assert_eq!(popup.after_timer(false), popup);
+            assert_eq!(popup.after_timer(true), popup);
+        }
+    }
+
+    #[test]
+    fn escape_over_icon_needs_real_departure_not_a_timeout() {
+        let anchor = bounds(-170, 30, -145, 55);
+        let mut panel = Panel {
+            popup: Popup::Closing {
+                preserve_pin: false,
+            },
+            ..PANEL.get()
+        };
+        for _ in 0..500 {
+            panel.popup = panel.popup.after_timer(false);
+            assert_eq!(panel.popup, Popup::UntilLeave);
+            assert!(!panel.may_preview(anchor, Some(anchor.center())));
+        }
+        panel.popup = panel.popup.after_timer(true);
+        assert!(panel.may_preview(anchor, Some(anchor.center())));
+    }
+
+    #[test]
+    fn outside_click_does_not_replay_an_old_enter_and_pin_is_restored_only_if_requested() {
+        let anchor = bounds(100, 100, 124, 124);
+        let mut panel = Panel {
+            popup: Popup::Closing { preserve_pin: true },
+            pinned: true,
+            ..PANEL.get()
+        };
+        let closed = panel.popup.after_timer(true);
+        assert_eq!(closed, Popup::Ready);
+        let pinned = Panel {
+            popup: closed,
+            ..panel
+        };
+        assert_eq!(visibility(panel, pinned, false), Visibility::Show);
+        assert!(!pinned.may_preview(anchor, Some(anchor.center())));
+        panel.pinned = false;
+        panel.popup = closed;
+        assert_eq!(visibility(pinned, panel, false), Visibility::Keep);
+        assert!(!panel.may_preview(anchor, None));
+        assert!(!panel.may_preview(anchor, Some(POINT { x: 124, y: 100 })));
+        assert!(panel.may_preview(anchor, Some(anchor.center())));
+    }
+
+    #[test]
+    fn cancelled_timer_cannot_restore_or_dismiss_the_next_panel() {
+        let original = PANEL.get();
+        let closing = Popup::Closing { preserve_pin: true };
+        PANEL.set(Panel {
+            popup: closing,
+            pinned: true,
+            ..original
+        });
+        ACTIVE_TIMER.set(TIMER + 2);
+        // SAFETY: the expired ID must return before using the window handle.
+        unsafe {
+            check_pointer(std::ptr::null_mut(), 0, TIMER + 1, 0);
+        }
+        assert_eq!(PANEL.get().popup, closing);
+        assert_eq!(ACTIVE_TIMER.replace(0), TIMER + 2);
+        PANEL.set(original);
     }
 
     #[test]

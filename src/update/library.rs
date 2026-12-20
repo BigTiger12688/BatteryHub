@@ -1,0 +1,403 @@
+//! The device library is data, never an executable or a firmware package.
+//! The fixed channel is independent of the app release feed.
+
+use super::{REPO, get, io_error, parse_key, replace, unhex};
+use crate::hid::custom::{activate_library, validate_library};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
+
+const BUNDLED: &[u8] = include_bytes!("../../device-library/library.json");
+const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
+const MAX_DOCUMENT: usize = 2 * 1024 * 1024;
+const MAX_MANIFEST: usize = 2048;
+const HEADER: usize = 4 + 64;
+const COPIES: [&str; 2] = ["library.bin", "library.mirror"];
+const FLOOR: &str = "library.version";
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct Status {
+    pub version: u32,
+    pub count: usize,
+    pub updated: bool,
+    pub configured: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    schema: u32,
+    version: u32,
+    length: usize,
+    count: usize,
+    sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
+fn key() -> Option<VerifyingKey> {
+    parse_key(PUBLIC_KEY?)
+}
+
+fn document(bytes: &[u8]) -> Result<Status, String> {
+    let count = validate_library(bytes)?;
+    let version = serde_json::from_slice::<Version>(bytes)
+        .map_err(|_| "设备库缺少版本号。")?
+        .version;
+    Ok(Status {
+        version,
+        count,
+        updated: false,
+        configured: key().is_some(),
+    })
+}
+
+fn current() -> &'static Mutex<Status> {
+    static ACTIVE: OnceLock<Mutex<Status>> = OnceLock::new();
+    ACTIVE.get_or_init(|| {
+        Mutex::new(document(BUNDLED).unwrap_or(Status {
+            version: 0,
+            count: 0,
+            updated: false,
+            configured: key().is_some(),
+        }))
+    })
+}
+
+/// No file or network access in the snapshot path.
+pub fn status() -> Status {
+    *current().lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn activate(bytes: &[u8], mut next: Status) -> Result<Status, String> {
+    activate_library(bytes)?;
+    let mut active = current().lock().unwrap_or_else(|p| p.into_inner());
+    let changed = active.version != next.version;
+    *active = next;
+    next.updated = changed;
+    Ok(next)
+}
+
+impl Manifest {
+    fn signed(bytes: &[u8], signature: &[u8], key: &VerifyingKey) -> Result<Self, String> {
+        if !(1..=MAX_MANIFEST).contains(&bytes.len()) {
+            return Err("设备库清单大小无效。".into());
+        }
+        let sig = Signature::from_slice(signature).map_err(|_| "设备库签名长度错误。")?;
+        key.verify_strict(bytes, &sig)
+            .map_err(|_| "设备库清单签名无效。")?;
+        let m: Self = serde_json::from_slice(bytes).map_err(|_| "设备库清单格式错误。")?;
+        if m.schema != 1
+            || m.version == 0
+            || m.count > 2048
+            || !(1..=MAX_DOCUMENT).contains(&m.length)
+            || unhex::<32>(&m.sha256).is_none()
+        {
+            return Err("设备库清单字段无效。".into());
+        }
+        Ok(m)
+    }
+
+    fn verify(&self, bytes: &[u8]) -> Result<Status, String> {
+        if bytes.len() != self.length
+            || Some(<[u8; 32]>::from(Sha256::digest(bytes))) != unhex(&self.sha256)
+        {
+            return Err("设备库文件长度或 SHA-256 校验失败。".into());
+        }
+        let result = document(bytes)?;
+        if result.version != self.version || result.count != self.count {
+            return Err("设备库内容与已签名清单不匹配。".into());
+        }
+        Ok(result)
+    }
+
+    fn ensure_current(&self, floor: Option<&Self>, active: u32) -> Result<(), String> {
+        if self.version < active || floor.is_some_and(|m| self.version < m.version) {
+            return Err("拒绝安装旧版设备库。".into());
+        }
+        if floor.is_some_and(|m| self.version == m.version && self != m) {
+            return Err("设备库同一版本出现了不同内容。".into());
+        }
+        Ok(())
+    }
+}
+
+// One little-endian manifest length, 64-byte detached signature, raw manifest
+// and (except for the version floor) raw library. No JSON reserialization.
+fn header(manifest: &[u8], signature: &[u8]) -> Vec<u8> {
+    [
+        &(manifest.len() as u32).to_le_bytes()[..],
+        signature,
+        manifest,
+    ]
+    .concat()
+}
+
+fn unpack<'a>(packet: &'a [u8], key: &VerifyingKey) -> Option<(Manifest, &'a [u8])> {
+    let size = u32::from_le_bytes(packet.get(..4)?.try_into().ok()?) as usize;
+    if size > MAX_MANIFEST {
+        return None;
+    }
+    let manifest =
+        Manifest::signed(packet.get(HEADER..HEADER + size)?, &packet[4..HEADER], key).ok()?;
+    Some((manifest, &packet[HEADER + size..]))
+}
+
+#[derive(Default)]
+struct Cache {
+    floor: Option<Manifest>,
+    document: Option<Vec<u8>>,
+}
+
+impl Cache {
+    fn read(dir: &Path, key: &VerifyingKey) -> Result<Self, String> {
+        let mut seen = false;
+        let mut cache = Self::default();
+        for file in [FLOOR, COPIES[0], COPIES[1]] {
+            let f = match File::open(dir.join(file)) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(io_error(e)),
+            };
+            seen = true;
+            let limit = HEADER + MAX_MANIFEST + if file == FLOOR { 0 } else { MAX_DOCUMENT };
+            let mut raw = Vec::new();
+            f.take((limit + 1) as u64)
+                .read_to_end(&mut raw)
+                .map_err(io_error)?;
+            let Some((manifest, bytes)) = unpack(&raw, key) else {
+                continue;
+            };
+            if let Some(m) = &cache.floor {
+                if m.version > manifest.version {
+                    continue;
+                }
+                manifest.ensure_current(Some(m), 0)?;
+                if m.version < manifest.version {
+                    cache.document = None;
+                }
+            }
+            if file != FLOOR && cache.document.is_none() && manifest.verify(bytes).is_ok() {
+                cache.document = Some(bytes.to_vec());
+            }
+            cache.floor = Some(manifest);
+        }
+        if seen && cache.floor.is_none() {
+            return Err("设备库缓存的签名记录均已损坏，无法确认已安装版本。".into());
+        }
+        Ok(cache)
+    }
+
+    fn store(dir: &Path, proof: &[u8], bytes: &[u8]) -> Result<(), String> {
+        // A crash between replacements cannot lower the watermark. On load,
+        // select only copies matching the highest valid signed version.
+        let packet = [proof, bytes].concat();
+        replace(&dir.join(COPIES[0]), &packet)?;
+        replace(&dir.join(FLOOR), proof)?;
+        replace(&dir.join(COPIES[1]), &packet)
+    }
+}
+
+fn directory() -> PathBuf {
+    crate::monitor::data_dir().join("updates/device-library")
+}
+
+// Keep disk operations and activation ordered, without blocking snapshots or
+// holding the catalog mutex during network requests.
+static WRITER: Mutex<()> = Mutex::new(());
+
+/// Load the built-in catalog or a newer authenticated cached copy, offline.
+pub fn load() -> Result<Status, String> {
+    let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
+    let base = document(BUNDLED)?;
+    let Some(key) = key() else {
+        return Ok(base);
+    };
+    let cache = Cache::read(&directory(), &key)?;
+    let Some(m) = cache.floor else {
+        return Ok(status());
+    };
+    if m.version <= base.version {
+        return Ok(status());
+    }
+    m.ensure_current(None, status().version)?;
+    let bytes = cache
+        .document
+        .ok_or("设备库缓存已损坏，请重新下载已签名的设备库。")?;
+    let next = m.verify(&bytes)?;
+    activate(&bytes, next)?;
+    Ok(status())
+}
+
+fn fetch(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+    let path = format!("/{REPO}/device-library/{file}");
+    get("raw.githubusercontent.com", &path, max, false)
+}
+
+/// Check metadata only. Version zero means no public manifest exists.
+pub fn check() -> Result<Status, String> {
+    remote(false)
+}
+
+/// Install the new library as a single validated document and hot reload it.
+pub fn refresh() -> Result<Status, String> {
+    remote(true)
+}
+
+fn remote(install: bool) -> Result<Status, String> {
+    let key = key().ok_or("此构建未配置设备库验证公钥。")?;
+    let Some(raw) = fetch("manifest.json", MAX_MANIFEST)? else {
+        return Ok(Status {
+            version: 0,
+            count: 0,
+            updated: false,
+            configured: true,
+        });
+    };
+    let signature = fetch("manifest.json.sig", 64)?.ok_or("缺少设备库清单签名。")?;
+    let manifest = Manifest::signed(&raw, &signature, &key)?;
+    let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
+    let dir = directory();
+    let cache = Cache::read(&dir, &key)?;
+    let active = status();
+    manifest.ensure_current(cache.floor.as_ref(), active.version)?;
+    if manifest.version == document(BUNDLED)?.version {
+        // The preparation script normalizes CRLF checkouts before signing.
+        // Treat a changed file reusing the bundled version as a conflict, too.
+        let canonical = std::str::from_utf8(BUNDLED)
+            .map_err(|_| "内置设备库编码无效。")?
+            .replace("\r\n", "\n");
+        manifest
+            .verify(canonical.as_bytes())
+            .map_err(|_| "设备库与同版本内置内容不一致。")?;
+        return Ok(active);
+    }
+    if !install {
+        return Ok(Status {
+            version: manifest.version,
+            count: manifest.count,
+            updated: manifest.version > active.version,
+            configured: true,
+        });
+    }
+    if cache.floor.as_ref() == Some(&manifest)
+        && let Some(bytes) = cache.document
+    {
+        if manifest.version == active.version {
+            return Ok(active);
+        }
+        return activate(&bytes, manifest.verify(&bytes)?);
+    }
+    let bytes = fetch("library.json", manifest.length)?.ok_or("缺少设备库文件。")?;
+    let next = manifest.verify(&bytes)?;
+    Cache::store(&dir, &header(&raw, &signature), &bytes)?;
+    activate(&bytes, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    fn fixture(v: u32, bytes: &[u8]) -> (VerifyingKey, Vec<u8>) {
+        // This deterministic test signing identity is never a production key.
+        let signer = SigningKey::from_bytes(&[0x19; 32]);
+        let raw = serde_json::to_vec(&serde_json::json!({
+            "schema":1,"version":v,"length":bytes.len(),"count":0,
+            "sha256":format!("{:x}",Sha256::digest(bytes))
+        }))
+        .unwrap();
+        let signature = signer.sign(&raw).to_bytes();
+        (signer.verifying_key(), header(&raw, &signature))
+    }
+    const DOCUMENT: &[u8] = br#"{"schema":1,"version":7,"rules":[]}"#;
+
+    #[test]
+    fn authenticate_both_the_header_and_payload() {
+        let (key, mut proof) = fixture(7, DOCUMENT);
+        let (m, _) = unpack(&proof, &key).unwrap();
+        assert_eq!(m.verify(DOCUMENT).unwrap().version, 7);
+        assert!(m.verify(&DOCUMENT[1..]).is_err());
+        let mut corrupt = DOCUMENT.to_vec();
+        corrupt[3] ^= 1;
+        assert!(m.verify(&corrupt).is_err());
+        for end in [0, 1, 4, 5, HEADER - 1, proof.len() - 1] {
+            assert!(unpack(&proof[..end], &key).is_none());
+        }
+        proof[5] ^= 1;
+        assert!(unpack(&proof, &key).is_none());
+        proof[5] ^= 1;
+        proof[HEADER + 1] ^= 1;
+        assert!(unpack(&proof, &key).is_none());
+    }
+
+    #[test]
+    fn good_signature_is_not_enough_for_bad_rules_or_mismatched_versions() {
+        let bad = br#"{"schema":1,"version":7,"rules":[{"run":"untrusted.exe"}]}"#;
+        let (key, proof) = fixture(7, bad);
+        assert!(unpack(&proof, &key).unwrap().0.verify(bad).is_err());
+        let (_, proof) = fixture(8, DOCUMENT);
+        assert!(unpack(&proof, &key).unwrap().0.verify(DOCUMENT).is_err());
+        let (_, proof) = fixture(0, DOCUMENT);
+        assert!(unpack(&proof, &key).is_none());
+    }
+
+    #[test]
+    fn reject_rollback_and_reuse_of_a_version_number() {
+        let (key, proof) = fixture(7, DOCUMENT);
+        let (mut m, _) = unpack(&proof, &key).unwrap();
+        let floor = m.clone();
+        assert!(m.ensure_current(Some(&floor), 7).is_ok());
+        assert!(m.ensure_current(None, 8).is_err());
+        m.length += 1;
+        assert!(m.ensure_current(Some(&floor), 7).is_err());
+        m.version = 6;
+        assert!(m.ensure_current(Some(&floor), 1).is_err());
+        m.version = 8;
+        assert!(m.ensure_current(Some(&floor), 7).is_ok());
+    }
+
+    #[test]
+    fn recover_from_one_corrupt_copy_without_downgrading() {
+        let (key, proof) = fixture(7, DOCUMENT);
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-library-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        Cache::store(&dir, &proof, DOCUMENT).unwrap();
+        replace(&dir.join(COPIES[0]), b"corrupt").unwrap();
+        let c = Cache::read(&dir, &key).unwrap();
+        assert_eq!(c.document.as_deref(), Some(DOCUMENT));
+        let old = br#"{"schema":1,"version":5,"rules":[]}"#;
+        let (_, older) = fixture(5, old);
+        replace(&dir.join(COPIES[1]), &[older.as_slice(), old].concat()).unwrap();
+        let c = Cache::read(&dir, &key).unwrap();
+        assert!(c.document.is_none());
+        assert_eq!(c.floor.unwrap().version, 7);
+        replace(&dir.join(COPIES[1]), b"corrupt").unwrap();
+        replace(&dir.join(FLOOR), b"corrupt").unwrap();
+        assert!(Cache::read(&dir, &key).is_err());
+        for file in [FLOOR, COPIES[0], COPIES[1]] {
+            fs::remove_file(dir.join(file)).unwrap();
+        }
+        fs::remove_dir(dir).unwrap();
+    }
+}

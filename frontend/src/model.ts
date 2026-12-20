@@ -23,6 +23,11 @@ export type Settings = {
   ignored: [number, number][]
   warn_today: boolean
   auto_update: boolean
+  auto_library: boolean
+  auto_apply_library: boolean
+  download_update: boolean
+  preview_updates: boolean
+  check_hours: number
   idle_minutes: number
   language: string | null
   devices: Record<string, Preference>
@@ -57,7 +62,24 @@ export type Device = {
   live: boolean
   pref: Preference
 }
+export type UpdateResult = {
+  state?: "unpublished" | "current" | "available" | "installed" | "error"
+  checked?: number
+  version?: string | number
+  trusted?: boolean
+  downloaded?: boolean
+  error?: string
+  preview?: boolean
+  downloadError?: string
+}
 export type Snapshot = {
+  updates?: {
+    software: UpdateResult | null
+    library: UpdateResult | null
+    active: { version: number; count: number; configured: boolean }
+    busy: boolean
+    cacheError?: string
+  }
   devices: Device[]
   minimum: number | null
   settings: Settings

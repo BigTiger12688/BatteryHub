@@ -1,0 +1,147 @@
+//! Exercise both transports on the packaged binary without creating a desktop
+//! session. No hardware discovery, network access, settings or valid token.
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    io::Write,
+    process::{Command, Output, Stdio},
+};
+
+fn launch(args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("launch BatteryHub");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+fn messages(requests: &[Value]) -> Vec<Value> {
+    let mut input = String::new();
+    for request in requests {
+        input.push_str(&request.to_string());
+        input.push('\n');
+    }
+    let output = launch(&["mcp", "--stdio"], &input);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|line| {
+            assert!(
+                line.starts_with('{') && line.ends_with('}'),
+                "unexpected stdout: {line:?}"
+            );
+            let reply: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(reply["jsonrpc"], "2.0");
+            assert_ne!(reply.get("result").is_some(), reply.get("error").is_some());
+            reply
+        })
+        .collect();
+    let ids: Vec<_> = requests
+        .iter()
+        .filter_map(|request| request.get("id"))
+        .collect();
+    assert_eq!(lines.len(), ids.len(), "notifications must be silent");
+    for (reply, id) in lines.iter().zip(ids) {
+        assert_eq!(&reply["id"], id)
+    }
+    lines
+}
+
+#[test]
+fn initialize_and_list_match_local_tool_contract() {
+    let r = messages(&[
+        json!({"jsonrpc":"2.0","id":"first","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"integration","version":"1"}}}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"ping"}),
+    ]);
+    let init = &r[0]["result"];
+    assert_eq!(init["protocolVersion"], "2025-06-18");
+    assert_eq!(init["serverInfo"]["name"], "BatteryHub");
+    assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(init["capabilities"]["tools"].is_object());
+    assert_eq!(r[2]["result"], json!({}));
+    let list = r[1]["result"]["tools"].as_array().unwrap();
+    let names: BTreeSet<_> = list
+        .iter()
+        .map(|item| {
+            let schema = &item["inputSchema"];
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("task"))
+            );
+            assert_eq!(schema["properties"]["task"]["type"], "string");
+            assert!(schema["properties"].get("apiKey").is_none());
+            item["name"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(list.len(), names.len());
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "inspect", "sample", "compare", "validate", "propose", "test", "status"
+        ])
+    );
+}
+
+#[test]
+fn mcp_rejects_missing_or_inactive_task_and_privileged_actions() {
+    let call = |id: u32, name: &str, arguments: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+    let r = messages(&[
+        call(1, "inspect", json!({})),
+        call(2, "status", json!({"task":"invalid"})),
+        call(3, "status", json!({"task":"0".repeat(48)})),
+        call(4, "approve", json!({"task":"invalid","confirm":true})),
+        call(5, "write", json!({"task":"invalid"})),
+        json!({"jsonrpc":"2.0","id":6,"method":"not_supported"}),
+        json!({"jsonrpc":"2.0","id":7,"method":"ping"}),
+    ]);
+    for row in [&r[0], &r[3], &r[4]] {
+        assert_eq!(row["error"]["code"], -32602)
+    }
+    for row in [&r[1], &r[2]] {
+        let result = &row["result"];
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["content"][0]["type"], "text");
+        assert!(!result["content"][0]["text"].as_str().unwrap().is_empty());
+    }
+    assert_eq!(r[5]["error"]["code"], -32601);
+    assert_eq!(r[6]["result"], json!({}));
+}
+
+#[test]
+fn assist_help_and_cli_failures_keep_stdout_script_friendly() {
+    let help = launch(&["assist", "help"], "");
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    for text in ["assist open TASK", "--stdin", "mcp --stdio"] {
+        assert!(help.contains(text))
+    }
+    for (args, input) in [
+        (vec!["assist", "open", "invalid", "--json"], ""),
+        (
+            vec!["assist", "status", "invalid", "--json", "--stdin"],
+            "{}\n",
+        ),
+        (vec!["assist", "test", "invalid", "--stdin"], "not-json\n"),
+        (vec!["mcp", "--bad-transport"], ""),
+    ] {
+        let result = launch(&args, input);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(!result.stderr.is_empty());
+    }
+}

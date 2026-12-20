@@ -1,0 +1,225 @@
+//! Independent schedules for signed application installers and data-only rules.
+use super::*;
+use batteryhub::update::{self, SoftwareCheck, library};
+use serde::{Deserialize, Serialize};
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Checks {
+    software: Value,
+    library: Value,
+    #[serde(skip)]
+    busy: bool,
+    #[serde(skip)]
+    cache_error: Option<String>,
+}
+impl Checks {
+    pub fn load(demo: bool) -> Self {
+        if demo {
+            return Self::default();
+        }
+        let mut state: Self = std::fs::read(data_dir().join("checks.json"))
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
+        state.cache_error = library::load().err();
+        state
+    }
+    pub fn view(&self) -> Value {
+        json!({"software":self.software,"library":self.library,"active":library::status(),"busy":self.busy,"cacheError":self.cache_error})
+    }
+    fn save(&self) -> Result<(), String> {
+        let dir = data_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let temp = dir.join("checks.tmp");
+        std::fs::write(&temp, serde_json::to_vec(self).map_err(|e| e.to_string())?)
+            .and_then(|_| std::fs::rename(temp, dir.join("checks.json")))
+            .map_err(|e| e.to_string())
+    }
+}
+fn due(last: &Value, hours: u64, now: i64) -> bool {
+    let Some(t) = last["checked"].as_i64() else {
+        return true;
+    };
+    let interval = if last["error"].is_string() {
+        3600
+    } else {
+        hours.clamp(1, 168) as i64 * 3600
+    };
+    !(0..interval).contains(&now.saturating_sub(t))
+}
+fn query(software: bool, apply: bool, settings: &Settings) -> Result<Value, String> {
+    if software {
+        return match update::check_channel(settings.preview_updates)? {
+            SoftwareCheck::NoRelease => Ok(json!({"state":"unpublished"})),
+            SoftwareCheck::Current => Ok(json!({"state":"current"})),
+            SoftwareCheck::Available(release) => {
+                let mut row = json!({"state":"available","version":release.version,"trusted":release.trusted()});
+                if settings.download_update
+                    && release.trusted()
+                    && !release.downloaded()
+                    && let Err(e) = release.predownload()
+                {
+                    row["downloadError"] = json!(e);
+                }
+                row["downloaded"] = json!(release.downloaded());
+                Ok(row)
+            }
+        };
+    }
+    let status = if apply {
+        library::refresh()?
+    } else {
+        library::check()?
+    };
+    let state = if status.version == 0 {
+        "unpublished"
+    } else if !status.updated {
+        "current"
+    } else if apply {
+        "installed"
+    } else {
+        "available"
+    };
+    Ok(json!({"state":state,"version":status.version,"count":status.count}))
+}
+pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Result<Value, String> {
+    let rt = app.state::<Runtime>();
+    let settings = rt.guard().settings.clone();
+    {
+        let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
+        if c.busy {
+            return Err("更新检查正在进行中".into());
+        }
+        c.busy = true;
+    }
+    let _ = app.emit("changed", ());
+    let result = query(software, apply, &settings);
+    let mut row = match &result {
+        Ok(v) => v.clone(),
+        Err(e) => json!({"state":"error","error":e}),
+    };
+    row["checked"] = json!(Utc::now().timestamp());
+    let save = {
+        let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
+        c.busy = false;
+        if software {
+            row["preview"] = json!(settings.preview_updates);
+            c.software = row.clone();
+        } else {
+            if row["state"] == "installed" {
+                c.cache_error = None;
+            }
+            c.library = row.clone();
+        }
+        c.save()
+    };
+    if !software && row["state"] == "installed" {
+        rt.request();
+        let _ = app.emit("device-arrival", ());
+    }
+    let _ = app.emit("changed", ());
+    if automatic && row["state"] == "available" && !rt.stopped.load(Ordering::Relaxed) {
+        let title = if software {
+            "BatteryHub 有新版本"
+        } else {
+            "设备库可更新"
+        };
+        crate::shell_tray::notify(app, title, "请在设置的「更新」页面查看。");
+    }
+    save?;
+    result
+}
+pub fn installer(app: &AppHandle, version: &str, install: bool) -> Result<Value, String> {
+    let rt = app.state::<Runtime>();
+    let preview = rt.guard().settings.preview_updates;
+    {
+        let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
+        if c.busy
+            || c.software["version"] != version
+            || c.software["preview"] != preview
+            || c.software["trusted"] != true
+        {
+            return Err("请重新检查更新并核对版本".into());
+        }
+        c.busy = true;
+    }
+    let _ = app.emit("changed", ());
+    let result = (|| -> Result<(), String> {
+        let SoftwareCheck::Available(update) = update::check_channel(preview)? else {
+            return Err("版本已变化，请重新检查".into());
+        };
+        if version != update.version
+            || !update.trusted()
+            || rt.guard().settings.preview_updates != preview
+        {
+            return Err("请重新检查并确认版本".into());
+        }
+        if install {
+            update.install()?;
+        } else {
+            update.predownload()?;
+        }
+        Ok(())
+    })();
+    let saved = {
+        let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
+        c.busy = false;
+        if result.is_ok() && !install {
+            c.software["downloaded"] = json!(true);
+            c.software["downloadError"] = Value::Null;
+        }
+        c.save()
+    };
+    let _ = app.emit("changed", ());
+    result?;
+    saved?;
+    Ok(Value::Null)
+}
+
+pub fn schedule(app: AppHandle) {
+    thread::spawn(move || {
+        let rt = app.state::<Runtime>();
+        while !rt.stopped.load(Ordering::Acquire) {
+            let s = rt.guard().settings.clone();
+            let (software, rules) = {
+                let c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
+                let now = Utc::now().timestamp();
+                (
+                    !c.busy
+                        && s.auto_update
+                        && (c.software["preview"] != s.preview_updates
+                            || due(&c.software, s.check_hours, now)),
+                    !c.busy && s.auto_library && due(&c.library, s.check_hours, now),
+                )
+            };
+            if software {
+                let _ = run(&app, true, false, true);
+            }
+            if rules && !rt.stopped.load(Ordering::Acquire) {
+                let (auto, apply) = {
+                    let m = rt.guard();
+                    (m.settings.auto_library, m.settings.auto_apply_library)
+                };
+                if auto {
+                    let _ = run(&app, false, apply, true);
+                }
+            }
+            thread::sleep(Duration::from_secs(8));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn check_clock_survives_restart_and_handles_backward_clock() {
+        assert!(due(&Value::Null, 24, 100));
+        let last = json!({"checked":100});
+        assert!(!due(&last, 24, 86499));
+        assert!(due(&last, 24, 86500));
+        assert!(due(&last, 24, 90));
+        assert!(due(&json!({"checked":100,"error":"offline"}), 24, 3700));
+    }
+}

@@ -1,6 +1,7 @@
 //! BatteryHub Windows shell. The monitor owns the state. Both Tauri windows
 //! consume the same snapshot and the tray only receives its aggregate.
 mod platform;
+mod updates;
 use batteryhub::{
     Device,
     alerts::Alert,
@@ -22,6 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 
 struct Runtime {
     monitor: Mutex<Monitor>,
+    checks: Mutex<updates::Checks>,
     refresh: AtomicU64,
     polling: AtomicBool,
     stopped: AtomicBool,
@@ -180,27 +182,6 @@ fn poller(app: AppHandle, feed: Feed) {
         }
     });
 }
-fn check_for_updates(app: AppHandle) {
-    thread::spawn(move || {
-        let rt = app.state::<Runtime>();
-        let mut last_check = None::<Instant>;
-        while !rt.stopped.load(Ordering::Acquire) {
-            let auto = rt.guard().settings.auto_update;
-            if auto && last_check.is_none_or(|t| t.elapsed() > Duration::from_secs(86400)) {
-                last_check = Some(Instant::now());
-                if let Ok(Some(r)) = batteryhub::update::check() {
-                    crate::shell_tray::notify(
-                        &app,
-                        "BatteryHub",
-                        &format!("发现新版本 {}，请在设置中查看", r.version),
-                    );
-                }
-            }
-            thread::sleep(Duration::from_secs(3));
-        }
-    });
-}
-
 #[tauri::command]
 fn snapshot(state: State<'_, Runtime>) -> Value {
     let m = state.guard();
@@ -224,6 +205,7 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
     json!({
         "devices": devices,
         "minimum": m.minimum(),
+        "updates": state.checks.lock().unwrap_or_else(|e|e.into_inner()).view(),
         "settings": m.settings,
         "updated": m.updated,
         "demo": m.demo,
@@ -269,6 +251,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
     s.interval = s.interval.clamp(5, 3600);
+    s.check_hours = s.check_hours.clamp(1, 168);
     if !m.demo {
         s.configure_drivers();
     }
@@ -339,13 +322,16 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         let state = app.state::<Runtime>();
         if state.guard().demo {
             match action.as_str() {
-                "list" | "candidates" => return Ok(json!([])),
+                "list" | "official" | "candidates" => return Ok(json!([])),
                 "validate" | "preview" => {}
                 _ => return Err("演示模式不访问硬件或写入配置".into()),
             }
         }
         let result = batteryhub::hid::custom::command(&action, data)?;
-        if matches!(action.as_str(), "save" | "delete" | "toggle" | "read") {
+        if matches!(
+            action.as_str(),
+            "save" | "delete" | "toggle" | "read" | "toggleOfficial"
+        ) {
             state.request();
             let _ = app.emit("changed", ());
         }
@@ -353,6 +339,38 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
     })
     .await
 }
+#[tauri::command]
+async fn assistant(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    scope: String,
+    action: String,
+    data: Value,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("请在主窗口操作".into());
+    }
+    background(move || {
+        let rt = app.state::<Runtime>();
+        if rt.guard().demo {
+            return Err("演示模式不会使用设备、密钥或模型。".into());
+        }
+        if scope == "model" {
+            return batteryhub::ai::command(&action, data);
+        }
+        if scope != "task" {
+            return Err("未知助手操作".into());
+        }
+        let value = batteryhub::assist::command(&action, data)?;
+        if action == "approve" || value["official"] == true {
+            rt.request();
+            let _ = app.emit("changed", ());
+        }
+        Ok(value)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn action(app: AppHandle, name: String, data: Value) -> Result<Value, String> {
     background(move || action_blocking(app, name, data)).await
@@ -363,6 +381,11 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
     let demo = rt.guard().demo;
     match name.as_str() {
         "refresh" | "exit" | "pin" | "open" | "settings" | "history" => tray_action(&app, &name),
+        "author" => platform::author().map_err(|e| e.to_string())?,
+        "project" => platform::project().map_err(|e| e.to_string())?,
+        "helpReference" => platform::help_reference(data["topic"].as_str().unwrap_or_default())
+            .map_err(|e| e.to_string())?,
+        "helpOnline" => platform::help_online().map_err(|e| e.to_string())?,
         "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
         "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
         "clear" => {
@@ -416,17 +439,19 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
                 .spawn()
                 .map_err(|e| e.to_string())?;
         }
-        "check" => {
-            let update = batteryhub::update::check()?;
-            return Ok(json!(
-                update.map(|u| json!({"version": u.version, "trusted": u.trusted()}))
-            ));
+        "check" => return updates::run(&app, true, false, false),
+        "checkLibrary" | "installLibrary" => {
+            return updates::run(&app, false, name == "installLibrary", false);
         }
-        "install" => {
-            let update = batteryhub::update::check()?
-                .filter(|u| data["version"] == u.version)
-                .ok_or("版本已变化，请重新检查")?;
-            update.install()?;
+        "predownload" | "install" => {
+            if name == "install" && data["confirm"] != true {
+                return Err("请先确认安装版本".into());
+            }
+            return updates::installer(
+                &app,
+                data["version"].as_str().ok_or("请重新检查版本")?,
+                name == "install",
+            );
         }
         "downloads" => batteryhub::update::open_downloads(),
         _ => return Err("未知操作".into()),
@@ -444,6 +469,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     }
     let rt = Runtime {
         monitor: Mutex::new(m),
+        checks: Mutex::new(updates::Checks::load(demo)),
         refresh: AtomicU64::new(1),
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
@@ -460,6 +486,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             device,
             action,
             profiles,
+            assistant,
             preview_meters
         ])
         .setup(move |app| {
@@ -498,7 +525,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 for feed in [Feed::Lark, Feed::Custom, Feed::Standard] {
                     poller(handle.clone(), feed)
                 }
-                check_for_updates(handle.clone());
+                updates::schedule(handle.clone());
             }
             if !tray {
                 main.show()?;
@@ -511,6 +538,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
                     tray_action(win.app_handle(), "pin");
                 }
+                if win.label() == "main" {
+                    batteryhub::ai::cancel();
+                }
                 let _ = win.hide();
             }
         })
@@ -518,6 +548,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         .map_err(io::Error::other)?
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                batteryhub::ai::cancel();
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
                 rt.guard().close();

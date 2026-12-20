@@ -25,6 +25,8 @@ const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
   BatteryHub --watch [secs]  Stream snapshots as newline-delimited JSON
   BatteryHub --demo          Use simulated data, no device or disk access
   BatteryHub --quit          Stop the running monitor
+  BatteryHub assist open TASK --json  Local device task tools (assist help for details)
+  BatteryHub mcp --stdio     MCP server for user-approved tasks
   BatteryHub --version       Print the version
 
 Combine --demo with --json, --text, --list, --watch, --tray or --quit.
@@ -140,6 +142,7 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
     }
     if !simulated && !matches!(mode, Mode::Help | Mode::Version) {
         batteryhub::monitor::Settings::load_current().configure_drivers();
+        let _ = batteryhub::update::library::load();
     }
     console();
     let mut out = io::stdout().lock();
@@ -173,6 +176,16 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("assist" | "mcp")) {
+        console();
+        return match batteryhub::assist::cli(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("BatteryHub: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let demo_flag = args.iter().any(|a| a == "--demo");
     batteryhub::set_options(
         !demo_flag && args.iter().any(|a| a == "--trace"),

@@ -87,6 +87,40 @@ const SUPPORT: &str = "https://github.com/BigTiger12688/BatteryHub/issues/new?ti
 const TUTORIAL: &str =
     "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md";
 
+pub(super) fn author() -> io::Result<()> {
+    open_page("https://github.com/BigTiger12688")
+}
+pub(super) fn project() -> io::Result<()> {
+    open_page("https://github.com/BigTiger12688/BatteryHub")
+}
+pub(super) fn help_online() -> io::Result<()> {
+    open_page("https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.md")
+}
+
+pub(super) fn help_reference(topic: &str) -> io::Result<()> {
+    let url = match topic {
+        "ai.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/ai.md",
+        "custom-devices.md" => {
+            "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md"
+        }
+        "https://docs.qmk.fm/features/rawhid" => "https://docs.qmk.fm/features/rawhid",
+        "https://docs.qmk.fm/newbs_building_firmware" => {
+            "https://docs.qmk.fm/newbs_building_firmware"
+        }
+        "https://github.com/BigTiger12688/BatteryHub/issues" => {
+            "https://github.com/BigTiger12688/BatteryHub/issues"
+        }
+        "https://github.com/BigTiger12688/BatteryHub/releases" => {
+            "https://github.com/BigTiger12688/BatteryHub/releases"
+        }
+        "https://zmk.dev/docs/config/battery" => "https://zmk.dev/docs/config/battery",
+        "https://zmk.dev/docs/features/battery" => "https://zmk.dev/docs/features/battery",
+        "update.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/update.md",
+        _ => return Err(io::Error::other("未收录的帮助链接")),
+    };
+    open_page(url)
+}
+
 pub(super) fn tutorial() -> io::Result<()> {
     open_page(TUTORIAL)
 }
@@ -215,7 +249,10 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     break;
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
-                REFRESH => tray_action(&app, "refresh"),
+                REFRESH => {
+                    let _ = app.emit("device-arrival", ());
+                    tray_action(&app, "refresh");
+                }
                 _ => {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);

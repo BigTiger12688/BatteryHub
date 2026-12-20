@@ -1,0 +1,148 @@
+name: Prepare signed update (manual, draft only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: Package to prepare
+        required: true
+        type: choice
+        options: [software, library]
+      operation:
+        description: Build first, then sign offline before verifying or creating a draft
+        required: true
+        type: choice
+        options: [build, verify, draft]
+        default: build
+      build_run:
+        description: Run ID from the build operation on this exact main revision
+        required: false
+        type: string
+      signature:
+        description: Detached Ed25519 signature (128 hex digits, NEVER a private key)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'build'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install NSIS and package Windows x64
+        if: inputs.product == 'software'
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          }
+          ./scripts/package.ps1
+      - name: Validate the bundled library with the runtime parser
+        if: inputs.product == 'library'
+        run: |
+          npm --prefix frontend ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'npm ci failed' }
+          npm --prefix frontend run build
+          if ($LASTEXITCODE) { throw 'Frontend build failed' }
+          cargo test --locked --lib -- hid::custom::catalog:: update::
+          if ($LASTEXITCODE) { throw 'Library tests failed' }
+      - name: Prepare files for offline signing
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action prepare -Directory pending
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ inputs.product }}
+          path: pending/*
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    if: github.ref == 'refs/heads/main' && (inputs.operation == 'verify' || inputs.operation == 'draft')
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Require a successful build from this workflow and revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run }}
+          SIG: ${{ inputs.signature }}
+        run: |
+          if ($env:RUN -notmatch '\A[1-9][0-9]{0,19}\z' -or $env:SIG -notmatch '\A[0-9a-f]{128}\z') {
+            throw 'Supply the build run ID and detached signature.'
+          }
+          $source = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -or $source.path -ne '.github/workflows/prepare-update.yml' -or
+              $source.head_sha -ne $env:GITHUB_SHA -or $source.head_branch -ne 'main' -or
+              $source.event -ne 'workflow_dispatch' -or $source.conclusion -ne 'success') {
+            throw 'Build run must be successful on the same main commit.'
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run }}
+          name: unsigned-${{ inputs.product }}
+          path: pending
+      - name: Verify the exact bytes signed offline
+        env:
+          PRODUCT: ${{ inputs.product }}
+          SIG: ${{ inputs.signature }}
+        run: |
+          $verified = ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action verify -Directory pending -SignatureHex $env:SIG
+          New-Item -ItemType Directory -Path verified | Out-Null
+          Copy-Item -LiteralPath $verified.Assets -Destination verified
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ inputs.product }}
+          path: verified/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'draft'
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-${{ inputs.product }}
+          path: verified
+      - name: Create an unpublished draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          $verified = ./scripts/prepare-update.ps1 -Product $env:PRODUCT -Action verify -Directory verified
+          $assets = $verified.Assets
+          gh release create $verified.Tag --draft --prerelease --latest=false --target $env:GITHUB_SHA --title $verified.Tag --notes "Unpublished review draft only." @assets
+          if ($LASTEXITCODE) { throw 'Creating the draft failed' }

@@ -1,4 +1,4 @@
-//! User-initiated updates for the official Windows distribution.
+//! Independent, signed updates for the Windows distribution and device rules.
 //! The signed checksum binds both version and architecture via the exact
 //! installer filename. A public key is only accepted at build time.
 
@@ -10,6 +10,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Write},
     os::windows::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
     process::Command,
     ptr::{null, null_mut},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -19,10 +20,20 @@ use windows_sys::Win32::{
 };
 
 const REPO: &str = "BigTiger12688/BatteryHub";
-const DOWNLOADS: &str = "https://github.com/BigTiger12688/BatteryHub/releases/latest";
+// The list remains useful if only previews exist or the repo has no releases.
+const DOWNLOADS: &str = "https://github.com/BigTiger12688/BatteryHub/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_UPDATE_PUBLIC_KEY");
 const MAX_SETUP: usize = 128 * 1024 * 1024;
+
+pub mod library;
+
+#[derive(Debug, Clone)]
+pub enum SoftwareCheck {
+    NoRelease,
+    Current,
+    Available(Release),
+}
 
 #[derive(Debug, Clone)]
 pub struct Release {
@@ -49,26 +60,53 @@ struct Asset {
     size: usize,
 }
 
-fn version(s: &str) -> Option<[u32; 3]> {
-    let mut parts = s.split('.');
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Channel {
+    Beta(u32),
+    Rc(u32),
+    Stable,
+}
+
+fn number(part: &str) -> Option<u32> {
+    if part.is_empty()
+        || part.len() > 9
+        || !part.bytes().all(|b| b.is_ascii_digit())
+        || (part.len() > 1 && part.starts_with('0'))
+    {
+        return None;
+    }
+    part.parse().ok()
+}
+
+fn version(s: &str) -> Option<([u32; 3], Channel)> {
+    let (base, channel) = match s.split_once('-') {
+        None => (s, Channel::Stable),
+        Some((base, suffix)) => {
+            let (kind, serial) = suffix.split_once('.')?;
+            let serial = number(serial)?;
+            let channel = match kind {
+                "beta" => Channel::Beta(serial),
+                "rc" => Channel::Rc(serial),
+                _ => return None,
+            };
+            (base, channel)
+        }
+    };
+    let mut parts = base.split('.');
     let mut result = [0; 3];
     for n in &mut result {
-        let part = parts.next()?;
-        if part.is_empty()
-            || part.len() > 9
-            || !part.bytes().all(|b| b.is_ascii_digit())
-            || (part.len() > 1 && part.starts_with('0'))
-        {
-            return None;
-        }
-        *n = part.parse().ok()?;
+        *n = number(parts.next()?)?;
     }
-    parts.next().is_none().then_some(result)
+    parts.next().is_none().then_some((result, channel))
 }
 
 fn newer(tag: &str, current: &str) -> Option<String> {
     let s = tag.strip_prefix('v').unwrap_or(tag);
-    (version(s)? > version(current)?).then(|| s.to_string())
+    let candidate = version(s)?;
+    if candidate.1 != Channel::Stable && !tag.starts_with('v') {
+        return None;
+    }
+    (candidate > version(current)?).then(|| s.to_string())
 }
 fn installer(v: &str) -> Option<String> {
     version(v)?;
@@ -91,11 +129,14 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(result)
 }
 
-fn key() -> Option<VerifyingKey> {
-    let bytes = unhex::<32>(PUBLIC_KEY?.trim())?;
+fn parse_key(hex: &str) -> Option<VerifyingKey> {
+    let bytes = unhex::<32>(hex.trim())?;
     VerifyingKey::from_bytes(&bytes)
         .ok()
         .filter(|k| !k.is_weak())
+}
+fn key() -> Option<VerifyingKey> {
+    parse_key(PUBLIC_KEY?)
 }
 
 impl Proof {
@@ -129,13 +170,36 @@ impl Release {
         self.verified().is_some()
     }
 
+    pub fn downloaded(&self) -> bool {
+        self.verified()
+            .is_some_and(|(_, hash, size)| cached_setup(&setup_path(), size, &hash).is_some())
+    }
+
+    /// Cache one installer, never execute it. A later installation always
+    /// checks against the currently selected release's signed digest again.
+    pub fn predownload(&self) -> Result<(), String> {
+        let (name, hash, size) = self.verified().ok_or("未验证更新签名，无法预下载。")?;
+        let path = setup_path();
+        if cached_setup(&path, size, &hash).is_some() {
+            return Ok(());
+        }
+        let bytes = asset(&self.tag, &name, size)?;
+        if !valid_setup(&bytes, size, &hash) {
+            return Err("安装包长度或 SHA-256 校验失败。".into());
+        }
+        replace(&path, &bytes)
+    }
+
     /// Call only after explicit user confirmation. No silent-install arguments,
     /// shell command strings, or executable paths supplied by release metadata.
     pub fn install(&self) -> Result<(), String> {
         let (name, expected, size) = self
             .verified()
             .ok_or("此版本没有可验证的更新签名，请前往 GitHub 发布页。")?;
-        let bytes = asset(&self.tag, &name, size)?;
+        let bytes = match cached_setup(&setup_path(), size, &expected) {
+            Some(bytes) => bytes,
+            None => asset(&self.tag, &name, size)?,
+        };
         if !valid_setup(&bytes, size, &expected) {
             return Err("安装包长度或 SHA-256 校验失败。".into());
         }
@@ -194,6 +258,44 @@ impl Release {
     }
 }
 
+fn setup_path() -> PathBuf {
+    crate::monitor::data_dir().join("updates/setup.cache")
+}
+
+fn cached_setup(path: &Path, size: usize, expected: &[u8; 32]) -> Option<Vec<u8>> {
+    let file = fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() != size as u64 || !(1..=MAX_SETUP).contains(&size) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(size);
+    file.take((size + 1) as u64).read_to_end(&mut bytes).ok()?;
+    valid_setup(&bytes, size, expected).then_some(bytes)
+}
+
+/// Stage beside the destination so a partial write cannot replace good data.
+fn replace(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("无效的更新目录。")?;
+    fs::create_dir_all(dir).map_err(io_error)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "系统时间异常")?
+        .as_nanos();
+    let temp = dir.join(format!("{}-{now}.tmp", std::process::id()));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .open(&temp)
+        .map_err(io_error)?;
+    let written = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = written.and_then(|_| fs::rename(&temp, path)) {
+        let _ = fs::remove_file(&temp);
+        return Err(io_error(e));
+    }
+    Ok(())
+}
+
 fn valid_setup(data: &[u8], size: usize, expected: &[u8; 32]) -> bool {
     data.len() == size
         && data.starts_with(b"MZ")
@@ -231,19 +333,61 @@ fn proof(tag: &str, name: &str, assets: &[Asset]) -> Option<Proof> {
 /// Fetch metadata and, in official builds only, small signature assets. This
 /// path never downloads an installer and does not launch any process.
 pub fn check() -> Result<Option<Release>, String> {
-    let api_path = format!("/repos/{REPO}/releases/latest");
-    let Some(body) = get("api.github.com", &api_path, 1024 * 1024, false)? else {
-        return Ok(None);
+    Ok(match check_detailed()? {
+        SoftwareCheck::Available(r) => Some(r),
+        SoftwareCheck::NoRelease | SoftwareCheck::Current => None,
+    })
+}
+
+pub fn check_detailed() -> Result<SoftwareCheck, String> {
+    check_channel(false)
+}
+
+fn selected(releases: Vec<Latest>, preview: bool) -> Option<Latest> {
+    releases
+        .into_iter()
+        .filter(|r| {
+            if r.draft || (r.prerelease && !preview) {
+                return false;
+            }
+            let raw = r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name);
+            version(raw).is_some_and(|(_, channel)| match channel {
+                Channel::Stable => !r.prerelease,
+                _ => r.prerelease && r.tag_name.starts_with('v'),
+            })
+        })
+        .max_by_key(|r| version(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)))
+}
+
+pub fn check_channel(preview: bool) -> Result<SoftwareCheck, String> {
+    let path = if preview {
+        "releases?per_page=30"
+    } else {
+        "releases/latest"
     };
-    let latest: Latest = serde_json::from_slice(&body).map_err(|_| "无法解析 GitHub 发布信息。")?;
-    if latest.draft || latest.prerelease {
-        return Ok(None);
+    let api_path = format!("/repos/{REPO}/{path}");
+    let body = get("api.github.com", &api_path, 4 * 1024 * 1024, false)?;
+    interpret(body.as_deref(), preview)
+}
+
+fn interpret(body: Option<&[u8]>, preview: bool) -> Result<SoftwareCheck, String> {
+    let Some(body) = body else {
+        return Ok(SoftwareCheck::NoRelease);
+    };
+    let releases = if preview {
+        serde_json::from_slice(body)
+    } else {
+        serde_json::from_slice(body).map(|r| vec![r])
     }
+    .map_err(|_| "无法解析 GitHub 发布信息。")?;
+    let Some(latest) = selected(releases, preview) else {
+        return Ok(SoftwareCheck::NoRelease);
+    };
     let Some(version) = newer(&latest.tag_name, CURRENT) else {
-        return Ok(None);
+        return Ok(SoftwareCheck::Current);
     };
     let proof = installer(&version).and_then(|name| proof(&latest.tag_name, &name, &latest.assets));
-    Ok(Some(Release {
+    Ok(SoftwareCheck::Available(Release {
         version,
         tag: latest.tag_name,
         proof,
@@ -327,7 +471,7 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
     let agent = wide(concat!("BatteryHub/", env!("CARGO_PKG_VERSION")));
     let host = wide(host);
     let path = wide(path);
-    let end = Instant::now() + Duration::from_secs(if max > 1024 * 1024 { 120 } else { 20 });
+    let end = Instant::now() + Duration::from_secs(if max > 4 * 1024 * 1024 { 120 } else { 20 });
     // SAFETY: synchronous WinHTTP session. Strings are NUL-terminated; all
     // handles, header buffers and response buffers outlive each native call.
     unsafe {
@@ -437,6 +581,95 @@ mod tests {
         ] {
             assert!(newer(bad, "1.2.3").is_none());
         }
+    }
+
+    #[test]
+    fn no_release_is_distinct_from_current_and_invalid_responses() {
+        assert!(matches!(
+            interpret(None, false),
+            Ok(SoftwareCheck::NoRelease)
+        ));
+        assert!(matches!(
+            interpret(Some(b"[]"), true),
+            Ok(SoftwareCheck::NoRelease)
+        ));
+        assert!(interpret(Some(b"not a release"), false).is_err());
+        let past = br#"{"draft":false,"prerelease":false,"assets":[],"tag_name":"v0.0.0"}"#;
+        assert!(matches!(
+            interpret(Some(past), false),
+            Ok(SoftwareCheck::Current)
+        ));
+        let future =
+            br#"[{"draft":false,"prerelease":true,"assets":[],"tag_name":"v99999.1.0-beta.2"}]"#;
+        let SoftwareCheck::Available(r) = interpret(Some(future), true).unwrap() else {
+            panic!("expected a new preview without downloadable assets");
+        };
+        assert!(!r.trusted());
+        assert!(!r.downloaded());
+        assert!(r.predownload().is_err());
+    }
+    #[test]
+    fn preview_tags_are_strictly_ordered_and_opt_in() {
+        let release = |tag: &str, preview| Latest {
+            tag_name: tag.into(),
+            prerelease: preview,
+            draft: false,
+            assets: vec![],
+        };
+        let releases = || {
+            vec![
+                release("v1.2.0-beta.9", true),
+                release("v1.2.0-rc.1", true),
+                release("v1.2.0-beta.10", true),
+                release("v1.1.0", false),
+                release("v2.0.0-rc.2", false),
+                release("v2.0.0", true),
+                Latest {
+                    draft: true,
+                    ..release("v9.0.0", false)
+                },
+            ]
+        };
+        assert!(selected(vec![], false).is_none());
+        assert!(selected(vec![release("v1.2.0-beta.1", true)], false).is_none());
+        assert_eq!(selected(releases(), false).unwrap().tag_name, "v1.1.0");
+        assert_eq!(selected(releases(), true).unwrap().tag_name, "v1.2.0-rc.1");
+        assert!(newer("v1.2.0-beta.10", "1.2.0-beta.9").is_some());
+        assert!(newer("v1.2.0", "1.2.0-rc.9").is_some());
+        assert!(newer("v1.2.0-beta.11", "1.2.0").is_none());
+        for tag in [
+            "1.2.0-beta.1",
+            "v1.2.0-rc.01",
+            "v1.2.0-rc.-1",
+            "v1.2.0-rc.2+test",
+            "v1.2.0-beta.2.3",
+            "v1.2.0-alpha.1",
+        ] {
+            assert!(newer(tag, "1.1.0").is_none());
+        }
+    }
+
+    #[test]
+    fn predownload_cache_is_bound_to_the_exact_asset() {
+        let path = std::env::temp_dir().join(format!(
+            "batteryhub-installer-{}-{}.test",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let data = b"MZtest-fixture";
+        let hash = Sha256::digest(data).into();
+        replace(&path, data).unwrap();
+        assert_eq!(
+            cached_setup(&path, data.len(), &hash).as_deref(),
+            Some(data.as_slice())
+        );
+        assert!(cached_setup(&path, data.len() + 1, &hash).is_none());
+        replace(&path, b"MZtest-fixturE").unwrap();
+        assert!(cached_setup(&path, data.len(), &hash).is_none());
+        fs::remove_file(path).unwrap();
     }
     #[test]
     fn redirect_policy() {

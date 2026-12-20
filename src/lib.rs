@@ -75,7 +75,9 @@ impl Default for Device {
         }
     }
 }
+pub mod ai;
 pub mod alerts;
+pub mod assist;
 pub mod hid;
 pub mod history;
 pub mod update;

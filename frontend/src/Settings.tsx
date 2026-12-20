@@ -1,5 +1,6 @@
 import { t } from "./i18n"
 import { LevelSettings } from "./Levels"
+import { AISettings } from "./AI"
 import { useEffect, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -17,6 +18,7 @@ import {
 import {
   Bell,
   CircleHelp,
+  Database,
   Download,
   FileText,
   FolderOpen,
@@ -33,12 +35,12 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react"
-import { action, type Settings, type Snapshot } from "./model"
+import { action, type Settings, type Snapshot, type UpdateResult } from "./model"
 
 type Patch = (patch: Partial<Settings>) => void
 type Item = [string, string]
 type Usb = { name: string; vid: number; pid: number }
-type Release = { version: string; trusted: boolean }
+type Run = (name: string, data?: Record<string, unknown>) => void
 type GroupProps = { snap: Snapshot; change: Patch }
 
 function Section({
@@ -182,7 +184,7 @@ function Amount({
             <NumberField.IncrementButton />
           </NumberField.Group>
         </NumberField>
-        <span className="w-5 text-sm text-muted">{unit}</span>
+        <span className="min-w-5 whitespace-nowrap text-sm text-muted">{unit}</span>
       </div>
     </Row>
   )
@@ -222,7 +224,12 @@ function Confirm({
               <Button slot="close" variant="tertiary">
                 {t("取消")}
               </Button>
-              <Button slot="close" variant={danger ? "danger" : "primary"} onPress={accept}>
+              <Button
+                slot="close"
+                variant={danger ? "danger" : "primary"}
+                isDisabled={disabled}
+                onPress={accept}
+              >
                 {label}
               </Button>
             </AlertDialog.Footer>
@@ -495,61 +502,242 @@ function Identification({ snap, change }: GroupProps) {
   )
 }
 
-function About({
-  snap,
-  change,
-  run,
-  pending,
-  release,
-}: GroupProps & {
-  run: (name: string) => void
-  pending: string
-  release?: Release | null
-}) {
-  const disabled = !!pending || snap.demo
+function updateHint(row: UpdateResult | null | undefined, library = false) {
+  const checked = row?.checked
+    ? new Date(row.checked * 1000).toLocaleString(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : ""
+  let message = t("尚未检查")
+  switch (row?.state) {
+    case "unpublished":
+      message = library ? t("暂未发布设备库") : t("当前通道暂无发布版本")
+      break
+    case "current":
+      message = t("已是最新版本")
+      break
+    case "available":
+      message = t("发现新版本") + " " + row.version
+      break
+    case "installed":
+      message = t("已更新并生效")
+      break
+    case "error":
+      message = row.error || t("检查失败，请稍后重试。")
+  }
+  return [message, checked].filter(Boolean).join(" · ")
+}
+
+function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pending: string }) {
+  const s = snap.settings
+  const info = snap.updates
+  const { library, active } = info ?? {}
+  const software = info?.software?.version === snap.version ? null : info?.software
+  const busy = !!pending || !!info?.busy
+  const disabled = busy || snap.demo
+  const channelChanged = software?.preview != null && software.preview !== s.preview_updates
+  const version =
+    !channelChanged && software?.state === "available" && typeof software.version === "string"
+      ? software.version
+      : null
+  const configured = active?.configured ?? true
+  const demoHint = t("演示模式下不会联网检查更新。")
+
+  function checkButton(name: "check" | "checkLibrary") {
+    return (
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-label={name === "check" ? t("检查软件更新") : t("检查设备库更新")}
+        isDisabled={disabled || (name === "checkLibrary" && !configured)}
+        onPress={() => run(name)}
+      >
+        {pending === name ? <Spinner size="sm" /> : <RefreshCw size={14} aria-hidden />}
+        {pending === name ? t("检查中") : t("检查更新")}
+      </Button>
+    )
+  }
+
   return (
     <>
-      <Section title={t("版本与更新")} icon={Download}>
+      <Section title={t("软件更新")} icon={Download}>
         <Row
           title={"BatteryHub " + snap.version}
-          hint={release === null ? t("已是最新版本。") : t("从 GitHub 检查正式版本。")}
+          hint={
+            snap.demo
+              ? demoHint
+              : channelChanged
+                ? t("更新通道已更改，请重新检查。")
+                : updateHint(software)
+          }
         >
-          <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => run("check")}>
-            {pending === "check" ? <Spinner size="sm" /> : <RefreshCw size={14} aria-hidden />}
-            {t("检查更新")}
-          </Button>
+          {checkButton("check")}
         </Row>
-        {release && (
+        {version && software && (
           <Row
-            title={t("发现新版本") + " " + release.version}
+            title={
+              software.trusted
+                ? software.downloaded
+                  ? t("安装包已就绪")
+                  : t("已验证更新签名")
+                : t("无法验证更新签名")
+            }
             hint={
-              release.trusted
-                ? t("安装前将校验下载文件和签名。")
-                : t("当前版本无法验证此安装包，请前往发布页查看。")
+              software.trusted
+                ? software.downloadError
+                : t("此安装包无法在应用内安装，请前往发布页查看。")
             }
           >
-            {release.trusted ? (
-              <Confirm
-                label={t("下载并安装")}
-                title={t("安装 BatteryHub") + " " + release.version + "？"}
-                body={t("下载并验证通过后将启动 Windows 安装程序。请先保存其他工作。")}
-                disabled={disabled}
-                accept={() => run("install")}
-              />
+            {software.trusted ? (
+              <div className="flex flex-wrap gap-2">
+                {!software.downloaded && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    isDisabled={disabled}
+                    onPress={() => run("predownload", { version })}
+                  >
+                    {pending === "predownload" && <Spinner size="sm" />}
+                    {t("仅下载")}
+                  </Button>
+                )}
+                <Confirm
+                  key={version}
+                  label={software.downloaded ? t("安装更新") : t("下载并安装")}
+                  title={t("安装 BatteryHub") + " " + version + "？"}
+                  body={t(
+                    "安装包通过校验后将启动 Windows 安装向导。安装期间 BatteryHub 会退出，请先保存更改。",
+                  )}
+                  disabled={disabled}
+                  accept={() => run("install", { version, confirm: true })}
+                />
+              </div>
             ) : (
-              <Button size="sm" isDisabled={disabled} onPress={() => run("downloads")}>
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={disabled}
+                onPress={() => run("downloads")}
+              >
                 {t("前往发布页")}
               </Button>
             )}
           </Row>
         )}
+        <Row
+          title={t("更新通道")}
+          hint={
+            s.preview_updates
+              ? t("预发布版可能不稳定，切回正式版不会降级。")
+              : t("仅检查正式发布的版本。")
+          }
+        >
+          <Choice
+            label={t("更新通道")}
+            value={s.preview_updates ? "preview" : "stable"}
+            options={[
+              ["stable", t("正式版")],
+              ["preview", t("正式版和预发布版")],
+            ]}
+            disabled={busy}
+            set={(id) => change({ preview_updates: id === "preview" })}
+          />
+        </Row>
         <Toggle
-          title={t("自动检查更新")}
-          hint={t("运行期间每天检查一次，仅在有新版本时提醒。")}
-          value={snap.settings.auto_update}
+          title={t("自动检查软件更新")}
+          hint={t("发现新版本时提醒我。")}
+          value={s.auto_update}
           set={(auto_update) => change({ auto_update })}
         />
+        <Toggle
+          title={t("自动预下载安装包")}
+          hint={t("仅下载已验证签名的版本，安装前仍需确认。")}
+          value={s.download_update}
+          set={(download_update) => change({ download_update })}
+        />
       </Section>
+      <Section title={t("设备库更新")} icon={Database}>
+        <Row
+          title={
+            active
+              ? t("设备库") + " v" + active.version + " · " + active.count + " " + t("条规则")
+              : t("设备库")
+          }
+          hint={
+            snap.demo
+              ? demoHint
+              : !configured
+                ? t("当前构建未配置设备库验证公钥。")
+                : updateHint(library, true)
+          }
+        >
+          {checkButton("checkLibrary")}
+        </Row>
+        {info?.cacheError && (
+          <p className="py-3 text-sm" role="alert">
+            {info.cacheError}
+          </p>
+        )}
+        {library?.state === "available" && (
+          <Row
+            title={t("设备库") + " v" + library.version}
+            hint={t("验证后立即生效，保留个人设备配置。")}
+          >
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={disabled || !configured}
+              onPress={() => run("installLibrary")}
+            >
+              {pending === "installLibrary" && <Spinner size="sm" />}
+              {t("下载并启用")}
+            </Button>
+          </Row>
+        )}
+        <Toggle
+          title={t("自动检查设备库")}
+          hint={t("独立检查设备适配规则，无需更新软件。")}
+          value={s.auto_library}
+          disabled={!configured}
+          set={(auto_library) => change({ auto_library })}
+        />
+        <Toggle
+          title={t("自动下载并启用")}
+          hint={
+            s.auto_library ? t("只启用已通过签名和规则校验的设备库。") : t("需先开启自动检查设备库。")
+          }
+          value={s.auto_apply_library}
+          disabled={!configured || !s.auto_library}
+          set={(auto_apply_library) => change({ auto_apply_library })}
+        />
+      </Section>
+      <Card className="col-span-full px-5 py-1">
+        <Amount
+          title={t("自动检查间隔")}
+          hint={t("软件和设备库共用此间隔，可设为 1 至 168 小时。")}
+          min={1}
+          max={168}
+          value={s.check_hours}
+          unit={t("小时")}
+          set={(check_hours) => change({ check_hours })}
+        />
+        {(pending === "install" || (info?.busy && !pending)) && (
+          <p role="status" className="flex items-center gap-2 pb-3 text-sm text-muted">
+            <Spinner size="sm" />
+            {pending === "install" ? t("正在校验安装包…") : t("正在检查更新…")}
+          </p>
+        )}
+      </Card>
+    </>
+  )
+}
+
+function About({ disabled, run }: { disabled: boolean; run: Run }) {
+  return (
+    <div className="col-span-full">
       <Section title={t("诊断与支持")} icon={CircleHelp}>
         <Row title={t("数据目录")} hint={t("查看本地配置和电量记录。")}>
           <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => run("folder")}>
@@ -579,7 +767,7 @@ function About({
           </Button>
         </Row>
       </Section>
-    </>
+    </div>
   )
 }
 
@@ -593,29 +781,21 @@ export function SettingsPage({
   const [pending, setPending] = useState("")
   const [error, setError] = useState("")
   const [status, setStatus] = useState("")
-  const [release, setRelease] = useState<Release | null>()
   const change: Patch = (patch) => {
     setError("")
     setStatus("")
     void save(patch).catch((e) => setError(String(e)))
   }
-  async function run(name: string) {
+  async function run(name: string, data?: Record<string, unknown>) {
     if (pending || snap.demo) return
     setPending(name)
     setError("")
     setStatus("")
     try {
-      if (name === "check") {
-        setRelease(undefined)
-        setRelease(await action<Release | null>("check"))
-      } else if (name === "install") {
-        if (!release?.trusted) return
-        await action("install", { version: release.version })
-        setStatus(t("已启动安装程序。"))
-      } else {
-        await action(name)
-        if (name === "clear") setStatus(t("已清除全部电量历史。"))
-      }
+      await action(name, data)
+      if (name === "install") setStatus(t("已启动安装程序。"))
+      if (name === "predownload") setStatus(t("安装包已下载并通过校验。"))
+      if (name === "clear") setStatus(t("已清除全部电量历史。"))
     } catch (e) {
       setError(String(e))
     } finally {
@@ -639,11 +819,9 @@ export function SettingsPage({
       <Monitoring snap={snap} change={change} clear={() => void run("clear")} busy={!!pending} />,
     ],
     ["devices", t("设备识别"), <Identification snap={snap} change={change} />],
-    [
-      "about",
-      t("关于"),
-      <About snap={snap} change={change} run={run} pending={pending} release={release} />,
-    ],
+    ["ai", t("AI 服务"), <AISettings demo={snap.demo} />],
+    ["updates", t("更新"), <Updates snap={snap} change={change} run={run} pending={pending} />],
+    ["about", t("关于"), <About disabled={!!pending || snap.demo} run={run} />],
   ]
   return (
     <div className="flex w-full min-w-0 flex-col gap-3">

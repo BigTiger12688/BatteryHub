@@ -1,0 +1,297 @@
+//! A local named pipe exists only for a user-created external session.
+//! Only the desktop process owns hardware. No TCP listener or API key here.
+use super::{Result, external_alive, invoke, tools};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{self, BufRead, Write},
+    thread,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions},
+    runtime::{Builder, Runtime},
+    time::timeout,
+};
+const LIMIT: usize = 256 * 1024;
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|compare|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+fn pipe(token: &str) -> Result<String> {
+    if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("无效的任务编号".into());
+    }
+    Ok(format!(
+        r"\\.\pipe\BatteryHub-{:x}",
+        Sha256::digest(token.as_bytes())
+    ))
+}
+fn runtime() -> Result<Runtime> {
+    Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(|e| e.to_string())
+}
+async fn frame<T: tokio::io::AsyncRead + Unpin>(stream: &mut T, max: usize) -> io::Result<Value> {
+    let len = stream.read_u32().await? as usize;
+    if len > max {
+        return Err(io::Error::other("request too large"));
+    }
+    let mut bytes = vec![0; len];
+    stream.read_exact(&mut bytes).await?;
+    serde_json::from_slice(&bytes).map_err(io::Error::other)
+}
+async fn send<T: tokio::io::AsyncWrite + Unpin>(stream: &mut T, value: Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&value)?;
+    if bytes.len() > LIMIT {
+        return Err(io::Error::other("response too large"));
+    }
+    stream.write_u32(bytes.len() as u32).await?;
+    stream.write_all(&bytes).await?;
+    stream.flush().await
+}
+async fn serve(server: &mut NamedPipeServer, token: &str) -> io::Result<()> {
+    let message = frame(server, 16 * 1024).await?;
+    if message["task"] != token || !external_alive(token) {
+        return Err(io::Error::other("inactive task"));
+    }
+    let result = invoke(
+        token,
+        message["name"].as_str().unwrap_or(""),
+        message["args"].clone(),
+    );
+    let response = match result {
+        Ok(v) => json!({"value":v}),
+        Err(e) => json!({"error":e}),
+    };
+    send(server, response).await?;
+    server.read_u8().await?;
+    Ok(())
+}
+pub(super) fn start(token: String) -> Result<()> {
+    let path = pipe(&token)?;
+    let rt = runtime()?;
+    let mut server = {
+        let _guard = rt.enter();
+        ServerOptions::new()
+            .first_pipe_instance(true)
+            .reject_remote_clients(true)
+            .max_instances(1)
+            .create(path)
+            .map_err(|e| e.to_string())?
+    };
+    thread::Builder::new()
+        .name("device-assist".into())
+        .spawn(move || {
+            rt.block_on(async {
+                while external_alive(&token) {
+                    match timeout(Duration::from_secs(1), server.connect()).await {
+                        Err(_) => continue,
+                        Ok(Err(_)) => break,
+                        Ok(Ok(())) => {}
+                    }
+                    let _ = timeout(Duration::from_secs(8), serve(&mut server, &token)).await;
+                    let _ = server.disconnect();
+                }
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn request(token: &str, name: &str, args: Value) -> Result<Value> {
+    let path = pipe(token)?;
+    let value = runtime()?
+        .block_on(async {
+            timeout(Duration::from_secs(10), async {
+                let mut retries = 0;
+                let mut conn = loop {
+                    // Prohibit server impersonation by an unrelated local process.
+                    match ClientOptions::new()
+                        .security_qos_flags(0x100000)
+                        .open(&path)
+                    {
+                        Ok(v) => break v,
+                        Err(e) if e.raw_os_error() == Some(231) && retries < 20 => {
+                            retries += 1;
+                            tokio::time::sleep(Duration::from_millis(40)).await
+                        }
+                        Err(e) => return Err(e),
+                    }
+                };
+                send(&mut conn, json!({"task":token,"name":name,"args":args})).await?;
+                let value = frame(&mut conn, LIMIT).await?;
+                conn.write_u8(1).await?;
+                conn.flush().await?;
+                Ok::<_, io::Error>(value)
+            })
+            .await
+        })
+        .map_err(|_| "等待 BatteryHub 响应超时")?
+        .map_err(|_| "无法连接本机任务，请在 BatteryHub 重新复制提示词。")?;
+    if let Some(e) = value["error"].as_str() {
+        return Err(e.to_string());
+    }
+    Ok(value["value"].clone())
+}
+
+fn mcp_tools() -> Value {
+    let mut exposed = Vec::new();
+    for tool in tools().as_array().unwrap() {
+        let f = &tool["function"];
+        let mut schema = f["parameters"].clone();
+        schema["properties"]["task"] = json!({"type":"string","description":"Temporary task from the BatteryHub desktop prompt","pattern":"^[0-9a-f]{48}$"});
+        schema["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("task"));
+        exposed.push(json!({"name":f["name"],"description":f["description"],"inputSchema":schema}));
+    }
+    json!({"tools":exposed})
+}
+fn dispatch(msg: &Value) -> Option<Value> {
+    let id = msg.get("id")?;
+    let error = |code: i64, s: &str| {
+        Some(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":s}}))
+    };
+    if msg["jsonrpc"] != "2.0" {
+        return error(-32600, "Invalid request");
+    }
+    let params = &msg["params"];
+    let result = match msg["method"].as_str()? {
+        "initialize" => {
+            let version = params["protocolVersion"]
+                .as_str()
+                .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
+                .unwrap_or("2025-11-25");
+            json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"BatteryHub","version":env!("CARGO_PKG_VERSION")},"instructions":"Use only the task provided by the user. No tool enables or publishes rules."})
+        }
+        "ping" => json!({}),
+        "tools/list" => mcp_tools(),
+        "tools/call" => {
+            let Some(name) = params["name"].as_str() else {
+                return error(-32602, "Tool name required");
+            };
+            if !tools()
+                .as_array()?
+                .iter()
+                .any(|v| v["function"]["name"] == name)
+            {
+                return error(-32602, "Unknown tool");
+            }
+            let mut args = params["arguments"].clone();
+            let Some(Value::String(task)) = args.as_object_mut().and_then(|m| m.remove("task"))
+            else {
+                return error(-32602, "Task required");
+            };
+            let (text, failed) = match request(&task, name, args) {
+                Ok(v) => (v.to_string(), false),
+                Err(e) => (e, true),
+            };
+            json!({"isError":failed,"content":[{"type":"text","text":text}]})
+        }
+        _ => return error(-32601, "Method not found"),
+    };
+    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+
+fn line(input: &mut impl BufRead) -> Result<Option<String>> {
+    use std::io::Read;
+    let mut s = String::new();
+    if input
+        .take(65537)
+        .read_line(&mut s)
+        .map_err(|e| e.to_string())?
+        == 0
+    {
+        return Ok(None);
+    }
+    if s.len() > 65536 {
+        return Err("message too long".into());
+    }
+    Ok(Some(s.trim_start_matches('\u{feff}').trim().to_owned()))
+}
+pub fn cli(args: &[String]) -> Result<()> {
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    if args[0] == "mcp" {
+        if args.len() != 2 || args[1] != "--stdio" {
+            return Err(HELP.into());
+        }
+        while let Some(s) = line(&mut input)? {
+            let reply = match serde_json::from_str::<Value>(&s) {
+                Ok(message) => dispatch(&message),
+                Err(_) => Some(
+                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+                ),
+            };
+            if let Some(reply) = reply {
+                writeln!(out, "{reply}")
+                    .and_then(|_| out.flush())
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(());
+    }
+    if args
+        .get(1)
+        .is_some_and(|v| matches!(v.as_str(), "--help" | "help"))
+    {
+        return writeln!(out, "{HELP}").map_err(|e| e.to_string());
+    }
+    if args.len() < 3
+        || args[3..]
+            .iter()
+            .any(|a| !matches!(a.as_str(), "--json" | "--stdin"))
+    {
+        return Err(HELP.into());
+    }
+    let body = if args[3..].iter().any(|x| x == "--stdin") {
+        serde_json::from_str(&line(&mut input)?.ok_or("需要一行 JSON 参数")?)
+            .map_err(|e| e.to_string())?
+    } else {
+        json!({})
+    };
+    let result = request(&args[2], &args[1], body)?;
+    writeln!(out, "{result}").map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mcp_never_exposes_enable_or_credentials() {
+        let t = mcp_tools();
+        let exposed = t["tools"].as_array().unwrap();
+        assert_eq!(exposed.len(), 7);
+        for tool in exposed {
+            assert_ne!(tool["name"], "approve");
+            assert!(
+                tool["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("task"))
+            );
+        }
+        assert!(pipe("..").is_err());
+        assert!(dispatch(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
+    }
+    #[test]
+    fn scoped_pipe_connects_and_rejects_mutations() {
+        let mut s = super::super::Task::new(super::super::Draft {
+            target: json!({"name":"QA","vid":45}),
+            ..Default::default()
+        })
+        .unwrap();
+        let id = s.id.clone();
+        s.external = true;
+        *super::super::guard().unwrap() = Some(s);
+        start(id.clone()).unwrap();
+        assert_eq!(request(&id, "inspect", json!({})).unwrap()["name"], "QA");
+        assert!(request(&id, "approve", json!({})).is_err());
+        assert!(request(&id, "sample", json!({"percent":80})).is_err());
+        let answer=dispatch(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{"task":id}}})).unwrap();
+        assert_eq!(answer["result"]["isError"], false);
+        *super::super::guard().unwrap() = None;
+        assert!(request(&id, "status", json!({})).is_err());
+    }
+}

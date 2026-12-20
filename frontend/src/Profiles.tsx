@@ -313,10 +313,10 @@ function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; ch
   )
 }
 
-export function Profiles({ demo = false }: { demo?: boolean } = {}) {
-  return <Wizard key={String(demo)} demo={demo} />
+export function Profiles({ demo = false, importFirst=false }: { demo?: boolean; importFirst?:boolean } = {}) {
+  return <Wizard key={String(demo)} demo={demo} importFirst={importFirst} />
 }
-function Wizard({ demo }: { demo: boolean }) {
+function Wizard({ demo, importFirst }: { demo: boolean; importFirst:boolean }) {
   const desktop = isTauri(),
     locked = demo || !desktop
   const [saved, setSaved] = useState<RecordRow[]>([])
@@ -337,7 +337,7 @@ function Wizard({ demo }: { demo: boolean }) {
   const [packet, setPacket] = useState("")
   const [verified, setVerified] = useState<Reading>()
   const [confirm, setConfirm] = useState<Request>()
-  const [importing, setImporting] = useState(false)
+  const [importing, setImporting] = useState(importFirst)
   const [raw, setRaw] = useState("")
   const file = useRef<HTMLInputElement>(null)
   const wizard = useRef<HTMLElement>(null)

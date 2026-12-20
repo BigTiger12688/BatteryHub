@@ -8,8 +8,12 @@ Name "BatteryHub (Rust)"
 OutFile "..\dist\${BUNDLE}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\BatteryHub-Rust"
 InstallDirRegKey HKCU "${ARP}" "InstallLocation"
-VIProductVersion "${VERSION}.0"
+!ifndef NUMVERSION
+    !define NUMVERSION "${VERSION}.0"
+!endif
+VIProductVersion "${NUMVERSION}"
 VIAddVersionKey "ProductName" "BatteryHub"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "BatteryHub Windows Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "BatteryHub contributors, GPLv3+"

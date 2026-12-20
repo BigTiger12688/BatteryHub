@@ -1,7 +1,24 @@
 # Run with PowerShell 7 from a clean checkout on Windows.
 $ErrorActionPreference = 'Stop'
+
+function Get-InstallerNumericVersion([string]$Version) {
+    # NSIS stores each component of VS_FIXEDFILEINFO as an unsigned WORD.
+    # Keep the full channel suffix in display strings and artifact names.
+    $digits = '(?:0|[1-9][0-9]{0,8})'
+    if ($Version -cnotmatch "\A$digits\.$digits\.$digits(?:-(?:beta|rc)\.$digits)?\z") {
+        throw "Unsupported BatteryHub version: $Version"
+    }
+    $base = $Version.Split('-')[0]
+    foreach ($part in $base.Split('.')) {
+        if ([int]$part -gt 65535) { throw "NSIS version components cannot exceed 65535: $Version" }
+    }
+    return "$base.0"
+}
+
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    $version = (Get-Content -Raw Cargo.toml | Select-String -Pattern '(?m)^version = "([^"]+)"').Matches[0].Groups[1].Value
+    $numericVersion = Get-InstallerNumericVersion $version
     npm --prefix frontend ci --no-audit --no-fund
     if ($LASTEXITCODE) { throw "Frontend dependency installation failed" }
     npm --prefix frontend run build
@@ -15,7 +32,6 @@ try {
     cargo build --release --locked
     if ($LASTEXITCODE) { throw "Build failed" }
 
-    $version = (Get-Content -Raw Cargo.toml | Select-String -Pattern '(?m)^version = "([^"]+)"').Matches[0].Groups[1].Value
     $name = "BatteryHub-$version-windows-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())"
     $bundle = Join-Path 'dist' $name
     New-Item -Path $bundle -ItemType Directory -Force | Out-Null
@@ -33,7 +49,7 @@ try {
     $nsis += "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe"
     $builder = $nsis | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (!$builder) { throw "Install NSIS 3 to build the Windows installer" }
-    & $builder /V2 "/DVERSION=$version" "/DBUNDLE=$name" installer/BatteryHub.nsi
+    & $builder /V2 "/DVERSION=$version" "/DNUMVERSION=$numericVersion" "/DBUNDLE=$name" installer/BatteryHub.nsi
     if ($LASTEXITCODE) { throw "NSIS failed" }
     $setup = Join-Path 'dist' "$name-Setup.exe"
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()

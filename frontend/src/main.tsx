@@ -18,6 +18,8 @@ import {
   Square,
   X,
   Cable,
+  BookOpen,
+  UserRound,
 } from "lucide-react"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { isTauri } from "@tauri-apps/api/core"
@@ -26,7 +28,8 @@ import { type Settings, type Snapshot, call, action } from "./model"
 import { t, prepare } from "./i18n"
 import { Overview, Hover, Details } from "./Devices"
 import { History } from "./History"
-import { Profiles } from "./Profiles"
+import { Onboarding } from "./Onboarding"
+import { Help, Author } from "./Help"
 import { SettingsPage } from "./Settings"
 
 const win = isTauri() ? getCurrentWindow() : undefined
@@ -36,6 +39,8 @@ const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["history", "电量历史", ChartNoAxesCombined],
   ["profiles", "自定义设备", Cable],
+  ["help", "使用帮助", BookOpen],
+  ["author", "关于作者", UserRound],
   ["settings", "设置", Cog],
 ] as const
 type Page = (typeof pages)[number][0]
@@ -276,7 +281,9 @@ function App() {
             transition={{ duration: 0.16 }}
           >
             {page === "overview" && <Overview snap={snap} inspect={setInspect} />}
-            {page === "profiles" && <Profiles demo={snap.demo} />}
+            {page === "profiles" && <Onboarding demo={snap.demo} help={() => route("help")} />}
+            {page === "help" && <Help route={route} />}
+            {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
             {page === "settings" && <SettingsPage snap={snap} save={save} />}
           </motion.div>

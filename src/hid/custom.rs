@@ -17,8 +17,12 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
+mod assistant;
+mod catalog;
+pub use catalog::{activate_library, validate_library};
 
 type Result<T> = std::result::Result<T, String>;
+type Product = (u16, u16);
 const MAX_PROFILES: usize = 64;
 const MAX_IMPORT: usize = 8192;
 const MAX_STORE: u64 = 256 * 1024;
@@ -225,6 +229,7 @@ struct State {
     records: Vec<Record>,
     verified: BTreeSet<String>,
     cache: BTreeMap<String, (Instant, Device)>,
+    pending: BTreeMap<Product, assistant::Tested>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -285,17 +290,21 @@ fn decode_store(bytes: &[u8]) -> Result<State> {
 }
 
 fn persist(records: &[Record]) -> Result<()> {
-    let path = crate::monitor::data_dir();
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    let tmp = path.join(format!("profiles.{}.tmp", new_id()));
     let data = serde_json::to_vec_pretty(records).map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_STORE {
         return Err("配置过大".into());
     }
+    atomic_write("profiles.json", &data)
+}
+
+fn atomic_write(name: &str, data: &[u8]) -> Result<()> {
+    let path = crate::monitor::data_dir();
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    let tmp = path.join(format!("{name}.{}.tmp", new_id()));
     let mut file = fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
-    let written = file.write_all(&data).and_then(|_| file.sync_all());
+    let written = file.write_all(data).and_then(|_| file.sync_all());
     drop(file);
-    if let Err(e) = written.and_then(|_| fs::rename(&tmp, path.join("profiles.json"))) {
+    if let Err(e) = written.and_then(|_| fs::rename(&tmp, path.join(name))) {
         let _ = fs::remove_file(tmp);
         return Err(format!("保存配置失败。{e}"));
     }
@@ -315,6 +324,9 @@ fn new_id() -> String {
 /// Opt out of experimental probing even while the user's configuration is
 /// disabled. Deleting the saved profile releases this VID/PID.
 pub(super) fn configured(vid: u16, pid: u16) -> bool {
+    if catalog::reserved((vid, pid)) {
+        return true;
+    }
     if SAMPLING
         .lock()
         .map_or(true, |pair| *pair == Some((vid, pid)))
@@ -357,6 +369,7 @@ impl State {
         let next = self.replace(action, data)?;
         // A failed disk write must leave the previous binding and read intact.
         write(&next)?;
+        self.pending.clear();
         if let Some(id) = data["id"].as_str() {
             self.cache.remove(id);
             self.verified.remove(id);
@@ -443,6 +456,29 @@ struct Descriptor {
     handle: OwnedHandle,
     data: PHIDP_PREPARSED_DATA,
     caps: HIDP_CAPS,
+    release: u16,
+}
+
+struct ReportCaps {
+    values: Vec<HIDP_VALUE_CAPS>,
+    buttons: Vec<HIDP_BUTTON_CAPS>,
+}
+
+impl ReportCaps {
+    fn ids(&self, exclude_buttons: bool) -> Vec<u8> {
+        let mut usages: Vec<_> = self
+            .values
+            .iter()
+            .map(|cap| (cap.ReportID, cap.UsagePage))
+            .collect();
+        usages.extend(self.buttons.iter().map(|cap| {
+            (
+                cap.ReportID,
+                if exclude_buttons { 0 } else { cap.UsagePage },
+            )
+        }));
+        vendor_only(&usages)
+    }
 }
 impl Drop for Descriptor {
     fn drop(&mut self) {
@@ -469,6 +505,7 @@ impl Descriptor {
             handle,
             data,
             caps: Default::default(),
+            release: attr.VersionNumber,
         };
         if unsafe { HidP_GetCaps(data, &mut d.caps) } != HIDP_STATUS_SUCCESS
             || (d.caps.UsagePage, d.caps.Usage) != (info.usage_page(), info.usage())
@@ -479,6 +516,12 @@ impl Descriptor {
     }
 
     fn report_ids(&self, ty: HIDP_REPORT_TYPE) -> Vec<u8> {
+        self.fields(ty)
+            .map(|caps| caps.ids(false))
+            .unwrap_or_default()
+    }
+
+    fn fields(&self, ty: HIDP_REPORT_TYPE) -> Option<ReportCaps> {
         let c = &self.caps;
         let (mut n, mut m) = if ty == HidP_Input {
             (c.NumberInputValueCaps, c.NumberInputButtonCaps)
@@ -486,38 +529,29 @@ impl Descriptor {
             (c.NumberFeatureValueCaps, c.NumberFeatureButtonCaps)
         };
         if n > 1024 || m > 1024 {
-            return vec![];
+            return None;
         }
-        let mut usages = Vec::with_capacity(usize::from(n) + usize::from(m));
+        let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(n)];
+        let mut buttons = vec![HIDP_BUTTON_CAPS::default(); usize::from(m)];
         if n != 0 {
-            let mut v = vec![HIDP_VALUE_CAPS::default(); usize::from(n)];
             // SAFETY: capacities match the supplied lengths, the descriptor
             // outlives both calls and truncated counts are bounded by Vec.
-            if unsafe { HidP_GetValueCaps(ty, v.as_mut_ptr(), &mut n, self.data) }
+            if unsafe { HidP_GetValueCaps(ty, values.as_mut_ptr(), &mut n, self.data) }
                 != HIDP_STATUS_SUCCESS
             {
-                return vec![];
+                return None;
             }
-            usages.extend(
-                v.iter()
-                    .take(usize::from(n))
-                    .map(|cap| (cap.ReportID, cap.UsagePage)),
-            );
+            values.truncate(usize::from(n));
         }
         if m != 0 {
-            let mut v = vec![HIDP_BUTTON_CAPS::default(); usize::from(m)];
-            if unsafe { HidP_GetButtonCaps(ty, v.as_mut_ptr(), &mut m, self.data) }
+            if unsafe { HidP_GetButtonCaps(ty, buttons.as_mut_ptr(), &mut m, self.data) }
                 != HIDP_STATUS_SUCCESS
             {
-                return vec![];
+                return None;
             }
-            usages.extend(
-                v.iter()
-                    .take(usize::from(m))
-                    .map(|cap| (cap.ReportID, cap.UsagePage)),
-            );
+            buttons.truncate(usize::from(m));
         }
-        vendor_only(&usages)
+        Some(ReportCaps { values, buttons })
     }
 
     fn read(&self, layout: &Layout, input: bool) -> Result<Vec<u8>> {
@@ -628,6 +662,7 @@ fn list_candidates(api: &HidApi) -> Value {
         }
         out.push(json!({
             "vid":key.0,"pid":key.1,"usagePage":key.2,"usage":key.3,
+            "release":d.release,
             "name":product(c,"USB HID"), "input":input,"feature":feature,
             "inputIds":ins,"featureIds":features, "ambiguous":duplicates.contains(&key)
         }));
@@ -641,6 +676,14 @@ fn read_report(
     input: bool,
     permission: impl FnOnce() -> bool,
 ) -> Result<Vec<u8>> {
+    let (c, desc) = open_report(api, layout)?;
+    if !permission() || blocked(c) {
+        return Err("设备已被忽略或配置已变更".into());
+    }
+    desc.read(layout, input)
+}
+
+fn open_report<'a>(api: &'a HidApi, layout: &Layout) -> Result<(&'a DeviceInfo, Descriptor)> {
     layout.validate()?;
     if super::ignored(layout.vid, layout.pid) {
         return Err("设备已被忽略，请先在设置中恢复读取".into());
@@ -655,10 +698,7 @@ fn read_report(
         return Err("多个接口同时匹配，请仅连接一台目标设备".into());
     }
     let desc = Descriptor::open(c).ok_or("无法检查设备描述符")?;
-    if !permission() || blocked(c) {
-        return Err("设备已被忽略或配置已变更".into());
-    }
-    desc.read(layout, input)
+    Ok((c, desc))
 }
 
 fn read_one(api: &HidApi, record: &Record) -> Result<Device> {
@@ -892,7 +932,8 @@ pub fn poll() -> Vec<Device> {
             .collect::<Vec<_>>())
     })
     .unwrap_or_default();
-    if !due.is_empty() {
+    let official = catalog::enabled();
+    if !due.is_empty() || !official.is_empty() {
         due.sort_by_key(|v| v.0);
         let deadline = Instant::now() + Duration::from_millis(1750);
         let _ = bounded(move |api| {
@@ -908,10 +949,11 @@ pub fn poll() -> Vec<Device> {
                     Ok(())
                 })?;
             }
+            catalog::poll(api, &official, started, deadline);
             Ok(())
         });
     }
-    with_state(|s| {
+    let mut rows: Vec<Device> = with_state(|s| {
         Ok(s.records
             .iter()
             .filter(|r| r.enabled)
@@ -927,12 +969,23 @@ pub fn poll() -> Vec<Device> {
             })
             .collect())
     })
-    .unwrap_or_default()
+    .unwrap_or_default();
+    rows.extend(catalog::visible());
+    rows
 }
 
 /// Local desktop bridge. validate and preview are pure and safe in demo mode.
 pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
+        "official" => catalog::list(),
+        "toggleOfficial" => catalog::toggle(&data),
+        "export" => with_state(|s| {
+            Ok(json!(
+                s.lookup(data["id"].as_str().ok_or("请先选择设备")?)?
+                    .profile
+            ))
+        }),
+        "inspect" | "auto" | "observe" | "test" | "approve" => assistant::command(action, data),
         "validate" => Ok(json!(parse_profile(&data)?)),
         "preview" => {
             let p = parse_profile(&data)?;

@@ -2,14 +2,16 @@
 
 [![Windows 构建与测试](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml/badge.svg)](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)
 
-**0.5.1 · Windows x64**　把鼠标移到系统托盘的电池图标上，就能查看鼠标、键盘、耳机、手柄和无线麦克风的电量。打开主窗口，可按设备查看历史、设置提醒，或为尚未适配的 USB 设备添加只读规则。
+**0.6.0 开发版 · Windows x64**　把鼠标移到系统托盘的电池图标上，就能查看鼠标、键盘、耳机、手柄和无线麦克风的电量。打开主窗口，可按设备查看历史、设置提醒，或为尚未适配的 USB 设备添加只读规则。
+
+[使用帮助](docs/help.md)　·　[自定义设备](docs/custom-devices.md)　·　[内置 AI 配置](docs/ai.md)　·　[本机 AI 客户端 Skill](skills/batteryhub/SKILL.md)　·　[软件与设备库更新](docs/update.md)
 
 ![BatteryHub 设备总览](docs/dashboard.png)
 
 ## 下载与启动
 
-1. 从 [GitHub 发布页](https://github.com/BigTiger12688/BatteryHub/releases)下载所需版本。也可登录 GitHub，选择一次通过的 [Windows 构建](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)，在 **Artifacts** 下载 `BatteryHub-Windows-x64` 并解压。
-2. **安装版**运行 `BatteryHub-0.5.1-windows-x64-Setup.exe`，仅为当前用户安装。**便携版**解压 `BatteryHub-0.5.1-windows-x64.zip` 后运行 `BatteryHub.exe`。两者均需 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，系统缺少时请安装 Evergreen Runtime。运行成品无需安装 Rust 或 Node.js。
+1. 当前为开发版本，未发布正式版。登录 GitHub，选择一次通过的 [Windows 构建](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)，在 **Artifacts** 下载 `BatteryHub-Windows-x64` 并解压。
+2. **安装版**运行 `BatteryHub-0.6.0-windows-x64-Setup.exe`，仅为当前用户安装。**便携版**解压 `BatteryHub-0.6.0-windows-x64.zip` 后运行 `BatteryHub.exe`。两者均需 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，系统缺少时请安装 Evergreen Runtime。运行成品无需安装 Rust 或 Node.js。
 3. 启动后自动扫描，常规设备默认每 60 秒刷新一次。可点击「刷新」立即读取。只想体验界面时，在程序目录运行 `.\BatteryHub.exe --demo`，使用模拟数据，不访问外设或改写个人监控记录。
 
 ## 托盘与外观
@@ -40,11 +42,10 @@
 
 ## 添加自定义设备
 
-从「添加设备」或左侧的「自定义设备」进入。向导仅支持厂商自定义的 **USB HID Feature** 和 **HID Input** 报告，使用 Windows 的 `GetFeature` 或 `GetInputReport` 读取。设备若只会主动推送数据，或必须先发送厂商命令，可能无法通过向导适配。
-
-1. 接入接收器，打开「自定义设备」，在自动扫描的列表里点选设备。同一型号的接口会合并。已有同型号规则也可点「导入配置」，直接进入验证。
-2. 输入设备屏幕或厂商软件显示的百分比，点「读取并比对」。等电量发生变化后再比对一次。每次确认后最多只读 12 份符合条件的报告。找到唯一匹配时，向导会自动填好电量位置和换算参数。
-3. 选择「保存并测试」并核对读数，准确后再启用监测。找不到唯一匹配时，可使用「高级设置」按厂商的协议填写规则。
+1. 先查看「设备总览」。已有读数时，无需添加规则。找不到 USB 外设时，打开「自定义设备」，接入接收器并点「自动识别」。
+2. 如果没有确定的读数，可用「厂商软件比对」，或输入屏幕上看到的电量。等电量变化后再次比对。暂停任务会在本机保留进度 7 天。
+3. 也可使用[内置 AI](docs/ai.md)，或点「我的 AI 客户端」复制一次提示词给能执行本机命令的客户端。外部工具通过临时任务调用本机 CLI 或 MCP，候选和试读结果会回到 BatteryHub。无需自建服务。
+4. 在软件中核对真实读数，点击「确认并加入监测」。已有规则可「导入配置」，详细参数在「高级管理」。自定义规则目前限于可直接查询的 USB HID Feature / Input 报告。需要发送厂商命令或设备不提供电量时，请参考[使用帮助](docs/help.md)。
 
 下列配置使用虚构设备编号，只用于模拟解析。完整步骤、字段和限制见 [GitHub 教程](docs/custom-devices.md)。
 
@@ -62,7 +63,10 @@
 | 设置 → 监控与提醒 | 常规轮询间隔 5 至 3600 秒。还可设置充满提醒、续航不足 8 小时提醒，以及兼容蓝牙手柄的闲置断开时间。 |
 | 设备详情 | 可跟随全局阈值、自定义三档或仅静音此设备的低电提醒。充电目标可设 1% 至 99%，只提醒，不控制充电。部分设备还会显示电池健康度、左右耳及充电盒的分项读数。 |
 | 电量历史 | 查看 24 小时、7 天或 30 天曲线、充电记录和续航估计。通常每 30 分钟记录一次有效电量，充电状态变化时最短间隔 60 秒。数据不足时不推算续航。 |
-| 设置 → 关于 | 打开数据目录、查看诊断、申请设备支持或检查更新。可选每天检查，默认关闭。未内置发布公钥的构建仅提供手动下载。详见[签名与更新说明](docs/update.md)。 |
+| 设置 → AI 服务 | 配置和测试兼容 Chat Completions 工具调用的服务，密钥由当前 Windows 用户加密保存。 |
+| 设置 → 更新 | 分别检查 GitHub 软件和设备库。新配置默认每 24 小时检查一次，自动应用已验证的设备库。软件预下载默认关闭，安装需要确认。详见[签名与更新说明](docs/update.md)。 |
+| 设置 → 关于 | 打开数据目录、查看诊断、申请设备支持。 |
+| 使用帮助、关于作者 | 离线搜索本机帮助，了解开发初衷，按需打开项目与作者主页。 |
 
 ## 支持范围
 
@@ -95,7 +99,7 @@
 
 安装版和便携版共享 `%LOCALAPPDATA%\BatteryHub-Rust\`。`settings.json` 保存偏好，`known.json` 保存设备列表，`history.json` 保存电量历史，`profiles.json` 保存自定义设备。供其他状态栏读取的 `status.json` 在正常退出时移除。卸载会保留个人配置和历史。
 
-诊断报告位于 `%TEMP%\BatteryHub-Rust-dump.txt`。分享前请检查设备名称和标识。程序不会自动提交诊断报告。检查更新、查看在线教程或反馈问题时会访问 GitHub。
+诊断报告位于 `%TEMP%\BatteryHub-Rust-dump.txt`。分享前请检查设备名称和标识。程序不会自动提交诊断报告。检查更新、查看在线教程或反馈问题时会访问 GitHub。内置帮助无需联网。使用模型测试或分析会联系你配置的服务，可能产生费用。分析时所选设备的接口信息、候选电量和备注会提供给该服务。只把带临时授权的提示词交给可信客户端。
 
 ## 从源码构建
 
