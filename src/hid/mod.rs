@@ -231,6 +231,9 @@ fn poll(tx: mpsc::Sender<Device>) {
     let Ok(api) = HidApi::new() else { return };
     safety::inventory(&api);
     events::sync_receivers(&api);
+    gaming::sync_handles(&api);
+    keyboards::sync_receivers(&api);
+    mice::track_vaxee(&api, &tx);
     for info in api.device_list() {
         if !blocked(info)
             && matched(info.vendor_id(), info.product_id())

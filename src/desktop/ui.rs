@@ -170,7 +170,9 @@ impl App {
             c.button([210, 478, 52, 26], "▼", false, Action::Scroll(1));
         }
         c.round(290, 76, 530, 440, 15, p.panel);
-        if self.page == Action::Mixer {
+        if self.page == Action::Catalog {
+            self.catalog(c)
+        } else if self.page == Action::Mixer {
             self.mixer(c)
         } else if self.page == Action::Compare {
             self.compare(c, offset)
@@ -695,6 +697,79 @@ impl App {
             p.muted,
             LEFT,
         );
+    }
+    // Keyboard reference adapted from upstream hotkey_model.h (GPL-3.0-or-later).
+    pub(super) fn shortcuts(&self) -> Vec<(&'static str, &'static str, &'static str)> {
+        let query = self.search.to_lowercase();
+        include_str!("../lang/shortcuts.tsv")
+            .lines()
+            .filter(|line| {
+                query
+                    .split_whitespace()
+                    .all(|q| line.to_lowercase().contains(q))
+            })
+            .filter_map(|line| {
+                let (keys, rest) = line.split_once('\t')?;
+                let (description, app) = rest.split_once('\t')?;
+                Some((keys, description, app))
+            })
+            .collect()
+    }
+    fn catalog(&self, c: &mut Canvas) {
+        let p = c.palette;
+        let rows = self.shortcuts();
+        c.text(
+            [314, 89, 364, 34],
+            self.t("系统与应用快捷键", "Keyboard shortcuts"),
+            18,
+            true,
+            p.ink,
+            LEFT,
+        );
+        c.button([687, 91, 48, 29], "▲", false, Action::CatalogScroll(-8));
+        c.button([746, 91, 48, 29], "▼", false, Action::CatalogScroll(8));
+        c.round(314, 129, 480, 32, 7, p.tint);
+        c.text(
+            [325, 129, 398, 32],
+            if self.search.is_empty() {
+                self.t(
+                    "输入组合键、应用名或英文关键词",
+                    "Type a shortcut, app or keyword",
+                )
+            } else {
+                &self.search
+            },
+            14,
+            false,
+            p.accent,
+            LEFT,
+        );
+        c.text(
+            [720, 129, 60, 32],
+            &rows.len().to_string(),
+            13,
+            true,
+            p.muted,
+            RIGHT,
+        );
+        for (i, (keys, description, app)) in rows
+            .into_iter()
+            .skip(self.search_offset)
+            .take(8)
+            .enumerate()
+        {
+            let y = 168 + i as i32 * 42;
+            c.text([315, y, 257, 20], keys, 13, true, p.ink, LEFT);
+            c.text([588, y, 205, 20], app, 12, true, p.accent, RIGHT);
+            c.text(
+                [315, y + 19, 480, 20],
+                description,
+                12,
+                false,
+                p.muted,
+                LEFT,
+            );
+        }
     }
     fn mixer(&self, c: &mut Canvas) {
         let p = c.palette;

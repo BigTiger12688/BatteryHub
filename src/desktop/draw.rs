@@ -395,6 +395,8 @@ impl App {
                     cv.focus = self.focus;
                     self.dashboard(&mut cv);
                     self.hits = std::mem::take(&mut cv.hits);
+                } else if hwnd == self.tip {
+                    self.tip_content(&mut cv);
                 } else if hwnd == self.media_window {
                     cv.fill(0, 0, w, h, cv.palette.panel);
                     self.media_content(&mut cv, (h as f32 / sc).round() as i32);
@@ -407,6 +409,9 @@ impl App {
                     );
                     if hwnd == self.strip {
                         self.strip_hits = std::mem::take(&mut cv.hits)
+                    } else {
+                        self.mirror_hits
+                            .insert(hwnd as usize, std::mem::take(&mut cv.hits));
                     }
                 }
             }

@@ -87,6 +87,16 @@ impl App {
                 );
                 return;
             }
+            if self.binding(id) != (mods, k as u32) {
+                let ok = unsafe { RegisterHotKey(self.window, 99, mods | MOD_NOREPEAT, k as u32) };
+                if ok == 0 {
+                    self.notify("BatteryHub", self.t("快捷键冲突", "Hotkey unavailable"));
+                    return;
+                }
+                unsafe {
+                    UnregisterHotKey(self.window, 99);
+                }
+            }
             self.monitor
                 .settings
                 .shortcuts
@@ -141,8 +151,50 @@ impl App {
                 false,
             );
         }
+        keys.sep();
+        keys.item(410, t("选择轮换的输出设备…", "Choose outputs…"), false);
+        keys.item(411, t("选择轮换的输入设备…", "Choose inputs…"), false);
+        keys.item(
+            409,
+            t("搜索系统和应用快捷键…", "Search keyboard shortcuts…"),
+            false,
+        );
         keys.item(408, t("恢复默认快捷键", "Reset shortcuts"), false);
         keys
+    }
+    pub(super) fn cycle_menu(&mut self, input: bool) {
+        let list = crate::audio::endpoints(input);
+        loop {
+            let menu = Menu::new();
+            let selected = &self.settings().cycle[input as usize];
+            menu.item(
+                1,
+                self.t("全部可用设备", "All available devices"),
+                selected.is_empty(),
+            );
+            menu.sep();
+            for (i, d) in list.iter().enumerate() {
+                let position = selected.iter().position(|s| s == &d.id);
+                let name =
+                    position.map_or_else(|| d.name.clone(), |n| format!("{}. {}", n + 1, d.name));
+                menu.item(i + 2, &name, position.is_some())
+            }
+            let choice = menu.show(self.window);
+            let selected = &mut self.monitor.settings.cycle[input as usize];
+            if choice == 0 {
+                break;
+            }
+            if choice == 1 {
+                selected.clear();
+                break;
+            }
+            let Some(d) = list.get(choice - 2) else { break };
+            if selected.contains(&d.id) {
+                selected.retain(|v| v != &d.id)
+            } else {
+                selected.push(d.id.clone())
+            }
+        }
     }
     pub(super) fn assign(&mut self, action: usize) {
         if action >= 6 {

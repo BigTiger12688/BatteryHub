@@ -96,7 +96,18 @@ impl App {
             return;
         }
         if id == 4 || id == 5 {
-            let list = crate::audio::endpoints(id == 5);
+            let mut list = crate::audio::endpoints(id == 5);
+            let order = &self.settings().cycle[id - 4];
+            if !order.is_empty() {
+                list.retain(|x| order.contains(&x.id));
+                list.sort_by_key(|x| order.iter().position(|a| a == &x.id));
+            }
+            if list.len() < 2 {
+                self.notify(
+                    "BatteryHub",
+                    self.t("至少需要两个已连接的设备", "Connect two or more devices"),
+                );
+            }
             if list.len() > 1 {
                 let index = list
                     .iter()
@@ -694,7 +705,10 @@ impl App {
                 64 => self.check_updates(true),
                 65 => s.auto_update = !s.auto_update,
                 401..=407 => self.assign(id - 400),
+                409 => self.action(Action::Catalog),
+                410 | 411 => self.cycle_menu(id == 411),
                 408 => {
+                    s.cycle = Default::default();
                     s.shortcuts.clear();
                     self.bind_keys()
                 }

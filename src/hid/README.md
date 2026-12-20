@@ -38,6 +38,16 @@
 | AKG、Alienware、Audeze、ENDORFY、Turtle Beach | N9 Hybrid、AW920H、Maxwell、Viro Wireless、Stealth 700 Gen 3 | [race.rs](sound_pad/race.rs) 使用原生 USB 控制报告并重组分片。 |
 | 其他耳机与麦克风 | AULA、MCHOSE、XIBERIA、ATK、VGN、Poly、MAONO、Fractal、ROCCAT、MOONDROP 等 | [blk.rs](sound_pad/blk.rs) 和 [audio.rs](sound_pad/audio.rs) 校验产品、报告与应答。个别型号只能显示充电状态或分档电量。 |
 
+## 键鼠协议与实验性识别
+
+[键鼠驱动清单](../../docs/driver-input.tsv) 按上游源文件记录对应的 Rust 模块、移植状态和已知限制。`ported` 表示已实现主要读取流程，`partial` 表示部分变体、报告布局或回退流程有差异。具体硬件仍需实测。
+
+- [shared.rs](shared.rs) 包含荣源键鼠双槽、RAWM 分片和多个共用协议。3151 接收器仅在键盘槽空闲时查询鼠标型号。单独的 [rapoo.rs](rapoo.rs) 区分 VT 系列被动上报和 VT3SE 双接口查询。
+- [boards.rs](boards.rs)、[gaming.rs](gaming.rs) 和 [special.rs](special.rs) 处理 SONiX、NuPhy、Wobkey、Pulsar、Bloody、Finalmouse、Zowie 等设备及其专用接口。
+- [voltage_charge.rs](voltage_charge.rs) 处理罗技电压读数。PRO X Wireless 按充电阶段选择电压曲线，避免把接上线缆后的电压跃升直接当作电量增加。
+- [safety.rs](safety.rs) 处理忽略列表和固件升级接口，在普通枚举时记录未识别的无线键鼠。仅查看该列表不会额外查询设备。
+- [autodetect.rs](autodetect.rs) 的实验性识别默认关闭。启用后仅在已知报告布局上尝试查询，跳过黑名单和有歧义的接口，在多次失败后延长间隔。成功匹配的 VID、PID 和协议名保存在数据目录的 `hid-families.tsv`。罗技未列出的型号由 HID++ 模块单独处理，避免混用其他厂商的命令。厂商自定义接口即便形状相同也可能含义不同。
+
 ## 验证与复测
 
 Windows 实机验证了 Dragonfly F2 Master+ 的电量与离线回复，以及 Keychron Link 接收器对 [Keychron Q10 Max ANSI](https://github.com/Keychron/qmk_firmware/blob/wireless_playground/keyboards/keychron/q10_max/ansi_encoder/info.json) 的识别与电量读取。其他型号尚未逐一使用实物验证。测试用例覆盖上游公开的捕获样本和按协议构造的边界输入。默认单元测试无需连接设备。

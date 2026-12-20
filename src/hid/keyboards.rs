@@ -70,28 +70,48 @@ fn evision_decode(r: &[u8], seq: [u8; 2]) -> Option<Reading> {
     }
 }
 
+type Cached = (Instant, Option<Reading>);
+static LAST: Mutex<BTreeMap<String, Cached>> = Mutex::new(BTreeMap::new());
+pub(super) fn sync_receivers(api: &HidApi) {
+    if let Ok(mut last) = LAST.lock()
+        && !last.is_empty()
+    {
+        let present: std::collections::BTreeSet<_> = api
+            .device_list()
+            .filter(|c| !super::blocked(c))
+            .map(|c| opaque(c.path().to_bytes()))
+            .collect();
+        last.retain(|path, _| present.contains(path));
+    }
+}
+
 pub(super) fn evision(d: &HidDevice, info: &DeviceInfo, sub: u8) -> Option<Reading> {
     static SEQUENCE: AtomicU16 = AtomicU16::new(1);
-    static LAST: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
-    // Frequent requests can keep these keyboards awake. Leave stale display
-    // handling to the cache so these gaps cannot generate false history.
-    if matches!(info.product_id(), 0x5088 | 0x1012 | 0x305F) {
-        let key = opaque(info.path().to_bytes());
-        let mut last = LAST.lock().ok()?;
-        last.retain(|_, time| time.elapsed() < Duration::from_secs(600));
-        if last.contains_key(&key) {
-            return None;
-        }
-        last.insert(key, Instant::now());
+    // Frequent requests can keep these keyboards awake. Cache success for
+    // ten minutes and back off for 30 seconds after an unanswered request.
+    let key = matches!(
+        (info.vendor_id(), info.product_id()),
+        (0x320F, 0x5088) | (0x373B, 0x1012 | 0x305F)
+    )
+    .then(|| opaque(info.path().to_bytes()));
+    if let Some(key) = &key
+        && let Some((time, value)) = LAST.lock().ok()?.get(key)
+        && time.elapsed() < Duration::from_secs(if value.is_some() { 600 } else { 30 })
+    {
+        return *value;
     }
     let seq = SEQUENCE
         .fetch_add(1, Ordering::Relaxed)
         .max(1)
         .to_le_bytes();
     let req = [4, seq[0], seq[1], 0x1A, sub];
-    query(d, &req, if sub == 6 { 2500 } else { 1000 }, |r| {
+    let reading = query(d, &req, if sub == 6 { 2500 } else { 1000 }, |r| {
         evision_decode(r, seq)
-    })
+    });
+    if let Some(key) = key {
+        LAST.lock().ok()?.insert(key, (Instant::now(), reading));
+    }
+    reading
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
@@ -121,15 +141,26 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         (0x320F | 0x373B, (0xFF1C, 0x92)) if i >= 32 && o >= 32 => {
             let raw = product(info, "");
             let (name, sub) = evision_model(pid, &raw)?;
-            let r = evision(&open()?, info, sub)?;
+            if vid == 0x373B && (i, o) != (64, 64) {
+                return None;
+            }
+            let r = evision(&open()?, info, sub);
             let kind = if pid == 0x226F { "mouse" } else { "keyboard" };
             let canonical = if pid == 0x5055 { 0x5088 } else { pid };
-            Some(r.device(
-                format!("evision:{canonical:04X}"),
-                name,
-                kind,
-                pid == 0x5055,
-            ))
+            let key = format!("evision:{canonical:04X}");
+            let wired = pid == 0x5055;
+            if let Some(r) = r {
+                return Some(r.device(key, name, kind, wired));
+            }
+            (kind == "keyboard").then(|| Device {
+                key,
+                name: name.into(),
+                kind: kind.into(),
+                asleep: true,
+                grace_sec: 1800,
+                via: if wired { super::CABLE } else { super::WIRELESS }.into(),
+                ..Device::default()
+            })
         }
         (0x056D, (0xFF00, 1)) if info.interface_number() == 1 && i == 64 && o == 64 && f == 0 => {
             let r = query(&open()?, &[0x0A, 5], 500, |r| {

@@ -275,7 +275,7 @@ fn m_status(r: &[u8], id: u8, vid: u16, pid: u16) -> Option<(Reading, bool)> {
     Some((Reading::new(pct, charging)?, r[10] == 255 && charging))
 }
 
-fn mchose(d: &HidDevice, vid: u16, pid: u16, size:usize) -> Option<Option<(Reading, bool)>> {
+fn mchose(d: &HidDevice, vid: u16, pid: u16, size: usize) -> Option<Option<(Reading, bool)>> {
     for id in [0x12, 0x11] {
         if vid == 0x0BDA && id != 0x11 {
             continue;
@@ -283,18 +283,30 @@ fn mchose(d: &HidDevice, vid: u16, pid: u16, size:usize) -> Option<Option<(Readi
         let mut req = vec![0xFF; size];
         req[0] = id;
         req[1] = 0xF9;
-        let mut asleep=false;
+        let mut asleep = false;
         for attempt in 0..5 {
-            if attempt>0{thread::sleep(Duration::from_millis(100));}
-            let Some(r)=feature(d,size,&req,120) else{continue;};
-            if let Some(value)=m_status(&r,id,vid,pid){return Some(Some(value));}
-            if r.len()>=13 && r.starts_with(&[id,0xf9]){
-                let pair=!u16::from_le_bytes([r[2],r[3]]);
-                let model=!u16::from_le_bytes([r[4],r[5]]);
-                asleep|=r[2..13].iter().all(|v|*v==255) || (vid==0x0bda && matches!(pair,1|0x0bda) && model==pid && r[11]==255);
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(100));
+            }
+            let Some(r) = feature(d, size, &req, 120) else {
+                continue;
+            };
+            if let Some(value) = m_status(&r, id, vid, pid) {
+                return Some(Some(value));
+            }
+            if r.len() >= 13 && r.starts_with(&[id, 0xf9]) {
+                let pair = !u16::from_le_bytes([r[2], r[3]]);
+                let model = !u16::from_le_bytes([r[4], r[5]]);
+                asleep |= r[2..13].iter().all(|v| *v == 255)
+                    || (vid == 0x0bda
+                        && matches!(pair, 1 | 0x0bda)
+                        && model == pid
+                        && r[11] == 255);
             }
         }
-        if asleep{return Some(None);}
+        if asleep {
+            return Some(None);
+        }
     }
     None
 }
@@ -313,13 +325,27 @@ pub(super) fn interpolate(mv: u16, table: &[(u16, u8)]) -> u8 {
     table.last().map_or(0, |x| x.1)
 }
 
-fn final_level(mv:u16)->u8{
-    if mv<=3000{return 0;}
-    if mv<3620{return (0.2+4.8*f64::from(mv-3000)/620.).round() as u8;}
-    interpolate(mv,&[(3620,5),(3660,10),(3740,25),(3880,50),(4170,75),(4380,100)])
+fn final_level(mv: u16) -> u8 {
+    if mv <= 3000 {
+        return 0;
+    }
+    if mv < 3620 {
+        return (0.2 + 4.8 * f64::from(mv - 3000) / 620.).round() as u8;
+    }
+    interpolate(
+        mv,
+        &[
+            (3620, 5),
+            (3660, 10),
+            (3740, 25),
+            (3880, 50),
+            (4170, 75),
+            (4380, 100),
+        ],
+    )
 }
 
-fn finalmouse(d: &HidDevice, ulx: bool) -> Option<Option<(Reading,bool)>> {
+fn finalmouse(d: &HidDevice, ulx: bool) -> Option<Option<(Reading, bool)>> {
     let (out, input, first) = if ulx { (4, 5, 21) } else { (1, 2, 57) };
     for command in [first, 96] {
         d.write(&[out, 2, 0x80 | command, 0]).ok()?;
@@ -333,15 +359,19 @@ fn finalmouse(d: &HidDevice, ulx: bool) -> Option<Option<(Reading,bool)>> {
             return None;
         }
         let data = r.get(4..(4 + usize::from(r[3].min(r[1] - 2))).min(r.len()))?;
-        let voltage=|raw:[u8;2]|{
-            let n=u16::from_le_bytes(raw);
-            if (1..5000).contains(&n){Some(n)}else{None}
+        let voltage = |raw: [u8; 2]| {
+            let n = u16::from_le_bytes(raw);
+            if (1..5000).contains(&n) {
+                Some(n)
+            } else {
+                None
+            }
         };
         match r[2] {
-            5 if data.len() >= 2 => mv = voltage([data[0],data[1]]).unwrap_or(mv),
+            5 if data.len() >= 2 => mv = voltage([data[0], data[1]]).unwrap_or(mv),
             38 if data.len() >= 3 && data[0] <= 100 => {
                 soc = Some(data[0]);
-                mv = voltage([data[1],data[2]]).unwrap_or(mv);
+                mv = voltage([data[1], data[2]]).unwrap_or(mv);
             }
             37 => charge = Some(data[0] == 1),
             36 => linked = Some(data[0] != 0),
@@ -349,24 +379,34 @@ fn finalmouse(d: &HidDevice, ulx: bool) -> Option<Option<(Reading,bool)>> {
         }
         (charge.is_some() && (soc.is_some() || (ulx && mv > 0))).then_some(())
     });
-    if soc.is_none() && mv==0{return (linked==Some(false)).then_some(None);}
-    let level=soc.unwrap_or_else(||final_level(mv));
-    Some(Some((Reading::new(level, charge.unwrap_or_default())?.voltage(mv),soc.is_none())))
+    if soc.is_none() && mv == 0 {
+        return (linked == Some(false)).then_some(None);
+    }
+    let level = soc.unwrap_or_else(|| final_level(mv));
+    Some(Some((
+        Reading::new(level, charge.unwrap_or_default())?.voltage(mv),
+        soc.is_none(),
+    )))
 }
 
 #[derive(Default)]
-struct Trend{point:Option<u16>,charging:bool}
-impl Trend{
-    fn update(&mut self,mv:u16)->bool{
-        let Some(last)=self.point else{
-            self.charging=mv>=4250;self.point=Some(mv);return self.charging;
+struct Trend {
+    point: Option<u16>,
+    charging: bool,
+}
+impl Trend {
+    fn update(&mut self, mv: u16) -> bool {
+        let Some(last) = self.point else {
+            self.charging = mv >= 4250;
+            self.point = Some(mv);
+            return self.charging;
         };
-        if self.charging{
-            self.charging=mv.saturating_add(20)>last;
-            self.point=Some(if self.charging{last.max(mv)}else{mv});
-        }else{
-            self.charging=mv>=last.saturating_add(50);
-            self.point=Some(if self.charging{mv}else{last.min(mv)});
+        if self.charging {
+            self.charging = mv.saturating_add(20) > last;
+            self.point = Some(if self.charging { last.max(mv) } else { mv });
+        } else {
+            self.charging = mv >= last.saturating_add(50);
+            self.point = Some(if self.charging { mv } else { last.min(mv) });
         }
         self.charging
     }
@@ -394,19 +434,25 @@ fn zowie(mv: u16, pct: u8, cable: bool) -> Option<Reading> {
     Some(Reading::new(level, cable)?.voltage(mv))
 }
 
-fn receiver_key(path:&str)->Option<String>{
-    let path=path.to_ascii_lowercase();
-    let mut fields=path.split('#');
-    let hw=fields.nth(1)?;
-    let hw=hw.split_once("&col").map_or(hw,|p|p.0);
-    let instance=fields.next()?.rsplit_once('&')?.0;
+fn receiver_key(path: &str) -> Option<String> {
+    let path = path.to_ascii_lowercase();
+    let mut fields = path.split('#');
+    let hw = fields.nth(1)?;
+    let hw = hw.split_once("&col").map_or(hw, |p| p.0);
+    let instance = fields.next()?.rsplit_once('&')?.0;
     Some(format!("{hw}#{instance}"))
 }
 fn endpoint(api: &HidApi, info: &DeviceInfo) -> Option<Option<Reading>> {
-    let key=receiver_key(info.path().to_str().ok()?)?;
-    let tx=api.device_list().find(|i|i.vendor_id()==info.vendor_id() && i.product_id()==info.product_id()
-        && i.usage_page()==0xff02 && i.usage()==2 && !super::blocked(i) && lengths(i).is_some_and(|v|v.2>=17)
-        && i.path().to_str().ok().and_then(receiver_key).as_ref()==Some(&key))?;
+    let key = receiver_key(info.path().to_str().ok()?)?;
+    let tx = api.device_list().find(|i| {
+        i.vendor_id() == info.vendor_id()
+            && i.product_id() == info.product_id()
+            && i.usage_page() == 0xff02
+            && i.usage() == 2
+            && !super::blocked(i)
+            && lengths(i).is_some_and(|v| v.2 >= 17)
+            && i.path().to_str().ok().and_then(receiver_key).as_ref() == Some(&key)
+    })?;
     let rx = info.open_device(api).ok()?;
     let tx = tx.open_device(api).ok()?;
     let ask = |op| {
@@ -424,55 +470,91 @@ fn endpoint(api: &HidApi, info: &DeviceInfo) -> Option<Option<Reading>> {
     };
     let (level, charging) = ask(4)?;
     let linked = ask(3).is_some_and(|r| r.0 == 1);
-    let reading=Reading::new(level,charging)?;
+    let reading = Reading::new(level, charging)?;
     Some((linked || charging).then_some(reading))
 }
 
-fn endgame(d:&HidDevice, size:usize, info:&DeviceInfo)->Option<Device>{
-    static NAMES:Mutex<BTreeMap<String,&'static str>>=Mutex::new(BTreeMap::new());
-    let key=super::opaque(info.path().to_bytes());
-    let get=|cmd,target|{
-        d.send_feature_report(&[0xa1,cmd,target]).ok()?;
-        for ms in [150,250,350]{
+fn endgame(d: &HidDevice, size: usize, info: &DeviceInfo) -> Option<Device> {
+    static NAMES: Mutex<BTreeMap<String, &'static str>> = Mutex::new(BTreeMap::new());
+    let key = super::opaque(info.path().to_bytes());
+    let get = |cmd, target| {
+        d.send_feature_report(&[0xa1, cmd, target]).ok()?;
+        for ms in [150, 250, 350] {
             thread::sleep(Duration::from_millis(ms));
-            let mut b=vec![0;size];b[0]=0xa1;
-            if d.get_feature_report(&mut b).ok()?<20 || b[0]!=0xa1{return None;}
-            if b[1]!=3{return Some(b);}
+            let mut b = vec![0; size];
+            b[0] = 0xa1;
+            if d.get_feature_report(&mut b).ok()? < 20 || b[0] != 0xa1 {
+                return None;
+            }
+            if b[1] != 3 {
+                return Some(b);
+            }
         }
         None
     };
-    let mut battery=get(0xb4,0);
-    if !battery.as_ref().is_some_and(|r|r[1]==1){
+    let mut battery = get(0xb4, 0);
+    if !battery.as_ref().is_some_and(|r| r[1] == 1) {
         // The 4K bridge needs this read-only status probe after a failed
         // command. Sending it unconditionally would keep the mouse awake.
-        if !get(15,15).is_some_and(|v|v[1]==1){get(15,1);}
-        battery=get(0xb4,0);
+        if !get(15, 15).is_some_and(|v| v[1] == 1) {
+            get(15, 1);
+        }
+        battery = get(0xb4, 0);
     }
-    let b=battery?;
-    let mut s=Device{key:"endgame:1970".into(),kind:"mouse".into(),via:super::WIRELESS.into(),grace_sec:1800,..Device::default()};
-    match b[1]{
-        1 if b[16]<=100=>{
-            s.percent=b[16].into();
-            if let Some(id)=get(14,0).filter(|v|v[1]==1 && v[16..18]==[0x67,0x33]){
-                let model=match u16::from_le_bytes([id[18],id[19]]){
-                    0x1972=>Some("Endgame Gear OP1w 4k"),0x1984=>Some("Endgame Gear OP1w 4k v2"),
-                    0x1968=>Some("Endgame Gear XM2w 4k"),0x1982=>Some("Endgame Gear XM2w 4k v2"),
-                    _=>None,
+    let b = battery?;
+    let mut s = Device {
+        key: "endgame:1970".into(),
+        kind: "mouse".into(),
+        via: super::WIRELESS.into(),
+        grace_sec: 1800,
+        ..Device::default()
+    };
+    match b[1] {
+        1 if b[16] <= 100 => {
+            s.percent = b[16].into();
+            if let Some(id) = get(14, 0).filter(|v| v[1] == 1 && v[16..18] == [0x67, 0x33]) {
+                let model = match u16::from_le_bytes([id[18], id[19]]) {
+                    0x1972 => Some("Endgame Gear OP1w 4k"),
+                    0x1984 => Some("Endgame Gear OP1w 4k v2"),
+                    0x1968 => Some("Endgame Gear XM2w 4k"),
+                    0x1982 => Some("Endgame Gear XM2w 4k v2"),
+                    _ => None,
                 };
-                if let Some(model)=model{NAMES.lock().ok()?.insert(key.clone(),model);}
+                if let Some(model) = model {
+                    NAMES.lock().ok()?.insert(key.clone(), model);
+                }
             }
         }
-        8|17=>s.asleep=true,
-        _=>return None,
+        8 | 17 => s.asleep = true,
+        _ => return None,
     }
-    s.name=NAMES.lock().ok()?.get(&key).copied().unwrap_or("Endgame Gear 4k wireless mouse").into();
+    s.name = NAMES
+        .lock()
+        .ok()?
+        .get(&key)
+        .copied()
+        .unwrap_or("Endgame Gear 4k wireless mouse")
+        .into();
     Some(s)
 }
 
-fn crociris(r:&[u8])->Option<(Reading,bool)>{
-    let [0x55,0x12,len @ 2..=255,_,charge @ 0..=1,pct @ 1..=100,..]=*r else{return None;};
-    if usize::from(len)+4>r.len(){return None;}
-    Some((Reading::new(pct,charge==1)?,len>2 && r[6]==1))
+fn crociris(r: &[u8]) -> Option<(Reading, bool)> {
+    let [
+        0x55,
+        0x12,
+        len @ 2..=255,
+        _,
+        charge @ 0..=1,
+        pct @ 1..=100,
+        ..,
+    ] = *r
+    else {
+        return None;
+    };
+    if usize::from(len) + 4 > r.len() {
+        return None;
+    }
+    Some((Reading::new(pct, charge == 1)?, len > 2 && r[6] == 1))
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
@@ -485,8 +567,16 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let mut kind = "mouse";
     let mut approximate = false;
     let mut name = m.name.to_owned();
-    let unavailable=|asleep|Device{key:format!("hid:{vid:04X}:{:04X}",m.rx),name:m.name.into(),kind:"mouse".into(),
-        via:super::WIRELESS.into(),grace_sec:1800,connected:asleep,asleep,..Device::default()};
+    let unavailable = |asleep| Device {
+        key: format!("hid:{vid:04X}:{:04X}", m.rx),
+        name: m.name.into(),
+        kind: "mouse".into(),
+        via: super::WIRELESS.into(),
+        grace_sec: 1800,
+        connected: asleep,
+        asleep,
+        ..Device::default()
+    };
     let level = match (m.dialect, usage) {
         (Raigor, (0xFFB5, 1)) if (i, o) == (8, 8) => raigor(&open()?)?,
         (Sino, (0xFF00, 1)) if iface == 1 && (i, o, f) == (0, 0, 8) => sino(&open()?)?,
@@ -528,9 +618,19 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             Reading::new(r[8] & 127, r[8] & 128 != 0)
         })?,
         (Crociris, (0xFF0A, 1)) if i >= 6 && o >= 5 => {
-            let Some((r,full))=query(&open()?,&[0,0xaa,0x12,0,0],1000,crociris) else{return Some(unavailable(true));};
-            let mut s=r.device("hid:36F9:AA20".into(),&product(info,m.name),"mouse",false);
-            if full{s.level="Full".into();s.detail="已充满".into();}
+            let Some((r, full)) = query(&open()?, &[0, 0xaa, 0x12, 0, 0], 1000, crociris) else {
+                return Some(unavailable(true));
+            };
+            let mut s = r.device(
+                "hid:36F9:AA20".into(),
+                &product(info, m.name),
+                "mouse",
+                false,
+            );
+            if full {
+                s.level = "Full".into();
+                s.detail = "已充满".into();
+            }
             return Some(s);
         }
         (Zenith | Chimera, (0xFF02, 2)) if (i, o) == (17, 17) && (vid == 0x3554 || iface == 1) => {
@@ -621,13 +721,20 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
         (Mchose, (0xFF01, 1)) if (65..=1024).contains(&f) => {
             let raw = product(info, "");
-            if vid == 0x0BDA && !matches!(raw.to_ascii_lowercase().trim(),"a5 ultra"|"mchose a5 ultra") {
+            if vid == 0x0BDA
+                && !matches!(
+                    raw.to_ascii_lowercase().trim(),
+                    "a5 ultra" | "mchose a5 ultra"
+                )
+            {
                 return None;
             }
             if !raw.is_empty() {
                 name = raw;
             }
-            let Some((level,wired))=mchose(&open()?,vid,pid,f.into())? else{return Some(unavailable(true));};
+            let Some((level, wired)) = mchose(&open()?, vid, pid, f.into())? else {
+                return Some(unavailable(true));
+            };
             cable = wired;
             level
         }
@@ -640,16 +747,24 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             Reading::new(r[5], false)?
         }
         (Finalmouse, (0xFF00, u)) if i >= 4 && o >= 4 && (pid != 0x100 || u == 1) => {
-            let Some((value,estimated))=finalmouse(&open()?,pid==0x100)? else{return Some(unavailable(true));};
-            approximate=estimated;value
+            let Some((value, estimated)) = finalmouse(&open()?, pid == 0x100)? else {
+                return Some(unavailable(true));
+            };
+            approximate = estimated;
+            value
         }
         (ZowieCw, (0xFF00..=0xFFFF | 0xFF, _)) if o == 65 && i >= 3 => {
-            let value=query(&open()?, &[0, 0xA5, 3], 1000, |r| {
+            let value = query(&open()?, &[0, 0xA5, 3], 1000, |r| {
                 let [lo, hi, pct, ..] = r else { return None };
-                if (*lo,*hi)==(0,0){return Some(None);}
+                if (*lo, *hi) == (0, 0) {
+                    return Some(None);
+                }
                 Some(Some(zowie(u16::from_le_bytes([*lo, *hi]), *pct, cable)?))
             })?;
-            let Some(value)=value else{return Some(unavailable(false));};value
+            let Some(value) = value else {
+                return Some(unavailable(false));
+            };
+            value
         }
         (ZowieDw, (0xFF04, _)) if i == 16 => {
             let tx = sibling(api, info, 0xFF03, None)?;
@@ -659,20 +774,30 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             let rx = open()?;
             tx.open_device(api).ok()?.write(&[8, 0xB4, 0x15]).ok()?;
             approximate = true;
-            let sample=read_until(&rx, 1500, |r| match r {
-                [9,0,0,_,0xc8,..]=>Some(None),
-                [9, hi, lo, _, 0xC8, ..] if *hi != 0xE6 => {
-                    Some(Some(zowie(u16::from_be_bytes([*hi, *lo]).checked_mul(10)?, 0, false)?))
-                }
+            let sample = read_until(&rx, 1500, |r| match r {
+                [9, 0, 0, _, 0xc8, ..] => Some(None),
+                [9, hi, lo, _, 0xC8, ..] if *hi != 0xE6 => Some(Some(zowie(
+                    u16::from_be_bytes([*hi, *lo]).checked_mul(10)?,
+                    0,
+                    false,
+                )?)),
                 _ => None,
             })?;
-            let Some(mut value)=sample else{return Some(unavailable(false));};
-            static TRENDS:Mutex<BTreeMap<u16,Trend>>=Mutex::new(BTreeMap::new());
-            value.charging=TRENDS.lock().ok()?.entry(pid).or_default().update(value.mv);value
+            let Some(mut value) = sample else {
+                return Some(unavailable(false));
+            };
+            static TRENDS: Mutex<BTreeMap<u16, Trend>> = Mutex::new(BTreeMap::new());
+            value.charging = TRENDS.lock().ok()?.entry(pid).or_default().update(value.mv);
+            value
         }
-        (Endgame,(0xff01,2)) if (64..=1024).contains(&f)=>return endgame(&open()?,f.into(),info),
+        (Endgame, (0xff01, 2)) if (64..=1024).contains(&f) => {
+            return endgame(&open()?, f.into(), info);
+        }
         (Endpoint, (0xFF01, 0)) if i >= 17 => {
-            let Some(v)=endpoint(api,info)? else{return Some(unavailable(true));};v
+            let Some(v) = endpoint(api, info)? else {
+                return Some(unavailable(true));
+            };
+            v
         }
         _ => return None,
     };
@@ -687,17 +812,29 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 mod tests {
     use super::*;
     #[test]
-    fn trend_tracks_both_dock_thresholds(){
-        let mut state=Trend::default();
-        assert_eq!([3800,3790,3839,3840,3900,3881,3880].map(|v|state.update(v)),[false,false,false,true,true,true,false]);
+    fn trend_tracks_both_dock_thresholds() {
+        let mut state = Trend::default();
+        assert_eq!(
+            [3800, 3790, 3839, 3840, 3900, 3881, 3880].map(|v| state.update(v)),
+            [false, false, false, true, true, true, false]
+        );
         assert!(Trend::default().update(4250));
     }
     #[test]
-    fn receiver_and_status_checks(){
-        assert_eq!(receiver_key("hid#vid_3367&pid_1961&col01#8&999&0&0001#x"),receiver_key("hid#vid_3367&pid_1961&col02#8&999&0&0002#x"));
-        assert_eq!(crociris(&[0x55,0x12,3,0,1,96,1]),Some((Reading::new(96,true).unwrap(),true)));
-        assert_eq!(crociris(&[0x55,0x12,3,0,1,96]),None);
-        assert_eq!([3000,3620,3740,3880,4380].map(final_level),[0,5,25,50,100]);
+    fn receiver_and_status_checks() {
+        assert_eq!(
+            receiver_key("hid#vid_3367&pid_1961&col01#8&999&0&0001#x"),
+            receiver_key("hid#vid_3367&pid_1961&col02#8&999&0&0002#x")
+        );
+        assert_eq!(
+            crociris(&[0x55, 0x12, 3, 0, 1, 96, 1]),
+            Some((Reading::new(96, true).unwrap(), true))
+        );
+        assert_eq!(crociris(&[0x55, 0x12, 3, 0, 1, 96]), None);
+        assert_eq!(
+            [3000, 3620, 3740, 3880, 4380].map(final_level),
+            [0, 5, 25, 50, 100]
+        );
     }
     #[test]
     fn darkrim_crc_and_sequence() {

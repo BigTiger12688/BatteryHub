@@ -4,10 +4,50 @@ use super::{
     special::{feature, sibling},
 };
 use std::{
+    collections::BTreeMap,
+    sync::Mutex,
     sync::atomic::{AtomicU8, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+// B4 and Rainy75 may miss immediate replies if the interrupt handle is
+// recreated on every read. Drop it on a failed transaction or unplug.
+static HANDLES: Mutex<BTreeMap<String, HidDevice>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn sync_handles(api: &HidApi) {
+    if let Ok(mut handles) = HANDLES.lock() {
+        handles.retain(|key, _| {
+            api.device_list()
+                .any(|i| !super::blocked(i) && super::opaque(i.path().to_bytes()) == *key)
+        });
+    }
+}
+
+pub(super) fn pooled<T>(
+    api: &HidApi,
+    info: &DeviceInfo,
+    call: impl FnOnce(&HidDevice) -> Option<T>,
+) -> Option<T> {
+    let key = super::opaque(info.path().to_bytes());
+    let mut handles = HANDLES.lock().ok()?;
+    if !handles.contains_key(&key) {
+        handles.insert(key.clone(), info.open_device(api).ok()?);
+    }
+    let d = handles.get(&key)?;
+    // Discard any stale responses queued before this transaction.
+    let mut buf = [0; 1024];
+    for _ in 0..32 {
+        if !matches!(d.read_timeout(&mut buf,1),Ok(n) if n>0) {
+            break;
+        }
+    }
+    let result = call(d);
+    if result.is_none() {
+        handles.remove(&key);
+    }
+    result
+}
 
 const BLOODY: &[(u8, u16, &str)] = &[
     (0x01, 0x3065, "Bloody R72 Ultra"),
@@ -106,33 +146,138 @@ fn bloody(api: &HidApi, c: &DeviceInfo) -> Option<Device> {
 
 fn pulsar_request(register: u8) -> [u8; 65] {
     let mut q = [0; 65];
-    q[2..5].copy_from_slice(&[8, register, 1]);
-    q[63..].copy_from_slice(&(9 + u16::from(register)).to_le_bytes());
+    let (category, op) = if register == 0x84 { (1, 4) } else { (8, 1) };
+    q[2..5].copy_from_slice(&[category, register, op]);
+    let sum = u16::from(category) + u16::from(register) + u16::from(op);
+    q[63..].copy_from_slice(&sum.to_le_bytes());
     q
 }
-fn pulsar(d: &HidDevice, pid: u16) -> Option<Reading> {
-    let ask = |reg| {
-        let req = pulsar_request(reg);
-        for _ in 0..2 {
-            d.send_feature_report(&req).ok()?;
-            for _ in 0..6 {
-                thread::sleep(Duration::from_millis(50));
-                let mut r = [0; 65];
-                if d.get_feature_report(&mut r).ok()? < 8 || r[2..5] != req[2..5] {
-                    continue;
-                }
-                if r[1] == 1 {
-                    return Some(r[7]);
-                }
+fn pulsar(d: &HidDevice, size: usize) -> Option<Option<u8>> {
+    let req = pulsar_request(0x81);
+    let mut offline = false;
+    for _ in 0..3 {
+        d.send_feature_report(&req).ok()?;
+        for _ in 0..6 {
+            thread::sleep(Duration::from_millis(50));
+            let mut r = vec![0; size];
+            if d.get_feature_report(&mut r).ok()? < 65 || r[2..5] != req[2..5] {
+                continue;
             }
+            if r[1] == 1 && r[7] <= 100 {
+                return Some(Some(r[7]));
+            }
+            offline |= r[1] == 5;
+        }
+    }
+    offline.then_some(None)
+}
+
+fn paired(r: &[u8]) -> Option<&'static str> {
+    match r.get(7..11)? {
+        [0x10, 0x37, 1, 0x34] => Some("Pulsar Xlite v4"),
+        [0x10, 0x37, 9, 0x34] => Some("Pulsar X3"),
+        _ => None,
+    }
+}
+
+// The 1K bridge has one in-flight feature transaction. Never overwrite a
+// busy request; only resend when older data persists and time permits.
+fn one_k(d: &HidDevice) -> Option<Device> {
+    let deadline = Instant::now() + Duration::from_millis(1000);
+    let mut previous: Option<[u8; 65]> = None;
+    let receive = || {
+        let mut r = [0; 65];
+        (d.get_feature_report(&mut r).ok()? == 65).then_some(r)
+    };
+    let mut get = |reg| {
+        let req = pulsar_request(reg);
+        let last = previous.replace(req);
+        if last.is_none() {
+            while receive()?[1] == 2 {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        d.send_feature_report(&req).ok()?;
+        let (mut stale, mut retries, mut shown) = (0, 0, false);
+        while Instant::now() < deadline {
+            let r = receive()?;
+            if r[2..5] == req[2..5] {
+                if matches!(r[1], 1 | 5) {
+                    return Some(r);
+                }
+                shown = true;
+                stale = 0;
+            } else if r[1] == 1 && (shown || last.is_some_and(|p| r[2..5] == p[2..5])) {
+                stale += 1;
+                if stale >= 5
+                    && retries < 2
+                    && Instant::now() + Duration::from_millis(350) < deadline
+                {
+                    d.send_feature_report(&req).ok()?;
+                    stale = 0;
+                    retries += 1;
+                }
+            } else {
+                stale = 0;
+            }
+            thread::sleep(Duration::from_millis(10));
         }
         None
     };
-    let pct = ask(0x81)?;
-    if pid == 0x5402 && pct == 0 {
-        return None;
+    let mut s = Device {
+        key: "pulsar:5402".into(),
+        name: "Pulsar wireless mouse".into(),
+        kind: "mouse".into(),
+        via: super::WIRELESS.into(),
+        grace_sec: 1800,
+        ..Device::default()
+    };
+    let Some(b) = get(0x81) else {
+        s.asleep = true;
+        return Some(s);
+    };
+    if b[1] == 5 {
+        s.asleep = true;
+    } else if (1..=100).contains(&b[7]) {
+        s.percent = b[7].into();
+        s.charging = get(0x83).is_some_and(|r| r[1] == 1 && r[7] == 1);
+    } else {
+        s.connected = false;
     }
-    Reading::new(pct, pid == 0x5402 && ask(0x83) == Some(1))
+    if let Some(name) = get(0x84).filter(|r| r[1] == 1).and_then(|r| paired(&r)) {
+        s.name = name.into();
+    }
+    Some(s)
+}
+
+fn elan(r: &[u8], cable: bool, solakaka: bool, name: &str) -> Option<Device> {
+    let mut s = Device {
+        key: "elan:026f".into(),
+        name: name.into(),
+        kind: "mouse".into(),
+        via: if cable { super::CABLE } else { super::WIRELESS }.into(),
+        grace_sec: 1800,
+        ..Device::default()
+    };
+    match r {
+        [4, active @ 0..=1, 1, 1, p @ 0..=100, ch @ 0..=1, ..] if solakaka && r.len() >= 12 => {
+            if *active == 0 {
+                s.asleep = true;
+            } else {
+                s.percent = (*p).into();
+                s.charging = *ch != 0;
+            }
+        }
+        [4, a, b, c, p @ 0..=100, ..] if !cable && a | b | c != 0 => s.percent = (*p).into(),
+        _ => return None,
+    }
+    Some(s)
 }
 
 fn pixart_push(r: &[u8]) -> Option<Reading> {
@@ -236,9 +381,11 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
     match (vid, pid, usage) {
         (0x1956, _, (0xFF02, 1)) if matches!(i, 64 | 65) && f == 9 => bloody(api, c),
         (0x3710, 0x5405 | 0x7401, (1, 0)) if (i, o) == (65, 65) => {
-            let value = query(&open()?, &[0, 0xB4], 1000, |r| match r {
-                [0xB4, p, _, _, _, 0x40, ch @ 0..=1, ..] => Reading::new(*p, *ch == 1),
-                _ => None,
+            let value = pooled(api, c, |d| {
+                query(d, &[0, 0xB4], 1000, |r| match r {
+                    [0xB4, p, _, _, _, 0x40, ch @ 0..=1, ..] => Reading::new(*p, *ch == 1),
+                    _ => None,
+                })
             })?;
             Some(value.device(
                 "pulsar:pro".into(),
@@ -251,10 +398,11 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
                 cable,
             ))
         }
-        (0x3710, 0x3402 | 0x3406 | 0x5402..=0x5404, (0xFFFF, 1))
-            if f == 65
-                && (pid != 0x5402 || iface == 3)
-                && (pid != 0x5404 || (iface == 3 && i == 65 && o == 65)) =>
+        (0x3710, 0x5402, (0xffff, 1)) if iface == 3 && f == 65 => one_k(&open()?),
+        (0x3710, 0x3402 | 0x3406 | 0x5403 | 0x5404, _)
+            if (65..=1024).contains(&f)
+                && (pid != 0x5404
+                    || (iface == 3 && i == 65 && o == 65 && usage == (0xffff, 1))) =>
         {
             let model = match pid {
                 0x3402 => "Pulsar X2 V3",
@@ -262,7 +410,18 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
                 0x5404 => "Pulsar Feinmann FO1",
                 _ => &name,
             };
-            Some(pulsar(&open()?, pid)?.device(format!("pulsar:{pid:04X}"), model, "mouse", cable))
+            let pct = pulsar(&open()?, f.into())?;
+            Some(Device {
+                key: format!("pulsar:{pid:04X}"),
+                name: model.into(),
+                kind: "mouse".into(),
+                via: if cable { super::CABLE } else { super::WIRELESS }.into(),
+                percent: pct.filter(|n| cable || *n > 0).map_or(-1, i32::from),
+                charging: cable,
+                connected: cable || pct.is_some_and(|p| p > 0),
+                grace_sec: 1800,
+                ..Device::default()
+            })
         }
         (0x248A, _, (0xFF00, 1)) if (33..=128).contains(&f) => {
             let model = if name.to_lowercase().contains("sora") {
@@ -274,15 +433,23 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
         }
         (0x093A, _, (0xFF05, _)) if (9..=128).contains(&f) => pixart(api, c, f),
         (0x04F3, _, (10, _)) if i == 32 => {
-            let value = read_until(&open()?, 1100, |r| match r {
-                [4, 1, 1, 1, p, charge @ 0..=1, ..] if r.len() >= 12 => {
-                    Reading::new(*p, *charge == 1)
+            let solakaka = usage.1 == 0 && !name.to_lowercase().contains("x23");
+            if cable && !solakaka {
+                return None;
+            }
+            let name = if name == "Wireless mouse" {
+                if solakaka {
+                    "Solakaka SM809 Pro"
+                } else {
+                    "EWEADN X23 Pro"
                 }
-                [4, 0, 1, 1, _, _, ..] => None,
-                [4, a, b, c, p, ..] if !cable && a | b | c != 0 => Reading::new(*p, false),
-                _ => None,
-            })?;
-            Some(value.device("elan:026f".into(), &name, "mouse", cable))
+                .to_owned()
+            } else {
+                name
+            };
+            super::events::sample(api, c, if solakaka { 5000 } else { 6000 }, move |r| {
+                elan(r, cable, solakaka, &name)
+            })
         }
         _ => None,
     }
@@ -291,6 +458,16 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pair_and_elan_sentinels() {
+        let mut r = pulsar_request(0x84);
+        assert_eq!(&r[2..5], &[1, 0x84, 4]);
+        r[7..11].copy_from_slice(&[0x10, 0x37, 9, 0x34]);
+        assert_eq!(paired(&r), Some("Pulsar X3"));
+        let frame = [4, 0, 1, 1, 42, 1, 0, 0, 0, 0, 0, 0];
+        assert!(elan(&frame, false, true, "SM809").unwrap().asleep);
+        assert_eq!(elan(&frame, false, false, "X23").unwrap().percent, 42);
+    }
     #[test]
     fn bloody_accepts_dock_during_burst() {
         let mut b = Burst::default();

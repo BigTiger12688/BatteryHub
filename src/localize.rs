@@ -5,12 +5,105 @@
 //!
 //! labels.tsv uses the English UI text as its first column. The first row
 //! gives locale codes and native names. English and Simplified Chinese are
-//! supplied by the caller to allow new labels to work immediately.
+//! supplied by the caller to allow new labels to work immediately. Other
+//! languages use upstream @code and @name, translated synonyms and shorter
+//! native labels. Untranslated or absent labels use the English source.
 
 use std::{collections::BTreeMap, sync::OnceLock};
 use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 
 const DATA: &str = include_str!("lang/labels.tsv");
+
+#[derive(Debug)]
+struct Pack {
+    code: String,
+    name: String,
+    entries: BTreeMap<String, String>,
+}
+impl Pack {
+    fn parse(input: &str) -> Option<Self> {
+        let mut entries = BTreeMap::new();
+        for line in input.trim_start_matches('\u{feff}').lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim());
+            if key.is_empty()
+                || value.is_empty()
+                || value.len() > 1024
+                || value.chars().any(char::is_control)
+                || value.contains(['{', '}'])
+            {
+                continue;
+            }
+            entries.insert(key.to_owned(), value.to_owned());
+        }
+        let code = entries.remove("@code")?.replace('_', "-");
+        let name = entries.remove("@name")?;
+        entries.retain(|key, _| !key.starts_with('@'));
+        if entries.is_empty()
+            || name.chars().count() > 64
+            || name.contains('&')
+            || code.is_empty()
+            || code.len() > 32
+            || code
+                .split('-')
+                .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            return None;
+        }
+        Some(Self {
+            code,
+            name,
+            entries,
+        })
+    }
+}
+
+fn local_packs() -> &'static [Pack] {
+    use std::io::Read;
+    static PACKS: OnceLock<Vec<Pack>> = OnceLock::new();
+    PACKS.get_or_init(|| {
+        if cfg!(test) {
+            return Vec::new();
+        }
+        let dir = crate::monitor::data_dir().join("lang");
+        let Ok(files) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut paths = files
+            .flatten()
+            .filter(|file| file.file_type().is_ok_and(|t| t.is_file()))
+            .map(|file| file.path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("txt"))
+            })
+            .take(128)
+            .collect::<Vec<_>>();
+        paths.sort();
+        let mut seen = std::collections::BTreeSet::new();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                const LIMIT: u64 = 256 * 1024;
+                let file = std::fs::File::open(path).ok()?;
+                let mut text = String::new();
+                let n = file.take(LIMIT + 1).read_to_string(&mut text).ok()?;
+                if n as u64 > LIMIT {
+                    return None;
+                }
+                let pack = Pack::parse(&text)?;
+                seen.insert(pack.code.to_ascii_lowercase()).then_some(pack)
+            })
+            .take(74)
+            .collect()
+    })
+}
 
 pub fn languages() -> &'static [(&'static str, &'static str)] {
     static LANGUAGES: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
@@ -24,11 +117,25 @@ pub fn languages() -> &'static [(&'static str, &'static str)] {
                 .skip(1)
                 .filter_map(|s| s.split_once('=')),
         );
+        for pack in local_packs() {
+            if !choices
+                .iter()
+                .any(|(tag, _)| tag.eq_ignore_ascii_case(&pack.code))
+            {
+                choices.push((&pack.code, &pack.name));
+            }
+        }
         choices
     })
 }
 
 fn resolve(locale: &str) -> usize {
+    if let Some(i) = languages()
+        .iter()
+        .position(|(code, _)| code.eq_ignore_ascii_case(locale))
+    {
+        return i;
+    }
     let base = locale.split(['-', '_']).next().unwrap_or_default();
     if base.eq_ignore_ascii_case("zh") {
         let traditional = locale.split(['-', '_']).any(|part| {
@@ -36,7 +143,14 @@ fn resolve(locale: &str) -> usize {
                 .iter()
                 .any(|v| v.eq_ignore_ascii_case(part))
         });
-        return if traditional { 2 } else { 0 };
+        return if traditional {
+            languages()
+                .iter()
+                .position(|(tag, _)| *tag == "zh-TW")
+                .unwrap_or(0)
+        } else {
+            0
+        };
     }
     languages()
         .iter()
@@ -62,6 +176,13 @@ pub fn system() -> String {
 pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
     static ROWS: OnceLock<BTreeMap<&str, Vec<&str>>> = OnceLock::new();
     let index = resolve(locale);
+    if let Some(value) = local_packs()
+        .iter()
+        .find(|p| p.code.eq_ignore_ascii_case(languages()[index].0))
+        .and_then(|p| p.entries.get(en))
+    {
+        return value;
+    }
     match index {
         0 => cn,
         1 => en,
@@ -88,6 +209,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_pack_is_bounded_plain_text() {
+        let pack=Pack::parse("\u{feff}# example\n@code = en_GB\n@name = British English\n@rtl = 0\nDevice color = Device colour\nMute = \nUnused = {placeholder}").unwrap();
+        assert_eq!(pack.code, "en-GB");
+        assert_eq!(pack.entries.len(), 1);
+        assert_eq!(pack.entries["Device color"], "Device colour");
+        assert!(Pack::parse("@code = ../custom\n@name = Example\nSettings = ok").is_none());
+        assert!(Pack::parse("@code = ja\n@name = 日本語").is_none());
+    }
+
+    #[test]
     fn language_tags_and_fallback() {
         assert_eq!(translate("zh-Hans", "设置", "Settings"), "设置");
         assert_eq!(translate("zh-HK", "设置", "Settings"), "設定");
@@ -95,17 +226,36 @@ mod tests {
         assert_eq!(translate("en-US", "设置", "Settings"), "Settings");
         assert_eq!(translate("unlisted", "设置", "Settings"), "Settings");
         assert_eq!(translate("ja", "新", "New label"), "New label");
+        assert_eq!(translate("uk-UA", "设置", "Settings"), "Налаштування");
+        assert_eq!(translate("ar", "设置", "Settings"), "الإعدادات");
+        assert_eq!(translate("tr_TR", "设置", "Settings"), "Ayarlar");
+        assert_eq!(translate("vi", "设备", "Device"), "Thiết bị");
     }
 
     #[test]
     fn every_row_matches_the_language_list() {
+        let tags: std::collections::BTreeSet<_> =
+            languages().iter().map(|(code, _)| code).collect();
+        assert_eq!(tags.len(), 26);
+        assert_eq!(tags.len(), languages().len());
         let mut keys = std::collections::BTreeSet::new();
         for line in DATA.lines().skip(1) {
             let cells: Vec<_> = line.split('\t').collect();
             assert_eq!(cells.len(), languages().len() - 1, "{}", cells[0]);
             assert!(keys.insert(cells[0]));
-            assert!(cells.iter().all(|s| !s.is_empty()));
+            assert!(!cells[0].is_empty());
+            for (cell, (locale, _)) in cells[1..].iter().zip(&languages()[2..]) {
+                assert_eq!(
+                    translate(locale, "", cells[0]),
+                    if cell.is_empty() { cells[0] } else { *cell }
+                );
+                assert!(
+                    !cell.contains('{'),
+                    "unresolved placeholder in {locale}: {}",
+                    cells[0]
+                );
+            }
         }
-        assert!(keys.len() >= 125);
+        assert!(keys.len() >= 190);
     }
 }

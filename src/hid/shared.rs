@@ -6,6 +6,8 @@ use super::{
     vgn,
 };
 use std::{
+    collections::BTreeMap,
+    sync::Mutex,
     sync::mpsc::Sender,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -96,7 +98,113 @@ fn decode_slots(r: &[u8]) -> [Option<Reading>; 2] {
     })
 }
 
+fn slot_status(d: &HidDevice, len: usize) -> Option<Vec<u8>> {
+    for n in 0..3 {
+        if n != 0 {
+            thread::sleep(Duration::from_millis(100));
+        }
+        if let Some(r) = feature(d, len, &[0, 0xF7], 20)
+            && r.len() >= 7
+            && r[2..7].iter().any(|&b| b != 0)
+        {
+            return Some(r);
+        }
+    }
+    None
+}
+
+// 3151 docks can relay GET_INFO to the mouse. F6 selects an internal slot
+// for the next read. Never change routing while a keyboard is connected.
+fn mouse_id(d: &HidDevice, len: usize, status: &[u8]) -> Option<u32> {
+    if len < 9 || !matches!(status, [0, _, _, 1..=100, 1..=255, 0, _, ..]) {
+        return None;
+    }
+    let send = |msg: &[u8]| {
+        let mut data = vec![0; len];
+        data[..msg.len()].copy_from_slice(msg);
+        d.send_feature_report(&data).ok()
+    };
+    let wait = |idx: usize| {
+        for _ in 0..5 {
+            thread::sleep(Duration::from_millis(100));
+            let r = feature(d, len, &[0, 0xF7], 10)?;
+            if *r.get(4)? == 0 || *r.get(5)? != 0 {
+                return None;
+            }
+            if *r.get(idx)? == 1 {
+                return Some(());
+            }
+        }
+        None
+    };
+    send(&[0, 0xF6, 5])?;
+    wait(6)?;
+    send(&[0, 0x8F, 0, 0, 0, 0, 0, 0, 0x70])?;
+    wait(1)?;
+    let result = feature(d, len, &[0, 0xFC], 10)?;
+    if result.get(1) != Some(&0x8F) {
+        return None;
+    }
+    let n = u32::from_le_bytes(result.get(2..6)?.try_into().ok()?);
+    (!matches!(n, 0 | u32::MAX)).then_some(n)
+}
+
+fn slot_name(v: u16, p: u16, kind: &str, raw: &str, model: Option<u32>, asked: bool) -> String {
+    let brand = raw
+        .split_whitespace()
+        .filter(|word| {
+            !matches!(
+                word.to_ascii_lowercase().as_str(),
+                "2.4g"
+                    | "2.4ghz"
+                    | "8k"
+                    | "4k"
+                    | "2k"
+                    | "1k"
+                    | "receiver"
+                    | "wireless"
+                    | "dongle"
+                    | "usb"
+                    | "keyboard"
+                    | "mouse"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lower = raw.to_ascii_lowercase();
+    match (v, p, kind) {
+        (0x3151, 0x5038, "keyboard") => return "MonsGeek keyboard".into(),
+        (0x3151, 0x5006, "keyboard") if lower.contains("akko") => return "Akko Air 01".into(),
+        (0x3151, _, "mouse") => match model {
+            Some(1754 | 3767) => return "AJAZZ AJ159 PRO".into(),
+            Some(1755 | 3346 | 3806) => return "AJAZZ AJ159 APEX".into(),
+            Some(3407) => return "AJAZZ AJ159P MC PRO".into(),
+            Some(1851 | 3766) => return "AJAZZ AJ179 PRO".into(),
+            Some(1852 | 3849) => return "AJAZZ AJ179 APEX".into(),
+            Some(3441) => return "AJAZZ AJ179P MC PRO".into(),
+            _ if p == 0x402D && (brand.is_empty() || lower.contains("attack shark")) => {
+                return "Attack Shark R3".into();
+            }
+            _ => (),
+        },
+        _ => (),
+    }
+    if !raw.is_empty()
+        && !["receiver", "dongle", "2.4g"]
+            .iter()
+            .any(|s| lower.contains(s))
+    {
+        raw.into()
+    } else if brand.is_empty() || (asked && kind == "mouse") {
+        format!("Wireless {kind}")
+    } else {
+        format!("{brand} wireless {kind}")
+    }
+}
+
 pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
+    static PREVIOUS: Mutex<BTreeMap<String, (Option<u32>, u8)>> = Mutex::new(BTreeMap::new());
+    let mut seen = BTreeMap::new();
     for c in api.device_list() {
         let (v, p) = (c.vendor_id(), c.product_id());
         if !RONGYUAN.contains(&id(v, p))
@@ -110,23 +218,30 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let Ok(d) = c.open_device(api) else { continue };
-        let Some(r) = feature(&d, usize::from(len), &[0, 0xF7], 40) else {
+        let Some(r) = slot_status(&d, usize::from(len)) else {
             continue;
         };
         let [keyboard, mouse] = decode_slots(&r);
+        let path = super::opaque(c.path().to_bytes());
+        let (mut model, mut tries) = (None, 0);
+        if v == 0x3151 && mouse.is_some() {
+            if let Ok(cache) = PREVIOUS.lock() {
+                (model, tries) = cache.get(&path).copied().unwrap_or_default();
+            }
+            if model.is_none() && r[4] != 0 && tries < 3 && len >= 9 {
+                model = mouse_id(&d, usize::from(len), &r);
+                tries += 1;
+            }
+            seen.insert(path.clone(), (model, tries));
+        }
         for (kind, level) in [("keyboard", keyboard), ("mouse", mouse)] {
             let Some(level) = level else {
                 continue;
             };
-            let name = product(c, "Rongyuan");
-            let name = if name.to_lowercase().contains(kind) {
-                name
-            } else {
-                format!("{name} {kind}")
-            };
+            let name = slot_name(v, p, kind, &product(c, ""), model, tries > 0);
             if tx
                 .send(level.device(
-                    format!("rongyuan:{v:04X}:{p:04X}:{kind}"),
+                    format!("rongyuan:{v:04X}:{p:04X}:{kind}:{path}"),
                     &name,
                     kind,
                     false,
@@ -136,6 +251,9 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
                 return;
             }
         }
+    }
+    if let Ok(mut cache) = PREVIOUS.lock() {
+        *cache = seen;
     }
 }
 
@@ -554,6 +672,22 @@ mod tests {
     use super::*;
     #[test]
     fn rongyuan_dual_slot_without_ghosts() {
+        assert_eq!(
+            slot_name(0x3151, 0x5007, "mouse", "AJAZZ 2.4G 8K", Some(1755), true),
+            "AJAZZ AJ159 APEX"
+        );
+        assert_eq!(
+            slot_name(0x3151, 0x402D, "mouse", "AJAZZ 2.4G 8K", None, false),
+            "AJAZZ wireless mouse"
+        );
+        assert_eq!(
+            slot_name(0x3151, 0x5007, "mouse", "AJAZZ 2.4G 8K", Some(7), true),
+            "Wireless mouse"
+        );
+        assert_eq!(
+            slot_name(0x3151, 0x5038, "keyboard", "2.4G 8K", None, false),
+            "MonsGeek keyboard"
+        );
         assert!(RONGYUAN.len() > 75);
         assert_eq!(
             decode_slots(&[0, 0xF7, 44, 66, 0, 0, 1]),

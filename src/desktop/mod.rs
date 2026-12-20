@@ -126,6 +126,8 @@ enum Action {
     Mute(usize),
     Scroll(i32),
     AudioScroll(i32),
+    Catalog,
+    CatalogScroll(i32),
     Report,
 }
 struct Hit {
@@ -136,8 +138,13 @@ struct App {
     window: HWND,
     strip: HWND,
     media_window: HWND,
+    tip: HWND,
+    tip_index: Option<usize>,
+    mirror_hits: std::collections::BTreeMap<usize, Vec<Hit>>,
     media_hits: Vec<Hit>,
     key_capture: Option<usize>,
+    search: String,
+    search_offset: usize,
     mirrors: Vec<(HWND, HWND)>,
     placement: placement::Placement,
     edit: HWND,
@@ -287,6 +294,7 @@ impl App {
             }
         };
         self.poll = None;
+        self.hide_tip();
         self.next = Instant::now() + Duration::from_secs(self.settings().interval);
         let alerts = self.monitor.accept(devices, Utc::now().timestamp());
         if self.edit.is_null() && !self.monitor.devices.iter().any(|d| d.key == self.selected) {
@@ -432,7 +440,11 @@ impl App {
             })
             .collect::<Vec<_>>();
         if let [(i, s)] = matches.as_slice() {
-            self.action(Action::Volume(*i, (s.volume + change).clamp(0, 100)));
+            self.action(if change == 0 {
+                Action::Mute(*i)
+            } else {
+                Action::Volume(*i, (s.volume + change).clamp(0, 100))
+            });
         } else {
             self.hotkey(3)
         }
@@ -487,6 +499,7 @@ impl App {
             Action::Mic => self.hotkey(1),
             Action::Save => self.rename_end(true),
             Action::Cancel => self.rename_end(false),
+            Action::Media("mute") => self.track_volume(0),
             Action::Media(cmd) => {
                 if !self.monitor.demo {
                     thread::spawn(move || crate::audio::control(cmd));
@@ -507,6 +520,18 @@ impl App {
                     }
                     self.audio.updated = None;
                 }
+            }
+            Action::Catalog => {
+                self.page = Action::Catalog;
+                self.search.clear();
+                self.search_offset = 0;
+                show(self.window);
+            }
+            Action::CatalogScroll(delta) => {
+                self.search_offset = self
+                    .search_offset
+                    .saturating_add_signed(delta as isize)
+                    .min(self.shortcuts().len().saturating_sub(8));
             }
             Action::AudioScroll(delta) => {
                 self.audio.offset = self
@@ -626,6 +651,10 @@ impl App {
             return;
         }
         match k {
+            VK_ESCAPE if self.page == Action::Catalog => self.action(Action::Details),
+            VK_UP | VK_DOWN if self.page == Action::Catalog => {
+                self.action(Action::CatalogScroll(if k == VK_UP { -1 } else { 1 }))
+            }
             VK_ESCAPE => self.action(Action::Hide),
             VK_F5 => self.action(Action::Refresh),
             VK_APPS => self.menu(None),
@@ -681,18 +710,17 @@ impl App {
 
     fn pointer(&mut self, hwnd: HWND, msg: u32, lp: LPARAM) {
         let strip = hwnd != self.window;
-        let (mut x, mut y) = point(lp);
-        if strip && hwnd != self.strip && hwnd != self.media_window {
-            let scale = dpi(self.strip) / dpi(hwnd);
-            x = px(x, scale);
-            y = px(y, scale);
-        }
+        let (x, y) = point(lp);
         let hits = if hwnd == self.media_window {
             &self.media_hits
-        } else if strip {
-            &self.strip_hits
-        } else {
+        } else if hwnd == self.window {
             &self.hits
+        } else if hwnd == self.strip {
+            &self.strip_hits
+        } else if let Some(hits) = self.mirror_hits.get(&(hwnd as usize)) {
+            hits
+        } else {
+            return;
         };
         let index = hit(hits, x, y);
         let action = index.map(|i| hits[i].action);
@@ -703,6 +731,7 @@ impl App {
                         Some(Action::Select(i)) => Some(i),
                         _ => None,
                     };
+                    self.hide_tip();
                     self.menu(i);
                 }
                 WM_LBUTTONDOWN if matches!(action, Some(Action::Volume(..))) => {
@@ -727,6 +756,24 @@ impl App {
                     SetCapture(hwnd);
                 }
                 WM_MOUSEMOVE if strip => {
+                    if self.dragging.is_none() && matches!(action, Some(Action::Select(_))) {
+                        let mut ev = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE | TME_HOVER,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 280,
+                        };
+                        TrackMouseEvent(&mut ev);
+                        if self
+                            .tip_index
+                            .is_some_and(|i| action != Some(Action::Select(i)))
+                        {
+                            self.hide_tip();
+                        }
+                    } else {
+                        self.hide_tip();
+                    }
+
                     if let Some((start, base)) = &self.dragging {
                         let mut p = POINT::default();
                         GetCursorPos(&mut p);
@@ -807,6 +854,18 @@ impl App {
                 WM_ERASEBKGND => return Some(1),
                 WM_PAINT => self.paint(hwnd),
                 WM_SYSKEYDOWN if self.key_capture.is_some() => self.key(wp as u16),
+                WM_CHAR if self.page == Action::Catalog && self.key_capture.is_none() => {
+                    if wp == 8 {
+                        self.search.pop();
+                    } else if let Some(c) = char::from_u32(wp as u32)
+                        && !c.is_control()
+                        && self.search.len() < 96
+                    {
+                        self.search.push(c);
+                    }
+                    self.search_offset = 0;
+                    self.invalidate();
+                }
                 WM_KEYDOWN => self.key(wp as u16),
                 WM_MOUSEWHEEL => {
                     let delta = if (wp >> 16) as i16 > 0 { -1 } else { 1 };
@@ -826,6 +885,8 @@ impl App {
                         {
                             self.track_volume(-delta * 2);
                         }
+                    } else if self.page == Action::Catalog {
+                        self.action(Action::CatalogScroll(delta))
                     } else if self.page == Action::Mixer {
                         let (x, y) = point(lp);
                         let mut cursor = POINT { x, y };
@@ -840,7 +901,26 @@ impl App {
                         self.action(Action::Scroll(delta))
                     }
                 }
+                0x02a1 if hwnd != self.window => {
+                    let (x, y) = point(lp);
+                    let hits = if hwnd == self.strip {
+                        Some(&self.strip_hits)
+                    } else {
+                        self.mirror_hits.get(&(hwnd as usize))
+                    };
+                    if let Some(hits) = hits
+                        && let Some(index) = hit(hits, x, y)
+                        && let Action::Select(i) = hits[index].action
+                        && self.dragging.is_none()
+                    {
+                        self.show_tip(hwnd, i);
+                    }
+                }
+                0x02a3 => self.hide_tip(),
                 WM_MOUSEMOVE | WM_LBUTTONUP | WM_LBUTTONDOWN | WM_RBUTTONUP => {
+                    if msg != WM_MOUSEMOVE {
+                        self.hide_tip();
+                    }
                     self.pointer(hwnd, msg, lp)
                 }
                 WM_CAPTURECHANGED => {
@@ -1012,6 +1092,7 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
         let icon = draw::icon("ϟ", 0x0874eb);
         let window = create(class(demo), false, icon)?;
         let strip = create(STRIP_CLASS, true, icon)?;
+        let tip = create("BatteryHub.Rust.Tip", true, icon)?;
         let media_window = create("BatteryHub.Rust.Media", true, icon)?;
         resize(window, CW_USEDEFAULT, 0, GetDpiForWindow(window));
         let monitor = Monitor::open(demo);
@@ -1020,8 +1101,13 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
             strip,
             mirrors: vec![],
             media_window,
+            tip,
+            tip_index: None,
+            mirror_hits: Default::default(),
             media_hits: vec![],
             key_capture: None,
+            search: String::new(),
+            search_offset: 0,
             placement: Default::default(),
             edit: null_mut(),
             caption_edit: false,
@@ -1091,6 +1177,7 @@ pub fn run(demo: bool, tray: bool) -> io::Result<()> {
                 DestroyWindow(hwnd);
             }
         }
+        DestroyWindow(tip);
         DestroyWindow(media_window);
         DestroyWindow(strip);
         DestroyWindow(window);

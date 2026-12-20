@@ -23,7 +23,7 @@ fn icon_data(hwnd: HWND, i: usize) -> NOTIFYICONDATAW {
 
 fn media_width(app: &App) -> i32 {
     if app.settings().media && !app.settings().media_float && app.audio.title.is_some() {
-        296
+        330
     } else {
         0
     }
@@ -37,6 +37,98 @@ fn slot(style: u8) -> i32 {
     }
 }
 impl App {
+    pub(super) fn hide_tip(&mut self) {
+        if self.tip_index.take().is_some() {
+            unsafe {
+                ShowWindow(self.tip, SW_HIDE);
+            }
+        }
+    }
+    pub(super) fn show_tip(&mut self, hwnd: HWND, i: usize) {
+        if self.tip_index == Some(i) {
+            return;
+        }
+        self.tip_index = Some(i);
+        unsafe {
+            let mut p = POINT::default();
+            GetCursorPos(&mut p);
+            let mut m = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut m);
+            let r = m.rcWork;
+            let sc = dpi(hwnd);
+            let (w, h) = (px(312, sc), px(156, sc));
+            let anchor = rect(hwnd);
+            let x = (p.x - w / 2).clamp(r.left, (r.right - w).max(r.left));
+            let y = if anchor.top - h - 8 >= r.top {
+                anchor.top - h - 8
+            } else {
+                (anchor.bottom + 8).min(r.bottom - h)
+            };
+            SetWindowPos(
+                self.tip,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            InvalidateRect(self.tip, null(), 0);
+        }
+    }
+    pub(super) fn tip_content(&self, c: &mut Canvas) {
+        let Some(d) = self.tip_index.and_then(|i| self.monitor.devices.get(i)) else {
+            return;
+        };
+        let p = c.palette;
+        let accent = p.charge(d, self.settings());
+        c.fill(0, 0, 312, 156, p.panel);
+        c.glyph([10, 10, 32, 30], symbol(d), 18, accent);
+        c.text(
+            [46, 9, 250, 32],
+            self.settings().name(d),
+            15,
+            true,
+            p.ink,
+            LEFT,
+        );
+        c.text(
+            [16, 41, 102, 30],
+            &d.display_level(),
+            20,
+            true,
+            accent,
+            LEFT,
+        );
+        c.text([111, 41, 184, 30], &d.via, 12, false, p.muted, RIGHT);
+        c.text(
+            [16, 72, 280, 23],
+            self.extra_tip(d).replace('\n', "  ").trim(),
+            12,
+            false,
+            p.muted,
+            LEFT,
+        );
+        let s = self.monitor.history.summary(d, self.monitor.updated, 1);
+        if s.points.len() <= 1 {
+            c.text([16, 102, 280, 32], &d.detail, 12, false, p.muted, LEFT);
+        } else {
+            let point = |v: &batteryhub::history::Point| {
+                (
+                    16 + ((v.time - self.monitor.updated + 86400) * 280 / 86400) as i32,
+                    139 - v.percent * 38 / 100,
+                )
+            };
+            for pair in s.points.windows(2) {
+                if !pair[1].gap {
+                    c.line(point(&pair[0]), point(&pair[1]), 2, accent)
+                }
+            }
+        }
+    }
     pub(super) fn extra_tip(&self, d: &Device) -> String {
         let summary = self.monitor.history.summary(d, self.monitor.updated, 7);
         let mut extra = String::new();
@@ -72,7 +164,7 @@ impl App {
             };
             GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY), &mut m);
             let sc = dpi(self.media_window);
-            let (w, h) = (px(308, sc), px(40, sc));
+            let (w, h) = (px(342, sc), px(40, sc));
             let r = m.rcWork;
             let x = match s.media_align {
                 1 => r.left + 12,
@@ -136,6 +228,8 @@ impl App {
             LEFT,
         );
         cv.hit([6, 0, 190, h], Action::Media("toggle"));
+        cv.glyph([300, 0, 34, h], "\u{e767}", 15, cv.palette.ink);
+        cv.hit([300, 0, 34, h], Action::Media("mute"));
         for (i, (cmd, glyph)) in [
             ("previous", "\u{e892}"),
             ("toggle", if track.paused { "\u{e768}" } else { "\u{e769}" }),
@@ -287,6 +381,7 @@ impl App {
                 true
             } else {
                 unsafe {
+                    self.mirror_hits.remove(&(hwnd as usize));
                     DestroyWindow(hwnd);
                 }
                 false
@@ -343,6 +438,33 @@ impl App {
             );
             let work = monitor.rcWork;
             let sc = if s.floating { dpi(strip) } else { dpi(task) };
+            if !s.floating
+                && !task.is_null()
+                && bar.bottom - bar.top > bar.right - bar.left
+                && bar.right - bar.left >= px(32, sc)
+                && media_width(self) == 0
+            {
+                let count = if s.strip { n } else { 0 } + i32::from(s.mic_widget);
+                let h = px(44 * count, sc);
+                let w = (bar.right - bar.left).min(px(64, sc));
+                let y = match s.strip_align {
+                    1 => bar.top + px(60, sc),
+                    2 => (bar.top + bar.bottom - h) / 2,
+                    _ => bar.bottom - h - px(152, sc),
+                };
+                SetWindowPos(
+                    strip,
+                    HWND_TOPMOST,
+                    bar.left + (bar.right - bar.left - w) / 2,
+                    (y + px(s.strip_offset.clamp(-3000, 3000), sc))
+                        .clamp(bar.top, (bar.bottom - h).max(bar.top)),
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+                InvalidateRect(strip, null(), 0);
+                return;
+            }
             let w = px(width + 12, sc);
             let h = px(40, sc);
             let mut x = work.right - w - px(12, sc);
@@ -448,7 +570,11 @@ impl App {
                 && f.top <= screen.top
                 && f.right >= screen.right
                 && f.bottom >= screen.bottom;
-            let off = !bar.is_null() && (r.top >= screen.bottom - 3 || r.bottom <= screen.top + 3);
+            let off = !bar.is_null()
+                && (r.top >= screen.bottom - 3
+                    || r.bottom <= screen.top + 3
+                    || r.left >= screen.right - 3
+                    || r.right <= screen.left + 3);
             if hide || off {
                 if IsWindowVisible(strip) != 0 {
                     ShowWindow(strip, SW_HIDE);
@@ -477,10 +603,51 @@ impl App {
     pub(super) fn strip_content(&self, cv: &mut Canvas, w: i32, h: i32) {
         let p = cv.palette;
         cv.fill(0, 0, w, h, p.panel);
+        if h > 42 && w <= 65 {
+            let mut y = 0;
+            if self.settings().mic_widget {
+                cv.hit([0, y, w, 44], Action::Mic);
+                cv.glyph(
+                    [0, y, w, 44],
+                    "\u{e720}",
+                    17,
+                    if self.audio.mic == Some(true) {
+                        p.danger
+                    } else {
+                        p.ink
+                    },
+                );
+                y += 44;
+            }
+            if self.settings().strip {
+                for (i, d) in self
+                    .monitor
+                    .devices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| self.settings().visible(d))
+                    .take(8)
+                {
+                    let col = p.charge(d, self.settings());
+                    cv.hit([0, y, w, 44], Action::Select(i));
+                    cv.glyph([0, y, w, 23], symbol(d), 16, col);
+                    cv.text(
+                        [0, y + 21, w, 19],
+                        &d.display_level(),
+                        12,
+                        true,
+                        col,
+                        CENTER,
+                    );
+                    y += 44;
+                }
+            }
+            return;
+        }
         let mut x = 6;
         if media_width(self) > 0 {
             self.media_content(cv, h);
-            x += 296;
+            x += 330;
         }
         if self.settings().mic_widget {
             let muted = self.audio.mic == Some(true);
@@ -509,7 +676,34 @@ impl App {
         {
             let c = p.charge(d, self.settings());
             cv.hit([x, 0, width, h], Action::Select(i));
-            let pref = self.settings().pref(&d.key);
+            let mut pref = self.settings().pref(&d.key);
+            if pref.caption.is_empty()
+                && self
+                    .monitor
+                    .visible()
+                    .filter(|item| item.kind == d.kind)
+                    .nth(1)
+                    .is_some()
+            {
+                let short = |v: &Device| {
+                    self.settings()
+                        .name(v)
+                        .chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .take(3)
+                        .collect::<String>()
+                        .to_uppercase()
+                };
+                let label = short(d);
+                pref.caption = if label.is_empty()
+                    || self.monitor.visible().any(|item| {
+                        item.kind == d.kind && item.key != d.key && short(item) == label
+                    }) {
+                    (i + 1).to_string()
+                } else {
+                    label
+                };
+            }
             let value = if !d.connected {
                 "×".to_owned()
             } else if d.percent < 0 {

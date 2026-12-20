@@ -1,0 +1,181 @@
+F1	F2	F3
+Win+A	Open Quick Settings	Windows
+Win+Shift+A	Focus a Windows tip	Windows
+Win+B	Focus the notification area	Windows
+Win+Alt+B	Turn HDR on or off	Windows
+Win+C	Open Copilot (or search)	Windows
+Win+Ctrl+C	Turn color filters on or off	Windows
+Win+Shift+C	Open the charms menu (Windows 10)	Windows
+Win+D	Show or hide the desktop	Windows
+Win+Alt+D	Show or hide date and time on the desktop	Windows
+Win+Ctrl+D	Add a virtual desktop	Windows
+Win+E	Open File Explorer	Windows
+Win+Esc	Close Magnifier	Windows
+Win+F	Open Feedback Hub	Windows
+Win+Ctrl+F	Search for devices on a network	Windows
+Win+Ctrl+F4	Close the current virtual desktop	Windows
+Win+G	Open Xbox Game Bar	Windows
+Win+H	Open voice typing	Windows
+Win+Alt+H	Focus the voice typing keyboard	Windows
+Win+Home	Minimize all but the active window	Windows
+Win+I	Open Settings	Windows
+Win+J	Open Recall (where available)	Windows
+Win+K	Cast to a display	Windows
+Win+Alt+K	Mute or unmute the microphone in supported apps	Windows
+Win+L	Lock the PC	Windows
+Win+M	Minimize all windows	Windows
+Win+Shift+M	Restore minimized windows	Windows
+Win+N	Open notifications and calendar	Windows
+Win+Ctrl+N	Open Narrator settings	Windows
+Win+O	Lock the screen orientation	Windows
+Win+Ctrl+O	Turn on the On-Screen Keyboard	Windows
+Win+P	Choose a display mode (project)	Windows
+Win+Pause	Open Settings > System > About	Windows
+Win+PrtScn	Save a full-screen screenshot	Windows
+Win+Q	Open search	Windows
+Win+Ctrl+Q	Open Quick Assist	Windows
+Win+R	Open the Run dialog	Windows
+Win+Shift+R	Record a screen region (Snipping Tool)	Windows
+Win+S	Open search	Windows
+Win+Ctrl+S	Turn on Windows Speech Recognition	Windows
+Win+Shift+S	Screenshot of part of the screen	Windows
+Win+T	Cycle through taskbar apps	Windows
+Win+Shift+T	Previous taskbar app	Windows
+Win+U	Open Accessibility settings	Windows
+Win+V	Open clipboard history	Windows
+Win+Ctrl+V	Open the sound output quick settings	Windows
+Win+Shift+V	Cycle through notifications	Windows
+Win+W	Open Widgets	Windows
+Win+X	Open the Quick Link menu	Windows
+Win+Y	Switch between Mixed Reality and desktop	Windows
+Win+Z	Open snap layouts	Windows
+Win+Tab	Open Task View	Windows
+Win+Space	Next input language	Windows
+Win+Shift+Space	Previous input language	Windows
+Win+Ctrl+Space	Previous input option	Windows
+Win+Ctrl+Enter	Turn Narrator on or off	Windows
+Win+Shift+Enter	Make a UWP app full screen	Windows
+Win+Alt+Enter	Open taskbar settings	Windows
+Win+Ctrl+Shift+B	Wake the screen when it is blank	Windows
+Win+,	Peek at the desktop	Windows
+Win+.	Open the emoji panel	Windows
+Win+;	Open the emoji panel	Windows
+Win+/	Start IME reconversion	Windows
+Win+Plus	Magnifier: zoom in	Windows
+Win+Num +	Magnifier: zoom in	Windows
+Win+Minus	Magnifier: zoom out	Windows
+Win+Num -	Magnifier: zoom out	Windows
+Win+Up	Maximize the window	Windows
+Win+Down	Minimize or restore the window	Windows
+Win+Left	Snap the window left	Windows
+Win+Right	Snap the window right	Windows
+Win+Alt+Up	Snap the window to the top half	Windows
+Win+Alt+Down	Snap the window to the bottom half	Windows
+Win+Shift+Up	Stretch the window to the top and bottom	Windows
+Win+Shift+Down	Restore a snapped or maximized window	Windows
+Win+Shift+Left	Move the window to the left monitor	Windows
+Win+Shift+Right	Move the window to the right monitor	Windows
+Win+Ctrl+Left	Previous virtual desktop	Windows
+Win+Ctrl+Right	Next virtual desktop	Windows
+Win+Digit	Open the pinned taskbar app in that position	Windows
+Win+Shift+Digit	New window of the pinned taskbar app	Windows
+Win+Ctrl+Digit	Last window of the pinned taskbar app	Windows
+Win+Alt+Digit	Jump list of the pinned taskbar app	Windows
+Win+Ctrl+Shift+Digit	Pinned taskbar app as administrator	Windows
+Ctrl+Alt+Delete	Security screen (lock, sign out, Task Manager)	Windows
+Ctrl+Shift+Esc	Open Task Manager	Windows
+Ctrl+Esc	Open Start	Windows
+Ctrl+Alt+Tab	Show open apps and stay open	Windows
+Alt+Tab	Switch between open windows	Windows
+Alt+Shift+Tab	Switch between open windows, backwards	Windows
+Alt+Esc	Cycle through windows in opening order	Windows
+Alt+F4	Close the active window	Windows
+Alt+Space	Window menu (also PowerToys Run)	Windows
+Alt+PrtScn	Screenshot of the active window	Windows
+Alt+Enter	Properties of the selected item	Windows
+Alt+Left	Go back	Windows
+Alt+Right	Go forward	Windows
+Alt+Up	Up one folder	File Explorer
+Alt+F8	Show the password on the sign-in screen	Windows
+Ctrl+Alt+Insert	Leave Windows Sandbox focus	Windows
+Ctrl+Space	Turn the Chinese IME on or off	Windows
+Shift+F10	Context menu of the selected item	Windows
+Shift+Delete	Delete without the Recycle Bin	Windows
+Ctrl+A	Select all	Most apps
+Ctrl+B	Bold	Most apps
+Ctrl+C	Copy	Most apps
+Ctrl+D	Delete to Recycle Bin / bookmark in browsers	Most apps
+Ctrl+E	Search box (File Explorer)	Most apps
+Ctrl+F	Find	Most apps
+Ctrl+H	Replace / history in browsers	Most apps
+Ctrl+I	Italic	Most apps
+Ctrl+J	Downloads (browsers)	Most apps
+Ctrl+K	Insert link / quick search (Discord, Slack, browsers)	Most apps
+Ctrl+L	Address bar	Most apps
+Ctrl+N	New window	Most apps
+Ctrl+O	Open	Most apps
+Ctrl+P	Print	Most apps
+Ctrl+R	Refresh	Most apps
+Ctrl+S	Save	Most apps
+Ctrl+T	New tab	Most apps
+Ctrl+U	Underline	Most apps
+Ctrl+V	Paste	Most apps
+Ctrl+W	Close the tab	Most apps
+Ctrl+X	Cut	Most apps
+Ctrl+Y	Redo	Most apps
+Ctrl+Z	Undo	Most apps
+Ctrl+Shift+V	Paste as plain text	Most apps
+Ctrl+Insert	Copy	Most apps
+Shift+Insert	Paste	Most apps
+Ctrl+Backspace	Delete the word to the left	Most apps
+Ctrl+Delete	Delete the word to the right	Most apps
+Ctrl+Tab	Next tab	Most apps
+Ctrl+Shift+Tab	Previous tab	Most apps
+Ctrl+F4	Close the document or tab	Most apps
+Ctrl+F5	Refresh	Most apps
+Ctrl+Plus	Zoom in	Most apps
+Ctrl+Minus	Zoom out	Most apps
+Ctrl+0	Reset zoom	Most apps
+Ctrl+Digit	Go to that tab	Most apps
+Ctrl+Left	Previous word	Most apps
+Ctrl+Right	Next word	Most apps
+Ctrl+Up	Previous paragraph	Most apps
+Ctrl+Down	Next paragraph	Most apps
+Ctrl+Home	Start of the document	Most apps
+Ctrl+End	End of the document	Most apps
+Ctrl+Shift+Left	Select the previous word	Most apps
+Ctrl+Shift+Right	Select the next word	Most apps
+Ctrl+Shift+Home	Select to the start	Most apps
+Ctrl+Shift+End	Select to the end	Most apps
+Alt+D	Address bar	File Explorer
+Alt+P	Preview pane	File Explorer
+Alt+Shift+P	Details pane	File Explorer
+Ctrl+Shift+E	Expand all folders (also AMD: record video)	File Explorer
+Ctrl+Shift+N	New folder / private window in browsers	File Explorer
+Ctrl+Shift+Digit	Change the view	File Explorer
+Ctrl+Shift+T	Reopen the closed tab	Browsers
+Ctrl+Shift+Delete	Clear browsing data	Browsers
+Ctrl+Shift+I	Developer tools (also AMD: screenshot)	Browsers
+Ctrl+Shift+J	Console / downloads	Browsers
+Ctrl+Shift+B	Bookmarks bar	Browsers
+Ctrl+Shift+P	Private window (Firefox) / command palette (VS Code)	Browsers
+Ctrl+Shift+M	Mute the microphone	Discord, Teams
+Ctrl+Shift+D	Deafen	Discord
+Ctrl+Shift+O	Camera on or off (Teams) / AMD metrics overlay	Teams
+Ctrl+Shift+K	Raise your hand	Teams
+Alt+A	Mute the microphone	Zoom
+Alt+V	Camera on or off	Zoom
+Win+Alt+R	Start or stop recording	Xbox Game Bar
+Win+Alt+G	Record the last 30 seconds	Xbox Game Bar
+Win+Alt+M	Microphone on or off while recording	Xbox Game Bar
+Win+Alt+T	Show or hide the recording timer	Xbox Game Bar
+Win+Alt+PrtScn	Screenshot of the game	Xbox Game Bar
+Alt+Z	Open the overlay	NVIDIA overlay
+Alt+F1	Screenshot	NVIDIA overlay
+Alt+F9	Start or stop recording	NVIDIA overlay
+Alt+F10	Save instant replay	NVIDIA overlay
+Alt+R	Performance overlay (NVIDIA) / open AMD Software	NVIDIA, AMD
+Ctrl+Shift+S	Save instant replay (AMD) / save as in apps	AMD Software
+Shift+Tab	Steam overlay (in games)	Steam
+Win+Ctrl+T	Keep the window on top	PowerToys
+Win+Shift+/	Shortcut guide	PowerToys
