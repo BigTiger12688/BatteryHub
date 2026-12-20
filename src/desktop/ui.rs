@@ -470,7 +470,7 @@ impl App {
             let hours = |v: Option<f64>| v.map_or_else(|| "—".into(), |h| format!("{h:.1} h"));
             for (i, (name, value)) in [
                 (
-                    t("满电预计续航", "Full-charge runtime"),
+                    t("历史满电续航", "Full-charge runtime"),
                     hours(s.full_hours),
                 ),
                 (
@@ -479,7 +479,7 @@ impl App {
                         .map_or_else(|| "—".into(), |v| format!("{v:.2}% / h")),
                 ),
                 (
-                    t("预计剩余时间", "Estimated remaining"),
+                    t("按近期耗电速度预计剩余", "Estimated remaining"),
                     hours(s.remaining_hours),
                 ),
                 (
@@ -646,7 +646,7 @@ impl App {
         );
         c.text(
             [656, 142, 138, 24],
-            self.t("满电续航估计", "Full runtime"),
+            self.t("历史满电续航", "Full runtime"),
             13,
             false,
             p.muted,

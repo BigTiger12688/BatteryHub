@@ -694,7 +694,7 @@ impl App {
                     self.endpoints_menu(id == 60, None);
                 }
                 61 => {
-                    if s.experimental{s.experimental=false;}
+                    if s.experimental { s.experimental = false; }
                     else if message(self.window,self.t("仅对匹配候选接口发送额外查询。可能唤醒设备或短暂中断音频。继续？","Additional HID queries can wake devices or briefly interrupt audio. Continue?"),MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES{
                         self.monitor.settings.experimental=true;
                     }

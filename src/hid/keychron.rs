@@ -1,7 +1,7 @@
 //! Keychron Link receivers expose independent interfaces for keyboards,
 //! trackballs and mice. Never send an unnumbered request to a numbered channel.
 
-use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, WIRELESS, lengths, query};
+use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, WIRELESS, lengths, product, query};
 use std::{thread, time::Duration};
 
 fn legacy_name(pid: u16) -> Option<&'static str> {
@@ -47,49 +47,92 @@ pub(super) fn known(pid: u16) -> bool {
         )
 }
 
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    let open = || info.open_device(api).ok();
+/// New cable models and Link receivers share the same vendor protocols.
+/// Check the brand and usage as well as VID before even opening the device.
+pub(super) fn candidate(info: &DeviceInfo) -> bool {
+    info.vendor_id() == 0x3434
+        && !matches!(info.product_id(), 0 | 0xffff)
+        && !matches!(info.bus_type(), hidapi::BusType::Bluetooth)
+        && matches!(
+            (info.usage_page(), info.usage()),
+            (0xff60, 0x61) | (0xff0a, 1)
+        )
+        && [info.manufacturer_string(), info.product_string()]
+            .into_iter()
+            .flatten()
+            .any(|s| s.to_ascii_lowercase().contains("keychron"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Channel {
+    Legacy(u16),
+    Raw,
+    Ultra,
+    Launcher,
+}
+
+fn channel(pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> Option<Channel> {
+    let (input, output, feature) = sizes;
     match usage {
-        (0x008C, 1) if matches!(pid, 0xD030 | 0xD031) || legacy_name(pid).is_some() => {
-            // A barcode HID collection with the same usage exists on the
-            // keyboard receiver. Require the exact mouse report size.
-            if lengths(info)?.2 != 1001 {
-                return None;
-            }
-            legacy(&open()?, pid)
-        }
-        (0xFF60, 0x61)
-            if matches!(pid, 0xD026 | 0xD028 | 0xD030 | 0xD031 | 0x0440)
-                || keyboard_name(pid).is_some() =>
+        // Restrict feature-only access to the listed cable and 1K receiver IDs.
+        (0x008c, 1)
+            if (matches!(pid, 0xd030 | 0xd031) || legacy_name(pid).is_some())
+                && (16..=4096).contains(&feature) =>
         {
-            let (input, output, _) = lengths(info)?;
-            if input != 33 || output != 33 {
-                return None;
-            }
-            raw(&open()?, pid)
+            Some(Channel::Legacy(feature))
         }
-        (0xFFC1, 1)
-            if matches!(
-                pid,
-                0xD026 | 0xD028 | 0xD029 | 0xD048 | 0xD05A | 0xD062 | 0xD09D
-            ) =>
+        (0xff60, 0x61) if input == 33 && output == 33 => Some(Channel::Raw),
+        (0xffc1, 1) if matches!(pid, 0xd026 | 0xd062) && input == 64 && output == 64 => {
+            Some(Channel::Ultra)
+        }
+        (0xffc1, 1)
+            if matches!(pid, 0xd028 | 0xd029 | 0xd048 | 0xd05a | 0xd09d)
+                && (21..=1024).contains(&input)
+                && (21..=1024).contains(&output) =>
         {
-            let (input, output, _) = lengths(info)?;
-            if input != 64 || output != 64 {
-                return None;
-            }
-            ultra(&open()?, pid)
+            Some(Channel::Ultra)
         }
-        (0xFF0A, 1) if matches!(pid, 0xD038 | 0xD05A | 0xD09D) => {
-            let (input, output, _) = lengths(info)?;
-            if input != 65 || output != 65 {
-                return None;
-            }
-            launcher(&open()?, pid)
-        }
+        // Never send the unnumbered Launcher packet to the numbered FFC1 collection.
+        (0xff0a, 1) if input == 65 && output == 65 => Some(Channel::Launcher),
         _ => None,
     }
+}
+
+fn clean_name(name: &str) -> &str {
+    let text = name.trim();
+    let lower = text.to_ascii_lowercase();
+    if text.is_empty()
+        || ["link", "receiver", "dongle"]
+            .iter()
+            .any(|v| lower.contains(v))
+    {
+        "Keychron mouse"
+    } else {
+        text
+    }
+}
+
+pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
+    let pid = info.product_id();
+    if info.vendor_id() != 0x3434
+        || matches!(info.bus_type(), hidapi::BusType::Bluetooth)
+        || (!known(pid) && !candidate(info))
+    {
+        return None;
+    }
+    let channel = channel(pid, usage, lengths(info)?)?;
+    let product = product(info, "");
+    let open = || info.open_device(api).ok();
+    let result = match channel {
+        Channel::Legacy(size) => legacy(info, pid, size),
+        Channel::Raw => raw(&open()?, pid, &product),
+        Channel::Ultra => ultra(&open()?, pid, &product),
+        Channel::Launcher => launcher(&open()?, pid, &product),
+    };
+    if result.is_some() {
+        super::safety::detected(0x3434, pid)
+    }
+    result
 }
 
 fn legacy_reply(r: &[u8]) -> Option<(u16, Reading)> {
@@ -103,20 +146,51 @@ fn legacy_reply(r: &[u8]) -> Option<(u16, Reading)> {
     Some((pid, Reading::new(*pct, *ch == 1)?))
 }
 
-fn legacy(d: &HidDevice, pid: u16) -> Option<Device> {
-    d.send_feature_report(&[0x51, 6]).ok()?;
+fn legacy(info: &DeviceInfo, pid: u16, size: u16) -> Option<Device> {
+    use crate::windows_devices::pnp::open;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Devices::HumanInterfaceDevice::{HidD_GetFeature, HidD_SetFeature},
+        Foundation::{GENERIC_READ, GENERIC_WRITE},
+    };
+    let path = info.path().to_str().ok()?;
+    let handle = open(path, GENERIC_READ | GENERIC_WRITE).or_else(|| open(path, 0))?;
+    let mut buf = vec![0; usize::from(size)];
+    buf[..2].copy_from_slice(&[0x51, 6]);
+    // SAFETY: the verified HID descriptor gives the complete padded feature
+    // size, the handle and buffer outlive each synchronous call. On a shared
+    // keyboard/mouse receiver only a feature-only handle may be available.
+    if !unsafe {
+        HidD_SetFeature(
+            handle.as_raw_handle(),
+            buf.as_mut_ptr().cast(),
+            u32::from(size),
+        )
+    } {
+        return None;
+    }
     for _ in 0..5 {
         thread::sleep(Duration::from_millis(40));
-        let mut buf = [0u8; 1001];
+        buf.fill(0);
         buf[0] = 0x51;
-        let Ok(n) = d.get_feature_report(&mut buf) else {
+        if !unsafe {
+            HidD_GetFeature(
+                handle.as_raw_handle(),
+                buf.as_mut_ptr().cast(),
+                u32::from(size),
+            )
+        } {
             continue;
-        };
-        if let Some((model, value)) = legacy_reply(buf.get(..n)?) {
+        }
+        if let Some((model, value)) = legacy_reply(&buf) {
             let wired = legacy_name(pid).is_some();
             let id = if wired { pid } else { model };
-            let name = legacy_name(id).unwrap_or("Keychron mouse");
-            return Some(value.device(format!("keychron:{id:04X}"), name, "mouse", wired));
+            return Some(value.device(
+                format!("keychron:{id:04X}"),
+                legacy_name(id).unwrap_or("Keychron mouse"),
+                "mouse",
+                wired,
+            ));
         }
     }
     None
@@ -162,49 +236,78 @@ fn zmk(r: &[u8]) -> Option<Reading> {
     }
 }
 
-fn raw(d: &HidDevice, pid: u16) -> Option<Device> {
-    let nape = matches!(pid, 0xD026 | 0x0440);
-    let wired = keyboard_name(pid).is_some() || pid == 0x0440;
-    let id = if wired {
-        pid
+fn keyboard_slot(pid: u16, r: &[u8]) -> Option<u16> {
+    let [0xb2, count, payload @ ..] = r else {
+        return None;
+    };
+    if matches!(pid, 0xd026 | 0xd028) && payload.len() < 15 {
+        return None;
+    }
+    let max = if matches!(pid, 0xd026 | 0xd028) {
+        3
     } else {
-        query(d, &[0, 0xB2], 300, |r| {
-            let [0xB2, count, payload @ ..] = r else {
-                return None;
-            };
-            let max = if matches!(pid, 0xD026 | 0xD028) {
-                3
+        (*count as usize).min(5)
+    };
+    let ids = || slots(payload, max, pid == 0xd026);
+    if pid == 0xd026 {
+        return ids().find(|model| *model == 0x4004);
+    }
+    // Ultra-Link can host a keyboard and mouse together. Prefer the exact
+    // Ultra keyboard product over an unknown entry in an earlier slot.
+    ids()
+        .find(|id| keyboard_name(*id).is_some())
+        .or_else(|| ids().find(|id| *id < 0xd000 && *id != 0x4004))
+}
+
+fn raw(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
+    let nape = matches!(pid, 0xD026 | 0x0440);
+    let direct = keyboard_name(pid).is_some() || pid == 0x0440;
+    let (id, wired) = if direct {
+        (pid, true)
+    } else {
+        let response = query(
+            d,
+            &[0, 0xb2],
+            if matches!(pid, 0xd026 | 0xd028) {
+                600
             } else {
-                (*count as usize).min(5)
-            };
-            slots(payload, max, nape).find(|model| match pid {
-                0xD026 => *model == 0x4004,
-                0xD028 => *model == 0x1260,
-                _ => legacy_name(*model).is_none() && *model < 0xD000,
-            })
-        })?
+                300
+            },
+            |r| (r.first() == Some(&0xb2) && r.len() >= 7).then(|| keyboard_slot(pid, r)),
+        );
+        match response {
+            Some(Some(id)) => (id, false),
+            // An empty receiver must never be mistaken for a wired keyboard.
+            Some(None) => return None,
+            None if matches!(pid, 0xd026 | 0xd028 | 0xd030 | 0xd031) => return None,
+            None => (pid, true),
+        }
     };
     let reading = if nape || id == 0x1260 {
-        query(d, &[0, 0xA7, 0x31], 600, zmk)
+        query(d, &[0, 0xa7, 0x31], 600, zmk)
     } else {
-        let first = query(d, &[0, 0xA4], 400, qmk);
-        if first.is_none() && !wired {
-            // After the receiver wakes, the first request can be lost.
-            query(d, &[0, 0xA4], 850, qmk)
-        } else {
-            first
-        }
+        query(d, &[0, 0xa4], 400, qmk).or_else(|| {
+            if wired {
+                None
+            } else {
+                query(d, &[0, 0xa4], 850, qmk)
+            }
+        })
     };
     if nape {
         return Some(reading?.device("keychron:nape".into(), "Keychron Nape Pro", "mouse", wired));
     }
+    let name = keyboard_name(id).unwrap_or({
+        if wired && !product.is_empty() {
+            product
+        } else {
+            "Keychron keyboard"
+        }
+    });
     let key = format!("keychron-kb:{id:04X}");
-    let name = keyboard_name(id).unwrap_or("Keychron keyboard");
-    if let Some(r) = reading {
-        return Some(r.device(key, name, "keyboard", wired));
+    if let Some(value) = reading {
+        return Some(value.device(key, name, "keyboard", wired));
     }
-    // Report an occupied slot separately from the absence of a battery
-    // report. A4/A7 require compatible firmware; never change firmware here.
     (!wired).then(|| Device {
         key,
         name: name.into(),
@@ -227,31 +330,42 @@ fn ultra_power(r: &[u8]) -> Option<Reading> {
     Reading::new(power & 0x7F, power & 0x80 != 0)
 }
 
-fn ultra(d: &HidDevice, pid: u16) -> Option<Device> {
+fn mouse_slot(pid: u16, r: &[u8]) -> Option<u16> {
+    let [id @ (0xb5 | 0xb6), 3, _, payload @ ..] = r else {
+        return None;
+    };
+    if r.len() < 21 || (pid == 0xd026 && *id != 0xb6) {
+        return None;
+    }
+    slots(payload, 3, false).find(|model| {
+        if pid == 0xd026 {
+            matches!(model, 0xd062 | 0xd064)
+        } else {
+            keyboard_name(*model).is_none() && !matches!(model, 0x4004 | 0x0440)
+        }
+    })
+}
+fn ultra(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
     let wired = matches!(pid, 0xD048 | 0xD062 | 0xD09D);
     let model = if wired {
         pid
     } else {
-        query(d, &[0xB5, 3], 600, |r| {
-            let [0xB5 | 0xB6, 3, _, payload @ ..] = r else {
-                return None;
-            };
-            slots(payload, 3, false).find(|id| {
-                if pid == 0xD026 {
-                    matches!(*id, 0xD062 | 0xD064)
-                } else {
-                    keyboard_name(*id).is_none()
-                }
-            })
-        })?
+        query(d, &[0xb5, 3], 600, |r| mouse_slot(pid, r))?
     };
-    let value = query(d, &[0xB3, 6], 600, ultra_power)?;
+    let bm25 = matches!(pid, 0xd026 | 0xd062);
+    let value = query(d, &[0xb3, 6], 600, |r| {
+        let value = ultra_power(r)?;
+        if bm25 && r[0] != 0xb4 || !bm25 && value.percent == 0 {
+            return None;
+        }
+        Some(value)
+    })?;
     let name = match model {
         0xD062 => "Keychron BM25",
         0xD064 => "Keychron M6",
         0xD048 => "Keychron M5",
         0xD09D => "Keychron G6 HE 8K",
-        _ => "Keychron mouse",
+        _ => clean_name(product),
     };
     Some(value.device(format!("keychron:{model:04X}"), name, "mouse", wired))
 }
@@ -263,40 +377,66 @@ fn launcher_cmd(cmd: u8, sub: u8) -> [u8; 65] {
     req
 }
 
-fn launcher(d: &HidDevice, pid: u16) -> Option<Device> {
-    let ask = |cmd, sub| {
-        query(d, &launcher_cmd(cmd, sub), 600, |r| {
-            (r.len() >= 13 && r[0] == cmd && r[3] == sub).then(|| r.to_vec())
-        })
-    };
-    let first = ask(1, 1)?;
-    let tag = u16::from_le_bytes([first[6], first[7]]);
-    let mut name = "Keychron mouse";
-    let value = if tag == 0x3434 {
-        Reading::new(first[11], first[10] != 0)?
-    } else if tag == 0x362D || pid != 0xD038 {
-        let r = if pid == 0xD09D { first } else { ask(0x41, 1)? };
-        if r[10] > 3 || r[11] == 0 {
-            return None;
-        }
-        Reading::new(r[11], r[10] == 1)?
-    } else {
+fn name4k(id: u16) -> Option<&'static str> {
+    Some(match id {
+        0x0620 | 0x0622 => "Keychron M3 mini 4K",
+        0x0621 => "Keychron M4 4K",
+        0x0624 => "Keychron M6 4K",
+        0x07a0 => "Keychron M3 4K",
+        _ => return None,
+    })
+}
+fn launcher_result(
+    pid: u16,
+    product: &str,
+    mut ask: impl FnMut(u8, u8) -> Option<[u8; 13]>,
+) -> Option<Device> {
+    let first = ask(1, 1);
+    let tag = first.map(|r| u16::from_le_bytes([r[6], r[7]]));
+    let mut name = clean_name(product);
+    let (value, wired) = if let Some(r) = first
+        && tag == Some(0x3434)
+        && r[11] <= 100
+    {
+        (Reading::new(r[11], r[10] != 0)?, pid == 0xd09d)
+    } else if matches!(tag,Some(n) if !matches!(n,0x3434|0x362d)) && !matches!(pid, 0xd05a | 0xd09d)
+    {
         let r = ask(0x41, 1)?;
         if r[6] == 0 {
             return None;
         }
-        if let Some(reply) = ask(0x40, 0) {
-            name = match u16::from_le_bytes([reply[4], reply[5]]) {
-                0x0620 | 0x0622 => "Keychron M3 mini 4K",
-                0x0621 => "Keychron M4 4K",
-                0x0624 => "Keychron M6 4K",
-                0x07A0 => "Keychron M3 4K",
-                _ => "Keychron 4K mouse",
-            };
+        let level = Reading::new(r[6], r[5] != 0)?;
+        if let Some(st) = ask(0x40, 0)
+            && let Some(model) = name4k(u16::from_le_bytes([st[4], st[5]]))
+        {
+            name = model;
         }
-        Reading::new(r[6], r[5] != 0)?
+        (level, false)
+    } else if let Some(r) = ask(0x41, 1)
+        && r[10] <= 3
+        && (1..=100).contains(&r[11])
+    {
+        (Reading::new(r[11], r[10] == 1)?, false)
+    } else {
+        // A Nordic cable reply has no receiver bit, and encodes its highest
+        // polling-rate index at byte 5. Reject uninitialised command echoes.
+        let r = first?;
+        if !(1..=8).contains(&r[5]) || r[10] > 3 || r[11] == 0 {
+            return None;
+        }
+        (Reading::new(r[11], r[10] == 1)?, true)
     };
-    Some(value.device(format!("keychron:{pid:04X}"), name, "mouse", pid == 0xD09D))
+    Some(value.device(format!("keychron:{pid:04X}"), name, "mouse", wired))
+}
+fn launcher(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
+    launcher_result(pid, product, |cmd, sub| {
+        query(d, &launcher_cmd(cmd, sub), 600, |r| {
+            if r.len() < 13 || r[0] != cmd || r[3] != sub {
+                return None;
+            }
+            r[..13].try_into().ok()
+        })
+    })
 }
 
 #[cfg(test)]
@@ -372,5 +512,110 @@ mod tests {
         assert_eq!(launcher_cmd(1, 1)[64], 0x1E);
         assert_eq!(launcher_cmd(0x41, 1)[64], 0xDE);
         assert_eq!(launcher_cmd(0x40, 0)[64], 0xE0);
+    }
+
+    #[test]
+    fn strict_collection_shape() {
+        assert_eq!(
+            channel(0xd030, (0x8c, 1), (0, 0, 1001)),
+            Some(Channel::Legacy(1001))
+        );
+        assert_eq!(channel(0xd030, (0x8c, 1), (0, 0, 15)), None);
+        assert_eq!(
+            channel(0xd029, (0xffc1, 1), (64, 64, 0)),
+            Some(Channel::Ultra)
+        );
+        assert_eq!(channel(0xd026, (0xffc1, 1), (65, 65, 0)), None);
+        assert_eq!(
+            channel(0xd026, (0xff60, 0x61), (33, 33, 0)),
+            Some(Channel::Raw)
+        );
+        assert_eq!(
+            channel(0xd038, (0xff0a, 1), (65, 65, 0)),
+            Some(Channel::Launcher)
+        );
+        assert_eq!(channel(0xd038, (0xff0a, 1), (64, 65, 0)), None);
+        assert_eq!(channel(0xd038, (0xffc1, 1), (65, 65, 0)), None);
+    }
+    #[test]
+    fn mixed_ultra_receiver_separates_keyboard_and_mouse() {
+        let slots = [
+            0x34, 0x34, 0x60, 0x12, 1, 0x34, 0x34, 0x64, 0xd0, 1, 0, 0, 0, 0, 0,
+        ];
+        let mut keyboard = vec![0xb2, 3];
+        keyboard.extend(slots);
+        assert_eq!(keyboard_slot(0xd028, &keyboard), Some(0x1260));
+        let mut mouse = vec![0xb6, 3, 0];
+        mouse.extend(slots);
+        mouse.resize(64, 0);
+        assert_eq!(mouse_slot(0xd028, &mouse), Some(0xd064));
+        assert_eq!(mouse_slot(0xd026, &mouse), Some(0xd064));
+        mouse[0] = 0xb5;
+        assert_eq!(mouse_slot(0xd026, &mouse), None);
+        mouse[12] = 0;
+        assert_eq!(mouse_slot(0xd028, &mouse), None);
+        keyboard[6] = 0;
+        assert_eq!(keyboard_slot(0xd028, &keyboard), None);
+    }
+    #[test]
+    fn nape_is_big_endian_and_can_use_final_slot() {
+        let mut keyboard = [0; 17];
+        keyboard[0] = 0xb2;
+        keyboard[12..].copy_from_slice(&[0x34, 0x34, 0x40, 4, 1]);
+        assert_eq!(keyboard_slot(0xd026, &keyboard), Some(0x4004));
+        assert_eq!(keyboard_slot(0xd026, &keyboard[..16]), None);
+        keyboard.swap(14, 15);
+        assert_eq!(keyboard_slot(0xd026, &keyboard), None);
+    }
+    #[test]
+    fn launcher_4k_identification_and_wireless_state() {
+        for (code, model) in [
+            (0x0620u16, "M3 mini"),
+            (0x0621, "M4"),
+            (0x0622, "M3 mini"),
+            (0x0624, "M6"),
+            (0x07a0, "M3"),
+        ] {
+            let mouse = launcher_result(0xd038, "Keychron Link", |cmd, sub| {
+                let mut r = [0; 13];
+                match (cmd, sub) {
+                    (1, 1) => r[6] = 99,
+                    (0x41, 1) => {
+                        r[5] = 1;
+                        r[6] = 75;
+                    }
+                    (0x40, 0) => r[4..6].copy_from_slice(&code.to_le_bytes()),
+                    _ => unreachable!(),
+                }
+                Some(r)
+            })
+            .unwrap();
+            assert_eq!(mouse.name, format!("Keychron {model} 4K"));
+            assert_eq!(
+                (mouse.percent, mouse.charging, mouse.via.as_str()),
+                (75, true, WIRELESS)
+            );
+        }
+    }
+    #[test]
+    fn launcher_nordic_cable_requires_rate_and_nonzero_level() {
+        let mut r = [0; 13];
+        r[6..8].copy_from_slice(&0x362du16.to_le_bytes());
+        r[11] = 54;
+        let cable = |r| {
+            launcher_result(0xd09d, "Keychron G6 HE 8K", |cmd, _| {
+                (cmd == 1).then_some(r)
+            })
+        };
+        assert!(cable(r).is_none());
+        r[5] = 8;
+        assert_eq!(cable(r).unwrap().via, super::super::CABLE);
+        r[11] = 0;
+        assert!(cable(r).is_none());
+        r[11] = 55;
+        let wireless =
+            launcher_result(0xd05a, "TurboLink", |cmd, _| (cmd == 0x41).then_some(r)).unwrap();
+        assert_eq!(wireless.name, "Keychron mouse");
+        assert_eq!(wireless.percent, 55);
     }
 }

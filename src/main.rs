@@ -21,7 +21,7 @@ const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
   BatteryHub --json          Print a JSON array of readings
   BatteryHub --text          Print one line for status bars
   BatteryHub --dump          Show HID and Bluetooth diagnostics
-  BatteryHub --report        Open a local diagnostic report for review
+  BatteryHub --report        Review diagnostics and optionally open a support draft
   BatteryHub --watch [secs]  Stream snapshots as newline-delimited JSON
   BatteryHub --demo          Use simulated data, no device or disk access
   BatteryHub --quit          Stop the running monitor
@@ -152,7 +152,7 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
                 let file = env::temp_dir().join("BatteryHub-Rust-dump.txt");
                 std::fs::write(&file, &text)?;
                 if mode == Mode::Report {
-                    desktop::open_report(&file)?;
+                    desktop::request_support(&file)?;
                 }
             }
             writeln!(out, "{text}")

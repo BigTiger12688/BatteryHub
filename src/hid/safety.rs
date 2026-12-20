@@ -1,7 +1,7 @@
 //! Filters applied before opening a collection. Firmware update channels can
 //! reuse the VID/PID of an application but assign different meanings to commands.
 use super::{Device, DeviceInfo, HidApi, matched, product};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     RwLock,
     atomic::{AtomicBool, Ordering},
@@ -54,11 +54,56 @@ pub fn unsupported() -> Vec<Device> {
     UNSUPPORTED.read().map(|x| x.clone()).unwrap_or_default()
 }
 
-pub(super) fn inventory(api: &HidApi) {
+type Product = (u16, u16);
+/// Resolve HID siblings through SetupAPI metadata. A second interface of a
+/// vendor device is not an independent unknown mouse. No report handles here.
+fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
+    use crate::windows_devices::pnp::Devices;
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
+    let mut skip = BTreeSet::new();
+    let mut paths = BTreeMap::new();
+    for c in api.device_list() {
+        let id = (c.vendor_id(), c.product_id());
+        if blocked(c)
+            || matched(id.0, id.1)
+            || super::keychron::candidate(c)
+            || matches!(c.bus_type(), hidapi::BusType::Bluetooth)
+            || matches!(
+                (c.usage_page(), c.usage()),
+                (1, 4 | 5 | 8) | (0x0d, _) | (0x84 | 0x85, _)
+            )
+        {
+            skip.insert(id);
+        }
+        paths.insert(c.path().to_string_lossy().to_ascii_lowercase(), id);
+    }
+    if !paths.values().all(|v| skip.contains(v))
+        && let Some(nodes) = Devices::present(Some(&GUID_DEVINTERFACE_HID))
+    {
+        let mut groups: BTreeMap<String, Vec<Product>> = BTreeMap::new();
+        for (path, node) in nodes.interfaces(GUID_DEVINTERFACE_HID) {
+            if let Some(id) = paths.get(&path.to_ascii_lowercase()) {
+                let group = node.container(&path);
+                // The all-zero root computer is shared by unrelated peripherals.
+                if group != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}" {
+                    groups.entry(group).or_default().push(*id);
+                }
+            }
+        }
+        for ids in groups.into_values() {
+            if ids.iter().any(|id| skip.contains(id)) {
+                skip.extend(ids);
+            }
+        }
+    }
+    skip
+}
+pub(super) fn inventory(api: &HidApi) -> BTreeSet<Product> {
+    let excluded = sibling_exclusions(api);
     let mut entries = BTreeMap::new();
     for c in api.device_list() {
         let (vid, pid) = (c.vendor_id(), c.product_id());
-        if blocked(c) || matched(vid, pid) || matches!(c.bus_type(), hidapi::BusType::Bluetooth) {
+        if excluded.contains(&(vid, pid)) {
             continue;
         }
         let d = entries.entry((vid, pid)).or_insert_with(|| Device {
@@ -82,12 +127,21 @@ pub(super) fn inventory(api: &HidApi) {
             .filter(|d| {
                 let lower = d.name.to_lowercase();
                 d.kind != "other"
-                    && ["wireless", "receiver", "dongle", "2.4g", "无线", "接收器"]
-                        .iter()
-                        .any(|s| lower.contains(s))
+                    && [
+                        "wireless",
+                        "receiver",
+                        "dongle",
+                        "2.4g",
+                        "bluetooth",
+                        "无线",
+                        "接收器",
+                    ]
+                    .iter()
+                    .any(|s| lower.contains(s))
             })
             .collect();
     }
+    excluded
 }
 
 pub(super) fn detected(vid: u16, pid: u16) {

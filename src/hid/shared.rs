@@ -1,5 +1,6 @@
 //! Shared wire formats. IDs come from upstream vendor tables; product and
 //! transport checks precede all HID traffic, including sibling collections.
+mod ajazz;
 use super::{
     Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, mice, product, query, read_until,
     special::{feature, sibling},
@@ -77,7 +78,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
             | (0x320F,0x22A0)
             | (0x1D57,0xFA60|0xFA61|0xFA65|0xFA55|0x2155|0x2015)
             | (0xA8A4|0xA8A5,0x2255)|(0xA8A5,0x2266)
-            | (0x0BDA,0xFFE0|0xFFE1|0xFFE5|0xFFF2)
+            | (0x0BDA,0xFFE0|0xFFE1|0xFFE5|0xFFF2|0xFFF1)
         )
 }
 
@@ -203,6 +204,7 @@ fn slot_name(v: u16, p: u16, kind: &str, raw: &str, model: Option<u32>, asked: b
 }
 
 pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
+    ajazz::poll(api, tx);
     static PREVIOUS: Mutex<BTreeMap<String, (Option<u32>, u8)>> = Mutex::new(BTreeMap::new());
     let mut seen = BTreeMap::new();
     for c in api.device_list() {
@@ -445,9 +447,116 @@ fn fantech(api: &HidApi, c: &DeviceInfo, input: u16, feature: u16) -> Option<Rea
     best.finish(c.product_id())
 }
 
+fn piao_data(r: &[u8], cmd: u8, sub: u8) -> Option<u8> {
+    if r.len() < 8 || r[0] != 3 || r[2] != 0 || r[4] != 0 || r[3] == 0 {
+        return None;
+    }
+    let offset = if r[5] == cmd {
+        7
+    } else if [sub, sub & 15, sub & 127].contains(&r[5]) {
+        6
+    } else {
+        return None;
+    };
+    r.get(offset..offset + usize::from(r[3]))?.first().copied()
+}
+fn ipi(d: &HidDevice, key: String, wired: bool) -> Option<Device> {
+    let ask = |cmd, sub| {
+        let packet = |cmd, sub| {
+            [
+                3,
+                0x50u8.wrapping_add(cmd).wrapping_add(sub),
+                0x50,
+                0,
+                0,
+                cmd,
+                sub,
+            ]
+        };
+        d.send_feature_report(&packet(cmd, sub)).ok()?;
+        for n in 0..6 {
+            if n == 3 && cmd == 0x4F {
+                // Read link status again. This also wakes a sleeping link.
+                d.send_feature_report(&packet(0x47, 0)).ok()?;
+            }
+            thread::sleep(Duration::from_millis(120));
+            let mut r = [0; 64];
+            r[0] = 3;
+            if let Ok(n) = d.get_feature_report(&mut r)
+                && let Some(value) = piao_data(r.get(..n)?, cmd, sub)
+            {
+                return Some(value);
+            }
+        }
+        None
+    };
+    let mut out = Device {
+        key,
+        name: "IPI PIAO wireless mouse".into(),
+        kind: "mouse".into(),
+        via: if wired { super::CABLE } else { super::WIRELESS }.into(),
+        grace_sec: 600,
+        ..Device::default()
+    };
+    if !wired && ask(0x47, 0)? == 0 {
+        out.connected = false;
+    } else if let Some(level) = ask(0x4F, 0x81) {
+        if level & 127 > 100 {
+            return None;
+        }
+        out.percent = i32::from(level & 127);
+        out.charging = level & 128 != 0;
+    } else {
+        out.asleep = true
+    }
+    Some(out)
+}
+
+fn darmoshark(d: &HidDevice, model: u16) -> Option<Reading> {
+    let start = Instant::now();
+    let ask = |op: u8, limit: Instant| {
+        let end = limit.min(Instant::now() + Duration::from_millis(500));
+        if Instant::now() >= end {
+            return None;
+        }
+        d.send_feature_report(&[0x51, op]).ok()?;
+        while Instant::now() < end {
+            let mut event = [0; 33];
+            if d.read_timeout(&mut event, 20).is_ok_and(|n| n >= 3) && event[..3] == [0x54, 0xE4, 2]
+            {
+                return None;
+            }
+            let mut r = [0; 1001];
+            r[0] = 0x51;
+            if let Ok(n) = d.get_feature_report(&mut r)
+                && n >= 12
+                && r[..2] == [0x51, op]
+            {
+                return Some(r);
+            }
+        }
+        None
+    };
+    for ms in [300, 1000] {
+        let limit = start + Duration::from_millis(ms);
+        if let Some(b) = ask(3, limit)
+            && b[3..5] == [0x8A, 0x24]
+            && b[5..7] == model.to_le_bytes()
+            && b[7] != 0
+            && let Some(r) = ask(6, limit)
+            && r[2] == 1
+            && r[4..6] == [0x8A, 0x24]
+            && r[6..8] == model.to_le_bytes()
+            && let Some(reading) = Reading::new(r[11], false)
+        {
+            return Some(reading);
+        }
+    }
+    None
+}
+
 fn piao(d: &HidDevice, pid: u16, wireless: bool) -> Option<Reading> {
     let rk = matches!(pid, 0x1019 | 0x102A | 0x101F | 0x1020 | 0x104F);
-    let ipi = matches!(pid, 0x1014 | 0x1015 | 0x1028 | 0x1056);
     let ask = |cmd, sub| {
         let mut q = [3, 0, 0x50, 0, if rk { 2 } else { 0 }, cmd, sub];
         q[1] = sum(&q[2..]);
@@ -455,10 +564,7 @@ fn piao(d: &HidDevice, pid: u16, wireless: bool) -> Option<Reading> {
         if r.len() < 8 || r[2] != 0 || r[4] != q[4] || (rk && r[5] != 1) || r[3] == 0 {
             return None;
         }
-        let offset = if ipi && r[5] == cmd { 7 } else { 6 };
-        if ipi && r[5] != cmd && r[5] != sub && r[5] != sub & 0x7F && r[5] != sub & 15 {
-            return None;
-        }
+        let offset = 6;
         if offset + usize::from(r[3]) > r.len() {
             return None;
         }
@@ -510,6 +616,92 @@ fn xenta(r: &[u8], cable: bool) -> Option<Reading> {
             Reading::new(level, cable || *state == 3)
         }
         _ => None,
+    }
+}
+
+#[derive(Default)]
+struct XentaStatus {
+    previous: Option<[u8; 5]>,
+    candidate: Option<i32>,
+    confirmed: Option<(Instant, i32)>,
+}
+impl XentaStatus {
+    fn feed(&mut self, pid: u16, frame: &[u8]) -> Option<Device> {
+        let r: [u8; 5] = frame.get(..5)?.try_into().ok()?;
+        if r[0] != 3 || !matches!(r[2], 0x40 | 0x41) {
+            return None;
+        }
+        let agreed = self.previous.replace(r) == Some(r);
+        let cable = matches!(pid, 0xFA55 | 0x2155 | 0x2015);
+        let name = match r[1] {
+            0x73 => "Inphic IN10R MAX",
+            0x74 => "Inphic IN10 MAX",
+            0x3D | 0x30 | 0x50 => "Delux M900 Pro",
+            0x55 => "Attack Shark X11",
+            7 => "Attack Shark X11 SE",
+            0xBE => "Attack Shark X11 Pro",
+            2 => "Attack Shark X8 SE",
+            6 => "Attack Shark X8 Plus",
+            8 => "Attack Shark X8 Pro",
+            0x4E => "Attack Shark X3 Max",
+            0xE5 => "Attack Shark V3 Pro",
+            0x24 => "Attack Shark V6",
+            0x47 => "IO Nova SE",
+            0x10 => "Attack Shark X6 / R1",
+            0xB3 => "Press Play Atlas",
+            _ => "Wireless mouse",
+        };
+        let mut d = Device {
+            key: format!("xenta:{pid:04X}"),
+            name: name.into(),
+            kind: "mouse".into(),
+            via: if cable { super::CABLE } else { super::WIRELESS }.into(),
+            grace_sec: 1800,
+            ..Device::default()
+        };
+        if pid == 0xFA60 && r[..3] == [3, 0, 0x40] {
+            let pct = match r[3] {
+                0x13 => 25,
+                0x33 => 50,
+                0x73 => 75,
+                0xF3 => 100,
+                _ => return None,
+            };
+            if self.candidate.replace(pct) == Some(pct) {
+                self.confirmed = Some((Instant::now(), pct));
+            }
+            let (at, p) = self.confirmed?;
+            if at.elapsed() > Duration::from_secs(45) {
+                return None;
+            }
+            d.name = "ARDOR GAMING Fury V2".into();
+            d.percent = p;
+        } else if pid == 0xFA65 && matches!(r[1], 0x30 | 0x50) {
+            match r[3] {
+                2 => d.percent = 100,
+                3 => {
+                    d.charging = true;
+                    if r[4] <= 100 {
+                        d.percent = r[4].into();
+                    }
+                }
+                1 if agreed && (1..=100).contains(&r[4]) => d.percent = r[4].into(),
+                _ => return None,
+            }
+        } else if cable || matches!(r[3], 2 | 3) {
+            d.charging = true;
+            if !cable && r[3] == 2 {
+                d.percent = 100
+            }
+            if pid == 0x2015 && (1..=100).contains(&r[4]) {
+                d.percent = r[4].into()
+            }
+        } else if agreed {
+            d.percent = xenta(&r, cable)?.percent.into();
+        } else {
+            return None;
+        }
+        Some(d)
     }
 }
 
@@ -619,13 +811,18 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             if (i, o) == (65, 65) && (!matches!(pid, 0x723 | 0x727) || iface == 3) =>
         {
             wired = pid == 0x72D;
-            name = if pid == 0x727 {
-                "Waizowl OGM Wireless"
-            } else {
-                "Darmoshark M3"
+            name = match pid {
+                0x727 => "Waizowl OGM Wireless",
+                0x723 => "Darmoshark M3S Pro",
+                _ => {
+                    key = "darmoshark:m3pro".into();
+                    "Darmoshark M3 PRO"
+                }
             }
             .into();
-            launcher(&open()?, if wired { 1 } else { 0x41 })?
+            let mut level = launcher(&open()?, if wired { 1 } else { 0x41 })?;
+            level.charging &= !matches!(pid, 0x723 | 0x727);
+            level
         }
         (0x248A, 0xFF4C | 0xFF4E, (0x8C, 1))
             if (i, o, f) == (33, 33, 1001) && iface == if pid == 0xFF4E { 2 } else { 1 } =>
@@ -638,24 +835,13 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
         (0x248A, 0xFF30 | 0xFF31, (0x8C, 1)) if (i, o, f) == (33, 33, 1001) && iface == 1 => {
             let d = open()?;
             let mouse: u16 = if pid == 0xFF30 { 0xFF12 } else { 0xFF18 };
-            let bond = feature(&d, 21, &[0x51, 3], 80)?;
-            if bond.len() < 8
-                || bond[1] != 3
-                || bond[3..5] != vid.to_le_bytes()
-                || bond[5..7] != mouse.to_le_bytes()
-                || bond[7] == 0
-            {
-                return None;
+            name = if pid == 0xFF30 {
+                "Darmoshark M3"
+            } else {
+                "Darmoshark M3S"
             }
-            let r = feature(&d, 21, &[0x51, 6], 80)?;
-            if r.len() < 12
-                || r[1..3] != [6, 1]
-                || r[4..6] != vid.to_le_bytes()
-                || r[6..8] != mouse.to_le_bytes()
-            {
-                return None;
-            }
-            Reading::new(r[11], false)?
+            .into();
+            darmoshark(&d, mouse)?
         }
         (0x7768, 0x6434, (0xFFB2, 1)) if (i, o) == (64, 64) => {
             name = "Press Play ICARUS V2".into();
@@ -725,6 +911,19 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
                     | 0x1020
                     | 0x104F
             );
+            if matches!(pid, 0x1014 | 0x1015 | 0x1028 | 0x1056) {
+                return ipi(&open()?, key, wired);
+            }
+            name = match pid {
+                0x1027 => "EWEADN S9 Ultra",
+                0x1029 => "EWEADN S9 Pro",
+                0x105E => "EWEADN S9 Max",
+                0x108D => "EWEADN S9 Ultra+",
+                0x1019 | 0x102A => "RK M3",
+                0x101F | 0x1020 | 0x104F => "MACHENIKE L9 X1",
+                _ => "EWEADN wireless mouse",
+            }
+            .into();
             piao(&open()?, pid, !wired)?
         }
         (0x373B, _, (0xFF05, 1)) if BITMOUSE.contains(&pid) && (i, o) == (64, 64) => {
@@ -753,15 +952,15 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             if (page == 10 && i >= 5)
                 || (pid == 0xFA65 && page == 0xFF00 && u == 1 && i == 5 && o == 0) =>
         {
-            wired = matches!(pid, 0xFA55 | 0x2155 | 0x2015);
-            read_until(&open()?, 1400, |r| xenta(r, wired))?
+            let mut status = XentaStatus::default();
+            return super::events::sample(api, c, 1400, move |r| status.feed(pid, r));
         }
-        (0xA8A4 | 0xA8A5, _, (0xFF01, 16)) if (i, o) == (65, 65) => {
+        (0xA8A4 | 0xA8A5, _, (0xFF01, 16)) if i >= 65 && o >= 65 => {
             wired = vid == 0xA8A4;
             let d = open()?;
             let ask = |q: &[u8]| {
                 query(&d, q, 700, |r| match r {
-                    [0xAA, 0x30, _, _, _, _, _, _, pct @ 1..=100, charge, ..] => {
+                    [0xAA, 0x30, _, _, _, _, _, _, pct @ 0..=100, charge, ..] => {
                         Reading::new(*pct, *charge != 0)
                     }
                     _ => None,
@@ -770,7 +969,18 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             ask(&[0, 0x55, 0x30, 0xA5, 0x2E, 0x2E])
                 .or_else(|| ask(&[0, 0x55, 0x30, 0xA5, 11, 0x2E, 1, 1]))?
         }
+        (0x0BDA, 0xFFF1, _) if iface == 4 && o >= 21 => {
+            return Some(Device {
+                key,
+                name: "Motospeed X6".into(),
+                via: super::CABLE.into(),
+                kind: "mouse".into(),
+                charging: true,
+                ..Device::default()
+            });
+        }
         (0x0BDA, _, (page, _)) if iface == 4 && page >= 0xFF00 && o >= 21 && i >= 21 => {
+            name = "Motospeed X6".into();
             query(&open()?, &[0xB5, 6], 1000, |r| {
                 if r.first() != Some(&0xB4) {
                     return None;
@@ -785,6 +995,10 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
         _ => return None,
     };
     let mut device = level.device(key, &name, "mouse", wired);
+    if vid == 0xA8A5 && level.percent == 0 {
+        device.connected = false;
+        device.percent = -1;
+    }
     if matches!(vid, 0x088D | 0x089D) && level.charging {
         device.percent = -1;
     }
@@ -794,6 +1008,39 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn xenta_charging_and_ardor_confirmation() {
+        let mut status = XentaStatus::default();
+        assert!(status.feed(0xFA60, &[3, 0, 0x40, 0x33, 7]).is_none());
+        assert_eq!(
+            status.feed(0xFA60, &[3, 0, 0x40, 0x33, 6]).unwrap().percent,
+            50
+        );
+        assert_eq!(
+            status.feed(0xFA60, &[3, 0, 0x40, 0x73, 8]).unwrap().percent,
+            50
+        );
+        assert_eq!(
+            status.feed(0xFA60, &[3, 0, 0x40, 0x73, 8]).unwrap().percent,
+            75
+        );
+        let d = status.feed(0xFA65, &[3, 0x30, 0x41, 3, 29]).unwrap();
+        assert_eq!((d.percent, d.charging), (29, true));
+        let d = status.feed(0xFA61, &[3, 0xBE, 0x41, 3, 29]).unwrap();
+        assert_eq!((d.percent, d.charging), (-1, true));
+    }
+    #[test]
+    fn piao_multiple_echo_layouts() {
+        assert_eq!(
+            piao_data(&[3, 0, 0, 1, 0, 0x4F, 0x81, 55], 0x4F, 0x81),
+            Some(55)
+        );
+        assert_eq!(
+            piao_data(&[3, 0, 0, 1, 0, 1, 0xAA, 0], 0x4F, 0x81),
+            Some(0xAA)
+        );
+        assert!(piao_data(&[3, 0, 0, 3, 0, 1, 12, 0], 0x4F, 0x81).is_none());
+    }
     #[test]
     fn areson_prefers_checked_deciles_and_limits_fallback_to_fa99() {
         let mut frame = [0u8; 17];

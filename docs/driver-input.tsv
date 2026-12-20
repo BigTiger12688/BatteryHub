@@ -1,33 +1,33 @@
 ajazz_aula_receivers	src/hid/receivers.rs	ported	AJ200、FEFC、F99 MAX 及 vgn.rs 的 Turbo 接收器
 arbiter	src/hid/mice.rs	ported	按型号合并 Akitsu 有线与无线读数
-areson	src/hid/shared.rs	partial	25A7 双接口分档读取，FA99 只接收明确的百分比布局
+areson	src/hid/shared.rs	ported	25A7 双接口读取和重试。FA99 优先校验十档回复，兼容三种百分比布局
 atk_bitmouse	src/hid/mice.rs	ported	ATK Zero、NK 双通道和 8K Nano，区分 07、08、0F 和 82 报告及充电位
 atk_keyboard	src/hid/keyboards.rs	ported	按产品名匹配 5088、5055、Z87 和 V100，核对序列号，缓存十分钟
 aula_mouse	src/hid/shared.rs	ported	仅 AULA-8K Dongle 执行读会话，超时也发送结束帧
-aula	src/hid/receivers.rs	partial	支持 F75、F87、F99 及 shared.rs 中的 SC580，未覆盖 HERO 68 Air
-autodetect	src/hid/autodetect.rs	partial	18 种接口形状、排除表、冷却及已确认协议记忆，跳过多义接口
+aula	src/hid/receivers.rs	ported	F75、F87、F99、HERO 68 Air 和 SC580，20 项 MCHOSE 与 Redragon 型号码及 05AC 双接口校验
+autodetect	src/hid/autodetect.rs	ported	18 种布局、排除表、休眠节流、重插恢复、多接口同协议回退及协议记忆。多个候选协议冲突时保守跳过
 bloody	src/hid/gaming.rs	ported	校验接收器在线状态并合并电池及底座推送
 cherry	src/hid/keyboards.rs	ported	MX 3.0S、MX-LP 2.1 键盘及 mice.rs 中的 XTRFY，合并接收器与线缆
 chimera	src/hid/special.rs	ported	检查连接状态、数据长度和校验值
 crociris	src/hid/special.rs	ported	X7 有效负载长度、百分比、充电和满电标志
 dareu	src/hid/dareu.rs	ported	A84 键盘、Togran 接收器五个槽位及线缆、EK75 Pro 去重，A950 Wing 与 EM901X 在 receivers.rs
 darkrim	src/hid/special.rs	ported	校验 CRC 和 TLV 后读取 SHADOW 耳机状态
-darmoshark	src/hid/shared.rs	partial	M3、M3S 的配对校验及 Nordic Launcher，限已知型号
+darmoshark	src/hid/shared.rs	ported	M3、M3S 校验配对和状态并重试，Nordic Launcher 支持 M3 PRO、M3S Pro 和 WAIZOWL OGM
 dexp	src/hid/special.rs	ported	GS Flare 连接位和充电标志
 endgame_we	src/hid/special.rs	ported	XM2we 核对同一物理设备的接收器与链路接口，处理休眠和充电
 endgame	src/hid/special.rs	ported	4K 接收器检查在线状态、配对型号和空闲重试，异常后按协议探测链路
 endorfy	src/hid/keyboards.rs	ported	Celeris 1800、mice.rs 中的 LIV Plus 和 sound_pad 中的 Viro Wireless
 event_decoders	src/hid/events.rs	ported	接收器连接事件解码和合并，界面轮询 take_change
 eweadn	src/hid/shared.rs	ported	372E 设备，覆盖 EWEADN、RK M3 和 L9 X1
-fantech	src/hid/shared.rs	partial	共用双接口读取，缺少非标准固件的单接口回退
+fantech	src/hid/shared.rs	ported	XD5 同接口、双接口和特征报告回退，优先使用校验通过的数据，Invader Pro 单独换算
 finalmouse	src/hid/special.rs	ported	ULX 和 SLX 电量、电压、充电事件及分段电压曲线估算
 fnatic_eweadn_x23	src/hid/gaming.rs	ported	X23 与 ELAN 保持监听，BOLT 仅查询接收器并按线缆状态复用近期读数
 glorious_model_i2	src/hid/special.rs	ported	持续监听 06 FB 状态，I 2 通过线缆存在判断充电
-glorious	src/hid/mice.rs	partial	Glorious、Hitscan、29 组 G-Wolves 和 YING 型号表，限匹配的 FFFF 接口
+glorious	src/hid/mice.rs	ported	Glorious、Hitscan、G-Wolves 和 YING 按厂商延时读取，区分唤醒、休眠和最低电量，未列型号需启用实验检测
 ichip_keyboard	src/hid/keyboards.rs	ported	读取接收器缓存和电压
-keychron	src/hid/keychron.rs	partial	Link、Ultra-Link、Launcher、BM25 和旧款鼠标，型号表与固件仍有差异
-kysona	src/hid/mice.rs	partial	指定 CompX 型号、连接校验和电压，未按整个厂商号猜测协议
-lamzu	src/hid/mice.rs	partial	373E、37B0 的上游型号表及线缆合并，限匹配的 FFFF 接口
+keychron	src/hid/keychron.rs	ported	Link、Ultra-Link、Link-KM、Nape、BM25、旧款鼠标及 Launcher 4K/8K，按通道与型号筛选，键盘需固件支持
+kysona	src/hid/mice.rs	ported	CompX 按排除表和接口选择读取，FB40 需双接口，合并有线和无线状态，Pulsar 配对型号，未列型号需启用实验检测
+lamzu	src/hid/mice.rs	ported	373E、37B0 的两种报告偏移、线缆合并和离线指示，未列型号需启用实验检测
 logitech	src/hid/logitech.rs	ported	HID++ 1.0 与 2.0、直连与六槽、充电曲线及双接口合并，未列入产品表的设备需启用实验性识别
 logitech_events	src/hid/events.rs	ported	被动识别短长报告中的连接和断开消息，不开启通知寄存器
 machenike	src/hid/shared.rs	ported	L7 Arctic 和 L7 Mix 的 51 状态特征读取
@@ -35,14 +35,14 @@ mchose_a5	src/hid/receivers.rs	ported	A5 Pro 和 Pro Max 首代特征读取及�
 mchose_keyboard	src/hid/boards.rs	ported	3033 和 300D 校验有效长度及校验和，限制十分钟查询一次
 mchose_modern	src/hid/receivers.rs	ported	现代鼠标和 boards.rs 的 K87 V3，校验厂商与异或值
 mchose	src/hid/special.rs	ported	5253 和 3837 系列按接口、报告长度和在线应答筛选，支持 A5 Ultra
-misc_mice	src/hid/shared.rs	partial	Xenta、Motospeed、AJ139 和 gaming.rs 中的 Delux、Incott、Wraith，部分推送仍需固件适配
+misc_mice	src/hid/shared.rs	ported	Xenta 持续监听及 ARDOR 两次确认、Motospeed、AJ139、shared/ajazz.rs 的 AJ179 与 3151 AJ 系列，以及 gaming.rs 的 Delux、Incott、Wraith
 ml903_nearlink	src/hid/mice.rs	ported	仅对 ML903 对应产品和固件结构读取
 msi	src/hid/special.rs	ported	VERSA 300、GM31 主动读取，GM41 按接收器值估算
 niceboy	src/hid/special.rs	ported	MW400 电压换算，拒绝异常输入
 ninjutso	src/hid/special.rs	ported	Ten 和 Sora V2 区别电量哨兵及充电标志
 nuphy_halo96	src/hid/boards.rs	ported	被动接收定制固件的分帧上报，过期样本失效
 nuphy	src/hid/boards.rs	ported	WH80 状态校验与充电位
-piao	src/hid/shared.rs	partial	限指定 IPI 产品，未触发额外唤醒
+piao	src/hid/shared.rs	ported	IPI PIAO 连接读取、0x4F 电量查询、兼容不同回显并区分离线和休眠
 pressplay_icarus	src/hid/shared.rs	ported	ICARUS 及 AJ159NL P 分协议读取
 pulsar	src/hid/gaming.rs	ported	SONiX、B4、1K 和 8K 接收器，查询配对型号并复用 B4 句柄
 raigor	src/hid/special.rs	ported	解析 94 状态页和心跳电量
@@ -58,12 +58,12 @@ sinowealth_receiver	src/hid/special.rs	ported	先确认链路再读取 90 状态
 solakaka	src/hid/gaming.rs	ported	ELAN 026E 与 026F 持续监听，识别 SM809 及 X23 推送
 sonix	src/hid/boards.rs	ported	41 项接收器与 Flow2 定制固件，缓存原厂固件识别结果，0C45 支持双页读取
 sprime	src/hid/special.rs	ported	PM1 的接收器、线缆与满电位，排除引导加载器
-unsupported	src/hid/safety.rs	partial	复用枚举元数据列出未识别无线键鼠，不发探测请求，按 VID 和 PID 合并
+unsupported	src/hid/safety.rs	ported	按 VID/PID 合并无线键鼠，过滤已识别设备、蓝牙及其同容器接口，不向未知设备发送报文
 vaxee	src/hid/mice.rs	ported	已知 4K、8K 和 ZYGEN，5% 档位、重试及拔除处理
 vgn_client	src/hid/vgn.rs	ported	按 VHUB 表匹配 108 组 VID/PID，含 51 个接收器和 57 个有线接口
 vgn_protocol	src/hid/vgn.rs	ported	十类协议，包含北影双版本特征报告、KC2 两种回复和荣源队列读取
 via_dongle	src/hid/boards.rs	ported	PMO 和 VIA 按接收器记忆协议、配对型号与退避时间，PMO 读取后关闭会话
-wlmouse	src/hid/mice.rs	partial	Beast X、Beast G、Sword、YING 及 A866、A867，限 FFFF 用法 0 和 65 字节特征报告
+wlmouse	src/hid/mice.rs	ported	Beast、Sword 和 A866、A867 按 FFFF 页优先使用用法 0，支持长报告、缓存重试与休眠，YING 单独处理
 wobkey	src/hid/boards.rs	ported	Rainy75 V2 复用句柄读取最新推送，合并有线和无线状态
 xenta_protocol	src/hid/shared.rs	ported	解析推送布局，个别接收器量程见 misc_mice
 zebronics	src/hid/special.rs	ported	仅取 06 特征报告

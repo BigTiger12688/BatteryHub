@@ -87,6 +87,20 @@ impl Drop for Apartment {
         unsafe { RoUninitialize() };
     }
 }
+/// Only retain the fixed-width product fields. The remainder of a device
+/// instance ID can contain the serial number or a machine-specific path.
+fn usb_product(instance: &str) -> Option<(u16, u16)> {
+    let fields = instance.strip_prefix("USB\\VID_")?;
+    let (vendor, rest) = fields.split_once("&PID_")?;
+    if vendor.len() != 4 || !matches!(rest.as_bytes().get(4), Some(b'\\' | b'&')) {
+        return None;
+    }
+    Some((
+        u16::from_str_radix(vendor, 16).ok()?,
+        u16::from_str_radix(rest.get(..4)?, 16).ok()?,
+    ))
+}
+
 fn collect(diagnostic: bool) -> (Vec<Device>, String) {
     let stop = std::time::Instant::now() + Duration::from_millis(4300);
     let runtime = Apartment::new();
@@ -95,6 +109,16 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
     let mut devices = generic::scan(&mut bluetooth);
     let mut out = String::new();
     if diagnostic {
+        if let Some(list) = pnp::Devices::present(None) {
+            let usb = list
+                .nodes()
+                .filter_map(|n| usb_product(&n.instance()?))
+                .collect::<std::collections::BTreeSet<_>>();
+            let _ = writeln!(out, "USB products (including non-HID): {}", usb.len());
+            for (vid, pid) in usb {
+                let _ = writeln!(out, "  {vid:04X}:{pid:04X}");
+            }
+        }
         let _ = writeln!(out, "Bluetooth containers: {}", bluetooth.len());
         for (i, group) in bluetooth.values().enumerate() {
             let _ = writeln!(out, "  #{} {}", i + 1, group.summary());
@@ -137,6 +161,19 @@ fn opaque_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usb_inventory_only_parses_product_fields() {
+        assert_eq!(
+            usb_product(r"USB\VID_ABCD&PID_1234&MI_02\private"),
+            Some((0xabcd, 0x1234))
+        );
+        assert_eq!(
+            usb_product(r"USB\VID_ABCD&PID_1234\private"),
+            Some((0xabcd, 0x1234))
+        );
+        assert_eq!(usb_product(r"USB\VID_ABCD&PID_12345\private"), None);
+        assert_eq!(usb_product(r"BTH\VID_ABCD&PID_1234\private"), None);
+    }
 
     #[test]
     #[ignore = "Enumerates hardware on this Windows computer"]

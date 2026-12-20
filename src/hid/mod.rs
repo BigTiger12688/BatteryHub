@@ -231,14 +231,15 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
 
 fn poll(tx: mpsc::Sender<Device>) {
     let Ok(api) = HidApi::new() else { return };
-    safety::inventory(&api);
+    let excluded = safety::inventory(&api);
     events::sync_receivers(&api);
     gaming::sync_handles(&api);
     keyboards::sync_receivers(&api);
     mice::track_vaxee(&api, &tx);
+    mice::poll_families(&api, &tx);
     for info in api.device_list() {
         if !blocked(info)
-            && matched(info.vendor_id(), info.product_id())
+            && (matched(info.vendor_id(), info.product_id()) || keychron::candidate(info))
             && let Some(device) = single(&api, info)
             && tx.send(device).is_err()
         {
@@ -249,7 +250,7 @@ fn poll(tx: mpsc::Sender<Device>) {
     vendor::poll_receivers(&api, &tx);
     shared::poll_slots(&api, &tx);
     dareu::poll(&api, &tx);
-    autodetect::poll(&api, &tx);
+    autodetect::poll(&api, &tx, &excluded);
     // Passive reports can arrive several seconds apart. Collect them last
     // so a sleeping Rapoo device cannot delay the active queries.
     for info in api.device_list() {

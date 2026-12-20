@@ -85,6 +85,41 @@ fn show(hwnd: HWND) {
         InvalidateRect(hwnd, null(), 0);
     }
 }
+pub fn request_support(path: &Path) -> io::Result<()> {
+    let settings = Settings::load_current();
+    let language = settings
+        .language
+        .unwrap_or_else(batteryhub::localize::system);
+    let text = batteryhub::localize::translate(
+        &language,
+        "设备支持申请\n\n是   打开本地诊断报告和 GitHub 申请草稿\n否   仅在记事本中检查报告\n取消   关闭\n\n报告不会自动上传。请先检查内容，再自行决定是否提交。",
+        "Request device support\n\nYes   Review diagnostics and open a GitHub draft\nNo   Review the local report only\nCancel   Close\n\nNothing is uploaded automatically. Review the report before sharing.",
+    );
+    let choice = message(
+        null_mut(),
+        text,
+        MB_YESNOCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
+    );
+    if choice == IDYES || choice == IDNO {
+        open_report(path)?;
+    }
+    if choice == IDYES {
+        let url = wide(
+            "https://github.com/BigTiger12688/BatteryHub/issues/new?title=Device%20support&body=Model%3A%20%0AConnection%3A%20%0AVID%2FPID%3A%20%0ABatteryHub%20version%3A%20",
+        );
+        unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                null_mut(),
+                wide("open").as_ptr(),
+                url.as_ptr(),
+                null(),
+                null(),
+                SW_SHOW,
+            );
+        }
+    }
+    Ok(())
+}
 pub fn open_report(path: &Path) -> io::Result<()> {
     let notepad = std::env::var_os("SystemRoot")
         .map(std::path::PathBuf::from)

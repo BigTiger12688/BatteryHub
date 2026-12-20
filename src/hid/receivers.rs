@@ -4,6 +4,8 @@ use super::{
     Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until, vgn,
 };
 use std::{
+    collections::BTreeMap,
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -189,16 +191,149 @@ fn hero(d: &HidDevice) -> Option<Reading> {
     status.value
 }
 
-fn by_keyboard(r: &[u8]) -> Option<Reading> {
-    if r.len() < 20 || r[0] != 0x13 || r[1] & 0x7F != 0x4A || r[5] == 0 {
+// AULA, Redragon and MCHOSE reuse the BY receiver's product IDs. Identify
+// the paired model using the six-byte M HUB code, never the USB ID alone.
+const BY_MODELS: &[([u8; 6], &str)] = &[
+    ([0x03, 0x00, 0x00, 0x00, 0x02, 0x1C], "MCHOSE G87"),
+    ([0x03, 0x00, 0x00, 0x00, 0x00, 0x77], "MCHOSE K99"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0xDF], "MCHOSE K99 V2"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0x32], "MCHOSE G98"),
+    ([0x03, 0x00, 0x00, 0x00, 0x00, 0xD6], "MCHOSE X75"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x03], "MCHOSE G98 Pro"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0xC6], "MCHOSE X75 V2"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0x15], "MCHOSE G75 Pro"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x18], "MCHOSE G98 V2"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x2B], "MCHOSE UT98"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x01], "MCHOSE Z75"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x09], "MCHOSE Z75S"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0xC7], "MCHOSE KX75"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0x74], "MCHOSE GX87"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0xED], "MCHOSE GX87 V2"),
+    ([0x03, 0x00, 0x00, 0x00, 0x01, 0x35], "MCHOSE K87"),
+    ([0x03, 0x00, 0x00, 0x00, 0x03, 0x35], "MCHOSE G75 V2"),
+    ([0x0A, 0x00, 0x00, 0x00, 0x00, 0x34], "MCHOSE G87 V2"),
+    ([0x03, 0x00, 0x00, 0x00, 0x00, 0x6A], "Redragon Horus Pro"),
+    (
+        [0x03, 0x00, 0x00, 0x00, 0x03, 0xDA],
+        "Redragon Horus Pro V2",
+    ),
+];
+
+fn by_valid(r: &[u8], cmd: u8) -> bool {
+    r.len() >= 20
+        && r[0] == 0x13
+        && r[1] & 127 == cmd
+        && r[4..19].iter().any(|b| *b != 0)
+        && (r[19] == checksum(&r[..19]) || (r[19] == 0 && r[2..4] == [1, 0]))
+}
+fn by_model(r: &[u8]) -> Option<&'static str> {
+    if !by_valid(r, 5) {
         return None;
     }
-    let sum = r[..19].iter().copied().fold(0u8, u8::wrapping_add);
-    // Some M HUB devices omit the checksum on single-packet replies.
-    if sum != r[19] && !(r[19] == 0 && r[2..4] == [1, 0]) {
+    [5, 4].into_iter().find_map(|offset| {
+        BY_MODELS
+            .iter()
+            .find(|(code, _)| r[offset..offset + 6] == *code)
+            .map(|(_, name)| *name)
+    })
+}
+fn by_request(cmd: u8, index: u8) -> [u8; 20] {
+    let mut frame = [0; 20];
+    frame[..3].copy_from_slice(&[0x13, cmd, index]);
+    frame[19] = checksum(&frame[..19]);
+    frame
+}
+
+fn by_keyboard(r: &[u8]) -> Option<Reading> {
+    if !by_valid(r, 0x4A) || r[5] == 0 {
         return None;
     }
     Reading::new(r[5], r[6] >> 4 == 1)
+}
+
+#[derive(Default)]
+struct ByAttempts {
+    answered: bool,
+    first: Option<Instant>,
+    misses: u8,
+    backoffs: u8,
+    retry: Option<Instant>,
+}
+impl ByAttempts {
+    fn record(&mut self, ok: bool, now: Instant) {
+        self.answered |= ok;
+        if self.answered {
+            self.retry = None;
+            return;
+        }
+        let first = *self.first.get_or_insert(now);
+        self.misses = self.misses.saturating_add(1);
+        if self.misses >= 3 && now.duration_since(first) >= Duration::from_secs(300) {
+            self.retry =
+                Some(now + Duration::from_secs((300u64 << self.backoffs.min(4)).min(3600)));
+            self.backoffs = self.backoffs.saturating_add(1);
+        }
+    }
+}
+
+fn by_poll(api: &HidApi, info: &DeviceInfo, key: String) -> Option<Device> {
+    static ATTEMPTS: Mutex<BTreeMap<String, ByAttempts>> = Mutex::new(BTreeMap::new());
+    let apple = info.vendor_id() == 0x05AC;
+    // 05AC:024F is shared with SONiX products. Require both collections on
+    // the same interface and reject ambiguous duplicate receivers.
+    if apple {
+        let feature = super::special::sibling(api, info, 0xFF04, Some(2))?;
+        if feature.interface_number() != 1 || !matches!(lengths(feature), Some((0, 0, 1..))) {
+            return None;
+        }
+    }
+    let id = super::opaque(info.path().to_bytes());
+    if ATTEMPTS
+        .lock()
+        .ok()?
+        .get(&id)
+        .and_then(|s| s.retry)
+        .is_some_and(|next| Instant::now() < next)
+    {
+        return None;
+    }
+    let d = info.open_device(api).ok()?;
+    let raw = product(info, "");
+    let generic = raw.contains("2.4G Wireless Receiver") || raw.contains("MCHOSE 2.4G Wireless");
+    let model = if generic || apple {
+        query(&d, &by_request(5, 0), 1300, by_model)
+    } else {
+        None
+    };
+    let default = if apple && !generic && !raw.is_empty() {
+        raw.as_str()
+    } else if apple || info.vendor_id() == 0x41E4 {
+        "MCHOSE wireless keyboard"
+    } else if !generic && !raw.is_empty() {
+        raw.as_str()
+    } else {
+        "AULA wireless keyboard"
+    };
+    // Keep a single four-second budget even with unrelated push packets.
+    let end = Instant::now() + Duration::from_secs(4);
+    let result = (0..4).find_map(|index| {
+        let left = end.checked_duration_since(Instant::now())?;
+        let wait = left.as_millis().clamp(1, 1300) as u64;
+        query(&d, &by_request(0x4A, index & 1), wait, by_keyboard)
+    });
+    ATTEMPTS
+        .lock()
+        .ok()?
+        .entry(id)
+        .or_default()
+        .record(result.is_some(), Instant::now());
+    let level = result?;
+    let mut device = level.device(key, model.unwrap_or(default), "keyboard", false);
+    // G98 V2 returns a placeholder while charging.
+    if level.charging && level.percent < 100 {
+        device.percent = -1;
+    }
+    Some(device)
 }
 
 fn modern_mouse(r: &[u8]) -> Option<Reading> {
@@ -325,21 +460,13 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             })?;
             Some(level.device(key, "AULA A7Pro", "headset", false))
         }
-        (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2)) if (i, o) == (20, 20) => {
-            let d = open()?;
-            let ask = |index: u8| {
-                let mut req = [0u8; 20];
-                req[..3].copy_from_slice(&[0x13, 0x4A, index]);
-                req[19] = 0x5D + index;
-                query(&d, &req, 1300, by_keyboard)
-            };
-            let level = ask(0).or_else(|| ask(1))?;
-            let mut device = level.device(key, &name("Wireless keyboard"), "keyboard", false);
-            // This family can report a constant cached percentage on charge.
-            if level.charging && level.percent < 100 {
-                device.percent = -1;
-            }
-            Some(device)
+        (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2))
+            if (20..=1024).contains(&i) && (20..=1024).contains(&o) =>
+        {
+            by_poll(api, info, key)
+        }
+        (0x05AC, 0x024F, (0xFF02, 2)) if iface == 1 && (i, o) == (20, 20) => {
+            by_poll(api, info, key)
         }
         (0x3837, 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028, (0xFF01 | 0xFF0B, 1))
             if (i, o) == (64, 64) =>
@@ -389,6 +516,40 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn by_all_codes_at_either_offset_and_bad_echo() {
+        assert_eq!(BY_MODELS.len(), 20);
+        for (code, name) in BY_MODELS {
+            for offset in [4, 5] {
+                let mut r = by_request(0x85, 1);
+                r[offset..offset + 6].copy_from_slice(code);
+                r[19] = 0;
+                assert_eq!(by_model(&r), Some(*name));
+                r[2] = 0;
+                r[19] = checksum(&r[..19]);
+                assert_eq!(by_model(&r), Some(*name));
+                r[19] ^= 1;
+                assert_eq!(by_model(&r), None);
+            }
+        }
+        assert!(by_model(&by_request(5, 0)).is_none());
+        assert!(by_keyboard(&by_request(0x4A, 1)).is_none());
+        assert_eq!(by_request(0x4A, 1)[19], 0x5E);
+    }
+
+    #[test]
+    fn by_unresponsive_receiver_backs_off_until_success() {
+        let mut attempts = ByAttempts::default();
+        let t = Instant::now();
+        attempts.record(false, t);
+        attempts.record(false, t + Duration::from_secs(100));
+        assert!(attempts.retry.is_none());
+        attempts.record(false, t + Duration::from_secs(301));
+        assert_eq!(attempts.retry, Some(t + Duration::from_secs(601)));
+        attempts.record(true, t + Duration::from_secs(602));
+        assert!(attempts.retry.is_none());
+    }
 
     #[test]
     fn hero_battery_request_counter_and_ack() {

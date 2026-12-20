@@ -284,17 +284,22 @@ fn elan(r: &[u8], cable: bool, solakaka: bool, name: &str) -> Option<Device> {
     Some(s)
 }
 
-fn pixart_push(r: &[u8]) -> Option<Reading> {
+fn pixart_push(r: &[u8], layout: &mut Option<bool>) -> Option<Reading> {
     let [9, a, b, c, d, e, f, g, ..] = r else {
         return None;
     };
     if a | b | c | d | e | f | g == 0 {
         return None;
     }
-    if *a <= 1 && *b <= 100 && *c <= 5 && *d <= 6 && *f == 0 && *g == 0 {
+    let old = *a <= 1 && *b <= 100 && *c <= 5 && *d <= 6 && *f == 0 && *g == 0;
+    let packed = a & 127 <= 100 && b & 15 <= 6 && b >> 4 <= 5 && c & 63 <= 30;
+    if packed != old {
+        *layout = Some(old);
+    }
+    if old && layout.unwrap_or(true) {
         return Reading::new(*b, *a == 1);
     }
-    if b & 15 > 6 || b >> 4 > 5 || c & 63 > 30 {
+    if !packed {
         return None;
     }
     Reading::new(a & 127, a & 128 != 0)
@@ -303,21 +308,28 @@ fn pixart_push(r: &[u8]) -> Option<Reading> {
 fn pixart(api: &HidApi, c: &DeviceInfo, f: u16) -> Option<Device> {
     let cable = c.product_id() == 0x622C;
     let d = c.open_device(api).ok()?;
-    let query = |command, delay| {
-        let r = feature(&d, usize::from(f), &[9, command], delay)?;
-        if r.len() < 5 || r[1] != command {
-            return None;
+    let query = |command| {
+        d.send_feature_report(&[9, command]).ok()?;
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(50));
+            let mut r = vec![0; usize::from(f)];
+            r[0] = 9;
+            let n = d.get_feature_report(&mut r).ok()?;
+            if n >= 5 && r[0] == 9 && r[1] == command {
+                return Some(r);
+            }
         }
-        Some(r)
+        None
     };
-    let info = query(0x8F, 100)?;
+    let info = query(0x8F)?;
     let wraith = matches!(info[3], 18 | 20);
     let name = match info[3] {
         18 => "Wraith W1",
         20 => "Wraith W1 Freestyle",
         _ => "Incott mouse",
     };
-    let mut pushed = None;
+    let key = format!("pixart:{name}");
+    let mut readers = Vec::new();
     for i in api.device_list().filter(|i| {
         i.vendor_id() == 0x093A
             && i.product_id() == c.product_id()
@@ -325,41 +337,85 @@ fn pixart(api: &HidApi, c: &DeviceInfo, f: u16) -> Option<Device> {
             && !super::blocked(i)
             && lengths(i).is_some_and(|(n, _, _)| n >= 2)
     }) {
-        if let Ok(rx) = i.open_device(api) {
-            if wraith {
-                // Read a button descriptor. This causes the W1 to send an input
-                // status frame. Never transmit the write-configuration command.
-                feature(&d, usize::from(f), &[9, 0x86, 0], 150);
+        if wraith {
+            if let Ok(rx) = i.open_device(api) {
+                readers.push(rx);
             }
-            pushed = read_until(&rx, 650, |r| match r {
-                [9, p, ..] if wraith => Reading::new(p & 127, p & 128 != 0),
-                _ if !wraith => pixart_push(r),
-                _ => None,
-            });
-            if pushed.is_some() {
-                break;
+        } else {
+            let mut layout = None;
+            let id = key.clone();
+            if let Some(live) = super::events::sample(
+                api,
+                i,
+                if cable || info[4] == 2 { 1000 } else { 100 },
+                move |r| {
+                    Some(pixart_push(r, &mut layout)?.device(id.clone(), name, "mouse", cable))
+                },
+            ) {
+                return Some(live);
             }
         }
     }
-    let status = pushed.or_else(|| {
-        if wraith || (!cable && (info[2] != 1 || info[4] == 2)) {
-            return None;
+    if wraith && !readers.is_empty() {
+        // Only the read descriptor command is needed to trigger W1 reports.
+        thread::sleep(Duration::from_millis(200));
+        for attempt in 0..5 {
+            let buttons: &[u8] = if attempt == 0 { &[0, 1, 2, 4, 3] } else { &[0] };
+            for &button in buttons {
+                feature(&d, usize::from(f), &[9, 0x86, button], 150);
+            }
+            let deadline =
+                Instant::now() + Duration::from_millis(if attempt == 0 { 400 } else { 550 });
+            while Instant::now() < deadline {
+                for reader in &readers {
+                    if let Some(v) = read_until(reader, 50, |r| match r {
+                        [9, p, ..] => Reading::new(p & 127, p & 128 != 0),
+                        _ => None,
+                    }) {
+                        let mut out = v.device(key, name, "mouse", cable);
+                        if !cable && !v.charging && v.percent == 0 {
+                            out.percent = -1;
+                            out.connected = false;
+                        }
+                        return Some(out);
+                    }
+                }
+            }
         }
-        let r = query(0x89, 100)?;
-        if r[2] | r[3] == 0 {
-            return None;
-        }
-        Reading::new(r[2] & 127, r[2] & 128 != 0)
-    })?;
-    Some(status.device(format!("pixart:{name}"), name, "mouse", cable))
+    }
+    if wraith || (!cable && info[2] == 1 && info[4] == 2) {
+        // Incott 8K answers 89 with a stale receiver value.
+        return Some(Device {
+            key,
+            name: name.into(),
+            kind: "mouse".into(),
+            via: if cable { super::CABLE } else { super::WIRELESS }.into(),
+            asleep: true,
+            grace_sec: 1800,
+            ..Device::default()
+        });
+    }
+    if !cable && info[2] != 1 {
+        return None;
+    }
+    let r = query(0x89)?;
+    if r[2] | r[3] == 0 {
+        return None;
+    }
+    let mut out = Reading::new(r[2] & 127, r[2] & 128 != 0)?.device(key, name, "mouse", cable);
+    if !cable && !out.charging && out.percent == 0 {
+        out.percent = -1;
+        out.connected = false;
+    }
+    Some(out)
 }
 
 fn delux(d: &HidDevice, len: u16, cable: bool) -> Option<Reading> {
     static SEQUENCE: AtomicU8 = AtomicU8::new(1);
-    for _ in 0..2 {
+    for attempt in 0..2 {
         let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let r = feature(d, usize::from(len), &[12, 1, 32, 0, seq], 20)?;
-        if r.len() < 20 || r[2] != 32 || (!cable && r[6] == 0) {
+        if r.len() < 20 || r[2] != 32 || (!cable && r[6] == 0 && attempt == 0) {
             continue;
         }
         if r[18] > 100 || r[19] > 2 {
@@ -485,14 +541,20 @@ mod tests {
     #[test]
     fn pixart_packed_and_legacy() {
         assert_eq!(
-            pixart_push(&[9, 0xA8, 3, 1, 0, 0, 0, 0]),
+            pixart_push(&[9, 0xA8, 3, 1, 0, 0, 0, 0], &mut None),
             Reading::new(40, true)
         );
         assert_eq!(
-            pixart_push(&[9, 1, 62, 3, 5, 0, 0, 0]),
+            pixart_push(&[9, 1, 62, 3, 5, 0, 0, 0], &mut None),
             Reading::new(62, true)
         );
-        assert_eq!(pixart_push(&[9, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(pixart_push(&[9, 0, 0, 0, 0, 0, 0, 0], &mut None), None);
+        let mut layout = None;
+        pixart_push(&[9, 42, 3, 1, 0, 1, 0, 0], &mut layout);
+        assert_eq!(
+            pixart_push(&[9, 1, 3, 1, 0, 0, 0, 0], &mut layout),
+            Reading::new(1, false)
+        );
     }
     #[test]
     fn pulsar_checksum_excludes_report_id() {

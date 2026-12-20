@@ -22,10 +22,7 @@ fn upstream_driver_ledger_is_complete() {
                     && Path::new(fields[1]).is_file(),
                 "{line}"
             );
-            assert!(
-                matches!(fields[2], "partial" | "ported") && !fields[3].is_empty(),
-                "{line}"
-            );
+            assert!(fields[2] == "ported" && !fields[3].is_empty(), "{line}");
         }
     }
     assert_eq!(actual, expected);

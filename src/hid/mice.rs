@@ -59,9 +59,12 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
         (0x3554, 0xF5D5) => (Compx, "Redragon wireless mouse", pid),
         (0x3554, 0xFB43 | 0xFB44) => (Compx, "Attack Shark R11 Ultra", 0xFB44),
         (0x3770, 0x0200) => (Compx, "Hitscan Hyperlight", pid),
-        (0x3710, 0x5406) => (Compx, "Pulsar 8K Gen.2", pid),
+        (0x3710, 0x5406 | 0x5407 | 0x5501) => (Compx, "Pulsar 8K Gen.2", pid),
+        (0x3710, 0x3510) => (Compx, "Pulsar X2N CrazyLight", pid),
         (0x35BB, 0xD3FA..=0xD3FD) => (Compx, "HECATE wireless mouse", 0xD3FB),
-        (0x379A, 0x3328 | 0x0CEC | 0x3319) => (Compx, "HATOR Quasar 3", pid),
+        (0x379A, 0x3328) => (Compx, "HATOR Quasar 3 PRO", pid),
+        (0x379A, 0x0CEC) => (Compx, "HATOR Quasar 3 Ultra", pid),
+        (0x379A, 0x3319) => (Compx, "HATOR Quasar 3 Ultima", pid),
         (0x373B, 0x1216 | 0x124C) => (BitMouse, "ATK / VXE NK mouse", 0x1216),
         (0x373B, 0x124F | 0x1154) => (BitMouse, "ATK Zero", 0x124F),
         (0x373B, 0x1155) => (BitMouse, "ATK Zero", 0x124F),
@@ -95,6 +98,11 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
         (0x3770, 0x0136) => (DriverCore, "Hitscan Hyperlight X", pid),
         (0x3770, 0x0194) => (DriverCore, "Hitscan Hyperlight N", pid),
         (0x3770, 0x0300 | 0xF101 | 0xF301) => (DriverCore, "Hitscan Hyperlight", pid),
+        (0x33E4, 0x0017) => (DriverCore, "G-Wolves wireless mouse", pid),
+        (0x33E4, 0x5407) => (DriverCore, "G-Wolves HTS Plus", 0x5417),
+        (0x33E4, 0x5707) => (DriverCore, "G-Wolves HTX", 0x5717),
+        (0x33E4, 0x5807) => (DriverCore, "G-Wolves HSK Pro", 0x5817),
+        (0x33E4, 0x5907) => (DriverCore, "G-Wolves HSK Plus", 0x5917),
         (0x33E4, 0x3808 | 0x3817) => (DriverCore, "G-Wolves HTM Plus", 0x3817),
         (0x33E4, 0x6808 | 0x6817) => (DriverCore, "G-Wolves HSK Pro 2.0", 0x6817),
         (0x33E4, 0x5608 | 0x5617 | 0x5618 | 0x5619) => (DriverCore, "G-Wolves HTXU", 0x5617),
@@ -153,6 +161,8 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
         _ => vid,
     };
     let wired = match (vid, protocol) {
+        (0x3710, Compx) => pid >> 12 != 5,
+        (0x33E4, DriverCore) if matches!(pid, 0x5407 | 0x5707 | 0x5807 | 0x5907) => false,
         (0x3057, Vaxee) => (0x1011..=0x1015).contains(&pid),
         (0x373E, DriverCore) if (0x001C..=0x001E).contains(&pid) => pid == 0x001C,
         (0x37B0, DriverCore) => matches!(
@@ -315,8 +325,435 @@ fn vaxee(d: &HidDevice) -> Option<Reading> {
     Reading::new(level * 5, ask(0x10).is_some_and(|state| state != 0))
 }
 
+type ProductId = (u16, u16);
+
+// CID 87, product names and numeric IDs from upstream pulsar_models.h.
+fn pulsar_name(cid: u8, mid: u8) -> Option<&'static str> {
+    if cid != 87 {
+        return None;
+    }
+    Some(match mid {
+        1 | 2 | 3 | 4 | 5 | 6 | 9 | 10 | 12 | 13 | 14 | 15 | 16 | 43 | 44 | 82 | 85 | 86 | 95
+        | 96 | 130 | 131 | 132 => "Pulsar X2 CrazyLight Mini",
+        27 | 70 | 79 | 80 | 81 | 83 | 84 | 87 | 88 | 89 | 90 | 109 => "Pulsar X2 CrazyLight Medium",
+        41 => "Pulsar X2 CrazyLight 5th Anniversary Edition",
+        42 => "Pulsar X2 CrazyLight WildScape Desert Edition",
+        139 | 146 => "Pulsar X2 CrazyLight 2 Mini",
+        140 | 147 => "Pulsar X2 CrazyLight 2 Medium",
+        23 | 24 | 97 | 117 => "Pulsar X2H CrazyLight Mini",
+        29 | 76 | 98 | 119 => "Pulsar X2H CrazyLight Medium",
+        25 | 26 | 105 => "Pulsar X2N CrazyLight Mini",
+        77 | 78 | 106 => "Pulsar X2N CrazyLight Medium",
+        126 => "Pulsar X2F CrazyLight",
+        19 | 20 | 102 => "Pulsar X3 CrazyLight Mini",
+        72 | 73 | 103 => "Pulsar X3 CrazyLight Medium",
+        21 | 22 => "Pulsar X3 LHD CrazyLight Mini",
+        74 | 75 | 104 => "Pulsar X3 LHD CrazyLight Medium",
+        17 | 18 | 116 => "Pulsar Xlite CrazyLight Mini",
+        34 | 71 | 118 => "Pulsar Xlite CrazyLight Medium",
+        28 => "Pulsar X2 Mini By You XS-1",
+        30 => "Pulsar X2H Medium By You XS-1",
+        31 => "Pulsar X2A Medium By You XS-1",
+        32 => "Pulsar X2A Mini By You XS-1",
+        33 => "Pulsar Xlite Mini By You XS-1",
+        35 => "Pulsar Xlite Large By You XS-1",
+        36 | 67 => "Pulsar Lab. X2F",
+        91 | 127 | 128 | 129 => "Pulsar eS FS-1",
+        101 => "Pulsar Feinmann F01",
+        7 | 8 | 37 | 40 => "Pulsar TenZ",
+        107 | 123 => "Pulsar TenZ 2.0",
+        110 | 122 => "Pulsar TenZ Signature Edition 2.0",
+        68 | 69 | 100 => "Pulsar ZywOo The Chosen Mouse Gen.2",
+        133..=136 => "Pulsar ZywOo The Chosen Mouse Gen.3",
+        38 => "Pulsar JV-X",
+        39 => "Pulsar Susanto-X",
+        112 | 120 | 124 | 125 => "Pulsar Susanto-X 2.0",
+        92 => "Pulsar BUZZ-X",
+        93 => "Pulsar STA-X",
+        94 => "Pulsar CARPE-X",
+        99 => "Pulsar Jinggg-X",
+        11 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61
+        | 62 | 63 | 64 | 65 | 66 => "Pulsar X VSPO!",
+        _ => return None,
+    })
+}
+
+fn paired_pulsar(d: &HidDevice, pid: u16, awake: bool) -> Option<&'static str> {
+    #[derive(Default)]
+    struct Pairing {
+        silent: bool,
+        name: Option<&'static str>,
+    }
+    static KNOWN: Mutex<BTreeMap<u16, Pairing>> = Mutex::new(BTreeMap::new());
+    let mut map = KNOWN.lock().ok()?;
+    let pairing = map.entry(pid).or_default();
+    if awake && !pairing.silent {
+        match query(d, &vgn::da_request(0x10), 500, |r| {
+            (vgn::valid_da_reply(r, 0x10) && r[5] >= 2).then(|| pulsar_name(r[6], r[7]))
+        }) {
+            Some(name) => pairing.name = name,
+            None => pairing.silent = true,
+        }
+    }
+    pairing.name
+}
+
+fn family_allowed(vid: u16, pid: u16, exp: bool) -> bool {
+    if pid == 0xffff || pid == 0 {
+        return false;
+    }
+    if let Some(m) = model(vid, pid) {
+        return matches!(m.protocol, DriverCore | Compx)
+            && matches!(
+                vid,
+                0x3554
+                    | 0x373b
+                    | 0x3770
+                    | 0x33e4
+                    | 0x3710
+                    | 0x35bb
+                    | 0x379a
+                    | 0x258a
+                    | 0x37b0
+                    | 0x373e
+                    | 0x36a7
+            )
+            && !(vid == 0x373e && matches!(pid, 9 | 10 | 0x38 | 0x39 | 0x66 | 0x67));
+    }
+    if (vid, pid) == (0x3554, 0xfb40) {
+        return true;
+    }
+    exp && matches!(
+        vid,
+        0x3554 | 0x373b | 0x3770 | 0x33e4 | 0x3710 | 0x258a | 0x37b0 | 0x373e
+    ) && !super::matched(vid, pid)
+}
+
+pub(super) fn family_candidate(vid: u16, pid: u16) -> bool {
+    family_allowed(
+        vid,
+        pid,
+        super::safety::EXPERIMENTAL.load(std::sync::atomic::Ordering::Acquire),
+    )
+}
+
+fn permits_compx(vid: u16, pid: u16) -> bool {
+    matches!(
+        vid,
+        0x3554 | 0x373b | 0x3770 | 0x33e4 | 0x3710 | 0x35bb | 0x379a
+    ) && (vid != 0x35bb || matches!(pid, 0xd3fa..=0xd3fd))
+        && (vid != 0x379a || matches!(pid, 0x3328 | 0xcec | 0x3319))
+        && super::autodetect::NOT_COMPX
+            .binary_search(&(u32::from(vid) << 16 | u32::from(pid)))
+            .is_err()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Core {
+    Glorious,
+    Lamzu,
+    Wl,
+}
+fn driver(vid: u16, pid: u16, usage: (u16, u16), len: u16) -> Option<Core> {
+    match (vid, pid, usage, len) {
+        (0x36a7, 0xa874, (0xffff, 0), 65) => Some(Core::Glorious),
+        (0x36a7, 0xa874, _, _) => None,
+        (0x36a7, _, (0xffff, _), 65..=4096) => Some(Core::Wl),
+        (0x373e | 0x37b0, _, _, 65) => Some(Core::Lamzu),
+        (0x258a | 0x3770 | 0x33e4, _, _, 65) => Some(Core::Glorious),
+        _ => None,
+    }
+}
+
+fn decode_core(proto: Core, r: &[u8], wired: bool) -> Option<Device> {
+    let mut s = Device::default();
+    match proto {
+        Core::Glorious => {
+            if r.len() < 9 || r[1] & 0xf0 != 0xa0 || r[6] != 0x83 {
+                return None;
+            }
+            s.charging = wired || r[7] == 1;
+            if r[1] == 0xa1 && r[8] <= 100 {
+                s.percent = i32::from(r[8].max(1));
+            } else {
+                s.asleep = true;
+            }
+        }
+        Core::Lamzu => {
+            if r.len() < 10 {
+                return None;
+            }
+            let p = r.strip_prefix(&[0]).unwrap_or(r);
+            if p[0] != 0xa1 || p[3] != 2 || p[5] != 0x83 || p[7] > 100 {
+                return None;
+            }
+            s.charging = p[6] == 1;
+            s.connected = wired || p[7] != 0;
+            if p[7] > 0 {
+                s.percent = p[7].into();
+            }
+        }
+        Core::Wl => {
+            if r.len() < 9 || r[3..5] != [2, 2] || r[6] != 0x83 {
+                return None;
+            }
+            match r[1] {
+                0xa0 => s.asleep = true,
+                0xa1 | 0xa2 if r[8] <= 100 => {
+                    s.percent = r[8].into();
+                    s.charging = r[7] == 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(s)
+}
+
+fn core_status(d: &HidDevice, proto: Core, len: u16, vid: u16, wired: bool) -> Option<Device> {
+    let mut req = vec![0; usize::from(len)];
+    req[3..7].copy_from_slice(&[2, 2, 0, 0x83]);
+    let wait = match (proto, vid) {
+        (Core::Wl, _) => 60,
+        (_, 0x258a) => 50,
+        (_, 0x3770) => 200,
+        _ => 100,
+    };
+    for attempt in 0..if proto == Core::Lamzu { 1 } else { 2 } {
+        d.send_feature_report(&req).ok()?;
+        for _ in 0..if proto == Core::Wl { 6 } else { 1 } {
+            thread::sleep(Duration::from_millis(wait));
+            let mut r = vec![0; usize::from(len)];
+            let n = d.get_feature_report(&mut r).ok()?;
+            let r = r.get(..n)?;
+            if proto == Core::Wl
+                && r.len() >= 9
+                && (r[3..5] != [2, 2] || r[6] != 0x83 || !matches!(r[1], 0xa0..=0xa2))
+            {
+                continue;
+            }
+            let s = decode_core(proto, r, wired)?;
+            if proto == Core::Glorious && r[1] == 0xa0 && attempt == 0 {
+                thread::sleep(Duration::from_millis(400));
+                break;
+            }
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn compx_status(d: &HidDevice) -> Option<Device> {
+    let online = query(d, &vgn::da_request(3), 500, vgn::online);
+    if online == Some(false) {
+        return Some(Device {
+            connected: false,
+            ..Device::default()
+        });
+    }
+    let battery = query(d, &vgn::da_request(4), 500, |r| {
+        (vgn::valid_da_reply(r, 4) && r[5] != 0).then(|| Device {
+            percent: if r[6] <= 100 { i32::from(r[6]) } else { -1 },
+            charging: r[7] != 0,
+            millivolts: i32::from(u16::from_be_bytes([r[8], r[9]])),
+            ..Device::default()
+        })
+    });
+    battery.or_else(|| {
+        online.map(|_| Device {
+            asleep: true,
+            ..Device::default()
+        })
+    })
+}
+
+type Collection<'a> = (&'a DeviceInfo, (u16, u16, u16));
+fn compx_channel(id: ProductId, c: Collection<'_>, all: &[Collection<'_>]) -> bool {
+    let (dev, (i, o, _)) = c;
+    let usage = (dev.usage_page(), dev.usage());
+    if id == (0x3554, 0xfb40) {
+        // Shared BY keyboard PID. Only the IO mouse has BOTH of these pages.
+        return dev.interface_number() == 1
+            && usage == (0xff02, 2)
+            && (i, o) == (17, 17)
+            && all.iter().any(|(d, size)| {
+                d.interface_number() == 1
+                    && (d.usage_page(), d.usage()) == (0xff04, 2)
+                    && *size == (0, 0, 8)
+            });
+    }
+    (i, o) == (17, 17) || (usage.0 >= 0xff00 && i >= 17 && o >= 17)
+}
+
+fn display_name(name: &str) -> &str {
+    [" Wireless Receiver", " Receiver", " Dongle", " 2.4G"]
+        .into_iter()
+        .fold(name, |s, suffix| {
+            s.strip_suffix(suffix)
+                .filter(|n| !n.is_empty())
+                .unwrap_or(s)
+        })
+}
+
+fn family_device(
+    api: &HidApi,
+    id: ProductId,
+    all: &mut [Collection<'_>],
+) -> Option<(Device, bool)> {
+    let (vid, pid) = id;
+    let known = model(vid, pid);
+    let wired = known
+        .as_ref()
+        .map_or(vid == 0x3710 && pid >> 12 != 5, |m| m.wired);
+    let (v, p) = known.as_ref().map_or(id, |m| m.canonical);
+    let mut key = format!("mouse:{v:04X}:{p:04X}");
+    let keyboard = all
+        .iter()
+        .filter(|(c, _)| (c.usage_page(), c.usage()) == (1, 6))
+        .count();
+    let mouse = all
+        .iter()
+        .any(|(c, _)| (c.usage_page(), c.usage()) == (1, 2));
+    for compx in [false, true] {
+        if compx && !permits_compx(vid, pid) {
+            continue;
+        }
+        all.sort_by_key(|(c, _)| {
+            if compx {
+                (c.usage_page(), c.usage()) != (0xff02, 2)
+            } else {
+                c.usage() != 0
+            }
+        });
+        for &(info, sizes) in all.iter() {
+            let usage = (info.usage_page(), info.usage());
+            let proto = driver(vid, pid, usage, sizes.2);
+            if compx {
+                if !compx_channel(id, (info, sizes), all) {
+                    continue;
+                }
+            } else if proto.is_none() {
+                continue;
+            }
+            let Ok(d) = info.open_device(api) else {
+                continue;
+            };
+            let Some(mut s) = (if compx {
+                compx_status(&d)
+            } else {
+                core_status(&d, proto?, sizes.2, vid, wired)
+            }) else {
+                continue;
+            };
+            let product = super::product(info, "");
+            let fallback = match vid {
+                0x33e4 => "G-Wolves wireless mouse",
+                0x3770 => "Hitscan Hyperlight",
+                0x37b0 | 0x373e => "LAMZU wireless mouse",
+                _ if !product.is_empty() => display_name(&product),
+                0x373b => "ATK wireless mouse",
+                _ => "Wireless mouse",
+            };
+            let name = if vid == 0x3710 {
+                paired_pulsar(&d, pid, s.connected && !s.asleep)
+            } else {
+                None
+            };
+            if let Some(model) = name {
+                key = format!("mouse:pulsar:{}", super::opaque(model.as_bytes()));
+            }
+            s.name = name
+                .or_else(|| known.as_ref().map(|m| m.name))
+                .unwrap_or(fallback)
+                .into();
+            s.key = key;
+            s.kind = if id != (0x3554, 0xfb40)
+                && known.is_none()
+                && (s.name.to_ascii_lowercase().contains("keyboard")
+                    || keyboard >= 2
+                    || (!mouse && keyboard == 1))
+            {
+                "keyboard"
+            } else {
+                "mouse"
+            }
+            .into();
+            s.via = if wired { super::CABLE } else { super::WIRELESS }.into();
+            s.grace_sec = if wired && !compx { 60 } else { 1800 };
+            super::safety::detected(vid, pid);
+            return Some((s, compx));
+        }
+    }
+    None
+}
+
+type FamilyMap = BTreeMap<String, Device>;
+fn hide_silent(live: &FamilyMap, off: &mut FamilyMap, last: &mut FamilyMap) {
+    if live.is_empty() {
+        off.clear();
+        return;
+    }
+    for (key, s) in last.iter() {
+        off.entry(key.clone()).or_insert_with(|| s.clone());
+    }
+    off.retain(|key, _| !live.contains_key(key));
+    for s in off.values_mut() {
+        s.connected = false;
+        s.charging = false;
+        s.percent = -1;
+    }
+    last.clone_from(live);
+}
+
+/// Group collections by product before querying so a receiver is asked only
+/// once, on its preferred endpoint, even when it exposes several report pages.
+pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    static LAST: Mutex<FamilyMap> = Mutex::new(BTreeMap::new());
+    let mut families: BTreeMap<ProductId, Vec<Collection<'_>>> = BTreeMap::new();
+    for c in api.device_list() {
+        let id = (c.vendor_id(), c.product_id());
+        if !super::blocked(c)
+            && family_candidate(id.0, id.1)
+            && !matches!(c.bus_type(), hidapi::BusType::Bluetooth)
+            && let Some(sz) = lengths(c)
+        {
+            families.entry(id).or_default().push((c, sz));
+        }
+    }
+    let mut live = FamilyMap::new();
+    let mut off = FamilyMap::new();
+    for (id, mut all) in families {
+        let Some((s, compx)) = family_device(api, id, &mut all) else {
+            continue;
+        };
+        if !compx {
+            let _ = tx.send(s);
+        } else if !s.connected {
+            off.insert(s.key.clone(), s);
+        } else if let Some(prev) = live
+            .values_mut()
+            .find(|prev| prev.name == s.name && prev.key != s.key)
+        {
+            prev.charging |= s.charging;
+        } else {
+            super::combine(&mut live, s);
+        }
+    }
+    if let Ok(mut last) = LAST.lock() {
+        hide_silent(&live, &mut off, &mut last);
+    } else {
+        off.clear();
+    }
+    for (_, s) in live.into_iter().chain(off) {
+        let _ = tx.send(s);
+    }
+}
+
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let pid = info.product_id();
+    if family_candidate(info.vendor_id(), pid) {
+        return None;
+    }
     let m = model(info.vendor_id(), pid)?;
     let (input, output, feature) = lengths(info)?;
     let open = || info.open_device(api).ok();
@@ -381,6 +818,96 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glorious_distinguishes_wake_and_empty_battery() {
+        let mut r = [0, 0xa0, 0, 2, 2, 0, 0x83, 0, 0];
+        let sleeping = decode_core(Core::Glorious, &r, false).unwrap();
+        assert!(sleeping.asleep);
+        assert_eq!(sleeping.percent, -1);
+        r[1] = 0xa1;
+        let cable = decode_core(Core::Glorious, &r, true).unwrap();
+        assert_eq!(cable.percent, 1);
+        assert!(cable.charging);
+        r[6] = 0x84;
+        assert!(decode_core(Core::Glorious, &r, true).is_none());
+        assert_eq!(
+            driver(0x258A, 0x2022, (0xff01, 1), 65),
+            Some(Core::Glorious)
+        );
+        assert_eq!(driver(0x36a7, 0xa874, (0xffff, 1), 65), None);
+    }
+    #[test]
+    fn lamzu_accepts_both_offsets_and_preserves_offline() {
+        let mut r = [0, 0xa1, 0, 2, 2, 0, 0x83, 1, 0, 0, 0];
+        assert!(!decode_core(Core::Lamzu, &r, false).unwrap().connected);
+        let cable = decode_core(Core::Lamzu, &r, true).unwrap();
+        assert!(cable.connected && cable.charging);
+        assert_eq!(cable.percent, -1);
+        r[8] = 87;
+        for data in [&r[..], &r[1..]] {
+            assert_eq!(decode_core(Core::Lamzu, data, false).unwrap().percent, 87);
+        }
+        r[1] = 0xa2;
+        assert!(decode_core(Core::Lamzu, &r, false).is_none());
+    }
+    #[test]
+    fn wlmouse_permits_vendor_usage_and_zero() {
+        assert_eq!(driver(0x36a7, 0xa883, (0xffff, 1), 129), Some(Core::Wl));
+        assert!(driver(0x36a7, 0xa883, (0xff00, 1), 65).is_none());
+        let mut r = [0, 0xa2, 0, 2, 2, 0, 0x83, 0, 0];
+        assert_eq!(decode_core(Core::Wl, &r, false).unwrap().percent, 0);
+        r[1] = 0xa0;
+        assert!(decode_core(Core::Wl, &r, false).unwrap().asleep);
+        r[3] = 4;
+        assert!(decode_core(Core::Wl, &r, false).is_none());
+    }
+    #[test]
+    fn kysona_exclusions_and_model_ids() {
+        for id in [
+            (0x35bb, 0xa009),
+            (0x373b, 0x1154),
+            (0x3710, 0x2403),
+            (0x379a, 0x1804),
+            (0x3554, 0xfa09),
+            (0x33e4, 0x3817),
+        ] {
+            assert!(!permits_compx(id.0, id.1));
+        }
+        assert!(permits_compx(0x33e4, 0x3519));
+        assert!(family_allowed(0x3554, 0xfb40, false));
+        assert!(!family_allowed(0x3554, 0xfffe, false));
+        assert!(!family_allowed(0x3554, 0xffff, true));
+        assert_eq!(pulsar_name(87, 77), Some("Pulsar X2N CrazyLight Medium"));
+        assert_eq!(pulsar_name(87, 147), Some("Pulsar X2 CrazyLight 2 Medium"));
+        assert!(pulsar_name(86, 77).is_none());
+        assert!(pulsar_name(87, 0).is_none());
+        assert_eq!(display_name("Kysona Wireless Receiver"), "Kysona");
+    }
+    #[test]
+    fn sleeping_kysona_is_held_until_a_live_device_replaces_it() {
+        let old = Device {
+            key: "old".into(),
+            percent: 81,
+            charging: true,
+            ..Device::default()
+        };
+        let mut last = FamilyMap::from([(old.key.clone(), old)]);
+        let mut off = last.clone();
+        hide_silent(&FamilyMap::new(), &mut off, &mut last);
+        assert!(off.is_empty());
+        let new = Device {
+            key: "new".into(),
+            ..Device::default()
+        };
+        hide_silent(
+            &FamilyMap::from([(new.key.clone(), new)]),
+            &mut off,
+            &mut last,
+        );
+        assert!(!off["old"].connected && !off["old"].charging);
+        assert_eq!(off["old"].percent, -1);
+        assert!(last.contains_key("new"));
+    }
     #[test]
     fn compx_cherry_xtrfy_capture() {
         // Upstream cherry.cpp, XTRFY 1K receiver.

@@ -16,7 +16,7 @@ type Sizes = (u16, u16, u16);
 
 // Upstream kysona_not_compx.h. These devices have incompatible vendor commands,
 // even when the interface matches a familiar CompX / Semico shape.
-const NOT_COMPX: &[u32] = &[
+pub(super) const NOT_COMPX: &[u32] = &[
     0x33E40017, 0x33E42708, 0x33E42717, 0x33E43508, 0x33E43517, 0x33E43608, 0x33E43617, 0x33E43708,
     0x33E43717, 0x33E43808, 0x33E43817, 0x33E43908, 0x33E43917, 0x33E45308, 0x33E45317, 0x33E45403,
     0x33E45404, 0x33E45407, 0x33E45408, 0x33E45417, 0x33E45608, 0x33E45617, 0x33E45703, 0x33E45704,
@@ -158,6 +158,8 @@ fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
 struct History {
     confirmed: BTreeMap<Id, String>,
     attempts: BTreeMap<Id, (Instant, u8)>,
+    last: BTreeMap<Id, Device>,
+    pinned: BTreeMap<Id, String>,
 }
 impl History {
     fn load() -> Self {
@@ -184,6 +186,11 @@ impl History {
                 .collect();
             let _ = fs::write(dir.join("hid-families.tsv"), text);
         }
+    }
+    fn remove_absent(&mut self, present: &BTreeSet<Id>) {
+        self.last.retain(|id, _| present.contains(id));
+        self.attempts
+            .retain(|id, (_, failures)| *failures > 0 || present.contains(id));
     }
     fn due(&self, id: Id, profile: &str) -> bool {
         if self.confirmed.get(&id).is_some_and(|name| name != profile) {
@@ -213,52 +220,89 @@ impl History {
     }
 }
 
-pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded: &BTreeSet<Id>) {
     if !safety::EXPERIMENTAL.load(Ordering::Acquire) {
         return;
     }
     static LOG: LazyLock<Mutex<History>> = LazyLock::new(|| Mutex::new(History::load()));
     let Ok(mut log) = LOG.lock() else { return };
-    let mut seen = BTreeSet::new();
-    let mut list = BTreeMap::new();
-    let mut avoid = BTreeSet::new();
+    let mut groups = BTreeMap::<Id, BTreeMap<&str, Vec<&DeviceInfo>>>::new();
+    let mut present = BTreeSet::new();
+    let mut names = BTreeMap::new();
     for c in api.device_list() {
         let id = (c.vendor_id(), c.product_id());
+        present.insert(id);
         if never(id)
+            || excluded.contains(&id)
             || super::matched(id.0, id.1)
+            || mice::family_candidate(id.0, id.1)
+            || super::keychron::candidate(c)
             || safety::blocked(c)
             || !matches!(c.bus_type(), hidapi::BusType::Usb)
         {
-            avoid.insert(id);
-            continue;
-        }
-        let Some(sz) = lengths(c) else { continue };
-        let Some(f) = family(id, c.interface_number(), (c.usage_page(), c.usage()), sz) else {
-            continue;
-        };
-        if log.confirmed.get(&id).is_some_and(|v| v != f) {
-            continue;
-        }
-        if !seen.insert(id) {
-            avoid.insert(id);
-        }
-        list.insert(id, (c, f));
-    }
-    let end = Instant::now() + Duration::from_secs(3);
-    for (id, (c, f)) in list {
-        if !safety::EXPERIMENTAL.load(Ordering::Acquire) || Instant::now() >= end {
-            return;
-        }
-        if avoid.contains(&id) || safety::blocked(c) || !log.due(id, f) {
             continue;
         }
         let name = product(c, "");
-        if name.is_empty() {
+        if !name.is_empty() {
+            names.insert(id, name);
+        }
+        let Some(size) = lengths(c) else { continue };
+        let Some(f) = family(id, c.interface_number(), (c.usage_page(), c.usage()), size) else {
+            continue;
+        };
+        if log
+            .confirmed
+            .get(&id)
+            .or_else(|| log.pinned.get(&id))
+            .is_some_and(|p| p != f)
+        {
             continue;
         }
-        let r = ask(api, c, f).filter(|r| r.percent > 0 && !(f == "cbmouse" && r.charging));
-        log.record(id, f, r.is_some());
-        let Some(r) = r else {
+        groups.entry(id).or_default().entry(f).or_default().push(c);
+    }
+    log.remove_absent(&present);
+    let end = Instant::now() + Duration::from_secs(3);
+    for (id, profiles) in groups {
+        if !safety::EXPERIMENTAL.load(Ordering::Acquire) || Instant::now() >= end {
+            return;
+        }
+        // Never guess between unrelated families on one unconfirmed product.
+        if profiles.len() != 1 {
+            continue;
+        }
+        let Some((f, interfaces)) = profiles.into_iter().next() else {
+            continue;
+        };
+        if log.confirmed.contains_key(&id) {
+            safety::detected(id.0, id.1);
+        }
+        if !log.due(id, f) {
+            if let Some(d) = log.last.get(&id) {
+                let _ = tx.send(d.clone());
+            }
+            continue;
+        }
+        let Some(name) = names.remove(&id) else {
+            continue;
+        };
+        let reply = interfaces.into_iter().take(4).find_map(|c| {
+            if safety::blocked(c)
+                || Instant::now() >= end
+                || !safety::EXPERIMENTAL.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            ask(api, c, f)
+        });
+        let reading = reply.filter(|r| {
+            (r.percent > 0 || log.confirmed.contains_key(&id)) && !(f == "cbmouse" && r.charging)
+        });
+        if reply.is_some() && reading.is_none() {
+            log.pinned.insert(id, f.to_owned());
+        }
+        log.record(id, f, reading.is_some());
+        let Some(r) = reading else {
+            log.last.remove(&id);
             continue;
         };
         let kind = match f {
@@ -273,6 +317,9 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             false,
         );
         device.detail = format!("Auto-detected ({f})");
+        if f == "evision" {
+            log.last.insert(id, device.clone());
+        }
         safety::detected(id.0, id.1);
         if tx.send(device).is_err() {
             return;
@@ -304,6 +351,19 @@ mod tests {
             family((0x1234, 1), 1, (0xFF02, 2), (17, 17, 0)),
             Some("compx")
         );
+    }
+    #[test]
+    fn absence_drops_paced_sample_but_preserves_confirmed_protocol() {
+        let id = (7, 12);
+        let mut h = History::default();
+        h.last.insert(id, Device::default());
+        h.attempts.insert(id, (Instant::now(), 0));
+        h.confirmed.insert(id, "evision".to_string());
+        assert!(!h.due(id, "evision"));
+        h.remove_absent(&BTreeSet::new());
+        assert!(h.last.is_empty());
+        assert!(h.due(id, "evision"));
+        assert!(!h.due(id, "compx"));
     }
     #[test]
     fn failed_queries_back_off_and_never_switch_confirmed_profiles() {
