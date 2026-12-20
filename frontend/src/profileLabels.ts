@@ -1,4 +1,6 @@
 export const profileLabels: Record<string, string> = {
+  "自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成":
+    "Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.",
   自动识别电量: "Detect battery level",
   "请选择同一设备的 1 至 12 份不同报告": "Choose 1 to 12 distinct reports on a single device.",
   "确认只读比对？": "Compare battery levels now?",

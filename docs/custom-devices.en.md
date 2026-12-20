@@ -6,6 +6,9 @@ If the **Dashboard** already shows the right battery level, you can skip this gu
 
 Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 | What you have | Where to start |
 | --- | --- |
 | No receiver, but you want to try a keyboard or combine several parts | [Test without hardware](#test-without-hardware) |

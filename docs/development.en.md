@@ -61,6 +61,9 @@ Built-in help works offline. Checking for updates, opening online documentation 
 
 ### AI APIs
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 In **Settings → AI service**, enter the provider’s base URL and the ID of a model that supports tool calls. BatteryHub appends the request path for the [selected API format](../src/ai/settings.rs).
 
 | Format | Default base URL | Appended path |

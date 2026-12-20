@@ -93,6 +93,9 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 Arrange **one to eight parts per report** in any order. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 Open **Custom devices**, plug in your receiver, select it and start **Auto-detect**. If the battery field is still unclear, choose the option that matches what you have.
 
 | What you have | Where to start | Next step |

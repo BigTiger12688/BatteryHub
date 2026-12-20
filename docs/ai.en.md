@@ -2,6 +2,9 @@
 
 <p align="center"><a href="ai.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/ai.html">🌐 Online docs</a></p>
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 Go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
 
 > **Check costs and privacy first.** Built-in AI uses the model provider you choose. Testing the connection sends one short request. An analysis may send several requests. Your provider may charge for these requests. Saving settings does not contact the provider. During analysis, the service receives a description of the selected device, possible battery readings, your notes and relevant tool results. Choose a provider you trust and leave personal information, keys and verification codes out of your notes.

@@ -4,6 +4,9 @@
 
 Provide a test reading that the user can verify against independent evidence, or explain exactly what evidence is missing. The user decides whether to enable monitoring in the desktop app.
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 ## Try the workflow without connecting hardware
 
 For an offline check, open PowerShell beside the trusted Windows executable. These commands use a temporary in-memory store. They need no task ID or AI service.

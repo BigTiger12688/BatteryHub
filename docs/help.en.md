@@ -50,6 +50,8 @@ Battery life estimates need a continuous set of readings while the battery drain
 
 ## Custom devices
 
+Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 ### Try setup without a receiver
 
 Open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
@@ -85,7 +87,7 @@ If your device works but the Dashboard shows no battery level, BatteryHub can tr
 1. Open Custom devices. Under Choose device, find the device and select Auto-detect next to it.
 2. BatteryHub checks the battery level reported by Windows, built-in drivers and the official device library. If an official rule matches, monitoring starts automatically. Check the Dashboard for the result.
 3. A candidate is a number that might represent the battery level. Signal strength and volume can also be percentages. Check the device display or the manufacturer’s app before accepting it.
-4. If you’re unsure, choose Compare readings, Built-in AI or My AI client. If you can see an exact percentage, start with a comparison.
+4. If you’re unsure, choose Built-in AI or My AI client. If the manufacturer’s app shows an exact percentage, you can also use Compare readings to find the battery field locally.
 5. Once you have a candidate rule, select Test again. If the reading matches, choose Confirm and monitor. Repeat the test if more than five minutes have passed, the device has reconnected or the rule has changed.
 
 ### Can I pause while the battery level changes?

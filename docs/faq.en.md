@@ -62,6 +62,12 @@ Start with 20%, 10% and 5%. For a headset that drains quickly, try 30%, 15% and 
 
 Yes. Windows battery data, built-in drivers and personal rules still work. The count covers supplementary rules only. If the dashboard already shows a valid level, you can skip importing a rule and using AI.
 
+### Can I add a custom device without knowing how to capture USB traffic?
+
+Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
+In Custom devices, select your receiver and choose Auto-detect. BatteryHub will try to read reports from the device. If the battery field is still unclear, choose Built-in AI or My AI client to help identify it. Verify the test reading against the actual battery level before enabling monitoring.
+
 ### Why is my receiver missing from automatic detection?
 
 First check the dashboard, personal rules and ignored models. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices, input-only keyboards and protocols that require a special command may need a dedicated driver.

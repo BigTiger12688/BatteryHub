@@ -7,6 +7,7 @@ import {
   Moon,
   Sun,
   CircleAlert,
+  Lightbulb,
   ChartNoAxesCombined,
   LayoutGrid,
   Minus,
@@ -283,7 +284,17 @@ function App() {
             transition={{ duration: 0.16 }}
           >
             {page === "overview" && <Overview snap={snap} inspect={setInspect} />}
-            {page === "profiles" && <Onboarding demo={snap.demo} help={() => route("help")} />}
+            {page === "profiles" && (
+              <>
+                <Onboarding demo={snap.demo} help={() => route("help")} />
+                <p role="note" className="mt-4 flex items-start gap-2 text-[13px] leading-6 text-muted">
+                  <Lightbulb size={16} className="mt-1 shrink-0" aria-hidden />
+                  <span className="min-w-0 wrap-anywhere">
+                    {t("自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成")}
+                  </span>
+                </p>
+              </>
+            )}
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}

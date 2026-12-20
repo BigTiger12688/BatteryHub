@@ -10,6 +10,9 @@ BatteryHub’s built-in drivers list **546 named models and variants**. Use `Ctr
 
 **Can’t find your model?** Try connecting it first. Windows Bluetooth or a standard battery interface may already supply a reading. For a USB receiver, try [automatic detection and comparison](custom-devices.en.md) under Custom devices.
 
+> [!TIP]
+> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
+
 Some drivers use the product name reported by the device. For example, **Dragonfly F2 Master+** has been [tested on Windows](../src/hid/README.en.md#verification-and-retesting) even though the driver table does not list it by that name. **AirPods** and **Xbox** also have [dedicated Windows support](../src/windows_devices.rs).
 
 ## Browse by brand
