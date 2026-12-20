@@ -44,15 +44,16 @@ pub(super) const NOT_COMPX: &[u32] = &[
 ];
 
 fn never(id: Id) -> bool {
-    matches!(
-        id,
-        (0 | 0x054C | 0x045E | 0x057E | 0x046D, _)
-            | (_, 0xFFFF)
-            | (0x0ECB, 0x20D9)
-            | (0x03F0, 0x0D93)
-            | (0x3554, 0xFA09 | 0xFB40)
-            | (0x1915, 0xAC0B)
-    )
+    super::lark::reserved(id.0, id.1)
+        || matches!(
+            id,
+            (0 | 0x054C | 0x045E | 0x057E | 0x046D, _)
+                | (_, 0xFFFF)
+                | (0x0ECB, 0x20D9)
+                | (0x03F0, 0x0D93)
+                | (0x3554, 0xFA09 | 0xFB40)
+                | (0x1915, 0xAC0B)
+        )
 }
 fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
     if never((vid, pid)) {
@@ -235,6 +236,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         if never(id)
             || excluded.contains(&id)
             || super::matched(id.0, id.1)
+            || super::custom::configured(id.0, id.1)
             || mice::family_candidate(id.0, id.1)
             || super::keychron::candidate(c)
             || safety::blocked(c)
@@ -287,6 +289,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         };
         let reply = interfaces.into_iter().take(4).find_map(|c| {
             if safety::blocked(c)
+                || super::custom::configured(id.0, id.1)
                 || Instant::now() >= end
                 || !safety::EXPERIMENTAL.load(Ordering::Acquire)
             {
@@ -332,6 +335,9 @@ mod tests {
     use super::*;
     #[test]
     fn exclusions_cover_other_vendor_firmware() {
+        for pid in [0x0411, 0x0412] {
+            assert!(family((0x3547, pid), 0, (0xFF90, 1), (64, 64, 0)).is_none());
+        }
         assert!(NOT_COMPX.len() > 150);
         assert!(NOT_COMPX.windows(2).all(|w| w[0] < w[1]));
         for id in [

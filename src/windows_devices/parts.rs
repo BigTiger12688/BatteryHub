@@ -59,6 +59,7 @@ impl Parts {
                         percent: level.percent.into(),
                         charging: level.charging,
                         full: level.charging && level.percent == 100,
+                        ..Default::default()
                     })
                 })
                 .collect();

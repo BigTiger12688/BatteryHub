@@ -714,6 +714,7 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
         let id = (c.vendor_id(), c.product_id());
         if !super::blocked(c)
             && family_candidate(id.0, id.1)
+            && !super::custom::configured(id.0, id.1)
             && !matches!(c.bus_type(), hidapi::BusType::Bluetooth)
             && let Some(sz) = lengths(c)
         {

@@ -1,12 +1,28 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Component {
     pub name: String,
     pub percent: i32,
     pub charging: bool,
     pub full: bool,
+    pub online: bool,
+    pub muted: bool,
+}
+
+impl Default for Component {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            percent: 0,
+            charging: false,
+            full: false,
+            // Older records only listed components that were online.
+            online: true,
+            muted: false,
+        }
+    }
 }
 fn zero(n: &u32) -> bool {
     *n == 0
@@ -136,6 +152,7 @@ pub fn demo() -> Vec<Device> {
                     percent,
                     charging,
                     full: false,
+                    ..Default::default()
                 })
                 .collect()
         } else {
@@ -175,9 +192,19 @@ pub fn trace(line: &str) {
         let _ = writeln!(f, "{} {line}", chrono::Utc::now().to_rfc3339());
     }
 }
+/// One-shot CLI scan, including devices with independent desktop timers.
 pub fn scan() -> Vec<Device> {
+    scan_impl(true)
+}
+
+/// Desktop slow worker. Dedicated HID workers provide the fast readings.
+pub fn scan_slow() -> Vec<Device> {
+    scan_impl(false)
+}
+
+fn scan_impl(all: bool) -> Vec<Device> {
     let start = std::time::Instant::now();
-    let devices = collect();
+    let devices = collect(all);
     trace(&format!(
         "poll elapsed_ms={} devices={} fresh={} offline={}",
         start.elapsed().as_millis(),
@@ -187,9 +214,13 @@ pub fn scan() -> Vec<Device> {
     ));
     devices
 }
-fn collect() -> Vec<Device> {
+fn collect(all: bool) -> Vec<Device> {
     let hid = std::thread::spawn(hid::scan);
     let mut devices = windows_devices::scan();
+    if all {
+        devices.extend(crate::hid::poll_lark());
+        devices.extend(crate::hid::custom::poll());
+    }
     devices.extend(hid.join().unwrap_or_default());
     headset::append(&mut devices);
     monitor::normalize(devices)

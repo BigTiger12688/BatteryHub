@@ -2,6 +2,10 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
+    npm --prefix frontend ci --no-audit --no-fund
+    if ($LASTEXITCODE) { throw "Frontend dependency installation failed" }
+    npm --prefix frontend run build
+    if ($LASTEXITCODE) { throw "Frontend build failed" }
     cargo fmt --all --check
     if ($LASTEXITCODE) { throw "Formatting failed" }
     cargo clippy --locked --all-targets -- -D warnings

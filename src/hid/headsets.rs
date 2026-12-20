@@ -103,6 +103,7 @@ fn sony(d: &HidDevice, buds: bool, name: &str, pid: u16) -> Option<Device> {
             percent: v.into(),
             full: v == 100,
             charging: false,
+            ..Default::default()
         })
         .collect();
     s.detail = s

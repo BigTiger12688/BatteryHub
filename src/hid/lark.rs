@@ -1,0 +1,280 @@
+//! Hollyland LARK A2 USB receiver. The BLE and camera versions do not
+//! implement this protocol. Send only the read-only HEART_GET output report.
+use super::{Device, HidApi, blocked, ignored, lengths, opaque, query};
+use crate::Component;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+pub const LARK_INTERVAL: Duration = Duration::from_millis(3000);
+const VID: u16 = 0x3547;
+const RX: u16 = 0x0411;
+const CAMERA: u16 = 0x0412;
+pub(super) const HEART_GET: [u8; 64] = {
+    let mut packet = [0; 64];
+    packet[0] = 0x55;
+    packet[1] = 0xAA;
+    packet[2] = 0xDD;
+    packet[3] = 0x10;
+    packet[4] = 0x40;
+    packet
+};
+
+pub(super) fn reserved(vid: u16, pid: u16) -> bool {
+    vid == VID && matches!(pid, RX | CAMERA)
+}
+
+fn accepts(vid: u16, pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> bool {
+    (vid, pid) == (VID, RX) && usage == (0xFF90, 1) && (sizes.0, sizes.1) == (64, 64)
+}
+
+pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
+    if r.len() != 64 || r[..4] != [0x55, 0xBB, 0xDD, 0x10] {
+        return None;
+    }
+    let length = usize::from(u16::from_be_bytes([r[5], r[6]]));
+    if !(16..=r.len() - 7).contains(&length) {
+        return None;
+    }
+    let mut d = Device {
+        key: key.into(),
+        name: "Hollyland LARK A2".into(),
+        via: "USB HID".into(),
+        kind: "microphone".into(),
+        connected: false,
+        ..Device::default()
+    };
+    for i in 0..2 {
+        let online = match r[7 + i] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let level = r[9 + i];
+        if level > 100 {
+            return None;
+        }
+        // Status is the last byte of the first 16-byte payload, not byte 21.
+        let charging = online && r[22] & (4 << i) != 0;
+        let muted = online && r[22] & (1 << i) != 0;
+        let percent = if online { i32::from(level) } else { -1 };
+        if online && (!d.connected || percent < d.percent) {
+            d.connected = true;
+            d.percent = percent;
+            d.charging = charging;
+        }
+        d.batteries.push(Component {
+            name: format!("TX{}", i + 1),
+            percent,
+            charging,
+            muted,
+            online,
+            full: percent == 100,
+        });
+    }
+    if r[13] <= 3 {
+        d.detail = format!("Noise reduction {}", r[13]);
+    }
+    Some(d)
+}
+
+/// One direct poll, scheduled every 3 s by the desktop. No state is carried
+/// across requests, so a disconnected TX cannot inherit a previous reading.
+pub fn poll_lark() -> Vec<Device> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if ignored(VID, RX) || BUSY.swap(true, Ordering::AcqRel) {
+        return Vec::new();
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BUSY.store(false, Ordering::Release);
+        }
+    }
+    let _guard = Guard;
+    let Ok(api) = HidApi::new() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for info in api
+        .device_list()
+        .filter(|c| (c.vendor_id(), c.product_id()) == (VID, RX) && !blocked(c))
+    {
+        let Some(size) = lengths(info) else { continue };
+        if !accepts(
+            info.vendor_id(),
+            info.product_id(),
+            (info.usage_page(), info.usage()),
+            size,
+        ) {
+            continue;
+        }
+        let Ok(device) = info.open_device(&api) else {
+            continue;
+        };
+        let key = format!("lark:a2:{}", opaque(info.path().to_bytes()));
+        if !ignored(VID, RX)
+            && let Some(reading) = query(&device, &HEART_GET, 750, |r| decode(r, &key))
+        {
+            out.push(reading);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> [u8; 64] {
+        let mut r = [0; 64];
+        // Report ID is included. The 04 in the example is offset 21.
+        r[..23].copy_from_slice(&[
+            0x55, 0xBB, 0xDD, 0x10, 0x80, 0, 0x10, 1, 0, 0x60, 0, 0, 0, 2, 1, 0, 1, 0, 0, 0, 0, 4,
+            0,
+        ]);
+        r
+    }
+
+    #[test]
+    fn exact_request_and_dedicated_collection() {
+        assert_eq!(LARK_INTERVAL.as_millis(), 3000);
+        assert_eq!(HEART_GET.len(), 64);
+        assert_eq!(&HEART_GET[..7], &[0x55, 0xAA, 0xDD, 0x10, 0x40, 0, 0]);
+        assert!(HEART_GET[7..].iter().all(|b| *b == 0));
+        assert!(accepts(VID, RX, (0xFF90, 1), (64, 64, 0)));
+        assert!(!accepts(VID, CAMERA, (0xFF90, 1), (64, 64, 0)));
+        assert!(!accepts(VID, RX, (0xFF90, 2), (64, 64, 0)));
+        assert!(!accepts(VID, RX, (0xFF90, 1), (63, 64, 0)));
+        assert!(!accepts(VID, RX, (0xFF90, 1), (64, 65, 0)));
+        assert!(!accepts(0x38A6, 1, (0xFF90, 1), (64, 64, 0)));
+        assert!(super::super::matched(VID, RX));
+        assert!(super::super::matched(VID, CAMERA));
+    }
+
+    #[test]
+    fn sample_distinguishes_an_offline_transmitter_from_empty() {
+        let d = decode(&sample(), "test").unwrap();
+        assert_eq!(d.percent, 96);
+        assert!(d.live() && !d.charging);
+        assert_eq!(d.batteries.len(), 2);
+        assert_eq!(
+            d.batteries[0],
+            Component {
+                name: "TX1".into(),
+                percent: 96,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            d.batteries[1],
+            Component {
+                name: "TX2".into(),
+                percent: -1,
+                online: false,
+                ..Default::default()
+            }
+        );
+        assert_eq!(d.detail, "Noise reduction 2");
+        let mut r = sample();
+        r[8] = 1;
+        let d = decode(&r, "test").unwrap();
+        assert!(d.live());
+        assert_eq!(d.percent, 0);
+        assert!(d.batteries[1].online);
+    }
+
+    #[test]
+    fn dual_transmitters_keep_mute_and_charging_independent() {
+        let mut r = sample();
+        r[7..11].copy_from_slice(&[1, 1, 93, 63]);
+        r[22] = 0b1001;
+        let d = decode(&r, "test").unwrap();
+        assert_eq!((d.percent, d.charging), (63, true));
+        assert!(d.batteries[0].muted && !d.batteries[0].charging);
+        assert!(!d.batteries[1].muted && d.batteries[1].charging);
+        r[22] = 0b0110;
+        let d = decode(&r, "test").unwrap();
+        assert_eq!((d.percent, d.charging), (63, false));
+        assert!(!d.batteries[0].muted && d.batteries[0].charging);
+        assert!(d.batteries[1].muted && !d.batteries[1].charging);
+        r[9] = 63;
+        let tie = decode(&r, "test").unwrap();
+        assert_eq!((tie.percent, tie.charging), (63, true));
+    }
+
+    #[test]
+    fn ignore_stale_fields_on_offline_transmitters() {
+        let mut r = sample();
+        r[7..11].copy_from_slice(&[0, 1, 10, 100]);
+        r[22] = 0xFF;
+        let d = decode(&r, "test").unwrap();
+        assert_eq!((d.percent, d.charging), (100, true));
+        assert!(d.batteries[1].full);
+        assert!(!d.batteries[0].muted && !d.batteries[0].charging);
+        r[8] = 0;
+        let d = decode(&r, "test").unwrap();
+        assert_eq!((d.percent, d.connected, d.charging), (-1, false, false));
+        assert!(
+            d.batteries
+                .iter()
+                .all(|b| !b.online && !b.full && b.percent == -1)
+        );
+    }
+
+    #[test]
+    fn malformed_headers_lengths_online_bits_and_levels_are_rejected() {
+        assert!(decode(&HEART_GET, "test").is_none());
+        assert!(decode(&sample()[..63], "test").is_none());
+        assert!(decode(&[0; 65], "test").is_none());
+        for (index, value) in [
+            (0, 0),
+            (1, 0xAA),
+            (2, 1),
+            (3, 2),
+            (5, 1),
+            (6, 15),
+            (6, 58),
+            (7, 2),
+            (8, 2),
+            (9, 101),
+            (10, 255),
+        ] {
+            let mut r = sample();
+            r[index] = value;
+            assert!(
+                decode(&r, "test").is_none(),
+                "accepted malformed byte {index}"
+            );
+        }
+        let mut max = sample();
+        max[6] = 57;
+        max[13] = 255;
+        assert!(decode(&max, "test").unwrap().detail.is_empty());
+    }
+
+    #[test]
+    fn existing_component_json_defaults_to_online_and_unmuted() {
+        let c: Component = serde_json::from_str(r#"{"name":"R","percent":59}"#).unwrap();
+        assert!(c.online && !c.muted);
+        let json = serde_json::to_value(decode(&sample(), "test").unwrap()).unwrap();
+        assert_eq!(json["batteries"][1]["online"], false);
+        assert_eq!(json["batteries"][0]["muted"], false);
+    }
+
+    #[test]
+    #[ignore = "Only polls the explicitly matched USB LARK A2 with HEART_GET"]
+    fn attached_lark() {
+        let devices = poll_lark();
+        println!("LARK A2 status reports decoded: {}", devices.len());
+        for d in devices {
+            assert_eq!(d.batteries.len(), 2);
+            assert!(
+                d.batteries
+                    .iter()
+                    .all(|tx| tx.online == (0..=100).contains(&tx.percent))
+            );
+        }
+    }
+}

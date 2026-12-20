@@ -4,12 +4,14 @@
 mod autodetect;
 mod boards;
 mod controllers;
+pub mod custom;
 mod dareu;
 mod events;
 mod gaming;
 mod headsets;
 mod keyboards;
 mod keychron;
+mod lark;
 mod logitech;
 mod mice;
 mod playstation;
@@ -26,6 +28,7 @@ mod voltage_charge;
 use crate::Device;
 pub(crate) use headsets::{sony_body, sony_request};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
+pub use lark::{LARK_INTERVAL, poll_lark};
 use safety::blocked;
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
@@ -144,7 +147,8 @@ fn opaque(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn matched(vid: u16, pid: u16) -> bool {
-    vgn::model(vid, pid).is_some()
+    lark::reserved(vid, pid)
+        || vgn::model(vid, pid).is_some()
         || (vid == 0x3434 && keychron::known(pid))
         || (vid == 0x054C && playstation::model(pid).is_some())
         || (vid == 0x046D && logitech::known(pid))
@@ -165,6 +169,11 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
 
 fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
+    // 0411 is polled on its own timer. Never issue WebHID or generic FF90
+    // commands to 0412, the camera receiver.
+    if lark::reserved(vid, pid) {
+        return None;
+    }
     let usage = (info.usage_page(), info.usage());
     if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
         let name = product(info, "").to_ascii_lowercase();

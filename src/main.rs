@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 
-use batteryhub::audio;
 mod desktop;
+mod shell_tray;
 
 use batteryhub::{Device, demo, scan};
 use std::{
@@ -133,8 +133,8 @@ fn console() {
 
 fn run(mode: Mode, simulated: bool) -> io::Result<()> {
     match mode {
-        Mode::Desktop(tray) => return desktop::run(simulated, tray),
-        Mode::History => return desktop::run(simulated, false),
+        Mode::Desktop(tray) => return desktop::run(simulated, tray, false),
+        Mode::History => return desktop::run(simulated, false, true),
         Mode::Quit => return desktop::quit(simulated),
         _ => {}
     }

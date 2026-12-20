@@ -23,7 +23,6 @@ pub struct Preference {
     pub order: i32,
     pub color: Option<u32>,
     pub caption: String,
-    pub forecast: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,39 +33,21 @@ pub struct Settings {
     pub tiers: bool,
     pub full: bool,
     pub record: bool,
-    pub offline: bool,
-    pub strip: bool,
-    pub floating: bool,
-    pub lock_position: bool,
-    pub all_monitors: bool,
-    pub position: Option<(i32, i32)>,
-    pub style: u8,
     pub dark: Option<bool>,
-    pub brand: bool,
+    pub hover: bool,
+    pub pinned: bool,
+    pub tray_low: i32,
+    pub hover_percent: bool,
     pub media: bool,
     pub hotkeys: bool,
     pub shortcuts: BTreeMap<String, String>,
     pub cycle: [Vec<String>; 2],
     pub experimental: bool,
     pub ignored: Vec<(u16, u16)>,
-    pub mic_widget: bool,
-    pub mic_icon: bool,
-    pub mixer_icon: bool,
     pub remember_volumes: bool,
     pub volume_levels: BTreeMap<String, i32>,
     pub warn_today: bool,
     pub auto_update: bool,
-    pub display_fusion: bool,
-    pub finder: bool,
-    pub display_number: u32,
-    pub strip_align: u8,
-    pub strip_offset: i32,
-    pub media_float: bool,
-    pub media_pos: Option<(i32, i32)>,
-    pub media_lock: bool,
-    pub media_align: u8,
-    pub media_monitor: u32,
-    pub dim_sleep: bool,
     pub idle_minutes: u32,
     pub language: Option<String>,
     pub devices: BTreeMap<String, Preference>,
@@ -79,39 +60,21 @@ impl Default for Settings {
             tiers: true,
             full: true,
             record: true,
-            offline: false,
-            strip: true,
-            floating: false,
-            lock_position: false,
-            all_monitors: true,
-            position: None,
-            style: 0,
             dark: None,
-            brand: false,
+            hover: true,
+            pinned: false,
+            tray_low: 20,
+            hover_percent: true,
             media: false,
             hotkeys: false,
             shortcuts: Default::default(),
             cycle: Default::default(),
             experimental: false,
             ignored: vec![],
-            mic_widget: false,
-            mic_icon: false,
-            mixer_icon: false,
             remember_volumes: false,
             volume_levels: Default::default(),
             warn_today: false,
             auto_update: false,
-            display_fusion: false,
-            finder: false,
-            display_number: 0,
-            strip_align: 0,
-            strip_offset: 0,
-            media_float: false,
-            media_pos: None,
-            media_lock: false,
-            media_align: 0,
-            media_monitor: 0,
-            dim_sleep: true,
             idle_minutes: 0,
             language: None,
             devices: Default::default(),
@@ -143,7 +106,7 @@ impl Settings {
             .unwrap_or(&device.name)
     }
     pub fn visible(&self, d: &Device) -> bool {
-        (d.connected || self.offline) && !self.devices.get(&d.key).is_some_and(|p| p.hidden)
+        !self.devices.get(&d.key).is_some_and(|p| p.hidden)
     }
 }
 
@@ -224,6 +187,35 @@ impl Cache {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Standard,
+    Lark,
+    Custom,
+}
+impl Feed {
+    pub fn of(key: &str) -> Self {
+        if key.starts_with("lark:a2:") {
+            Self::Lark
+        } else if key.starts_with("custom:") {
+            Self::Custom
+        } else {
+            Self::Standard
+        }
+    }
+}
+fn disconnect(mut d: Device) -> Device {
+    d.connected = false;
+    d.asleep = false;
+    d.charging = false;
+    for cell in &mut d.batteries {
+        cell.online = false;
+        cell.charging = false;
+        cell.muted = false;
+    }
+    d
+}
+
 #[derive(Default)]
 pub struct Monitor {
     pub settings: Settings,
@@ -233,7 +225,8 @@ pub struct Monitor {
     pub demo: bool,
     pub error: Option<String>,
     dir: Option<PathBuf>,
-    cache: Cache,
+    cache: [Cache; 3],
+    catalog_dirty: bool,
     alerts: Alerts,
     dirty: bool,
     warned: BTreeMap<String, i64>,
@@ -246,6 +239,43 @@ impl Monitor {
                 ..Default::default()
             };
             m.devices = crate::demo();
+            for d in &mut m.devices {
+                if d.kind == "gamepad" {
+                    d.connected = false;
+                    d.charging = false;
+                }
+            }
+            m.devices.push(Device {
+                key: "lark:a2:demo".into(),
+                kind: "microphone".into(),
+                name: "Hollyland LARK A2".into(),
+                via: "USB HID".into(),
+                percent: 63,
+                batteries: vec![
+                    crate::Component {
+                        name: "TX1".into(),
+                        percent: 96,
+                        ..Default::default()
+                    },
+                    crate::Component {
+                        name: "TX2".into(),
+                        percent: 63,
+                        muted: true,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            });
+            m.devices.push(Device {
+                key: "demo:keyboard2".into(),
+                kind: "keyboard".into(),
+                name: "Keychron Q10 Max".into(),
+                via: "2.4 GHz".into(),
+                percent: 75,
+                asleep: true,
+                ..Default::default()
+            });
+            m.persist(false);
             m.updated = Utc::now().timestamp();
             m.history = History::demo(&m.devices, m.updated);
             return m;
@@ -265,8 +295,16 @@ impl Monitor {
         settings.interval = settings.interval.clamp(5, 3600);
         let mut history: History = load(&dir.join("history.json"))?;
         let dirty = history.prune(Utc::now().timestamp());
+        let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
+        let devices = normalize(saved)
+            .into_iter()
+            .filter(|d| Feed::of(&d.key) != Feed::Custom)
+            .take(512)
+            .map(disconnect)
+            .collect();
         Ok(Self {
             settings,
+            devices,
             history,
             dir: Some(dir),
             dirty,
@@ -275,13 +313,46 @@ impl Monitor {
     }
 
     pub fn accept(&mut self, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
+        self.receive(Feed::Standard, input, now)
+    }
+
+    /// Each poller owns its own cache and history clock. A microphone heartbeat
+    /// must never renew the grace period of a sleeping keyboard or gamepad.
+    pub fn receive(&mut self, feed: Feed, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
         }
-        self.updated = now;
+        let mut incoming = self.cache[feed as usize].update(input, now);
+        let before = self.devices.clone();
+        let mut retain = vec![];
+        for old in self.devices.drain(..) {
+            if Feed::of(&old.key) != feed {
+                retain.push(old);
+                continue;
+            }
+            if !incoming.iter().any(|d| d.key == old.key) && feed != Feed::Custom {
+                incoming.push(disconnect(old));
+            }
+        }
+        self.devices = retain;
+        self.devices.extend(incoming);
+        self.sort();
+        let changed = before != self.devices;
+        if !changed
+            && feed != Feed::Standard
+            && !self
+                .devices
+                .iter()
+                .any(|d| Feed::of(&d.key) == feed && d.live())
+        {
+            return vec![];
+        }
+        if feed == Feed::Standard || changed {
+            self.updated = now;
+        }
+        self.catalog_dirty |= changed;
         let mut alerts = vec![];
-        self.devices = self.cache.update(input, now);
-        for d in &self.devices {
+        for d in self.devices.iter().filter(|d| Feed::of(&d.key) == feed) {
             let p = self.settings.pref(&d.key);
             if let Some(event) = self.alerts.evaluate(
                 d,
@@ -316,11 +387,39 @@ impl Monitor {
                 }
             }
         }
-        self.dirty |= self.history.prune(now);
-        self.persist(false);
+        if feed == Feed::Standard {
+            self.dirty |= self.history.prune(now);
+        }
+        if changed || self.dirty || feed == Feed::Standard {
+            self.persist(false);
+        }
         alerts
     }
 
+    pub fn minimum(&self) -> Option<i32> {
+        self.visible().filter(|d| d.live()).map(|d| d.percent).min()
+    }
+    pub fn forget(&mut self, key: &str) -> bool {
+        if !self.devices.iter().any(|d| d.key == key && !d.connected) {
+            return false;
+        }
+        self.devices.retain(|d| d.key != key);
+        self.catalog_dirty = true;
+        self.persist(false);
+        true
+    }
+    fn sort(&mut self) {
+        self.devices.sort_by(|a, b| {
+            let rank = |d: &Device| {
+                (
+                    !d.connected,
+                    d.asleep,
+                    self.settings.devices.get(&d.key).map_or(0, |p| p.order),
+                )
+            };
+            rank(a).cmp(&rank(b)).then_with(|| a.key.cmp(&b.key))
+        });
+    }
     pub fn visible(&self) -> impl Iterator<Item = &Device> {
         self.devices.iter().filter(|d| self.settings.visible(d))
     }
@@ -366,16 +465,14 @@ impl Monitor {
     }
 
     pub fn persist(&mut self, settings_changed: bool) {
-        self.devices.sort_by_key(|d| {
-            (
-                self.settings.devices.get(&d.key).map_or(0, |p| p.order),
-                !d.connected,
-            )
-        });
+        self.sort();
         let Some(dir) = &self.dir else { return };
         let write = || -> io::Result<()> {
             if settings_changed {
                 save(&dir.join("settings.json"), &self.settings)?
+            }
+            if self.catalog_dirty {
+                save(&dir.join("known.json"), &self.devices)?
             }
             if self.dirty {
                 save(&dir.join("history.json"), &self.history)?
@@ -385,6 +482,7 @@ impl Monitor {
         if let Err(e) = write() {
             self.error = Some(e.to_string())
         } else {
+            self.catalog_dirty = false;
             self.dirty = false;
             self.error = None
         }
@@ -400,6 +498,42 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_feeds_keep_offline_rows_out_of_the_minimum() {
+        let mut m = Monitor::default();
+        let now = 1_760_000_000;
+        let row = |k: &str, n| Device {
+            key: k.to_owned(),
+            percent: n,
+            grace_sec: 10,
+            ..Device::default()
+        };
+        let slow = vec![
+            row("kbd", 4),
+            Device {
+                asleep: true,
+                ..row("sleep", 1)
+            },
+            Device {
+                connected: false,
+                ..row("off", 0)
+            },
+        ];
+        m.receive(Feed::Standard, slow, now);
+        assert_eq!(m.minimum(), Some(4));
+        m.receive(Feed::Lark, vec![row("lark:a2:a", 29)], now + 3);
+        assert_eq!(m.minimum(), Some(4));
+        m.receive(Feed::Standard, vec![], now + 7);
+        assert_eq!(m.minimum(), Some(29));
+        assert_eq!(m.devices[0].key, "lark:a2:a");
+        m.receive(Feed::Standard, vec![], now + 12);
+        assert!(!m.devices.iter().find(|d| d.key == "kbd").unwrap().connected);
+        m.settings.edit("lark:a2:a").hidden = true;
+        assert_eq!(m.minimum(), None);
+        m.receive(Feed::Custom, vec![row("custom:z", 0)], now + 14);
+        assert_eq!(m.minimum(), Some(0));
+    }
+
     #[test]
     fn missed_poll_never_renews_grace() {
         let mut c = Cache::default();
@@ -472,6 +606,6 @@ mod tests {
         let mut m = Monitor::open(true);
         assert!(m.dir.is_none());
         assert!(m.accept(Vec::new(), 5).is_empty());
-        assert_eq!(m.devices.len(), 4);
+        assert_eq!(m.devices.len(), 6);
     }
 }

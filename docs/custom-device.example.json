@@ -1,0 +1,24 @@
+{
+  "name": "示例接收器",
+  "kind": "headset",
+  "intervalSec": 60,
+  "source": {
+    "type": "feature",
+    "vid": 4660,
+    "pid": 43981,
+    "usagePage": 65280,
+    "usage": 1,
+    "reportId": 1,
+    "length": 4,
+    "prefix": [170],
+    "offset": 2,
+    "mask": 127,
+    "min": 0,
+    "max": 100,
+    "charge": {
+      "offset": 3,
+      "mask": 1,
+      "inverted": false
+    }
+  }
+}
