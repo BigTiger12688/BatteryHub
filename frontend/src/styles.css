@@ -1147,7 +1147,15 @@
  .bh-author article {max-width:52em}
  .bh-author h2 {font-size:25px;font-weight:650;letter-spacing:-.6px}
  .bh-author .bh-bar {gap:15px}
- .bh-author .bh-monogram {background:var(--accent);color:var(--accent-foreground);font-weight:650;font-size:26px;letter-spacing:-1.5px;display:grid;place-items:center;width:66px;height:66px;border-radius:18px}
+ .author-header {display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+ .author-logo {width:96px;height:96px;flex:none;object-fit:contain}
+ .author-links,.author-email {display:flex;align-items:center;flex-wrap:wrap}
+ .author-links {gap:4px 20px;margin:5px 0 0 -6px}
+ .author-contact.button {gap:6px;padding-inline:6px;font-size:14px;font-weight:500;border-radius:7px}
+ .author-contact svg,.author-email .button[aria-label="复制邮箱地址"] {color:var(--muted)}
+ .author-email .author-contact span {user-select:text}
+ .author-email [role="status"] {font-size:12px;color:var(--muted)}
+
  @media(max-width:960px){
   .settings-tabs .tabs__list {gap:2px}
   .settings-tabs .tabs__tab {padding:10px 9px;font-size:13px}

@@ -90,6 +90,12 @@ const TUTORIAL: &str =
 pub(super) fn author() -> io::Result<()> {
     open_page("https://github.com/BigTiger12688")
 }
+pub(super) fn author_site() -> io::Result<()> {
+    open_page("https://ibigtiger.com")
+}
+pub(super) fn author_email() -> io::Result<()> {
+    open_page("mailto:12688@88.com")
+}
 pub(super) fn project() -> io::Result<()> {
     open_page("https://github.com/BigTiger12688/BatteryHub")
 }
@@ -125,7 +131,7 @@ pub(super) fn tutorial() -> io::Result<()> {
     open_page(TUTORIAL)
 }
 
-// Only fixed project pages are passed here. No URL comes from the WebView.
+// Only allowlisted pages and the author's fixed mailto URI reach ShellExecuteW.
 fn open_page(url: &'static str) -> io::Result<()> {
     // SAFETY: both NUL-terminated strings live through ShellExecuteW.
     let status = unsafe {

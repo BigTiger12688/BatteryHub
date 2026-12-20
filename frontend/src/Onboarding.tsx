@@ -1,3 +1,4 @@
+import { copy } from "./clipboard"
 import { useEffect, useRef, useState } from "react"
 import { Button, Card, Input, TextArea } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
@@ -42,24 +43,6 @@ const task = <T = State,>(action: string, data: unknown = {}) =>
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: Device) => hex(d.vid) + ":" + hex(d.pid)
-
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const el = document.createElement("textarea")
-    el.value = text
-    el.style.position = "fixed"
-    el.style.opacity = "0"
-    document.body.append(el)
-    try {
-      el.select()
-      if (!document.execCommand("copy")) throw Error("复制失败，请检查剪贴板权限。")
-    } finally {
-      el.remove()
-    }
-  }
-}
 
 export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) {
   const [mode, open] = useState<"auto" | "advanced" | "import">("auto")

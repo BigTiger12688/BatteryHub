@@ -1,8 +1,9 @@
-import { useState } from "react"
-import { Button, Card, Input } from "@heroui/react"
-import { ArrowUpRight, Search, X } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Button, Card, Input, Tooltip } from "@heroui/react"
+import { ArrowUpRight, Check, Copy, Globe, Mail, Search, X } from "lucide-react"
 import help from "../../docs/help.md?raw"
 import { action } from "./model"
+import { copy } from "./clipboard"
 
 const chapters = help
   .replace(/\r/g, "")
@@ -127,18 +128,83 @@ export function Help({ route }: { route: (to: string) => void }) {
     </div>
   )
 }
+const email = "12688@88.com"
 export function Author() {
+  const [status, setStatus] = useState("")
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(""), 3200)
+    return () => window.clearTimeout(timer)
+  }, [status])
+  async function copyEmail() {
+    try {
+      await copy(email)
+      setStatus("邮箱已复制")
+    } catch {
+      setStatus("无法复制，请选中邮箱地址手动复制。")
+    }
+  }
+  async function mail() {
+    try {
+      await action("authorEmail")
+    } catch {
+      setStatus("未能打开邮件应用，请复制邮箱地址。")
+    }
+  }
   return (
     <Card className="bh-panel bh-author">
-      <div className="bh-bar">
-        <span className="bh-monogram" aria-hidden>
-          BT
-        </span>
+      <header className="author-header">
+        <img
+          className="author-logo"
+          src="./bigtiger.webp"
+          width={96}
+          height={96}
+          alt="BigTiger 虎头标志"
+          draggable={false}
+        />
         <div>
           <h2>BigTiger</h2>
           <p>BatteryHub 开发者</p>
+          <div className="author-links">
+            <Button
+              className="author-contact"
+              variant="ghost"
+              size="sm"
+              onPress={() => void action("authorSite")}
+              aria-label="打开作者网站 ibigtiger.com"
+            >
+              <Globe size={15} aria-hidden />
+              ibigtiger.com
+              <ArrowUpRight size={13} aria-hidden />
+            </Button>
+            <div className="author-email">
+              <Button
+                className="author-contact"
+                variant="ghost"
+                size="sm"
+                onPress={() => void mail()}
+                aria-label={"写邮件给 " + email}
+              >
+                <Mail size={15} aria-hidden />
+                <span>{email}</span>
+              </Button>
+              <Tooltip delay={350}>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label="复制邮箱地址"
+                  onPress={() => void copyEmail()}
+                >
+                  {status === "邮箱已复制" ? <Check size={14} /> : <Copy size={14} />}
+                </Button>
+                <Tooltip.Content>复制邮箱地址</Tooltip.Content>
+              </Tooltip>
+              <span role="status">{status}</span>
+            </div>
+          </div>
         </div>
-      </div>
+      </header>
       <article>
         <h3>为什么做 BatteryHub</h3>
         <p>
