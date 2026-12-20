@@ -19,7 +19,17 @@ The tray icon shows the lowest valid battery level among connected devices you h
 
 Click the tray icon to open the main window. Closing the window keeps BatteryHub running in the tray. To stop monitoring completely, right-click the tray icon and choose Exit.
 
+![Five tray icon states on light and dark taskbars](screenshots-en/tray.png)
+
 ## Alerts and history
+
+### Low battery and full charge notifications
+
+Starting with 0.6.2 Beta 1, desktop cards show the device, the reason for the alert and the current reading. Click the card to open device details, click × to dismiss it or hover to keep it visible longer. Version 0.6.1 uses Windows notifications.
+
+![Light and dark low battery and full charge notifications](screenshots-en/notifications.png)
+
+In Settings → Low battery alert, select a threshold or Fully charged, then click the monitor icon to preview a card on the desktop. To keep alerts in Windows Notification Center, turn on Use Windows notifications under Settings → Monitoring and alerts.
 
 ### Change alerts for one device
 

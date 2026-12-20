@@ -1,13 +1,9 @@
-// Only a deliberate switch overrides the browser preference on future visits.
 const preference = "batteryhub.docs.language"
 const page = document.currentScript.dataset.page
 if (page) {
-  let lang
-  try { lang = localStorage.getItem(preference) } catch {}
-  if (lang !== "zh" && lang !== "en") {
-    const browser = navigator.languages?.[0] || navigator.language || ""
-    lang = /^zh(?:-|_|$)/i.test(browser) ? "zh" : "en"
-  }
+  // English is the default for every browser. Only an explicit switch is saved.
+  let lang = "en"
+  try { if (localStorage.getItem(preference) === "zh") lang = "zh" } catch {}
   location.replace(lang + "/" + (page === "index.html" ? "" : page) + location.search + location.hash)
 } else {
   const link = document.querySelector("#language")

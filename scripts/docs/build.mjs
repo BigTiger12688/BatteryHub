@@ -32,7 +32,9 @@ const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll(
 for (const item of pages) {
   for (const lang of locales) {
     const [id, stem, cn, en] = item
-    const source = stem + (lang === "zh" ? ".md" : ".en.md")
+    const source = id === "index"
+      ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
+      : stem + (lang === "zh" ? ".md" : ".en.md")
     const markdown = fs.readFileSync(source, "utf8").replace(/\r/g, "")
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/.*<\/p>$/m, "")
@@ -41,11 +43,36 @@ for (const item of pages) {
     const headings = []
     const html = marked.parse(markdown).replace(/<h([1-6])[^>]*>(.*?)<\/h\1>/gs, (_, level, label) => {
       const slug = slugger.slug(text(label))
-      headings.push({slug, level})
+      headings.push({slug, level, label:label.replace(/<[^>]*>/g, "")})
       return `<h${level} id="${slug}" data-index="${headings.length-1}">${label}</h${level}>`
     })
     docs.set(source, { source, lang, id, title:lang === "zh" ? cn : en, html, headings, url:lang+"/"+id+".html" })
   }
+}
+
+function helpContents(doc, content) {
+  // The source keeps these topics at H2 for the in-app reader. Use the same
+  // bilingual heading order as the language switcher, without changing IDs.
+  const sections = doc.headings.filter(h => h.level === "2")
+  const source = docs.get("docs/help.md").headings.filter(h => h.level === "2")
+  const parent = source.findIndex(h => h.slug === "自定义设备")
+  const last = source.findIndex(h => h.slug === "编译固件")
+  if (parent < 0 || last <= parent) throw Error("Missing custom device topics in " + doc.source)
+  const tree = []
+  const seen = new Set()
+  for (const [index, { slug, label }] of sections.entries()) {
+    if (seen.has(label)) continue
+    seen.add(label)
+    const item = { slug, label, children:[] }
+    if (index > parent && index <= last) tree.at(-1).children.push(item)
+    else tree.push(item)
+  }
+  const list = items => "<ul>" + items.map(({slug, label, children}) =>
+    `<li><a href="#${slug}">${label}</a>${children.length ? list(children) : ""}</li>`
+  ).join("") + "</ul>"
+  const title = doc.lang === "zh" ? "本页目录" : "On this page"
+  const outline = `<nav class="help-outline" aria-label="${title}"><details open><summary>${title}</summary>${list(tree)}</details></nav>`
+  return content.replace("</h1>", `</h1>\n${outline}\n<div class="help-text">`) + "</div>"
 }
 
 const assets = new Set(["icons/128x128.png"])
@@ -72,7 +99,7 @@ for (const [id] of pages) {
   const file = id+".html"
   write(file, `<!doctype html><html lang="en"><head>${meta}<title>BatteryHub</title>
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
-<body><main class="choose"><h1>BatteryHub</h1><a href="zh/${file}">简体中文</a> · <a href="en/${file}">English</a></main></body></html>`)
+<body><main class="choose"><h1>BatteryHub</h1><a href="en/${file}">English</a> · <a href="zh/${file}">简体中文</a></main></body></html>`)
 }
 for (const doc of docs.values()) {
   const {lang, id, title} = doc
@@ -106,9 +133,9 @@ for (const doc of docs.values()) {
 <a class="github" href="${repo}">GitHub ↗</a>
 <a id="language" lang="${other}" hreflang="${other}" href="../${alt.url}" data-anchors='${JSON.stringify(alt.headings.map(h=>h.slug))}'>${zh?"English":"简体中文"}</a>
 </div></header>
-<div class="layout ${home?"home":""}">
+<div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
-<main>${content}
+<main>${id === "help" ? helpContents(doc, content) : content}
 <footer><a href="${repo}/blob/main/${doc.source}">${zh?"在 GitHub 查看":"View on GitHub"} ↗</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`)
 }

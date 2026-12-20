@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
-import { Eye, RotateCcw } from "lucide-react"
-import { call, type Levels, type Settings, type Device } from "./model"
+import { Eye, Monitor, RotateCcw } from "lucide-react"
+import { BatteryCard } from "./BatteryAlert"
+import { action, call, type Levels, type Settings, type Device } from "./model"
 import { t } from "./i18n"
 
 const stages = ["电量偏低", "电量不足", "即将耗尽"] as const
@@ -38,7 +39,18 @@ type EditorProps = {
 export function LevelEditor({ levels, onChange, deviceName, compact = false }: EditorProps) {
   const [images, setImages] = useState<number[][]>()
   const [failed, setFailed] = useState(false)
-  const [active, select] = useState(0)
+  const [active, setActive] = useState(0)
+  const [full, setFull] = useState(false)
+  const select = (i: number) => {
+    setFull(false)
+    setActive(i)
+  }
+  const example = {
+    name: deviceName,
+    title: full ? t("已充满") : t(stages[active]),
+    stage: full ? "full" as const : (["low", "critical", "emergency"] as const)[active],
+    percent: full ? 100 : levels[active],
+  }
   const [a, b, c] = levels
   useEffect(() => {
     let ignore = false
@@ -102,9 +114,9 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
             <Tooltip delay={350}>
               <Button
                 className="preview-trigger"
-                variant={i === active ? "secondary" : "ghost"}
+                variant={!full && i === active ? "secondary" : "ghost"}
                 size="sm"
-                aria-pressed={active === i}
+                aria-pressed={!full && active === i}
                 aria-label={t("预览") + " " + t(label)}
                 onPress={() => select(i)}
               >
@@ -133,15 +145,31 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
           </div>
         ))}
       </div>
-      <div className="notification-preview">
-        <img width="28" height="28" src="./batteryhub.svg" alt="" />
-        <div>
-          <strong>{t(stages[active])}</strong>
-          <p>
-            {deviceName} · {levels[active]}%
-          </p>
+      {!compact && (
+        <div className="alert-examples">
+          <div className="mode-buttons">
+            <Button size="sm" variant="ghost" aria-pressed={!full} onPress={() => setFull(false)}>
+              {t("低电提醒")}
+            </Button>
+            <Button size="sm" variant="ghost" aria-pressed={full} onPress={() => setFull(true)}>
+              {t("已充满")}
+            </Button>
+          </div>
+          <Tooltip delay={300}>
+            <Button
+              size="sm"
+              variant="ghost"
+              isIconOnly
+              aria-label={t("在桌面预览")}
+              onPress={() => void action("previewAlert", { stage: example.stage, percent: example.percent })}
+            >
+              <Monitor size={16} />
+            </Button>
+            <Tooltip.Content>{t("在桌面预览")}</Tooltip.Content>
+          </Tooltip>
         </div>
-      </div>
+      )}
+      <BatteryCard data={example} />
     </div>
   )
   if (compact)
@@ -174,7 +202,7 @@ export function LevelEditor({ levels, onChange, deviceName, compact = false }: E
       </Card>
       <Card className="level-card">
         <Card.Title>{t("预览效果")}</Card.Title>
-        <p className="level-note">{t("查看托盘图标与通知示例，不会发送通知。")}</p>
+
         {preview}
       </Card>
     </>

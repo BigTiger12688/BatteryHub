@@ -1,0 +1,516 @@
+//! Serialize battery alerts from all polling threads. A separate, non-activating
+//! webview is created on demand and retired after a burst of alerts.
+use super::{Runtime, alert_placement, language, reveal};
+use batteryhub::{
+    Device,
+    alerts::{Alert, Severity},
+    localize::translate,
+    monitor::Settings,
+};
+use serde_json::{Value, json};
+use std::{
+    sync::{
+        Mutex,
+        mpsc::{self, Sender, SyncSender},
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const WINDOW: &str = "battery-alert";
+const WIDTH: u32 = 376;
+
+pub(super) struct Notice {
+    key: String,
+    event: Alert,
+    title: String,
+    fallback: String,
+    card: Value,
+    preview: bool,
+    system: bool,
+}
+
+impl Notice {
+    pub(super) fn new(locale: &str, settings: &Settings, device: &Device, event: Alert) -> Self {
+        let name = settings.name(device);
+        let (title, fallback) = event.notification(locale, name, device);
+        let stage = match event {
+            Alert::Low => "low",
+            Alert::Critical => "critical",
+            Alert::Emergency => "emergency",
+            Alert::Today => "today",
+            Alert::Full => "full",
+            Alert::ChargeLimit => "target",
+        };
+        // Some drivers map coarse levels to representative percentages for
+        // threshold comparisons only. Do not present those as measurements.
+        let percent = device.level.is_empty().then_some(device.percent);
+        let reading = event.reading(locale, device);
+        let reading = reading.trim_start_matches("✓ ").trim_start_matches("⚡ ");
+        let card = json!({
+            "stage":stage, "name":name, "title":title, "percent":percent,
+            "reading":reading, "locale":locale, "dark":settings.dark,
+            "dismiss":translate(locale, "关闭", "Dismiss"),
+        });
+        Self {
+            key: device.key.clone(),
+            event,
+            title: title.into(),
+            fallback,
+            card,
+            system: settings.system_notifications,
+            preview: false,
+        }
+    }
+
+    fn still_applies(&self, settings: &Settings, device: &Device) -> bool {
+        if !device.live() || !settings.visible(device) {
+            return false;
+        }
+        let pref = settings.pref(&device.key);
+        match self.event {
+            Alert::Full => settings.full && device.charging && device.percent == 100,
+            Alert::ChargeLimit => {
+                device.charging
+                    && (1..100).contains(&pref.charge_limit)
+                    && device.percent >= pref.charge_limit
+                    && device.percent < 100
+            }
+            event => {
+                if device.charging || !settings.low_alerts || pref.levels == Some([0; 3]) {
+                    return false;
+                }
+                let severity = Severity::at(device.percent, settings.display_levels(&device.key));
+                match event {
+                    Alert::Today => {
+                        settings.warn_today && settings.record && severity == Severity::Normal
+                    }
+                    Alert::Low => severity == Severity::Low,
+                    Alert::Critical => severity == Severity::Critical,
+                    Alert::Emergency => severity == Severity::Emergency,
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    fn native(&self, app: &AppHandle) {
+        if !self.preview {
+            crate::shell_tray::notify(app, &self.title, &self.fallback);
+        }
+    }
+}
+
+pub(super) fn preview(app: &AppHandle, data: &Value) -> Result<(), String> {
+    let stage = match data["stage"].as_str() {
+        Some("low") => Alert::Low,
+        Some("critical") => Alert::Critical,
+        Some("emergency") => Alert::Emergency,
+        Some("full") => Alert::Full,
+        _ => return Err("无效的设置".into()),
+    };
+    let rt = app.state::<Runtime>();
+    let m = rt.guard();
+    let locale = language(&m.settings);
+    let sample = Device {
+        name: m
+            .visible()
+            .find(|d| d.live())
+            .map(|d| m.settings.name(d).to_owned())
+            .unwrap_or_else(|| translate(&locale, "无线键盘", "Wireless keyboard").into()),
+        percent: if stage == Alert::Full {
+            100
+        } else {
+            data["percent"]
+                .as_i64()
+                .filter(|p| (1..=100).contains(p))
+                .ok_or("无效的设置")? as i32
+        },
+        charging: stage == Alert::Full,
+        ..Default::default()
+    };
+    let mut example = Notice::new(&locale, &m.settings, &sample, stage);
+    drop(m);
+    example.card["preview"] = translate(&locale, "预览", "Preview").into();
+    example.preview = true;
+    example.system = false;
+    if !alert_placement::allowed() {
+        return Err("无法生成托盘预览，请重新打开设置。".into());
+    }
+    submit(app, example);
+    Ok(())
+}
+
+struct Queue {
+    waiting: Mutex<Vec<Notice>>,
+    wake: SyncSender<()>,
+}
+
+fn priority(n: &Notice) -> u8 {
+    if n.preview {
+        return 4;
+    }
+    match n.event {
+        Alert::Emergency => 0,
+        Alert::Critical => 1,
+        Alert::Low => 2,
+        _ => 3,
+    }
+}
+fn enqueue(waiting: &mut Vec<Notice>, new: Notice) -> Option<Notice> {
+    // A preview never consumes more than one slot. Real alerts supersede it.
+    waiting.retain(|n| !n.preview && (new.preview || n.key != new.key));
+    if waiting.len() >= 32 {
+        return Some(new);
+    }
+    waiting.push(new);
+    waiting.sort_by_key(priority);
+    None
+}
+#[derive(Default)]
+struct Display(Mutex<Option<Pending>>);
+struct Pending {
+    id: u32,
+    card: Value,
+    reply: Sender<Signal>,
+    shown: bool,
+}
+enum Signal {
+    Shown,
+    Failed,
+    Finished(bool),
+}
+
+pub(super) fn submit(app: &AppHandle, notice: Notice) {
+    if notice.system || !alert_placement::allowed() {
+        notice.native(app);
+        return;
+    }
+    let queue = app.state::<Queue>();
+    let overflow = enqueue(
+        &mut queue.waiting.lock().unwrap_or_else(|e| e.into_inner()),
+        notice,
+    );
+    if let Some(notice) = overflow {
+        notice.native(app);
+        return;
+    }
+    // Interrupt only previews. A real device warning stays visible.
+    close_current(app, true);
+    let _ = queue.wake.try_send(());
+}
+
+pub(super) fn close_current(app: &AppHandle, preview_only: bool) {
+    let display = app.state::<Display>();
+    let guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(current) = guard.as_ref()
+        && current.shown
+        && (!preview_only || current.card["preview"].is_string())
+    {
+        let _ = current.reply.send(Signal::Finished(false));
+    }
+}
+
+// Read after subscribing so the very first alert survives a cold WebView2 start.
+// Only the matching card may show, dismiss or navigate to its own device.
+#[tauri::command]
+pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: u32) -> Value {
+    if window.label() != WINDOW {
+        return Value::Null;
+    }
+    let display = window.state::<Display>();
+    let mut guard = display.0.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(pending) = guard.as_mut() else {
+        return Value::Null;
+    };
+    if name == "read" {
+        return pending.card.clone();
+    }
+    if id != pending.id {
+        return Value::Null;
+    }
+    match name.as_str() {
+        "show" if !pending.shown => {
+            let shown =
+                (90..=300).contains(&height) && alert_placement::show(&window, WIDTH, height);
+            pending.shown = shown;
+            let _ = pending
+                .reply
+                .send(if shown { Signal::Shown } else { Signal::Failed });
+        }
+        "close" | "open" if pending.shown => {
+            let _ = pending.reply.send(Signal::Finished(name == "open"));
+        }
+        _ => {}
+    }
+    Value::Null
+}
+
+fn window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    if let Some(w) = app.get_webview_window(WINDOW) {
+        w.emit("next-alert", ())?;
+        return Ok(w);
+    }
+    WebviewWindowBuilder::new(
+        app,
+        WINDOW,
+        WebviewUrl::App("index.html#battery-alert".into()),
+    )
+    .title("BatteryHub")
+    .inner_size(WIDTH as f64, 150.)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .focused(false)
+    .focusable(false)
+    .build()
+}
+
+fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
+    let state = app.state::<Display>();
+    let (tx, rx) = mpsc::channel();
+    notice.card["id"] = id.into();
+    *state.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
+        id,
+        card: notice.card.take(),
+        reply: tx,
+        shown: false,
+    });
+    let win = window(app).ok();
+    let shown =
+        win.is_some() && matches!(rx.recv_timeout(Duration::from_secs(8)), Ok(Signal::Shown));
+    let open = shown
+        && matches!(
+            rx.recv_timeout(Duration::from_secs(40)),
+            Ok(Signal::Finished(true))
+        );
+    *state.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if let Some(w) = win
+        && (!shown || !alert_placement::hide(&w))
+    {
+        let _ = w.destroy();
+    }
+    if !shown {
+        notice.native(app);
+    } else if open && !notice.preview {
+        reveal(app, &format!("device:{}", notice.key));
+    }
+    shown
+}
+
+fn take(app: &AppHandle) -> Option<Notice> {
+    let queue = app.state::<Queue>();
+    let mut waiting = queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
+    if waiting.is_empty() {
+        None
+    } else {
+        Some(waiting.remove(0))
+    }
+}
+
+pub(super) fn start(app: &AppHandle) {
+    let (wake, rx) = mpsc::sync_channel(1);
+    app.manage(Queue {
+        waiting: Mutex::default(),
+        wake,
+    });
+    app.manage(Display::default());
+    let app = app.clone();
+    thread::spawn(move || {
+        let mut id = 0u32;
+        while rx.recv().is_ok() {
+            loop {
+                while let Some(mut notice) = take(&app) {
+                    let rt = app.state::<Runtime>();
+                    if rt.stopped.load(std::sync::atomic::Ordering::Acquire) {
+                        return;
+                    }
+                    if !notice.preview {
+                        // Another poll or a settings change may invalidate a queued warning.
+                        let m = rt.guard();
+                        let Some(d) = m.devices.iter().find(|d| d.key == notice.key) else {
+                            continue;
+                        };
+                        if !notice.still_applies(&m.settings, d) {
+                            continue;
+                        }
+                        notice = Notice::new(&language(&m.settings), &m.settings, d, notice.event);
+                    }
+                    if notice.system || !alert_placement::allowed() {
+                        notice.native(&app);
+                        continue;
+                    }
+                    id = id.wrapping_add(1);
+                    display(&app, notice, id);
+                }
+                if rx.recv_timeout(Duration::from_secs(20)).is_err() {
+                    break;
+                }
+            }
+            if let Some(w) = app.get_webview_window(WINDOW) {
+                let _ = w.destroy();
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_previews_cannot_delay_or_replace_device_alerts() {
+        let mut s = Settings::default();
+        let mut d = Device {
+            key: "mouse".into(),
+            percent: 15,
+            ..Default::default()
+        };
+        let mut waiting = vec![];
+        enqueue(&mut waiting, Notice::new("en", &s, &d, Alert::Low));
+        for _ in 0..10 {
+            let mut n = Notice::new("en", &s, &d, Alert::Low);
+            n.preview = true;
+            enqueue(&mut waiting, n);
+        }
+        assert_eq!(waiting.len(), 2);
+        d.key = "keyboard".into();
+        enqueue(&mut waiting, Notice::new("en", &s, &d, Alert::Low));
+        d.percent = 3;
+        enqueue(&mut waiting, Notice::new("en", &s, &d, Alert::Emergency));
+        assert_eq!(waiting.len(), 2);
+        assert_eq!(waiting[0].key, "keyboard");
+        assert!(waiting[0].still_applies(&s, &d));
+        d.charging = true;
+        assert!(!waiting[0].still_applies(&s, &d));
+        d.charging = false;
+        s.edit(&d.key).hidden = true;
+        assert!(!waiting[0].still_applies(&s, &d));
+    }
+
+    #[test]
+    fn uses_live_alias_and_does_not_invent_precise_percentages() {
+        let mut s = Settings::default();
+        let mut d = Device {
+            key: "1".into(),
+            name: "Gamepad".into(),
+            percent: 5,
+            level: "Empty".into(),
+            ..Default::default()
+        };
+        s.edit("1").alias = "  A · B  ".into();
+        let n = Notice::new("en", &s, &d, Alert::Emergency);
+        assert_eq!(n.card["name"], "A · B");
+        assert_eq!(n.card["reading"], "Empty");
+        assert!(n.card["percent"].is_null());
+        d.level = "~15%".into();
+        assert_eq!(
+            Notice::new("en", &s, &d, Alert::Low).card["reading"],
+            "~15%"
+        );
+    }
+
+    #[test]
+    fn charging_events_keep_the_actual_reading_and_their_distinct_status() {
+        let s = Settings::default();
+        let mut d = Device {
+            percent: 83,
+            charging: true,
+            ..Default::default()
+        };
+        for (event, stage) in [
+            (Alert::ChargeLimit, "target"),
+            (Alert::Today, "today"),
+            (Alert::Low, "low"),
+            (Alert::Critical, "critical"),
+        ] {
+            let n = Notice::new("en", &s, &d, event);
+            assert_eq!(n.card["stage"], stage);
+            assert_eq!(n.card["percent"], 83);
+        }
+        d.percent = 100;
+        let n = Notice::new("zh-CN", &s, &d, Alert::Full);
+        assert_eq!(n.card["title"], "已充满");
+        assert_eq!(n.card["percent"], 100);
+        assert_eq!(n.card["stage"], "full");
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Shows two labelled preview cards on the Windows desktop using the built frontend"]
+fn desktop_preview_roundtrip() {
+    use std::time::Instant;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible};
+    assert!(
+        alert_placement::allowed(),
+        "Windows is suppressing notifications"
+    );
+    let app = tauri::Builder::default()
+        .any_thread()
+        .manage(Display::default())
+        .invoke_handler(tauri::generate_handler![alert_event])
+        .setup(|app| {
+            let handle = app.handle().clone();
+            thread::spawn(move || {
+                let mut passed = true;
+                for (id, pct, event) in [(1, 10, Alert::Critical), (2, 100, Alert::Full)] {
+                    let d = Device {
+                        name: "Keychron Q10 Max".into(),
+                        percent: pct,
+                        charging: pct == 100,
+                        ..Default::default()
+                    };
+                    let s = Settings {
+                        dark: Some(id == 2),
+                        ..Default::default()
+                    };
+                    let mut n = Notice::new("zh-CN", &s, &d, event);
+                    n.preview = true;
+                    n.card["preview"] = "预览".into();
+                    let start = Instant::now();
+                    // Verify on screen while display() waits for the close event.
+                    let check = handle.clone();
+                    let visible = thread::spawn(move || {
+                        while start.elapsed() < Duration::from_secs(8) {
+                            if let Some(w) = check.get_webview_window(WINDOW)
+                                && let Ok(h) = w.hwnd()
+                                // SAFETY: only query the test's own live webview HWND.
+                                && unsafe { IsWindowVisible(h.0) != 0 }
+                            {
+                                return unsafe { GetForegroundWindow() != h.0 };
+                            }
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        false
+                    });
+                    let shown = display(&handle, n, id);
+                    let passive = visible.join().unwrap_or(false);
+                    let hidden = handle
+                        .get_webview_window(WINDOW)
+                        .and_then(|w| w.hwnd().ok())
+                        .is_none_or(|h| unsafe { IsWindowVisible(h.0) == 0 });
+                    passed &= hidden;
+                    eprintln!("hidden after close: {hidden}");
+                    eprintln!(
+                        "card {id}: shown={shown}, passive={passive}, elapsed={:?}",
+                        start.elapsed()
+                    );
+                    passed &= shown && passive && start.elapsed() < Duration::from_secs(28);
+                    if !passed {
+                        break;
+                    }
+                }
+                handle.exit(i32::from(!passed));
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .unwrap();
+    assert_eq!(app.run_return(|_, _| {}), 0);
+}

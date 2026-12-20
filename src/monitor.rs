@@ -50,6 +50,7 @@ pub struct Settings {
     #[serde(deserialize_with = "global_levels")]
     pub levels: [i32; 3],
     pub low_alerts: bool,
+    pub system_notifications: bool,
     pub full: bool,
     pub record: bool,
     pub dark: Option<bool>,
@@ -75,6 +76,7 @@ impl Default for Settings {
             interval: 60,
             levels: DEFAULT_LEVELS,
             low_alerts: true,
+            system_notifications: false,
             full: true,
             record: true,
             dark: None,

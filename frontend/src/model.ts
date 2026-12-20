@@ -13,6 +13,7 @@ export type Settings = {
   interval: number
   levels: Levels
   low_alerts: boolean
+  system_notifications: boolean
   full: boolean
   record: boolean
   dark: boolean | null

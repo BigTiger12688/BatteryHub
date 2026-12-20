@@ -23,6 +23,7 @@ a:hover { text-decoration-color:currentColor }
 a:focus-visible, summary:focus-visible { outline:2px solid currentColor; outline-offset:3px }
 img { max-width:100%; vertical-align:middle }
 p { margin:.75em 0 }
+main p > img[src*="tray"], main p > img[src*="notifications"] { display:block; width:100%; max-width:800px; margin:1.25em auto; border-radius:14px }
 li { margin-bottom:.45em }
 ul,ol { padding-left:1.5em }
 blockquote { margin:1em 0; padding:.3em 1.2em; background:var(--soft); border-left:3px solid var(--ink) }
@@ -50,6 +51,33 @@ nav [aria-current] { font-weight:650 }
 .layout { align-items:flex-start; gap:clamp(24px,5vw,72px); padding-top:40px }
 aside { position:sticky; top:94px; width:205px; max-height:calc(100vh - 115px); overflow:auto; flex:none }
 main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
+.help-outline { font-size:.89rem; line-height:1.45 }
+.help-outline summary { font-weight:650; padding:5px 8px }
+.help-outline ul { list-style:none; padding:0; margin:6px 0 0 }
+.help-outline li { margin:0; break-inside:avoid }
+.help-outline ul ul { border-left:1px solid var(--line); margin:2px 0 2px 9px; padding-left:8px }
+.help-outline a { font-size:inherit; padding:6px 8px }
+.help-outline details > ul > li > a { color:var(--ink); font-weight:500 }
+.help-outline ul ul a { font-size:.85rem }
+.help-text { min-width:0 }
+.help-text > h2:first-child { margin-top:1.15em }
+.help-text :target { text-decoration:underline; text-decoration-color:var(--line); text-underline-offset:.22em }
+@media(min-width:760px) {
+  body:has(.layout.help) .top { max-width:1400px }
+  .layout.help { max-width:1400px; gap:clamp(28px,3vw,44px) }
+  .help main { display:grid; grid-template-columns:minmax(0,1fr) clamp(200px,17vw,236px); column-gap:clamp(28px,3vw,44px) }
+  .help-outline { grid-column:2; grid-row:1 / 4; align-self:start; position:sticky; top:94px; max-height:calc(100vh - 115px); overflow:auto; padding:0 5px }
+  .help h1 { margin-bottom:0 }
+}
+@media(max-width:1099px) {
+  .help aside { display:none }
+}
+@media(max-width:759px) {
+  .help-outline { background:var(--soft); padding:8px 10px; border-radius:12px }
+  .help-outline ul ul { border-color:color-mix(in srgb,var(--ink) 20%,transparent) }
+  .help-outline a { padding-block:8px }
+  .help-outline a:hover { background:var(--bg) }
+}
 .home { max-width:1020px }
 .home h1 { text-align:center; margin:.25em 0 .4em; font-size:clamp(2.2rem,6vw,3.25rem); letter-spacing:-.04em }
 .home h1+p { font-size:1.27rem; margin:0; text-wrap:balance }

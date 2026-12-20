@@ -1,6 +1,6 @@
 {
   "productName": "BatteryHub",
-  "version": "0.6.1",
+  "version": "0.6.2-beta.1",
   "identifier": "com.bigtiger12688.batteryhub",
   "build": {
     "beforeDevCommand": "npm --prefix frontend run dev",
@@ -13,6 +13,11 @@
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'self'",
       "capabilities": [
+        {
+          "identifier": "battery-alert",
+          "windows": ["battery-alert"],
+          "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+        },
         {
           "identifier": "local-ui",
           "windows": [

@@ -1,0 +1,113 @@
+/* The outer padding belongs to the transparent Windows surface. */
+.ba-desktop {
+  width: 376px;
+  padding: 12px;
+  user-select: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: transform 120ms ease-in, opacity 110ms ease-in;
+}
+.ba-desktop[data-visible="true"] {
+  opacity: 1;
+  transform: none;
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 155ms ease-out;
+}
+.ba-card {
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--foreground);
+  border-radius: 17px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  overflow: hidden;
+}
+.ba-desktop .ba-card {
+  box-shadow: 0 3px 10px -3px #0003, 0 1px 3px #0001;
+}
+.ba-head, .ba-x, .ba-body, .ba-status {
+  display: flex;
+  align-items: center;
+}
+.ba-head {
+  padding: 10px 11px 0 17px;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.ba-head > img { flex: none; width:17px; height:17px }
+.ba-example { font-size: 11px; font-weight: 400; overflow-wrap: anywhere }
+.ba-x {
+  margin-left: auto;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  justify-content: center;
+  border-radius: 8px;
+}
+button.ba-x:hover { background: var(--surface-tertiary); color: var(--foreground) }
+.ba-body {
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+  gap: 14px;
+  padding: 7px 18px 17px;
+  min-height: 78px;
+}
+.ba-copy { min-width: 0; display: grid; gap: 5px }
+.ba-copy strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 620;
+  font-size: 17px;
+  line-height: 1.36;
+  letter-spacing: -.014em;
+}
+.ba-status {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ba-status svg { flex:none }
+.ba-card:is([data-stage="emergency"],[data-stage="critical"]) .ba-status {
+  font-weight: 550;
+  color: var(--foreground);
+}
+.ba-gauge {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  font: 650 19px/1 "Segoe UI Variable Text","Segoe UI",sans-serif;
+  letter-spacing: -.045em;
+  font-variant-numeric: tabular-nums;
+  width: 56px;
+  height: 56px;
+}
+.ba-gauge small { font-size: .62em; margin-left: 1px }
+.ba-gauge svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+  stroke: var(--surface-tertiary);
+  fill: none;
+  stroke-width: 4;
+}
+.ba-gauge circle + circle { stroke: currentColor; stroke-linecap:round }
+@container (max-width: 270px) {
+  .ba-head { padding: 6px 7px 0 12px; font-size:11px }
+  .ba-body { gap:8px; padding:5px 12px 12px; min-height:64px }
+  .ba-copy strong { font-size:15px }
+  .ba-gauge { width:46px; height:46px; font-size:16px }
+  .ba-status { font-size:12px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ba-desktop, .ba-desktop[data-visible="true"] { transition:none; transform:none }
+}

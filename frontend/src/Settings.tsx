@@ -358,6 +358,12 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
         </Row>
       </Section>
       <Section title={t("电量提醒")} icon={Bell}>
+        <Toggle
+          title={t("使用 Windows 系统通知")}
+          hint={t("在 Windows 通知中心接收提醒，关闭 BatteryHub 自定义卡片。")}
+          value={s.system_notifications}
+          set={(system_notifications) => change({ system_notifications })}
+        />
         <Toggle title={t("充满时提醒")} value={s.full} set={(full) => change({ full })} />
         <Toggle
           title={t("预计续航不足 8 小时提醒")}

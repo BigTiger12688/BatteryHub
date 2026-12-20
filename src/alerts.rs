@@ -31,6 +31,11 @@ impl Alert {
             Self::Full => translate(locale, "已充满", "Fully charged"),
             Self::ChargeLimit => translate(locale, "已达到充电目标", "Charge target reached"),
         };
+        let value = self.reading(locale, device);
+        (title, format!("{name} · {value}"))
+    }
+
+    pub fn reading(self, locale: &str, device: &Device) -> String {
         let status = match device.level.as_str() {
             "Empty" => translate(locale, "电量耗尽", "Empty"),
             "Critical" => translate(locale, "电量极低", "Critical"),
@@ -39,11 +44,10 @@ impl Alert {
             "Good" => translate(locale, "电量充足", "Good"),
             "Full" => translate(locale, "已充满", "Full"),
             "Charging" => translate(locale, "充电中", "Charging"),
-            _ => return (title, format!("{name} · {}", device.display_level())),
+            _ => return device.display_level(),
         };
         // Keep the same charging, full and last-known indicators as the meter.
-        let level = device.display_level().replacen(&device.level, status, 1);
-        (title, format!("{name} · {level}"))
+        device.display_level().replacen(&device.level, status, 1)
     }
 }
 

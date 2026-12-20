@@ -31,10 +31,12 @@ import { History } from "./History"
 import { Onboarding } from "./Onboarding"
 import { Help, Author } from "./Help"
 import { SettingsPage } from "./Settings"
+import { AlertWindow } from "./BatteryAlert"
 
 const win = isTauri() ? getCurrentWindow() : undefined
 const hover = win?.label === "hover" || location.hash === "#hover"
-document.body.classList.toggle("popup", hover)
+const batteryAlert = win?.label === "battery-alert" || location.hash === "#battery-alert"
+document.body.classList.toggle("popup", hover || batteryAlert)
 const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["history", "电量历史", ChartNoAxesCombined],
@@ -315,6 +317,6 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
-    <App />
+    {batteryAlert ? <AlertWindow /> : <App />}
   </MotionConfig>,
 )

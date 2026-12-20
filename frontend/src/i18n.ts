@@ -104,6 +104,10 @@ const labels: Record<string, string> = {
   重新加载: "Reload",
   暂无读数: "No readings",
   演示数据: "Demo",
+  在桌面预览: "Preview on desktop",
+  "使用 Windows 系统通知": "Use Windows notifications",
+  "在 Windows 通知中心接收提醒，关闭 BatteryHub 自定义卡片。": "Use the Windows notification center instead of BatteryHub cards.",
+  关闭: "Dismiss",
   设备列表: "My devices",
   没有在线设备: "No devices online",
 }

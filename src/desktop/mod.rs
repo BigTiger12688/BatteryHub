@@ -1,5 +1,7 @@
-//! BatteryHub Windows shell. The monitor owns the state. Both Tauri windows
+//! BatteryHub Windows shell. The monitor owns the state. The main and hover windows
 //! consume the same snapshot and the tray only receives its aggregate.
+mod alert_placement;
+mod battery_alerts;
 mod platform;
 mod updates;
 use batteryhub::{
@@ -125,15 +127,15 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
         let locale = language(&m.settings);
         let alerts = events
             .into_iter()
-            .map(|(d, event)| event.notification(&locale, m.settings.name(&d), &d))
+            .map(|(d, event)| battery_alerts::Notice::new(&locale, &m.settings, &d, event))
             .collect::<Vec<_>>();
         (alerts, before != m.devices)
     };
     if feed == Feed::Standard || changed {
         present(app)
     }
-    for (title, text) in alerts {
-        crate::shell_tray::notify(app, title, &text)
+    for notice in alerts {
+        battery_alerts::submit(app, notice);
     }
 }
 fn poller(app: AppHandle, feed: Feed) {
@@ -392,6 +394,7 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
     let demo = rt.guard().demo;
     match name.as_str() {
         "refresh" | "exit" | "pin" | "open" | "settings" | "history" => tray_action(&app, &name),
+        "previewAlert" => battery_alerts::preview(&app, &data)?,
         "author" => platform::author().map_err(|e| e.to_string())?,
         "authorSite" => platform::author_site().map_err(|e| e.to_string())?,
         "authorEmail" => platform::author_email().map_err(|e| e.to_string())?,
@@ -509,7 +512,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             action,
             profiles,
             assistant,
-            preview_meters
+            preview_meters,
+            battery_alerts::alert_event
         ])
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
@@ -537,6 +541,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 .build()?;
             let handle = app.handle();
             crate::shell_tray::setup(handle, &locale, demo)?;
+            battery_alerts::start(handle);
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
@@ -557,6 +562,10 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                if win.label() == "battery-alert" {
+                    battery_alerts::close_current(win.app_handle(), false);
+                    return;
+                }
                 if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
                     tray_action(win.app_handle(), "pin");
                 }

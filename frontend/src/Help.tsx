@@ -1,18 +1,25 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Button, Card, Disclosure, Input, Tooltip } from "@heroui/react"
 import { ArrowUpRight, Check, Copy, Globe, Mail, Search, X } from "lucide-react"
 import { localeCode, t } from "./i18n"
 import { guidePages } from "./helpLabels"
 import { action } from "./model"
 import { copy } from "./clipboard"
+import "./help-tree.css"
 
 function normalized(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 }
 function contents(locale: string) {
   const pages = guidePages(locale, t)
+  // The offline translations share chapter order. Local language packs can
+  // change every visible title without changing the navigation hierarchy.
+  const original = guidePages("zh-CN", t)
+  const custom = original.findIndex(([title]) => title === "自定义设备")
+  const firmware = original.findIndex(([title]) => title === "编译固件")
   return pages.map(([title, ...lines], index) => {
     const faq = index === pages.length - 1
+    const child = custom >= 0 && index > custom && index <= firmware
     const heading = normalized(title) + (faq ? " faq" : "")
     const questions: { title: string; answers: string[]; search: string }[] = []
     if (faq) {
@@ -28,7 +35,11 @@ function contents(locale: string) {
         }
       }
     }
-    return { title, index, heading, lines, questions, search: heading + " " + normalized(lines.join(" ")) }
+    return {
+      title, index, heading, lines, questions, child,
+      parent: index === custom,
+      search: heading + " " + normalized(lines.join(" ")),
+    }
   })
 }
 
@@ -54,8 +65,18 @@ function inline(text: string) {
     return part
   })
 }
+// Bundle only the approved local illustrations. Help remains usable offline.
+const illustrations = import.meta.glob<string>(
+  ["../../docs/tray*.png", "../../docs/notifications*.png", "../../docs/screenshots-en/{tray,notifications}.png"],
+  { eager: true, import: "default", query: "?url" },
+)
 function body(line: string, i: number) {
   if (!line.trim()) return null
+  const image = line.match(/^!\[([^\]]+)\]\(([^)]+)\)$/)
+  if (image) {
+    const src = illustrations["../../docs/" + image[2]]
+    return src ? <img key={i} className="my-4 w-full rounded-xl" src={src} alt={image[1]} /> : null
+  }
   if (line.startsWith("### ")) return <h3 key={i}>{inline(line.slice(4))}</h3>
   const m = line.match(/^(-|\d+\.) (.+)$/)
   return m ? (
@@ -72,20 +93,75 @@ export function Help({ route }: { route: (to: string) => void }) {
   const chapters = useMemo(() => contents(locale), [locale])
   const [query, set] = useState("")
   const [opened, open] = useState(0)
+  const [expanded, expand] = useState(true)
+  const [searchExpanded, expandSearch] = useState(true)
+  const nav = useRef<HTMLElement>(null)
   const search = normalized(query.trim())
   const words = search.split(/\s+/).filter(Boolean)
   const matches = (text: string) => words.every((w) => text.includes(w))
+  const parent = chapters.find((c) => c.parent)
+  const groupOpen = search ? searchExpanded : expanded
+  const setGroupOpen = search ? expandSearch : expand
   const rows = chapters.flatMap((c) => {
-    if (!matches(c.search)) return []
+    if (!matches(c.child && parent ? parent.heading + " " + c.search : c.search)) return []
     if (!c.questions.length) return [c]
     const questions = c.questions.filter((q) => matches(c.heading + " " + q.search))
     return questions.length ? [{ ...c, questions }] : []
   })
+  const children = rows.filter((c) => c.child)
+  // Include the group as a readable chapter even if only a child matched.
+  // Rank actual matches first so that the group doesn't steal the result.
+  const topics = chapters.filter(
+    (c) => !c.child && ((c.parent && children.length > 0) || rows.some((r) => r.index === c.index)),
+  )
   const active =
-    rows.find((c) => c.index === opened) ??
+    (opened === parent?.index && children.length > 0 ? parent : rows.find((c) => c.index === opened)) ??
     rows.find((c) => matches(c.heading)) ??
+    children.find((c) => parent && matches(parent.heading + " " + c.heading)) ??
     rows.find((c) => c.questions.length) ??
     rows[0]
+  function select(index: number) {
+    open(index)
+    nav.current?.closest("main")?.scrollTo(0, 0)
+  }
+  function navigate(event: KeyboardEvent<HTMLElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (!(event.target instanceof HTMLButtonElement)) return
+    const { key, currentTarget, target } = event
+    if (!key.startsWith("Arrow") && key !== "Home" && key !== "End") return
+    const trigger = currentTarget.querySelector<HTMLButtonElement>(".help-parent")
+    const buttons = Array.from(currentTarget.querySelectorAll("button")).filter(
+      (button) => !button.closest('[aria-hidden="true"]'),
+    )
+    const index = buttons.indexOf(target)
+    const rtl = getComputedStyle(currentTarget).direction === "rtl"
+    if (key === "ArrowDown") buttons[index + 1]?.focus()
+    else if (key === "ArrowUp") buttons[index - 1]?.focus()
+    else if (key === "Home") buttons[0]?.focus()
+    else if (key === "End") buttons.at(-1)?.focus()
+    else if (key === (rtl ? "ArrowLeft" : "ArrowRight") && target === trigger) {
+      if (groupOpen) buttons[index + 1]?.focus()
+      else setGroupOpen(true)
+    } else if (key === (rtl ? "ArrowRight" : "ArrowLeft") && target.closest(".help-group")) {
+      if (target === trigger && parent) {
+        setGroupOpen(false)
+        if (active?.child) select(parent.index)
+      } else trigger?.focus()
+    } else return
+    event.preventDefault()
+  }
+  function topic(c: (typeof chapters)[number]) {
+    return (
+      <button
+        type="button"
+        key={c.index}
+        onClick={() => select(c.index)}
+        aria-current={c.index === active?.index ? "page" : undefined}
+      >
+        {c.title}
+      </button>
+    )
+  }
   return (
     <div className="bh-stack bh-help">
       <div className="bh-bar">
@@ -96,6 +172,7 @@ export function Help({ route }: { route: (to: string) => void }) {
             value={query}
             onChange={(e) => {
               set(e.target.value)
+              expandSearch(true)
               open(e.target.value.trim() ? -1 : 0)
             }}
             placeholder={t("搜索帮助，例如接收器、AI、固件")}
@@ -118,19 +195,41 @@ export function Help({ route }: { route: (to: string) => void }) {
         </Button>
       </div>
       <div className="bh-reader">
-        <nav aria-label={t("帮助目录")}>
-          {rows.map((c) => (
-            <button
-              key={c.index}
-              onClick={(ev) => {
-                open(c.index)
-                ev.currentTarget.closest("main")?.scrollTo(0, 0)
-              }}
-              aria-current={c.index === active?.index ? "page" : undefined}
-            >
-              {c.title}
-            </button>
-          ))}
+        <nav
+          ref={nav}
+          className="help-tree"
+          dir="auto"
+          aria-label={t("帮助目录")}
+          onKeyDownCapture={navigate}
+        >
+          {topics.map((c) => {
+            if (!c.parent || !children.length) return topic(c)
+            return (
+              <Disclosure
+                key={c.index}
+                className="help-group"
+                isExpanded={groupOpen}
+                onExpandedChange={(next) => {
+                  setGroupOpen(next)
+                  select(c.index)
+                }}
+              >
+                <Disclosure.Heading level={3}>
+                  <Disclosure.Trigger
+                    className="help-parent"
+                    aria-current={c.index === active?.index ? "page" : undefined}
+                    data-current-child={active?.child || undefined}
+                  >
+                    <span>{c.title}</span>
+                    <Disclosure.Indicator aria-hidden />
+                  </Disclosure.Trigger>
+                </Disclosure.Heading>
+                <Disclosure.Content>
+                  <Disclosure.Body className="help-children">{children.map(topic)}</Disclosure.Body>
+                </Disclosure.Content>
+              </Disclosure>
+            )
+          })}
         </nav>
         {active ? (
           <Card key={active.index} className="bh-panel bh-article">

@@ -2,7 +2,7 @@
 
 <p align="center"><a href="devices.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/devices.html">🌐 Online docs</a></p>
 
-[Home](../README.en.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)
+[Home](../README.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)
 
 BatteryHub’s built-in drivers list **546 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
 

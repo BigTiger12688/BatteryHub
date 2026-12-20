@@ -918,8 +918,7 @@
     display: grid;
     gap: 3px;
   }
-  .level-label strong,
-  .notification-preview strong {
+  .level-label strong {
     font-size: 14px;
     font-weight: 500;
   }
@@ -950,9 +949,9 @@
   .level-preview {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     flex: 1;
-    padding-block: 18px 8px;
+    padding-block: 12px 0;
   }
   .meter-contrast {
     display: grid;
@@ -974,25 +973,21 @@
   .dark-sample {
     background: #292929;
   }
-  .notification-preview {
+  .alert-examples {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 14px 16px;
-    background: var(--surface-secondary);
-    border-radius: 10px;
+    justify-content: space-between;
+    gap: 6px;
   }
-  .notification-preview > div {
+  .alert-examples .mode-buttons {
     min-width: 0;
-    overflow-wrap: anywhere;
+    flex-wrap: wrap;
   }
-  .notification-preview img {
-    flex: none;
-  }
-  .notification-preview p {
-    font-size: 13px;
-    color: var(--muted);
-    margin-top: 3px;
+  .alert-examples .mode-buttons .button {
+    flex: 1 1 auto;
+    min-height: 27px;
+    padding-block: 4px;
+    line-height: 1.3;
   }
   .settings-page .alert-toggle {
     grid-column: 1/-1;
@@ -1018,11 +1013,8 @@
     flex: none;
     width: 112px;
   }
-  .compact-levels .notification-preview {
+  .compact-levels .ba-card {
     flex: 1;
-    min-width: 0;
-    padding: 8px 12px;
-    gap: 10px;
   }
   .compact-levels .preview-trigger {
     min-width: 32px;

@@ -1,0 +1,143 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { listen } from "@tauri-apps/api/event"
+import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X } from "lucide-react"
+import { call } from "./model"
+import "./battery-alert.css"
+
+const badges = {
+  low: BatteryLow,
+  critical: CircleAlert,
+  emergency: TriangleAlert,
+  today: Clock3,
+  full: CircleCheck,
+  target: Target,
+}
+
+type CardData = {
+  name: string
+  title: string
+  stage: keyof typeof badges
+  percent: number | null
+  reading?: string
+  preview?: string
+}
+type AlertData = CardData & {
+  id: number
+  dismiss: string
+  locale: string
+  dark: boolean | null
+}
+
+function Gauge({ value }: { value: number }) {
+  return (
+    <span className="ba-gauge">
+      <svg viewBox="0 0 56 56" aria-hidden>
+        <circle cx="28" cy="28" r="25" />
+        {value > 0 && (
+          <circle cx="28" cy="28" r="25" pathLength="100" strokeDasharray={value + " 100"} />
+        )}
+      </svg>
+      <span>{value}<small>%</small></span>
+    </span>
+  )
+}
+
+export function BatteryCard({ data, dismiss, open }: {
+  data: CardData
+  dismiss?: { label: string; close: () => void }
+  open?: () => void
+}) {
+  const Badge = badges[data.stage]
+  const approximate = data.percent === null && data.reading !== data.title
+  const content = (
+    <>
+      <span className="ba-copy">
+        <strong dir="auto" title={data.name}>{data.name}</strong>
+        <span className="ba-status">
+          <Badge size={16} strokeWidth={1.9} aria-hidden />
+          <span>{data.title}{approximate && data.reading ? " · " + data.reading : ""}</span>
+        </span>
+      </span>
+      {data.percent !== null && <Gauge value={data.percent} />}
+    </>
+  )
+  return (
+    <div className="ba-card" data-stage={data.stage}>
+      <div className="ba-head">
+        <img src="./batteryhub.svg" width={17} height={17} alt="" draggable={false} />
+        <span>BatteryHub</span>
+        {data.preview && <span className="ba-example">{data.preview}</span>}
+        {dismiss ? (
+          <button type="button" onClick={dismiss.close} aria-label={dismiss.label} className="ba-x">
+            <X size={15} />
+          </button>
+        ) : <span className="ba-x" aria-hidden><X size={15} /></span>}
+      </div>
+      {open ? (
+        <button type="button" className="ba-body" onClick={open}>{content}</button>
+      ) : <div className="ba-body">{content}</div>}
+    </div>
+  )
+}
+
+function signal(name: string, id = 0, height = 0) {
+  return call<AlertData | null>("alert_event", { name, id, height })
+}
+
+function DesktopCard({ data }: { data: AlertData }) {
+  const container = useRef<HTMLDivElement>(null)
+  const [visible, show] = useState(false)
+  const [paused, pause] = useState(false)
+  const finished = useRef(false)
+  function finish(open = false) {
+    if (finished.current) return
+    finished.current = true
+    show(false)
+    const duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 135
+    setTimeout(() => void signal(open ? "open" : "close", data.id), duration)
+  }
+  useLayoutEffect(() => {
+    const html = document.documentElement
+    const dark = data.dark ?? matchMedia("(prefers-color-scheme: dark)").matches
+    html.className = html.dataset.theme = html.style.colorScheme = dark ? "dark" : "light"
+    html.lang = data.locale
+    const height = Math.ceil(container.current!.getBoundingClientRect().height)
+    void signal("show", data.id, height).then(() => show(true))
+  }, [data])
+  useEffect(() => {
+    if (!visible || paused) return
+    const timer = setTimeout(() => finish(), 6500)
+    return () => clearTimeout(timer)
+  }, [visible, paused])
+  return (
+    <div
+      className="ba-desktop"
+      role="status"
+      data-visible={visible}
+      ref={container}
+      onMouseEnter={() => pause(true)}
+      onMouseLeave={() => pause(false)}
+    >
+      <BatteryCard
+        data={data}
+        dismiss={{ label: data.dismiss, close: () => finish() }}
+        open={() => finish(!data.preview)}
+      />
+    </div>
+  )
+}
+
+// No polling, generic route handlers or desktop settings in this window.
+export function AlertWindow() {
+  const [alert, setAlert] = useState<AlertData>()
+  useEffect(() => {
+    const next = async () => {
+      const item = await signal("read")
+      if (item) setAlert(prev => prev?.id === item.id ? prev : item)
+    }
+    const subscribed = listen("next-alert", next)
+    void subscribed.then(next)
+    return () => void subscribed.then(stop => stop())
+  }, [])
+  return alert ? <DesktopCard key={alert.id} data={alert} /> : null
+}
