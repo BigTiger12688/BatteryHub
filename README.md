@@ -10,6 +10,12 @@
 
 ![任务栏示例](docs/taskbar.png)
 
+<details><summary>耳机与充电盒分项读数示例</summary>
+
+![左右耳和充电盒的独立电量](docs/earbuds.png)
+
+</details>
+
 ## 快速开始
 
 1. 登录 GitHub，打开 [构建记录](https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml)，选择最近一次通过的构建，在 Artifacts 下载 Windows x64 构建产物。也可以按下文从源码构建。
@@ -51,6 +57,8 @@
 | 快捷键 | 开启后用 Ctrl+Alt+Shift 加 M 切换麦克风静音、D 切换系统输出静音、V 打开混音器，O 和 I 轮换输出和输入设备。可设置单独的静音或默认设备快捷键。选择快捷键后按新组合键，Delete 清除，Esc 取消。F5 刷新，方向键切换设备与时段，Esc 收起。 |
 | 空闲手柄 | 默认关闭。选择 10、15、30、60 分钟后，仅处理可确认蓝牙地址和输入状态的游戏手柄，设备菜单可以单独排除。匿名 XInput 槽位或专用接收器不适用。 |
 | 可选耳机扩展 | 将环境变量 `BATTERYHUB_HEADSETCONTROL` 设为自己信任的本地 `headsetcontrol.exe` 的绝对路径，重启程序启用。只有支持的耳机会显示设置选项，只有主动选择命令才更改设备设置。未捆绑该第三方程序。 |
+
+界面支持 26 种内置语言和[本地翻译包](src/lang/README.md)。快捷键菜单可按组合键、应用名或英文描述搜索 Windows 和常用软件的快捷键。参考条目来自上游的 hotkey_model.h，运行时还会检查组合键能否注册。
 
 ## 命令行
 

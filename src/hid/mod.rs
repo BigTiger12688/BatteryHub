@@ -4,6 +4,7 @@
 mod autodetect;
 mod boards;
 mod controllers;
+mod dareu;
 mod events;
 mod gaming;
 mod headsets;
@@ -152,6 +153,7 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || headsets::matched(vid, pid)
         || keyboards::matched(vid, pid)
         || controllers::matched(vid, pid)
+        || dareu::matched(vid, pid)
         || rapoo::matched(vid, pid)
         || receivers::matched(vid, pid)
         || boards::matched(vid, pid)
@@ -246,6 +248,7 @@ fn poll(tx: mpsc::Sender<Device>) {
     logitech::poll(&api, &tx);
     vendor::poll_receivers(&api, &tx);
     shared::poll_slots(&api, &tx);
+    dareu::poll(&api, &tx);
     autodetect::poll(&api, &tx);
     // Passive reports can arrive several seconds apart. Collect them last
     // so a sleeping Rapoo device cannot delay the active queries.

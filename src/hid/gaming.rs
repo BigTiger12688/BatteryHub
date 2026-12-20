@@ -16,6 +16,7 @@ use std::{
 static HANDLES: Mutex<BTreeMap<String, HidDevice>> = Mutex::new(BTreeMap::new());
 
 pub(super) fn sync_handles(api: &HidApi) {
+    super::boards::sync(api);
     if let Ok(mut handles) = HANDLES.lock() {
         handles.retain(|key, _| {
             api.device_list()
@@ -27,22 +28,25 @@ pub(super) fn sync_handles(api: &HidApi) {
 pub(super) fn pooled<T>(
     api: &HidApi,
     info: &DeviceInfo,
-    call: impl FnOnce(&HidDevice) -> Option<T>,
+    call: impl FnOnce(&HidDevice, bool) -> Option<T>,
 ) -> Option<T> {
     let key = super::opaque(info.path().to_bytes());
     let mut handles = HANDLES.lock().ok()?;
-    if !handles.contains_key(&key) {
+    let fresh = !handles.contains_key(&key);
+    if fresh {
         handles.insert(key.clone(), info.open_device(api).ok()?);
     }
     let d = handles.get(&key)?;
     // Discard any stale responses queued before this transaction.
-    let mut buf = [0; 1024];
-    for _ in 0..32 {
-        if !matches!(d.read_timeout(&mut buf,1),Ok(n) if n>0) {
-            break;
+    if info.vendor_id() == 0x3710 {
+        let mut buf = [0; 1024];
+        for _ in 0..32 {
+            if !matches!(d.read_timeout(&mut buf,1),Ok(n) if n>0) {
+                break;
+            }
         }
     }
-    let result = call(d);
+    let result = call(d, fresh);
     if result.is_none() {
         handles.remove(&key);
     }
@@ -381,7 +385,7 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
     match (vid, pid, usage) {
         (0x1956, _, (0xFF02, 1)) if matches!(i, 64 | 65) && f == 9 => bloody(api, c),
         (0x3710, 0x5405 | 0x7401, (1, 0)) if (i, o) == (65, 65) => {
-            let value = pooled(api, c, |d| {
+            let value = pooled(api, c, |d, _| {
                 query(d, &[0, 0xB4], 1000, |r| match r {
                     [0xB4, p, _, _, _, 0x40, ch @ 0..=1, ..] => Reading::new(*p, *ch == 1),
                     _ => None,

@@ -310,29 +310,139 @@ pub(super) fn cbmouse(d: &HidDevice, op: u8) -> Option<Reading> {
     })
 }
 
+fn power_percent(r: &[u8]) -> Option<Reading> {
+    let plausible = |pos: usize| {
+        let level = *r.get(pos)?;
+        let charge = *r.get(pos + 1)?;
+        if level == 0 || charge > 1 {
+            return None;
+        }
+        Reading::new(level, charge == 1)
+    };
+    // Some unnumbered input reports lose the ID byte. An older variant
+    // also omits the byte immediately before the power field.
+    if r.first() == Some(&4)
+        && r.len() >= 7
+        && let Some(value) = plausible(5).or_else(|| plausible(4))
+    {
+        return Some(value);
+    }
+    if r.get(1) == Some(&4) {
+        plausible(6)
+    } else {
+        None
+    }
+}
+
+fn areson_level(r: &[u8], pid: u16) -> Option<Reading> {
+    if r.len() < 17 {
+        return None;
+    }
+    // Even FA99 may respond with a checksummed 0..10 level. Prefer this
+    // unambiguous format over treating it as an ordinary percentage.
+    if r.starts_with(&[9, 4, 0]) && r[6] <= 10 && sum(r) == 0x55 {
+        return Reading::new(r[6] * 10, r[7] != 0);
+    }
+    if pid == 0xFA99 {
+        power_percent(r)
+    } else {
+        None
+    }
+}
+
 fn areson(api: &HidApi, c: &DeviceInfo, pid: u16) -> Option<Reading> {
     let feature = sibling(api, c, 0xFF02, Some(2))?;
-    if lengths(feature)?.2 != 17 || feature.interface_number() != 1 {
+    if !(17..=1024).contains(&lengths(feature)?.2) || feature.interface_number() != 1 {
         return None;
     }
     let d = c.open_device(api).ok()?;
     let ctrl = feature.open_device(api).ok()?;
+    for attempt in 0..2 {
+        if attempt != 0 {
+            thread::sleep(Duration::from_millis(200));
+        }
+        ctrl.send_feature_report(&vgn::da_request(4)).ok()?;
+        if let Some(reading) = read_until(&d, 1800, |r| areson_level(r, pid)) {
+            return Some(reading);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct PowerReply {
+    reading: Option<Reading>,
+    verified: bool,
+}
+impl PowerReply {
+    fn consider(&mut self, r: &[u8]) {
+        let Some(value) = power_percent(r) else {
+            return;
+        };
+        let verified = r.len() >= 17 && sum(&r[..17]) == 0x55;
+        if self.reading.is_none() || (verified && !self.verified) {
+            self.reading = Some(value);
+            self.verified = verified;
+        }
+    }
+    fn finish(self, pid: u16) -> Option<Reading> {
+        let mut reading = self.reading?;
+        if pid == 0xFA7E {
+            reading.percent = reading.percent.saturating_mul(10).min(100);
+        }
+        Some(reading)
+    }
+}
+
+// XD5 has several firmware layouts. Query the vendor feature endpoint
+// once, collect replies on the same handle and its FF01 sibling, then
+// check the feature itself. Never open keyboard or pointer input reports.
+fn fantech(api: &HidApi, c: &DeviceInfo, input: u16, feature: u16) -> Option<Reading> {
+    let ctrl = c.open_device(api).ok()?;
+    let sibling_reader = if (c.usage_page(), c.usage()) != (0xFF01, 0) {
+        sibling(api, c, 0xFF01, Some(0))
+            .filter(|s| {
+                s.interface_number() == c.interface_number()
+                    && lengths(s).is_some_and(|l| (7..=1024).contains(&l.0))
+            })
+            .and_then(|info| info.open_device(api).ok())
+    } else {
+        None
+    };
+    let readers = [
+        (7..=1024).contains(&input).then_some(&ctrl),
+        sibling_reader.as_ref(),
+    ];
+    let mut best = PowerReply::default();
     ctrl.send_feature_report(&vgn::da_request(4)).ok()?;
-    read_until(&d, 800, |r| {
-        if r.len() < 8 || r[1] != 4 || r[2] != 0 || r[7] > 1 {
-            return None;
-        }
-        if matches!(pid, 0xFA7B | 0xFA7C | 0xFA7E | 0xFA99) {
-            if r[6] == 0 {
-                return None;
+    let end = Instant::now() + Duration::from_millis(500);
+    if readers.iter().all(Option::is_none) {
+        thread::sleep(Duration::from_millis(40));
+    } else {
+        let mut buf = [0; 1024];
+        'listen: while !best.verified {
+            for reader in readers.into_iter().flatten() {
+                let Some(wait) = end.checked_duration_since(Instant::now()) else {
+                    break 'listen;
+                };
+                let Ok(n) = reader.read_timeout(&mut buf, wait.as_millis().clamp(1, 40) as i32)
+                else {
+                    break 'listen;
+                };
+                best.consider(&buf[..n]);
             }
-            return Reading::new(r[6], r[7] != 0);
         }
-        if r.len() < 17 || r[0] != 9 || sum(&r[..17]) != 0x55 || r[6] > 10 {
-            return None;
+    }
+    if !best.verified {
+        let mut buf = vec![0; usize::from(feature)];
+        buf[0] = 8;
+        if let Ok(n) = ctrl.get_feature_report(&mut buf)
+            && let Some(r) = buf.get(..n)
+        {
+            best.consider(r)
         }
-        Reading::new(r[6] * 10, r[7] != 0)
-    })
+    }
+    best.finish(c.product_id())
 }
 
 fn piao(d: &HidDevice, pid: u16, wireless: bool) -> Option<Reading> {
@@ -576,11 +686,25 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             key = "aula:sc580".into();
             cbmouse(&open()?, 0x30)?
         }
-        (0x25A7, _, (0xFF01, 0)) if i >= 17 && iface == 1 => {
+        (0x25A7, 0xFA7B | 0xFA7C | 0xFA7E, (0xFF02, 2) | (0xFF01, 0))
+            if iface == 1 && (17..=1024).contains(&f) =>
+        {
             wired = pid == 0xFA7B;
+            name = if pid == 0xFA7E {
+                "Redragon Invader Pro"
+            } else {
+                key = "fantech:xd5".into();
+                "Fantech Helios Go XD5"
+            }
+            .into();
+            fantech(api, c, i, f)?
+        }
+        (0x25A7, _, (0xFF01, 0))
+            if (17..=1024).contains(&i)
+                && iface == 1
+                && !matches!(pid, 0xFA7B | 0xFA7C | 0xFA7E) =>
+        {
             name = match pid {
-                0xFA7B | 0xFA7C => "Fantech Helios Go XD5",
-                0xFA7E => "Redragon Invader Pro",
                 0xFA99 => "Xtrfy M4 RGB Wireless",
                 _ => "Redragon wireless mouse",
             }
@@ -670,6 +794,37 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn areson_prefers_checked_deciles_and_limits_fallback_to_fa99() {
+        let mut frame = [0u8; 17];
+        frame[..8].copy_from_slice(&[9, 4, 0, 0, 0, 0, 7, 1]);
+        frame[16] = 0x55u8.wrapping_sub(sum(&frame[..16]));
+        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(70, true));
+        frame[6] = 87;
+        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(87, true));
+        assert!(areson_level(&frame, 0xFA09).is_none());
+        assert!(areson_level(&frame[..8], 0xFA99).is_none());
+        frame[..8].copy_from_slice(&[4, 0, 0, 0, 0, 34, 0, 0]);
+        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(34, false));
+        frame[..8].copy_from_slice(&[4, 0, 0, 0, 72, 1, 0xFF, 0]);
+        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(72, true));
+    }
+    #[test]
+    fn fantech_prefers_checksum_and_scales_redragon_only() {
+        for (pid, pct) in [(0xFA7B, 8), (0xFA7C, 8), (0xFA7E, 80)] {
+            let mut best = PowerReply::default();
+            best.consider(&vgn::da_request(4));
+            assert!(best.reading.is_none());
+            best.consider(&[4, 0, 0, 0, 0, 96, 0]);
+            assert_eq!(best.reading, Reading::new(96, false));
+            let mut frame = [0; 17];
+            frame[..8].copy_from_slice(&[8, 4, 0, 0, 0, 0, 8, 1]);
+            frame[16] = 0x55u8.wrapping_sub(sum(&frame[..16]));
+            best.consider(&frame);
+            best.consider(&[4, 0, 0, 0, 0, 12, 0]);
+            assert_eq!(best.finish(pid), Reading::new(pct, true));
+        }
+    }
     #[test]
     fn rongyuan_dual_slot_without_ghosts() {
         assert_eq!(

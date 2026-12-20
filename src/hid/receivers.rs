@@ -3,7 +3,10 @@
 use super::{
     Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until, vgn,
 };
-use std::{thread, time::Duration};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     matches!(
@@ -29,6 +32,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
             | (0x05AC, 0x024F)
             | (0x3554, 0xFA09 | 0xFB40 | 0xFA08)
             | (0x41E4, 0x2001 | 0x2004)
+            | (0x372E, 0x106C)
             | (0x3837, 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028)
             | (0x2023, 0xF013 | 0xF015 | 0xF017 | 0xF018 | 0xF019)
             | (0x260D, 0x1154 | 0x1196 | 0x1090 | 0x1074)
@@ -66,6 +70,123 @@ fn f99_query(d: &HidDevice) -> Option<Reading> {
     query(d, &[0, 0xAA, 0x10, 0x18, 0x18, 0, 0, 1], 750, |r| {
         (r.len() == 32 && r.starts_with(&[0x55, 0x10, 0x18, 0x18, 0, 0, 1])).then_some(reading)
     })
+}
+
+fn checksum(r: &[u8]) -> u8 {
+    r.iter().copied().fold(0u8, u8::wrapping_add)
+}
+
+type HeroFrame = [u8; 20];
+
+// Four 14-byte payloads carry a single 56-byte battery request. The upper
+// bits of bytes 2, 3 and 4 encode a counter, starting at one for this read.
+fn hero_request() -> [HeroFrame; 5] {
+    let mut message = [0; 56];
+    message[..5].copy_from_slice(&[9, 0x87, 0, 0, 1]);
+    std::array::from_fn(|n| {
+        let idx = (n + 1) as u8;
+        let mut f = [0; 20];
+        f[..5].copy_from_slice(&[
+            9,
+            0x66,
+            5 | ((idx & 4) << 5),
+            idx | ((idx & 2) << 6),
+            (if n == 4 { 8 } else { 14 }) | ((idx & 1) << 7),
+        ]);
+        if n < 4 {
+            f[5..19].copy_from_slice(&message[n * 14..n * 14 + 14]);
+            f[19] = checksum(&f[1..19]);
+        } else {
+            f[12] = 0xFFu8.wrapping_sub(checksum(&message));
+            f[13] = checksum(&f[1..13]);
+        }
+        f
+    })
+}
+fn hero_ack(frame: &HeroFrame) -> HeroFrame {
+    let mut ack = [0; 20];
+    ack[..5].copy_from_slice(&frame[..5]);
+    ack[4] &= 0x80;
+    ack[5] = checksum(&ack[1..5]);
+    ack
+}
+#[derive(Default)]
+struct HeroStatus {
+    value: Option<Reading>,
+    reply: bool,
+    done: bool,
+}
+impl HeroStatus {
+    // Reply fragments may interleave with request acknowledgements. A
+    // checksum error withholds the ACK so the device can resend the frame.
+    fn receive(&mut self, f: &HeroFrame) -> Option<HeroFrame> {
+        if f[..2] != [9, 0x66] {
+            return None;
+        }
+        match f[4] & 0x7F {
+            14 if f[19] == checksum(&f[1..19]) => {
+                if f[3] & 127 == 1 {
+                    self.reply = false;
+                    if f[5] == 0x87 && (1..=100).contains(&f[11]) {
+                        self.value = Reading::new(f[11], f[12] & 16 != 0);
+                        self.reply = true;
+                    } else if f[5..7] == [0xFE, 5] && f[7] > 0 && self.value.is_none() {
+                        self.value = Reading::new(f[7], f[8] & 16 != 0);
+                    }
+                }
+            }
+            7 => {
+                self.done |= self.reply;
+                self.reply = false;
+            }
+            _ => return None,
+        }
+        Some(hero_ack(f))
+    }
+}
+
+fn hero(d: &HidDevice) -> Option<Reading> {
+    const RESEND: Duration = Duration::from_millis(150);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut status = HeroStatus::default();
+    let messages = hero_request();
+    let mut index = 0;
+    let mut next_send = Instant::now();
+    let mut buf = [0; 1024];
+    while Instant::now() < deadline {
+        if let Some(frame) = messages.get(index) {
+            if Instant::now() >= next_send {
+                d.write(frame).ok()?;
+                next_send = Instant::now() + RESEND;
+            }
+        } else if status.done {
+            break;
+        } else {
+            next_send = deadline;
+        }
+        let wait = next_send
+            .min(deadline)
+            .saturating_duration_since(Instant::now());
+        let n = d
+            .read_timeout(&mut buf, wait.as_millis().max(1) as i32)
+            .ok()?;
+        if n < 20 || buf[..2] != [9, 0x66] {
+            continue;
+        }
+        let frame: &HeroFrame = buf[..20].try_into().ok()?;
+        if let Some(sent) = messages.get(index)
+            && frame[..6] == hero_ack(sent)[..6]
+        {
+            index += 1;
+            next_send = Instant::now();
+        } else if let Some(ack) = status.receive(frame) {
+            d.write(&ack).ok()?;
+        }
+    }
+    if index != messages.len() {
+        return None;
+    }
+    status.value
 }
 
 fn by_keyboard(r: &[u8]) -> Option<Reading> {
@@ -162,6 +283,11 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let name = |fallback| product(info, fallback);
     let key = format!("hid:{vid:04X}:{pid:04X}");
     match (vid, pid, usage) {
+        (0x372E, 0x106C, (0xFF60, 0x61))
+            if (20..=1024).contains(&i) && (20..=1024).contains(&o) =>
+        {
+            Some(hero(&open()?)?.device(key, "AULA HERO 68 Air", "keyboard", false))
+        }
         (0x363C, _, (0xFFA0, 2)) if (i, o) == (128, 128) => {
             let level = query(&open()?, &[11, 0x13, 0], 500, ajazz_mouse)?;
             Some(level.device(key, &name("AJAZZ AJ200 / AJ200P"), "mouse", false))
@@ -263,6 +389,41 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hero_battery_request_counter_and_ack() {
+        let frames = hero_request();
+        assert_eq!(&frames[0][..10], &[9, 0x66, 5, 1, 0x8E, 9, 0x87, 0, 0, 1]);
+        assert_eq!(&frames[1][..5], &[9, 0x66, 5, 0x82, 14]);
+        assert_eq!(&frames[4][..5], &[9, 0x66, 0x85, 5, 0x88]);
+        assert_eq!(frames[4][12], 0x6E);
+        assert_eq!(frames[4][13], checksum(&frames[4][1..13]));
+        for f in &frames[..4] {
+            assert_eq!(f[19], checksum(&f[1..19]));
+        }
+        assert_eq!(&hero_ack(&frames[0])[..6], &[9, 0x66, 5, 1, 0x80, 0xEC]);
+        assert_ne!(hero_ack(&frames[0]), hero_ack(&frames[1]));
+    }
+
+    #[test]
+    fn hero_acks_good_fragments_and_prefers_reply_to_push() {
+        let mut status = HeroStatus::default();
+        let mut f = [0; 20];
+        f[..9].copy_from_slice(&[9, 0x66, 5, 1, 14, 0xFE, 5, 23, 0]);
+        f[19] = checksum(&f[1..19]);
+        assert_eq!(status.receive(&f), Some(hero_ack(&f)));
+        assert_eq!(status.value, Reading::new(23, false));
+        f[5..13].copy_from_slice(&[0x87, 0, 0, 1, 0, 2, 71, 0x10]);
+        assert!(status.receive(&f).is_none());
+        assert_eq!(status.value, Reading::new(23, false));
+        f[19] = checksum(&f[1..19]);
+        assert!(status.receive(&f).is_some());
+        assert_eq!(status.value, Reading::new(71, true));
+        assert!(!status.done);
+        f[4] = 7;
+        assert!(status.receive(&f).is_some());
+        assert!(status.done);
+    }
 
     #[test]
     fn sonix_requires_f99_identity_on_shared_usb_id() {

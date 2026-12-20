@@ -599,13 +599,52 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             mouse.charging = charge;
             return Some(mouse);
         }
-        (Fnatic, (0xFF, 1)) if iface == 1 && (i, o) == (65, 65) => {
-            query(&open()?, &[0, 12], 1200, |r| {
-                if r.len() != 64 || r[0] != 12 {
-                    return None;
+        (Fnatic, _) => {
+            // The wired interface only indicates cable presence. Its reply is
+            // not the BOLT receiver's battery page.
+            static LAST: Mutex<Option<(std::time::Instant, u8)>> = Mutex::new(None);
+            let available = |p| {
+                api.device_list().filter(move |x| {
+                    x.vendor_id() == vid && x.product_id() == p && !super::blocked(x)
+                })
+            };
+            let receiver = available(0x203).find(|x| {
+                (x.interface_number(), x.usage_page(), x.usage()) == (1, 0xff, 1)
+                    && matches!(lengths(x), Some((65, 65, _)))
+            });
+            let wire = available(0x204).next();
+            if receiver.or(wire)?.path() != info.path() {
+                return None;
+            }
+            let valid = receiver.and_then(|_| {
+                query(&open()?, &[0, 12], 1200, |r| {
+                    (r.len() == 64 && r[0] == 12 && r[1] <= 100).then(|| r[1])
+                })
+            });
+            let mut last = LAST.lock().ok()?;
+            if let Some(percent) = valid {
+                *last = Some((std::time::Instant::now(), percent));
+            }
+            let pct = valid.or_else(|| {
+                last.filter(|(at, _)| wire.is_some() && at.elapsed() < Duration::from_secs(900))
+                    .map(|(_, v)| v)
+            });
+            return Some(Device {
+                key: "fnatic:bolt".into(),
+                name,
+                kind: "mouse".into(),
+                via: if wire.is_some() {
+                    super::CABLE
+                } else {
+                    super::WIRELESS
                 }
-                Reading::new(r[1], cable && r[1] < 100)
-            })?
+                .into(),
+                charging: wire.is_some() && pct != Some(100),
+                connected: wire.is_some() || valid.is_some(),
+                percent: pct.map_or(-1, i32::from),
+                grace_sec: 60,
+                ..Device::default()
+            });
         }
         (Niceboy, (1, 0)) if iface == 0 && (i, o) == (33, 33) => {
             approximate = true;

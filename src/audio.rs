@@ -486,7 +486,7 @@ fn decode_art(bytes: &[u8]) -> Option<Vec<u8>> {
         .resize_to_fill(48, 48, image::imageops::FilterType::Triangle)
         .into_rgba8()
         .into_raw();
-    for pixel in art.chunks_exact_mut(4) {
+    for pixel in art.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2)
     }
     Some(art)
