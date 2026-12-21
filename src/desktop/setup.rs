@@ -154,7 +154,12 @@ async fn setup_apply(
         return Err("invalid");
     }
     let package = state.package.clone().ok_or("failed")?;
-    if !valid_path(&directory) || (state.flags[3] == b'1' && directory != state.directory) {
+    if !valid_path(&directory)
+        || (directory != state.directory
+            && !Path::new(&directory)
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("BatteryHub")))
+    {
         return Err("invalid");
     }
     if state.busy.swap(true, Ordering::SeqCst) {
@@ -164,11 +169,8 @@ async fn setup_apply(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(&directory);
         let app = path.join("BatteryHub.exe");
-        let existing = path.join("Uninstall-BatteryHub.exe").is_file()
-            || path.join("Uninstall-BatteryHub-Rust.exe").is_file();
-        if !existing && path.exists() && path.read_dir().map_err(|_| "invalid")?.next().is_some() {
-            return Err("invalid");
-        }
+        // The installer checks for collisions with its own payload before
+        // writing. A shared parent or an unrelated subfolder is fine.
         let login = if flags[2] == b'2' || platform::autostart::setup_locked(&app.to_string_lossy())
         {
             flags[2] - b'0'
@@ -183,6 +185,9 @@ async fn setup_apply(
             .raw_arg(format!("/D={directory}"))
             .status()
             .map_err(|_| "failed")?;
+        if status.code() == Some(13) {
+            return Err("invalid");
+        }
         if status.success() && app.is_file() && path.join("Uninstall-BatteryHub.exe").is_file() {
             // An untouched wizard must not pin automatic mode or replace a
             // language changed in the running app while this window was open.

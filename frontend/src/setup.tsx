@@ -114,7 +114,7 @@ function Wizard({ info }: { info: Info }) {
             <h2>{info.remove ? remove : location}</h2>
             <bdi dir="ltr" title={directory}>{directory}</bdi>
           </div>
-          {!info.remove && !info.existing && <Button size="sm" variant="secondary" onPress={async()=>{
+          {!info.remove && <Button size="sm" variant="secondary" onPress={async()=>{
             const path = await invoke<string | null>("setup_folder")
             if (path) {setDirectory(path);warn("")}
           }}>{change}</Button>}

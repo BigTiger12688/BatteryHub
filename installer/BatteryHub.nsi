@@ -123,12 +123,54 @@ Function .onInit
   defaults:
 FunctionEnd
 
+; Only our own files can conflict. Other applications may use sibling
+; subfolders inside BatteryHub. Never follow a link at a destination file.
+!macro check_payload name
+  StrCpy $0 "$INSTDIR\${name}"
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    ${If} $2 != 2
+    ${AndIf} $2 != 3
+      Goto conflict
+    ${EndIf}
+  ${Else}
+    IntOp $1 $1 & 0x410
+    ${If} $1 != 0
+    ${OrIf} $3 != 1
+      Goto conflict
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 Section "BatteryHub"
-  IfFileExists "$INSTDIR\BatteryHub.exe" 0 allow
-  IfFileExists "$INSTDIR\Uninstall-BatteryHub.exe" allow 0
-  IfFileExists "$INSTDIR\Uninstall-BatteryHub-Rust.exe" allow 0
-  SetErrorLevel 13
-  Quit
+  ; Perform the same preflight for silent and interactive installs, before
+  ; closing the monitor or changing any files, shortcuts or registry values.
+  StrCpy $0 $INSTDIR
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    StrCmp $2 2 allow
+    StrCmp $2 3 allow conflict
+  ${EndIf}
+  IntOp $1 $1 & 0x410
+  IntCmp $1 0x10 +1 conflict conflict
+  StrCpy $3 0
+  ${If} ${FileExists} "$INSTDIR\Uninstall-BatteryHub.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Uninstall-BatteryHub-Rust.exe"
+  ${OrIf} $OldPath == $INSTDIR
+    StrCpy $3 1
+  ${EndIf}
+  !insertmacro check_payload "BatteryHub.exe"
+  !insertmacro check_payload "LICENSE"
+  !insertmacro check_payload "README.md"
+  !insertmacro check_payload "USBPcap-source.zip"
+  !insertmacro check_payload "USBPcap-NOTICE.txt"
+  !insertmacro check_payload "Uninstall-BatteryHub.exe"
+  Goto allow
+  conflict:
+    SetErrorLevel 13
+    Quit
   allow:
   !insertmacro close_monitor
   ClearErrors
