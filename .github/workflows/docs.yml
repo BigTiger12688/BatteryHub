@@ -41,6 +41,8 @@ jobs:
         id: changes
         continue-on-error: true
         run: node scripts/docs/indexnow.mjs changes
+      - name: Verify and mirror versioned EXE packages for Microsoft Store
+        run: node scripts/docs/store-packages.mjs
       - uses: actions/upload-pages-artifact@v4
         with:
           path: target/docs-site
