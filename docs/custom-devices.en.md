@@ -46,7 +46,7 @@ BatteryHub keeps up to 24 sets of full reports in memory for the current task, w
 
 **Ordinary battery reads and Capture reports work without USBPcap.** You need the driver only to observe communication between the vendor app and your receiver. Both Built-in AI and My AI client can use this feature.
 
-**Before you install.** BatteryHub includes the original USBPcap installer. Installing this third-party kernel driver requires administrator privileges and may require a restart. [USBPcap’s published compatibility information](https://desowin.org/usbpcap/) does not list Windows 11. You can cancel at the prompt. AI cannot install the driver, and installation grants no capture access.
+**Before you install.** BatteryHub includes the original USBPcap installer. Installing this third-party kernel driver requires administrator privileges and may require a restart. You can cancel at the prompt. AI cannot install the driver, and installation grants no capture access.
 
 1. **Check the driver.** Before starting a task, select **USBPcap** at the top of **Custom devices** to check its status without choosing a device. During a task, use **Full reports → Select reports** in either assistant. If the driver is missing, select **Install USBPcap**, review the prompt, confirm again and follow the installer. If installation has finished but the driver is inactive, follow the restart instructions instead of reinstalling it.
 2. **Run BatteryHub as administrator.** The installation prompt grants rights only to the installer. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.

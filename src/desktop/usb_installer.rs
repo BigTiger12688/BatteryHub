@@ -75,11 +75,11 @@ fn wide(value: &OsStr) -> Vec<u16> {
 
 fn confirmation(locale: &str) -> &'static str {
     if is_traditional(locale) {
-        "要啟動由 Tomasz Moń 簽署的 USBPcap 安裝程式嗎？\n\n此第三方核心驅動程式需要系統管理員權限，安裝後可能需要重新啟動電腦。USBPcap 專案未聲明支援 Windows 11。"
+        "要啟動由 Tomasz Moń 簽署的 USBPcap 安裝程式嗎？\n\n此第三方核心驅動程式需要系統管理員權限，安裝後可能需要重新啟動電腦。"
     } else if is_chinese(locale) {
-        "要启动由 Tomasz Moń 签名的 USBPcap 安装程序吗？\n\n此第三方内核驱动需要管理员权限，安装后可能需要重启电脑。USBPcap 项目未声明支持 Windows 11。"
+        "要启动由 Tomasz Moń 签名的 USBPcap 安装程序吗？\n\n此第三方内核驱动需要管理员权限，安装后可能需要重启电脑。"
     } else {
-        "Start the USBPcap installer signed by Tomasz Moń?\n\nThis third-party kernel driver requires administrator privileges and may require a restart. USBPcap does not list Windows 11 as supported."
+        "Start the USBPcap installer signed by Tomasz Moń?\n\nThis third-party kernel driver requires administrator privileges and may require a restart."
     }
 }
 
@@ -365,9 +365,12 @@ mod tests {
         }
         for locale in ["zh-CN", "zh-TW", "en"] {
             let text = confirmation(locale);
-            assert!(text.contains("Tomasz Moń") && text.contains("Windows 11"));
+            assert!(text.contains("Tomasz Moń") && text.contains("USBPcap"));
         }
         assert!(confirmation("zh-Hant").contains("核心驅動程式"));
+        assert!(confirmation("zh-TW").contains("重新啟動"));
+        assert!(confirmation("zh-CN").contains("重启"));
+        assert!(confirmation("en").contains("restart"));
         assert!(confirmation("zh-CN").contains("内核驱动"));
         assert_eq!(confirmation("de"), confirmation("en"));
     }

@@ -47,14 +47,14 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
         "观察厂商通信（可选）", "觀察廠商通訊（選用）", "Optional vendor traffic capture",
       )}</strong>
       <p>{local(
-        "未检测到 USBPcap。只有观察厂商软件如何查询电量时才需要它。普通读取无需安装驱动或管理员权限。",
-        "未偵測到 USBPcap。只有觀察廠商軟體如何查詢電量時才需要它。一般讀取無需安裝驅動程式或系統管理員權限。",
-        "USBPcap is missing. You only need it to observe battery queries from the vendor app. Regular reads require no extra drivers or administrator rights.",
+        "USBPcap 用于抓取厂商软件的电量查询和回包。日常监测无需安装。",
+        "USBPcap 用於擷取廠商軟體的電量查詢和回覆。日常監測無需安裝。",
+        "USBPcap captures battery queries and replies from the vendor app. It’s optional for everyday monitoring.",
       )}</p>
       <p id={warning}>{local(
-        "已内置 USBPcap 安装包。安装此第三方内核驱动需要管理员权限，可能要重启电脑。USBPcap 项目未声明支持 Windows 11。下一步可取消，安装后抓取仍需单独授权。",
-        "已內附 USBPcap 安裝程式。安裝此第三方核心驅動程式需要系統管理員權限，可能需要重新啟動電腦。USBPcap 專案未聲明支援 Windows 11。下一步可取消，安裝後擷取仍需另行授權。",
-        "The USBPcap installer is included. Installing this third-party kernel driver requires administrator rights and may require a restart. USBPcap does not list Windows 11 as supported. You can confirm or cancel at the next prompt. Capture still requires separate permission.",
+        "安装需要管理员权限，完成后可能需要重启电脑。",
+        "安裝需要系統管理員權限，完成後可能需要重新啟動電腦。",
+        "Installation requires administrator rights and may require a restart.",
       )}</p>
       <Button type="button" size="sm" variant="outline" aria-describedby={warning}
         isDisabled={launching} onPress={() => void install()}>
