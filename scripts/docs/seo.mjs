@@ -1,5 +1,9 @@
 // Keep page titles specific enough to stand on their own outside the sidebar.
 const summaries = {
+  privacy: {
+    en: ["Privacy policy", "Learn what BatteryHub stores on your PC, what optional features share with other services and how to control or delete your data."],
+    zh: ["隐私政策", "了解 BatteryHub 在本机保存哪些信息、哪些功能会向第三方发送数据，以及如何查看、控制和删除数据。"],
+  },
   sitemap: {
     en: ["Sitemap", "Browse BatteryHub downloads, device support, setup guides and developer documentation."],
     zh: ["站点地图", "浏览 BatteryHub 下载、设备支持、使用指南及开发文档。"],

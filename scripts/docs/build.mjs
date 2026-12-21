@@ -16,6 +16,7 @@ const pages = [
   ["help", "docs/help", "使用帮助", "User guide"],
   ["devices", "docs/devices", "设备索引", "Device index"],
   ["custom-devices", "docs/custom-devices", "自定义设备", "Custom devices"],
+  ["privacy", "docs/privacy", "隐私政策", "Privacy policy"],
   ["faq", "docs/faq", "常见问题", "FAQ"],
   ["ai", "docs/ai", "内置 AI", "Built-in AI"],
   ["skill", "skills/batteryhub/SKILL", "AI 客户端", "AI clients"],
@@ -71,7 +72,7 @@ checkDownloads(docs, base, repo)
 for (const lang of locales) {
   const zh = lang === "zh"
   const groups = [
-    [zh ? "开始使用" : "Get started", ["index", "download", "help", "faq"]],
+    [zh ? "开始使用" : "Get started", ["index", "download", "help", "faq", "privacy"]],
     [zh ? "设备支持" : "Device support", ["devices", "custom-devices", "ai", "skill", "lark-a2"]],
     [zh ? "项目资料" : "Project resources", ["update", "development", "drivers", "languages"]],
   ]
@@ -115,6 +116,7 @@ function helpContents(doc, content) {
 
 const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 function link(doc, href) {
+  if (href === "mailto:12688@88.com") return href
   // Keep GitHub README links absolute in Markdown and local on the docs site.
   if (href.startsWith(base) && href.includes("download.html")) {
     const url = base + route(doc.lang, "download")
@@ -187,7 +189,7 @@ ${metadata(base, repo, id, lang)}
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
 <main>${id === "help" ? helpContents(doc, content) : content}
-<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="privacy.html">${zh?"隐私政策":"Privacy policy"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`
   write(doc.url, page)
   if (home && !zh) {
