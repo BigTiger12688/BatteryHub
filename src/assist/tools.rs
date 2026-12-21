@@ -214,6 +214,12 @@ fn definitions() -> Value {
             "count":{"type":"integer","minimum":1,"maximum":3}}),
         &[],
     );
+    add(
+        "usbCapture",
+        "Only with live.usb. Observe 2–10 seconds of traffic while the manufacturer utility refreshes battery. No writes. Returns usb.traces with ordered events. incoming=false is host output/feature, incoming=true is device input/feature. Full normalized HID hex with ID. Process identity is unknown.",
+        json!({"durationMs":{"type":"integer","minimum":2000,"maximum":10000}}),
+        &[],
+    );
     let mut choice = json!({"profile":profile,"index":index});
     add(
         "validate",
@@ -238,7 +244,15 @@ pub fn tools() -> Value {
 
 // Static MCP discovery lists both uses of sample. Once the session is known,
 // CLI and provider clients receive only the arguments authorized for the task.
-pub(crate) fn scope_task_tools(tools: &mut Vec<Value>, practice: bool, allow_capture: bool) {
+pub(crate) fn scope_task_tools(
+    tools: &mut Vec<Value>,
+    practice: bool,
+    allow_capture: bool,
+    allow_usb: bool,
+) {
+    if !allow_usb || !allow_capture || practice {
+        tools.retain(|t| t["function"]["name"] != "usbCapture");
+    }
     if !allow_capture {
         tools.retain(|tool| tool["function"]["name"] != "capture");
     }
@@ -256,7 +270,7 @@ pub(super) fn schema(guide: &str) -> Value {
         "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
         "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID, PID, usagePage and usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
-        "query":"Use only documented battery/status requests. Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
+        "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB refreshes. With live.usb, new query proposals require two matching command and reply pairs. Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
         "confirmation":"Validate, replay and propose. A query needs manual desktop review before a one-time test. Then inspect status or audit. Never request approval through tool arguments.",
         "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",
         "scales":{
@@ -312,6 +326,9 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     }
     match name {
+        "usbCapture" => map
+            .get("durationMs")
+            .is_none_or(|v| matches!(v.as_u64(), Some(2000..=10000))),
         "capture" => {
             map.get("count")
                 .is_none_or(|v| matches!(v.as_u64(), Some(1..=3)))

@@ -76,11 +76,25 @@ Built-in AI sends reports to your configured provider. An external client may fo
 
 ### Why does every capture show the same level?
 
-Repeated reads can only reflect the current state. Label a capture “Unplugged”, connect the charger yourself, check that the same receiver is still reporting, then take another capture labeled “Charging”. Wait for an actual level change to isolate the battery field. If a vendor query is necessary, verify the protocol before approving a test. Never guess a command.
+Repeated reads can only reflect the current state. Label a capture “Unplugged”, connect the charger yourself, check that the same receiver is still reporting, then take another capture labeled “Charging”. Wait for an actual level change to isolate the battery field.
+
+### The vendor app shows a level but my captures are empty. Which button should I use?
+
+**Capture reports** reads a snapshot. If the receiver needs a command first, open **Full reports → Select reports**, check **Include vendor traffic** and grant access. Open the vendor app, label the idle state and select **Capture vendor traffic** without refreshing. Repeat once. Then capture twice more, refreshing the level in the vendor app once within five seconds of starting each capture. Compare the results under **Vendor traffic**. You and AI share six captures, so leave some for verification.
+
+### Why is Include vendor traffic missing?
+
+This option is off by default and appears only for supported devices when USBPcap is accessible. Ordinary reads work without this driver. To observe traffic, select **USBPcap website** and install the driver yourself. You may need to restart Windows and run BatteryHub as administrator. Bluetooth-only devices, audio streams and ambiguous vendor interfaces are ineligible. Stop any comparison with the vendor app window and revoke any previous grant before changing the selection. Copy a fresh prompt after the task code changes.
+
+### Why is the traffic log empty, or why can’t AI propose a query yet?
+
+Check which receiver the vendor app uses, the selected reports and the timing of the refresh. The vendor app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. The driver may see other traffic on that device and cannot identify the sending program. Only filtered vendor commands and selected replies go to the authorized recipient.
+
+While observation is authorized, each new query needs two identical requests, each followed by a matching reply. If there are only replies, the command changes each time or the purpose is unclear, ask the vendor for the protocol. Never guess or try unknown commands.
 
 ### Why is my receiver missing from automatic detection?
 
-Check for ignored models and active personal rules. A disabled rule for the same model does not block Auto-detect. Keep it if you want. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible. If the receiver needs a fixed request, confirm the protocol with its manufacturer.
+Check for ignored models and active personal rules. A disabled rule for the same model does not block Auto-detect. Keep it if you want. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible.
 
 ### Which receiver should I choose if the names match?
 
@@ -116,7 +130,7 @@ Yes. One profile can use 1–8 reports on the same interface. Use `report` 0 for
 
 ### Why approve a query after a successful AI simulation?
 
-Replay only checks that the supplied replies decode correctly. A live query sends bytes to the receiver. Monitoring repeats the request periodically. Verify the model, firmware and official protocol. Decline unfamiliar commands. AI cannot approve a send on your behalf.
+Offline replay only checks how device replies decode. Even two matching request and reply pairs cannot establish the command’s purpose by timing alone. Verify the model, firmware, request bytes and purpose before approving a one-time test. Check the actual level and state before separately enabling monitoring. AI cannot approve either step for you. BatteryHub holds traffic in task memory. Fixed query bytes are saved with your profile, so check them before sharing.
 
 ### Should I import a profile if my LARK A2 already works?
 

@@ -298,7 +298,12 @@ impl Task {
         Ok(())
     }
     fn view(&self) -> Value {
-        self.with_live(self.with_exercise(json!({"reportOptions":reports(&self.draft.target), "active":self.created.elapsed()<TTL,"remaining":self.remaining,
+        let reason = if self.practice.is_none() && !reports(&self.draft.target).is_empty() {
+            custom::usb_status()
+        } else {
+            "unsupported"
+        };
+        self.with_live(self.with_exercise(json!({"usb":{"available":reason=="ready","reason":reason},"reportOptions":reports(&self.draft.target), "active":self.created.elapsed()<TTL,"remaining":self.remaining,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
@@ -424,6 +429,7 @@ impl Task {
             // A repeated submission must not erase a desktop trial or renew it.
             return Ok(p);
         }
+        self.check_usb_proposal(&p)?;
         self.draft.profile = p.clone();
         self.draft.evidence = evidence.into();
         self.test = Value::Null;
@@ -509,6 +515,9 @@ pub(super) fn external_alive(token: &str) -> bool {
     })
 }
 pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
+    if name == "usbCapture" {
+        return live::usb_capture(Some((token, false)), args);
+    }
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     if t.id != token {
@@ -519,6 +528,9 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
 }
 
 pub(crate) fn invoke_builtin(token: &str, name: &str, args: Value) -> Result<Value> {
+    if name == "usbCapture" {
+        return live::usb_capture(Some((token, true)), args);
+    }
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     if t.id != token {
@@ -558,7 +570,7 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         "open" => {
             let mut list = tools();
             if let Some(all) = list.as_array_mut() {
-                scope_task_tools(all, t.practice.is_some(), t.live.is_some());
+                scope_task_tools(all, t.practice.is_some(), t.live.is_some(), t.has_usb());
             }
             return Ok(json!({"device":t.inspect(),"tools":list}));
         }
@@ -567,6 +579,7 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         "status" => {
             let mut status = t.view();
             status.as_object_mut().unwrap().remove("reportOptions");
+            status.as_object_mut().unwrap().remove("usb");
             hide_ranking_values(&mut status["tested"]);
             return Ok(status);
         }
@@ -678,15 +691,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若 inspect.live 存在，先看 live.captures，主動呼叫 capture 重複擷取已授權的完整報告，比對狀態變化，產生設定並用 replay 驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 比對廠商軟體重新整理電量時的重複請求與回覆。若 inspect.live 存在，先看 live.captures，主動呼叫 capture 重複擷取已授權的完整報告，比對狀態變化，產生設定並用 replay 驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若 inspect.live 存在，先看 live.captures，主动调用 capture 重复抓取已授权的完整报告，对比状态变化，生成配置并用 replay 验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 比对厂商软件刷新电量时的重复请求与回包。若 inspect.live 存在，先看 live.captures，主动调用 capture 重复抓取已授权的完整报告，对比状态变化，生成配置并用 replay 验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. When inspect.live is present, review live.captures, use capture to gather repeated authorized reports, compare state changes, draft a profile and verify with replay. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to compare repeated requests and replies during battery refreshes in the vendor app. When inspect.live is present, review live.captures, use capture to gather repeated authorized reports, compare state changes, draft a profile and verify with replay. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -794,6 +807,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             *slot = Some(t);
             return Ok(view);
         }
+        "usbCapture" => return live::usb_capture(None, data),
         "start" | "resume" => return start(data, action == "resume"),
         "state" => {
             let mut slot = guard()?;
@@ -981,6 +995,7 @@ mod matching_tests {
             );
             for term in [
                 "inspect.live",
+                "usbCapture",
                 "capture",
                 "notes",
                 "tested",
@@ -1022,6 +1037,7 @@ mod matching_tests {
                 "estimate",
                 "expect.level",
                 "expect.batteries[].status",
+                "usbCapture",
                 "query.bytes",
                 "source.reports",
                 "reportIndices",

@@ -3,12 +3,14 @@ import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Se
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
 import { local, type Profile, type Report } from "./multiProfile"
+import { UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
 
 export type Recipient = "builtin" | "client"
 export type LiveReports = {
   recipient: Recipient
   reports: number[]
   remaining: number
+  usb?: UsbSession | null
   captures: { seq: number; reports: number[]; hex: string[]; label: string; source: "read" | "query" }[]
 }
 type Device = {
@@ -18,6 +20,7 @@ type Device = {
   reportOptions?: Report[]
   profile: Profile | null
   live?: LiveReports | null
+  usb?: UsbCapability
 }
 
 const hex = (n: number, width = 4) => n.toString(16).toUpperCase().padStart(width, "0")
@@ -56,7 +59,7 @@ function Consent({ device, recipient, api, close, grant }: {
   recipient: Recipient
   api?: string
   close: () => void
-  grant: (ids: number[]) => void
+  grant: (ids: number[], usb: boolean) => void
 }) {
   const reports = device.reportOptions ?? []
   const interfaces = [...new Set(reports.map(collection))]
@@ -65,6 +68,8 @@ function Consent({ device, recipient, api, close, grant }: {
   const choices = (id: string) => reports.flatMap((r, i) => collection(r) === id ? [String(i)] : [])
   const [selected, setSelected] = useState(initial)
   const [ids, setIds] = useState(() => choices(initial).slice(0, 8))
+  const [observe, setObserve] = useState(false)
+  const usb = observe && device.usb?.available === true && device.usb.reason === "ready"
   const options = choices(selected)
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => { if (!open) close() }}>
@@ -73,7 +78,7 @@ function Consent({ device, recipient, api, close, grant }: {
           <Modal.Header>
             <Modal.Heading>{selectTitle()}</Modal.Heading>
           </Modal.Header>
-          <Modal.Body className="min-w-0 space-y-3 text-sm leading-6 [overflow-wrap:anywhere]">
+          <Modal.Body className="min-w-0 space-y-3 overflow-y-auto text-sm leading-6 [overflow-wrap:anywhere]">
             <div className="space-y-1">
               <strong><bdi>{device.name}</bdi></strong> · <code>{hex(device.vid)}:{hex(device.pid)}</code>
               <div className="text-xs text-muted">{recipientName(recipient)}{recipient === "builtin" && api && <> · <bdi>{api}</bdi></>}</div>
@@ -90,6 +95,7 @@ function Consent({ device, recipient, api, close, grant }: {
             {interfaces.length > 1 ? (
               <Select value={selected} onChange={(key) => {
                 if (typeof key !== "string" || key === selected) return
+                setObserve(false)
                 setSelected(key)
                 setIds(choices(key).slice(0, 8))
               }}>
@@ -117,15 +123,16 @@ function Consent({ device, recipient, api, close, grant }: {
                 ))}
               </div>
             </CheckboxGroup>
+            {device.usb && <UsbConsent capability={device.usb} selected={usb} change={setObserve} />}
             <p className="text-xs leading-5 text-muted">{local(
-              "允许 AI 主动抓取，合计最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
-              "允許 AI 主動擷取，合計最多 24 組。工作開始 30 分鐘後、暫停、結束或撤銷時失效。廠商查詢仍須逐次確認。",
-              "AI can capture up to 24 sets. Access expires 30 minutes after task creation or sooner if paused, ended or revoked. Each vendor query needs separate approval.",
+              "允许 AI 主动抓取完整报告，普通采样最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
+              "允許 AI 主動擷取完整報告，一般取樣最多 24 組。工作開始 30 分鐘後、暫停、結束或撤銷時失效。廠商查詢仍須逐次確認。",
+              "AI can capture up to 24 sets of full reports. Access expires 30 minutes after task creation or sooner if paused, ended or revoked. Each vendor query needs separate approval.",
             )}</p>
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
             <Button autoFocus variant="tertiary" onPress={close}>{t("取消")}</Button>
-            <Button isDisabled={!ids.length || ids.length > 8} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number))}>
+            <Button isDisabled={!ids.length || ids.length > 8} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number), usb)}>
               {local("授权本次任务", "授權本次工作", "Allow for this task")}
             </Button>
           </Modal.Footer>
@@ -161,7 +168,7 @@ function History({ live, options }: { live: LiveReports; options: Report[] }) {
   )
 }
 
-export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, capture, test }: {
+export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, capture, usbStarting, captureUsb, test }: {
   device: Device
   recipient: Recipient
   api?: string
@@ -170,9 +177,11 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
   queryOnly: boolean
   label: string
   setLabel: (text: string) => void
-  grant: (reports: number[], api?: string) => void
+  grant: (reports: number[], usb: boolean, api?: string) => void
   revoke: () => void
   capture: () => void
+  usbStarting: boolean
+  captureUsb: () => void
   test: () => void
 }) {
   const { reportOptions: options = [], live } = device
@@ -203,6 +212,9 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
           "默认只分享候选读数。AI 无法判断电量或充电状态时，可授权它读取所选报告的全部字节。",
           "預設只分享候選讀數。AI 無法判斷電量或充電狀態時，可授權它讀取所選報告的全部位元組。",
           "Only candidate readings are shared by default. If AI cannot identify battery levels or charging status, you can allow it to read the selected reports in full.",
+        )}{device.usb?.available && local(
+          " 也可单独勾选观察厂商软件的电量查询。", " 也可另外勾選觀察廠商軟體的電量查詢。",
+          " You can also opt in to observing battery queries from the vendor app.",
         )}{recipient === "builtin" && !api && local(
           " 请先配置内置 AI。", " 請先設定內建 AI。", " Configure built-in AI first.",
         )}</p>
@@ -215,7 +227,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
               {local("剩余组数", "剩餘組數", "Captures left")} {live.remaining} / 24
             </strong>
           </div>
-          {live.remaining > 0 && (
+          {(live.remaining > 0 || (live.usb?.remaining ?? 0) > 0) && (
             <div className="flex flex-wrap items-end gap-2">
               <TextField className="min-w-44 flex-1" value={label} onChange={setLabel} isDisabled={busy}>
                 <Label>{local("状态标注（可选）", "狀態標註（選填）", "State label (optional)")}</Label>
@@ -223,12 +235,12 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
                   "例如，刚插上充电线", "例如，剛接上充電線", "e.g. Just plugged in the charger",
                 )} />
               </TextField>
-              {!queryOnly && (
+              {live.remaining > 0 && !queryOnly && (
                 <Button size="sm" variant="secondary" isDisabled={busy} onPress={capture}>
                   <ScanLine size={15} />{local("抓取一组", "擷取一組", "Capture reports")}
                 </Button>
               )}
-              {query && (
+              {live.remaining > 0 && query && (
                 <Button size="sm" variant="secondary" isDisabled={busy} onPress={test}>
                   {local("核对查询并试读", "核對查詢並試讀", "Review and test")}
                 </Button>
@@ -249,6 +261,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
                   "AI can capture reports directly. You can also capture a baseline, change one condition, label it and capture again.",
                 )}</p>
           {!!live.captures.length && <History live={live} options={options} />}
+          {live.usb && <UsbControls usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
           <p>{local(
             "切换 AI 前请先撤销。撤销清除本机记录，已发送的数据无法收回。",
             "切換 AI 前請先撤銷。撤銷會清除本機紀錄，已傳送的資料無法收回。",
@@ -257,9 +270,9 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
         </>
       )}
       {!live && review && <Consent device={device} recipient={recipient} api={review.api}
-        close={() => setReview(undefined)} grant={(ids) => {
+        close={() => setReview(undefined)} grant={(ids, usb) => {
           setReview(undefined)
-          grant(ids, review.api)
+          grant(ids, usb, review.api)
         }} />}
     </Card>
   )

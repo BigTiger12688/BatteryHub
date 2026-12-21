@@ -4,12 +4,14 @@
 
 仅当 inspect.live 存在时，用户才授权了完整厂商报告。先看 live.captures，再按需调用 capture（count 为 1 到 3，reports 可选，限 live.reports 内 inspect.reports 的全局索引）。每组 hex 和 reports 一一对应，含报告 ID。重复采集排除噪声，按 label 对比各部件充电、断开和电量变化。证据不足时让用户做一次指定操作、标注并抓取，再继续分析。不得根据静止值猜协议。capture 不发厂商命令，source=query 是用户在桌面确认试读后已有的回包。只在本任务中验证，勿将回包写入 evidence、输出、日志或文件。未授权时仅用筛选后的 sample。
 
+仅在 live.usb 存在时用 usbCapture，durationMs 为 2000 至 10000，默认 5000，共 6 次。先查看 live.usb.traces。请用户打开厂商软件并仅刷新电量。对比空闲与刷新时的事件，按 ms 看先后。incoming=false 表示主机发出的 output 或 feature，true 表示设备回复。hex 含 ID。没有进程归属信息，不要把其他软件的流量当作厂商指令。提交新查询前要观察到至少两次完全相同的请求，每次都在超时内、下一条请求前收到 ID 和前缀一致的回复。用独立状态变化核实含义，仅把回复交给 replay。无法排除配置写入、配对、固件操作或动态命令时停止。不要重发抓到的命令。
+
 1. 先用已有的 inspect 数据，按需查 status 和 schema。先看 notes 中的协议依据和脱敏样例，再核对 candidate、evidence 和 tested。已有候选或试读时优先复核，避免重复提交。保留 componentKind、components 名称和顺序，可在同一 HID 接口上组合 1 到 8 个部件。通用 ruleExample 只示范格式。
 2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index、template 的 offsets 和 compose 仅适用于已确认的百分比字段。
 3. 其他单位用完整 profile。单个部件也在 source.batteries[] 设置 scale。percent 为实测百分比，bars 保留格数，state 用 states 映射离散码，estimate 仅限有依据的线性估算。保留 2/4、Low、~42% 的原意。电压未标定、状态码含义不明时不要猜。
 4. 独立核对工作状态。用 status 的 offset、mask、states 解析状态码，先掩码再右移。也可改用独立的 online、charge、full 位，两种方式互斥，均可另配 mute。最高档不证明充满。在线 0 有效，休眠、离线、错误、未知、未映射或 -1 均无有效电量。
 5. 跨报告时 source 是第 0 份，source.reports 按需追加 1 到 7 份，只填 type、reportId、length 和必要的 prefix、query。全部来自同一设备和接口，每份都要用到。部件的 report 默认 0，状态或标志可用自己的 report 覆盖部件来源。template.reportIndices 与 offsets 等长，按部件顺序填 inspect.reports 索引，首项等于 template.report。compose 自动分配配置内的报告编号。
-6. 只依据可靠协议配置厂商电量查询 query，禁止尝试未知指令。query.type 为 output 或 feature，query.bytes 需含 ID 和补零，核对 outputIds、outputLength 或 featureIds、featureLength。每个回包需有不含 ID 的非空 prefix。完全相同的请求可共用一次发送，用 ID 或前缀区分 input 回包。独立查询 timeoutMs 合计最多 1400。3547:0411 仅用内置 ruleExample 的 HEART_GET，禁止套用到 0412。
+6. 只依据可靠协议或经重复抓取及对照验证的读数配置厂商电量查询 query，禁止尝试未知指令。query.type 为 output 或 feature，query.bytes 需含 ID 和补零，核对 outputIds、outputLength 或 featureIds、featureLength。每个回包需有不含 ID 的非空 prefix。完全相同的请求可共用一次发送，用 ID 或前缀区分 input 回包。独立查询 timeoutMs 合计最多 1400。3547:0411 仅用内置 ruleExample 的 HEART_GET，禁止套用到 0412。
 7. 先 validate。用 replay 验证已授权的采样、公开或合成样例，每批最多 8 组，frames[].hex 为单个十六进制串或按配置顺序排列的完整回包字符串数组。核对 expect.percent、非百分比用 expect.level、各部件用 expect.batteries[].status。回放不能证明实测。用 propose 提交 profile 或 index 之一，并附 evidence 写明字段和查询指令依据。
 8. 被动规则成功提交后 test 一次。含 query 时停止，由用户在 BatteryHub 核对完整指令并试读。requiresConfirmation 表示待确认，cached 表示既有试读，均非新实测。用户操作后查 status 和 audit，后者只能比对百分比参考。不得代用户确认或启用。
 9. 缺证据时停止，指出最少还需的一项资料或操作。用用户语言简述各部件读数、状态、依据、未验证项和下一步。

@@ -1,6 +1,8 @@
 //! An opt-in desktop capability. Neither the grant nor the reports are part
 //! of the persisted Draft. Each sink is authorized separately.
 use super::*;
+mod traffic;
+pub(super) use traffic::usb_capture;
 
 const SELECT: &str = "请选择同一接口的 1 到 8 份报告。";
 const DENIED: &str = "请先在桌面授权所选报告。";
@@ -16,6 +18,7 @@ pub(super) struct Live {
     selected: Vec<usize>,
     endpoint: Option<String>,
     captures: Vec<Value>,
+    usb: Option<traffic::Usb>,
 }
 
 fn selection(data: &Value) -> Result<Vec<usize>> {
@@ -67,8 +70,12 @@ fn label(data: &Value) -> Result<&str> {
 
 impl Live {
     fn view(&self) -> Value {
-        json!({"recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
-            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures})
+        let mut value = json!({"recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
+            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures});
+        if let Some(usb) = &self.usb {
+            value["usb"] = usb.view();
+        }
+        value
     }
 
     fn requested(&self, data: &Value) -> Result<(Vec<usize>, usize)> {
@@ -193,6 +200,15 @@ impl Task {
             }
             _ => return Err(DENIED.into()),
         };
+        let usb = match data.get("usb") {
+            None | Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => match custom::usb_status() {
+                "ready" => Some(traffic::Usb::default()),
+                "access" => return Err("USBPcap 需要管理员权限。".into()),
+                _ => return Err("未检测到 USBPcap 驱动。".into()),
+            },
+            _ => return Err(DENIED.into()),
+        };
         let selected = selection(&data["reports"])?;
         validate_selection(&self.draft.target, &selected)?;
         let binding = custom::CaptureBinding::bind(self.draft.target.clone(), selected.clone())?;
@@ -202,6 +218,7 @@ impl Task {
             selected,
             endpoint,
             captures: vec![],
+            usb,
         });
         Ok(())
     }

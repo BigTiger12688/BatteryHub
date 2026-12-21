@@ -26,6 +26,7 @@ import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
 import { Profiles } from "./Profiles"
+import type { UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, tokenChanged, queryDisclosure, type LiveReports } from "./CapturePanel"
 import { formatName, AISettings, service, type Service } from "./AI"
 
@@ -36,6 +37,7 @@ type Job = Device & {
   reports: number
   reportOptions?: Report[]
   live?: LiveReports | null
+  usb?: UsbCapability
   samples: number
   references: number[]
   components?: string[]
@@ -469,13 +471,14 @@ function Session({
   const [preview, setPreview] = useState("")
   const [model, setModel] = useState<Service>()
   const [configure, config] = useState(false)
-  const blocked = !!busy || revoking
+  const blocked = !!busy || revoking || !!job.live?.usb?.running
   const querying = hasQuery(job.profile)
   const shareTrial = sharesQuery(job) && (job.live?.remaining ?? 0) > 0
-  function grant(reports: number[], baseUrl?: string) {
+  function grant(reports: number[], usb: boolean, baseUrl?: string) {
     void run("grantCapture", async () => {
       await task("grantCapture", {
         recipient, reports, confirm: true,
+        ...(usb ? { usb: true } : {}),
         ...(recipient === "builtin" ? { baseUrl } : {}),
       })
       permission.current++
@@ -503,10 +506,16 @@ function Session({
       setRevoking(false)
     }
   }
-  function capture() {
-    void run("capture", async () => {
-      await task("capture", { label: label.trim() })
-      setLabel("")
+  function capture(name: "capture" | "usbCapture") {
+    const current = permission.current
+    void run(name, async () => {
+      try {
+        await task(name, { label: label.trim(), ...(name === "usbCapture" ? { durationMs: 5000 } : {}) })
+        setLabel("")
+      } catch (e) {
+        // A revoked capture may finish after the task code has already changed.
+        if (permission.current === current) throw e
+      }
     })
   }
   // This receiver never yields a passive battery sample to compare against.
@@ -710,7 +719,9 @@ function Session({
           setLabel={setLabel}
           grant={grant}
           revoke={() => void revoke()}
-          capture={capture}
+          capture={() => capture("capture")}
+          captureUsb={() => capture("usbCapture")}
+          usbStarting={busy === "usbCapture"}
           test={() => request(false)}
         />
       )}

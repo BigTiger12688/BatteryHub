@@ -58,7 +58,7 @@ In **Custom devices**, select your unrecognized receiver, choose **Auto-detect**
 
 1. Open **Full reports → Select reports**. Pick 1–8 reports from one vendor HID interface. Check the recipient and select **Allow for this task**.
 2. Enter an observation such as “Mouse 68%, unplugged” in **State label (optional)**. Choose **Capture reports**, then **View captures**. Plug the charger in yourself, check that the same receiver is still in use and label another capture.
-3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If the device needs a known vendor query, review and approve a live test before AI receives an authorized reply. Never try an unknown command. Enabling monitoring requires separate confirmation.
+3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If only the vendor app can refresh the level, you can separately allow traffic observation. Review and approve a test before BatteryHub sends a fixed query. Monitoring requires separate confirmation.
 
 **Who receives the reports?** Only your selected recipient. Built-in AI sends reports to your configured provider. An external client may forward them. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor data can still contain device identifiers.
 
@@ -98,9 +98,16 @@ For offline testing, supply complete data from a single poll, main report first,
 
 ### What if the receiver needs a query first?
 
-Some receivers only return battery levels after a fixed request. Confirm the request and response format with the manufacturer. Ask AI for a profile with `query` and replay known responses offline. Neither importing nor simulation sends commands.
+Some receivers return a level only after a fixed command. If you have the protocol, ask AI to verify it and prepare a profile with `query`. If only the vendor app can refresh the level, try observing a possible request.
 
-**Check the request first.** Verify the model, interface, command bytes and interval before approving a test in the desktop app. Monitoring repeats the request periodically. A valid format does not establish safety. Decline unknown requests and anything that changes settings, pairs, resets or updates firmware.
+1. Under **Built-in AI** or **My AI client**, open **Full reports → Select reports**. If the optional Windows filter driver is missing, select **USBPcap website** to install it yourself. You may need to restart Windows and run BatteryHub as administrator. Ordinary reads work without it.
+2. Select the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Revoke any existing grant first. Copy a new prompt for an external client.
+3. Open the vendor app’s battery page. Enter “Idle” as the label and select **Capture vendor traffic**. Leave everything alone for five seconds. Repeat once. Then label the actual level and capture twice more. Within five seconds of starting each capture, switch to the vendor app and refresh the battery level once. You can change just the charging state and capture again.
+4. Expand **Vendor traffic**. Ask AI to compare idle and refresh traffic, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
+
+**You and AI share six traffic captures.** Manual captures last five seconds. AI can request 2–10 seconds. The driver may see other traffic on the receiver and cannot identify the sending program. Only filtered vendor commands and selected replies go to the authorized recipient. They may include identifiers. BatteryHub keeps traffic in task memory. Fixed query bytes stay in the profile. Check them before sharing.
+
+**Repetition alone cannot establish safety.** Verify the purpose, model, interface, bytes and interval before selecting **Review and test**. Check again after the level changes and enable periodic monitoring separately once verified. Decline unknown requests and anything that changes settings, pairs, resets or updates firmware.
 
 ### What if I only see bars or text?
 

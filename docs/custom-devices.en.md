@@ -12,6 +12,7 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | What you have | Where to start |
 | --- | --- |
 | An unlisted receiver whose reports you want AI to compare | [Let AI capture device reports](#let-ai-capture-device-reports) |
+| The vendor app can refresh the level, but direct reads fail and no protocol is published | [Observe a vendor battery query](#observe-a-vendor-battery-query) |
 | You want to choose your own parts and see sample readings | [Build your own set of parts](#build-your-own-set-of-parts) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
 | Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
@@ -24,7 +25,7 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
 
 > [!IMPORTANT]
-> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If the receiver needs a command first, check the manufacturer’s battery protocol. This USB workflow excludes Bluetooth-only devices. When an Input snapshot fails, Full reports can briefly wait for an incoming event on a vendor-only interface. Infrequent events may be missed during capture and monitoring.
+> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If it needs a command first, consult the vendor protocol or observe traffic during a battery refresh. This USB workflow excludes Bluetooth-only devices. When an Input snapshot fails, Full reports can briefly wait for an incoming event on a vendor-only interface. Infrequent events may be missed during capture and monitoring.
 
 ## Let AI capture device reports
 
@@ -32,12 +33,27 @@ Find the receiver under **Custom devices → Choose device**. Select **Auto-dete
 
 > **Check the recipient before granting access.** Built-in AI sends authorized reports to your configured model provider, which may charge for the request. An external client may forward them to its own provider. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor reports can still contain device identifiers. Select only what you need.
 
-1. **Choose reports.** Open **Full reports → Select reports**. Pick 1–8 vendor HID reports on one interface. Check the device, recipient and report IDs, then choose **Allow for this task**. Only the selected recipient gets full reports. Granting access changes the task code, so copy a fresh prompt for an external client.
+1. **Choose reports.** Open **Full reports → Select reports**. Pick 1–8 vendor HID reports on one interface. To [observe vendor traffic](#observe-a-vendor-battery-query), opt in separately here. Check the device, recipient and report IDs, then choose **Allow for this task**. Only the selected recipient gets full reports. Granting access changes the task code, so copy a fresh prompt for an external client.
 2. **Label an observation.** If the manufacturer’s app shows your mouse at 68% and unplugged, enter “Mouse 68%, unplugged” in **State label (optional)**. Select **Capture reports**, then **View captures**. A label takes one line of up to 80 characters and leaves the reading unchanged.
 3. **Change one condition.** Plug in the charger yourself. Check that the same wireless receiver is still reporting, then label and capture another set. You can also wait for a real change in battery level. AI can request multiple Input or Feature snapshots and compare bits. You handle physical changes such as plugging in cables, waking a device or switching it off.
-4. **Check the result.** Ask AI to replay the captured reports with its proposed profile, then test the device. If a vendor request is needed, use only a documented battery query. Allowing full reports does not send a command. Review the bytes and approve the test before AI receives any authorized reply. Never guess a command. Verify each part’s reading and state before separately enabling monitoring.
+4. **Check the result.** Ask AI to replay the received reports offline. If BatteryHub needs to send a fixed command, verify that it only requests battery or status information. Review its bytes before approving a one-time test. Allowing full reports does not send this command. Check each part’s reading and state before separately enabling monitoring.
 
 BatteryHub keeps up to 24 sets of full reports in memory for the current task, which lasts at most 30 minutes. **Revoke access** stops sharing and changes the task code. Revoke access and grant it again if you switch assistants or change the built-in AI service URL. Copy a fresh prompt to continue with an external client. Revocation cannot recall data already sent to a provider or client.
+
+## Observe a vendor battery query
+
+**The vendor app shows a level on refresh, but direct reads come up empty?** The receiver may expect a command first. Even without a published protocol, AI can compare idle traffic with a battery refresh to identify a possible request and reply. Skip this step if direct reads work.
+
+1. **Prepare the driver.** Install the optional Windows filter driver from the [USBPcap website](https://desowin.org/usbpcap/). BatteryHub never installs it automatically. You may need to restart Windows and run BatteryHub as administrator.
+2. **Grant separate access.** Stop any comparison with the vendor app window and revoke any earlier grant for snapshots. In **Auto-detect**, choose an assistant and open **Full reports → Select reports**. Select the reports likely to contain battery data. Check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
+3. **Record an idle baseline.** Open the vendor app’s battery page. Enter “Mouse 68%, idle” in **State label (optional)** and select **Capture vendor traffic**. Leave the device and app alone for five seconds. Repeat to identify background messages.
+4. **Refresh twice.** Change the label to “Mouse 68%, refresh”. Each time you select **Capture vendor traffic**, **switch to the vendor app and refresh the battery level once within five seconds**. Expand **Vendor traffic** to compare computer requests (`OUT`) with device replies (`IN`). If possible, change one condition, such as charging only the mouse. Check that it still uses the same receiver, label the new state and capture again.
+5. **Ask AI to verify the evidence.** Look for requests tied to refreshes and fields that track actual readings. Replay only `IN` replies from the same round offline. While traffic access is active, each fixed query AI proposes needs at least two identical transmissions, each followed by a matching reply. Repetition alone cannot establish safety. If the purpose is unclear, stop and ask the manufacturer.
+6. **Test the query.** Observation never resends a command. Check its purpose, receiver, bytes and polling interval before choosing **Review and test**. Compare the result with the vendor app and check again after the battery level changes. Select **Confirm and monitor** only when the readings and states agree. Monitoring will repeat the query periodically.
+
+**Limits and privacy.** You and the selected AI share six traffic captures, separate from the 24 report snapshots. Manual captures last five seconds. AI can request 2–10 seconds. The driver may see other traffic at the chosen receiver’s USB address and cannot identify the sending process. BatteryHub shares only filtered vendor commands on that interface (Output or Set Feature) and selected replies (Input or Get Feature) with the authorized recipient. It handles HID interrupt transfers and `GET_REPORT` or `SET_REPORT`. Audio, ordinary keyboard and pointer data and mixed input reports are excluded. Messages can contain identifiers. Built-in AI sends them to your configured provider. An external client may forward them.
+
+**No matching events?** Confirm the vendor app is using this receiver and check the interface and report IDs. The app may show cached data, or the device may use a different protocol. Never guess commands, change settings or try firmware updates to find a query. Dynamic handshakes and multi-step requests may need a dedicated driver.
 
 ## Test without hardware
 
@@ -219,7 +235,7 @@ $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdi
 
 - Place the request in `source.query` or the corresponding `source.reports[].query`. Choose `output` or `feature` for its `type`. Supply all 2–256 bytes as decimal numbers in `bytes`, including the request ID and required padding. The reply still uses `input` or `feature` and must specify a fixed `prefix` after its ID.
 - `timeoutMs` defaults to 500 and accepts 100–1000. If one request produces several replies, repeat the identical query and timeout on each. The sum for distinct requests must stay within 1400 ms per poll.
-- **Only use documented battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Dynamic handshakes and multi-step protocols need a dedicated driver.
+- **Use only verified battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Dynamic handshakes and multi-step protocols need a dedicated driver.
 
 ## Compare individual parts
 
@@ -278,7 +294,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 ### Share a profile you tested
 
 1. Open **Custom devices → My rules**. Select **Copy profile** beside the device you tested. Copy one profile at a time and keep the interface details in `source`.
-2. Review the copy in a local text editor. Replace personal names and account details in device and part names with generic labels. Remove serial numbers, device addresses, local paths and keys. Keep your full `profiles.json` private. Do not upload logs, executables, scripts or archives.
+2. Review the copy in a local text editor. Replace personal names and account details in device and part names with generic labels. Remove serial numbers, device addresses, local paths and keys. A query profile keeps `query.bytes`. If the bytes include identifiers or private data, keep the profile private. Never edit request bytes just to anonymize them. Keep your full `profiles.json` private. Do not upload logs, executables, scripts or archives.
 3. Sign in to GitHub and select [Share my profile](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell). Put the brand, model and connection in the title. Fill in the interface details, readings you verified and any untested features. Paste the single JSON object and review it before posting. Your GitHub username is public on the post. Sharing does not automatically add the profile to the official library.
 
 ## Import one profile
@@ -379,7 +395,7 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 | Report ID `source.reportId` | Report to read on the chosen interface | Use an ID declared by the device, such as `01`. If the device uses unnumbered reports, put `00` in byte 0. |
 | Report length `source.length` | Full length Windows provides for this report type | Filled in from the device. Use 2–256 bytes, including byte 0 and any trailing zero padding. |
 | Additional reports `source.reports` | Combine replies on one interface | Optionally list 1–7 more. See [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports). |
-| Fixed request `query` | Request a specific battery or status reply | Optional. Use only for a documented protocol when direct reads are insufficient. |
+| Fixed request `query` | Request a specific battery or status reply | Optional. Use only for a verified query when direct reads are insufficient. |
 
 ### Multi-part fields
 
@@ -445,6 +461,6 @@ Some specifications describe only the payload and list the report ID separately.
 
 BatteryHub stores up to 64 personal rules in `%LOCALAPPDATA%\BatteryHub-Rust\profiles.json`. Use **Import profile** for downloaded files. Never overwrite the local file with a download. Before sharing a single profile, check its custom name for personal information.
 
-You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields, reference percentages and notes. Keep the full data directory private. Full reports are excluded from paused task data.
+You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields, reference percentages and notes. Keep the full data directory private. Full reports and vendor traffic stay in task memory and are excluded from paused task data. Fixed query bytes are saved with the profile.
 
 Profiles cannot run scripts. Importing and offline replay send no requests. Review a query in the desktop app before a live test. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Only the authorized recipient can access the selected replies through **Full reports**.

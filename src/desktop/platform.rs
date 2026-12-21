@@ -156,6 +156,10 @@ pub(super) fn help_reference(topic: &str) -> io::Result<()> {
     open_page(url)
 }
 
+pub(super) fn usbpcap() -> io::Result<()> {
+    open_page("https://desowin.org/usbpcap/")
+}
+
 pub(super) fn tutorial() -> io::Result<()> {
     open_page(TUTORIAL)
 }

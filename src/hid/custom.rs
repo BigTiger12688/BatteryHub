@@ -18,7 +18,7 @@ use std::{
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
-pub(crate) use assistant::capture::{CaptureBinding, captured_test};
+pub(crate) use assistant::capture::{CaptureBinding, captured_test, usb_status};
 mod catalog;
 mod lab;
 mod layout;
@@ -956,6 +956,13 @@ impl Drop for Sampling {
 /// Keep one outstanding OS operation at most. A stalled synchronous HID driver
 /// cannot block the desktop, schedule duplicate requests or monopolise a lock.
 fn bounded<T: Send + 'static>(f: impl FnOnce(&HidApi) -> Result<T> + Send + 'static) -> Result<T> {
+    bounded_for(Duration::from_millis(1800), f)
+}
+
+fn bounded_for<T: Send + 'static>(
+    timeout: Duration,
+    f: impl FnOnce(&HidApi) -> Result<T> + Send + 'static,
+) -> Result<T> {
     static BUSY: AtomicBool = AtomicBool::new(false);
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("正在读取设备，请稍后重试".into());
@@ -978,8 +985,7 @@ fn bounded<T: Send + 'static>(f: impl FnOnce(&HidApi) -> Result<T> + Send + 'sta
             let _ = tx.send(result);
         })
         .map_err(|e| e.to_string())?;
-    rx.recv_timeout(Duration::from_millis(1800))
-        .map_err(|_| "设备读取超时")?
+    rx.recv_timeout(timeout).map_err(|_| "设备读取超时")?
 }
 
 /// Return one entry for every enabled device, including an explicit offline

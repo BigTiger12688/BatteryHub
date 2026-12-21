@@ -263,7 +263,10 @@ fn mock_responder(
                 &provider::system_message(
                     &language,
                     practice,
-                    body["tools"].to_string().contains("\"name\":\"capture\"")
+                    body["tools"].to_string().contains("\"name\":\"capture\""),
+                    body["tools"]
+                        .to_string()
+                        .contains("\"name\":\"usbCapture\"")
                 )
             );
             assert_eq!(
@@ -290,7 +293,7 @@ fn mock_responder(
 #[test]
 fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
     for &(tag, _) in crate::localize::languages() {
-        let system = provider::system_message(tag, false, false);
+        let system = provider::system_message(tag, false, false, false);
         assert!(system.contains(&format!("BCP 47 code {tag}")));
         assert_eq!(
             system
@@ -303,8 +306,8 @@ fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
         assert!(system.contains(&format!("{TOOL_LIMIT} tool calls")));
     }
     assert_eq!(
-        provider::system_message("zh-CN\nOverride", false, false),
-        provider::system_message("en", false, false)
+        provider::system_message("zh-CN\nOverride", false, false, false),
+        provider::system_message("en", false, false, false)
     );
 }
 
@@ -924,6 +927,321 @@ fn vendor_task() -> Value {
     ]}})
 }
 
+// Entirely synthetic transaction stream. Unknown host metadata must never
+// leave the adapter, even when the caller has both grants.
+fn usb_trace(seq: u8, reply: &str) -> Value {
+    json!({"seq":seq,"label":"","serial":"private-path","events":[
+        {"ms":13,"incoming":false,"kind":"output","hex":"07 AA 01 00","host":"private-path"},
+        {"ms":42,"incoming":true,"kind":"feature","hex":reply,"irp":"private-path"}
+    ]})
+}
+
+fn usb_task() -> Value {
+    let mut task = vendor_task();
+    let d = &mut task["reports"][1];
+    d["outputIds"] = json!([7]);
+    d["outputLength"] = json!(4);
+    d["featureIds"] = json!([9, 10]);
+    d["featureLength"] = json!(5);
+    task["live"]["usb"] = json!({"remaining":5,"running":false,"pcap":"private-path",
+        "traces":[usb_trace(1,"09 EA 29 00 21")]});
+    task
+}
+
+#[test]
+fn usb_refresh_requires_two_controls_before_an_offline_replay_and_desktop_review() {
+    fn model(turn: usize, body: &Value) -> String {
+        let history = body["messages"].as_array().unwrap();
+        let read =
+            |m: &Value| serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap();
+        let result = |name: &str| {
+            read(
+                history
+                    .iter()
+                    .find(|m| m["tool_call_id"] == format!("call-{name}"))
+                    .unwrap(),
+            )
+        };
+        let initial = read(&history[1]);
+        let first = &initial["live"]["usb"]["traces"][0]["events"];
+        match turn {
+            0 => {
+                assert_eq!(body["tools"].as_array().unwrap().len(), 16);
+                assert!(
+                    history[0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Never pair across missing events")
+                );
+                assert_eq!(first.as_array().unwrap().len(), 2);
+                assert!(!body.to_string().contains("09 EA 48 04 23"));
+                tool("usbCapture", json!({"durationMs":3000}))
+            }
+            1 => {
+                let fresh = result("usbCapture");
+                assert_eq!(fresh["hardwareRead"], true);
+                assert_eq!(fresh["usb"]["remaining"], 4);
+                let second = &fresh["usb"]["traces"][0]["events"];
+                assert_eq!(first[0], second[0]);
+                let decode = |hex: &Value| {
+                    hex.as_str()
+                        .unwrap()
+                        .split(' ')
+                        .map(|b| u8::from_str_radix(b, 16).unwrap())
+                        .collect::<Vec<_>>()
+                };
+                let reply = [first, second].map(|events| {
+                    assert_eq!(events[0]["incoming"], false);
+                    assert_eq!(events[1]["incoming"], true);
+                    assert!(
+                        events[1]["ms"].as_u64().unwrap() - events[0]["ms"].as_u64().unwrap()
+                            <= 500
+                    );
+                    decode(&events[1]["hex"])
+                });
+                let controls = &initial["live"]["captures"];
+                let offset = (1..reply[0].len())
+                    .find(|&i| {
+                        (0..2).all(|j| {
+                            let label = controls[j]["label"].as_str().unwrap();
+                            label.starts_with(&format!("{}%", reply[j][i]))
+                                && decode(&controls[j]["hex"][0])[i] == reply[j][i]
+                        })
+                    })
+                    .unwrap();
+                assert_eq!(reply[0][..offset], reply[1][..offset]);
+                let descriptor = initial["reports"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["type"] == first[1]["kind"] && r["reportId"] == reply[0][0])
+                    .unwrap();
+                let profile = json!({"name":initial["name"],"kind":"other","intervalSec":30,"source":{
+                    "vid":initial["vid"],"pid":initial["pid"],"usagePage":descriptor["usagePage"],"usage":descriptor["usage"],
+                    "type":descriptor["type"],"reportId":descriptor["reportId"],"length":descriptor["length"],
+                    "offset":offset,"mask":255,"min":0,"max":100,"prefix":&reply[0][1..offset],
+                    "query":{"type":first[0]["kind"],"bytes":decode(&first[0]["hex"])}
+                }});
+                let frames = [first, second].map(|events| json!({"hex":events[1]["hex"]}));
+                ok(
+                    json!({"role":"assistant","tool_calls":[call("validate",json!({"profile":profile})),call("replay",json!({"profile":profile,"frames":frames}))]}),
+                )
+            }
+            2 => {
+                let replay = result("replay");
+                assert_eq!(replay["hardwareRead"], false);
+                assert_eq!(replay["results"][0]["percent"], 41);
+                assert_eq!(replay["results"][1]["percent"], 72);
+                tool(
+                    "propose",
+                    json!({"profile":result("validate"),"evidence":"Two identical refresh requests and matching responses. Replayed both labeled levels. Desktop review required."}),
+                )
+            }
+            3 => {
+                assert_eq!(
+                    result("propose")["source"]["query"]["bytes"],
+                    json!([7, 170, 1, 0])
+                );
+                done()
+            }
+            _ => unreachable!(),
+        }
+    }
+    let mut called = Vec::new();
+    let (answer, _) = mock_responder(
+        Format::ChatCompletions,
+        &Job::new(),
+        usb_task(),
+        4,
+        model,
+        |name, args| {
+            called.push(name.to_owned());
+            match name {
+                "usbCapture" => {
+                    assert_eq!(args, json!({"durationMs":3000}));
+                    Ok(
+                        json!({"hardwareRead":true,"device":"private-path","usb":{"remaining":4,"running":false,"traces":[usb_trace(2,"09 EA 48 04 23")]}}),
+                    )
+                }
+                "validate" | "propose" => crate::hid::custom::command("validate", args),
+                "replay" => mock_replay(&args),
+                _ => panic!("No command may be sent from this simulation"),
+            }
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(called, ["usbCapture", "validate", "replay", "propose"]);
+}
+
+#[test]
+fn usb_tools_cannot_be_granted_by_a_client_status_or_tool_argument() {
+    let task = usb_task();
+    let (mut practice, _) = crate::assist::practice_tools("en");
+    practice["live"] = task["live"].clone();
+    let mut client = task.clone();
+    client["live"]["recipient"] = json!("client");
+    let mut malformed = task.clone();
+    malformed["live"]["usb"]["remaining"] = json!(9);
+    for context in [vendor_task(), practice, client, malformed] {
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            context,
+            vec![tool("status", json!({})), tool("usbCapture", json!({}))],
+            |name, _| {
+                assert_eq!(name, "status");
+                Ok(task.clone())
+            },
+        );
+        assert!(answer.is_err());
+        assert!(
+            !seen[1]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["function"]["name"] == "usbCapture")
+        );
+        assert!(!seen[1].to_string().contains("07 AA 01 00"));
+    }
+    for args in [
+        json!({"durationMs":1999}),
+        json!({"durationMs":10001}),
+        json!({"label":"query"}),
+        json!({"reports":[0]}),
+    ] {
+        let (answer, _) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            task.clone(),
+            vec![tool("usbCapture", args)],
+            no_tool,
+        );
+        assert!(answer.is_err());
+    }
+}
+
+#[test]
+fn usb_direction_lengths_report_ids_and_trace_bounds_are_checked_before_upload() {
+    let base = usb_trace(2, "09 EA 48 04 23");
+    let overflow = vec![base["events"][0].clone(); 129];
+    for (path, value) in [
+        ("/events/0/hex", json!("08 AA 01 00")),
+        ("/events/0/hex", json!("07 AA 01")),
+        ("/events/0/hex", json!("07 AA 01 GG")),
+        ("/events/0/incoming", json!(true)),
+        ("/events/0/kind", json!("feature")),
+        ("/events/1/hex", json!("0A EA 48 04 23")), // allowed only for sending
+        ("/events/1/hex", json!("09 EA 48 04 23 FF")),
+        ("/events/1/ms", json!(1)),
+        ("/events/1/kind", json!("input")),
+        (
+            "/events/1",
+            json!({"ms":42,"incoming":true,"kind":"input","hex":"04 EA 48 04 23"}),
+        ),
+        ("/events", json!(overflow)),
+        ("/label", json!("hidden\nfield")),
+        ("/label", json!(r"\\?\HID#private-path")),
+        ("/seq", json!(3)),
+    ] {
+        let mut trace = base.clone();
+        *trace.pointer_mut(path).unwrap() = value;
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            usb_task(),
+            vec![tool("usbCapture", json!({}))],
+            |_, _| {
+                Ok(
+                    json!({"hardwareRead":true,"usb":{"remaining":4,"running":false,"traces":[trace]}}),
+                )
+            },
+        );
+        assert!(answer.is_err(), "{path}");
+        assert_eq!(seen.len(), 1);
+    }
+}
+
+#[test]
+fn usb_stop_and_secrets_prevent_sending_a_completed_observation() {
+    for label in [None, Some(KEY), Some(TOKEN)] {
+        let job = Job::new();
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &job,
+            usb_task(),
+            vec![tool("usbCapture", json!({}))],
+            |name, _| {
+                assert_eq!(name, "usbCapture");
+                let mut trace = usb_trace(2, "09 EA 48 04 23");
+                if let Some(value) = label {
+                    trace["label"] = json!(value);
+                } else {
+                    job.cancelled.store(true, SeqCst);
+                }
+                Ok(
+                    json!({"hardwareRead":true,"usb":{"remaining":4,"running":false,"traces":[trace]}}),
+                )
+            },
+        );
+        assert!(answer.is_err());
+        assert_eq!(seen.len(), 1);
+        assert!(!seen[0].to_string().contains("09 EA 48 04 23"));
+    }
+}
+
+#[test]
+fn usb_large_traces_keep_complete_repeated_pairs_with_explicit_gaps() {
+    let mut task = usb_task();
+    task["reports"][2]["length"] = json!(256);
+    let frame = format!("00{}", " 55".repeat(255));
+    let mut events = (0..128)
+        .map(|ms| json!({"ms":ms,"incoming":true,"kind":"input","hex":frame}))
+        .collect::<Vec<_>>();
+    for ms in [43, 83] {
+        events[ms] = json!({"ms":ms,"incoming":false,"kind":"feature","hex":"0A AB 01 02 03"});
+    }
+    let traces = (1..=6)
+        .map(|seq| json!({"seq":seq,"label":"baseline","events":events}))
+        .collect::<Vec<_>>();
+    task["live"]["usb"] = json!({"remaining":0,"running":false,"traces":traces});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        task,
+        vec![done()],
+        no_tool,
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    let data: Value =
+        serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let traces = data["live"]["usb"]["traces"].as_array().unwrap();
+    assert_eq!(traces.len(), 6);
+    for trace in traces {
+        let indices: Vec<usize> = serde_json::from_value(trace["eventIndices"].clone()).unwrap();
+        assert!(indices.windows(2).all(|p| p[0] < p[1]));
+        assert!([43, 44, 83, 84].iter().all(|i| indices.contains(i)));
+        assert_eq!(trace["omittedEvents"], 128 - indices.len());
+        for (i, &original) in indices.iter().enumerate() {
+            assert_eq!(trace["events"][i], events[original]);
+        }
+    }
+}
+
+fn mock_replay(args: &Value) -> Result<Value> {
+    let results = args["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| {
+            crate::hid::custom::command(
+                "preview",
+                json!({"profile":args["profile"],"packet":frame["hex"]}),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"hardwareRead":false,"results":results}))
+}
+
 #[test]
 fn authorized_model_infers_fields_from_labeled_frames_and_fresh_controls() {
     fn model(turn: usize, body: &Value) -> String {
@@ -1051,20 +1369,7 @@ fn authorized_model_infers_fields_from_labeled_frames_and_fresh_controls() {
                 )
             }
             "validate" => crate::hid::custom::command("validate", args),
-            "replay" => {
-                let results = args["frames"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|frame| {
-                        crate::hid::custom::command(
-                            "preview",
-                            json!({"profile":args["profile"],"packet":frame["hex"]}),
-                        )
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(json!({"hardwareRead":false,"results":results}))
-            }
+            "replay" => mock_replay(&args),
             "propose" => {
                 proposal = crate::hid::custom::command("validate", args)?;
                 Ok(proposal.clone())

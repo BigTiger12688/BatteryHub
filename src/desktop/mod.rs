@@ -403,6 +403,7 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             .map_err(|e| e.to_string())?,
         "helpOnline" => platform::help_online(data["locale"].as_str().unwrap_or("en"))
             .map_err(|e| e.to_string())?,
+        "usbpcap" => platform::usbpcap().map_err(|e| e.to_string())?,
         "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
         "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
         "clear" => {

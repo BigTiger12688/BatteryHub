@@ -1,6 +1,9 @@
 //! Grant-bound snapshots. Resolve indexes against the same descriptor list on
 //! every operation. The private device path never leaves this module.
 use super::*;
+use std::sync::Arc;
+mod transport;
+mod wire;
 
 const NO_SNAPSHOT: &str = "当前报告无法直接读取，请在桌面确认查询后试读。";
 const STALE: &str = "设备接口已变化或存在同型号设备，请重新选择。";
@@ -223,4 +226,181 @@ pub(crate) fn captured_test(
         Instant::now() + Duration::from_millis(1650),
         Some((grant, output)),
     )
+}
+
+pub(crate) fn usb_status() -> &'static str {
+    transport::status()
+}
+
+impl CaptureBinding {
+    // Check collection identity on both sides of the time window. An extra
+    // collection on the same USB interface may share endpoints. Its report
+    // IDs must never leak into a vendor trace.
+    fn usb_scope(&self, api: &HidApi) -> Result<(u8, Vec<wire::Permit>)> {
+        let inv = inventory(api, &self.target)?;
+        let info = channel(api, self.pair, self.collection)?;
+        let interface = match info.interface_number() {
+            -1 => u8::MAX, // Only accepted for a single, non-boot HID interface.
+            n @ 0..=254 => n as u8,
+            _ => return Err(STALE.into()),
+        };
+        let desc = Descriptor::open(info).ok_or(STALE)?;
+        if info.path().to_bytes() != self.path
+            || info.release_number() != self.release
+            || desc.release != self.release
+        {
+            return Err(STALE.into());
+        }
+        let mut permits = Vec::new();
+        for &index in &self.selected {
+            let r = inv.reports.get(index).ok_or(STALE)?;
+            if !desc.safe_ids(r.ty()).contains(&r.report_id) {
+                return Err(STALE.into());
+            }
+            permits.push(wire::Permit {
+                kind: r.mode,
+                id: r.report_id,
+                length: r.length,
+            });
+        }
+        for (kind, ty, length) in [
+            ("output", HidP_Output, desc.caps.OutputReportByteLength),
+            ("feature", HidP_Feature, desc.caps.FeatureReportByteLength),
+        ] {
+            if !(2..=256).contains(&length) {
+                continue;
+            }
+            for id in desc.safe_ids(ty) {
+                if !permits.iter().any(|p| p.kind == kind && p.id == id) {
+                    permits.push(wire::Permit { kind, id, length });
+                }
+            }
+        }
+        for other in api.device_list().filter(|c| {
+            same(c, self.pair)
+                && c.interface_number() == info.interface_number()
+                && c.path() != info.path()
+        }) {
+            let sibling = Descriptor::open(other).ok_or(STALE)?;
+            for (kind, ty, len) in [
+                ("input", HidP_Input, sibling.caps.InputReportByteLength),
+                (
+                    "feature",
+                    HidP_Feature,
+                    sibling.caps.FeatureReportByteLength,
+                ),
+                ("output", HidP_Output, sibling.caps.OutputReportByteLength),
+            ] {
+                if len == 0 {
+                    continue;
+                }
+                let fields = sibling.fields(ty).ok_or(STALE)?;
+                if permits.iter().filter(|p| p.kind == kind).any(|p| {
+                    fields
+                        .values
+                        .iter()
+                        .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
+                        || fields
+                            .buttons
+                            .iter()
+                            .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
+                }) {
+                    return Err("同一 USB 接口有多个无法区分的报告，请使用普通采样。".into());
+                }
+            }
+        }
+        Ok((interface, permits))
+    }
+
+    pub(crate) fn usb_capture(&self, ms: u32, cancelled: Arc<AtomicBool>) -> Result<Vec<Value>> {
+        use zeroize::Zeroizing;
+        if !(2000..=10000).contains(&ms) {
+            return Err("USB 采集参数无效。".into());
+        }
+        let grant = self.clone();
+        let budget = Duration::from_millis(ms as u64 + 4500);
+        let end = Instant::now() + budget;
+        bounded_for(budget, move |api| {
+            let _sampling = Sampling::start(grant.pair)?;
+            // Do not misattribute our own periodic HEART_GET to the vendor app.
+            let _pause = if grant.pair == (0x3547, 0x0411) {
+                Some(
+                    crate::hid::lark::TRANSACTION
+                        .try_lock()
+                        .map_err(|_| "LARK A2 正在读取，请稍后重试")?,
+                )
+            } else {
+                None
+            };
+            let (interface, permits) = grant.usb_scope(api)?;
+            if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
+                return Err("USB 采集已取消。".into());
+            }
+            let trace = transport::listen(grant.pair.0, grant.pair.1, ms, &cancelled)?;
+            let data = Zeroizing::new(trace.pcap);
+            if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
+                return Err("USB 采集已取消。".into());
+            }
+            let fresh = HidApi::new().map_err(|_| STALE)?;
+            let (after, verified) = grant.usb_scope(&fresh)?;
+            if after != interface || verified != permits {
+                return Err(STALE.into());
+            }
+            let packets = wire::parse(&data, trace.address, &trace.config, interface, &permits)?;
+            Ok(grant.usb_events(packets))
+        })
+    }
+
+    fn usb_events(&self, packets: Vec<wire::Packet>) -> Vec<Value> {
+        let reports = &self.target["reports"];
+        packets
+            .into_iter()
+            .filter(|packet| {
+                // Feature IDs may be visible to the parser for host SET_REPORT.
+                // Return GET_REPORT payloads only for explicitly selected IDs.
+                !packet.incoming
+                    || self.selected.iter().any(|&i| {
+                        let desc = &reports[i];
+                        desc["type"] == packet.kind
+                            && desc["length"] == packet.bytes.len()
+                            && packet
+                                .bytes
+                                .first()
+                                .is_some_and(|id| desc["reportId"] == *id)
+                    })
+            })
+            .map(|p| {
+                json!({"ms":p.ms,"kind":p.kind,"incoming":p.incoming,
+            "hex":p.bytes.iter().map(|b|format!("{b:02X}")).collect::<Vec<_>>().join(" ")})
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "Needs LARK A2 PC. Checks HID descriptors only. No USBPcap driver or queries."]
+    fn lark_usb_permission_metadata() {
+        let api = HidApi::new().unwrap();
+        let pair = (0x3547, 0x0411);
+        let target = Inventory::find(&api, pair).unwrap().inspect(pair);
+        let i = target["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|r| r["type"] == "input" && r["reportId"] == 0x55)
+            .unwrap();
+        let grant = CaptureBinding::bind(target, vec![i]).unwrap();
+        let (_, permits) = grant.usb_scope(&api).unwrap();
+        for kind in ["input", "output"] {
+            assert!(permits.contains(&wire::Permit {
+                kind,
+                id: 0x55,
+                length: 64
+            }));
+        }
+        assert!(!permits.iter().any(|p| p.id != 0x55 && p.kind == "input"));
+    }
 }

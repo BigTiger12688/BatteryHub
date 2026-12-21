@@ -130,6 +130,7 @@ fn initialize_and_list_match_local_tool_contract() {
             "inspect",
             "sample",
             "capture",
+            "usbCapture",
             "compare",
             "validate",
             "propose",
