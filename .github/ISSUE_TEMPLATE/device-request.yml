@@ -1,0 +1,42 @@
+name: "Device support request · 申请设备支持"
+description: "Ask BigTiger to add battery readings for a wireless device. 申请为无线设备添加电量支持。"
+title: "[Device] "
+labels: ["device-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [Check existing requests / 查看已有申请](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request)
+
+        **One model per issue.** In BatteryHub, right-click the tray icon and choose **Request device support** to fill this form. You can also enter the model and connection here. Replace generic receiver names with the model on the device.
+
+        **每次申请一个型号。** 右键点击 BatteryHub 托盘图标，选择「申请设备支持」可自动填写。也可直接在这里填写型号与连接方式。如果只显示通用接收器名称，请改为设备上的实际型号。
+
+        This issue is public. Remove personal names, serial numbers, addresses and keys. Do not attach raw captures or full logs.
+        提交后公开可见。请移除个人姓名、序列号、地址及密钥，不要上传原始抓包或完整日志。
+  - type: input
+    id: model
+    attributes:
+      label: "Brand and exact model / 品牌和完整型号"
+      description: "Include the hardware or firmware revision if known. 知道硬件或固件版本时可以一并填写。"
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: "Connection / 连接方式"
+      placeholder: "Bluetooth / 2.4 GHz receiver / USB / Other"
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: "BatteryHub device info / 设备信息"
+      description: "If empty, use Copy info in BatteryHub and paste here. Skip if unavailable. 留空时可用软件中的「复制信息」粘贴，没有设备信息也能提交。"
+      render: text
+  - type: textarea
+    id: details
+    attributes:
+      label: "What should BatteryHub show? / 希望显示哪些电量？"
+      description: "Which parts have batteries? Can Windows or the vendor app show the charge? Include a public product or software link if available. 请说明有哪些电池、系统或厂商软件能否显示电量，可附产品或厂商软件的公开链接。"
+      placeholder: "Left earbud, right earbud, case / 左耳、右耳和充电盒"
