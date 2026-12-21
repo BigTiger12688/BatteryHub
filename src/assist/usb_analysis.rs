@@ -11,6 +11,7 @@ struct Group {
 }
 
 mod fields;
+pub(super) mod sequence;
 use fields::fields;
 pub(super) use fields::valid_label;
 
@@ -143,10 +144,13 @@ pub fn analyze(traces: &[Value]) -> Value {
         .iter()
         .filter(|((_, _, n), g)| *n == 0 && g.sent.is_some() && g.rows.len() >= 2)
         .count();
+    let sequences = sequence::hints(traces);
     let mut next = if incoming == 0 && outgoing == 0 {
         "openPage"
     } else if incoming == 0 {
         "checkReports"
+    } else if !sequences.is_empty() {
+        "sequence"
     } else if repeats == 0 && outgoing > 0 {
         "repeat"
     } else {
@@ -178,7 +182,7 @@ pub fn analyze(traces: &[Value]) -> Value {
             "medianIntervalMs":periods.get(periods.len()/2),"constantStart":if g.rows.len()>1 {&first.3[1..stable]}else{&[]},
             "changed":changes.iter().take(32).collect::<Vec<_>>(),"fields":candidates}));
     }
-    json!({"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
+    json!({"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
 }
 
 #[cfg(test)]

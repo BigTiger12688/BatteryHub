@@ -1,9 +1,26 @@
 import { AlertDialog, Button, Input, Label, ListBox, Select, TextArea, TextField } from "@heroui/react"
 import { Plus, ShieldAlert, Trash2 } from "lucide-react"
 import { t } from "./i18n"
-import { parsePrefix, prefixHelp, showPrefix, flagKeys, local, type Mode, type PartDraft, type Profile, type Query, type Report } from "./multiProfile"
+import { parsePrefix, prefixHelp, showPrefix, flagKeys, local, type Mode, type PartDraft, type Profile, type Query, type Sequence, type Report } from "./multiProfile"
 
-type Command = { type: Query["type"]; hex: string; timeout: string }
+type CounterDraft = { offset: string; echo: string; algo: "none" | "sum8" | "negSum8" | "xor8"; start: string; dest: string }
+type Command = { type: Query["type"]; hex: string; timeout: string; counter?: CounterDraft }
+const serialLabel = () => local("递增序号", "遞增序號", "Incrementing counter")
+const serialOffset = () => local("请求序号位置", "請求序號位置", "Request offset")
+const echoOffset = () => local("回包回显位置", "回覆回顯位置", "Echo offset")
+const noSum = () => local("不校验", "不校驗", "None")
+function editCounter(s?: Sequence): CounterDraft | undefined {
+  return s && { offset: String(s.offset), echo: String(s.echo), algo: s.checksum?.type ?? "none",
+    start: String(s.checksum?.start ?? 0), dest: String(s.checksum?.offset ?? "") }
+}
+function buildCounter(c: CounterDraft): Sequence {
+  const offset = (v: string) => {
+    if (!/^\d{1,3}$/.test(v)) throw Error(local("请填写十进制位置", "請填寫十進位位置", "Enter decimal offsets"))
+    return Number(v)
+  }
+  return { offset: offset(c.offset), echo: offset(c.echo),
+    ...(c.algo === "none" ? {} : { checksum: { type: c.algo, start: offset(c.start), offset: offset(c.dest) } }) }
+}
 type Extra = { type: Mode; id: string; length: string; prefix: string; query?: Command }
 export type Plan = { query?: Command; reports: Extra[] }
 type Channel = {
@@ -42,7 +59,7 @@ export function hasQuery(p?: Profile | null) {
 
 export function editPlan(source?: Profile["source"]): Plan {
   const command = (q?: Query) =>
-    q && { type: q.type, hex: dump(q.bytes), timeout: String(q.timeoutMs ?? 500) }
+    q && { type: q.type, hex: dump(q.bytes), timeout: String(q.timeoutMs ?? 500), counter: editCounter(q.sequence) }
   return {
     query: command(source?.query),
     reports: (source?.reports ?? []).map((r) => ({
@@ -70,7 +87,7 @@ export function buildPlan(plan: Plan, prefix: string) {
         "查詢需要完整的指令、回覆前綴及 100 到 1000 毫秒的逾時。",
         "Provide the complete command, reply prefix and a timeout of 100 to 1000 ms.",
       ))
-    return { query: { type: q.type, bytes, timeoutMs } }
+    return { query: { type: q.type, bytes, timeoutMs, ...(q.counter && { sequence: buildCounter(q.counter) }) } }
   }
   const reports = plan.reports.map((r, i) => {
     const length = Number(r.length)
@@ -151,6 +168,8 @@ function CommandFields({ value, change, channel, busy }: {
   channel?: Channel
   busy: boolean
 }) {
+  const c = value?.counter
+  const patch = (diff: Partial<CounterDraft>) => { if (value && c) change({ ...value, counter: { ...c, ...diff } }) }
   const output = value?.type === "output"
   const ids = output ? channel?.outputIds : channel?.featureIds
   const size = output ? channel?.output : channel?.feature
@@ -170,6 +189,24 @@ function CommandFields({ value, change, channel, busy }: {
             <Label>{local("发送内容（十六进制，含报告 ID 和补零）", "傳送內容（十六進位，含報告 ID 和補零）", "Full request in hex, including report ID and padding")}</Label>
             <TextArea rows={3} spellCheck={false} maxLength={1024} className="font-mono text-xs" />
           </TextField>
+          <Choice label={local("请求模式", "請求模式", "Request mode")} options={[["fixed",local("固定命令", "固定指令", "Fixed bytes")],["serial",serialLabel()]]}
+            busy={busy} value={c ? "serial" : "fixed"} change={id => change({ ...value, counter: id === "serial"
+              ? {offset:"",echo:"",algo:"none",start:"0",dest:""} : undefined })} />
+          {c && <>
+            <p>{local("位置从报告 ID 的 0 开始，使用十进制。序号每次加 1，255 后回到 0。回显位置在前缀中填 ??。",
+              "位置從報告 ID 的 0 開始，使用十進位。序號每次加 1，255 後回到 0。回顯位置在前綴中填 ??。",
+              "Use decimal offsets from ID 0. The counter wraps from 255 to 0. Mark the echo as ?? in the prefix.")}</p>
+            <div className="multi-numbers">
+              <Entry label={serialOffset()} value={c.offset} change={offset=>patch({offset})} limit={3} busy={busy} />
+              <Entry label={echoOffset()} value={c.echo} change={echo=>patch({echo})} limit={2} busy={busy} />
+              <Choice label={local("校验", "校驗", "Checksum")} options={[["none",noSum()],["sum8","Sum8"],["negSum8","−Sum8"],["xor8","XOR8"]]}
+                value={c.algo} change={algo=>patch({algo:algo as CounterDraft["algo"]})} busy={busy} />
+              {c.algo !== "none" && <>
+                <Entry label={local("校验起点", "校驗起點", "Checksum start")} value={c.start} change={start=>patch({start})} limit={3} busy={busy} />
+                <Entry label={local("校验字节位置", "校驗位元組位置", "Checksum offset")} value={c.dest} change={dest=>patch({dest})} limit={3} busy={busy} />
+              </>}
+            </div>
+          </>}
           <p>{ids?.length ? "ID " + ids.map((n) => hex(n)).join(" / ") + " · " + size + " B · " : ""}{risk()}</p>
         </>
       )}
@@ -297,6 +334,12 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
             {query.type === "output" ? "HID Output" : "HID Feature"} · {query.bytes.length} B · {query.timeoutMs ?? 500} ms
           </div>
           <code dir="ltr" className="my-2 block select-text break-words whitespace-normal text-xs leading-5">{dump(query.bytes)}</code>
+          {query.sequence && <div className="mb-2 text-xs">
+            <strong>{serialLabel()} · 0–255 (+1)</strong>
+            <p>{serialOffset()} #{query.sequence.offset} · {echoOffset()} #{query.sequence.echo}</p>
+            {query.sequence.checksum && <p dir="ltr">{query.sequence.checksum.type} [#{query.sequence.checksum.start} … #{query.sequence.checksum.offset - 1}] → #{query.sequence.checksum.offset}</p>}
+            <p>{local("上方是模板。实际发送时会更新序号及已配置的校验字节。", "上方是範本。實際傳送時會更新序號及已設定的校驗位元組。", "This template changes on each send at the counter and optional checksum offsets.")}</p>
+          </div>}
           {replies.length > 1 && <p className="text-xs">{local(
             "以下回包共用此命令，每轮只发送一次。",
             "以下回覆共用這條指令，每輪只傳送一次。",

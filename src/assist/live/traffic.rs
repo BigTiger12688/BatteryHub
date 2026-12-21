@@ -10,6 +10,7 @@ const NO_USB: &str = "请先在桌面授权抓取厂商通信。";
 const BUSY: &str = "正在抓取厂商通信，请稍后重试。";
 const CANCEL: &str = "USB 采集已取消。";
 const BAD_ARGS: &str = "USB 采集参数无效。";
+const SERIES: &str = "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。";
 const PROOF: &str = "请先抓到至少两次相同查询及对应回包，再提交厂商查询。";
 const WINDOWS: u8 = 6;
 
@@ -74,6 +75,9 @@ impl Usb {
     // meaning. Keep the existing desktop review of each exact command.
     fn corroborates(&self, part: &Value) -> bool {
         let q = &part["query"];
+        if q.get("sequence").is_some() {
+            return crate::assist::usb_analysis::sequence::supported(&self.traces, part);
+        }
         let Ok(bytes) = serde_json::from_value::<Vec<u8>>(q["bytes"].clone()) else {
             return false;
         };
@@ -143,6 +147,11 @@ impl Task {
     }
 
     pub(in crate::assist) fn check_usb_proposal(&self, profile: &Value) -> Result<()> {
+        let dynamic =
+            profile_reports(&profile["source"]).any(|part| part["query"]["sequence"].is_object());
+        if dynamic && !self.has_usb() {
+            return Err(SERIES.into());
+        }
         let Some(live) = &self.live else {
             return Ok(());
         };
@@ -159,7 +168,7 @@ impl Task {
                 continue;
             }
             if !covered.iter().any(|&(slot, _)| slot == index) || !usb.corroborates(part) {
-                return Err(PROOF.into());
+                return Err(if dynamic { SERIES } else { PROOF }.into());
             }
         }
         Ok(())

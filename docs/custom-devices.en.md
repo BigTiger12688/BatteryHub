@@ -251,6 +251,10 @@ $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdi
 - `timeoutMs` defaults to 500 and accepts 100–1000. If one request produces several replies, repeat the identical query and timeout on each. The sum for distinct requests must stay within 1400 ms per poll.
 - **Use only verified battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Dynamic handshakes and multi-step protocols need a dedicated driver.
 
+
+**Counter queries** work only for read-only polling with a +1 byte counter wrapping from 255 to 0 and echoed by the device. Check live.usb.analysis.sequences. An AI proposal requires three consecutive matching exchanges in one trace. Independently confirm the command purpose even if the pattern matches. Never probe or approve a request. Stop on ambiguous protocols or handshakes.
+
+Use the first complete request for query.bytes. Set query.sequence.offset to the request counter offset (at least 2) and echo to the reply offset marked ?? in the prefix. ID is at 0. Optional query.sequence.checksum has type (sum8, negSum8 or xor8), start and offset. Cover the bytes from start up to but excluding checksum offset, including the counter. Keep the low byte. The template must pass this check. Use one counter command per profile. A restart resets the sequence to the template.
 ## Compare individual parts
 
 If the manufacturer’s app shows individual percentages, BatteryHub can look for each part in directly readable reports with different IDs on the same interface. If the receiver requires a request first, see [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports).

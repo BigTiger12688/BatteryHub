@@ -606,6 +606,16 @@ fn tool_error(error: &str) -> Value {
                 "Include ID and padding in 2 to 256 request bytes. Set a nonempty reply prefix excluding ID and timeoutMs 100 to 1000.",
             )
         }
+        "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。" => (
+            "sequence_proof",
+            "Require three consecutive exchanges in one authorized trace. Check the first complete request and echoed counters.",
+        ),
+        "动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致" => {
+            (
+                "sequence",
+                "One command, offset >= 2, echo on a skipped prefix byte. Recheck the checksum on the template.",
+            )
+        }
         "同一查询的超时必须一致" | "一轮查询的累计等待时间不能超过 1400 毫秒" => {
             (
                 "timeout",

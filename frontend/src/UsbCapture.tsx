@@ -26,7 +26,8 @@ export type ReportEvidence = {
 }
 type Evidence = Counts & {
   repeated: number
-  next: "openPage" | "checkReports" | "repeat" | "changeState" | "verify"
+  sequences?: {sequence: { offset: number; echo: number; checksum?: {type: string} };trace: number}[]
+  next: "sequence" | "openPage" | "checkReports" | "repeat" | "changeState" | "verify"
   groups: (ReportEvidence & { kind: string; reportId: number; medianIntervalMs?: number })[]
 }
 
@@ -248,6 +249,7 @@ export function UsbConsent({ capability, selected, change, refresh }: {
 
 function nextStep(next: Evidence["next"]) {
   switch (next) {
+    case "sequence": return local("发现可能的递增序号。请核对三组请求与回显，并独立确认命令用途。","發現可能的遞增序號。請核對三組請求與回顯，並獨立確認指令用途。","Possible counter. Verify three request/echo pairs and independently confirm the command purpose.")
     case "openPage": return local("未收到通信。再次监听时打开厂商软件的设备页。", "未收到通訊。再次監聽時開啟廠商軟體的裝置頁。", "No traffic. Open the device page in the vendor app during the next capture.")
     case "checkReports": return local("只看到发送数据，请检查所选回包和接口。", "只看到傳送資料，請檢查所選回覆和介面。", "Only requests seen. Check the selected replies and interface.")
     case "repeat": return local("重复样本不足。保持状态不变，再监听一次。", "重複樣本不足。保持狀態不變，再監聽一次。", "Capture again under the same conditions to check for repeats.")
@@ -324,6 +326,9 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
                     <div className="font-medium">{local("全部记录", "全部紀錄", "All captures")} · {usb.traces.length}</div>
                     <TrafficCounts data={result} />
                     <p>{nextStep(result.next)}</p>
+                    {result.sequences?.map(({sequence:s,trace},i)=><p key={i} className="text-xs text-muted">
+                      #{trace} · {local("序号候选", "序號候選", "Possible counter")} · OUT #{s.offset} → IN #{s.echo} {s.checksum?.type}
+                    </p>)}
                     {result.groups.map((g, index) => <div key={index} className="border-t border-separator pt-2 text-xs leading-5 text-muted">
                       <strong className="font-medium text-foreground">{g.kind} · ID {g.reportId.toString(16).toUpperCase()} · ×{g.count}</strong>
                       {g.medianIntervalMs != null && <> · {g.medianIntervalMs} ms</>}

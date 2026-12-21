@@ -1,6 +1,8 @@
 // Exact messages from the desktop, assistant, AI provider, device rules and updater.
 // Device names, model output and arbitrary diagnostic text are not translation keys.
 export const runtimeLabels: Record<string, string> = {
+  "动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致": "Use one command, a counter offset of at least 2 and a wildcard echo byte. Check the template checksum.",
+  "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。": "Capture three consecutive requests with matching counter echoes in one trace.",
   "设备备注不能超过 12,000 个字符，请精简后重试。": "Shorten the notes to 12,000 characters or fewer.",
   "设备备注格式错误": "Invalid device notes.",
   "各部件需要来自同一设备的同一接口": "All parts must belong to one HID collection on the same device.",

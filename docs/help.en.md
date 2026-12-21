@@ -108,7 +108,9 @@ Some receivers return a level only after a fixed command. If you have the protoc
 2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
 4. Open **Traffic analysis** and select **Start listening**. Keep the receiver connected and open the device page in the vendor app. Capture stops after repeated traffic or 60 seconds. Run it in the background or select **Stop and analyze** to keep the data so far. Use **State label** for independent readings such as A=72% B=35% charging=1. Capture another level and vary one condition at a time. Use 0 and 1 for off and on. At least two distinct readings are required to find offsets. Verify with a third.
-5. Expand **Vendor traffic**. Ask AI to compare idle traffic, polling and state changes, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
+5. Expand **Vendor traffic**. Ask AI to compare idle traffic, polling and state changes, replaying only `IN` replies from the same round offline. With traffic access active, each fixed query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
+
+For counter queries verify three consecutive exchanges. Only echoed one-byte counters incrementing by one are supported, optionally with Sum8, negative sum or XOR8. Review the changing offsets in the approval window. Cancel if the command purpose is uncertain.
 
 **You and AI share six traffic captures.** Each capture keeps up to 128 matching reports. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
 

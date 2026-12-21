@@ -40,7 +40,7 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 2. 仅在 live.usb 已授权时使用 usbCapture。先看 analysis。{} 自适应监听，最长 60 秒，durationMs 可指定 2000 至 60000。action=start 后台启动，status 查看进度，stop 结束并保留数据，analyze 跨轮对比。running 为 false 后查看结果。groups 中 request 和 reply 是 [记录序号,从零开始的事件索引]。constantStart 只表示当前样本相同的开头，不能直接当作前缀。按 next 决定打开设备页、检查接口、重复采样、改变一个状态或独立验证。用「状态标注」填写独立读数，如 A=72% B=35% 充电=1。换一个实际读数再抓一轮，每轮只改变一个条件。0 和 1 表示关闭和开启。至少两个不同读数才能筛选位置，仍要用第三组验证。
 3. 成功返回 `hardwareRead: true` 和 `usb`。本次记录在 `usb.traces[0]`，累计记录在 `live.usb.traces`。每条记录有 `seq`、`label`、`events`。按原顺序看事件的相对毫秒 `ms`、`kind`、`incoming`、`hex`。`false` 表示主机 Output 或 Set Feature，`true` 表示设备 Input 或 Get Feature。两种 Feature 的 `kind` 均为 `feature`。十六进制串包含偏移 0 的报告 ID。看到 `omittedEvents` 时按 `eventIndices` 检查缺口，不跨缺口配对。
 4. 对比空闲和自动轮询时的通信，检查周期查询，排除计数器和偶然吻合。驱动可能看到同一设备的其他通信，无法确定发送进程。只分析所选 USB 地址及接口经过筛选的 HID 中断传输与 `GET_REPORT`、`SET_REPORT`。不要推断某条命令必然来自厂商软件。没有可靠的电量或状态证据时停止，不猜发命令。
-5. 有 `live.usb` 时，`propose` 的每条 `query` 均需至少两对实测证据。同一条 `OUT` 的类型、ID、全部字节和补零必须完全相同。每次都要在同一段记录、下一条 `OUT` 之前和 `timeoutMs` 内收到匹配的授权 `IN`。核对类型、ID、长度及 ID 后的固定 `prefix`。可变电量和状态不写入前缀。重复两次只满足提交条件，不能证明命令用途。不得重放未知控制指令、配置、配对、重置或固件操作。
+5. 有 `live.usb` 时，`propose` 的每条固定 `query` 均需至少两对实测证据。同一条 `OUT` 的类型、ID、全部字节和补零必须完全相同。每次都要在同一段记录、下一条 `OUT` 之前和 `timeoutMs` 内收到匹配的授权 `IN`。核对类型、ID、长度及 ID 后的固定 `prefix`。可变电量和状态不写入前缀。重复两次只满足提交条件，不能证明命令用途。不得重放未知控制指令、配置、配对、重置或固件操作。
 6. 先 `validate`，再把每一轮 `incoming: true` 的完整回包按配置顺序送入 `replay`。不要把 `OUT` 放进帧，缺包不跨轮补齐。`evidence` 写清记录编号、对照结果、对应字段和仍需核实的内容。提交后停止，请用户在桌面核对命令并单次试读，复核读数后另行确认监测。通信记录只留在任务内存里，但 `query.bytes` 随配置保存。不要在回复、日志、共享备注或外部搜索中复制原始记录。
 
 **对照多种读数**
@@ -48,6 +48,10 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 只在有外部实测依据时，给 capture 或 usbCapture（同步或 action=start）附加 label。例 `L=76% R=3/5 charge=1 level=low mode=status:charging V=3810mV`。限 75 字符，同名同单位，每轮每项一次。AI 标注不构成独立证明。重新 inspect，对比 `live.analysis`（全局报告索引、来源）或 `live.usb.analysis.groups`。occurrence 从 0 开始，只代表顺序。fields 中 matches 是候选数，positions 可能截短。检查大小端、掩码、反向、量程、状态码。多解时改变单一条件，用新一轮排除巧合。电压须有校准依据才能估算。
 
 同一 ID 的主动上报 Input 或同一固定查询的多份 Input，须用互斥的回包前缀区分。例 `A1 ?? 02` 对应 `prefix=[161,0,2]` 和 `prefixMask=[255,0,255]`。掩码可用 0、15、240、255，忽略位填零，至少保留一个完整字节。请求不得使用通配符。
+
+**递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要握手时停止。
+
+query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
 
 ## 离线回放示例
 

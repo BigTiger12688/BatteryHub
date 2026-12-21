@@ -26,6 +26,8 @@ pub(super) struct Query {
     bytes: Vec<u8>,
     #[serde(default = "default_timeout")]
     timeout_ms: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sequence: Option<sequence::Sequence>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -66,7 +68,12 @@ impl Reply<'_> {
                 (a ^ b) & mask == 0
             })
     }
-    fn accepts(self, packet: &[u8]) -> bool {
+    fn accepts(self, packet: &[u8], serial: Option<u8>) -> bool {
+        if let Some(seq) = self.query.and_then(|q| q.sequence)
+            && (serial.is_none() || packet.get(seq.echo).copied() != serial)
+        {
+            return false;
+        }
         packet.len() == usize::from(self.length)
             && packet.first() == Some(&self.id)
             && prefix_matches(&packet[1..], self.prefix, self.mask)
@@ -115,7 +122,9 @@ impl Layout {
             && self.prefix_mask.iter().take(3).all(|&m| m == 255)
             && self.prefix.starts_with(&[0xbb, 0xdd, 0x10])
             && self.query.as_ref().is_some_and(|q| {
-                q.mode == SendMode::Output && q.bytes == super::super::lark::HEART_GET
+                q.sequence.is_none()
+                    && q.mode == SendMode::Output
+                    && q.bytes == super::super::lark::HEART_GET
             })
     }
 
@@ -150,6 +159,14 @@ impl Layout {
                         "查询需指定包含 ID 的 2 至 256 字节、100 至 1000 毫秒超时和非空回包前缀"
                             .into(),
                     );
+                }
+                if let Some(seq) = q.sequence
+                    && (!seq.valid(&q.bytes, r.mask) || unique.iter().any(|other| *other != q))
+                {
+                    return Err("动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致".into());
+                }
+                if q.sequence.is_none() && unique.iter().any(|other| other.sequence.is_some()) {
+                    return Err("动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致".into());
                 }
                 if let Some(previous) = unique
                     .iter()
@@ -256,6 +273,11 @@ trait Transport {
     fn prepare_stream(&mut self) -> Result<()>;
     fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>>;
     fn send(&mut self, q: &Query) -> Result<()>;
+    fn next_serial(&mut self, pair: Product, q: &Query, seed: u8) -> Result<u8> {
+        static COUNTERS: std::sync::LazyLock<Mutex<sequence::Counters>> =
+            std::sync::LazyLock::new(Default::default);
+        Ok(COUNTERS.lock().map_err(|_| MISMATCH)?.next(pair, q, seed))
+    }
     fn receive(&mut self, unnumbered: bool, deadline: Instant) -> Result<Vec<u8>>;
 }
 
@@ -459,12 +481,12 @@ impl Profile {
                     if slots.len() > 1 {
                         let end = deadline.min(Instant::now() + Duration::from_millis(1000));
                         io.prepare_stream()?;
-                        receive_slots(io, &plan, &mut frames, slots, end, guard)?;
+                        receive_slots(io, &plan, &mut frames, slots, end, guard, None)?;
                         continue;
                     }
                 }
                 let packet = io.fetch(r)?;
-                if !r.accepts(&packet) {
+                if !r.accepts(&packet, None) {
                     return Err(MISMATCH.into());
                 }
                 frames[i] = packet;
@@ -475,7 +497,17 @@ impl Profile {
             // Device opening may block. Recheck both the deadline and approval
             // before writing, even if the caller already timed out.
             guard(end)?;
-            io.send(query)?;
+            let serial = if let Some(seq) = query.sequence {
+                let value = io.next_serial(self.ids(), query, query.bytes[seq.offset])?;
+                let mut outbound = query.clone();
+                outbound.bytes = seq.frame(&query.bytes, value).ok_or(MISMATCH)?;
+                guard(end)?;
+                io.send(&outbound)?;
+                Some(value)
+            } else {
+                io.send(query)?;
+                None
+            };
             let mut pending = Vec::new();
             // Each command executes once, even when it produces multiple replies.
             for (j, &reply) in plan
@@ -488,13 +520,13 @@ impl Profile {
                 } else {
                     guard(end)?;
                     let packet = io.fetch(reply)?;
-                    if !reply.accepts(&packet) {
+                    if !reply.accepts(&packet, serial) {
                         return Err(MISMATCH.into());
                     }
                     frames[j] = packet;
                 }
             }
-            receive_slots(io, &plan, &mut frames, pending, end, guard)?;
+            receive_slots(io, &plan, &mut frames, pending, end, guard, serial)?;
         }
         guard(deadline)?;
         Ok(frames)
@@ -508,6 +540,7 @@ fn receive_slots(
     mut pending: Vec<usize>,
     end: Instant,
     guard: impl Fn(Instant) -> Result<()>,
+    serial: Option<u8>,
 ) -> Result<()> {
     for _ in 0..64 {
         if pending.is_empty() {
@@ -515,7 +548,10 @@ fn receive_slots(
         }
         guard(end)?;
         let packet = io.receive(plan[pending[0]].id == 0, end)?;
-        if let Some(pos) = pending.iter().position(|&j| plan[j].accepts(&packet)) {
+        if let Some(pos) = pending
+            .iter()
+            .position(|&j| plan[j].accepts(&packet, serial))
+        {
             let j = pending.swap_remove(pos);
             frames[j] = packet;
         }
@@ -576,11 +612,15 @@ mod tests {
     use std::collections::VecDeque;
     #[derive(Default)]
     struct Mock {
+        counters: sequence::Counters,
         sends: Vec<Vec<u8>>,
         incoming: VecDeque<Vec<u8>>,
         passive: VecDeque<Vec<u8>>,
     }
     impl Transport for Mock {
+        fn next_serial(&mut self, pair: Product, q: &Query, seed: u8) -> Result<u8> {
+            Ok(self.counters.next(pair, q, seed))
+        }
         fn prepare_stream(&mut self) -> Result<()> {
             Ok(())
         }
@@ -643,6 +683,46 @@ mod tests {
         io.incoming.push_back(reply());
         assert!(run(&p, &mut io).is_err());
         assert_eq!(io.sends.len(), 2);
+    }
+    #[test]
+    fn sequence_updates_checksum_wraps_and_rejects_stale_echoes() {
+        let mut v = json!({"name":"Receiver","intervalSec":30,"kind":"other","source":{
+            "vid":4660,"pid":49154,"type":"input","usagePage":65281,"usage":1,"reportId":2,"length":4,
+            "prefix":[161,0],"prefixMask":[255,0],"offset":3,"mask":255,"min":0,"max":100,
+            "query":{"type":"output","bytes":[7,32,255,31],"sequence":{"offset":2,"echo":2,
+                "checksum":{"type":"sum8","start":1,"offset":3}}}
+        }});
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([
+                vec![2, 161, 254, 5],
+                vec![2, 161, 255, 62],
+                vec![2, 161, 255, 5],
+                vec![2, 161, 0, 58],
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(run(&p, &mut io).unwrap().percent, 62);
+        assert_eq!(run(&p, &mut io).unwrap().percent, 58);
+        assert_eq!(io.sends, [vec![7, 32, 255, 31], vec![7, 32, 0, 32]]);
+        io.incoming.push_back(vec![2, 161, 0, 58]);
+        assert!(run(&p, &mut io).is_err());
+        for (path, value) in [
+            ("/sequence/offset", 1),
+            ("/sequence/offset", 4),
+            ("/sequence/echo", 1),
+            ("/sequence/echo", 0),
+            ("/sequence/checksum/start", 3),
+            ("/sequence/checksum/offset", 2),
+            ("/bytes/3", 99),
+        ] {
+            let mut bad = v.clone();
+            *bad["source"]["query"].pointer_mut(path).unwrap() = json!(value);
+            assert!(parse_profile(&json!({"profile":bad})).is_err());
+        }
+        v["source"]["query"]["sequence"]["checksum"]["type"] = json!("negSum8");
+        v["source"]["query"]["bytes"][3] = json!(225);
+        profile(&v.to_string());
     }
     #[test]
     fn masked_headers_route_shared_ids_without_accepting_ambiguous_frames() {

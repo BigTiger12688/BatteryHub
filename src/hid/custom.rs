@@ -23,6 +23,7 @@ pub(crate) use assistant::capture::{CaptureBinding, USB_MAX_MS, UsbProgress, cap
 mod catalog;
 mod lab;
 mod layout;
+pub(crate) mod sequence;
 mod transaction;
 pub use catalog::{activate_library, validate_library};
 use layout::{Battery, Connection, Flag};
