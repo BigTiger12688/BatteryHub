@@ -1,5 +1,7 @@
 //! One local, user-scoped onboarding job. Neither transport can approve a rule.
 mod bridge;
+#[cfg(test)]
+pub(crate) mod cycle_client;
 mod live;
 pub(crate) use live::{check_capture_label, check_destination};
 mod practice;
@@ -61,6 +63,7 @@ struct Task {
     // Deliberately outside Draft: no serialized field can turn a saved real task into a practice task.
     practice: Option<practice::Practice>,
     live: Option<live::Live>,
+    cycle_lab: Option<live::CycleLab>,
     id: String,
     created: Instant,
     draft: Draft,
@@ -217,6 +220,7 @@ impl Task {
         Ok(Self {
             practice: None,
             live: None,
+            cycle_lab: None,
             id: id()?,
             created: Instant::now(),
             draft,
@@ -296,7 +300,13 @@ impl Task {
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
             "watching":self.watching.is_some()})))
     }
+    fn lab_only(&self) -> bool {
+        self.practice.is_none() && self.draft.notes.trim() == "/cycleLab"
+    }
     fn inspect(&self) -> Value {
+        if self.lab_only() {
+            return json!({"cycleLab":true,"notes":"/cycleLab","guide":self.guide});
+        }
         let mut d = self.draft.target.clone();
         d["ruleExample"] = if self.draft.components.is_empty() && !self.has_usb() {
             example(&d, self.draft.component_kind.as_deref())
@@ -507,6 +517,25 @@ pub(crate) fn invoke_builtin(token: &str, name: &str, args: Value) -> Result<Val
 }
 
 #[cfg(test)]
+pub(crate) fn lab_tools() -> (Value, impl FnMut(&str, Value) -> Result<Value>) {
+    let mut task = Task::new(Draft {
+        target: json!({"name":"private-path"}),
+        notes: "/cycleLab".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let open = dispatch_tool(&mut task, "open", json!({})).unwrap();
+    assert_eq!(open["tools"].as_array().unwrap().len(), 2);
+    assert!(open["device"].get("name").is_none());
+    for op in ["sample", "status", "test", "capture", "propose"] {
+        assert!(dispatch_tool(&mut task, op, json!({})).is_err());
+    }
+    (task.inspect(), move |name, args| {
+        dispatch_tool(&mut task, name, args)
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn practice_tools(locale: &str) -> (Value, impl FnMut(&str, Value) -> Result<Value>) {
     let mut task = practice::task(locale).unwrap();
     (task.inspect(), move |name, args| {
@@ -519,6 +548,9 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         || !(tool_args(name, &args) || (name == "open" && args == json!({})))
     {
         return Err("工具参数超出范围".into());
+    }
+    if t.lab_only() && !matches!(name, "open" | "inspect" | "cycleLab") {
+        return Err("当前任务仅允许模拟测试。".into());
     }
     if t.practice.is_some() && name != "open" && !practice::TOOLS.contains(&name) {
         return Err(practice::ISOLATED.into());
@@ -537,10 +569,19 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
             let mut list = tools();
             if let Some(all) = list.as_array_mut() {
                 scope_task_tools(all, t.practice.is_some(), t.can_capture(), t.has_usb());
+                if t.lab_only() {
+                    all.retain(|tool| {
+                        matches!(
+                            tool["function"]["name"].as_str(),
+                            Some("inspect" | "cycleLab")
+                        )
+                    });
+                }
             }
             return Ok(json!({"device":t.inspect(),"tools":list}));
         }
         "inspect" => return Ok(t.inspect()),
+        "cycleLab" => return t.cycle_lab(&args),
         "capture" => {
             let mut args = args;
             if let Some(note) = args["label"].as_str() {
@@ -663,15 +704,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures 和 live.analysis。依實際單位比對百分比、格數、狀態或電壓，不猜測未觀察的欄位。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並優先用 replay 的 observed 模式核對本次擷取，保留新讀數獨立驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，多條查詢核對 cycles 和重播的 incompleteReasons，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures 和 live.analysis。依實際單位比對百分比、格數、狀態或電壓，不猜測未觀察的欄位。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並優先用 replay 的 observed 模式核對本次擷取，保留新讀數獨立驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures 和 live.analysis。按实际单位对照百分比、格数、状态或电压，不猜测未观察的字段。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并优先用 replay 的 observed 模式核对本次采集，保留新读数独立验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，多条查询核对 cycles 和回放的 incompleteReasons，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures 和 live.analysis。按实际单位对照百分比、格数、状态或电压，不猜测未观察的字段。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并优先用 replay 的 observed 模式核对本次采集，保留新读数独立验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to observe automatic polling or opening the device page. No refresh button is needed. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures and live.analysis. Compare percentages, bars, states or voltage in their observed units. Leave unverified fields out. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and prefer replay observed mode for this session. Hold out a new reading for independent verification. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to observe automatic polling or opening the device page. No refresh button is needed. For multiple queries check live.usb.analysis.cycles and replay incompleteReasons. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures and live.analysis. Compare percentages, bars, states or voltage in their observed units. Leave unverified fields out. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and prefer replay observed mode for this session. Hold out a new reading for independent verification. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -687,6 +728,22 @@ fn external(t: &mut Task, locale: &str) -> Result<Value> {
     t.localize(locale);
     let text = if t.practice.is_some() {
         practice::prompt(locale, &exe.to_string_lossy(), &t.id)
+    } else if t.lab_only() {
+        let cmd = open_command(&exe.to_string_lossy(), &t.id);
+        let token = &t.id;
+        if crate::localize::is_traditional(locale) {
+            format!(
+                "只做 BatteryHub 多查詢模擬。MCP 每次帶 task={token}，先呼叫 inspect。若無 MCP，請在本機 PowerShell 執行下列指令。\n{cmd}\n依 guide 呼叫 cycleLab 分析樣本，再用 cycleLab 提交 profile，回報隱藏測試結果。命令列將 open 換成 cycleLab，提交時加 --stdin 並傳入單行 JSON。不要操作真實裝置。"
+            )
+        } else if locale.starts_with("zh") {
+            format!(
+                "只做 BatteryHub 多查询模拟。MCP 每次带 task={token}，先调用 inspect。若无 MCP，请在本机 PowerShell 执行下列命令。\n{cmd}\n按 guide 用 cycleLab 分析样本，再用 cycleLab 提交 profile，报告隐藏测试结果。命令行将 open 换成 cycleLab，提交时加 --stdin 并传入单行 JSON。不要操作真实设备。"
+            )
+        } else {
+            format!(
+                "Run only the BatteryHub multi-query simulation. Call inspect first with task={token} on every MCP call, or run this local PowerShell command.\n{cmd}\nFollow the guide. Analyze cycleLab samples and submit the profile to cycleLab for hidden tests. Report the score. For CLI replace open with cycleLab and add --stdin with one JSON line for grading. Do not operate real hardware."
+            )
+        }
     } else {
         client_prompt(locale, &exe.to_string_lossy(), &t.id)
     };

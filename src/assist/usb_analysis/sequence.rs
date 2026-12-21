@@ -5,9 +5,10 @@ use crate::hid::custom::sequence::{Algorithm, Checksum, Sequence};
 
 pub(in crate::assist) struct Exchange<'a> {
     pub(in crate::assist) event: usize,
-    kind: &'a str,
-    bytes: Vec<u8>,
-    replies: Vec<(&'a str, u64, Vec<u8>)>,
+    pub(super) ms: u64,
+    pub(super) kind: &'a str,
+    pub(super) bytes: Vec<u8>,
+    pub(super) replies: Vec<(&'a str, u64, Vec<u8>)>,
 }
 
 fn packet(e: &Value) -> Option<Vec<u8>> {
@@ -23,15 +24,21 @@ fn packet(e: &Value) -> Option<Vec<u8>> {
 pub(in crate::assist) fn exchanges(trace: &Value) -> Vec<Exchange<'_>> {
     let mut rows = vec![];
     let mut start = None;
+    let mut previous = 0;
     for (event, e) in trace["events"].as_array().into_iter().flatten().enumerate() {
         let (Some(ms), Some(kind), Some(bytes)) = (e["ms"].as_u64(), e["kind"].as_str(), packet(e))
         else {
             return vec![];
         };
+        if ms < previous || !e["incoming"].is_boolean() {
+            return vec![];
+        }
+        previous = ms;
         if e["incoming"] == false {
             start = Some(ms);
             rows.push(Exchange {
                 event,
+                ms,
                 kind,
                 bytes,
                 replies: vec![],
@@ -79,7 +86,7 @@ impl Exchange<'_> {
 
     // Each requested reply must come from the same command instance. Multiple
     // matching but different replies need a stronger discriminator.
-    pub(in crate::assist) fn response(&self, part: &Value) -> Option<&[u8]> {
+    pub(super) fn response(&self, part: &Value) -> Option<(u64, &[u8])> {
         let q = &part["query"];
         if !self.request_matches(q) {
             return None;
@@ -102,8 +109,8 @@ impl Exchange<'_> {
                 && sequence.is_none_or(|seq| data.get(seq.echo) == self.bytes.get(seq.offset))
                 && crate::hid::custom::prefix_matches(&data[1..], &prefix, &mask)
         });
-        let first = &replies.next()?.2;
-        replies.all(|r| &r.2 == first).then_some(first)
+        let (_, delay, first) = replies.next()?;
+        replies.all(|r| &r.2 == first).then_some((*delay, first))
     }
 }
 

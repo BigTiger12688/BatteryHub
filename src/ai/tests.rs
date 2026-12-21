@@ -521,7 +521,7 @@ fn tool_dialogue_tracks_usage_and_replays_only_internally() {
     assert_eq!(job.tools.load(SeqCst), 4);
     assert_eq!(job.tokens.load(SeqCst), 500);
     assert_eq!(seen[0]["max_tokens"], 1200);
-    assert_eq!(seen[0]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(seen[0]["tools"].as_array().unwrap().len(), 15);
     assert_eq!(seen[1]["messages"][2]["reasoning_content"], PRIVATE);
     assert_eq!(seen[1]["messages"][3]["tool_call_id"], "call-compare");
     assert_eq!(seen[1]["messages"][3]["role"], "tool");
@@ -948,7 +948,7 @@ fn usb_refresh_requires_two_controls_before_an_offline_replay_and_desktop_review
         let first = &initial["live"]["usb"]["traces"][0]["events"];
         match turn {
             0 => {
-                assert_eq!(body["tools"].as_array().unwrap().len(), 16);
+                assert_eq!(body["tools"].as_array().unwrap().len(), 17);
                 assert!(
                     history[0]["content"]
                         .as_str()
@@ -1241,7 +1241,7 @@ fn authorized_model_infers_fields_from_labeled_frames_and_fresh_controls() {
         match turn {
             0 => {
                 assert_eq!(body["max_tokens"], 4096);
-                assert_eq!(body["tools"].as_array().unwrap().len(), 15);
+                assert_eq!(body["tools"].as_array().unwrap().len(), 16);
                 assert!(
                     history[0]["content"]
                         .as_str()
@@ -2223,4 +2223,77 @@ fn builtin_usb_background_controls_rebuild_analysis_from_approved_events() {
         assert_eq!(value["usb"]["analysis"]["repeated"], 1);
         assert_eq!(value["usb"]["analysis"]["groups"][0]["changed"], json!([2]));
     }
+}
+
+#[test]
+fn builtin_can_run_synthetic_cycles_without_a_usb_grant() {
+    let (context, invoke) = crate::assist::lab_tools();
+    let (answer, seen) = mock_responder(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        3,
+        |turn, body| {
+            let tools = body["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0]["function"]["name"], "cycleLab");
+            if turn == 0 {
+                return tool("cycleLab", json!({}));
+            }
+            let last = body["messages"].as_array().unwrap().last().unwrap();
+            let result: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+            if turn == 1 {
+                let profile = crate::assist::cycle_client::solve_lab(&result);
+                return tool("cycleLab", json!({"profile":profile}));
+            }
+            assert_eq!(result["passed"], true);
+            assert_eq!(result["matched"], 4);
+            done()
+        },
+        invoke,
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    let call = &seen[1]["messages"][3];
+    let data: Value = serde_json::from_str(call["content"].as_str().unwrap()).unwrap();
+    assert_eq!(data["synthetic"], true);
+    assert_eq!(data["hardwareRead"], false);
+    assert_eq!(
+        data["analysis"]["cycles"][0]["requests"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        data["samples"][0]["rows"][0][3].as_array().unwrap().len(),
+        4
+    );
+    assert_eq!(seen[1]["max_tokens"], 4096);
+}
+
+#[test]
+fn builtin_reconstructs_cycle_links_from_authorized_transfers_only() {
+    let mut task = usb_task();
+    let mut seq = usb_trace(1, "09 EA 29 00 21");
+    let pair = seq["events"].as_array_mut().unwrap();
+    pair.push(json!({"ms":58,"incoming":false,"kind":"output","hex":"07 AA 02 00"}));
+    pair.push(json!({"ms":80,"incoming":true,"kind":"feature","hex":"09 EA 39 01 00"}));
+    let mut second = seq.clone();
+    second["seq"] = json!(2);
+    task["live"]["usb"] = json!({"remaining":4,"running":false,"traces":[seq,second],
+        "analysis":{"cycles":["external-forgery"]}});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        task,
+        vec![done()],
+        |_, _| unreachable!(),
+    );
+    assert!(answer.is_ok());
+    let data: Value =
+        serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let cycle = &data["live"]["usb"]["analysis"]["cycles"][0];
+    assert_eq!(cycle["requests"], json!([[1, 0], [1, 2]]));
+    assert_eq!(cycle["repeats"], 2);
+    assert!(!data.to_string().contains("external-forgery"));
 }

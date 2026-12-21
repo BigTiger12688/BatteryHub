@@ -11,6 +11,7 @@ pub(super) const BUSY: &str = "正在抓取厂商通信，请稍后重试。";
 const CANCEL: &str = "USB 采集已取消。";
 const BAD_ARGS: &str = "USB 采集参数无效。";
 const SERIES: &str = "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。";
+const CYCLES: &str = "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。";
 const PROOF: &str = "请先抓到至少两次相同查询及对应回包，再提交厂商查询。";
 const WINDOWS: u8 = 6;
 
@@ -120,6 +121,10 @@ impl Task {
                 return Err(if dynamic { SERIES } else { PROOF }.into());
             }
         }
+        let cycle = crate::assist::usb_analysis::cycles::Plan::new(&plan);
+        if cycle.len() > 1 && !cycle.repeated(&usb.traces) {
+            return Err(CYCLES.into());
+        }
         Ok(())
     }
 }
@@ -150,7 +155,7 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
         let mut slot = guard()?;
         let t = active(&mut slot)?;
         if let Some((token, builtin)) = auth {
-            if t.id != token {
+            if t.id != token || t.lab_only() {
                 return Err(DENIED.into());
             }
             t.authorize_sink(builtin)?;

@@ -153,3 +153,73 @@ fn passive_replay_orders_reports_and_never_borrows_missing_or_ungranted_slots() 
     assert_eq!(v["results"][1]["percent"], 37);
     assert!(task.test.is_null());
 }
+
+use crate::assist::cycle_client::solve_lab;
+
+#[test]
+fn unlisted_interleaved_feature_and_output_roundtrip() {
+    for _ in 0..24 {
+        let (mut t, _) = device();
+        let lab = dispatch_tool(&mut t, "cycleLab", json!({})).unwrap();
+        let profile = solve_lab(&lab);
+        let score = dispatch_tool(&mut t, "cycleLab", json!({"profile":profile})).unwrap();
+        assert_eq!(score["passed"], true, "{score}");
+        assert_eq!(score["hardwareRead"], false);
+        assert!(t.draft.profile.is_null() && t.test.is_null());
+        assert!(t.validated(&json!({"profile":profile})).is_err());
+        let mut inverted = profile.clone();
+        let flag = &mut inverted["source"]["batteries"][0]["charge"]["inverted"];
+        *flag = json!(!flag.as_bool().unwrap());
+        let score = dispatch_tool(&mut t, "cycleLab", json!({"profile":inverted})).unwrap();
+        assert_eq!(score["complete"], 4);
+        assert_eq!(score["matched"], 0);
+        assert_eq!(score["passed"], false);
+        let mut wrong = profile.clone();
+        wrong["source"]["reports"].as_array_mut().unwrap().reverse();
+        let result = dispatch_tool(&mut t, "cycleLab", json!({"profile":wrong})).unwrap();
+        assert_eq!(result["passed"], false);
+        assert_eq!(result["incompleteReasons"]["interrupted"], 4);
+        // Route the public synthetic observations through actual grant-bound
+        // replay and proposal checks. Neither path can transmit a command.
+        t.draft.target = lab["descriptor"].clone();
+        let mut records = vec![];
+        for trace in lab["samples"].as_array().unwrap() {
+            let events = trace["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let hex = row[3]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| format!("{:02X}", v.as_u64().unwrap()))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    json!({"ms":row[0],"kind":row[1],"incoming":row[2],"hex":hex})
+                })
+                .collect::<Vec<_>>();
+            records.push(json!({"events":events,"seq":trace["seq"],"label":trace["label"]}));
+        }
+        let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
+        usb.used = records.len() as u8;
+        usb.traces = records;
+        let result = dispatch_tool(
+            &mut t,
+            "replay",
+            json!({"observed":"usb","profile":profile}),
+        )
+        .unwrap();
+        assert_eq!(result["total"], 10);
+        assert_eq!(result["queriesPerCycle"], 3);
+        assert_eq!(result["rowsWithConflicts"], 0);
+        assert_eq!(result["rowsUnchecked"], 0);
+        assert_eq!(result["results"][0]["requests"], json!([0, 2, 4]));
+        assert_eq!(t.check_usb_proposal(&wrong).unwrap_err(), CYCLES);
+        t.propose(&json!({"profile":profile,"evidence":"Synthetic controls only"}))
+            .unwrap();
+        let pending = dispatch_tool(&mut t, "test", json!({})).unwrap();
+        assert_eq!(pending["requiresConfirmation"], true);
+        assert!(t.test.is_null());
+    }
+}

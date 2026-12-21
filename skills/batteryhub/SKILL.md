@@ -32,7 +32,11 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 
 ## 回放本次采集
 
-validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（一条查询的一份或多份回复），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。多条不同命令需要人工核对完整周期，禁止跨轮拼接。区分自行提供的样例、会话回放和实机试读。
+validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（单条或多条连续查询），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。区分自行提供的样例、会话回放和实机试读。
+
+多条固定查询先看 analysis.cycles。requests 为 [采集序号,从零开始的事件索引]，groupIndices 按步骤关联 analysis.groups。结合对照排查其他顺序和省略的事件，重复本身不能证明用途。按配置首次出现顺序发送，同一命令可共用多份回复。开启 USB 观察时至少要有两轮完整记录，每轮限同一段采集，中间不得插入其他命令。单轮 spanMs 和不同命令的 timeoutMs 总和均不得超过 1400 毫秒。核对回放的 queriesPerCycle、requests 和 incompleteReasons，禁止跨轮拼接。混合主动与被动报告需单独核对。
+
+若 inspect.notes 仅为 /cycleLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
 
 ## 观察厂商电量查询
 

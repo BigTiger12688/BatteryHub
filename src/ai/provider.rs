@@ -64,7 +64,8 @@ const MAX_REPLY: usize = 256 * 1024;
 const MAX_REQUEST: usize = 128 * 1024;
 const STANDARD_OUTPUT: u32 = 1200;
 const PROTOCOL_OUTPUT: u32 = 4096;
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
+    "cycleLab",
     "usbCapture",
     "capture",
     "template",
@@ -319,21 +320,25 @@ impl<'a> Api<'a> {
         // nor later tool arguments or results can switch a real task to practice.
         let scope = PracticeScope::from_context(&context)?;
         let practice = scope.is_some();
+        let lab_only = !practice && context["cycleLab"] == true;
         let grant = live::Grant::from_context(&context);
         let allow_capture = grant.as_ref().is_some_and(|g| g.can_capture);
         let allow_usb = grant.as_ref().is_some_and(live::Grant::allows_usb);
         crate::assist::scope_task_tools(schemas, practice, allow_capture, allow_usb);
+        if lab_only {
+            schemas.retain(|s| s["function"]["name"] == "cycleLab");
+        }
         // The model already receives the complete source schema on propose.
         // Avoid resending it twice on every turn. Only the provider-facing
         // descriptions change. Tool arguments still go through the same validator.
         for tool in schemas.iter_mut() {
             let f = &mut tool["function"];
-            if matches!(f["name"].as_str(), Some("validate" | "replay")) {
+            if !lab_only && matches!(f["name"].as_str(), Some("validate" | "replay" | "cycleLab")) {
                 f["parameters"]["properties"]["profile"]["properties"]["source"] = json!({"type":"object","description":"Use the full source object exactly as defined in propose.profile.source."});
             }
         }
         let schemas = tools.as_array().ok_or(INVALID)?;
-        let protocol = practice || grant.is_some() || needs_protocol_output(&context);
+        let mut protocol = practice || grant.is_some() || needs_protocol_output(&context);
         let mut messages = vec![
             json!({"role":"system","content":system_message(context["language"].as_str().unwrap_or("en"), practice, allow_capture, allow_usb)}),
             json!({"role":"user","content":limited("inspect",context,scope.as_ref(), grant.as_ref()).to_string()}),
@@ -428,6 +433,7 @@ impl<'a> Api<'a> {
                 self.job.tools.fetch_add(1, SeqCst);
                 sampled |= name == "sample";
                 tested |= name == "test";
+                protocol |= name == "cycleLab";
                 let result = invoke(name, args);
                 self.job.check()?;
                 let value = match result {
@@ -499,10 +505,16 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
-        "USB 自动回放需要所有回包来自同一条查询。"
+        "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。" => {
+            (
+                "usb_cycles",
+                "Observe two complete runs in the same order. Check analysis.cycles and replay incompleteReasons. Never merge separate runs.",
+            )
+        }
+        "USB 自动回放要求每份报告均有关联查询。"
         | "被动回放无法验证主动查询，请使用 USB 采集记录。" => (
             "replay_scope",
-            "Use observed=capture for passive snapshots or observed=usb for one shared query. Never combine separate polls.",
+            "Use observed=capture for passive snapshots or observed=usb for a sequence of queries without passive reports. Never combine separate polls.",
         ),
         "请先在桌面授权抓取厂商通信。" | "USB 采集已取消。" => (
             "usb_scope",

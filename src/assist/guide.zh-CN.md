@@ -14,7 +14,11 @@
 
 query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
 
-validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（一条查询的一份或多份回复），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。desktopControls 只统计桌面标注中各部件匹配的不同电量。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。多条不同命令需要人工核对完整周期，禁止跨轮拼接。区分自行提供的样例、会话回放和实机试读。
+validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（单条或多条连续查询），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。desktopControls 只统计桌面标注中各部件匹配的不同电量。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。区分自行提供的样例、会话回放和实机试读。
+
+多条固定查询先看 analysis.cycles。requests 为 [采集序号,从零开始的事件索引]，groupIndices 按步骤关联 analysis.groups。结合对照排查其他顺序和省略的事件，重复本身不能证明用途。按配置首次出现顺序发送，同一命令可共用多份回复。开启 USB 观察时至少要有两轮完整记录，每轮限同一段采集，中间不得插入其他命令。单轮 spanMs 和不同命令的 timeoutMs 总和均不得超过 1400 毫秒。核对回放的 queriesPerCycle、requests 和 incompleteReasons，禁止跨轮拼接。混合主动与被动报告需单独核对。
+
+若 inspect.notes 仅为 /cycleLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
 
 1. 先用已有的 inspect 数据，按需查 status 和 schema。先看 notes 中的协议依据和脱敏样例，再核对 candidate、evidence 和 tested。已有候选或试读时优先复核，避免重复提交。保留 componentKind、components 名称和顺序，可在同一 HID 接口上组合 1 到 8 个部件。通用 ruleExample 只示范格式。
 2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index 和 compose 仅适用于已确认的百分比字段。

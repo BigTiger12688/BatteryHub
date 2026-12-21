@@ -14,7 +14,11 @@
 
 query.bytes 使用第一組完整請求。query.sequence.offset 是請求序號位置（至少 2），echo 是回覆中原樣傳回序號的位置，須在前綴中標為 ??。報告 ID 的位置為 0。選用的 query.sequence.checksum 包含 type（sum8、negSum8 或 xor8）、start 和 offset。從 start 算到校驗位元組 offset 之前，範圍須包含序號，結果取低 8 位元。範本校驗必須正確。同一設定僅允許一種遞增指令，重新啟動後從範本重新計數。
 
-validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣）或 observed="usb"（一條查詢的一份或多份回覆），不傳 frames。工具核對本次授權的全部記錄。獨立對照按設定順序從 1 編號，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。旗標可用 online、charge、full、mute。desktopControls 只統計桌面標註中各部件相符的不同電量。核對 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零筆記錄、缺少對照或僅有 AI 標註都無法證明讀數正確。排除衝突後用新的獨立讀數複核再提交。多條不同命令需要人工核對完整週期，禁止跨輪拼接。區分自行提供的範例、工作階段重播和實機試讀。
+validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣）或 observed="usb"（單條或多條連續查詢），不傳 frames。工具核對本次授權的全部記錄。獨立對照按設定順序從 1 編號，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。旗標可用 online、charge、full、mute。desktopControls 只統計桌面標註中各部件相符的不同電量。核對 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零筆記錄、缺少對照或僅有 AI 標註都無法證明讀數正確。排除衝突後用新的獨立讀數複核再提交。區分自行提供的範例、工作階段重播和實機試讀。
+
+多條固定查詢先看 analysis.cycles。requests 為 [擷取序號,從零開始的事件索引]，groupIndices 按步驟關聯 analysis.groups。結合對照排查其他順序和省略的事件，重複本身不能證明用途。按設定首次出現順序傳送，同一命令可共用多份回覆。開啟 USB 觀察時至少要有兩輪完整紀錄，每輪限同一段擷取，中間不得插入其他命令。單輪 spanMs 和不同命令的 timeoutMs 總和均不得超過 1400 毫秒。核對重播的 queriesPerCycle、requests 和 incompleteReasons，禁止跨輪拼接。混合主動與被動報告需單獨核對。
+
+若 inspect.notes 僅為 /cycleLab 或使用者明確要求這項模擬，只用 cycleLab。傳 {} 取得隨機樣本，根據模擬對照推斷命令和各部件欄位，再向 cycleLab 傳 {profile} 做隱藏測試。回報 matched/cases 和 passed。禁止將模擬資料用於實機，禁止呼叫 propose 或 test。
 
 1. 先用現有的 inspect 資料，視需要查詢 status 和 schema。先看 notes 中的協定依據和去識別化範例，再核對 candidate、evidence 和 tested。已有候選或試讀時先複核，避免重複提交。保留 componentKind、components 名稱及順序，可在同一個 HID 介面上組合 1 到 8 個部件。通用 ruleExample 只示範格式。
 2. 有真實百分比參考才用 compare，有歧義時查 candidates。每個部件須有可信的協定依據，或至少兩次不同參考值唯一吻合。優先照用 compare.profile。缺樣本時可用一次 sample，不傳參考值。它只傳回篩選過的百分比候選，diff 只表示變化。單次吻合不夠。index 從最新 sample.fields 的 0 開始。index 和 compose 只適用於已確認的百分比欄位。

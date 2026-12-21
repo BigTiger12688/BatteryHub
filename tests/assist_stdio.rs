@@ -131,6 +131,7 @@ fn initialize_and_list_match_local_tool_contract() {
             "sample",
             "capture",
             "usbCapture",
+            "cycleLab",
             "compare",
             "validate",
             "propose",

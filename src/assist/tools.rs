@@ -137,6 +137,12 @@ fn definitions() -> Value {
         &[],
     );
     add(
+        "cycleLab",
+        "Only on explicit request for a synthetic challenge. {} gives unrelated random USB observations and descriptors. Submit {profile} here alone to grade on unseen controls. No hardware, capture grant, proposal, or persistent changes. Never reuse simulation data on a real device.",
+        json!({"profile":profile}),
+        &[],
+    );
+    add(
         "sample",
         "For hardware, no arguments. Read filtered candidate percentages only. For practice=true, request experiments using actions and receive synthetic captures in descriptor order. Never supply reference values.",
         json!({"actions":super::practice::actions()}),
@@ -212,7 +218,7 @@ fn definitions() -> Value {
     let hex = json!({"type":"string","maxLength":1024});
     add(
         "replay",
-        "Offline only. Prefer observed=capture or usb to decode session records with independent labels, without copying bytes. Otherwise supply frames (up to eight ordered reply sets). Never combine the two. No commands.",
+        "Offline only. Prefer observed=capture or usb to decode session records. USB replays consecutive queries in profile order, grouping shared replies. Check incompleteReasons and conflicts. Otherwise supply frames (up to eight ordered reply sets). Never combine the two. No commands.",
         json!({
             "profile":profile,
             "observed":{"type":"string","enum":["capture","usb"]},
@@ -231,7 +237,7 @@ fn definitions() -> Value {
     );
     add(
         "usbCapture",
-        "Passive only with live.usb. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
+        "Passive only with live.usb. analysis.cycles links repeated orders to request event indices and analysis.groups. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
         json!({"label":label,"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
         &[],
     );
@@ -304,7 +310,7 @@ pub(super) fn schema(guide: &str) -> Value {
         "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
         "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID, PID, usagePage and usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
-        "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB query/reply pairs. With live.usb, fixed queries require two matching pairs. For query.sequence require three consecutive pairs with matching byte echoes. Checksum covers [start,offset). Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
+        "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB query/reply pairs. With live.usb, require two complete fixed-query cycles in first-use order, no interruptions, each <=1400 ms. analysis.cycles is a hint only. For query.sequence require three consecutive pairs with matching byte echoes. Checksum covers [start,offset). Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
         "confirmation":"Validate, replay and propose. A query needs manual desktop review before a one-time test. Then inspect status or audit. Never request approval through tool arguments.",
         "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",
         "scales":{
@@ -358,6 +364,7 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     }
     match name {
+        "cycleLab" => args.get("profile").is_none_or(Value::is_object),
         "usbCapture" => match map.get("action").map(Value::as_str) {
             None | Some(Some("start")) => map.get("durationMs").is_none_or(|v| {
                 v.as_u64().is_some_and(|ms| {

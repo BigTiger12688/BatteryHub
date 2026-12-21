@@ -10,6 +10,7 @@ struct Group {
     delays: Vec<u64>,
 }
 
+pub(super) mod cycles;
 pub(super) mod fields;
 pub(super) mod sequence;
 use fields::fields;
@@ -182,7 +183,8 @@ pub fn analyze(traces: &[Value]) -> Value {
             "medianIntervalMs":periods.get(periods.len()/2),"constantStart":if g.rows.len()>1 {&first.3[1..stable]}else{&[]},
             "changed":changes.iter().take(32).collect::<Vec<_>>(),"fields":candidates}));
     }
-    json!({"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
+    let cycles = cycles::discover(traces, &results);
+    json!({"cycles":cycles,"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|usbCapture|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|usbCapture|cycleLab|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -289,7 +289,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 16);
+        assert_eq!(exposed.len(), 17);
         for tool in exposed {
             assert_ne!(tool["name"], "approve");
             assert!(
@@ -318,6 +318,24 @@ mod tests {
         drop(slot);
         let opened = request(&id, "open", json!({})).unwrap();
         assert_eq!(opened["device"]["name"], "QA");
+        let lab = request(&id, "cycleLab", json!({})).unwrap();
+        assert_eq!(lab["hardwareRead"], false);
+        let simulation=dispatch(&json!({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"cycleLab","arguments":{"task":id}}})).unwrap();
+        let same: Value =
+            serde_json::from_str(simulation["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(same, lab);
+        let profile = crate::assist::cycle_client::solve_lab(&same);
+        let grade=dispatch(&json!({"jsonrpc":"2.0","id":43,"method":"tools/call","params":{"name":"cycleLab","arguments":{"task":id,"profile":profile}}})).unwrap();
+        let score: Value =
+            serde_json::from_str(grade["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(score["passed"], true);
+        assert_eq!(
+            request(&id, "cycleLab", json!({"profile":profile})).unwrap(),
+            score
+        );
+        assert_eq!(lab["analysis"]["cycles"][0]["repeats"], 10);
+        assert!(request(&id, "cycleLab", json!({"confirm":true})).is_err());
         assert_eq!(opened["device"]["guide"], recognition_guide("zh-CN"));
         let inspected = dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect","arguments":{"task":id}}})).unwrap();
         let device: Value =

@@ -27,6 +27,11 @@ impl UsbProgress {
     }
     fn update(&self, events: Vec<Value>) -> bool {
         let full = events.len() >= 128;
+        let mut sends = events.iter().filter(|e| e["incoming"] == false);
+        let multiple = sends.next().is_some_and(|first| {
+            sends.any(|e| e["kind"] != first["kind"] || e["hex"] != first["hex"])
+        });
+        let last_is_reply = events.last().is_some_and(|e| e["incoming"] == true);
         let stats = crate::assist::usb_analysis::analyze(&[json!({"seq":1,"events":events})]);
         if let Ok(mut value) = self.counts.lock() {
             *value = (
@@ -34,6 +39,22 @@ impl UsbProgress {
                 stats["outgoing"].as_u64().unwrap_or(0),
                 stats["pairs"].as_u64().unwrap_or(0),
             );
+        }
+        // A chatty single step must not end a multi-query observation before
+        // the rest of the cycle arrives. Keep the existing time and size caps.
+        if multiple && !full {
+            let candidates = stats["cycles"].as_array().unwrap();
+            let widest = candidates
+                .iter()
+                .filter_map(|c| c["requests"].as_array().map(Vec::len))
+                .max();
+            return self.adaptive
+                && last_is_reply
+                && self.started.elapsed() >= Duration::from_secs(8)
+                && candidates.iter().any(|c| {
+                    c["requests"].as_array().map(Vec::len) == widest
+                        && c["repeats"].as_u64().is_some_and(|n| n >= 3)
+                });
         }
         full || (self.adaptive
             && self.started.elapsed() >= Duration::from_secs(8)
@@ -453,6 +474,27 @@ impl CaptureBinding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_capture_waits_for_all_steps_of_a_repeating_poll() {
+        let mut progress = UsbProgress::new(true);
+        progress.started -= Duration::from_secs(9);
+        let mut events = vec![];
+        for round in 0..3 {
+            for step in 0..3 {
+                let ms = round * 2000 + step * 100;
+                events.push(
+                    json!({"ms":ms,"incoming":false,"kind":"output","hex":format!("02 0{step}")}),
+                );
+                assert!(!progress.update(events.clone()));
+                events.push(json!({"ms":ms+10,"incoming":true,"kind":"input","hex":"05 0A"}));
+                assert_eq!(progress.update(events.clone()), round == 2 && step == 2);
+            }
+        }
+        progress.adaptive = false;
+        assert!(!progress.update(events));
+    }
+
     #[test]
     #[ignore = "Needs LARK A2 PC. Checks HID descriptors only. No USBPcap driver or queries."]
     fn lark_usb_permission_metadata() {

@@ -91,6 +91,12 @@ Use disjoint reply prefixes for streamed Inputs or multiple Input replies to the
 
 Use the first complete request for query.bytes. Set query.sequence.offset to the request counter offset (at least 2) and echo to the reply offset marked ?? in the prefix. ID is at 0. Optional query.sequence.checksum has type (sum8, negSum8 or xor8), start and offset. Cover the bytes from start up to but excluding checksum offset, including the counter. Keep the low byte. The template must pass this check. Use one counter command per profile. A restart resets the sequence to the template.
 
+## How does the AI connect several queries?
+
+Some receivers report one battery as a percentage, another in bars and both charging flags in a third reply. BatteryHub looks for repeated command sequences using the transport and all command bytes, even when IDs match. With USB observation active, a proposed series needs at least two complete cycles. Each must fit one recording and 1,400 ms. A conflicting reply, a missing step or an intervening command invalidates that run. Check actual readings against the vendor display before approving any query.
+
+**Try it with synthetic data.** In Custom devices, select a device and enter only `/cycleLab` in Device notes. Start the built-in AI or copy the prompt for your AI client. The task exposes only the simulation and instructions. No USB observation is needed. The AI gets random examples and submits a profile for four hidden checks. The result measures decoding of that simulation only. Clear the note before starting a real device task.
+
 ## Check just the parts you use
 
 In **Custom devices → Auto-detect → Compare readings**, choose the device type. Mice, keyboards, headsets, gamepads, microphones, speakers, phones and other devices can all use a single level or 1–8 individually named parts. The type sets the device category in the app. Reading the battery still requires an accessible report containing the level.
@@ -132,7 +138,8 @@ In groups, request and reply are [trace sequence, zero-based event index]. const
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
 | `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. Optional per-part `fields` specify units, masks, status codes and flags such as charging. |
 | `compose` | Pair names with independently identified candidate positions across reports on the same interface and combine them into one profile. |
-| `replay` | Check up to eight authorized or simulated frames offline. Use one string in each `hex` or an array of complete replies in profile order. No device I/O occurs. |
+| `replay` | Check session records with `observed=capture` or `observed=usb`. Review `incompleteReasons` and discrepancies. Alternatively pass up to eight examples in `frames`. |
+| `cycleLab` | Get synthetic samples with `{}`, then grade with `{profile}`. No device I/O or saved profile. |
 | `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |

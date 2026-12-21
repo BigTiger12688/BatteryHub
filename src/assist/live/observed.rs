@@ -1,7 +1,7 @@
 //! Replay directly from the current grant. No user-supplied frames, no device
 //! I/O, no task mutation and no implication that a command is safe to send.
 use super::*;
-use crate::assist::usb_analysis::{fields::compare_labels, sequence::exchanges};
+use crate::assist::usb_analysis::{cycles::Plan, fields::compare_labels, sequence::exchanges};
 
 impl Task {
     pub(in crate::assist) fn observed(&self, p: &Value, source: &str) -> Result<Value> {
@@ -47,10 +47,12 @@ impl Task {
 }
 
 #[derive(Default)]
-struct Report {
+pub(super) struct Report {
     rows: Vec<Value>,
     levels: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>>,
     incomplete: usize,
+    incomplete_reasons: std::collections::BTreeMap<&'static str, usize>,
+    queries: usize,
     failures: usize,
     conflicts: usize,
     observations: usize,
@@ -58,32 +60,40 @@ struct Report {
     ai_labels: usize,
 }
 impl Report {
-    fn usb(&mut self, p: &Value, traces: &[Value]) -> Result<()> {
+    pub(super) fn usb(&mut self, p: &Value, traces: &[Value]) -> Result<()> {
         let plan = profile_reports(&p["source"]).collect::<Vec<_>>();
-        let q = &plan[0]["query"];
-        // A time window or adjacency alone cannot prove separate commands
-        // belong to the same measurement.
-        if q.is_null() || plan.iter().any(|part| part["query"] != *q) {
-            return Err("USB 自动回放需要所有回包来自同一条查询。".into());
+        let cycle = Plan::new(&plan);
+        if plan.iter().any(|part| part["query"].is_null()) {
+            return Err("USB 自动回放要求每份报告均有关联查询。".into());
         }
+        self.queries = cycle.len();
         for trace in traces {
-            for row in exchanges(trace) {
-                if !row.request_matches(q) {
-                    continue;
-                }
-                let replies = plan
+            let rows = exchanges(trace);
+            for result in cycle.scan(&rows) {
+                let cycle = match result {
+                    Ok(c) => c,
+                    Err(reason) => {
+                        self.incomplete += 1;
+                        *self.incomplete_reasons.entry(reason).or_default() += 1;
+                        continue;
+                    }
+                };
+                let packets = cycle
+                    .replies
                     .iter()
-                    .map(|part| {
-                        row.response(part).map(|packet| {
-                            packet
-                                .iter()
-                                .map(|b| format!("{b:02X}"))
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        })
+                    .map(|packet| {
+                        packet
+                            .iter()
+                            .map(|b| format!("{b:02X}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     })
-                    .collect::<Option<Vec<_>>>();
-                self.add(trace, Some(row.event), p, replies.map(|v| json!(v)));
+                    .collect::<Vec<_>>();
+                self.add(trace, Some(cycle.requests[0]), p, Some(json!(packets)));
+                if let Some(row) = self.rows.last_mut() {
+                    row["requests"] = json!(cycle.requests);
+                    row["spanMs"] = json!(cycle.span_ms);
+                }
             }
         }
         Ok(())
@@ -136,7 +146,7 @@ impl Report {
         self.rows.push(result);
     }
 
-    fn finish(mut self, source: &str) -> Value {
+    pub(super) fn finish(mut self, source: &str) -> Value {
         let total = self.rows.len();
         // Bound model context. Count every outcome, even omitted rows.
         if total > 8 {
@@ -148,7 +158,7 @@ impl Report {
             .map(|(part, levels)| json!({"part":part,"distinctLevels":levels.len()}))
             .collect::<Vec<_>>();
         json!({"source":source,"hardwareRead":false,"desktopControls":controls,"total":total,"omitted":total-self.rows.len(),
-            "incomplete":self.incomplete,"decodeFailures":self.failures,"rowsWithConflicts":self.conflicts,
+            "incomplete":self.incomplete,"incompleteReasons":self.incomplete_reasons,"queriesPerCycle":self.queries,"decodeFailures":self.failures,"rowsWithConflicts":self.conflicts,
             "rowsWithMatches":self.observations,"rowsUnchecked":self.unchecked,"aiLabeledRows":self.ai_labels,"results":self.rows})
     }
 }
@@ -204,6 +214,71 @@ mod tests {
         assert_eq!(summary.rows.len(), 2);
         assert_eq!(summary.unchecked, 2);
     }
+    #[test]
+    fn multistep_replay_never_stitches_traces_or_crosses_intervening_commands() {
+        let mut p = fixture();
+        p["source"]["reports"].as_array_mut().unwrap().push(json!({
+            "type":"input","length":5,"reportId":7,"prefix":[163],
+            "query":{"type":"feature","bytes":[31,5,0]}
+        }));
+        p["source"]["batteries"][1]["charge"] = json!({"report":2,"offset":3,"mask":1});
+        let p = custom::command("validate", json!({"profile":p})).unwrap();
+        let mut good = trace(1, "p1=3/5 p1.charge=1 p2=0% p2.charge=1");
+        good["events"].as_array_mut().unwrap().extend([
+            json!({"ms":40,"kind":"feature","incoming":false,"hex":"1F 05 00"}),
+            json!({"ms":60,"kind":"input","incoming":true,"hex":"07 A3 00 01 00"}),
+        ]);
+        let mut tail = good.clone();
+        tail["events"].as_array_mut().unwrap().drain(0..3);
+        let mut noise = good.clone();
+        noise["events"].as_array_mut().unwrap().insert(
+            3,
+            json!({"ms":25,"kind":"output","incoming":false,"hex":"1F 05 00"}),
+        );
+        let mut missing = good.clone();
+        missing["events"].as_array_mut().unwrap().remove(1);
+        let mut conflict = good.clone();
+        conflict["events"].as_array_mut().unwrap().insert(
+            3,
+            json!({"ms":22,"kind":"input","incoming":true,"hex":"07 A2 43 04 11"}),
+        );
+        let mut slow = good.clone();
+        slow["events"][4]["ms"] = json!(550);
+        let mut late = good.clone();
+        late["events"][3]["ms"] = json!(1390);
+        late["events"][4]["ms"] = json!(1401);
+        let mut traces = [
+            trace(0, ""),
+            tail,
+            noise,
+            missing,
+            conflict,
+            slow,
+            late,
+            good,
+        ];
+        for (seq, t) in traces.iter_mut().enumerate() {
+            t["seq"] = json!(seq);
+        }
+        let parts = profile_reports(&p["source"]).collect::<Vec<_>>();
+        assert!(!Plan::new(&parts).repeated(&traces));
+        let mut report = Report::default();
+        report.usb(&p, &traces).unwrap();
+        let v = report.finish("usb");
+        assert_eq!(v["queriesPerCycle"], 2);
+        assert_eq!(v["total"], 1);
+        assert_eq!(v["incomplete"], 6);
+        assert_eq!(
+            v["incompleteReasons"],
+            json!({"truncated":1,"interrupted":1,"missingOrAmbiguousReply":3,"spanExceeded":1})
+        );
+        let row = &v["results"][0];
+        assert_eq!(row["requests"], json!([0, 3]));
+        assert_eq!(row["spanMs"], 60);
+        assert_eq!(row["seq"], 7);
+        assert_eq!(row["checks"]["matched"], 4);
+    }
+
     #[test]
     fn labelled_replay_verifies_units_not_ranks_and_keeps_omitted_failures() {
         let p = fixture();
