@@ -49,7 +49,7 @@
 
 1. 打开「申请设备支持 → 试用候选配置」，只使用维护者在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
 2. 核对型号、VID/PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
-3. 在「参考电量」填写同一时刻的厂商读数，如 `72% 充电中`，选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
+3. 在「参考电量」填写同一时刻的厂商读数，如 `72%`、`3/4` 或「电量低」。单独核对充电等状态，再选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
 4. 展开「测试反馈」检查记录。点「复制并打开申请」，在原帖粘贴，核对后自行提交。包含你填写的参考值，请勿填写个人信息。可补充重新连接后是否正常。
 5. 关闭弹窗会清空试测记录，请先复制。只协助测试时无需保存。想提前使用可点「仅保存」，稍后在「自定义设备 → 高级管理」试读并启用。个人配置即使停用也会优先占用设备。确认官方设备库已收录相同接收器和硬件版本后，先用「复制配置」备份，再删除对应的个人配置，切换到官方规则。
 
@@ -69,7 +69,7 @@ Compare any proposed fix against real readings, charging changes and reconnects 
 
 1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
 2. Connect only the target device. Check the model, VID/PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
-3. Enter the simultaneous reference reading, such as `72% charging`. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
+3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
 4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
 5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
 
@@ -98,8 +98,8 @@ cargo run --locked --example device_trial -- prepare 123 profile.json
 cargo run --locked --example device_trial -- stage 123 profile.json feedback.md
 ```
 
-把用户回帖中的单个 JSON 代码块保存为 `feedback.md`，用原配置运行第二条命令。每个部件至少需要两个不同电量，配置了在线、充电、充满或静音标志的部件还要分别验证对应标志的两种状态。离线和休眠样本只用于验证状态。编号、指纹、硬件版本、对照不符或存在失败记录时请先跟进。设备无法提供两种读数时，保留人工审核。私有查询、蓝牙和超出配置能力的协议由维护者单独审查驱动，不直接进入自动设备库。
+把用户回帖中的单个 JSON 代码块保存为 `feedback.md`，用原配置运行第二条命令。每个部件至少需要两个不同电量，配置了在线、充电、充满或静音标志的部件还要分别验证对应标志的两种状态。有状态码时，逐项验证配置中的在线、充电、充满、离线和休眠状态。离线和休眠样本只用于验证状态。编号、指纹、硬件版本、对照不符或存在失败记录时请先跟进。设备无法提供两种读数时，保留人工审核。私有查询、蓝牙和超出配置能力的协议由维护者单独审查驱动，不直接进入自动设备库。
 
 工具只在本地生成 `library-*.json`。样本是用户自述，维护者仍需检查每个部件的名称、对照值、充电变化和重连情况。核对最新库版本后审核差异，单独提交到 [设备库源码](../device-library/library.json)，按[设备库更新流程](../docs/update.md)验证、签名和发布。工具不回帖、不改写源码、不发布。
 
-Save only the JSON block from the reply in `feedback.md`. Stage with the original profile. Require two levels per component and both states of each configured online, charging, full or mute flag. Offline and sleeping samples only verify status. Follow up on failed or unmatched samples. Review vendor queries, Bluetooth and unsupported protocols separately. The tool only stages a local library file. Review the self-reported evidence, reconnection behavior, latest library version and diff before committing [the library](../device-library/library.json) and following the [signed update procedure](../docs/update.en.md).
+Save only the JSON block from the reply in `feedback.md`. Stage with the original profile. Require two levels per component and both states of each configured online, charging, full or mute flag. For status codes, verify every mapped normal, charging, full, offline and sleeping state. Offline and sleeping samples only verify status. Follow up on failed or unmatched samples. Review vendor queries, Bluetooth and unsupported protocols separately. The tool only stages a local library file. Review the self-reported evidence, reconnection behavior, latest library version and diff before committing [the library](../device-library/library.json) and following the [signed update procedure](../docs/update.en.md).

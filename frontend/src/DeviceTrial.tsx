@@ -5,7 +5,7 @@ import { t, localizeMessage } from "./i18n"
 import { action, call } from "./model"
 import { copy } from "./clipboard"
 import type { Profile, Reading } from "./multiProfile"
-import { formatReading, formatCellStatus } from "./reading"
+import { formatReading, formatCellStatus, stateLabel } from "./reading"
 import { ConfirmTaskQuery, hasQuery } from "./ReportPlan"
 
 type Candidate = { profile: Profile; fingerprint: string }
@@ -33,6 +33,30 @@ const covered = (samples: Sample[], count: number) =>
       return hasValue(cell)
     }),
   ).every(Boolean)
+
+// Parse the owner's observation separately from the decoded value. Only
+// canonical units enter a matched report, including translated state names.
+function referenceValue(text: string) {
+  const raw = text.normalize("NFKC").trim().replace(/\s+/g, "")
+  const states = ["Empty", "Critical", "Low", "Normal", "Medium", "High", "Full", "Offline", "Sleeping"]
+  const translated = (s: string) => s === "Offline" ? t("离线") : s === "Sleeping" ? t("休眠") : stateLabel(s)
+  const state = states.find((s) => [s, translated(s), s === "Full" ? t("已充满") : undefined].some(
+    (label) => label && label.replace(/\s+/g, "").toLowerCase() === raw.toLowerCase(),
+  ))
+  if (state) return state
+  const pct = raw.match(/^[~≈]?(100|[1-9]?\d)%?$/)
+  if (pct) return pct[1] + "%"
+  const bars = raw.match(/^(100|[1-9]?\d)\/(100|[1-9]\d?)$/)
+  return bars && Number(bars[1]) <= Number(bars[2]) ? raw : undefined
+}
+
+function agrees(cell: ReturnType<typeof cellsOf>[number], text: string) {
+  const ref = referenceValue(text)
+  if (!ref) return false
+  if (!cell.online) return ref === "Offline"
+  if ("status" in cell && cell.status === "sleeping") return ref === "Sleeping"
+  return hasValue(cell) && ref === (cell.level || cell.percent + "%").replace(/^~/, "")
+}
 
 function failureCode(error: unknown) {
   const reason = String(error)
@@ -68,9 +92,10 @@ function evidence(version: string, issue: number, c: Candidate, samples: Sample[
         if (!result) return { verdict, failure }
         const { release, reading: r } = result
         const cells = cellsOf(r)
+        const refs = references.map((text) => referenceValue(text) ?? text.trim())
         return {
           verdict,
-          ...(cells.length === 1 ? { reference: references[0].trim() } : { references: references.map((v) => v.trim()) }),
+          ...(cells.length === 1 ? { reference: refs[0] } : { references: refs }),
           release,
           cells: cells.map((cell) => ({
             value: hasValue(cell) ? cell.level || cell.percent + "%" : null,
@@ -101,6 +126,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
   const id = issueId(issueText)
   const release = samples.find((s) => s.result)?.result?.release
   const current = samples.at(-1)
+  const valid = current?.result && cellsOf(current.result.reading).map((cell, i) => agrees(cell, current.references[i]))
   const report = candidate ? evidence(version, id, candidate, samples) : ""
   const matches = covered(samples, candidate?.profile.source.batteries?.length ?? 1)
   async function run(task: () => Promise<void>) {
@@ -304,6 +330,8 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                               id={"trial-ref-" + index}
                               value={value}
                               maxLength={100}
+                              aria-invalid={!!value.trim() && !valid?.[index]}
+                              aria-describedby={value.trim() && !valid?.[index] ? "trial-check-" + index : undefined}
                               className="w-full"
                               disabled={busy}
                               placeholder={"72% · 3/4 · " + t("电量低") + " · " + t("离线")}
@@ -312,6 +340,11 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                                 verdict: "unknown",
                               })}
                             />
+                            {value.trim() && !valid?.[index] && (
+                              <span id={"trial-check-" + index} className="text-xs font-medium" role="status">
+                                {t("参考电量")} · {t("不一致")}
+                              </span>
+                            )}
                           </div>
                         ))}
                         <div className="flex flex-wrap gap-2">
@@ -321,7 +354,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                               size="sm"
                               variant={current.verdict === v ? "primary" : "secondary"}
                               aria-pressed={current.verdict === v}
-                              isDisabled={busy || (v === "match" && current.references.some((r) => !r.trim()))}
+                              isDisabled={busy || (v === "match" && !valid?.every(Boolean))}
                               onPress={() => adjust({ verdict: current.verdict === v ? "unknown" : v })}
                             >
                               {current.verdict === v && <Check size={14} />}

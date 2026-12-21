@@ -82,3 +82,19 @@ test("direct Bluetooth does not inherit a receiver issue label or a USB trial",(
   assert.doesNotMatch(reply.body,/Try a proposed profile|342D:BEEF/)
   assert.match(response(classify(body("1234:5678",sonix))).body,/Try a proposed profile/)
 })
+
+test("unknown devices get evidence requests appropriate to the owner's resources",()=>{
+  const reply=(ref, testing)=>response(classify(body("1234:5678",sonix)+
+    "\n### Where can you see the battery level? / 在哪里能看到电量？\n"+ref+
+    "\n### Can you test on the device? / 你能用实物协助验证吗？\n"+testing)).body
+  const vendor="Vendor app or website / 厂商软件或网页"
+  const ok="Yes, I can try a profile and compare readings / 可以试用配置并对照读数"
+  assert.match(reply(vendor,ok),/reserve a new reading/)
+  const none=reply("No reading found / 暂未找到",ok)
+  assert.match(none,/without capturing/)
+  assert.doesNotMatch(none,/Try a proposed profile/)
+  assert.match(reply(vendor,"I can provide observations only / 只能补充读数或现象"),/Another owner/)
+  const later=reply(vendor,"Not available / 暂时无法协助")
+  assert.match(later,/No testing is requested/)
+  assert.doesNotMatch(later,/Try a proposed profile|@someone/)
+})

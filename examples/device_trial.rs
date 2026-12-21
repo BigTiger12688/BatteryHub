@@ -52,29 +52,28 @@ fn ids(profile: &Value) -> String {
 fn check_level(part: &Value, value: &str, reference: &str) -> bool {
     let scale = part["scale"].as_str().unwrap_or("percent");
     let reference = reference.trim();
-    let numeric = |s: &str| s.trim_end_matches('%').trim().parse::<u32>().ok();
     match scale {
         "percent" | "estimate" => {
             let prefix = if scale == "estimate" { "~" } else { "" };
-            let Some(n) = numeric(value.trim_start_matches('~')) else {
+            let Some(n) = value
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix('%'))
+                .and_then(|s| s.parse::<u8>().ok())
+            else {
                 return false;
             };
-            if n > 100 || value != format!("{prefix}{n}%") || reference.contains('/') {
-                return false;
-            }
-            let observed = reference.split_whitespace().next().unwrap_or_default();
-            numeric(observed.trim_start_matches('~')).is_none_or(|known| known == n)
+            n <= 100
+                && value == format!("{prefix}{n}%")
+                && (reference == format!("{n}%")
+                    || reference == format!("{n}")
+                    || reference == value)
         }
         "bars" => {
             let max = part["max"].as_u64().unwrap() - part["min"].as_u64().unwrap();
             let Some(n) = value.split('/').next().and_then(|s| s.parse::<u64>().ok()) else {
                 return false;
             };
-            let observed = reference.split_whitespace().next().unwrap_or_default();
-            n <= max
-                && value == format!("{n}/{max}")
-                && !observed.contains('%')
-                && (!observed.contains('/') || observed == value)
+            n <= max && value == format!("{n}/{max}") && reference == value
         }
         "state" => {
             let declared = |label: &str| {
@@ -92,8 +91,7 @@ fn check_level(part: &Value, value: &str, reference: &str) -> bool {
                     "Empty", "Critical", "Low", "Normal", "Medium", "High", "Full",
                 ]
                 .contains(&value)
-                && (!declared(reference) || value.eq_ignore_ascii_case(reference))
-                && !reference.contains(['%', '/'])
+                && value.eq_ignore_ascii_case(reference)
         }
         _ => false,
     }
@@ -143,6 +141,7 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
     for i in 0..n {
         let part = parts.map_or(src, |parts| &parts[i]);
         let mut levels = std::collections::BTreeSet::new();
+        let mut modes = std::collections::BTreeSet::new();
         let mut seen = [[false; 2]; 4];
         let fields = ["online", "charge", "full", "mute"];
         for s in &report.samples {
@@ -154,6 +153,7 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
             };
             let status = c.status.as_deref().unwrap_or("");
             if let Some(states) = part["status"]["states"].as_array() {
+                modes.insert(status);
                 if !states.iter().any(|entry| entry["label"] == status)
                     || (status == "charging") != c.charging
                     || (status == "full") != c.full.unwrap_or(false)
@@ -170,7 +170,8 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
             }
             seen[0][usize::from(c.online)] = true;
             if !c.online {
-                if c.value.is_some()
+                if !reference.trim().eq_ignore_ascii_case("offline")
+                    || c.value.is_some()
                     || c.charging
                     || c.full == Some(true)
                     || c.muted == Some(true)
@@ -180,7 +181,11 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
                 }
                 continue;
             }
-            if status == "sleeping" && c.value.is_none() && part.get("status").is_some() {
+            if status == "sleeping"
+                && c.value.is_none()
+                && part.get("status").is_some()
+                && reference.trim().eq_ignore_ascii_case("sleeping")
+            {
                 continue;
             }
             if !matches!(status, "" | "normal" | "charging" | "full")
@@ -202,6 +207,14 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
             for (idx, flag) in [Some(c.charging), c.full, c.muted].into_iter().enumerate() {
                 if let Some(value) = flag {
                     seen[idx + 1][usize::from(value)] = true;
+                }
+            }
+        }
+        if let Some(states) = part["status"]["states"].as_array() {
+            for state in states {
+                let label = state["label"].as_str().unwrap_or("");
+                if !matches!(label, "unknown" | "error") && !modes.contains(label) {
+                    return Err(format!("Part {} needs an observation for {label}", i + 1));
                 }
             }
         }
@@ -311,6 +324,9 @@ mod tests {
         .unwrap();
         let run = |r: &Report| stage(7, &candidate, r, br#"{"schema":1,"version":1,"rules":[]}"#);
         assert!(run(&report).is_ok());
+        report.samples[2].references[0] = "1/4".into();
+        assert!(run(&report).is_err());
+        report.samples[2].references[0] = "Offline".into();
         report.samples[0].references[0] = "3/4".into();
         assert!(run(&report).is_err());
         report.samples[0].references[0] = "1/4".into();
@@ -322,6 +338,19 @@ mod tests {
         report.samples[0].cells[1].value = Some("Low".into());
         report.samples.pop();
         assert!(run(&report).is_err());
+    }
+
+    #[test]
+    fn arbitrary_text_cannot_attest_units_or_offline_readings() {
+        for invalid in ["ok", "76% charging", "3/4", "72%%", "unknown", "72% 45%"] {
+            assert!(!check_level(&json!({}), "72%", invalid));
+        }
+        let bars = json!({"scale":"bars","min":0,"max":4});
+        assert!(!check_level(&bars, "2/4", "50%"));
+        assert!(!check_level(&bars, "2/4", "ok"));
+        let states = json!({"scale":"state","states":[{"label":"low"}]});
+        assert!(!check_level(&states, "Low", "high"));
+        assert!(check_level(&states, "Low", "low"));
     }
 
     #[test]

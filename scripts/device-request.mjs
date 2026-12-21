@@ -62,7 +62,24 @@ export function parse(body) {
   return {key,vid,pid,layouts,type,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
 }
 
+// Use only the fixed choices in the issue form. Free text never enters the reply.
+function preferences(body) {
+  const text = body.replaceAll("\r", "")
+  const ref = section(text, /^Where can you see the battery level\?/i)
+  const testing = section(text, /^Can you test on the device\?/i)
+  return {
+    noReading: /^No reading found \/ 暂未找到$/.test(ref),
+    limited: /^(I can provide observations only|Not available) \//.test(testing),
+    unavailable: /^Not available \//.test(testing),
+    vendor: ref.includes("Vendor app or website / 厂商软件或网页")
+  }
+}
+
 export function classify(body) {
+  return {...protocol(body), ...preferences(body)}
+}
+
+function protocol(body) {
   const data = parse(body)
   const {key, vid, pid, layouts, bluetooth, incomplete} = data
   if (bluetooth) return {key:"",status:"bluetooth",drivers:[]}
@@ -124,12 +141,32 @@ export function response(result, related=[]) {
   const {key,status,drivers}=result
   const label=key && "device:"+key.replace(":","-").toLowerCase()
   const labels=["device-request","status:"+status,label].filter(Boolean)
+  const {noReading,limited,unavailable,vendor}=result
+  let guidance=advice[status]
+  if (status==="needs-capture") {
+    if (noReading) guidance=[
+      "当前没有独立电量对照。请提供公开的产品说明或固件资料，说明指示灯能否区分电量档位。没有对照时先保留申请，无需抓包或猜测百分比。",
+      "There is no independent reading yet. Public product or firmware documentation and any battery LED patterns can help. Keep this request open without capturing traffic or guessing a percentage."
+    ]
+    else if (limited) guidance=[
+      "已记录该型号。可在原帖补充各部件实际显示的单位、状态及读数来源，等待其他持有同款设备的用户试读。",
+      "Model recorded. Observations about each part, its units and the source of the reading are welcome. Another owner can test a candidate."
+    ]
+    else if (vendor) guidance=[
+      "请在同一连接方式下打开厂商电量页，在「自定义设备」授权 AI 观察对应接口。每轮只变一个部件或状态，保留一轮新读数复核。只回复单位、变化和脱敏后的结果。",
+      "Open the vendor battery page in the same connection mode. In Custom devices, authorize AI observation of that interface. Vary one part or state per round and reserve a new reading for verification. Reply only with units, changes and sanitized results."
+    ]
+  }
+  if (unavailable && status!=="needs-info") guidance=[
+    "已记录申请，等待同款设备持有人协助核实。暂时无需试读。",
+    "Request recorded. Another owner can help verify this model. No testing is requested from you."
+  ]
   const heading=[key,...drivers].filter(Boolean).join(" · ")
   const links=related.filter(Number.isSafeInteger).slice(0,8).map(n=>"#"+n).join(", ")
   return {labels,body:[marker,"**BatteryHub · 设备申请初审 / Device request review** "+heading,
-    ...advice[status], links && "同 ID 申请 / Same ID: "+links,
+    ...guidance, links && "同 ID 申请 / Same ID: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
-    !["bluetooth","standard","needs-info","listed"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
+    !limited && !noReading && !["bluetooth","standard","needs-info","listed"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }
