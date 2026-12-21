@@ -921,7 +921,7 @@ fn vendor_task() -> Value {
         "type":kind,"reportId":id,"length":5,"path":"private-path"})
     };
     json!({"vid":4660,"pid":49154,"name":"Mock receiver","reports":[report("input",4),report("feature",9),report("input",0)],
-    "live":{"recipient":"builtin","reports":[1,2],"remaining":22,"token":"private-path","captures":[
+    "live":{"recipient":"builtin","canCapture":true,"reports":[1,2],"remaining":22,"token":"private-path","captures":[
         {"seq":1,"source":"read","reports":[1],"label":"41% unplugged","hex":["09 EA 29 00 21"],"path":"private-path"},
         {"seq":2,"source":"read","reports":[1],"label":"72% charging","hex":["09 EA 48 04 22"],"raw":"private-path"}
     ]}})
@@ -946,6 +946,32 @@ fn usb_task() -> Value {
     task["live"]["usb"] = json!({"remaining":5,"running":false,"pcap":"private-path",
         "traces":[usb_trace(1,"09 EA 29 00 21")]});
     task
+}
+
+#[test]
+fn query_only_receivers_can_share_reviewed_replies_and_observe_usb_without_passive_reads() {
+    for allow_usb in [false, true] {
+        let mut task = if allow_usb { usb_task() } else { vendor_task() };
+        task["live"]["canCapture"] = json!(false);
+        task["live"]["captures"] = json!([{"seq":1,"source":"query","reports":[1],"label":"desktop trial","hex":["09 EA 29 00 21"]}]);
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            task,
+            vec![done()],
+            no_tool,
+        );
+        assert!(answer.is_ok());
+        let tools = seen[0]["tools"].as_array().unwrap();
+        let has = |name: &str| tools.iter().any(|t| t["function"]["name"] == name);
+        assert!(!has("capture"));
+        assert_eq!(has("usbCapture"), allow_usb);
+        let context: Value =
+            serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(context["live"]["canCapture"], false);
+        assert_eq!(context["live"]["captures"][0]["source"], "query");
+        assert_eq!(context["live"]["usb"].is_object(), allow_usb);
+    }
 }
 
 #[test]
@@ -1491,6 +1517,8 @@ fn capture_checks_requested_subset_id_length_and_source_before_upload() {
         ("hex", json!(["09 AE 48 04 GG"])),
         ("source", json!("query")),
         ("label", json!("untrusted\nprivate-path")),
+        ("label", json!(r"\\?\HID#private-path")),
+        ("label", json!("hid#private-path")),
         ("label", json!("x".repeat(81))),
     ] {
         let (answer, seen) = mock_context(
@@ -1553,7 +1581,7 @@ fn authorized_history_keeps_first_and_latest_groups_without_splitting_frames() {
     let rows = (1..=24)
         .map(|seq| json!({"seq":seq,"source":"read","reports":indexes,"label":"","hex":packets}))
         .collect::<Vec<_>>();
-    task["live"] = json!({"recipient":"builtin","reports":indexes,"remaining":0,"captures":rows});
+    task["live"] = json!({"recipient":"builtin","canCapture":true,"reports":indexes,"remaining":0,"captures":rows});
     let (answer, seen) = mock_context(
         Format::ChatCompletions,
         &Job::new(),

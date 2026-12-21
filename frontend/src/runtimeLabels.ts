@@ -101,6 +101,7 @@ export const runtimeLabels: Record<string, string> = {
   "请先撤销当前完整报告授权。": "Revoke current access to full reports first.",
   "请选择同一接口的 1 到 8 份报告。": "Select 1–8 reports on a single interface.",
   "采样说明最多 80 个字符，不能换行。": "Use a single line of up to 80 characters for the state label.",
+  "请从状态标注中移除设备路径、反斜杠和 HID#。": "Remove device paths, backslashes and HID# from the state label.",
   "请先停止窗口比对。": "Stop comparing window readings first.",
   "分析资料过长，请减少所选报告和采集组数，或精简设备备注后重试。": "Too much data for analysis. Select fewer reports, capture fewer sets or shorten the device notes and try again.",
   "AI 服务地址已变更，请撤销后重新授权。": "The AI endpoint changed. Revoke access and authorize again.",

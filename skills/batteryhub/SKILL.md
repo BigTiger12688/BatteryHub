@@ -19,7 +19,7 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 **核对接收方。** 完整报告只开放给本次选定的内置 AI（`builtin`）或外部客户端（`client`）。内置 AI 会把已授权的数据交给用户配置的模型服务，外部客户端也可能转发。普通按键、鼠标指针和混合输入报告不开放，厂商数据仍可能包含标识。不得在回复、搜索、文件或共享备注中复述完整数据。授权和「撤销授权」都会更换任务码。外部客户端须使用重新复制的提示词。
 
 1. 调用 `inspect` 或 `status` 查看 `live`。核对 `recipient`、`reports`、`remaining` 和已有的 `captures`。`reports` 的值是 `inspect.reports` 的全局零起始索引，区别于报告 ID、配置中的 `report` 和 `sample.fields` 索引。若无适用授权，继续用候选字段或请用户决定是否授权。每个任务最长 30 分钟，完整记录只保留在内存，最多 24 组。
-2. `capture` 默认使用 `{}` 一次抓取全部已授权报告。可用 `reports` 选择同一接口中已获授权的子集，`count` 取 1 至 3，不能超过 `remaining`。下例假设已授权索引 1、3。使用 MCP 时另加当前 `task`。
+2. 先检查 `live.canCapture`。为 false 时，跳过直接读取，查看已确认的查询回包，或在另有授权时观察厂商通信。为 true 时，`capture` 默认使用 `{}` 一次抓取全部已授权报告。可用 `reports` 选择同一接口中已获授权的子集，`count` 取 1 至 3，不能超过 `remaining`。下例假设已授权索引 1、3。使用 MCP 时另加当前 `task`。
 
 ```json
 {"reports":[1,3],"count":2}

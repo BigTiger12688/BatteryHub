@@ -453,7 +453,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(bytes.len(), 128 * 1025);
-            for (i, chunk) in bytes.chunks_exact(1025).enumerate() {
+            for (i, chunk) in bytes.as_chunks::<1025>().0.iter().enumerate() {
                 assert_eq!(chunk, &[(i + 1) as u8; 1025]);
             }
         });

@@ -14,7 +14,7 @@ Under **Custom devices → Choose device → Auto-detect**, choose **Built-in AI
 **Check the recipient.** Access is limited to the selected assistant, `builtin` or `client`. Built-in AI sends authorized data to the configured provider. An external client may also forward it. Ordinary key and pointer input and mixed reports are excluded. Vendor reports may still contain identifiers. Keep complete reports out of replies, searches, files and shared notes. Granting or revoking access changes the task code. External clients need a fresh copy of the prompt.
 
 1. Call `inspect` or `status` and review `live`. Check `recipient`, `reports`, `remaining` and existing `captures`. Each entry in `reports` is a global zero-based index into `inspect.reports`. Keep it separate from a report ID, a profile’s `report` and indices in `sample.fields`. Without the appropriate grant, use filtered candidates or let the user decide whether to grant access. A task lasts at most 30 minutes and holds up to 24 sets in memory only.
-2. Call `capture` with `{}` to read every authorized report once. Optionally supply `reports` to select a subset on the same interface. Set `count` to 1–3 without exceeding `remaining`. This example assumes indices 1 and 3 are authorized. Include the current `task` for MCP.
+2. Check `live.canCapture` first. If false, skip direct reads and review existing query replies or separately authorized vendor traffic. If true, call `capture` with `{}` to read every authorized report once. Optionally supply `reports` to select a subset on the same interface. Set `count` to 1–3 without exceeding `remaining`. This example assumes indices 1 and 3 are authorized. Include the current `task` for MCP.
 
 ```json
 {"reports":[1,3],"count":2}

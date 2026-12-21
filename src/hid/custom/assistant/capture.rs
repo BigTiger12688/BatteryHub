@@ -84,6 +84,11 @@ impl CaptureBinding {
         Ok(())
     }
 
+    pub(crate) fn can_capture(&self) -> bool {
+        // The PC receiver only supplies battery reports after HEART_GET.
+        self.pair != (0x3547, 0x0411)
+    }
+
     pub(crate) fn snapshots(&self, indexes: Vec<usize>, count: usize) -> Result<Vec<Vec<Vec<u8>>>> {
         if !(1..=3).contains(&count)
             || indexes.is_empty()
@@ -93,7 +98,7 @@ impl CaptureBinding {
             return Err(STALE.into());
         }
         // The PC receiver requires HEART_GET. Passive tools cannot cause a write.
-        if self.pair == (0x3547, 0x0411) {
+        if !self.can_capture() {
             return Err(NO_SNAPSHOT.into());
         }
         let grant = self.clone();

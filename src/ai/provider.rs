@@ -44,7 +44,7 @@ pub(super) fn system_message(
     } else {
         ""
     };
-    let usb = if allow_usb && allow_capture && !practice {
+    let usb = if allow_usb && !practice {
         live::USB_GUIDE
     } else {
         ""
@@ -320,7 +320,7 @@ impl<'a> Api<'a> {
         let scope = PracticeScope::from_context(&context)?;
         let practice = scope.is_some();
         let grant = live::Grant::from_context(&context);
-        let allow_capture = grant.is_some();
+        let allow_capture = grant.as_ref().is_some_and(|g| g.can_capture);
         let allow_usb = grant.as_ref().is_some_and(live::Grant::allows_usb);
         crate::assist::scope_task_tools(schemas, practice, allow_capture, allow_usb);
         // The model already receives the complete source schema on propose.
@@ -333,7 +333,7 @@ impl<'a> Api<'a> {
             }
         }
         let schemas = tools.as_array().ok_or(INVALID)?;
-        let protocol = practice || allow_capture || needs_protocol_output(&context);
+        let protocol = practice || grant.is_some() || needs_protocol_output(&context);
         let mut messages = vec![
             json!({"role":"system","content":system_message(context["language"].as_str().unwrap_or("en"), practice, allow_capture, allow_usb)}),
             json!({"role":"user","content":limited("inspect",context,scope.as_ref(), grant.as_ref()).to_string()}),

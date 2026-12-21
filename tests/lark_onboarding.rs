@@ -146,6 +146,15 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
     let inspect = mcp(token, "inspect", json!({}));
     assert_ne!(token, old);
     assert_eq!(inspect["live"]["captures"], json!([]));
+    assert_eq!(inspect["live"]["canCapture"], false);
+    let opened = assist::invoke(token, "open", json!({})).unwrap();
+    assert!(
+        !opened["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "capture")
+    );
     assert_eq!(inspect["candidate"], profile);
     assert_eq!(
         assist::invoke(token, "capture", json!({"reports":[report_idx],"count":1})).unwrap_err(),
@@ -291,6 +300,10 @@ fn lark_passive_usb_mcp() {
         .unwrap()
         .get(..48)
         .unwrap();
+    let opened = assist::invoke(token, "open", json!({})).unwrap();
+    let tools = opened["tools"].as_array().unwrap();
+    assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
+    assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
     let result = mcp(token, "usbCapture", json!({"durationMs":8000}));
     let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
     let mut matched = 0;

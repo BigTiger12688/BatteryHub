@@ -56,7 +56,7 @@ cargo test --lib hid::lark::
 cargo test --lib hid::custom::lab::tests::lark_query_profile_replays_the_capture_without_sending_a_command
 ```
 
-下面的独立硬件测试仅对匹配的 LARK A2 发送 HEART_GET。输出只显示成功解码的接收器数量，数量为零时未验证硬件响应。
+下面的硬件测试只向匹配的 LARK A2 接收器发送 `HEART_GET`，无需 USBPcap 或管理员权限。没有有效回包时测试失败。收到有效回包后，测试会显示接收器数量，以及 TX1 和 TX2 的在线状态、电量、充电和静音状态。离线时 `battery=-1` 表示没有当前读数。即使两支发射器都离线，接收器仍可能正常响应。
 
 ```powershell
 cargo test --lib hid::lark::tests::attached_lark -- --ignored --nocapture

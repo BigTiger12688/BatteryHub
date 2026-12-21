@@ -56,7 +56,7 @@ cargo test --lib hid::lark::
 cargo test --lib hid::custom::lab::tests::lark_query_profile_replays_the_capture_without_sending_a_command
 ```
 
-The separate hardware test below sends HEART_GET only to matching LARK A2 devices. Its output shows only the number of receivers whose responses were successfully decoded. A count of zero means the test could not verify a hardware response.
+This hardware test sends `HEART_GET` only to matching LARK A2 receivers. It needs no USBPcap driver or administrator rights. The test fails if no valid reply arrives. A valid reply shows the receiver count and the online state, battery level, charging state and mute state of TX1 and TX2. For an offline transmitter, `battery=-1` means no current reading. The receiver can respond even when both transmitters are offline.
 
 ```powershell
 cargo test --lib hid::lark::tests::attached_lark -- --ignored --nocapture

@@ -82,9 +82,9 @@ function driverMessage(status: UsbCapability["reason"]) {
     "USBPcap is installed but the driver is inactive. Restart Windows as directed by the installer. You don’t need to reinstall it. Regular reads are still available.",
   )
   if (status === "access") return local(
-    "无法访问 USBPcap。请检查驱动和管理员权限。普通读取不受影响。",
-    "無法存取 USBPcap。請檢查驅動程式與系統管理員權限。一般讀取不受影響。",
-    "Cannot access USBPcap. Check the driver and administrator permissions. Regular reads are still available.",
+    "无法访问 USBPcap。安装授权只对安装程序生效。要观察厂商通信，请从托盘菜单「退出 BatteryHub」，再右键单击 BatteryHub.exe，选择「以管理员身份运行」。普通监测无需管理员权限。",
+    "無法存取 USBPcap。安裝授權只對安裝程式生效。要觀察廠商通訊，請從系統匣選單「結束 BatteryHub」，再於 BatteryHub.exe 上按右鍵，選擇「以系統管理員身分執行」。一般監測無需系統管理員權限。",
+    "Cannot access USBPcap. Installation grants rights only to the installer. To observe vendor traffic, choose Exit BatteryHub from the tray menu. Right-click BatteryHub.exe and choose Run as administrator. Normal monitoring requires no administrator rights.",
   )
   return local(
     "当前设备不支持观察厂商通信，仍可读取已选报告。",

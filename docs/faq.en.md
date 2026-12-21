@@ -92,13 +92,15 @@ No. Select **USBPcap** at the top of **Custom devices** to check driver status b
 
 USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. The USBPcap project does not list Windows 11 as supported. You do not need Wireshark.
 
+The installation prompt grants rights only to the installer. To observe vendor traffic, BatteryHub itself must run as administrator. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.
+
 ### Can AI see traffic from my other USB devices?
 
 No. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters events in memory, discards unrelated data and writes no trace files. Only vendor commands on the selected interface and the replies you chose go to the authorized recipient. They may include device identifiers.
 
 ### Why is the traffic log empty, or why can’t AI propose a query yet?
 
-Check the receiver used by the vendor app, the selected reports and the timing of the refresh. The app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. If USBPcap access fails, check that the driver is active and run BatteryHub as administrator if necessary.
+Check the receiver used by the vendor app, the selected reports and the timing of the refresh. The app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. If USBPcap access fails, check that the driver is active and BatteryHub is running as administrator.
 
 While observation is authorized, each new query needs two identical requests, each followed by a matching reply. If there are only replies, the command changes each time or the purpose is unclear, ask the vendor for the protocol. Never guess or try unknown commands.
 

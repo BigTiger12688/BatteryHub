@@ -74,9 +74,10 @@ Before starting a task, select **USBPcap** at the top of **Custom devices** to c
 
 USBPcap may see other traffic on the same receiver and cannot identify the sending program. BatteryHub filters events in memory, discards unrelated data and writes no traffic logs.
 
-1. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
-2. Open the vendor app, enter “Idle” as the state label, select **Capture vendor traffic** and leave the device alone for five seconds. Repeat once. Label the actual level and do two more captures, refreshing the level once in the vendor app within five seconds of starting each capture. You can then change just the charging state and repeat. Expand **Vendor traffic** to check the results.
-3. Select **Start analysis**. AI can also start captures of 2–10 seconds. You refresh the level in the vendor app. Compare idle and refresh traffic to exclude periodic messages. Check which fields follow actual level and state changes. A single similar reading needs more evidence.
+1. The installation prompt grants rights only to the installer. To observe vendor traffic, BatteryHub itself must run as administrator. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.
+2. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
+3. Open the vendor app, enter “Idle” as the state label, select **Capture vendor traffic** and leave the device alone for five seconds. Repeat once. Label the actual level and do two more captures, refreshing the level once in the vendor app within five seconds of starting each capture. You can then change just the charging state and repeat. Expand **Vendor traffic** to check the results.
+4. Select **Start analysis**. AI can also start captures of 2–10 seconds. You refresh the level in the vendor app. Compare idle and refresh traffic to exclude periodic messages. Check which fields follow actual level and state changes. A single similar reading needs more evidence.
 
 See [Observe a vendor battery query](custom-devices.en.md#observe-a-vendor-battery-query).
 

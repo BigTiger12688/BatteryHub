@@ -209,7 +209,7 @@ fn definitions() -> Value {
     );
     add(
         "capture",
-        "Only when inspect.live is present. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. No approval, label or device commands.",
+        "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. No approval, label or device commands.",
         json!({"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true},
             "count":{"type":"integer","minimum":1,"maximum":3}}),
         &[],
@@ -250,7 +250,8 @@ pub(crate) fn scope_task_tools(
     allow_capture: bool,
     allow_usb: bool,
 ) {
-    if !allow_usb || !allow_capture || practice {
+    // A query-only receiver can still be observed via its independent USB grant.
+    if !allow_usb || practice {
         tools.retain(|t| t["function"]["name"] != "usbCapture");
     }
     if !allow_capture {

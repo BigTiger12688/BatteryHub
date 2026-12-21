@@ -9,6 +9,7 @@ const DENIED: &str = "请先在桌面授权所选报告。";
 const SCOPE: &str = "只能采集本次已授权的报告。";
 const EXHAUSTED: &str = "本次完整报告采样次数已用完。";
 const LABEL: &str = "采样说明最多 80 个字符，不能换行。";
+const LABEL_PATH: &str = "请从状态标注中移除设备路径、反斜杠和 HID#。";
 const REVOKE: &str = "请先撤销当前完整报告授权。";
 const ENDPOINT: &str = "AI 服务地址已变更，请撤销后重新授权。";
 const LIMIT: usize = 24;
@@ -57,20 +58,30 @@ fn validate_selection(target: &Value, indexes: &[usize]) -> Result<()> {
     Ok(())
 }
 
+// Validate before using a capture slot as well as when assembling a model
+// request. A single rejected label must not invalidate an entire session.
+pub(crate) fn check_capture_label(value: &str) -> std::result::Result<(), &'static str> {
+    if value.chars().count() > 80 || value.chars().any(char::is_control) {
+        return Err(LABEL);
+    }
+    if value.contains('\\') || value.to_ascii_lowercase().contains("hid#") {
+        return Err(LABEL_PATH);
+    }
+    Ok(())
+}
+
 fn label(data: &Value) -> Result<&str> {
     let value = match data.get("label") {
         None => "",
         Some(value) => value.as_str().ok_or(LABEL)?,
     };
-    if value.chars().count() > 80 || value.chars().any(char::is_control) {
-        return Err(LABEL.into());
-    }
+    check_capture_label(value)?;
     Ok(value.trim())
 }
 
 impl Live {
     fn view(&self) -> Value {
-        let mut value = json!({"recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
+        let mut value = json!({"canCapture":self.binding.can_capture(), "recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
             "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures});
         if let Some(usb) = &self.usb {
             value["usb"] = usb.view();
@@ -159,6 +170,12 @@ impl Live {
 }
 
 impl Task {
+    pub(super) fn can_capture(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.binding.can_capture())
+    }
+
     pub(super) fn with_live(&self, mut value: Value) -> Value {
         if let Some(live) = &self.live {
             value["live"] = live.view();
@@ -340,5 +357,16 @@ mod tests {
         assert!(label(&json!({"label":"bad\nlabel"})).is_err());
         assert!(label(&json!({"label":"字".repeat(81)})).is_err());
         assert_eq!(label(&json!({"label":"  已接电  "})).unwrap(), "已接电");
+    }
+
+    #[test]
+    fn device_paths_fail_before_starting_a_usb_observation() {
+        for text in [r"\\?\HID#example", "HiD#example", r"C:\device"] {
+            let args = json!({"label":text});
+            assert_eq!(label(&args).unwrap_err(), LABEL_PATH);
+            assert_eq!(usb_capture(None, args).unwrap_err(), LABEL_PATH);
+        }
+        let text = "TX1 3/4 · TX2 离线";
+        assert_eq!(label(&json!({"label":text})).unwrap(), text);
     }
 }
