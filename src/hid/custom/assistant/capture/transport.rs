@@ -101,8 +101,11 @@ fn attached(device: &mut Device, root: &str) -> Option<bool> {
         return None;
     }
     let wide: Vec<_> = bytes[..n - 2]
-        .chunks_exact(2)
-        .map(|p| u16::from_le_bytes([p[0], p[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
         .collect();
     Some(same_hub(&String::from_utf16(&wide).ok()?, root))
 }
