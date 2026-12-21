@@ -68,11 +68,11 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 In Custom devices, select your receiver and choose Auto-detect. BatteryHub will try to read reports from the device. If the battery field is still unclear, choose Built-in AI or My AI client to help identify it. Verify the test reading against the actual battery level before enabling monitoring.
 
-### Can I learn to add a rule without an unsupported device?
+### Can I try AI detection without a spare device?
 
-Yes. Go to **Custom devices → Practice without hardware**, then **Load reference rule → Check profile**. All four keyboard and mouse cases run locally without an API key. You can also try Built-in AI or your own AI client. Starting a built-in analysis may incur provider fees.
+Yes. Go to **Custom devices → Unknown device challenge** and choose **Built-in AI** or **My AI client**. Each run generates a random virtual keyboard and mouse. AI compares captured reports to infer levels and states. BatteryHub tests the profile against six hidden cases. Retry a failed analysis or exit and return for a new challenge.
 
-You cannot pause, save or enable a practice rule. On exit you can resume a paused hardware task. Passing verifies the sample data only. It does not establish compatibility with another device.
+The challenge uses synthetic data only. It cannot access real hardware or enable monitoring. Live sampling never gives AI complete reports. Passing the challenge cannot establish compatibility with your own device. Built-in analysis may incur provider fees.
 
 ### Why is my receiver missing from automatic detection?
 

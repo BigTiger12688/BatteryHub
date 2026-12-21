@@ -23,7 +23,12 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 // Eight 256-byte replies can exceed 8 KiB even before adding a query profile.
 pub(crate) const MAX_TOOL_ARGS: usize = 64 * 1024;
-pub(crate) use practice::scope_practice_tools;
+pub(crate) use tools::scope_task_tools;
+#[cfg(test)]
+#[path = "../../tests/support/challenge.rs"]
+mod challenge;
+#[cfg(test)]
+pub(crate) use challenge::practice_infer;
 const MAX_NOTES: usize = 12_000;
 const NOTES_LIMIT: &str = "设备备注不能超过 12,000 个字符，请精简后重试。";
 const LARK_EVIDENCE: &str =
@@ -403,6 +408,9 @@ impl Task {
     }
 
     fn propose(&mut self, args: &Value) -> Result<Value> {
+        if self.practice.as_ref().is_some_and(|p| !p.ready()) {
+            return Err("请先采集全部实验场景，再提交配置。".into());
+        }
         let evidence = args["evidence"].as_str().unwrap_or("").trim();
         if !(4..=800).contains(&evidence.chars().count()) {
             return Err("请给出具体的协议或比对依据".into());
@@ -516,13 +524,20 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
     if t.practice.is_some() && name != "open" && !practice::TOOLS.contains(&name) {
         return Err(practice::ISOLATED.into());
     }
+    if name == "sample" {
+        // Never fall through to live HID, even for an empty or invalid batch.
+        if let Some(challenge) = &mut t.practice {
+            return challenge.sample(&args);
+        }
+        if args.get("actions").is_some() {
+            return Err("工具参数超出范围".into());
+        }
+    }
     match name {
         "open" => {
             let mut list = tools();
-            if t.practice.is_some()
-                && let Some(all) = list.as_array_mut()
-            {
-                scope_practice_tools(all);
+            if let Some(all) = list.as_array_mut() {
+                scope_task_tools(all, t.practice.is_some());
             }
             return Ok(json!({"device":t.inspect(),"tools":list}));
         }
@@ -825,7 +840,6 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     let t = active(&mut slot)?;
     if t.practice.is_some() {
         match action {
-            "solution" => t.solution()?,
             "check" => {
                 t.grade()?;
             }

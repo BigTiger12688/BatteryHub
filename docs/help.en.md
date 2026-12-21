@@ -54,11 +54,11 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 ### Try setup without a receiver
 
-Open **Custom devices → Practice without hardware**. Pause any active hardware task first. Choose **Load reference rule**, then **Check profile**. No hardware or API key is needed. The fictional keyboard and mouse receiver sends levels in an Input report and connection and charging flags in a Feature report. Expand **View protocol and samples** and **View profile** to check all four cases.
+Open **Custom devices → Unknown device challenge**. Pause any active hardware task first. Each run generates a random virtual keyboard and mouse. AI must locate each device’s battery level, connection state and charging flags.
 
-You can also ask **Built-in AI** to generate a rule or copy the practice prompt from **My AI client**. Built-in AI calls your configured model API only when you start analysis. Your provider may charge for it.
+Start **Built-in AI** analysis or use **My AI client** to copy the prompt to a trusted local client. AI repeats observations to filter noise, then simulates draining, disconnecting and charging each part independently. Every experiment starts from the same baseline. Open **View captures** to compare the changes. Built-in analysis calls your configured model API and may incur fees.
 
-Practice never accesses hardware and cannot be paused, saved as a personal profile or enabled for monitoring. **Exit practice** clears the exercise and keeps your paused hardware task. Passing verifies the samples only. Real hardware still needs a separate test.
+After AI submits a profile, choose **Check profile** to see results for six hidden cases. Ask AI to analyze again if needed. Choose **Exit challenge** and reopen it for new devices. The challenge never accesses real hardware, saves a profile or enables monitoring. Only virtual reports are shared in full with AI. Real devices need separate tests.
 
 To pick your own parts, open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
 

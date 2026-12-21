@@ -123,15 +123,19 @@ fn definitions() -> Value {
         tools.push(json!({"type":"function","function":{"name":name,"description":description,
             "parameters":{"type":"object","properties":props,"additionalProperties":false,"required":required}}}));
     };
+    add(
+        "inspect",
+        "Read the task guide, authorized model, reports, notes, candidate, evidence and prior device test. Generic ruleExample illustrates syntax only.",
+        json!({}),
+        &[],
+    );
+    add(
+        "sample",
+        "For hardware, no arguments. Read filtered candidate percentages only. For practice=true, request experiments using actions and receive synthetic captures in descriptor order. Never supply reference values.",
+        json!({"actions":super::practice::actions()}),
+        &[],
+    );
     for (name, description) in [
-        (
-            "inspect",
-            "Read the task guide, authorized model, reports, notes, candidate, evidence and prior device test. Generic ruleExample illustrates syntax only.",
-        ),
-        (
-            "sample",
-            "Read filtered candidate percentages only. Never supply a reference value.",
-        ),
         (
             "compare",
             "Combine independent desktop references. Require two distinct levels with a unique match per component. Reports can differ within one collection.",
@@ -225,6 +229,18 @@ pub fn tools() -> Value {
     DEFINITIONS.clone()
 }
 
+// Static MCP discovery lists both uses of sample. Once the session is known,
+// CLI and provider clients receive only the arguments authorized for the task.
+pub(crate) fn scope_task_tools(tools: &mut Vec<Value>, practice: bool) {
+    if practice {
+        super::practice::scope_practice_tools(tools);
+    } else if let Some(tool) = tools.iter_mut().find(|t| t["function"]["name"] == "sample") {
+        let f = &mut tool["function"];
+        f["description"] = json!("Read filtered percentage candidates once. No arguments.");
+        f["parameters"]["properties"] = json!({});
+    }
+}
+
 pub(super) fn schema(guide: &str) -> Value {
     json!({"profile":profile_schema(),
         "guide":guide,
@@ -286,6 +302,9 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     }
     match name {
+        "sample" => map
+            .get("actions")
+            .is_none_or(super::practice::valid_actions),
         "validate" | "propose" => {
             map.contains_key("profile") != map.contains_key("index")
                 && (args["profile"].is_object() || args["index"].is_u64())

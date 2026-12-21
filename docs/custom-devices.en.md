@@ -4,14 +4,15 @@
 
 If the **Dashboard** already shows the right battery level, you can skip this guide. **Custom devices** is for USB peripherals and 2.4 GHz receivers that BatteryHub has yet to recognize. Many of these devices exchange information with Windows using HID (Human Interface Device). Each message from the device is called a *report*. Some reports include a battery reading.
 
-No receiver handy? Start with [Practice without hardware](#test-without-hardware). For a real device, plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
+No receiver handy? Start with [Unknown device challenge](#unknown-device-challenge). For a real device, plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
 | What you have | Where to start |
 | --- | --- |
-| You want to verify a rule, try AI or combine parts before connecting a receiver | [Practice and samples](#test-without-hardware) |
+| You want to see how AI identifies a battery field without hardware | [Unknown device challenge](#unknown-device-challenge) |
+| You want to choose your own parts and see sample readings | [Build your own set of parts](#build-your-own-set-of-parts) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
 | Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
 | A receiver needs a query first or splits its reply across reports | [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports) |
@@ -27,19 +28,21 @@ No receiver handy? Start with [Practice without hardware](#test-without-hardware
 
 ## Test without hardware
 
-Open **Custom devices → Practice without hardware** to check a profile for a fictional keyboard and mouse receiver. If detection is running for real hardware, pause that task first.
+### Unknown device challenge
 
-1. Expand **View protocol and samples**. The Input report contains both battery levels. The Feature report tells you which parts are online and charging.
-2. Choose **Load reference rule**, then **Check profile**. This runs locally without hardware, an API key or AI. Expand **View profile** to compare the fields with the [keyboard and mouse profile](custom-device.multi-report.json).
-3. Compare **Expected** with **Actual** for **Both online**, **Mouse offline**, **Charging at 0%** and **Both offline**. An online 0% is a valid reading. When the mouse goes offline, only the connected keyboard counts, even if the report still contains the mouse’s last level.
+Which bit changes when the mouse starts charging? Open **Custom devices → Unknown device challenge** and let AI find out. Each run generates a random virtual keyboard and mouse. AI can inspect the receiver’s descriptor. The protocol, field positions and battery levels are unknown at the start. Pause any active hardware task first.
 
-To try an AI-generated rule, choose **Built-in AI** or **My AI client** in the exercise. Built-in AI calls your configured model API only when you start analysis. Your provider may charge for it. For an external client, copy the practice prompt to that client, then check the results in BatteryHub.
+1. Start **Built-in AI** analysis, or use **My AI client** to copy the prompt to a trusted local client. Built-in analysis calls your configured model API. Your provider may charge you.
+2. AI repeats observations to identify bytes that change even when the devices stay idle. It then simulates draining, disconnecting and charging the keyboard and mouse separately. Each experiment starts from the same baseline. Open **View captures** to see which bits change only when the mouse charges.
+3. AI uses the differences to write and submit a profile. Open **View profile** to inspect the fields, then **Check profile** to see the results for **six hidden cases**. Ask AI to analyze again if a case fails. Choose **Exit challenge** and reopen it for a new device.
 
-Practice runs in memory without accessing hardware. You cannot pause it, save the rule as a personal profile or enable monitoring. Choose **Exit practice** to return to your paused hardware task. **Passing verifies the rule against these four samples. A real device still needs its own protocol and a live test.**
+The challenge runs in memory. You cannot pause it, save a personal rule or enable monitoring. You can resume a paused hardware task after leaving the challenge.
+
+**Only the virtual receiver supplies complete reports to AI.** The challenge never reads or writes real hardware. Live sampling returns filtered candidate fields only. A passing profile works for this virtual receiver. A real device still needs a separate test.
 
 ### Build your own set of parts
 
-Open **Custom devices → Build your own**, or select **Build your own** under **Try sample devices**. You can practice without a receiver or an AI service.
+Open **Custom devices → Build your own**, or select **Build your own** under **Try sample devices**. This works without a receiver or an AI service.
 
 Choose a **Device type**. The default is **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone. Only Headset shows the Left, Right and Case buttons. Only Microphone shows the microphone count.
 
@@ -170,7 +173,7 @@ Without a query, Input reads only the selected vendor-defined report. BatteryHub
 
 ### Keyboard and mouse on one receiver
 
-Download the [multi-report profile](custom-device.multi-report.json) into the folder containing `BatteryHub.exe`. The command below replays all four cases from **Practice without hardware** without contacting hardware. The device IDs are fictional.
+Download the [multi-report keyboard and mouse profile](custom-device.multi-report.json) and import it to inspect its fields. Place the JSON file beside `BatteryHub.exe` to run the offline example below. Its fictional IDs are independent of the randomly generated challenge.
 
 ```powershell
 $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -257,7 +260,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 ## Choose parts for a real device
 
 1. **Choose the parts.** Go to **Custom devices → Advanced**, select your receiver and choose **Build your own**. Choose a device type, then select **Add battery** or enter a name to add a custom part. Use the arrows to adjust the order. You can also start with **Edit this template** in a sample.
-2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are for practice. Check the actual protocol for each field. For multiple reports, check each one and the `report` index on status fields.
+2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are illustrative. Check the actual protocol for each field. For multiple reports, check each one and the `report` index on status fields.
 3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, mask and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
 4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual readings, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
 
@@ -280,7 +283,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 ## Import one profile
 
 1. Check the **exact device model, receiver revision and connection type**. Models from the same brand can return very different data.
-2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 64 KiB. You can practice with the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
+2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 64 KiB. Try importing the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
 3. Multi-part profiles open in **Find battery level**. Check **Receiver and report**, review each part and use **Test report**. Single-level profiles open in **Verify and enable**. Select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the author.
 4. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state. A profile with `query` includes the request bytes in the export. Review them before use.
 
@@ -319,7 +322,7 @@ Comparison checks the full byte and the low seven bits, using masks `FF` and `7F
 
 | Field | Value in the app | Why |
 | --- | --- | --- |
-| VID / PID and usage page / usage | `1234` / `ABCE` and `FF01` / `0002` | These IDs are for practice. |
+| VID / PID and usage page / usage | `1234` / `ABCE` and `FF01` / `0002` | These IDs are illustrative. |
 | Input report ID / length | `02` / `2` | One byte for the ID, another for the data. Leave the prefix blank. |
 | Reading type | Battery bars (`bars`) | Set the minimum to `0` and maximum to `15`. |
 | Battery offset / mask | `1` / `0F` | The low four bits of `88` give `8`. |

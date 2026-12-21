@@ -5,7 +5,7 @@
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-No device handy? Open **Custom devices → Practice without hardware** to work with a fictional keyboard and mouse receiver. **Load reference rule → Check profile** checks four cases locally without an API key. To try AI, start a built-in analysis in the exercise or copy the practice prompt to your own client. Built-in AI uses your model API only when you start analysis, and the provider may charge you. Practice cannot access hardware or enable monitoring. See [Practice without hardware](custom-devices.en.md#test-without-hardware).
+No device handy? Open **Custom devices → [Unknown device challenge](custom-devices.en.md#unknown-device-challenge)** and choose **Built-in AI** or **My AI client**. Each run generates a random virtual keyboard and mouse. AI captures reports, compares changes during battery drain, disconnection and charging, then submits a profile. BatteryHub checks six hidden cases. The challenge uses synthetic data only and cannot access hardware or enable monitoring.
 
 For a real device, go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
 
@@ -77,7 +77,7 @@ Select one part, enter its actual percentage and compare. Repeat when the level 
 
 Reordering keeps the readings for parts with unchanged names. A renamed part, or one that you remove and later add back, needs fresh readings. The next successful comparison saves your selection. Each part needs one unambiguous match across directly readable reports on the same interface. If two parts show the same level, try using one by itself and compare again once their levels differ. Names and display order cannot tell you the byte positions.
 
-AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. To check this workflow without hardware, see [the offline examples](../skills/batteryhub/SKILL.en.md#try-the-workflow-without-connecting-hardware).
+AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. See [challenge sampling](../skills/batteryhub/SKILL.en.md#unknown-device-challenge) for how AI filters noise and compares fields.
 
 ### How to work with a receiver that needs a query
 
@@ -91,8 +91,8 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 
 | Tool | Permitted action |
 | --- | --- |
-| `inspect` | View the authorized device’s model, device type, part names, readable reports, supported request IDs and lengths, device notes, existing samples and an example of the rule format. Practice tasks include `practice: true` and the synthetic exercise in `protocol`. |
-| `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
+| `inspect` | Check the device model, type, parts, report descriptors, notes and prior results. In a challenge, AI starts with the virtual device descriptor and must capture reports to locate battery fields. |
+| `sample` | The challenge accepts `actions` to simulate changes and capture complete virtual reports in batches. Hardware rejects `actions` and returns filtered candidate fields only. AI cannot supply its own reference reading. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
@@ -103,7 +103,7 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 | `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
-| `test` | Practice checks four cases locally. For a real device, try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
+| `test` | Challenges test six hidden cases locally. For a real device, try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
 | `status` | Check progress and test results for this task. |
 
 Only the desktop user can approve a query and enable monitoring. These tools cannot run arbitrary scripts, read or write files, update firmware, independently send commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.

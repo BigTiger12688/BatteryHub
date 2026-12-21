@@ -26,7 +26,7 @@ import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
 import { Profiles } from "./Profiles"
-import { DevicePractice, practiceTitle, type Exercise } from "./DevicePractice"
+import { DevicePractice, practiceTitle, type Capture, type Exercise } from "./DevicePractice"
 import { formatName, AISettings, service, type Service } from "./AI"
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
@@ -34,7 +34,8 @@ type Row = { id: string; enabled: boolean; profile: { name: string; source: Devi
 type Job = Device & {
   active: true
   practice?: boolean
-  protocol?: string
+  actions?: string[]
+  captures?: Capture[]
   exercise?: Exercise | null
   reports: number
   samples: number
@@ -237,9 +238,9 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             <div className="mr-auto min-w-48 flex-1">
               <h2>{practiceTitle()}</h2>
               <p>{local(
-                "只用模拟数据，不访问真机，也不改动已暂停的任务。",
-                "僅使用模擬資料，不存取實機，也不變更已暫停的工作。",
-                "Uses simulated data. Your devices and paused task stay untouched.",
+                "无需硬件，保留已暂停的任务。退出后再进入会换一道题。",
+                "無需硬體，保留已暫停的工作。離開後重新進入會換一道題。",
+                "No hardware needed. Paused tasks stay intact. Reopen the challenge for a new puzzle.",
               )}</p>
             </div>
             <Button size="sm" variant="secondary" isDisabled={blocked && busy !== "ai"}
@@ -247,7 +248,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                 if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
                 else send("cancel", { practice: true })
               }}>
-              {busy === "ai" ? t("停止分析") : local("退出练习", "離開練習", "Exit practice")}
+              {busy === "ai" ? t("停止分析") : local("退出挑战", "離開挑戰", "Exit challenge")}
             </Button>
           </>
         ) : (
@@ -586,7 +587,14 @@ function Session({
   return (
     <>
       {job.practice ? (
-        <DevicePractice profile={job.profile} protocol={job.protocol} exercise={job.exercise} busy={blocked} send={send} />
+        <DevicePractice
+          profile={job.profile}
+          captures={job.captures}
+          actions={job.actions}
+          exercise={job.exercise}
+          busy={blocked}
+          send={send}
+        />
       ) : (
         <Card className="bh-panel">
           <div className="bh-bar">
@@ -657,13 +665,13 @@ function Session({
           )}
         </Card>
       )}
-      <h2>
-        {job.practice
-          ? local("用 AI 生成练习配置", "用 AI 產生練習設定", "Create a practice profile with AI")
-          : queryOnly
+      {!job.practice && (
+        <h2>
+          {queryOnly
             ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
             : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}
-      </h2>
+        </h2>
+      )}
       <div className="bh-methods">
         {methods.filter(([key]) => key !== "reference" || (!queryOnly && !job.practice)).map(([key, title, desc, Icon]) => (
           <Button
@@ -681,7 +689,7 @@ function Session({
           </Button>
         ))}
       </div>
-      {(method === "ai" || method === "client") && (
+      {!job.practice && (method === "ai" || method === "client") && (
         <p>{t("AI 会自动获取设备接入指南，无需另传文档。")}</p>
       )}
       {!job.practice && method === "reference" && (
@@ -847,9 +855,9 @@ function Session({
                 {formatName(model.format)} · {t("API 地址")} <bdi>{model.baseUrl}</bdi>
                 <br />
                 {job.practice ? local(
-                  "将把练习题和模拟数据发送给此服务商，可能产生费用。",
-                  "會將練習題與模擬資料傳給此服務商，可能產生費用。",
-                  "The provider will receive the exercise and simulated data. Charges may apply.",
+                  "此服务商会收到挑战任务和模拟抓包数据，可能产生费用。",
+                  "此服務商會收到挑戰工作與模擬封包資料，可能產生費用。",
+                  "This provider receives the challenge and simulated captures. Charges may apply.",
                 ) : t(
                   "分析时会向该地址发送这台设备的接口信息、候选读数、下方备注和工具结果。服务商可能计费。请勿填入密钥或隐私信息。",
                 )}
@@ -899,18 +907,18 @@ function Session({
           <h2>{t("让本机 AI 接手")}</h2>
           <p>
             {job.practice ? local(
-              "把提示词粘贴给能运行本机命令的 AI 客户端。它会读取模拟样本并提交配置，然后在这里点击「验证配置」。",
-              "將提示詞貼給可執行本機命令的 AI 用戶端。它會讀取模擬樣本並提交設定，再回到這裡點選「驗證設定」。",
-              "Paste the prompt into an AI client with local command access. Once it submits a profile for the simulated samples, select Check profile here.",
+              "将提示词粘贴给能运行本机命令的 AI 客户端。它会自行采样、推断规则并提交配置，进度会在这里更新。",
+              "將提示詞貼給可執行本機命令的 AI 用戶端。它會自行取樣、推斷規則並提交設定，進度會在這裡更新。",
+              "Paste the prompt into an AI client with local command access. Watch its progress here as it captures reports, infers the rules and submits a profile.",
             ) : t(
               "把提示词粘贴给能运行本机命令的 Codex、Claude 等客户端。AI 可以对当前设备取样、比对和试读，结果会自动回到这里。一般无需配置 MCP。",
             )}
           </p>
           <p>
             {job.practice ? local(
-              "提示词包含本机路径和临时授权，只交给可信客户端。退出练习后授权失效。",
-              "提示詞包含本機路徑和臨時授權，僅交給可信用戶端。離開練習後授權失效。",
-              "Share the local path and temporary access only with a trusted client. Access ends when you leave practice.",
+              "提示词包含本机路径和临时授权，只交给可信客户端。退出挑战后授权失效。",
+              "提示詞包含本機路徑和臨時授權，僅交給可信用戶端。離開挑戰後授權失效。",
+              "Share the local path and temporary access only with a trusted client. Access ends when you exit the challenge.",
             ) : t(
               "提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。",
             )}

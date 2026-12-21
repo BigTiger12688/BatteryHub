@@ -1,5 +1,8 @@
 //! Run the desktop task and two separate CLI/MCP client processes under a
 //! temporary app-data directory. Only synthetic reports are used.
+#[path = "support/challenge.rs"]
+mod challenge;
+
 use batteryhub::{assist, monitor};
 use serde_json::{Value, json};
 use std::{
@@ -92,6 +95,7 @@ fn practice_isolated_across_cli_mcp_and_desktop() {
     assert!(task["tested"].is_null() && task["exercise"].is_null());
     assert!(task["profile"].is_null());
     for op in [
+        "solution",
         "start",
         "resume",
         "watch",
@@ -108,10 +112,10 @@ fn practice_isolated_across_cli_mcp_and_desktop() {
     }
     let handoff = desktop("external", json!({}));
     let prompt = handoff["prompt"].as_str().unwrap();
-    assert!(prompt.contains("无硬件练习"));
+    assert!(prompt.contains("未知设备挑战"));
     let token = prompt.split("task=").nth(1).unwrap().get(..48).unwrap();
     let open = client(&["assist", "open", token, "--json"], &json!({}));
-    assert_eq!(open["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(open["tools"].as_array().unwrap().len(), 8);
     assert_eq!(open["device"]["practice"], true);
     assert!(!open.to_string().contains("not part of practice"));
     assert_eq!(mcp(token, "inspect", json!({})), open["device"]);
@@ -124,82 +128,134 @@ fn practice_isolated_across_cli_mcp_and_desktop() {
         let fields = schema["profile"].pointer(path).unwrap();
         assert!(fields["reportId"].is_object() && fields.get("query").is_none());
     }
-    assert!(assist::invoke(token, "sample", json!({})).is_err());
+    let initial = &open["device"];
+    for key in [
+        "protocol",
+        "exercise",
+        "ruleExample",
+        "candidate",
+        "sample",
+        "solution",
+    ] {
+        assert!(initial[key].is_null(), "leaked {key}");
+    }
+    assert_eq!(initial["captures"], json!([]));
+    assert_eq!(initial["actions"].as_array().unwrap().len(), 7);
     assert!(assist::invoke(token, "test", json!({})).is_err());
-    let reference: Value =
-        serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
-    let mut query = reference.clone();
+    for bad in [
+        json!({"actions":[]}),
+        json!({"actions":["observe","offline"]}),
+        json!({"actions":vec!["observe";17]}),
+        json!({"actions":["observe"],"expected":55}),
+    ] {
+        assert!(assist::invoke(token, "sample", bad).is_err());
+    }
+    assert_eq!(desktop("state", json!({}))["captures"], json!([]));
+    let baseline = mcp(token, "sample", json!({}));
+    assert_eq!(baseline["captures"][0]["action"], "observe");
+    assert_eq!(baseline["hardwareRead"], false);
+    let early = json!({"profile":{},"evidence":"No controlled changes"});
+    assert!(
+        assist::invoke(token, "propose", early)
+            .unwrap_err()
+            .contains("采集")
+    );
+    let batch = client(
+        &["assist", "sample", token, "--stdin", "--json"],
+        &json!({"actions":initial["actions"]}),
+    );
+    assert_eq!(batch["captures"].as_array().unwrap().len(), 7);
+    let data = desktop("state", json!({}));
+    assert_eq!(data["captures"].as_array().unwrap().len(), 8);
+    let captures = &data["captures"];
+    assert_ne!(captures[0]["hex"], captures[1]["hex"]);
+    assert_eq!(mcp(token, "status", json!({}))["captures"], *captures);
+    for row in captures.as_array().unwrap() {
+        assert_eq!(row.as_object().unwrap().len(), 2);
+        assert!(row["action"].is_string() && row["hex"].is_array());
+    }
+
+    // The solver sees only the same descriptor and measurements as a local client.
+    let inferred = challenge::practice_infer(initial, captures);
+    let profile = assist::invoke(token, "validate", json!({"profile":inferred})).unwrap();
+    let frames: Vec<_> = captures
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| json!({"hex":r["hex"]}))
+        .collect();
+    let replay = mcp(token, "replay", json!({"profile":profile,"frames":frames}));
+    assert_eq!(replay["hardwareRead"], false);
+    assert!(
+        replay["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["decoded"] == true)
+    );
+    assert_eq!(
+        replay["results"][0]["batteries"],
+        replay["results"][1]["batteries"]
+    );
+    let mut query = profile.clone();
     query["source"]["query"] = json!({"type":"feature","bytes":[3,10,0,0]});
     assert!(assist::invoke(token, "validate", json!({"profile":query})).is_err());
-    let mut wrong = reference.clone();
-    // A missing keyboard must be detected even though the mouse at 33%
-    // still gives the right minimum and the right aggregate charge flag.
-    wrong["source"]["batteries"][0]["online"]["mask"] = json!(4);
+
+    // Deliberately drop a flag. This cannot be detected using only the percentage.
+    let mut wrong = profile.clone();
+    wrong["source"]["batteries"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("charge");
     mcp(
         token,
         "propose",
-        json!({"profile":wrong,"evidence":"incorrect sample online bit"}),
+        json!({"profile":wrong,"evidence":"Deliberately ignore mouse charging"}),
     );
     let failed = mcp(token, "test", json!({}));
     assert_eq!(failed["hardwareRead"], false);
     let case = &failed["exercise"]["cases"][0];
-    assert_eq!(case["expected"]["percent"], 33);
-    assert_eq!(case["actual"]["percent"], 33);
+    assert_eq!(case["expected"]["percent"], case["actual"]["percent"]);
+    assert_eq!(case["expected"]["charging"], true);
     assert_eq!(case["matched"], false);
     assert_eq!(failed["exercise"]["passed"], false);
+    assert!(!failed.to_string().contains("\"hex\""));
     let proposal = client(
         &["assist", "propose", token, "--stdin", "--json"],
-        &json!({"profile":reference,"evidence":"Input 02 and Feature 03"}),
+        &json!({"profile":profile,"evidence":"Compared independent trials against repeated controls"}),
     );
     assert_eq!(desktop("state", json!({}))["profile"], proposal);
     assert!(mcp(token, "status", json!({}))["exercise"].is_null());
     let checked = desktop("check", json!({}));
     let exercise = &checked["exercise"];
-    assert_eq!(exercise["passed"], true);
-    assert_eq!(exercise["cases"].as_array().unwrap().len(), 4);
-    assert_eq!(exercise["cases"][1]["actual"]["percent"], 75);
-    assert_eq!(exercise["cases"][2]["actual"]["percent"], 0);
-    assert_eq!(exercise["cases"][2]["actual"]["charging"], true);
-    assert_eq!(exercise["cases"][3]["actual"]["percent"], -1);
+    assert_eq!(exercise["passed"], true, "{exercise}");
+    assert_eq!(exercise["cases"].as_array().unwrap().len(), 6);
+    assert_eq!(exercise["cases"][3]["actual"]["percent"], 0);
+    assert_eq!(exercise["cases"][3]["actual"]["charging"], true);
+    assert_eq!(exercise["cases"][5]["actual"]["percent"], -1);
     assert_eq!(mcp(token, "status", json!({}))["exercise"], *exercise);
     assert!(checked["tested"].is_null());
+    assert_eq!(checked["captures"], *captures);
     for (language, phrase) in [
-        ("zh-TW", "模擬鍵鼠接收器"),
-        ("ja", "Simulated receiver"),
-        ("zh-CN", "模拟键鼠接收器"),
+        ("zh-TW", "未知裝置挑戰"),
+        ("ja", "unknown device challenge"),
+        ("zh-CN", "未知设备挑战"),
     ] {
-        let changed = assist::command("state", json!({}), language).unwrap();
-        assert!(changed["protocol"].as_str().unwrap().contains(phrase));
-        assert_eq!(changed["exercise"], *exercise);
         let handoff = assist::command("external", json!({}), language).unwrap();
-        assert!(handoff["prompt"].as_str().unwrap().contains(token));
+        assert!(handoff["prompt"].as_str().unwrap().contains(phrase));
         let seen = mcp(token, "inspect", json!({}));
-        assert_eq!(seen["protocol"], changed["protocol"]);
+        assert!(seen["guide"].as_str().unwrap().contains(phrase));
+        assert_eq!(seen["captures"], *captures);
+        assert_eq!(seen["exercise"], *exercise);
     }
-    let mut bad_prefix = reference.clone();
-    bad_prefix["source"]["prefix"] = json!([170]);
-    mcp(
-        token,
-        "propose",
-        json!({"profile":bad_prefix,"evidence":"incorrect report prefix"}),
-    );
-    let failed = desktop("check", json!({}));
-    for case in failed["exercise"]["cases"].as_array().unwrap() {
-        assert!(case["actual"].is_null());
-        assert_eq!(case["matched"], false);
-    }
-    let replaced = desktop("solution", json!({}));
-    assert!(replaced["exercise"].is_null());
-    assert_eq!(desktop("check", json!({}))["exercise"], *exercise);
     desktop("cancel", json!({"practice":true}));
     assert!(assist::invoke(token, "status", json!({})).is_err());
-    // Closing the practice twice must never discard the saved hardware task.
     desktop("cancel", json!({"practice":true}));
     assert_eq!(desktop("state", json!({}))["pending"], "Paused hardware");
 
-    desktop("practice", json!({}));
-    desktop("solution", json!({}));
-    assert_eq!(desktop("check", json!({}))["exercise"], *exercise);
+    let next = desktop("practice", json!({}));
+    assert_eq!(next["captures"], json!([]));
+    assert!(next["profile"].is_null() && next["exercise"].is_null());
     desktop("cancel", json!({}));
     assert_eq!(fs::read_to_string(paused).unwrap(), marker);
 }

@@ -194,6 +194,28 @@ fn mock_context(
     replies: Vec<String>,
     invoke: impl FnMut(&str, Value) -> Result<Value>,
 ) -> (Result<String>, Vec<Value>) {
+    let turns = replies.len();
+    let mut replies = replies.into_iter();
+    mock_responder(
+        format,
+        job,
+        context,
+        turns,
+        move |_, _| replies.next().unwrap(),
+        invoke,
+    )
+}
+
+// The responder can base each tool request solely on what the mock provider
+// has received up to that turn. It has no reference to the desktop task.
+fn mock_responder(
+    format: Format,
+    job: &Job,
+    context: Value,
+    turns: usize,
+    mut respond: impl FnMut(usize, &Value) -> String + Send + 'static,
+    invoke: impl FnMut(&str, Value) -> Result<Value>,
+) -> (Result<String>, Vec<Value>) {
     let (listener, mut creds) = listen();
     creds.format = format;
     let practice = context["practice"] == true;
@@ -202,7 +224,7 @@ fn mock_context(
         listener.set_nonblocking(true).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut seen = Vec::new();
-        for reply in replies {
+        for turn in 0..turns {
             let mut socket = loop {
                 assert!(
                     Instant::now() < deadline,
@@ -237,13 +259,15 @@ fn mock_context(
                 Format::Gemini => &body["systemInstruction"]["parts"][0]["text"],
             };
             assert_eq!(system, &provider::system_message(&language, practice));
-            assert!(
+            assert_eq!(
                 system
                     .as_str()
                     .unwrap()
-                    .contains(crate::assist::recognition_guide(&language))
+                    .contains(crate::assist::recognition_guide(&language)),
+                !practice
             );
             assert!(!body.to_string().contains("untrusted-guide"));
+            let reply = respond(turn, &body);
             seen.push(body);
             let _ = socket.write_all(reply.as_bytes());
         }
@@ -880,177 +904,289 @@ fn model_can_prepare_queries_and_split_reports_but_never_authorize_or_observe_ra
 }
 
 #[test]
-fn simulated_keyboard_mouse_workflow_repairs_prior_failures_without_hardware() {
-    let profile: Value =
-        serde_json::from_str(include_str!("../../docs/custom-device.multi-report.json")).unwrap();
-    let (initial, mut invoke) = crate::assist::practice_tools("en");
-    assert_eq!(initial["practice"], true);
-    assert!(initial["exercise"].is_null());
-    let mut wrong = profile.clone();
-    wrong["source"]["batteries"][1]
-        .as_object_mut()
-        .unwrap()
-        .remove("charge");
-    invoke(
-        "propose",
-        json!({"profile":wrong,"evidence":"Incomplete mouse flag"}),
-    )
-    .unwrap();
-    let failure = invoke("test", json!({})).unwrap();
-    assert_eq!(failure["exercise"]["passed"], false);
-    let mut context = invoke("inspect", json!({})).unwrap();
-    context["sample"] = json!({"id":"private-path","token":"private-path","raw":"private-path","packet":"private-path","bytes":[1,2,3]});
-    let frames = json!([
-        {"hex":["02 A1 4B 21","03 B1 03 02"],"expect":{"percent":33,"charging":true}},
-        {"hex":["02 A1 4B 21","03 B1 01 02"],"expect":{"percent":75,"charging":false}},
-        {"hex":["02 A1 00 47","03 B1 03 01"],"expect":{"percent":0,"charging":true}},
-        {"hex":["02 A1 0E 63","03 B1 00 03"],"expect":{"percent":-1,"charging":false}}
-    ]);
-    let replies = vec![
-        ok(
-            json!({"role":"assistant","tool_calls":[call("validate",json!({"profile":profile})),call("replay",json!({"profile":profile,"frames":frames}))]}),
-        ),
-        tool(
-            "propose",
-            json!({"profile":profile,"evidence":"Input 02 A1 provides levels. Feature 03 B1 supplies independent online and charging flags."}),
-        ),
-        tool("test", json!({})),
-        tool("status", json!({})),
-        done(),
-    ];
-    let (answer, seen) = mock_context(
+fn synthetic_challenge_solves_an_unknown_layout_from_tool_captures_only() {
+    let (context, mut invoke) = crate::assist::practice_tools("en");
+    let job = Job::new();
+    // A plain function cannot capture a fixture profile or the simulator state.
+    // The only data available for inference is the serialized provider request.
+    fn respond(turn: usize, body: &Value) -> String {
+        let history = body["messages"].as_array().unwrap();
+        let initial: Value = serde_json::from_str(history[1]["content"].as_str().unwrap()).unwrap();
+        let results = |tool_name: &str| {
+            history
+                .iter()
+                .filter(|m| m["tool_call_id"] == format!("call-{tool_name}"))
+                .map(|m| serde_json::from_str::<Value>(m["content"].as_str().unwrap()).unwrap())
+                .collect::<Vec<Value>>()
+        };
+        assert_eq!(initial["practice"], true);
+        assert_eq!(initial["hardwareRead"], false);
+        assert_eq!(initial["captures"], json!([]));
+        assert_eq!(initial["actions"].as_array().unwrap().len(), 7);
+        assert!(initial["exercise"].is_null() && initial["candidate"].is_null());
+        for field in ["protocol", "ruleExample", "sample", "tested"] {
+            assert!(initial.get(field).is_none(), "{field}");
+        }
+        match turn {
+            0 => {
+                assert_eq!(history.len(), 2);
+                assert_eq!(body["max_tokens"], 4096);
+                let tools = body["tools"].as_array().unwrap();
+                assert_eq!(tools.len(), 8);
+                let declaration = |name: &str| {
+                    &tools
+                        .iter()
+                        .find(|t| t["function"]["name"] == name)
+                        .unwrap()["function"]["parameters"]
+                };
+                assert!(declaration("sample")["properties"]["actions"].is_object());
+                assert!(!declaration("propose").to_string().contains("\"query\""));
+                tool("sample", json!({"actions":["observe","observe"]}))
+            }
+            1 => {
+                let batches = results("sample");
+                assert_eq!(batches.len(), 1);
+                let baseline = &batches[0]["captures"];
+                assert_eq!(baseline.as_array().unwrap().len(), 2);
+                assert!(
+                    baseline
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|v| v["action"] == "observe")
+                );
+                let actions = initial["actions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|a| *a != "observe")
+                    .collect::<Vec<_>>();
+                tool("sample", json!({"actions":actions}))
+            }
+            2 => {
+                let batches = results("sample");
+                assert_eq!(batches.len(), 2);
+                assert!(
+                    batches
+                        .iter()
+                        .all(|batch| batch["hardwareRead"] == false && batch["practice"] == true)
+                );
+                let observations = batches
+                    .iter()
+                    .flat_map(|b| b["captures"].as_array().unwrap())
+                    .cloned()
+                    .collect::<Vec<_>>();
+                assert_eq!(observations.len(), 8);
+                let frames = observations
+                    .iter()
+                    .map(|c| json!({"hex":c["hex"]}))
+                    .collect::<Vec<_>>();
+                let profile = crate::assist::practice_infer(&initial, &Value::Array(observations));
+                ok(json!({"role":"assistant","tool_calls":[
+                    call("validate",json!({"profile":profile})),
+                    call("replay",json!({"profile":profile,"frames":frames}))
+                ]}))
+            }
+            3 => {
+                let replay = &results("replay")[0];
+                assert_eq!(replay["hardwareRead"], false);
+                let rows = replay["results"].as_array().unwrap();
+                assert_eq!(rows.len(), 8);
+                assert!(rows.iter().all(|r| r["decoded"] == true));
+                assert_eq!(rows[0]["batteries"], rows[1]["batteries"]);
+                tool(
+                    "propose",
+                    json!({"profile":results("validate")[0],"evidence":"Repeated baseline and isolated changes in each action. Checked all captured cases."}),
+                )
+            }
+            4 => {
+                assert_eq!(body["max_tokens"], 1200);
+                assert!(results("propose")[0]["source"].is_object());
+                tool("test", json!({}))
+            }
+            5 => {
+                let result = &results("test")[0];
+                assert_eq!(result["hardwareRead"], false);
+                assert_eq!(result["practice"], true);
+                assert_eq!(result["exercise"]["passed"], true);
+                assert!(
+                    result["exercise"]["cases"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|c| c["id"].is_string() && c["matched"] == true)
+                );
+                done()
+            }
+            _ => panic!("too many turns"),
+        }
+    }
+    let (answer, seen) = mock_responder(
         Format::ChatCompletions,
-        &Job::new(),
+        &job,
         context,
-        replies,
+        6,
+        respond,
         &mut invoke,
     );
     assert!(answer.is_ok(), "{answer:?}");
-    assert_eq!(seen[0]["max_tokens"], 4096);
-    assert_eq!(seen[1]["max_tokens"], 4096);
-    assert_eq!(seen[2]["max_tokens"], 1200);
-    let tools = seen[0]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 7);
-    let proposal = &tools
-        .iter()
-        .find(|t| t["function"]["name"] == "propose")
-        .unwrap()["function"];
-    assert!(!proposal["parameters"].to_string().contains("\"query\""));
-    let history = seen.last().unwrap()["messages"].as_array().unwrap();
-    let device: Value = serde_json::from_str(history[1]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(device["practice"], true);
-    assert_eq!(device["hardwareRead"], false);
-    assert_eq!(device["protocol"], initial["protocol"]);
-    assert_eq!(device["exercise"], failure["exercise"]);
-    assert!(device["sample"].get("bytes").is_none());
-    assert!(
-        history[0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("exercise.passed")
+    assert_eq!(seen.len(), 6);
+    assert_eq!(job.tools.load(SeqCst), 6);
+    let status = invoke("status", json!({})).unwrap();
+    assert_eq!(status["exercise"]["passed"], true);
+    assert_eq!(status["hardwareRead"], false);
+    let followup = invoke("inspect", json!({})).unwrap();
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        followup,
+        vec![tool("status", json!({})), done()],
+        &mut invoke,
     );
-    let result = |tool: &str| {
-        let msg = history
-            .iter()
-            .find(|m| m["tool_call_id"] == format!("call-{tool}"))
-            .unwrap();
-        serde_json::from_str::<Value>(msg["content"].as_str().unwrap()).unwrap()
-    };
-    let replay = result("replay");
-    assert_eq!(replay["hardwareRead"], false);
-    assert_eq!(replay["results"].as_array().unwrap().len(), 4);
-    assert!(
-        replay["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| r["matches"] == true)
-    );
-    let score = result("test");
-    assert_eq!(score["hardwareRead"], false);
-    assert_eq!(score["practice"], true);
-    assert_eq!(score["exercise"]["passed"], true);
-    let status = result("status");
-    assert_eq!(status["protocol"], initial["protocol"]);
-    assert_eq!(status["exercise"], score["exercise"]);
-    assert_eq!(
-        status["exercise"],
-        invoke("status", json!({})).unwrap()["exercise"]
-    );
-    let cases = &score["exercise"]["cases"];
-    for (i, id) in ["both", "mouseOffline", "zero", "offline"]
-        .iter()
-        .enumerate()
-    {
-        assert_eq!(cases[i]["id"], *id);
-        assert_eq!(cases[i]["matched"], true);
-        assert_eq!(
-            cases[i]["actual"]["percent"],
-            cases[i]["expected"]["percent"]
-        );
+    assert!(answer.is_ok());
+    for row in [1usize, 3] {
+        let visible: Value =
+            serde_json::from_str(seen[1]["messages"][row]["content"].as_str().unwrap()).unwrap();
+        for field in ["captures", "actions", "exercise"] {
+            assert_eq!(visible[field], status[field], "{field}");
+        }
     }
 }
 
 #[test]
-fn practice_keeps_the_localized_problem_separate_from_system_instructions() {
+fn challenge_supports_one_batch_and_keeps_capture_bytes_out_of_the_system_prompt() {
     for locale in ["en", "zh-CN", "zh-TW"] {
-        let (mut context, _) = crate::assist::practice_tools(locale);
+        let (mut context, mut invoke) = crate::assist::practice_tools(locale);
         context["language"] = json!(locale);
-        let protocol = context["protocol"].clone();
+        let mut actions = context["actions"].as_array().unwrap().clone();
+        actions.push(json!("observe"));
         let (answer, seen) = mock_context(
             Format::ChatCompletions,
             &Job::new(),
             context,
-            vec![done()],
-            no_tool,
+            vec![tool("sample", json!({"actions":actions})), done()],
+            &mut invoke,
         );
         assert!(answer.is_ok(), "{answer:?}");
-        let messages = &seen[0]["messages"];
-        let first: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
-        assert_eq!(first["protocol"], protocol);
-        assert_eq!(first.get("exercise"), Some(&Value::Null));
-        assert_eq!(seen[0]["max_tokens"], 4096);
-        assert!(
-            !messages[0]["content"]
-                .as_str()
-                .unwrap()
-                .contains(protocol.as_str().unwrap())
-        );
+        let first = &seen[0]["messages"];
+        let prompt = first[0]["content"].as_str().unwrap();
+        assert!(prompt.contains("observe twice") && prompt.contains("exercise.passed"));
+        let sent: Value =
+            serde_json::from_str(seen[1]["messages"][3]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(sent["captures"].as_array().unwrap().len(), 8);
+        for capture in sent["captures"].as_array().unwrap() {
+            for frame in capture["hex"].as_array().unwrap() {
+                assert!(!first.to_string().contains(frame.as_str().unwrap()));
+            }
+        }
     }
 }
 
 #[test]
-fn synthetic_protocol_and_case_identifiers_are_scoped_to_practice() {
-    let (context, _) = crate::assist::practice_tools("en");
-    let (err, seen) = mock_context(
-        Format::ChatCompletions,
-        &Job::new(),
-        context,
-        vec![tool("sample", json!({}))],
-        no_tool,
-    );
-    assert!(err.is_err());
-    assert!(
-        !seen[0]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["function"]["name"] == "sample")
-    );
+fn real_devices_never_accept_action_batches_or_disclose_capture_frames() {
     let (answer, seen) = mock(
         &Job::new(),
-        vec![tool("status", json!({})), done()],
+        vec![tool("sample", json!({"actions":["observe"]}))],
+        no_tool,
+    );
+    assert!(answer.is_err());
+    let sample = seen[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["function"]["name"] == "sample")
+        .unwrap();
+    assert!(!sample.to_string().contains("actions"));
+    let (answer, seen) = mock(
+        &Job::new(),
+        vec![tool("sample", json!({})), tool("status", json!({})), done()],
         |_, _| {
             Ok(json!({
                 "practice":true,"protocol":"private-path","exercise":{"cases":[{"id":"private-path"}]},
-                "tested":{"id":"private-path","hex":"private-path","packets":["private-path"],"percent":42}
+                "actions":["observe"],"hardwareRead":false,"captures":[{"action":"observe","hex":["private-path"]}],
+                "tested":{"id":"private-path","hex":"private-path","packets":["private-path"],"percent":42},
+                "fields":[{"hex":"private-path","raw":"private-path","percent":73}]
             }))
         },
     );
     assert!(answer.is_ok());
-    let status: Value =
+    let content = |i: usize| {
+        serde_json::from_str::<Value>(seen[2]["messages"][i]["content"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(content(3), json!({"fields":[{"percent":73}]}));
+    assert_eq!(content(5), json!({"tested":{"percent":42}}));
+}
+
+#[test]
+fn simulated_challenge_errors_are_safe_and_actionable() {
+    let (context, _) = crate::assist::practice_tools("en");
+    let errors = [
+        ("未知设备挑战仅允许模拟采样，不能操作真实设备。", "practice"),
+        ("请先采集全部实验场景，再提交配置。", "coverage"),
+        ("本次挑战已达到采样上限。", "sample_limit"),
+    ];
+    let mut next = errors.iter();
+    let (result, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        vec![
+            tool("sample", json!({})),
+            tool("sample", json!({})),
+            tool("sample", json!({})),
+            done(),
+        ],
+        |_, _| Err(next.next().unwrap().0.to_owned()),
+    );
+    assert!(result.is_ok(), "{result:?}");
+    for (i, (_, code)) in errors.iter().enumerate() {
+        let message: Value = serde_json::from_str(
+            seen[i + 1]["messages"][3 + i * 2]["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(message["code"], *code);
+    }
+}
+
+#[test]
+fn simulated_samples_reject_unknown_actions_and_strip_untrusted_frame_metadata() {
+    let (context, mut invoke) = crate::assist::practice_tools("en");
+    for invalid in [
+        json!({"actions":[]}),
+        json!({"actions":["unknown"]}),
+        json!({"actions":vec!["observe";17]}),
+    ] {
+        let (answer, _) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            context.clone(),
+            vec![tool("sample", invalid)],
+            no_tool,
+        );
+        assert!(answer.is_err());
+    }
+    let args = json!({"actions":["observe"]});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        vec![tool("sample", args.clone()), tool("sample", args), done()],
+        |name, args| {
+            let mut result = invoke(name, args)?;
+            let captures = result["captures"].as_array_mut().unwrap();
+            captures[0]["token"] = json!("private-path");
+            captures[0]["raw"] = json!("private-path");
+            captures.push(json!({"action":"observe","hex":["private-path","private-path"]}));
+            Ok(result)
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    let sample: Value =
         serde_json::from_str(seen[1]["messages"][3]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(status, json!({"tested":{"percent":42}}));
+    assert_eq!(sample["captures"].as_array().unwrap().len(), 1);
+    assert_eq!(sample["captures"][0].as_object().unwrap().len(), 2);
 }
 
 #[test]

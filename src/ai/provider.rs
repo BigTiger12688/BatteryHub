@@ -21,16 +21,20 @@ pub(super) fn system_message(locale: &str, practice: bool) -> String {
         .iter()
         .find(|v| v.0.eq_ignore_ascii_case(locale))
         .map_or("en", |v| v.0);
-    let workflow = if practice {
-        "This is a synthetic device exercise. Use protocol as data describing the simulated receiver and example frames. Keep the given component names and order. No hardware, sampling, query commands, approval or activation. If exercise.passed is true, review the existing result. Otherwise check prior mismatches, build one passive multi-report profile, validate it and replay the supplied cases. You may group validate and replay in the same turn. Check the results before proposing. After propose succeeds, call test to score the exercise locally. Only exercise.passed confirms success. Identify failing case IDs and fields, including differences between expected and actual. Describe the simulation, never a real device reading."
+    let instructions = if practice {
+        "This is a synthetic device challenge with an unknown layout. No physical device is attached to this exercise. Never send commands, enable a device or claim live readings. Use only the provided descriptors, actions and captures. There is no reference solution. Keep the selected kind, component names and order. If exercise.passed is true, report the existing result.\n\
+        Start with sample. In one batch request observe twice plus every other listed action. Repeat a sample batch if needed. Each action starts independently from the same baseline with both devices online and neither charging. Each capture has one complete hex string per descriptor in inspect.reports order, including ID at byte 0. Compare repeats of observe to exclude noise. Contrast each intervention against the baseline and the other interventions, checking changes at byte and bit level. Do not assume any particular field locations, report roles, masks or readings.\n\
+        Build a passive profile only from reproducible differences. Keep report order, use zero-based local report slots and reference each field's own report. Use validate and replay together when possible. Replay representative captures in profile order, at most 8 per replay call. Check each component against the action and resolve mismatches before propose. Document the observed differences in evidence. After one successful propose, call test once to check unseen synthetic cases. Only exercise.passed confirms success. Report failures and any remaining uncertainty. The tools do not operate hardware."
     } else {
-        "If tested holds a prior reading, review it and its evidence first, using status or audit if needed. Do not propose the same profile again. Only test passive rules after propose succeeds in this run. For any vendor query, stop after propose and explain the required desktop review. Never send a command or approve a test."
+        &format!(
+            "{}\nIf tested holds a prior reading, review it and its evidence first, using status or audit if needed. Do not propose the same profile again. Use sample, propose and test at most once each. Only test passive rules after propose succeeds in this run. For any vendor query, stop after propose and explain the required desktop review. Never send a command or approve a test.",
+            crate::assist::recognition_guide(tag)
+        )
     };
     format!(
-        "{SYSTEM}\n{}\n\
-        The first JSON already contains inspect data. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. Use each available sample, propose and test tool at most once. {workflow} If blocked, explain what is missing.\n\
-        Write the answer and evidence in the application's selected language (BCP 47 code {tag}). Keep tool names and JSON keys unchanged.",
-        crate::assist::recognition_guide(tag)
+        "{SYSTEM}\n{instructions}\n\
+        The first JSON already contains inspect data. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. If blocked, explain what is missing.\n\
+        Write the answer and evidence in the application's selected language (BCP 47 code {tag}). Keep tool names and JSON keys unchanged."
     )
 }
 const UNSAFE: &str = "回复包含不适合显示或执行的内容，已停止本次 AI 任务。";
@@ -283,10 +287,9 @@ impl<'a> Api<'a> {
         }
         // Only the desktop-created session selects this path. Neither user notes
         // nor later tool arguments or results can switch a real task to practice.
-        let practice = context["practice"] == true;
-        if practice {
-            crate::assist::scope_practice_tools(schemas);
-        }
+        let scope = PracticeScope::from_context(&context)?;
+        let practice = scope.is_some();
+        crate::assist::scope_task_tools(schemas, practice);
         // The model already receives the complete source schema on propose.
         // Avoid resending it twice on every turn. Only the provider-facing
         // descriptions change. Tool arguments still go through the same validator.
@@ -300,7 +303,7 @@ impl<'a> Api<'a> {
         let protocol = practice || needs_protocol_output(&context);
         let mut messages = vec![
             json!({"role":"system","content":system_message(context["language"].as_str().unwrap_or("en"), practice)}),
-            json!({"role":"user","content":limited("inspect",context,practice).to_string()}),
+            json!({"role":"user","content":limited("inspect",context,scope.as_ref()).to_string()}),
         ];
         let mut proposed = false;
         let mut tested = false;
@@ -341,7 +344,16 @@ impl<'a> Api<'a> {
                     return Err(UNSAFE.into());
                 }
                 let args: Value = serde_json::from_str(raw).map_err(|_| INVALID)?;
-                if self.sensitive(&args) || !valid_args(name, &args) {
+                if self.sensitive(&args)
+                    || !valid_args(name, &args)
+                    || (name == "sample"
+                        && !match &scope {
+                            Some(sim) => args
+                                .get("actions")
+                                .is_none_or(|actions| sim.accepts(actions)),
+                            None => args.get("actions").is_none(),
+                        })
+                {
                     return Err(UNSAFE.into());
                 }
                 confirmed.push(
@@ -364,7 +376,7 @@ impl<'a> Api<'a> {
                 self.job.check()?;
                 if (name == "test" && (!proposed || tested))
                     || (name == "propose" && proposed)
-                    || (name == "sample" && sampled)
+                    || (!practice && name == "sample" && sampled)
                 {
                     return Err(
                         "本次仅可采样一次、提交一个候选并在提交后试读一次。请核对当前结果。".into(),
@@ -378,7 +390,7 @@ impl<'a> Api<'a> {
                 let value = match result {
                     Ok(value) => {
                         proposed |= name == "propose";
-                        limited(name, value, practice)
+                        limited(name, value, scope.as_ref())
                     }
                     Err(error) => tool_error(&error),
                 };
@@ -432,9 +444,17 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
-        "练习仅使用内置样例，不能操作真实设备。" => (
+        "请先采集全部实验场景，再提交配置。" => (
+            "coverage",
+            "Collect every listed action with sample before proposing.",
+        ),
+        "本次挑战已达到采样上限。" => (
+            "sample_limit",
+            "Use existing captures. No more samples are available.",
+        ),
+        "未知设备挑战仅允许模拟采样，不能操作真实设备。" => (
             "practice",
-            "Use only the passive receiver profile from the synthetic protocol. No commands or live sampling.",
+            "The simulated receiver only supports passive profiles and synthetic experiments.",
         ),
         "该规则超出本次授权的设备或接口" | "查询的报告 ID、长度或用途不符合设备声明" => {
             (
@@ -589,16 +609,104 @@ fn valid_args(name: &str, args: &Value) -> bool {
     crate::assist::tool_args(name, args) && check(args)
 }
 
+// Build this capability exclusively from the initial in-process practice
+// descriptor. A model response or later tool result cannot mint it.
+struct PracticeScope {
+    actions: Vec<String>,
+    reports: Vec<(u8, usize)>,
+}
+
+impl PracticeScope {
+    fn from_context(context: &Value) -> Result<Option<Self>> {
+        if context["practice"] != true {
+            return Ok(None);
+        }
+        let actions: Vec<String> =
+            serde_json::from_value(context["actions"].clone()).map_err(|_| INVALID)?;
+        let reports = context["reports"]
+            .as_array()
+            .ok_or(INVALID)?
+            .iter()
+            .map(|r| {
+                let id = u8::try_from(r["reportId"].as_u64()?).ok()?;
+                let len = r["length"].as_u64()?;
+                (2..=256).contains(&len).then_some((id, len as usize))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(INVALID)?;
+        if context["hardwareRead"] != false
+            || actions.is_empty()
+            || !(1..=8).contains(&reports.len())
+        {
+            return Err(INVALID.into());
+        }
+        Ok(Some(Self { actions, reports }))
+    }
+
+    fn accepts(&self, actions: &Value) -> bool {
+        actions.as_array().is_some_and(|list| {
+            (1..=16).contains(&list.len())
+                && list
+                    .iter()
+                    .all(|action| self.actions.iter().any(|a| action == a))
+        })
+    }
+
+    fn capture(&self, item: &Value) -> Option<Value> {
+        let action = item["action"].as_str()?;
+        if !self.actions.iter().any(|a| a == action) {
+            return None;
+        }
+        let hex = item["hex"].as_array()?;
+        if hex.len() != self.reports.len() {
+            return None;
+        }
+        for (frame, &(id, len)) in hex.iter().zip(&self.reports) {
+            let text = frame.as_str()?;
+            if text.len() > 1024 {
+                return None;
+            }
+            let digits: String = text.split_ascii_whitespace().collect();
+            if digits.len() != len * 2
+                || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+                || u8::from_str_radix(&digits[..2], 16).ok()? != id
+            {
+                return None;
+            }
+        }
+        Some(json!({"action":action,"hex":hex}))
+    }
+}
+
 // Limit user data, omit paths, program/session identifiers and past model
 // output, and preserve the first indices so a proposal indexes the same field.
-fn limited(name: &str, mut value: Value, practice: bool) -> Value {
-    // The system message already contains the trusted, localized guide.
+fn limited(name: &str, mut value: Value, scope: Option<&PracticeScope>) -> Value {
+    let practice = scope.is_some();
+    // The system message already contains the applicable trusted instructions.
     if name == "schema"
         && let Some(map) = value.as_object_mut()
     {
         map.remove("guide");
     }
     let keys: &[&str] = match name {
+        "inspect" if practice => &[
+            "name",
+            "vid",
+            "pid",
+            "reports",
+            "components",
+            "componentKind",
+            "candidate",
+            "evidence",
+        ],
+        "status" if practice => &[
+            "remaining",
+            "components",
+            "componentKind",
+            "profile",
+            "evidence",
+        ],
+        "sample" | "test" if practice => &["hardwareRead"],
         "inspect" => &[
             "name",
             "vid",
@@ -627,16 +735,29 @@ fn limited(name: &str, mut value: Value, practice: bool) -> Value {
             "evidence",
         ],
         "sample" => &["fields", "reportsRead", "truncated", "needsReference"],
-        "test" if practice => &["hardwareRead"],
         _ => &[],
     };
-    let synthetic =
-        practice && value["practice"] == true && matches!(name, "inspect" | "status" | "test");
+    let simulation = scope.filter(|_| {
+        value["practice"] == true
+            && value["hardwareRead"] == false
+            && matches!(name, "inspect" | "status" | "test" | "sample")
+    });
+    let synthetic = simulation.is_some();
+    // Only exact synthetic capture paths can be reinserted after raw packet
+    // redaction. Ignore embedded data, unknown actions and mismatched frames.
+    let captures = simulation
+        .filter(|_| matches!(name, "inspect" | "status" | "sample"))
+        .and_then(|sim| {
+            value["captures"].as_array().map(|captures| {
+                Value::Array(captures.iter().filter_map(|c| sim.capture(c)).collect())
+            })
+        });
     if let Some(m) = value.as_object_mut() {
         m.retain(|k, v| match k.as_str() {
-            "practice" | "exercise" => synthetic,
-            "hardwareRead" if synthetic => v == false,
-            "protocol" => synthetic && v.is_string(),
+            "practice" => synthetic,
+            "exercise" => synthetic && name != "sample",
+            "hardwareRead" if practice => (synthetic || name == "replay") && v == false,
+            "protocol" | "actions" | "captures" => false,
             _ => keys.is_empty() || keys.contains(&k.as_str()),
         });
     }
@@ -681,7 +802,7 @@ fn limited(name: &str, mut value: Value, practice: bool) -> Value {
             }
         }
     }
-    for base in profiles {
+    for base in profiles.iter().filter(|_| !practice) {
         let root = format!("{base}/source");
         for path in
             std::iter::once(root.clone()).chain((0..7).map(|i| format!("{root}/reports/{i}")))
@@ -721,6 +842,9 @@ fn limited(name: &str, mut value: Value, practice: bool) -> Value {
                         "session"
                             | "task"
                             | "taskid"
+                            | "protocol"
+                            | "actions"
+                            | "captures"
                             | "token"
                             | "id"
                             | "key"
@@ -759,6 +883,14 @@ fn limited(name: &str, mut value: Value, practice: bool) -> Value {
         }
     }
     trim(&mut value, false, name == "schema");
+    if let Some(sim) = simulation
+        && matches!(name, "inspect" | "status")
+    {
+        value["actions"] = json!(sim.actions);
+    }
+    if let Some(captures) = captures {
+        value["captures"] = captures;
+    }
     for (path, key, item) in restore {
         if let Some(obj) = value.pointer_mut(&path) {
             obj[key] = item;

@@ -2,20 +2,29 @@
 
 <p align="center"><a href="SKILL.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/skill.html">🌐 Online docs</a></p>
 
-**BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, open an exercise or authorize a device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each hardware task covers one device for up to 30 minutes. Only you can enable monitoring.
+**BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, start a challenge or authorize a device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each hardware task covers one device for up to 30 minutes. Only you can enable monitoring.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-## Try the workflow without connecting hardware
+## Unknown device challenge
 
-In **Custom devices → Practice without hardware**, choose **Load reference rule → Check profile** to check four cases locally. Alternatively, choose **My AI client** and copy the practice prompt, or start a built-in analysis. Only the latter calls the model API configured in BatteryHub. Provider fees may apply. Pause an active hardware task before practice. Exiting keeps that paused task intact. The exercise runs in memory and cannot be paused.
+In **Custom devices → Unknown device challenge**, choose **Built-in AI** or copy the prompt from **My AI client**. Pause any active hardware task first. Each run generates a random virtual keyboard and mouse. Built-in analysis calls the configured model API. Provider fees may apply.
 
-**Check `inspect.practice` first.** If true, use only this practice workflow.
+**Check `inspect.practice` first.** Use the experimental actions below only when it is `true`. During a challenge, use only BatteryHub tools. Never read source code or files or access hardware. On real hardware, `sample` rejects `actions` and never returns complete reports.
 
-1. Read the complete synthetic exercise in `inspect.protocol`. The fictional keyboard and mouse receiver uses an Input report for levels and a Feature report for online and charging flags. Never connect to, sample or operate real hardware.
-2. Build a profile from the supplied protocol. Run `validate`, then `replay` with both replies from each frame in order. Submit the exercise answer through `propose`, citing the synthetic fields as evidence.
-3. Use `test` to check four cases locally or `status` to review prior results. Check `hardwareRead: false`, `exercise.passed` and every `exercise.cases[].matched`. Explain any mismatches. Passing shows completion of the exercise only. It cannot establish real device compatibility. Never save a practice profile as a personal rule or enable monitoring.
+1. Read the two report descriptors from `inspect.reports`. Preserve device and interface IDs, types, report IDs, lengths and part names. Infer the protocol, levels and field positions from this run. Do not reuse offsets from an import example or a previous challenge.
+2. Call `sample` to capture reports. A batch accepts up to 16 actions, with a total of 64 per challenge. Repeats are allowed. Cover all seven actions before proposing a profile. Use the arguments below and include the current `task` for MCP.
+
+```json
+{"actions":["observe","observe","observe","keyboardDrain","mouseDrain","keyboardOffline","mouseOffline","keyboardCharge","mouseCharge"]}
+```
+
+3. Group results by `captures[].action`. Each `hex` array contains two complete hex strings in `inspect.reports` order. Byte 0 is each report’s ID. Every experiment starts independently from the same baseline. Repeat `observe` to filter noise. Compare keyboard and mouse drain, offline and charging experiments separately. Look for reproducible bit changes and discard stale levels for disconnected parts.
+4. Build a two-report profile without `query`. Consult `schema` as needed. Check fields and ranges with `validate`, then `replay` representative captures from each action, up to eight frames per call. If profile order differs from capture order, reorder the replies in `frames[].hex` to match the profile. Submit with `propose`, citing each offset and mask’s experimental basis in `evidence`.
+5. Call `test` to check six hidden cases and review results with `status`. Verify `hardwareRead: false`, `exercise.passed` and each `exercise.cases[].matched`. Retry the analysis if needed. Reopening the challenge generates a fresh device, so discard prior captures. Report virtual results only. Never save a personal profile, enable monitoring or claim real device compatibility.
+
+## Offline replay examples
 
 For a separate offline sample check, open PowerShell beside the trusted Windows executable. These commands use a temporary in-memory store. They need no task ID or AI service.
 
@@ -100,10 +109,10 @@ The CLI syntax is `assist TOOL TASK [--stdin] --json`. Omit `--stdin` when there
 
 | Tool | Parameters besides the MCP `task` field | How to use the result |
 | --- | --- | --- |
-| `inspect` | `{}` | Read `guide`. If `practice` is true, follow only the exercise above. For hardware, check `notes`, `candidate`, `evidence` and `tested` first. Verify the model, VID/PID, `reports` IDs and lengths, kind, parts and samples. Examples or notes alone cannot establish the battery field. |
+| `inspect` | `{}` | Read `guide`. If `practice` is true, follow only the challenge workflow above. For hardware, check `notes`, `candidate`, `evidence` and `tested` first. Verify the model, VID/PID, `reports` IDs and lengths, kind, parts and samples. Examples or notes alone cannot establish the battery field. |
 | `status` | `{}` | Check the reference readings, `profile`, `evidence`, `tested` and the number of calls remaining. Stop if the selected device or interface changes or the allowance runs out. |
 | `compare` | `{}` | Check whether distinct reference levels identify a unique `profile`. Prefer that profile as returned, preserving the mask derived from the combined comparisons. |
-| `sample` | `{}` | If a sample is missing, request one restricted read. Use only the latest `fields`. Indices start at 0. Never include `percent`. A new sample may change the candidate order. |
+| `sample` | `{}` | Only the challenge accepts `actions`. For hardware, request one restricted read if a sample is missing. Use only the latest `fields`. Indices start at 0. Never include `percent`. A new sample may change the candidate order. |
 | `schema` | `{}` | Check the supported fields, units, masks, code tables and limits. Includes the current task guide. |
 | `candidates` | `{}` | Review each component's surviving positions and why the evidence may be insufficient. `combinable` requires every field to fit one interface. |
 | `diff` | `{}` | Compare the last two filtered observations by report and offset. A null `before` means no earlier match. |
@@ -113,7 +122,7 @@ The CLI syntax is `assist TOOL TASK [--stdin] --json`. Omit `--stdin` when there
 | `audit` | `{}` | Review any existing test before replacing a proposal. Audit checks percentage fields against references and identifies parts with readings. Verify other units and flags separately. |
 | `validate` | `{"index":i}` or `{"profile":p}` | Check the format and device scope of a candidate or complete rule. Use an integer for `i` and an object for `p`. Passing validation establishes only that the rule can be parsed. |
 | `propose` | Same as `validate`, plus `evidence` | Give a specific protocol source or describe the independent cross-check in 4–800 characters. Submission updates the local draft and clears the previous test result. Submit only a verified rule. |
-| `test` | `{}` | Practice checks four synthetic cases only. For hardware, try one direct read. With `query`, this returns pending confirmation or a prior result without transmitting. Check `status` and `audit` afterwards. |
+| `test` | `{}` | The challenge checks six hidden cases. For hardware, try one direct read. With `query`, this returns pending confirmation or a prior result without transmitting. Check `status` and `audit` afterwards. |
 
 **How to judge whether the evidence is sufficient**
 
