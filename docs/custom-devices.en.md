@@ -110,7 +110,7 @@ $body = @{
 
 BatteryHub uses standard battery readings when Windows provides them. Built-in drivers handle proprietary protocols for supported models. The official device library contains reviewed, read-only decoding rules stored separately from **My rules**. The model, USB device revision, interface, report type, ID and length must all match. If the device is busy, returns an invalid value or exposes duplicate interfaces, BatteryHub leaves the reading unavailable. You can disable individual library rules.
 
-**Built-in drivers still work when the library is empty.** An empty library says nothing about whether an unsupported model has been tested. A personal rule takes priority over a library rule for the same model. Pausing the personal rule keeps the model reserved. Delete the rule to let BatteryHub consider the library rule again.
+**Built-in drivers still work when the library is empty.** An empty library says nothing about whether an unsupported model has been tested. A personal rule takes priority over a library rule for the same model. You can run **Auto-detect** again for the same model while the personal rule is paused. To resume automatic monitoring from the library, back up and remove the model’s personal rules.
 
 For devices without a known rule, the local assistant checks the value ranges in the device's report descriptor. Without a reference reading, only an individually declared 8-bit vendor-defined value with a range of 0–100 can qualify as a candidate. **Verify that the percentage actually represents battery charge.** Signal strength and volume can also use percentages. Check the reading against the manufacturer's app or the device display before enabling monitoring.
 
@@ -118,8 +118,12 @@ For devices without a known rule, the local assistant checks the value ranges in
 
 **BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, authorize the device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each task covers one device for up to 30 minutes. Only you can enable monitoring.
 
+During **Auto-detect**, **Built-in AI and My AI client share the current task’s device notes**, up to 12,000 characters. Include only protocol excerpts and sample replies you have permission to share. Label the firmware version, known level and charging state. Remove serial numbers, keys, personal data and unrelated input. Percentages in notes cannot replace independent comparisons.
+
 - With **built-in AI**, configure the service URL, model and API key on this PC, then start the analysis from the device task. The service may receive the product name, interface IDs, candidate readings, notes and rules. Use a trusted service and keep secrets and personal information out of your notes. See [Set up built-in AI](ai.en.md).
 - With **My AI client**, copy the generated prompt into a trusted desktop client that can run local commands. An MCP client can use the generated configuration. Alternatively, the client can follow the prompt to run BatteryHub's command-line tools. A regular web chat cannot access these tools directly. Keep the prompt private because it contains a temporary authorization.
+
+**Start analysis** saves notes to the local task before sending them to your model provider. **Copy prompt** also saves the notes to that task. The external client can read them through `inspect`. If the rule has already been tested, review those results first.
 
 For client setup, `assist open` returns the guide in `device.guide`. MCP sends the English guide in `initialize` and the task guide in `inspect` under `guide`. Connecting to MCP alone grants no access to a device.
 
@@ -180,6 +184,8 @@ $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -En
 3. Count from byte 0, the ID, in each report. Fields within one report cannot share bits. A missing reply, wrong length, ID or prefix invalidates the entire poll. BatteryHub never fills gaps with older data.
 
 ### Devices that need a vendor query
+
+Use **Auto-detect** for the LARK A2 PC receiver. A matching HID descriptor gives you a `HEART_GET` rule ready to test, without entering command bytes or sending an extra request. Approve a one-time test, check both transmitters and confirm periodic monitoring separately.
 
 The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. Every three seconds the receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the built-in polling cycle. The `0412` camera receiver is incompatible.
 

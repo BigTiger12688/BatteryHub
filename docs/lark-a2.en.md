@@ -18,7 +18,9 @@ The driver skips unrelated or damaged reports during the 750-millisecond input w
 
 ## Custom decoding
 
-If the built-in readings are correct, skip setup. To change the parts or their fields, download the [LARK A2 profile](custom-device.lark-a2.json) and [replay four sample frames offline](custom-devices.en.md#devices-that-need-a-vendor-query). Check the model, interface and complete request bytes before approving a live test in BatteryHub. The generic dual microphone demo uses fictional IDs and cannot be applied directly to hardware.
+If the built-in readings are correct, skip setup. To adjust parts or fields, use **Auto-detect** for the PC receiver in **Custom devices**. When the HID descriptor for `3547:0411` matches the interface, report IDs and lengths above, BatteryHub offers a `HEART_GET` rule ready to test. Preparing the rule sends no extra query.
+
+Review the request bytes, approve a single test and check the TX1 and TX2 levels and states. **Periodic monitoring requires a separate confirmation.** You can also download the [LARK A2 profile](custom-device.lark-a2.json) and [replay four sample frames offline](custom-devices.en.md#devices-that-need-a-vendor-query). The generic dual microphone demo uses fictional IDs and cannot be applied directly to hardware.
 
 `3547:0411` permits only the `HEART_GET` request above at a three-second interval. When enabled, the custom profile decodes the same reply collected by the built-in poller. It does not start another polling cycle. Disabling the profile restores built-in decoding. The `3547:0412` camera receiver cannot use this profile.
 

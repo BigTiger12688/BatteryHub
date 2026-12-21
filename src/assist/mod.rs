@@ -22,6 +22,10 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 // Eight 256-byte replies can exceed 8 KiB even before adding a query profile.
 pub(crate) const MAX_TOOL_ARGS: usize = 64 * 1024;
+const MAX_NOTES: usize = 12_000;
+const NOTES_LIMIT: &str = "设备备注不能超过 12,000 个字符，请精简后重试。";
+const LARK_EVIDENCE: &str =
+    "已匹配 LARK A2 PC 接收器。HEART_GET 从同一份回包读取 TX1 和 TX2 的电量与状态。";
 const TTL: Duration = Duration::from_secs(1800);
 static SESSION: Mutex<Option<Task>> = Mutex::new(None);
 
@@ -230,6 +234,15 @@ impl Task {
             watching: None,
         })
     }
+    fn set_notes(&mut self, data: &Value) -> Result<()> {
+        let text = data["text"].as_str().ok_or("设备备注格式错误")?;
+        if text.chars().count() > MAX_NOTES {
+            return Err(NOTES_LIMIT.into());
+        }
+        self.draft.notes = text.to_owned();
+        Ok(())
+    }
+
     fn save(&mut self) -> Result<()> {
         self.save_to(&data_dir())
     }
@@ -293,6 +306,9 @@ impl Task {
         d["sample"] = self.draft.sample.clone();
         d["notes"] = json!(self.draft.notes);
         d["candidate"] = self.draft.profile.clone();
+        d["evidence"] = json!(self.draft.evidence);
+        d["tested"] = self.test.clone();
+        hide_ranking_values(&mut d["tested"]);
         d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
         d
     }
@@ -360,12 +376,31 @@ impl Task {
         }
         Ok(profile)
     }
+    // Known PC receiver only. Preparing this candidate never samples the device
+    // and grants neither a one-time read nor background polling.
+    fn prepare_receiver(&mut self) -> Result<bool> {
+        let target = &self.draft.target;
+        if target["vid"] != 0x3547 || target["pid"] != 0x0411 {
+            return Ok(false);
+        }
+        let p = example(target, None);
+        if p.is_null() {
+            return Ok(false);
+        }
+        self.propose(&json!({"profile":p,"evidence":LARK_EVIDENCE}))?;
+        Ok(true)
+    }
+
     fn propose(&mut self, args: &Value) -> Result<Value> {
         let evidence = args["evidence"].as_str().unwrap_or("").trim();
         if !(4..=800).contains(&evidence.chars().count()) {
             return Err("请给出具体的协议或比对依据".into());
         }
         let p = self.validated(args)?;
+        if self.draft.profile == p {
+            // A repeated submission must not erase a desktop trial or renew it.
+            return Ok(p);
+        }
         self.draft.profile = p.clone();
         self.draft.evidence = evidence.into();
         self.test = Value::Null;
@@ -560,15 +595,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = format!("& '{quoted}' assist open {token} --json | Out-String");
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -632,24 +667,26 @@ fn start(d: Value, resume: bool) -> Result<Value> {
                 json!({"official":true,"percent":auto["percent"],"level":auto["level"],"batteries":auto["batteries"]}),
             );
         }
-        match task.sample(None) {
-            Ok(sample)
-                if sample["truncated"] != true
-                    && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
-            {
-                let hint = json!({
-                    "index": 0,
-                    "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
-                });
-                let check = task
-                    .propose(&hint)
-                    .and_then(|_| task.read(false, &Value::Null));
-                if let Err(e) = check {
-                    task.log(e);
+        if !task.prepare_receiver()? {
+            match task.sample(None) {
+                Ok(sample)
+                    if sample["truncated"] != true
+                        && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
+                {
+                    let hint = json!({
+                        "index": 0,
+                        "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
+                    });
+                    let check = task
+                        .propose(&hint)
+                        .and_then(|_| task.read(false, &Value::Null));
+                    if let Err(e) = check {
+                        task.log(e);
+                    }
                 }
+                Ok(_) => {}
+                Err(e) => task.log(e),
             }
-            Ok(_) => {}
-            Err(e) => task.log(e),
         }
     }
     task.save()?;
@@ -672,6 +709,9 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             let mut slot = guard()?;
             if action == "pause" {
                 if let Some(t) = slot.as_mut() {
+                    if data.get("text").is_some() {
+                        t.set_notes(&data)?;
+                    }
                     t.save()?;
                 }
             } else {
@@ -710,15 +750,15 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     match action {
-        "external" => return external(t, locale),
-        "notes" => {
-            t.draft.notes = data["text"]
-                .as_str()
-                .unwrap_or("")
-                .chars()
-                .take(2000)
-                .collect();
+        "external" => {
+            if data.get("text").is_some() {
+                t.set_notes(&data)?;
+                t.save()?;
+            }
+            return external(t, locale);
         }
+        "notes" => t.set_notes(&data)?,
+
         "reference" => {
             let (component, components) = workbench::selection(&data)?;
             t.compare_reference(
@@ -793,6 +833,9 @@ mod matching_tests {
                 )
             );
             for term in [
+                "notes",
+                "tested",
+                "evidence",
                 "inspect.guide",
                 "device.guide",
                 "--stdin",
@@ -916,12 +959,21 @@ mod matching_tests {
             {"type":"input","vid":13639,"pid":1041,"usagePage":65424,"usage":1,"reportId":85,"length":64,
              "outputIds":[85],"outputLength":64}
         ]});
-        let t = Task::new(Draft {
+        let mut t = Task::new(Draft {
             target: target.clone(),
             ..Default::default()
         })
         .unwrap();
         assert_eq!(t.inspect()["ruleExample"], p);
+        assert!(t.prepare_receiver().unwrap());
+        assert_eq!(t.view()["requiresConfirmation"], true);
+        assert_eq!(
+            t.inspect()["candidate"]["source"]["query"],
+            p["source"]["query"]
+        );
+        assert_eq!(t.inspect()["evidence"], LARK_EVIDENCE);
+        assert!(t.inspect()["tested"].is_null());
+        assert!(!t.allows_query(&json!({})));
         let mut frame = [0u8; 64];
         frame[..11].copy_from_slice(&[85, 187, 221, 16, 128, 0, 16, 1, 0, 96, 0]);
         let hex = frame.iter().map(|b| format!("{b:02X}")).collect::<String>();
@@ -938,11 +990,56 @@ mod matching_tests {
         let mut wrong = target;
         wrong["reports"][0]["outputIds"] = json!([84]);
         assert!(example(&wrong, None).is_null());
+        let mut unmatched = Task::new(Draft {
+            target: wrong.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!unmatched.prepare_receiver().unwrap());
+        assert!(unmatched.draft.profile.is_null());
         wrong["pid"] = json!(0x0412);
         assert!(example(&wrong, None).is_null());
         let mut invalid = p;
         invalid["source"]["query"]["bytes"][3] = json!(17);
         assert!(t.validated(&json!({"profile":invalid})).is_err());
+    }
+
+    #[test]
+    fn notes_preserve_entire_examples_and_refuse_overflow_without_replacing_them() {
+        let mut t = Task::new(Draft::default()).unwrap();
+        let text = format!("{}📎", "样".repeat(MAX_NOTES - 1));
+        t.set_notes(&json!({"text":text})).unwrap();
+        assert_eq!(t.inspect()["notes"], text);
+        assert!(t.set_notes(&json!({"text":format!("{text}a")})).is_err());
+        assert!(t.set_notes(&json!({"text":1})).is_err());
+        assert_eq!(t.draft.notes, text);
+        t.set_notes(&json!({"text":""})).unwrap();
+        assert_eq!(t.inspect()["notes"], "");
+    }
+
+    #[test]
+    fn inspect_shows_the_last_trial_and_resubmitting_the_same_rule_preserves_it() {
+        let field = source(2, 255);
+        let mut t = Task::new(Draft {
+            target: json!({"name":"Mouse","vid":4660,"pid":43981,"reports":[field]}),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut p = example(&t.draft.target, None);
+        let args = json!({"profile":p,"evidence":"device protocol"});
+        t.propose(&args).unwrap();
+        t.test = json!({"percent":32,"level":"1/3","batteries":[{"name":"A","level":"1/3","percent":32}]});
+        t.propose(&args).unwrap();
+        let d = t.inspect();
+        assert_eq!(d["evidence"], "device protocol");
+        assert_eq!(d["tested"]["level"], "1/3");
+        assert!(d["tested"].get("percent").is_none());
+        assert!(d["tested"]["batteries"][0].get("percent").is_none());
+        assert_eq!(t.test["percent"], 32);
+        p["name"] = json!("Renamed");
+        t.propose(&json!({"profile":p,"evidence":"corrected target"}))
+            .unwrap();
+        assert!(t.inspect()["tested"].is_null());
     }
 
     #[test]

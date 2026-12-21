@@ -126,7 +126,7 @@ fn definitions() -> Value {
     for (name, description) in [
         (
             "inspect",
-            "Read the task guide, authorized model, reports, sample, component selection and notes. ruleExample illustrates syntax only.",
+            "Read the task guide, authorized model, reports, notes, candidate, evidence and prior device test. Generic ruleExample illustrates syntax only.",
         ),
         (
             "sample",

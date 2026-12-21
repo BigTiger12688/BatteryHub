@@ -102,6 +102,7 @@ const ids = (c: Endpoint) =>
 const reportName = (r: Report) =>
   "HID " + (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId) + " · " + r.length + " B"
 const types: Mode[] = ["input", "feature"]
+const lark = larkSample as Profile
 const api = <T,>(op: string, data: unknown = {}) => call<T>("profiles", { action: op, data })
 const errorMessage = localizeMessage
 
@@ -347,7 +348,7 @@ export function Profiles(props: ProfileProps = {}) {
 function Wizard({ demo = false, importFirst = false, initialProfile, initialPacket, onBuild }: ProfileProps) {
   // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
   const input = initialProfile as Profile | undefined
-  const presetKey = input && templateOf(input.source)
+  const presetKey = input && !hasQuery(input) && !input.source.reports?.length && templateOf(input.source)
   const seed =
     input && presetKey && input.name === templates[presetKey].profile.name
       ? { ...input, name: title(presetKey) }
@@ -392,7 +393,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const multi = draft.batteries
   const sends = !!draft.plan.query || draft.plan.reports.some((r) => r.query)
   const channel = report && candidates.find((c) => ids(c) === ids(report))
-  const sampleId = multi && report && templateOf(report)
+  const sampleId = multi && report && !sends && !draft.plan.reports.length && templateOf(report)
+  const larkReceiver = report && keyOf(report) === keyOf(lark.source)
   const availableReports = channels
     .filter((c) => !c.ambiguous)
     .flatMap((c) => c.options.map((r) => ({ label: c.name || t("未命名设备"), report: r })))
@@ -484,12 +486,10 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setDraft(fields(p))
     setReport(p?.source)
     setBinding(id)
-    const k = !hasQuery(p) && p?.source.batteries && templateOf(p.source)
+    const k = !hasQuery(p) && !p?.source.reports?.length && p?.source.batteries && templateOf(p.source)
     setSimulated(sample && !k)
     setPacket(
-      k &&
-        p?.source.reportId === templates[k].profile.source.reportId &&
-        p.source.length === templates[k].profile.source.length
+      k
         ? templates[k].packet
         : sample
           ? p?.source.type === "input"
@@ -504,10 +504,31 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     load({ ...templates[k].profile, name: title(k) }, "", true)
   }
 
-  function pick(r: Report, c?: Candidate) {
+  function pick(c: Candidate & { options: Report[] }) {
+    if (modelId(c) === modelId(lark.source)) {
+      const receiver = candidates.find((item) => ids(item) === ids(lark.source))
+      const bytes = larkSample.source.query.bytes
+      if (!receiver || receiver.output !== bytes.length || !receiver.outputIds?.includes(bytes[0]) ||
+          !c.options.some((r) => keyOf(r) === keyOf(lark.source))) {
+        setError(local(
+          "接收器的报告 ID 或长度与 LARK A2 协议不符，请检查 USB 接口。",
+          "接收器的報告 ID 或長度與 LARK A2 協定不符，請檢查 USB 介面。",
+          "The report ID or length does not match LARK A2. Check the USB interface.",
+        ))
+        return
+      }
+      load(lark)
+      setPacket(templates.microphones.packet)
+      setNote(local(
+        "已载入 LARK A2 配置。当前使用示例回包试算，下一步可授权实机试读。",
+        "已載入 LARK A2 設定。目前使用範例回覆試算，下一步可授權實機試讀。",
+        "Loaded the LARK A2 profile with a sample reply. Review it before authorizing a live test in the next step.",
+      ))
+      return
+    }
     load()
-    setReport(r)
-    const name = (c?.name.trim() || t("未命名设备")).slice(0, 64)
+    setReport(c.options[0])
+    const name = (c.name.trim() || t("未命名设备")).slice(0, 64)
     setDraft({ ...fields(), name, kind: kindHint(name) })
     setStep(1)
   }
@@ -697,7 +718,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     return (
       <TextField
         className="min-w-0"
-        isDisabled={busy}
+        isDisabled={busy || (k === "interval" && !!larkReceiver)}
         value={String(draft[k])}
         onChange={(v) => change({ [k]: v })}
       >
@@ -902,7 +923,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                         (selected ? "border-accent/50 bg-accent-soft" : "border-separator")
                       }
                       isDisabled={busy || c.ambiguous}
-                      onPress={() => pick(c.options[0], c)}
+                      onPress={() => pick(c)}
                     >
                       <Usb size={17} className="shrink-0" aria-hidden />
                       <span className="min-w-0 flex-1">
@@ -960,7 +981,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   )}
                   {presets}
                   <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => {
-                    load(larkSample as Profile, "", true)
+                    load(lark, "", true)
                     setPacket(templates.microphones.packet)
                   }}>
                     {local("LARK A2 · 厂商查询", "LARK A2 · 廠商查詢", "LARK A2 · Vendor query")}
@@ -968,7 +989,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => {
                     load(combinedSample as Profile, "", true)
                     setPacket("02 A1 4B 21\n03 B1 03 02")
-                    setSimulated(true)
                   }}>
                     {local("键鼠 · 跨报告", "鍵鼠 · 跨報告", "Keyboard + mouse · Multiple reports")}
                   </Button>
@@ -1097,6 +1117,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                             const short = entry.report.length < report.length && !!sampleId
                             change({
                               ...(sampleId ? { name: entry.label.slice(0, 64) } : {}),
+                              ...(key === keyOf(lark.source)
+                                ? { interval: String(lark.intervalSec), connection: lark.source.connection }
+                                : {}),
                               ...(short
                                 ? {
                                     prefix: "",
@@ -1411,7 +1434,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               {field(
                 "interval",
                 t("读取间隔（秒）"),
-                t("范围为 3 至 3600 秒。间隔越长，唤醒设备的次数越少。"),
+                larkReceiver
+                  ? local("LARK A2 每 3 秒查询一次。", "LARK A2 每 3 秒查詢一次。", "LARK A2 polls every 3 seconds.")
+                  : t("范围为 3 至 3600 秒。间隔越长，唤醒设备的次数越少。"),
                 "60",
               )}
               <div className="rounded-xl bg-surface-secondary px-4 py-3">
@@ -1426,13 +1451,13 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             </div>
             <div className={columns}>
               <SelectField
-                value={draft.connection ?? "usb"}
+                value={larkReceiver ? "2.4g" : draft.connection ?? "usb"}
                 label={local("连接方式", "連線方式", "Connection")}
                 options={[
                   ["usb", "USB HID"],
                   ["2.4g", t("2.4 GHz 接收器")],
                 ]}
-                disabled={busy}
+                disabled={busy || !!larkReceiver}
                 hint={local(
                   "仅影响连接方式显示，读取始终通过所选 USB 接口。",
                   "僅影響連線方式顯示，讀取一律透過所選 USB 介面。",

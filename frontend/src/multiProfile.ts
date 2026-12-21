@@ -70,7 +70,8 @@ export const flagKeys = ["online", "charge", "full", "mute"] as const
 export function templateOf(r: Report) {
   return templateKeys.find((k) => {
     const s = templates[k].profile.source
-    return r.vid === s.vid && r.pid === s.pid
+    return r.vid === s.vid && r.pid === s.pid && r.usagePage === s.usagePage && r.usage === s.usage &&
+      r.type === s.type && r.reportId === s.reportId && r.length === s.length
   })
 }
 

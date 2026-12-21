@@ -23,7 +23,7 @@ pub(super) fn system_message(locale: &str) -> String {
         .map_or("en", |v| v.0);
     format!(
         "{SYSTEM}\n{}\n\
-        The first JSON already contains inspect data. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. Use sample, propose and test at most once each. Only test passive rules after propose succeeds in this run. For any vendor query, stop after propose and explain the required desktop review. Never send a command or approve a test. If blocked, explain what is missing.\n\
+        The first JSON already contains inspect data. If tested is present, review that prior result and its evidence first, using status or audit if needed. Do not propose the same profile again. Use only necessary tools. Allow at most {REQUEST_LIMIT} model turns and {TOOL_LIMIT} tool calls. Group independent checks, reserve the last turn for the answer. Use sample, propose and test at most once each. Only test passive rules after propose succeeds in this run. For any vendor query, stop after propose and explain the required desktop review. Never send a command or approve a test. If blocked, explain what is missing.\n\
         Write the answer and evidence in the application's selected language (BCP 47 code {tag}). Keep tool names and JSON keys unchanged.",
         crate::assist::recognition_guide(tag)
     )
@@ -32,7 +32,11 @@ const UNSAFE: &str = "回复包含不适合显示或执行的内容，已停止�
 const TOO_LARGE: &str = "本次资料或回复过长，已停止。请精简设备备注后重试。";
 const RUNTIME_ERROR: &str = "无法启动 AI 网络组件。";
 const MAX_REPLY: usize = 256 * 1024;
-const MAX_REQUEST: usize = 72 * 1024;
+// Leave room for 12,000 characters of UTF-8 notes and escaped tool history.
+// The request count, total reported token usage and timeout still apply.
+const MAX_REQUEST: usize = 128 * 1024;
+const STANDARD_OUTPUT: u32 = 1200;
+const PROTOCOL_OUTPUT: u32 = 4096;
 const NAMES: [&str; 14] = [
     "template",
     "compose",
@@ -135,8 +139,11 @@ impl<'a> Api<'a> {
         }
     }
 
-    pub(super) fn payload(&self, messages: &[Value], tools: Option<&Value>) -> Value {
-        let limit = if tools.is_some() { 1200 } else { 32 };
+    pub(super) fn payload(&self, messages: &[Value], analysis: Option<(&Value, u32)>) -> Value {
+        let (tools, limit) = match analysis {
+            Some((tools, limit)) => (Some(tools), limit),
+            None => (None, 32),
+        };
         if self.creds.format != Format::ChatCompletions {
             return protocol::request(self.creds, messages, tools, limit);
         }
@@ -218,9 +225,9 @@ impl<'a> Api<'a> {
         Ok(message)
     }
 
-    async fn ask(&self, messages: &[Value], tools: Option<&Value>) -> Result<Value> {
+    async fn ask(&self, messages: &[Value], analysis: Option<(&Value, u32)>) -> Result<Value> {
         self.job.can_send()?;
-        let body = self.payload(messages, tools);
+        let body = self.payload(messages, analysis);
         // No token, key, device path or raw HID packet belongs in the body.
         if messages.iter().any(|m| self.sensitive(m)) {
             return Err("资料包含密钥或会话标识，已阻止发送。".into());
@@ -258,10 +265,10 @@ impl<'a> Api<'a> {
     pub(super) async fn analyze(
         &self,
         context: Value,
-        tools: Value,
+        mut tools: Value,
         mut invoke: impl FnMut(&str, Value) -> Result<Value>,
     ) -> Result<String> {
-        let schemas = tools.as_array().ok_or(INVALID)?;
+        let schemas = tools.as_array_mut().ok_or(INVALID)?;
         if schemas.is_empty()
             || schemas
                 .iter()
@@ -269,6 +276,17 @@ impl<'a> Api<'a> {
         {
             return Err("本地工具配置无效。".into());
         }
+        // The model already receives the complete source schema on propose.
+        // Avoid resending it twice on every turn. Only the provider-facing
+        // descriptions change. Tool arguments still go through the same validator.
+        for tool in schemas.iter_mut() {
+            let f = &mut tool["function"];
+            if matches!(f["name"].as_str(), Some("validate" | "replay")) {
+                f["parameters"]["properties"]["profile"]["properties"]["source"] = json!({"type":"object","description":"Use the full source object exactly as defined in propose.profile.source."});
+            }
+        }
+        let schemas = tools.as_array().ok_or(INVALID)?;
+        let protocol = needs_protocol_output(&context);
         let mut messages = vec![
             json!({"role":"system","content":system_message(context["language"].as_str().unwrap_or("en"))}),
             json!({"role":"user","content":limited("inspect",context).to_string()}),
@@ -277,7 +295,14 @@ impl<'a> Api<'a> {
         let mut tested = false;
         let mut sampled = false;
         loop {
-            let reply = self.ask(&messages, Some(&tools)).await?;
+            // A multi-report rule or a padded command can exceed the normal
+            // response size. Once proposed, only the short review remains.
+            let limit = if protocol && !proposed {
+                PROTOCOL_OUTPUT
+            } else {
+                STANDARD_OUTPUT
+            };
+            let reply = self.ask(&messages, Some((&tools, limit))).await?;
             if !has_calls(&reply) {
                 return answer(&reply);
             }
@@ -344,14 +369,149 @@ impl<'a> Api<'a> {
                         proposed |= name == "propose";
                         limited(name, value)
                     }
-                    Err(_) => {
-                        json!({"ok":false,"error":"本机未能执行该操作。请核对设备、报告与规则，无法确认时说明缺少哪些信息。"})
-                    }
+                    Err(error) => tool_error(&error),
                 };
                 messages.push(json!({"role":"tool","tool_call_id":id,"content":value.to_string()}));
             }
         }
     }
+}
+
+fn needs_protocol_output(context: &Value) -> bool {
+    let notes = context["notes"].as_str().unwrap_or("");
+    if notes.chars().count() > 2000 {
+        return true;
+    }
+    if context["tested"].is_object() {
+        return false;
+    }
+    if ["candidate", "ruleExample"].into_iter().any(|key| {
+        let src = &context[key]["source"];
+        src["query"].is_object() || src["reports"].as_array().is_some_and(|rs| !rs.is_empty())
+    }) {
+        return true;
+    }
+    // A model name alone on a device with several endpoints is not a
+    // reason to increase the output budget. Look for a command, report
+    // description, or an example frame in the accompanying notes.
+    let notes = notes.to_ascii_lowercase();
+    let mentions_protocol = [
+        "report", "query", "output", "feature", "0x", "报告", "報告", "查询", "查詢", "回包",
+        "指令",
+    ]
+    .iter()
+    .any(|hint| notes.contains(hint))
+        || notes
+            .split_ascii_whitespace()
+            .filter(|part| part.len() == 2 && part.bytes().all(|c| c.is_ascii_hexdigit()))
+            .nth(2)
+            .is_some();
+    mentions_protocol
+        && context["reports"].as_array().is_some_and(|reports| {
+            reports.len() > 1
+                || reports.iter().any(|r| {
+                    ["outputIds", "featureIds"]
+                        .into_iter()
+                        .any(|k| r[k].as_array().is_some_and(|ids| !ids.is_empty()))
+                })
+        })
+}
+
+// Return only static diagnostics. Parser, I/O and platform errors can contain
+// the original bytes, device paths or free-form text that must stay local.
+fn tool_error(error: &str) -> Value {
+    let (code, hint) = match error {
+        "该规则超出本次授权的设备或接口" | "查询的报告 ID、长度或用途不符合设备声明" => {
+            (
+                "descriptor",
+                "Match every report and outgoing query ID and byte length to the selected HID collection.",
+            )
+        }
+        "设备部件与本次比对不一致"
+        | "请选择设备部件"
+        | "设备类型无效"
+        | "部件名称需为 1 至 24 个字符，不能含控制字符或重复" => (
+            "components",
+            "Keep the selected kind, component names and order. Use distinct names.",
+        ),
+        "候选字段不存在" | "报告列表需要按部件顺序填写，并以主报告开头" => {
+            (
+                "index",
+                "Use zero-based indices from inspect. For template start reportIndices with report.",
+            )
+        }
+        "同一接口最多组合 8 份报告，多报告需使用部件列表"
+        | "多份报告请使用 batteries 指定每个部件的电量和状态"
+        | "请在单电量字段和多部件列表中选择一种" => (
+            "layout",
+            "Use source.batteries for multiple reports. Do not mix scalar and component fields.",
+        ),
+        "字段引用了不存在的报告" | "每份报告必须至少提供一个电量或状态字段" => {
+            (
+                "report_slot",
+                "Use every local report slot, with source at 0 and source.reports at 1 through 7.",
+            )
+        }
+        "电量或状态位超出报告范围、占用前缀或与其他字段重叠"
+        | "固定前缀最多 16 字节，不能覆盖电量字节" => (
+            "overlap",
+            "Check offsets and masks within the selected slot. Reserve ID and prefix. Do not share bits.",
+        ),
+        "查询需指定包含 ID 的 2 至 256 字节、100 至 1000 毫秒超时和非空回包前缀" => {
+            (
+                "query",
+                "Include ID and padding in 2 to 256 request bytes. Set a nonempty reply prefix excluding ID and timeoutMs 100 to 1000.",
+            )
+        }
+        "同一查询的超时必须一致" | "一轮查询的累计等待时间不能超过 1400 毫秒" => {
+            (
+                "timeout",
+                "Use equal timeoutMs for identical requests and at most 1400 ms total across unique requests.",
+            )
+        }
+        "无法区分重复报告，请检查报告 ID、查询和回包前缀" => (
+            "ambiguous",
+            "For distinct input replies to one request use different IDs or disjoint documented prefixes.",
+        ),
+        "独立状态码不能与在线、充电或充满标志同时配置"
+        | "状态掩码只能包含一位"
+        | "状态码掩码需为非零连续位" => (
+            "status",
+            "Use either status with a contiguous mask or separate one-bit online, charge and full flags.",
+        ),
+        "掩码不能为零，最小值须小于最大值"
+        | "电量掩码需为连续位，且能表示整个量程"
+        | "状态码须在量程内且不能重复" => (
+            "range",
+            "Check the contiguous bit mask, min and max, and distinct codes within that range.",
+        ),
+        "本次收到的报告数量与配置不符"
+        | "报告长度、报告 ID 或固定前缀不匹配"
+        | "请按配置顺序提供 1 至 8 份报告"
+        | "原始电量超出量程，已丢弃读数" => (
+            "replay",
+            "Check all replies in slot order, including report IDs, lengths, prefixes and value ranges.",
+        ),
+        "LARK A2 仅支持每 3 秒读取 HEART_GET 输入报告" | "LARK A2 心跳回包无效" => {
+            (
+                "lark",
+                "Use the exact receiver ruleExample and its documented reply format.",
+            )
+        }
+        "没有有效的在线部件读数，请唤醒设备后重试" => (
+            "offline",
+            "No valid online reading. Ask the user to wake the device.",
+        ),
+        _ if error.starts_with("配置格式错误。") => (
+            "schema",
+            "Check required fields, types and allowed keys against propose.profile.",
+        ),
+        _ => (
+            "unavailable",
+            "Unable to complete the local operation. Explain what remains unverified.",
+        ),
+    };
+    json!({"ok":false,"code":code,"error":hint})
 }
 
 fn network_error(e: reqwest::Error) -> String {
@@ -435,6 +595,8 @@ fn limited(name: &str, mut value: Value) -> Value {
             "sample",
             "notes",
             "candidate",
+            "tested",
+            "evidence",
             "requiresConfirmation",
         ],
         "status" => &[
@@ -456,6 +618,22 @@ fn limited(name: &str, mut value: Value) -> Value {
         && let Some(m) = value.as_object_mut()
     {
         m.retain(|k, _| keys.contains(&k.as_str()));
+    }
+    if matches!(name, "inspect" | "status")
+        && let Some(tested) = value.get_mut("tested")
+    {
+        crate::assist::hide_ranking_values(tested);
+    }
+    if name == "replay"
+        && let Some(rows) = value.get_mut("results").and_then(Value::as_array_mut)
+    {
+        for row in rows {
+            if let Some(error) = row["error"].as_str() {
+                let mut failure = tool_error(error);
+                failure["decoded"] = json!(false);
+                *row = failure;
+            }
+        }
     }
     // Only a profile's declared outgoing query is useful to the model.
     // Preserve it at exact profile paths. Never forward observed HID bytes,

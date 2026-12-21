@@ -49,6 +49,7 @@ type Job = Device & {
 }
 type State = { active: false; pending?: string } | Job
 type HandOff = { prompt: string; config: object }
+const notesLimit = 12000
 const task = <T = State,>(action: string, data: unknown = {}) =>
   call<T>("assistant", { scope: "task", action, data })
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
@@ -74,11 +75,13 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   const sequence = useRef(0)
   const loaded = useRef(0)
   const [ready, setReady] = useState(demo)
+  const [notesDraft, setNotesDraft] = useState<string>()
   const blocked = !!busy || !ready || demo
   async function sync() {
     const version = ++sequence.current
     const next = await task("state")
     if (version === sequence.current) {
+      if (!next.active) setNotesDraft(undefined)
       show(next)
       setReady(true)
     }
@@ -96,7 +99,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       const found = new Map<string, Device>()
       for (const d of all) {
         const key = id(d)
-        if (user.some((r) => id(r.profile.source) === key)) continue
+        if (user.some((r) => r.enabled && id(r.profile.source) === key)) continue
         if (!found.has(key) || d.ambiguous) found.set(key, d)
       }
       if (token === loaded.current) list([...found.values()])
@@ -238,7 +241,8 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       )}
       {state.active ? (
         <>
-          <Session job={state} busy={busy} send={send} run={run} tell={tell} />
+          <Session job={state} busy={busy} send={send} run={run} tell={tell}
+            notes={notesDraft ?? state.notes} edit={setNotesDraft} />
           <div className="bh-bar">
             <span className="mr-auto">{t("暂停后，本机保留进度 7 天。")}</span>
             <Button
@@ -247,7 +251,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
               isDisabled={blocked && busy !== "ai"}
               onPress={() => {
                 if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
-                else send("pause")
+                else send("pause", { text: notesDraft ?? state.notes })
               }}
             >
               {busy === "ai" ? t("停止分析") : t("暂停任务")}
@@ -422,7 +426,11 @@ function Session({
   send,
   run,
   tell,
+  notes,
+  edit,
 }: {
+  notes: string
+  edit: (text: string) => void
   job: Job
   busy: string
   send: (name: string, data?: unknown) => void
@@ -442,12 +450,15 @@ function Session({
     kind !== previousKind ||
     parts.length !== (job.components?.length ?? 0) ||
     parts.some((name, i) => job.components?.[i] !== name)
-  const [notes, edit] = useState(job.notes)
+  const notesCount = Array.from(notes).length
+  const tooLong = notesCount > notesLimit
   const [preview, setPreview] = useState("")
   const [model, setModel] = useState<Service>()
   const [configure, config] = useState(false)
   const blocked = !!busy
   const querying = hasQuery(job.profile)
+  // This receiver never yields a passive battery sample to compare against.
+  const queryOnly = job.vid === 0x3547 && job.pid === 0x0411
   type Request = { profile: Profile; enable: boolean; tested: Job["tested"] }
   const [review, setReview] = useState<Request>()
   function submit({ profile, enable, tested }: Request) {
@@ -492,7 +503,7 @@ function Session({
   function sendToClient(kind: "prompt" | "config") {
     void run("client", async () => {
       setPreview("")
-      const data = await task<HandOff>("external")
+      const data = await task<HandOff>("external", { text: notes })
       setPreview(data.prompt)
       await copy(kind === "prompt" ? data.prompt : JSON.stringify(data.config, null, 2))
       tell(
@@ -502,6 +513,37 @@ function Session({
       )
     })
   }
+  const notesField = (
+    <div className="grid min-w-0 gap-2">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <label htmlFor="device-notes">{t("设备备注")}</label>
+        <span dir="ltr" className="text-xs tabular-nums text-muted">{notesCount} / {notesLimit}</span>
+      </div>
+      <TextArea
+        id="device-notes"
+        aria-describedby="device-note-hint"
+        aria-invalid={tooLong}
+        className="min-h-24 w-full resize-y shadow-none"
+        variant="secondary"
+        rows={4}
+        placeholder={local(
+          "可选。补充准确型号、协议依据或已去除隐私信息的回包样例。",
+          "選填。補充確切型號、協定依據或已去除隱私資訊的回報範例。",
+          "Optional. Include the exact model, protocol details or sanitized example replies.",
+        )}
+        value={notes}
+        disabled={blocked || (method === "ai" && model?.running)}
+        onChange={(e) => edit(e.target.value)}
+      />
+      <p id="device-note-hint" role={tooLong ? "alert" : undefined} className={tooLong ? "font-semibold" : ""}>
+        {tooLong ? t("设备备注不能超过 12,000 个字符，请精简后重试。") : local(
+          "两种 AI 共用本次任务的备注。已授权的客户端可读取保存后的内容，请勿填写密钥或个人信息。",
+          "兩種 AI 共用本次工作的備註。已授權的用戶端可讀取儲存後的內容，請勿填入金鑰或個人資訊。",
+          "Both AI options share these notes. Authorized clients can read saved notes. Leave out secrets and personal data.",
+        )}
+      </p>
+    </div>
+  )
   const valid = /^([1-9][0-9]?|100)$/.test(reference)
   return (
     <>
@@ -573,9 +615,11 @@ function Session({
           </details>
         )}
       </Card>
-      <h2>{job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
+      <h2>{queryOnly
+        ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
+        : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
       <div className="bh-methods">
-        {methods.map(([key, title, desc, Icon]) => (
+        {methods.filter(([key]) => key !== "reference" || !queryOnly).map(([key, title, desc, Icon]) => (
           <Button
             key={key}
             variant="secondary"
@@ -760,14 +804,7 @@ function Session({
                   "分析时会向该地址发送这台设备的接口信息、候选读数、下方备注和工具结果。服务商可能计费。请勿填入密钥或隐私信息。",
                 )}
               </p>
-              <TextArea
-                aria-label={t("设备备注")}
-                placeholder={t("可选，补充准确型号、厂商协议说明或已知的电量显示方式。")}
-                value={notes}
-                maxLength={2000}
-                disabled={blocked || model.running}
-                onChange={(e) => edit(e.target.value)}
-              />
+              {notesField}
               <div className="bh-bar">
                 {model.running || busy === "ai" ? (
                   <Button
@@ -779,7 +816,7 @@ function Session({
                 ) : (
                   <Button
                     size="sm"
-                    isDisabled={blocked}
+                    isDisabled={blocked || tooLong}
                     onPress={() =>
                       void run("ai", async () => {
                         await task("notes", { text: notes })
@@ -820,12 +857,13 @@ function Session({
               "提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。",
             )}
           </p>
+          {notesField}
           <div className="bh-bar">
-            <Button size="sm" isDisabled={blocked} onPress={() => sendToClient("prompt")}>
+            <Button size="sm" isDisabled={blocked || tooLong} onPress={() => sendToClient("prompt")}>
               <Copy size={15} />
               {t("复制提示词")}
             </Button>
-            <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => sendToClient("config")}>
+            <Button size="sm" variant="secondary" isDisabled={blocked || tooLong} onPress={() => sendToClient("config")}>
               {t("复制 MCP 配置")}
             </Button>
           </div>

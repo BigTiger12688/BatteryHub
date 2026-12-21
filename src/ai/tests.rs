@@ -183,6 +183,17 @@ fn mock_protocol(
     replies: Vec<String>,
     invoke: impl FnMut(&str, Value) -> Result<Value>,
 ) -> (Result<String>, Vec<Value>) {
+    let context = json!({"name":"Synthetic","guide":"untrusted-guide","path":"private-path","serial":"private-path","reports":[],"sample":{"fields":[],"raw":"private-path"}});
+    mock_context(format, job, context, replies, invoke)
+}
+
+fn mock_context(
+    format: Format,
+    job: &Job,
+    context: Value,
+    replies: Vec<String>,
+    invoke: impl FnMut(&str, Value) -> Result<Value>,
+) -> (Result<String>, Vec<Value>) {
     let (listener, mut creds) = listen();
     creds.format = format;
     let server = thread::spawn(move || {
@@ -236,10 +247,9 @@ fn mock_protocol(
         }
         seen
     });
-    let result=runtime().block_on(async{
-        let api=Api::new(job,&creds,TOKEN).unwrap();
-        api.analyze(json!({"name":"Synthetic","guide":"untrusted-guide","path":"private-path","serial":"private-path","reports":[],"sample":{"fields":[],"raw":"private-path"}}),
-            crate::assist::tools(),invoke).await
+    let result = runtime().block_on(async {
+        let api = Api::new(job, &creds, TOKEN).unwrap();
+        api.analyze(context, crate::assist::tools(), invoke).await
     });
     (result, server.join().unwrap())
 }
@@ -708,7 +718,7 @@ fn model_receives_component_fields_and_replay_results_without_a_device_read() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|t| t["function"]["name"] == "replay")
+        .find(|t| t["function"]["name"] == "propose")
         .unwrap()["function"]["parameters"]["properties"]["profile"]["properties"]["source"]["properties"]
         ["batteries"];
     assert_eq!(schema["maxItems"], 8);
@@ -762,7 +772,11 @@ fn model_gets_unit_guidance_and_only_declared_numeric_state_codes() {
         .iter()
         .find(|t| t["function"]["name"] == "replay")
         .unwrap()["function"]["parameters"]["properties"];
-    let cell = &replay["profile"]["properties"]["source"]["properties"]["batteries"]["items"]["properties"];
+    let propose = &tools
+        .iter()
+        .find(|t| t["function"]["name"] == "propose")
+        .unwrap()["function"]["parameters"]["properties"];
+    let cell = &propose["profile"]["properties"]["source"]["properties"]["batteries"]["items"]["properties"];
     assert_eq!(
         cell["scale"]["enum"],
         json!(["percent", "bars", "state", "estimate"])
@@ -861,6 +875,165 @@ fn model_can_prepare_queries_and_split_reports_but_never_authorize_or_observe_ra
         no_tool,
     );
     assert!(err.is_err());
+}
+
+#[test]
+fn long_protocol_notes_keep_the_complete_tail_through_replay_and_proposal() {
+    let profile: Value =
+        serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json")).unwrap();
+    let notes = format!("{}尾", "测".repeat(11999));
+    let context = json!({"notes":notes,"ruleExample":profile,"reports":[{"outputIds":[85],"outputLength":64}]});
+    let frame = format!("55 BB DD 10 80 00 10 01 00 60 {}", "00 ".repeat(54));
+    let args = json!({"profile":profile,"frames":[{"hex":frame}]});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        vec![
+            tool("validate", json!({"profile":profile})),
+            tool("replay", args),
+            tool(
+                "propose",
+                json!({"profile":profile,"evidence":"Documented HEART_GET for the PC receiver"}),
+            ),
+            done(),
+        ],
+        |name, args| match name {
+            "validate" | "propose" => crate::hid::custom::command("validate", args),
+            "replay" => {
+                let decoded = crate::hid::custom::command(
+                    "preview",
+                    json!({"profile":args["profile"],"packet":args["frames"][0]["hex"]}),
+                )?;
+                assert_eq!(decoded["percent"], 96);
+                Ok(json!({"hardwareRead":false,"results":[decoded]}))
+            }
+            _ => panic!("unexpected device operation"),
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(seen.len(), 4);
+    for (i, request) in seen.iter().enumerate() {
+        let device: Value =
+            serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(device["notes"], notes);
+        assert_eq!(
+            device["ruleExample"]["source"]["query"],
+            profile["source"]["query"]
+        );
+        assert_eq!(request["max_tokens"], if i < 3 { 4096 } else { 1200 });
+        assert!(request.to_string().len() <= 128 * 1024);
+    }
+    for tool in seen[0]["tools"].as_array().unwrap() {
+        let f = &tool["function"];
+        if matches!(f["name"].as_str(), Some("validate" | "replay")) {
+            let source = &f["parameters"]["properties"]["profile"]["properties"]["source"];
+            assert_eq!(source["type"], "object");
+            assert!(
+                source["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("propose.profile.source")
+            );
+        }
+    }
+}
+
+#[test]
+fn protocol_output_budget_applies_across_formats_only_when_needed() {
+    let sample = |notes: &str| json!({"reports":[{"outputIds":[85],"outputLength":64},{"reportId":86}],"notes":notes});
+    for (format, reply, path) in [
+        (Format::ChatCompletions, done(), "/max_tokens"),
+        (
+            Format::Responses,
+            native(
+                json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"OK"}]}]}),
+            ),
+            "/max_output_tokens",
+        ),
+        (
+            Format::Anthropic,
+            native(json!({"stop_reason":"end_turn","content":[{"type":"text","text":"OK"}]})),
+            "/max_tokens",
+        ),
+        (
+            Format::Gemini,
+            native(
+                json!({"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"OK"}]}}]}),
+            ),
+            "/generationConfig/maxOutputTokens",
+        ),
+    ] {
+        for (notes, budget) in [("Travel keyboard", 1200), ("55 AA DD 10 40", 4096)] {
+            let (result, seen) = mock_context(
+                format,
+                &Job::new(),
+                sample(notes),
+                vec![reply.clone()],
+                no_tool,
+            );
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(seen[0].pointer(path), Some(&json!(budget)));
+        }
+    }
+}
+
+#[test]
+fn existing_desktop_result_is_available_without_proposing_or_testing_again() {
+    let context = json!({
+        "candidate":{"source":{"query":{"type":"feature","bytes":[8,4,0]}}},
+        "tested":{"level":"2/4","percent":50,"bytes":[3,8,4],"path":"private-path",
+            "batteries":[{"level":"2/4","percent":50,"raw":"private-path","status":"charging"},{"percent":79,"status":"normal"}]},
+        "evidence":"Two distinct observations","requiresConfirmation":false
+    });
+    let (result, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        vec![done()],
+        no_tool,
+    );
+    assert!(result.is_ok());
+    let device: Value =
+        serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(seen[0]["max_tokens"], 1200);
+    assert_eq!(device["evidence"], "Two distinct observations");
+    assert_eq!(device["tested"]["level"], "2/4");
+    assert!(device["tested"].get("percent").is_none());
+    assert!(device["tested"].get("bytes").is_none());
+    assert!(device["tested"]["batteries"][0].get("percent").is_none());
+    assert_eq!(device["tested"]["batteries"][0]["status"], "charging");
+    assert_eq!(device["tested"]["batteries"][1]["percent"], 79);
+}
+
+#[test]
+fn validation_and_replay_return_only_static_actionable_errors() {
+    let calls = vec![
+        tool("validate", json!({"profile":{}})),
+        tool("validate", json!({"profile":{}})),
+        tool("replay", json!({"profile":{},"frames":[{"hex":"0001"}]})),
+        done(),
+    ];
+    let mut index = 0;
+    let (result, seen) = mock(&Job::new(), calls, |_, _| {
+        index += 1;
+        match index {
+            1 => Err("字段引用了不存在的报告".into()),
+            2 => Err("配置格式错误。private-path".into()),
+            _ => Ok(
+                json!({"results":[{"decoded":false,"error":"private-path"},{"decoded":false,"error":"报告长度、报告 ID 或固定前缀不匹配"}]}),
+            ),
+        }
+    });
+    assert!(result.is_ok());
+    let item = |i: usize| {
+        serde_json::from_str::<Value>(seen[3]["messages"][i]["content"].as_str().unwrap()).unwrap()
+    };
+    assert_eq!(item(3)["code"], "report_slot");
+    assert_eq!(item(5)["code"], "schema");
+    assert_eq!(item(7)["results"][0]["code"], "unavailable");
+    assert_eq!(item(7)["results"][1]["code"], "replay");
+    assert_eq!(item(7)["results"][1]["decoded"], false);
 }
 
 #[test]

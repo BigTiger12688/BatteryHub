@@ -70,7 +70,7 @@ In Custom devices, select your receiver and choose Auto-detect. BatteryHub will 
 
 ### Why is my receiver missing from automatic detection?
 
-First check the dashboard, personal rules and ignored models. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible. If the receiver needs a fixed request, confirm the protocol with its manufacturer.
+Check for ignored models and active personal rules. A disabled rule for the same model does not block Auto-detect. Keep it if you want. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible. If the receiver needs a fixed request, confirm the protocol with its manufacturer.
 
 ### Which receiver should I choose if the names match?
 
@@ -110,15 +110,19 @@ Replay only checks that the supplied replies decode correctly. A live query send
 
 ### Should I import a profile if my LARK A2 already works?
 
-No. The built-in driver supports `3547:0411`. Use a custom profile only to change the decoding rules. This model permits only the fixed `HEART_GET` query every three seconds and shares the built-in polling cycle. The `0412` camera model is incompatible.
+No. The built-in driver supports `3547:0411`. To customize the fields, use Auto-detect. A matching HID descriptor provides a `HEART_GET` candidate without sending an extra query. Approve a single test, verify the result and authorize monitoring separately. The enabled rule shares the built-in three-second poll. The `0412` camera receiver is incompatible.
 
 ### Why is a personal rule still active after a library update?
 
-Personal rules take priority. Pausing one still reserves the model. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in advanced management, refresh and verify the reading.
+Personal rules take priority. Pausing one allows Auto-detect to run again but still reserves the model against library use. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in advanced management, refresh and verify the reading.
 
 ### Can I add a device without an API key?
 
 Yes. Detection, comparison, import and testing work locally. If you already have an AI client with local command access, use the external client option. The client may have its own account, billing and network requirements.
+
+### How can I give both AI assistants the same protocol details?
+
+Paste redacted protocol excerpts, sample replies and corresponding readings into the current task’s device notes. Share only material you have permission to provide, up to 12,000 characters. BatteryHub saves the notes to the local task when you start analysis or copy the prompt. Built-in AI sends them to your provider. An external client can retrieve them with `inspect`. If a test has already run, review its results before repeating a query.
 
 ### Why does the AI connection test pass but analysis fail?
 

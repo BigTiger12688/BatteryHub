@@ -1,0 +1,189 @@
+//! Opt-in Windows acceptance test for the PC receiver, with at least one live TX.
+//! Only the fixed HEART_GET is used. No installed app, other HID device, remote
+//! model or user's profile store participates in this test.
+use batteryhub::{assist, hid, monitor};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+fn desktop(action: &str, args: Value) -> Value {
+    assist::command(action, args, "zh-CN").unwrap_or_else(|e| panic!("{action}: {e}"))
+}
+
+fn mcp(token: &str, name: &str, mut args: Value) -> Value {
+    args["task"] = json!(token);
+    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
+        .args(["mcp", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{msg}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{name}");
+    serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+#[ignore = "Requires a 3547:0411 LARK A2 PC receiver and a live transmitter. Runs three documented status queries."]
+fn lark_desktop_and_mcp() {
+    let Some(dir) = std::env::var_os("BATTERYHUB_LARK_TEST") else {
+        let dir = std::env::temp_dir().join(format!("batteryhub-lark-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "lark_desktop_and_mcp",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("LOCALAPPDATA", &dir)
+            .env("BATTERYHUB_LARK_TEST", &dir)
+            .status()
+            .unwrap();
+        let completed = dir.join("passed").is_file();
+        if completed {
+            fs::remove_file(dir.join("passed")).unwrap();
+        }
+        // Remove only this test's own files.
+        let store = dir.join("BatteryHub-Rust");
+        for name in ["profiles.json", "pending-device.json"] {
+            let path = store.join(name);
+            if path.exists() {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        if store.exists() {
+            fs::remove_dir(&store).unwrap();
+        }
+        fs::remove_dir(&dir).unwrap();
+        assert!(result.success() && completed);
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
+    assert!(
+        dir.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("batteryhub-lark-")
+    );
+    let store = dir.join("BatteryHub-Rust");
+    assert_eq!(monitor::data_dir(), store);
+    assert!(!store.exists());
+
+    let target = json!({"vid":0x3547,"pid":0x0411});
+    let start = desktop("start", target);
+    assert_eq!(start["requiresConfirmation"], true);
+    assert!(start["tested"].is_null());
+    let profile = start["profile"].clone();
+    let mut expected = [0u8; 64];
+    expected[..5].copy_from_slice(&[0x55, 0xaa, 0xdd, 0x10, 0x40]);
+    assert_eq!(
+        profile["source"]["query"]["bytes"],
+        json!(expected.as_slice())
+    );
+    assert_eq!(profile["intervalSec"], 3);
+
+    let notes = "55 BB DD 10 ".repeat(250);
+    desktop("pause", json!({"text":notes}));
+    let resumed = desktop("resume", json!({}));
+    assert_eq!(resumed["notes"], notes);
+    assert!(resumed["tested"].is_null());
+    let notes = format!("{notes}end of local sample");
+    let external = desktop("external", json!({"text":notes}));
+    let token = external["prompt"]
+        .as_str()
+        .unwrap()
+        .split("task=")
+        .nth(1)
+        .unwrap()
+        .get(..48)
+        .unwrap();
+    let inspect = mcp(token, "inspect", json!({}));
+    assert_eq!(inspect["candidate"], profile);
+    assert_eq!(inspect["notes"], notes);
+    // Use a distinct transmitter label to distinguish the custom rule from
+    // the default driver when the shared scheduler delivers the next reading.
+    let mut profile = profile;
+    profile["source"]["batteries"][0]["name"] = json!("Host");
+    let proposed = mcp(
+        token,
+        "propose",
+        json!({"profile":profile,"evidence":"LARK A2 PC HEART_GET"}),
+    );
+    assert_eq!(proposed, profile);
+    assert!(
+        assist::command(
+            "retry",
+            json!({"profile":inspect["candidate"],"confirmQuery":true}),
+            "zh-CN"
+        )
+        .is_err()
+    );
+    let replay = mcp(
+        token,
+        "replay",
+        json!({"profile":profile,"frames":[{"hex":format!("55BBDD10800010010060{}", "00".repeat(54)),"expect":{"percent":96}}]}),
+    );
+    assert_eq!(replay["results"][0]["matches"], true);
+    assert_eq!(replay["hardwareRead"], false);
+    let pending = mcp(token, "test", json!({}));
+    assert_eq!(pending["requiresConfirmation"], true);
+    assert_eq!(pending["hardwareRead"], false);
+    assert!(assist::command("retry", json!({"profile":profile}), "zh-CN").is_err());
+    assert!(!store.join("profiles.json").exists());
+
+    let trial = desktop("retry", json!({"profile":profile,"confirmQuery":true}));
+    let read = &trial["tested"];
+    assert_eq!(read["batteries"].as_array().unwrap().len(), 2);
+    eprintln!("Isolated trial TX1/TX2: {}", read["batteries"]);
+    mcp(
+        token,
+        "propose",
+        json!({"profile":profile,"evidence":"LARK A2 PC HEART_GET"}),
+    );
+    let cached = mcp(token, "test", json!({}));
+    assert_eq!(cached["cached"], true);
+    assert_eq!(cached["hardwareRead"], false);
+    assert_eq!(mcp(token, "inspect", json!({}))["tested"], *read);
+    assert!(!store.join("profiles.json").exists());
+
+    let mut review = json!({"confirm":true,"profile":profile,"percent":read["percent"],"batteries":read["batteries"]});
+    assert!(assist::command("approve", review.clone(), "zh-CN").is_err());
+    std::thread::sleep(hid::LARK_INTERVAL);
+    review["confirmQuery"] = json!(true);
+    let saved = desktop("approve", review);
+    assert_eq!(saved["enabled"], true);
+    assert!(!store.join("pending-device.json").exists());
+    let records: Value =
+        serde_json::from_slice(&fs::read(store.join("profiles.json")).unwrap()).unwrap();
+    assert_eq!(records.as_array().unwrap().len(), 1);
+    assert_eq!(records[0]["profile"], profile);
+
+    std::thread::sleep(hid::LARK_INTERVAL);
+    let list = hid::poll_lark();
+    assert_eq!(list.len(), 1);
+    assert!(list[0].key.starts_with("lark:a2:"));
+    assert_eq!(list[0].via, "2.4 GHz");
+    assert_eq!(list[0].batteries.len(), 2);
+    assert_eq!(list[0].batteries[0].name, "Host");
+    assert!(list[0].connected);
+    eprintln!(
+        "Shared poll returned one LARK device, custom name Host, lowest {}%",
+        list[0].percent
+    );
+    hid::custom::command("toggle", json!({"id":saved["id"],"enabled":false})).unwrap();
+    assert_eq!(
+        hid::custom::command("list", json!({})).unwrap()[0]["enabled"],
+        false
+    );
+    fs::write(dir.join("passed"), b"ok").unwrap();
+}

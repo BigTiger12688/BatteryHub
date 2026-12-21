@@ -1167,6 +1167,9 @@
  .bh-percent {font-size:28px; font-variant-numeric:tabular-nums}
  .bh-percent small {font-size:12px}
  .bh-methods {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+ @media (min-width:781px) {
+  .bh-methods:has(> :nth-child(2):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))}
+ }
  .bh-methods .button {width:100%;padding:17px 16px;height:auto;justify-content:start;text-align:left;white-space:normal;gap:12px;border-radius:14px;background:var(--surface);border:1px solid transparent}
  .bh-methods .button:hover {border-color:var(--border)}
  .bh-methods .button[aria-pressed=true] {border-color:var(--foreground)}

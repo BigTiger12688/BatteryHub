@@ -102,13 +102,21 @@ Select the receiver in **Advanced**, then open **Battery settings** or **Build y
 
 If your device works but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
 
-**Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a built-in driver and those with no suitable interface may be absent from this list.
+**Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a built-in driver and those with no suitable interface may be absent from this list. You can run Auto-detect again without deleting a disabled personal rule for the same model.
 
 1. Open Custom devices. Under Choose device, find the device and select Auto-detect next to it.
 2. BatteryHub checks the battery level reported by Windows, built-in drivers and the official device library. If an official rule matches, monitoring starts automatically. Check the Dashboard for the result.
 3. A candidate is a number that might represent the battery level. Signal strength and volume can also be percentages. Check the device display or the manufacturer’s app before accepting it.
 4. If you’re unsure, choose Built-in AI or My AI client. If the manufacturer’s app shows an exact percentage, you can also use Compare readings to find the battery field locally.
 5. Once you have a candidate rule, select Test again. If the reading matches, choose Confirm and monitor. Repeat the test if more than five minutes have passed, the device has reconnected or the rule has changed.
+
+**LARK A2 PC receiver** — When `3547:0411` and its HID descriptor match, BatteryHub prepares a `HEART_GET` rule without an extra query. Approve a single test, check TX1 and TX2 and confirm periodic monitoring separately. The `0412` camera receiver is incompatible.
+
+### How can I give AI the manufacturer’s protocol?
+
+Built-in AI and My AI client share up to 12,000 characters of device notes for this task. Include protocol excerpts and sample replies you have permission to share, labeling the known levels, connection and charging states. Remove serial numbers, personal data, keys and unrelated input first.
+
+Start analysis and Copy prompt both save the notes to the local task. The former sends them to your model provider. The latter lets the external client fetch the notes with `inspect`. Ask AI to review any existing test results first.
 
 ### Can I pause while the battery level changes?
 
@@ -173,7 +181,7 @@ If you already have a desktop AI client that can run local tools, you can skip b
 1. Choose My AI client on the device detection page and leave BatteryHub running.
 2. If your client supports MCP, select Copy MCP config and add the service following your client’s instructions. MCP lets an AI client discover and call local tools.
 3. Select Copy prompt. The Simplified and Traditional Chinese interfaces copy prompts in their respective languages. All other interface languages use English. Paste the prompt into a trusted client. Even with MCP configured, the prompt identifies this particular device task. Without MCP, a client that can run local commands can follow the prompt to call BatteryHub.
-4. Have the client check the information and candidate rule. Return to BatteryHub to review the evidence, select Test again and check the reading before choosing Confirm and monitor.
+4. Have the client check the protocol evidence and the candidate rule. Review existing results in BatteryHub. If no test has run or the result has expired, approve a test. Verify the result before choosing Confirm and monitor.
 
 The prompt includes a temporary access code. Keep it out of public websites, issue reports and screenshots. Authorization expires 30 minutes after the task was created. Pausing or ending the task also revokes access. After it expires, resume or restart the task in BatteryHub and copy a fresh prompt.
 
