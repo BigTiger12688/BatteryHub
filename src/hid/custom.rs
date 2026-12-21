@@ -457,6 +457,63 @@ impl State {
     }
 }
 
+/// Build one portable file and verify it through the same parser as file import.
+/// No record, trial, log, task token or HID path is part of this format.
+pub fn portable_profile(data: &Value) -> Result<Value> {
+    let p = parse_profile(data)?;
+    let mut body = serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?;
+    if body.len() > MAX_IMPORT {
+        body = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+    }
+    if parse_profile(&json!({"json":body}))? != p {
+        return Err("配置格式错误".into());
+    }
+    let name: String = p
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(64)
+        .collect();
+    let (vid, pid) = p.ids();
+    Ok(
+        json!({"filename":format!("BatteryHub-{}-{vid:04X}-{pid:04X}.json", name.trim_matches([' ','.'])),"json":body}),
+    )
+}
+
+#[test]
+fn portable_file_roundtrips_through_import_without_task_data() {
+    for raw in [
+        include_str!("../../docs/custom-device.example.json"),
+        include_str!("../../docs/custom-device.input.json"),
+        include_str!("../../docs/custom-device.lark-a2.json"),
+    ] {
+        let mut p: Value = serde_json::from_str(raw).unwrap();
+        p["name"] = json!("无线设备 / A:B");
+        let data = json!({"profile":p,"task":"private-token","notes":"private-note","traces":["private-trace"]});
+        let exported = portable_profile(&data).unwrap();
+        let filename = exported["filename"].as_str().unwrap();
+        assert!(filename.ends_with(".json") && !filename.contains(['/', ':']));
+        let path = std::env::temp_dir().join(format!("{}-{filename}", std::process::id()));
+        let body = exported["json"].as_str().unwrap();
+        assert!(!body.contains("private-"));
+        std::fs::write(&path, body).unwrap();
+        let imported = command(
+            "validate",
+            json!({"json":std::fs::read_to_string(&path).unwrap()}),
+        )
+        .unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(imported, command("validate", data).unwrap());
+    }
+    assert!(portable_profile(&json!({"profile":{}})).is_err());
+}
+
 fn parse_profile(data: &Value) -> Result<Profile> {
     let p: Profile = if let Some(raw) = data["json"].as_str() {
         if raw.len() > MAX_IMPORT {

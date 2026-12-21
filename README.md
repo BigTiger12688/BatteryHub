@@ -32,7 +32,7 @@
 
 ## 🌟 Highlights
 
-- 🧩 **[Add custom devices](docs/custom-devices.en.md)**　Import community profiles or let your AI client capture vendor traffic, analyze reports and draft a profile. Track up to eight batteries per receiver.
+- 🧩 **[Add custom devices](docs/custom-devices.en.md)**　Let your AI client capture vendor traffic, analyze reports and test a profile. Export and share it as a JSON file. Track up to eight batteries per receiver.
 - 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
@@ -92,7 +92,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part.
 
-**Unlisted device?** Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+**Unlisted device?** Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running. You can also import community profiles or export your own as JSON.
 
 Arrange **one to eight parts** in any order, even when battery levels and charging flags arrive in separate reports. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 

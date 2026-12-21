@@ -1,3 +1,4 @@
+import { ExportProfile } from "./ExportProfile"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
 import { useEffect, useRef, useState } from "react"
@@ -12,13 +13,14 @@ import {
   ChevronRight,
   Copy,
   FileJson,
+  Share2,
   LayoutGrid,
   FlaskConical,
   RefreshCw,
   SlidersHorizontal,
   Terminal,
 } from "lucide-react"
-import { call, type Cell } from "./model"
+import { action, call, type Cell } from "./model"
 import { formatReading } from "./reading"
 import { local, type Profile, type Report } from "./multiProfile"
 import { ConfirmTaskQuery, hasQuery, queryHint } from "./ReportPlan"
@@ -26,8 +28,8 @@ import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { buildTitle, say, kindHint } from "./PartsPicker"
 import { Profiles } from "./Profiles"
-import { UsbSetup, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
-import { CapturePanel, Consent, sharesQuery, tokenChanged, queryDisclosure, type LiveReports } from "./CapturePanel"
+import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
+import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
 type Row = { id: string; enabled: boolean; profile: { name: string; source: Device } }
@@ -40,7 +42,6 @@ type Job = Device & {
   canSample?: boolean
   suggestedSource?: "review" | "observeVendor" | "compareReports"
   samples: number
-  localUsb?: { reports: number[]; usb: UsbSession }
   componentKind?: string | null
   notes: string
   tested: { percent: number; level?: string; charging: boolean; batteries?: Cell[] } | null
@@ -239,7 +240,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
           <Session job={state} busy={busy} send={send} run={run} tell={tell} sync={sync}
             notes={notesDraft ?? state.notes} edit={setNotesDraft} />
           <div className="bh-bar">
-            <span className="mr-auto">{t("暂停后，本机保留进度 7 天。")}</span>
+            <span className="mr-auto">{t("暂停后，进度保存在本机。")}</span>
             <Button
               size="sm"
               variant="secondary"
@@ -346,6 +347,9 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
               <FileJson size={15} />
               {t("导入配置")}
             </Button>
+            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => void run("community", () => action("communityProfiles"))}>
+              <Share2 size={15} />{t("配置分享中心")}
+            </Button>
             <Button size="sm" variant="ghost" isDisabled={!!busy} onPress={() => open("advanced")}>
               <SlidersHorizontal size={15} />
               {t("高级管理")}
@@ -378,6 +382,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                             {id(r.profile.source)} · {r.enabled ? t("已启用") : t("已停用")}
                           </p>
                         </div>
+                        {!i && <ExportProfile disabled={blocked} source={() => ({ id: r.id })} />}
                         {i ? (
                           <Button
                             size="sm"
@@ -438,10 +443,7 @@ function Session({
   run: (name: string, fn: () => Promise<void>) => Promise<void>
   tell: (text: string) => void
 }) {
-  const [handoff, setHandoff] = useState(false)
-  const [consent, setConsent] = useState(false)
-  const localGrant = job.localUsb
-  const usingClient = !localGrant
+  const usbReady = job.usb?.reason === "ready" && job.usb.available
   const [label, setLabel] = useState("")
   const [revoking, setRevoking] = useState(false)
   const permission = useRef(0)
@@ -449,25 +451,12 @@ function Session({
   const notesCount = Array.from(notes).length
   const tooLong = notesCount > notesLimit
   const [preview, setPreview] = useState("")
-  const blocked = !!busy || revoking || !!job.live?.usb?.running || !!localGrant?.usb.running
+  const clientBusy = !!busy || revoking
+  const blocked = clientBusy || !!job.live?.usb?.running
   const querying = hasQuery(job.profile)
-  const shareTrial = sharesQuery(job) && (job.live?.remaining ?? 0) > 0
-  function grant(reports: number[], usb: boolean, shareLocal = false, copyPrompt = false) {
-    void run("grantCapture", async () => {
-      await task("grantCapture", {
-        recipient: "client", reports, confirm: true, usb,
-        ...(shareLocal && localGrant ? { shareLocal, sequences: localGrant.usb.traces.map(t => t.seq) } : {}),
-      })
-      permission.current++
-      setPreview("")
-      setLabel("")
-      if (copyPrompt || shareLocal) {
-        await copyForClient("prompt")
-      } else tell(tokenChanged())
-    })
-  }
+  const shareTrial = sharesQuery(job)
   async function revoke() {
-    if (revoking || (!job.live && !localGrant)) return
+    if (revoking || !job.live) return
     setRevoking(true)
     permission.current++
     setPreview("")
@@ -476,7 +465,7 @@ function Session({
     try {
       await task("revokeCapture")
       await sync()
-      if (job.live) tell(tokenChanged())
+      tell(local("已断开 AI 客户端。","已中斷 AI 用戶端連線。","AI client disconnected."))
     } catch (e) {
       tell(localizeMessage(e))
     } finally {
@@ -537,7 +526,7 @@ function Session({
   async function copyForClient(kind: "prompt" | "config") {
       setPreview("")
       const current = permission.current
-      const data = await task<HandOff>("external", { text: notes })
+      const data = kind === "prompt" ? await task<HandOff>("external", { text: notes }) : await task<HandOff>("mcpConfig", {})
       if (permission.current !== current) return
       setPreview(data.prompt)
       await copy(kind === "prompt" ? data.prompt : JSON.stringify(data.config, null, 2))
@@ -571,15 +560,13 @@ function Session({
       />
       <p id="device-note-hint" role={tooLong ? "alert" : undefined} className={tooLong ? "font-semibold" : ""}>
         {tooLong ? t("设备备注不能超过 12,000 个字符，请精简后重试。") : local(
-          "已授权的客户端可读取保存后的内容，请勿填写密钥或个人信息。",
-          "已授權的用戶端可讀取儲存後的內容，請勿填入金鑰或個人資訊。",
-          "Authorized clients can read saved notes. Leave out secrets and personal data.",
+          "本机 AI 客户端可读取保存后的内容，请勿填写密钥或个人信息。",
+          "本機 AI 用戶端可讀取儲存後的內容，請勿填入金鑰或個人資訊。",
+          "Your AI client can read saved notes. Leave out secrets and personal data.",
         )}
       </p>
     </div>
   )
-  const listen = local("监听厂商通信", "監聽廠商通訊", "Listen to vendor traffic")
-  const share = local("授权本机 AI 客户端", "授權本機 AI 用戶端", "Allow local AI client")
   return (
     <>
       <Card className="bh-panel">
@@ -618,6 +605,7 @@ function Session({
               />
             )}
             <div className="bh-bar">
+              <ExportProfile disabled={clientBusy} source={() => ({ profile: job.profile })} />
               {job.tested && (
                 <Button
                   size="sm"
@@ -651,33 +639,38 @@ function Session({
           </details>
         )}
       </Card>
-      {usingClient && (
-        <Card className="bh-panel">
+      <Card className="bh-panel">
           <div className="bh-bar"><Terminal size={18}/><h2>{t("我的 AI 客户端")}</h2></div>
-          <p>{local(
-            "把任务交给能运行本机命令的 AI 客户端。它可以自行监听厂商通信、分析回包、生成配置并回放验证。需要发送查询或加入监测时，由你确认。",
-            "將工作交給能執行本機命令的 AI 用戶端。它可以自行監聽廠商通訊、分析回覆、建立設定並重播驗證。需要傳送查詢或加入監測時，由你確認。",
-            "Use a client that can run local commands. It can capture vendor traffic, analyze replies, draft a profile and replay recordings. You approve queries and monitoring."
+          {job.usb && <UsbAccess capability={job.usb} session={job.live?.usb} refresh={sync} />}
+          <p>{usbReady ? local(
+            "将提示词交给本机 AI 客户端。由 AI 按需监听厂商软件与接收器的通信、分析协议、生成配置并验证。复制不会启动监听。",
+            "將提示詞交給本機 AI 用戶端。由 AI 按需監聽廠商軟體與接收器的通訊、分析協定、建立設定並驗證。複製不會啟動監聽。",
+            "Give the prompt to your local AI client. It decides when to observe vendor traffic, analyze the protocol, build a profile and test it. Copying does not start capture."
+          ) : local(
+            "USBPcap 可用于分析厂商请求和回复。驱动未就绪时，AI 仍可读取设备主动提供的报告。",
+            "USBPcap 可用於分析廠商請求與回覆。驅動程式未就緒時，AI 仍可讀取裝置主動提供的報告。",
+            "USBPcap makes vendor requests and replies available for analysis. While it is unavailable, AI can still read reports provided directly by the device."
           )}</p>
           <details className="text-sm">
             <summary className="cursor-pointer">{t("设备备注")} · {local("可选","選用","Optional")}</summary>
             <div className="mt-3">{notesField}</div>
           </details>
-          {handoff && !job.live && <Consent device={job} handoff refresh={sync} close={() => setHandoff(false)}
-            grant={(ids, usb) => { setHandoff(false); grant(ids, usb, false, true) }} />}
           <div className="bh-bar">
-            {!job.live && !!job.reportOptions?.length && <Button className="h-auto max-w-full whitespace-normal py-2 text-center" size="sm" isDisabled={blocked || tooLong} onPress={() => setHandoff(true)}>
-              {t("授权 AI 监听并复制提示词")}
-            </Button>}
-            <Button size="sm" variant={job.live ? "primary" : "secondary"} isDisabled={blocked || tooLong} onPress={() => sendToClient("prompt")}>
-              <Copy size={15} />
-              {job.live || !job.reportOptions?.length ? t("复制提示词") : t("仅复制提示词")}
+            <Button size="sm" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("prompt")}>
+              <Copy size={15} />{t("复制提示词")}
             </Button>
-            <Button size="sm" variant="secondary" isDisabled={blocked || tooLong} onPress={() => sendToClient("config")}>
+            <Button size="sm" variant="secondary" isDisabled={clientBusy || tooLong} onPress={() => sendToClient("config")}>
               {t("复制 MCP 配置")}
             </Button>
+          {job.live && <Button size="sm" variant="outline" isDisabled={revoking} onPress={() => void revoke()}>
+            {local("断开 AI","中斷 AI","Disconnect AI")}
+          </Button>}
           </div>
-          <p className="text-xs text-muted">{t("提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。")}</p>
+          <p className="text-xs text-muted">{local(
+            "任务码仅交给可信客户端。客户端可读取此设备的完整厂商报告、试发有抓包依据的查询，并可能向模型服务商发送数据。暂停、断开或退出后失效。",
+            "工作碼只交給可信用戶端。用戶端可讀取此裝置的完整廠商報告、試送有擷取依據的查詢，並可能向模型服務商傳送資料。暫停、中斷或退出後失效。",
+            "Share the task code only with a trusted client. It can read full vendor reports, test captured queries and send data to its provider. Access ends on pause, disconnect or exit."
+          )}</p>
           {preview && (
             <details>
               <summary>{t("查看提示词")}</summary>
@@ -689,66 +682,22 @@ function Session({
               />
             </details>
           )}
-        </Card>
-      )}
-      {usingClient && (!!job.reportOptions?.length || job.live) && (
-        <details open={!!job.live} className="text-sm">
-          <summary className="cursor-pointer">{local("报告权限与采集记录","報告權限與擷取紀錄","Report access and recordings")}</summary>
+      </Card>
+      {job.live && (
+        <details className="text-sm">
+          <summary className="cursor-pointer">{local("报告与通信记录","報告與通訊紀錄","Reports and traffic")}</summary>
           <CapturePanel
           device={job}
           busy={blocked}
-          revoking={revoking}
           queryOnly={queryOnly}
           label={label}
           setLabel={setLabel}
-          grant={grant}
-          refresh={sync}
-          revoke={() => void revoke()}
           capture={() => capture("capture")}
           captureUsb={() => capture("usbCapture")}
           stopUsb={() => void stopCapture()}
           usbStarting={busy === "usbCapture"}
           test={() => request(false)}
           />
-        </details>
-      )}
-      {!job.live && !!job.reportOptions?.length && (!job.tested || localGrant) && (
-        <details open={!!localGrant} className="text-sm">
-          <summary className="cursor-pointer">{local("手动排查 · USBPcap","手動排查 · USBPcap","Manual diagnostics · USBPcap")}</summary>
-          <Card className="bh-panel mt-3">
-          <div className="bh-bar"><Cable size={18}/><h2>{listen}</h2><span className="ml-auto text-xs text-muted">USBPcap</span></div>
-          <p>{local(
-            "先开始监听，再打开厂商软件或网页的电量页。已经打开时，等待自动查询，或重新进入设备页。无需填写电量。",
-            "先開始監聽，再開啟廠商軟體或網頁的電量頁。已經開啟時，等待自動查詢，或重新進入裝置頁。無需填寫電量。",
-            "Start listening, then open the battery page in the vendor app or website. If already open, wait for polling or reopen the device page. No manual reading is required."
-          )}</p>
-          {!localGrant ? (
-            <Button size="sm" className="self-start" isDisabled={blocked} onPress={() => setConsent(true)}>{listen}</Button>
-          ) : <>
-            <UsbControls usb={localGrant.usb} initiallyOpen label={label} setLabel={setLabel} busy={blocked} starting={busy === "usbCapture"}
-              capture={() => capture("usbCapture")} stop={() => void stopCapture()} />
-            <div className="bh-bar">
-              <ConfirmAction title={share} accept={share} cancel={t("取消")} disabled={blocked || tooLong}
-                description={local(
-                  "客户端可读取本次监听记录、完整报告与标注，继续监听并采样，数据可能转发给模型服务商。任务开始 30 分钟后或暂停、撤销时失效。发送厂商查询仍需你确认。",
-                  "用戶端可讀取本次監聽紀錄、完整報告與標註，繼續監聽並取樣，資料可能轉傳給模型服務商。工作開始 30 分鐘後或暫停、撤銷時失效。傳送廠商查詢仍需你確認。",
-                  "Your client can read these traces, full reports and labels, take further captures and forward data to its provider. Access ends 30 minutes after task creation or when paused or revoked. Sending queries still requires confirmation."
-                )}
-                onConfirm={() => grant(localGrant.reports, true, true)}>
-                <Button size="sm" isDisabled={blocked || tooLong}>{share}</Button>
-              </ConfirmAction>
-              <Button size="sm" variant="ghost" isDisabled={revoking} onPress={() => void revoke()}>
-                {local("清除监听记录", "清除監聽紀錄", "Clear recordings")}
-              </Button>
-            </div>
-          </>}
-          {consent && !localGrant && <Consent device={job} localOnly refresh={sync} close={() => setConsent(false)} grant={reports => {
-            setConsent(false)
-            setPreview("")
-            permission.current++
-            send("listenLocal", { confirm: true, reports })
-          }} />}
-          </Card>
         </details>
       )}
     </>

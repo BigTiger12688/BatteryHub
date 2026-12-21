@@ -16,7 +16,7 @@ This policy covers the BatteryHub desktop application for Windows by BigTiger. E
 
 **Support and shared profiles.** Opening a prefilled GitHub request sends the model, connection type and device diagnostics in the URL to GitHub. The URL may remain in your browser history. Requests, profiles, attachments and feedback posted to a public repository are publicly visible. Review them first and remove serial numbers, personal paths, credentials and temporary authorization codes. Copying uses the system clipboard, which can sync to other devices if you have enabled that feature.
 
-**Local AI clients.** Sharing a task prompt allows your client to read device information, notes and candidate fields. With additional authorization it can capture full reports and vendor traffic. It may forward data to its model provider. Review the client’s privacy settings. Pausing, ending or revoking access stops further access and cannot recall data already sent.
+**Local AI clients.** Give the task code only to a trusted client. It can access full vendor reports, traces and notes for this device and may forward them to its model provider. There is no task timer or call quota. Pause, disconnect AI, end the task or exit to invalidate the code. Data already sent cannot be recalled. The client can test queries corroborated by current USB traffic. Even repeated commands can change settings. Verify their purpose and check fresh readings and charging states for each part before enabling monitoring.
 
 **Contacting the developer.** If you email the developer or request support, the developer uses the contact details and materials you provide to reply, diagnose problems or improve device support. Share only what is necessary to investigate the issue.
 

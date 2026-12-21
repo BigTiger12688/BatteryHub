@@ -1,5 +1,4 @@
-//! An opt-in desktop capability. Neither the grant nor the reports are part
-//! of the persisted Draft. Each sink is authorized separately.
+//! Device-scoped client tools. Live bindings and reports never enter a draft.
 use super::*;
 mod cycle_lab;
 mod observed;
@@ -8,19 +7,20 @@ mod traffic;
 pub(super) use traffic::usb_capture;
 
 const SELECT: &str = "请选择同一接口的 1 到 8 份报告。";
-const DENIED: &str = "请先在桌面授权所选报告。";
-const SCOPE: &str = "只能采集本次已授权的报告。";
-const EXHAUSTED: &str = "本次完整报告采样次数已用完。";
+const DENIED: &str = "当前任务未连接设备。";
+const SCOPE: &str = "请用 selectReports 切换到所需的设备报告。";
 const LABEL: &str = "采样说明最多 80 个字符，不能换行。";
 const LABEL_PATH: &str = "请从状态标注中移除设备路径、反斜杠和 HID#。";
 const REVOKE: &str = "请先撤销当前完整报告授权。";
-const LIMIT: usize = 24;
+// The reply travels over a bounded IPC frame. Evict old rows, never deny a new read.
+const SNAPSHOT_HISTORY: usize = 24;
 
 pub(super) struct Live {
     binding: custom::CaptureBinding,
     selected: Vec<usize>,
     captures: Vec<Value>,
     usb: Option<traffic::Usb>,
+    device_tools: bool,
 }
 
 fn selection(data: &Value) -> Result<Vec<usize>> {
@@ -88,12 +88,13 @@ impl Live {
             selected: vec![0],
             captures: vec![],
             usb: Some(traffic::Usb::default()),
+            device_tools: true,
         }
     }
 
     fn view(&self) -> Value {
-        let mut value = json!({"canCapture":self.binding.can_capture(), "recipient":"client",
-            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures,"analysis":super::usb_analysis::snapshots(&self.captures)});
+        let mut value = json!({"canTestQueries":self.device_tools && self.usb.is_some(),"canSelectReports":self.device_tools,"canCapture":!self.selected.is_empty(), "recipient":"client",
+            "reports":self.selected,"historyCapacity":SNAPSHOT_HISTORY,"captures":self.captures,"analysis":super::usb_analysis::snapshots(&self.captures)});
         if let Some(usb) = &self.usb {
             value["usb"] = usb.view();
         }
@@ -112,9 +113,6 @@ impl Live {
             Some(v) => v.as_u64().filter(|n| (1..=3).contains(n)).ok_or(SCOPE)? as usize,
             None => 1,
         };
-        if count + self.captures.len() > LIMIT {
-            return Err(EXHAUSTED.into());
-        }
         Ok((indexes, count))
     }
 
@@ -126,9 +124,6 @@ impl Live {
         note: &str,
         source: &str,
     ) -> Result<()> {
-        if self.captures.len() >= LIMIT {
-            return Err(EXHAUSTED.into());
-        }
         if indexes.len() != frames.len() || !(1..=8).contains(&indexes.len()) {
             return Err(SCOPE.into());
         }
@@ -149,8 +144,16 @@ impl Live {
                     .join(" "),
             );
         }
-        self.captures
-            .push(json!({"seq":self.captures.len()+1,"reports":indexes,
+        let seq = self
+            .captures
+            .last()
+            .and_then(|row| row["seq"].as_u64())
+            .unwrap_or_default()
+            + 1;
+        if self.captures.len() >= SNAPSHOT_HISTORY {
+            self.captures.remove(0);
+        }
+        self.captures.push(json!({"seq":seq,"reports":indexes,
             "hex":hex,"label":note,"source":source}));
         Ok(())
     }
@@ -181,10 +184,105 @@ impl Live {
 }
 
 impl Task {
+    // Copying the prompt binds the device, never starts a capture. An existing
+    // client keeps its exact binding, token and evidence across prompt copies.
+    pub(super) fn open_device_tools(&mut self) -> Result<()> {
+        if self.live.is_some() || self.practice.is_some() || self.lab_only() {
+            return Ok(());
+        }
+        let target = &self.draft.target;
+        let options = reports(target);
+        let source = &self.draft.profile["source"];
+        let best = options
+            .iter()
+            .max_by_key(|r| {
+                let duplex = ["outputIds", "featureIds"]
+                    .iter()
+                    .any(|k| r[*k].as_array().is_some_and(|a| !a.is_empty()));
+                (
+                    source.is_object()
+                        && r["usagePage"] == source["usagePage"]
+                        && r["usage"] == source["usage"],
+                    duplex,
+                    r["type"] == "input",
+                )
+            })
+            .ok_or(SELECT)?;
+        let selected = options
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r["usagePage"] == best["usagePage"] && r["usage"] == best["usage"])
+            .map(|(i, _)| i)
+            .take(8)
+            .collect();
+        self.bind_reports(selected)
+    }
+
+    fn bind_reports(&mut self, selected: Vec<usize>) -> Result<()> {
+        let target = &self.draft.target;
+        validate_selection(target, &selected)?;
+        let enabled = custom::usb_status() == "ready";
+        if let Some(live) = &mut self.live {
+            if live.selected == selected {
+                if enabled && live.usb.is_none() {
+                    live.usb = Some(traffic::Usb::default());
+                }
+                return Ok(());
+            }
+            if live.usb.as_ref().is_some_and(|u| u.running.is_some()) {
+                return Err(traffic::BUSY.into());
+            }
+        }
+        let binding = custom::CaptureBinding::bind(target.clone(), selected.clone())?;
+        self.live = Some(Live {
+            binding,
+            selected,
+            captures: vec![],
+            usb: enabled.then(traffic::Usb::default),
+            device_tools: true,
+        });
+        Ok(())
+    }
+
+    pub(super) fn select_reports(&mut self, data: &Value) -> Result<Value> {
+        if !self.live.as_ref().is_some_and(|l| l.device_tools) {
+            return Err(DENIED.into());
+        }
+        let selected = selection(&data["reports"])?;
+        self.bind_reports(selected)?;
+        Ok(self.inspect())
+    }
+
+    pub(super) fn automatic_trials(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| l.device_tools && l.usb.is_some())
+    }
+
+    // Check current USB evidence again, including for resumed or replaced drafts.
+    pub(super) fn client_trial(&self) -> Result<Option<Value>> {
+        let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|l| l.device_tools && l.usb.is_some())
+        else {
+            return Ok(None);
+        };
+        let p = &self.draft.profile;
+        if !has_query(p)
+            || live.query_slots(&self.draft.target, p).len()
+                != profile_reports(&p["source"]).count()
+        {
+            return Err(SCOPE.into());
+        }
+        self.check_usb_proposal(p)?;
+        Ok(Some(json!({"profile":p,"confirmQuery":true})))
+    }
+
     pub(super) fn can_capture(&self) -> bool {
         self.live
             .as_ref()
-            .is_some_and(|live| live.binding.can_capture())
+            .is_some_and(|live| !live.selected.is_empty())
     }
 
     pub(super) fn with_live(&self, mut value: Value) -> Value {
@@ -230,6 +328,7 @@ impl Task {
             selected,
             captures: vec![],
             usb: Some(traffic::Usb::default()),
+            device_tools: false,
         });
         Ok(())
     }
@@ -246,7 +345,7 @@ impl Task {
         {
             return Err(DENIED.into());
         }
-        // Keep the exact binding, original observations, and remaining quota.
+        // Keep the exact binding, original observations and sequence numbers.
         self.rotate_access()?;
         let live = self.local_usb.take().ok_or(DENIED)?;
         self.live = Some(live);
@@ -278,11 +377,9 @@ impl Task {
         let selected = selection(&data["reports"])?;
         validate_selection(&self.draft.target, &selected)?;
         let binding = custom::CaptureBinding::bind(self.draft.target.clone(), selected.clone())?;
-        if !binding.can_capture() && usb.is_none() && !super::has_query(&self.draft.profile) {
-            return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
-        }
         self.rotate_access()?;
         self.live = Some(Live {
+            device_tools: false,
             binding,
             selected,
             captures: vec![],
@@ -311,17 +408,12 @@ impl Task {
         let live = self.live.as_mut().ok_or(DENIED)?;
         let (indexes, count) = live.requested(data)?;
         let packets = live.binding.snapshots(indexes.clone(), count)?;
-        if self.created.elapsed() >= TTL {
-            return Err(DENIED.into());
-        }
-        let start = live.captures.len();
+        let received = packets.len();
         for frames in packets {
             live.append(&self.draft.target, &indexes, &frames, note, "read")?;
         }
-        Ok(
-            json!({"hardwareRead":true,"remaining":LIMIT-live.captures.len(),
-            "captures":&live.captures[start..]}),
-        )
+        Ok(json!({"hardwareRead":true,
+            "captures":&live.captures[live.captures.len()-received..]}))
     }
 
     pub(super) fn test_query(&mut self, data: Value, desktop: &Value) -> Result<Value> {
@@ -331,17 +423,17 @@ impl Task {
         let mapping = live.query_slots(&self.draft.target, &self.draft.profile);
         // An assembled message is not a raw HID report. Keep the decoded
         // trial available and use the USB grant for physical fragment evidence.
-        if mapping.is_empty()
-            || live.captures.len() == LIMIT
-            || profile_reports(&self.draft.profile["source"])
-                .any(|r| r["query"]["stream"].is_object())
-        {
+        if mapping.is_empty() {
             return custom::command("test", data);
+        }
+        if profile_reports(&self.draft.profile["source"]).any(|r| r["query"]["stream"].is_object())
+        {
+            return custom::captured_test(&live.binding, &data, &mut vec![]);
         }
         let note = label(desktop)?;
         let mut replies = vec![];
         let trial = custom::captured_test(&live.binding, &data, &mut replies);
-        if !replies.is_empty() && self.created.elapsed() < TTL {
+        if !replies.is_empty() {
             let (indexes, frames): (Vec<_>, Vec<_>) = mapping
                 .into_iter()
                 .map(|(slot, index)| (index, std::mem::take(&mut replies[slot])))

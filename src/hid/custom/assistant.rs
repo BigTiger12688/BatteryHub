@@ -7,7 +7,6 @@ use super::*;
 
 const MAX_READS: usize = 12;
 const MAX_FIELDS: usize = 16;
-const APPROVAL_TTL: Duration = Duration::from_secs(300);
 const NO_TARGET: &str = "未找到对应的 USB 接口，请重新连接并查找设备";
 const AMBIGUOUS: &str = "多个接口同时匹配，请仅连接一台目标设备";
 const MANAGED: &str = "此设备已有内置或标准电量支持，请先查看设备总览";
@@ -20,7 +19,6 @@ pub(super) struct Tested {
     // This private binding never enters a profile, export, model context or log.
     path: Vec<u8>,
     release: u16,
-    when: Instant,
 }
 
 #[derive(Serialize)]
@@ -264,7 +262,7 @@ impl Inventory {
     }
     fn inspect(&self, pair: Product) -> Value {
         json!({"name":self.name,"status":self.status,"vid":pair.0,"pid":pair.1,"reports":self.reports,
-            "canSample":profile_policy::shared(pair).is_none()})
+            "canSample":!self.reports.is_empty()})
     }
 }
 
@@ -417,9 +415,6 @@ fn observe(
     let mut count = 0;
     let mut truncated = inventory.reports.len() > MAX_READS;
     for r in inventory.reports.iter().take(MAX_READS) {
-        if profile_policy::shared((r.vid, r.pid)).is_some() {
-            continue;
-        }
         if Instant::now() >= deadline {
             return Err("设备读取超时".into());
         }
@@ -473,9 +468,9 @@ fn proposal(data: &Value, pair: Product) -> Result<Profile> {
 }
 
 impl Tested {
-    fn verify(&self, p: &Profile, when: Instant) -> Result<()> {
-        if self.profile != *p || when.saturating_duration_since(self.when) > APPROVAL_TTL {
-            return Err("仅可确认最近五分钟内实测成功的同一规则".into());
+    fn verify(&self, p: &Profile) -> Result<()> {
+        if self.profile != *p {
+            return Err("仅可确认实测成功的同一规则".into());
         }
         Ok(())
     }
@@ -493,6 +488,7 @@ fn trial(
     profile: Profile,
     old: Option<&Tested>,
     expected_release: Option<u16>,
+    binding: Option<&capture::CaptureBinding>,
     deadline: Instant,
 ) -> Result<Trial> {
     let inventory = Inventory::find(api, profile.ids())?;
@@ -516,6 +512,9 @@ fn trial(
     {
         return Err(CHANGED.into());
     }
+    if let Some(grant) = binding {
+        grant.check_target(&profile, path, d.release)?;
+    }
     let frames = profile.collect_frames("test", api, c, &d, deadline, || true)?;
     Ok(Trial {
         profile,
@@ -531,7 +530,7 @@ pub(super) fn support_read(profile: Profile, release: Option<u16>) -> Result<Val
     let deadline = Instant::now() + Duration::from_millis(1650);
     let sample = bounded(move |api| {
         let _guard = Sampling::start(profile.ids())?;
-        trial(api, profile, None, release, deadline)
+        trial(api, profile, None, release, None, deadline)
     })?;
     if Instant::now() >= deadline {
         return Err("设备读取超时".into());
@@ -562,7 +561,7 @@ impl State {
     ) -> Result<Value> {
         let profile = &prior.profile;
         let pair = profile.ids();
-        prior.verify(profile, Instant::now())?;
+        prior.verify(profile)?;
         require_reading(reading)?;
         // Equal minima alone can hide a swapped, offline or changed component.
         if prior.batteries != reading.batteries {
@@ -618,9 +617,6 @@ fn test(
     let p = proposal(data, pair)?;
     p.require_query_consent(data)?;
     let old = with_state(|s| {
-        let now = Instant::now();
-        s.pending
-            .retain(|_, v| now.saturating_duration_since(v.when) <= APPROVAL_TTL);
         if !approve {
             s.pending.remove(&pair);
             return Ok(None);
@@ -629,15 +625,16 @@ fn test(
             return Err("请在桌面端确认启用".into());
         }
         let tested = s.pending.get(&pair).ok_or("请先测试当前设备和规则")?;
-        tested.verify(&p, now)?;
+        tested.verify(&p)?;
         Ok(Some(tested.clone()))
     })?;
     let prior = old.clone();
+    let binding = capture.as_ref().map(|(g, _)| (*g).clone());
     // Perform no persistent operation inside a worker that could outlive its
     // caller on timeout. Commit only a successful fresh read, on this thread.
     let trial = bounded(move |api| {
         let _guard = Sampling::start(pair)?;
-        trial(api, p, prior.as_ref(), None, deadline)
+        trial(api, p, prior.as_ref(), None, binding.as_ref(), deadline)
     })?;
     if Instant::now() >= deadline {
         return Err("设备读取超时".into());
@@ -656,7 +653,6 @@ fn test(
         batteries: d.batteries.clone(),
         path: trial.path,
         release: trial.release,
-        when: Instant::now(),
     };
     if let Some(stored) = old {
         let result = with_state(|s| s.approve(&stored, &d, persist))?;
@@ -694,7 +690,10 @@ pub(super) fn command(action: &str, data: Value) -> Result<Value> {
         match op.as_str() {
             "inspect" => Ok(inventory.inspect(pair)),
             "auto" => auto(api, &inventory, deadline),
-            "observe" => observe(api, &inventory, reference, deadline),
+            "observe" => {
+                let _pause = profile_policy::pause(pair)?;
+                observe(api, &inventory, reference, deadline)
+            }
             _ => Err("未知的设备操作".into()),
         }
     })
@@ -753,7 +752,6 @@ mod tests {
             batteries: vec![],
             path: vec![1],
             release: 256,
-            when: Instant::now(),
         }
     }
     #[test]
@@ -832,7 +830,7 @@ mod tests {
         assert!(caps.ids(true).is_empty());
     }
     #[test]
-    fn approval_is_exact_short_lived_and_atomic() {
+    fn approval_is_exact_and_atomic() {
         let mut state = State::default();
         let t = sample();
         let d = t.profile.decode("test", &[1, 170, 75, 1]).unwrap();
@@ -841,11 +839,8 @@ mod tests {
         state.pending.insert(pair, t.clone());
         let mut other = t.clone();
         other.profile.name.push('!');
-        assert!(t.verify(&other.profile, Instant::now()).is_err());
-        assert!(
-            t.verify(&t.profile, t.when + Duration::from_secs(301))
-                .is_err()
-        );
+        assert!(t.verify(&other.profile).is_err());
+        assert!(t.verify(&t.profile).is_ok());
         assert!(state.approve(&other, &d, |_| Ok(())).is_err());
         assert!(state.approve(&t, &d, |_| Err("full".into())).is_err());
         assert!(state.records.is_empty());

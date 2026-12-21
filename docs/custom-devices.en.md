@@ -26,17 +26,17 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 
 ## Let AI capture device reports
 
-Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 
-Let the client start capture, analyze traffic, draft a profile and replay it. No manual capture or percentage entry is required. If asked, open the vendor battery page or change one charging state. Review queries and verify a fresh test read in BatteryHub before enabling monitoring.
+Check USBPcap under **My AI client**. Copying the prompt leaves capture idle. The client chooses when to start and stop, read reports, analyze traffic, build a profile and replay it. No manual capture is needed. For an independent check, open the vendor battery page or change one charging state.
 
-Use **Copy prompt only** to analyze filtered fields without granting raw access. For narrower permissions, expand **Report access and recordings**. Optional **Manual diagnostics · USBPcap** keeps local traces private until separately authorized.
+Open **Reports and traffic** to view recent data. The client can switch vendor reports on this device without a separate permissions dialog.
 
 If asked for a control, change just one condition, such as plugging in a charger. Let the client capture again and compare. Check the original units, including bars or status labels, without converting them.
 
 If there is no usable trace, the client should distinguish no matching traffic, one-way traffic and unpaired requests. Check whether the vendor utility is reading through this receiver. A single value cannot identify a battery field.
 
-The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
+Give the task code only to a trusted client. It can access full vendor reports, traces and notes for this device and may forward them to its model provider. There is no task timer or call quota. Pause, disconnect AI, end the task or exit to invalidate the code. Data already sent cannot be recalled.
 
 ## Observe a vendor battery query
 
@@ -46,15 +46,15 @@ The client can read authorized reports, traces and labels, collect further sampl
 
 **Before you install.** BatteryHub includes the original USBPcap installer. Installing this third-party kernel driver requires administrator privileges and may require a restart. You can cancel at the prompt. AI cannot install the driver, and installation grants no capture access.
 
-1. **Check the driver.** Before starting a task, select **USBPcap** at the top of **Custom devices** to check its status without choosing a device. During a task, use **Full reports → Select reports** under **Report access and recordings**. If the driver is missing, select **Install USBPcap**, review the prompt, confirm again and follow the installer. If installation has finished but the driver is inactive, follow the restart instructions instead of reinstalling it.
+1. Check USBPcap under **Custom devices** or **My AI client**. If missing, choose **Install USBPcap** and follow the installer. A restart may be needed.
 2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. The client checks its permissions and existing traces before starting USBPcap as needed. Keep the receiver connected. Complete any sign-in or device connection prompt in the vendor utility.
 4. If there is no usable trace, the client should distinguish no matching traffic, one-way traffic and unpaired requests. Check whether the vendor utility is reading through this receiver. A single value cannot identify a battery field.
 5. If asked for a control, change just one condition, such as plugging in a charger. Let the client capture again and compare. Check the original units, including bars or status labels, without converting them.
 6. **Ask AI to verify the evidence.** Look for periodic requests or those tied to opening the device page and fields that track actual readings. Replay only `IN` replies from the same round offline. While traffic access is active, each fixed query AI proposes needs at least two identical transmissions, each followed by a matching reply. Repetition alone cannot establish safety. If the purpose is unclear, stop and ask the manufacturer.
-7. **Test the query.** Observation never resends a command. Check its purpose, receiver, bytes and polling interval before choosing **Review and test**. Compare the result with the vendor app and check again after the battery level changes. Select **Confirm and monitor** only when the readings and states agree. Monitoring will repeat the query periodically.
+7. The client can test queries corroborated by current USB traffic. Even repeated commands can change settings. Verify their purpose and check fresh readings and charging states for each part before enabling monitoring.
 
-**Limits and privacy.** You and the selected AI share six traffic captures, separate from the 24 report snapshots. Each capture keeps up to 128 matching reports. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters in memory, discards unrelated events and writes no trace log files.
+**Capture and privacy.** You can repeat captures. Older records rotate out of memory. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters in memory, discards unrelated events and writes no trace log files.
 
 Only the authorized recipient receives filtered vendor commands on the target interface (Output or Set Feature) and selected replies (Input or Get Feature). Audio, ordinary keyboard and pointer data and mixed input reports are excluded. Messages may include device identifiers. Your client may forward them to its provider.
 
@@ -158,7 +158,7 @@ For devices without a known rule, the local assistant checks the value ranges in
 
 Use device notes for model, firmware or sanitized protocol details. Copying the prompt saves notes to the local task. Keep private information and credentials out.
 
-The client can draft a profile and replay captured reports. Review and confirm any vendor query in BatteryHub. Verify the level and charging state with a fresh reading before enabling monitoring.
+The client can test queries corroborated by current USB traffic. Even repeated commands can change settings. Verify their purpose and check fresh readings and charging states for each part before enabling monitoring.
 
 [My AI client](ai.en.md)
 
@@ -261,7 +261,7 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 ### Share a profile you tested
 
-1. Open **Custom devices → My rules**. Select **Copy profile** beside the device you tested. Copy one profile at a time and keep the interface details in `source`.
+1. In **Custom devices → My rules**, select **Export profile** and choose where to save the file. Each JSON file contains one rule. Restore it with **Import profile → Choose file**. Review names and queries before sharing.
 2. Review the copy in a local text editor. Replace personal names and account details in device and part names with generic labels. Remove serial numbers, device addresses, local paths and keys. A query profile keeps `query.bytes`. If the bytes include identifiers or private data, keep the profile private. Never edit request bytes just to anonymize them. Keep your full `profiles.json` private. Do not upload logs, executables, scripts or archives.
 3. Sign in to GitHub and select [Share my profile](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell). Put the brand, model and connection in the title. Fill in the interface details, readings you verified and any untested features. Paste the single JSON object and review it before posting. Your GitHub username is public on the post. Sharing does not automatically add the profile to the official library.
 
@@ -334,7 +334,7 @@ If you have the manufacturer's documentation, select **Advanced** under **Find b
 
 ### Rules suggested by the assistant
 
-After a test read, the assistant shows the actual result. Check every part before selecting **Confirm and monitor**. Other parts can change even if the lowest reading stays the same. The test record is valid for five minutes in the current process. Repeat the test if it expires. On confirmation, BatteryHub checks that the device path and USB revision still match, then reads the device again. Monitoring starts only after that read and the save both succeed. A failed read, canceled task never enables a personal rule automatically.
+After a test read, the assistant shows the actual result. Check every part before selecting **Confirm and monitor**. Other parts can change even if the lowest reading stays the same. The test record stays in the current process. On confirmation, BatteryHub checks that the device path and USB revision still match, then reads the device again. Monitoring starts only after that read and the save both succeed. A failed read, canceled task never enables a personal rule automatically.
 
 ## Field reference
 

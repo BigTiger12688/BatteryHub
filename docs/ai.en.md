@@ -5,17 +5,17 @@
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 
-Let the client start capture, analyze traffic, draft a profile and replay it. No manual capture or percentage entry is required. If asked, open the vendor battery page or change one charging state. Review queries and verify a fresh test read in BatteryHub before enabling monitoring.
+Check USBPcap under **My AI client**. Copying the prompt leaves capture idle. The client chooses when to start and stop, read reports, analyze traffic, build a profile and replay it. No manual capture is needed. For an independent check, open the vendor battery page or change one charging state.
 
-Use **Copy prompt only** to analyze filtered fields without granting raw access. For narrower permissions, expand **Report access and recordings**. Optional **Manual diagnostics · USBPcap** keeps local traces private until separately authorized.
+Open **Reports and traffic** to view recent data. The client can switch vendor reports on this device without a separate permissions dialog.
 
 Use device notes for model, firmware or sanitized protocol details. Copying the prompt saves notes to the local task. Keep private information and credentials out.
 
-> The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
+> Give the task code only to a trusted client. It can access full vendor reports, traces and notes for this device and may forward them to its model provider. There is no task timer or call quota. Pause, disconnect AI, end the task or exit to invalidate the code. Data already sent cannot be recalled.
 
-The client can draft a profile and replay captured reports. Review and confirm any vendor query in BatteryHub. Verify the level and charging state with a fresh reading before enabling monitoring.
+The client can test queries corroborated by current USB traffic. Even repeated commands can change settings. Verify their purpose and check fresh readings and charging states for each part before enabling monitoring.
 
 ### How to collect readings for comparison
 
@@ -29,7 +29,7 @@ If there is no usable trace, the client should distinguish no matching traffic, 
 
 Use USBPcap to observe vendor requests and replies. Once authorized, the client can review traces and continue listening with `usbCapture`.
 
-Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. Installation requires administrator privileges and may require a restart. AI cannot install the driver for you.
+Check USBPcap under **Custom devices** or **My AI client**. If missing, choose **Install USBPcap** and follow the installer. A restart may be needed.
 
 USBPcap may see other traffic on the same receiver and cannot identify the sending program. BatteryHub filters events in memory, discards unrelated data and writes no traffic logs.
 
@@ -51,7 +51,7 @@ Use the first complete request for query.bytes. Set query.sequence.offset to the
 
 For a verified read-only handshake set query.initialize=true on the first fixed command only. By default wait for an ACK every poll. Inspect analysis.dependencies. sourceRequest, request, copies[].sources[].reply and replyHeaders are [trace,event] hints. Verify all changing bytes and alternative checksumCandidates, never guess. Copy at most eight bytes using query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}]. Source report and from are physical slot and byte (ID=0, from>=1). Destination offset>=2. Optional echo must be wildcarded in every reply prefix. Optional query.checksum uses the counter checksum format and covers all parameters. Do not combine with passive reports. AI submission needs USB observation, three distinct values per copied byte across complete polls and one exact template cycle. Check parameterMismatch in replay.
 
-suggestedSource=observeVendor recommends observing the vendor app when available. It neither grants access nor proves a command is required. If canSample=false, skip percentage matching. Ask for vendor traffic access. Check analysis.latest.status after each capture. For empty, connect in the vendor app while listening. requestsOnly means check the selected reports. inputOnly may indicate unsolicited updates. For unpaired check timing. Never treat old pairs as fresh evidence.
+suggestedSource=observeVendor recommends observing the vendor app when available. It neither grants access nor proves a command is required. If canSample=false, skip percentage matching. Check usbPcapStatus and use usbCapture if available. Check analysis.latest.status after each capture. For empty, connect in the vendor app while listening. requestsOnly means check the selected reports. inputOnly may indicate unsolicited updates. For unpaired check timing. Never treat old pairs as fresh evidence.
 
 **Multi-poll sessions.** Use analysis.flows as leads only. Capture startup and consecutive polls on each connection. Set query.sessionPolls (2–1024, including startup) only on initialize. The handle and ACK persist in memory, never battery readings. Reconnect, failure or expiry resets the session and counter seed. For two-poll sessions confirm two separate pairs. Combine sequence and parameters at distinct offsets with distinct echoes. Use only sequence.checksum after both substitutions.
 
@@ -79,7 +79,7 @@ AI can show which part still needs another reading. If you have a public protoco
 
 1. If you have a protocol, verify the firmware, request type and bytes, reply type and ID, length, prefix, timeout and fields for each part. Otherwise use the controlled captures above. While traffic access is active, each query AI proposes needs at least two identical requests, each followed by a matching reply. Timing alone cannot identify the purpose. Keep keys and private captures out of the notes.
 2. AI can put fixed requests in `query` and additional replies in `source.reports`. For example, use `charge.report` 1 when the main report holds the level and the next one indicates charging. For offline replay, use only `IN` replies from the same round. Skip `OUT` commands. You can also use public or synthetic samples. Check one part offline, an online 0% reading and charging.
-3. **AI cannot send a query on your behalf.** Verify that the request only reads battery or device status. Check the receiver, bytes and interval before choosing **Review and test**. Sharing the raw reply from that test also requires permission for the matching report. Ask AI to review the result. Approve periodic monitoring separately once verified. Never try a command of uncertain purpose.
+3. Use test repeatedly on a submitted profile. For a query with live.canTestQueries=true the client can test requests corroborated by current USB traces. Only hardwareRead=true means a new reading. requiresConfirmation indicates desktop review and cached marks a previous result. Check status and audit. The user confirms monitoring.
 
 In groups, request and reply are [trace sequence, zero-based event index]. constantStart is only an observed common start. Do not copy it as a prefix. Use next to open the page, check reports, repeat sampling, change one condition or verify independently.
 
@@ -90,6 +90,8 @@ In groups, request and reply are [trace sequence, zero-based event index]. const
 | `inspect` | Review the model, parts, report descriptors, notes, candidate and existing readings. When authorized, `live` shows the permitted scope and captures. |
 | `sample` | Return filtered candidate fields only. AI cannot provide its own reference level. |
 | `capture` | Request 1–3 sets of snapshots from the vendor reports you authorized for this recipient. This tool never sends vendor queries. |
+| `selectReports` | Call selectReports with a reports array of inspect.reports indices from one collection on this device. Stop capture and analyze the existing data first. Changing selection clears prior traces. Repeat the same selection to refresh USBPcap. |
+| `exportProfile` | exportProfile returns filename and json for the current candidate. Save it as UTF-8. The file omits tokens, notes and traces. |
 | `usbCapture` | Only use usbCapture with live.usb. Check analysis first. {} listens adaptively for up to 60 seconds. durationMs fixes a 2000–60000 ms window. Set action to start for background listening, status for progress, stop to finish and keep data, or analyze for cross-trace analysis. Read results once running is false. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
@@ -100,9 +102,9 @@ In groups, request and reply are [trace sequence, zero-based event index]. const
 | `audit` | Review tested parts, units and connectivity. This does not establish field semantics. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
-| `test` | Try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
+| `test`  | Use test repeatedly on a submitted profile. For a query with live.canTestQueries=true the client can test requests corroborated by current USB traces. Only hardwareRead=true means a new reading. requiresConfirmation indicates desktop review and cached marks a previous result. Check status and audit. The user confirms monitoring. |
 | `status` | Review progress, test results and authorized captures. |
 
-Only the desktop user can approve a query and enable monitoring. These tools cannot run arbitrary scripts, read or write files, update firmware, independently send commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.
+USBPcap supplies vendor traffic on demand. Copying the prompt does not start capture. Choose usbCapture action=start for one window or action=watch to repeat windows. Use status for progress and stop to finish and keep the current window. Wait for running=false before testing. History rolls in memory. Track new data by seq. observations counts windows started. No task timer or cumulative quota applies. Retry empty results without renewing access.
 
-The copied prompt follows the current display language. Simplified and Traditional Chinese each have their own prompts. All other languages use English. Copy the prompt again after changing languages. This does not change when the current task expires.
+The copied prompt follows the current display language. Simplified and Traditional Chinese each have their own prompts. All other languages use English. Copy the prompt again after changing languages.

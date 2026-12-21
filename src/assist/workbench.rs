@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(t.inspect()["suggestedSource"], "observeVendor");
         assert!(!t.has_usb());
         t.draft.sample = json!({"fields":[{"percent":61}],"reportsRead":1});
-        assert_eq!(t.suggested_source(), "compareReports");
+        assert_eq!(t.suggested_source(), "observeVendor");
         t.draft.sample["truncated"] = json!(true);
         assert_eq!(t.suggested_source(), "observeVendor");
         t.draft.target["reports"][0]["outputIds"] = json!([]);
@@ -880,7 +880,7 @@ mod tests {
             assert_eq!(restored.references.len(), (pass + 1) * 8);
             assert_eq!(restored.components, names);
             t = Task::new(restored).unwrap();
-            assert_eq!(t.remaining, 24);
+            assert!(t.view().get("remaining").is_none());
             assert!(t.test.is_null());
         }
         std::fs::remove_file(dir.join("pending-device.json")).unwrap();
@@ -919,7 +919,7 @@ mod tests {
             }
         }
         assert!(t.test.is_null());
-        assert_eq!(t.remaining, 24);
+        assert!(t.view().get("remaining").is_none());
     }
 
     #[test]

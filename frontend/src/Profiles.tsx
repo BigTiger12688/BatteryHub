@@ -1,3 +1,4 @@
+import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
 import combinedSample from "../../docs/custom-device.multi-report.json"
 import { useEffect, useState, useRef, useLayoutEffect } from "react"
@@ -1295,6 +1296,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             )}
             <div className="ml-auto flex flex-wrap items-center gap-2">
               {busy && <Spinner size="sm" />}
+              {step === 2 && desktop && <ExportProfile disabled={busy} source={() => ({ profile: profile() })} />}
               {step === 2 && desktop && (
                 <Button
                   variant="ghost"

@@ -11,7 +11,7 @@ export const assistLabels: Record<string, string> = {
   "核对读数后，再把设备加入监测。": "Check the battery reading before you enable monitoring.",
   "已支持的设备会自动出现在总览中。这里用于接入新设备。":
     "Supported devices appear on the dashboard automatically. Use this page to add a new device.",
-  "暂停后，本机保留进度 7 天。": "Pausing saves your progress on this computer for 7 days.",
+  "暂停后，进度保存在本机。": "Pausing saves your progress on this computer.",
   "暂停任务": "Pause task",
   "上次的识别尚未完成，请接回同一台设备。": "Reconnect the same device to finish the previous task.",
   "继续识别": "Resume",
@@ -33,10 +33,11 @@ export const assistLabels: Record<string, string> = {
   "停用": "Disable",
   "启用": "Enable",
   "已复制设备配置，可在另一台电脑上导入。": "Profile copied. You can import it on another computer.",
+  "配置分享中心": "Community profiles",
+  "导出配置文件": "Export profile",
+  "已导出配置文件": "Profile exported",
+  "请选择 JSON 文件": "Choose a JSON file",
   "复制配置": "Copy profile",
-  "授权 AI 监听并复制提示词": "Allow AI capture and copy prompt",
-  "授权并复制提示词": "Allow and copy prompt",
-  "仅复制提示词": "Copy prompt only",
   "我的 AI 客户端": "My AI client",
   "提示词已复制。请粘贴给这台电脑上的 AI 客户端。": "Prompt copied. Paste it into your AI client on this computer.",
   "已复制 MCP 配置。添加到客户端后，还需复制本次任务的提示词。":
@@ -49,8 +50,6 @@ export const assistLabels: Record<string, string> = {
   "设备备注": "Device notes",
   "可选，补充准确型号、厂商协议说明或已知的电量显示方式。":
     "Optional. Add the exact model, protocol details or how the device displays its battery level.",
-  "提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。":
-    "The prompt contains local paths and temporary access. Share it only with a trusted client. Access expires 30 minutes after the task starts or as soon as you pause or end the task.",
   "复制提示词": "Copy prompt",
   "复制 MCP 配置": "Copy MCP config",
   "查看提示词": "View prompt",

@@ -8,7 +8,7 @@ pub(super) const TOOLS: &[&str] = &[
     "inspect", "status", "schema", "sample", "validate", "replay", "propose", "test",
 ];
 pub(super) const ISOLATED: &str = "未知设备挑战仅允许模拟采样，不能操作真实设备。";
-const LIMIT: usize = 64;
+const HISTORY: usize = 64;
 const BATCH: usize = 16;
 
 pub(super) struct Practice {
@@ -48,10 +48,9 @@ impl Practice {
             return Err("工具参数超出范围".into());
         }
         let requested = actions.as_array().unwrap();
+        let discard = (self.captures.len() + requested.len()).saturating_sub(HISTORY);
+        self.captures.drain(..discard);
         let start = self.captures.len();
-        if start + requested.len() > LIMIT {
-            return Err("本次挑战已达到采样上限。".into());
-        }
         for action in requested {
             self.captures
                 .push(self.receiver.capture(action.as_str().unwrap()));
@@ -193,17 +192,17 @@ pub(super) fn prompt(locale: &str, exe: &str, token: &str) -> String {
     let (instructions, usage) = if crate::localize::is_traditional(locale) {
         (
             "請完成 BatteryHub 未知裝置挑戰。用 MCP 先呼叫 inspect，或執行下方 PowerShell 命令。確認 practice=true，依 guide 操作。只用 BatteryHub 工具主動 sample 擷取模擬資料、做對照實驗、推斷協定。自行撰寫設定，validate、replay、propose 後用 test 驗證隱藏情境。用繁體中文說明證據、結果及不確定之處。禁止讀取程式碼、檔案或操作硬體。",
-            "MCP 每次呼叫帶上方工作碼，30 分鐘有效。命令列將 open 換成工具名。有參數時加 --stdin 並輸入單行 UTF-8 JSON。每次 sample 最多 16 組，replay 最多 8 組。",
+            "MCP 每次呼叫帶上方工作碼。命令列將 open 換成工具名。有參數時加 --stdin 並輸入單行 UTF-8 JSON。每次 sample 最多 16 組，replay 最多 8 組。",
         )
     } else if crate::localize::is_chinese(locale) {
         (
             "请完成 BatteryHub 未知设备挑战。使用 MCP 时先调用 inspect，或运行下方 PowerShell 命令。确认 practice=true，按 guide 操作。只用 BatteryHub 工具主动 sample 抓取模拟数据、做对照实验、推断协议。自行编写配置，validate、replay、propose 后用 test 验证隐藏场景。用中文说明依据、结果和不确定之处。禁止读取源码、文件或操作硬件。",
-            "每次调用 MCP 都带上方任务码，30 分钟有效。命令行将 open 换成工具名。有参数时加 --stdin 并输入单行 UTF-8 JSON。每次 sample 最多 16 组，replay 最多 8 组。",
+            "每次调用 MCP 都带上方任务码。命令行将 open 换成工具名。有参数时加 --stdin 并输入单行 UTF-8 JSON。每次 sample 最多 16 组，replay 最多 8 组。",
         )
     } else {
         (
             "Complete the BatteryHub unknown device challenge. Start with MCP inspect or the PowerShell command below. Confirm practice=true and follow guide. Use BatteryHub tools only. Call sample to capture synthetic reports, run controlled experiments and infer the protocol. Write a profile, validate, replay, propose and test against hidden cases. Explain evidence, results and uncertainties. Do not read source code or files or touch hardware.",
-            "Pass the task code above on every MCP call. It expires in 30 minutes. In CLI replace open with the tool name. For arguments add --stdin and pipe a single UTF-8 JSON line. Up to 16 captures per sample and 8 frames per replay.",
+            "Pass the task code above on every MCP call. In CLI replace open with the tool name. For arguments add --stdin and pipe a single UTF-8 JSON line. Up to 16 captures per sample and 8 frames per replay.",
         )
     };
     format!("{instructions}\n{command}\nMCP task={token}\n{usage}")
@@ -243,7 +242,7 @@ mod tests {
         let mut ordinary = Task::new(Draft::default()).unwrap();
         let request = json!({"actions":["keyboardOffline"]});
         assert!(dispatch_tool(&mut ordinary, "sample", request.clone()).is_err());
-        assert_eq!(ordinary.remaining, 24);
+        assert!(ordinary.view().get("remaining").is_none());
         let real = dispatch_tool(&mut ordinary, "open", json!({})).unwrap();
         let sample = real["tools"]
             .as_array()
@@ -253,16 +252,16 @@ mod tests {
             .unwrap();
         assert_eq!(sample["function"]["parameters"]["properties"], json!({}));
         let (_, mut call) = practice_tools("zh-CN");
-        for _ in 0..LIMIT / BATCH {
+        for _ in 0..HISTORY / BATCH {
             call("sample", json!({"actions":vec!["observe";BATCH]})).unwrap();
         }
-        assert!(call("sample", request).is_err());
+        assert!(call("sample", request).is_ok());
         assert_eq!(
             call("status", json!({})).unwrap()["captures"]
                 .as_array()
                 .unwrap()
                 .len(),
-            LIMIT
+            HISTORY
         );
     }
 }

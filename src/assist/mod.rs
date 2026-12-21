@@ -17,12 +17,7 @@ use workbench::unique;
 use crate::{hid::custom, monitor::data_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::Write,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::{fs, io::Write, sync::Mutex};
 type Result<T> = std::result::Result<T, String>;
 // Eight 256-byte replies can exceed 8 KiB even before adding a query profile.
 pub(crate) const MAX_TOOL_ARGS: usize = 64 * 1024;
@@ -34,7 +29,6 @@ mod challenge;
 pub(crate) use challenge::practice_infer;
 const MAX_NOTES: usize = 12_000;
 const NOTES_LIMIT: &str = "设备备注不能超过 12,000 个字符，请精简后重试。";
-const TTL: Duration = Duration::from_secs(1800);
 static SESSION: Mutex<Option<Task>> = Mutex::new(None);
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -67,14 +61,12 @@ struct Task {
     local_usb: Option<live::Live>,
     cycle_lab: Option<live::CycleLab>,
     id: String,
-    created: Instant,
     draft: Draft,
     test: Value,
     previous: Value,
     log: Vec<String>,
     external: bool,
     guide: &'static str,
-    remaining: u8,
 }
 fn timestamp() -> i64 {
     chrono::Utc::now().timestamp()
@@ -93,7 +85,7 @@ fn load_from(dir: &std::path::Path) -> Option<Draft> {
         return None;
     }
     let draft: Draft = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-    ((0..=604800).contains(&(timestamp() - draft.updated))).then_some(draft)
+    Some(draft)
 }
 fn forget() {
     let _ = fs::remove_file(data_dir().join("pending-device.json"));
@@ -223,14 +215,12 @@ impl Task {
             local_usb: None,
             cycle_lab: None,
             id: id()?,
-            created: Instant::now(),
             draft,
             test: Value::Null,
             previous: Value::Null,
             log: vec![],
             external: false,
             guide: recognition_guide("en"),
-            remaining: 24,
         })
     }
     fn set_notes(&mut self, data: &Value) -> Result<()> {
@@ -285,19 +275,17 @@ impl Task {
     // Recommend a source of evidence, never infer commands or grant access.
     // A descriptor advertising outputs does not prove a query is required.
     fn suggested_source(&self) -> &'static str {
-        let sample = &self.draft.sample;
         let active_channel = reports(&self.draft.target).iter().any(|r| {
             ["outputIds", "featureIds"]
                 .iter()
                 .any(|key| r[*key].as_array().is_some_and(|ids| !ids.is_empty()))
         });
+        if self.has_usb() {
+            return "observeVendor";
+        }
         if !self.draft.profile.is_null() {
             "review"
-        } else if self.draft.target["canSample"] == false
-            || (active_channel
-                && (sample["truncated"] == true
-                    || sample["fields"].as_array().is_none_or(Vec::is_empty)))
-        {
+        } else if self.draft.target["canSample"] == false || active_channel {
             "observeVendor"
         } else {
             "compareReports"
@@ -310,7 +298,7 @@ impl Task {
         } else {
             "unsupported"
         };
-        self.with_live(self.with_exercise(json!({"usb":{"available":reason=="ready","reason":reason},"reportOptions":reports(&self.draft.target), "active":self.created.elapsed()<TTL,"remaining":self.remaining,
+        self.with_live(self.with_exercise(json!({"usb":{"available":reason=="ready","reason":reason},"reportOptions":reports(&self.draft.target), "active":true,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),"canSample":self.draft.target["canSample"] != false, "suggestedSource":self.suggested_source(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
@@ -341,13 +329,18 @@ impl Task {
         d["guide"] = json!(self.guide);
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
+        if self.live.is_some() {
+            d["usbPcapStatus"] = json!(custom::usb_status());
+        }
         d["sample"] = self.draft.sample.clone();
         d["notes"] = json!(self.draft.notes);
         d["candidate"] = self.draft.profile.clone();
         d["evidence"] = json!(self.draft.evidence);
         d["tested"] = self.test.clone();
         hide_ranking_values(&mut d["tested"]);
-        d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
+        d["requiresConfirmation"] = json!(
+            has_query(&self.draft.profile) && self.test.is_null() && !self.automatic_trials()
+        );
         self.with_live(self.with_exercise(d))
     }
     fn sample(&mut self) -> Result<Value> {
@@ -438,8 +431,7 @@ impl Task {
         }
         Ok(p)
     }
-    // Only a desktop action that displays this exact candidate can authorize
-    // one live transaction. There is no reusable grant in a draft or task.
+    // Desktop tests and scoped client trials both bind the exact candidate.
     fn allows_query(&self, data: &Value) -> bool {
         !has_query(&self.draft.profile)
             || (data["confirmQuery"] == true && data["profile"] == self.draft.profile)
@@ -502,14 +494,12 @@ fn guard() -> Result<std::sync::MutexGuard<'static, Option<Task>>> {
 }
 fn active(slot: &mut Option<Task>) -> Result<&mut Task> {
     slot.as_mut()
-        .filter(|s| s.created.elapsed() < TTL)
-        .ok_or_else(|| "任务已过期或已取消，请在 BatteryHub 重新授权。".into())
+        .ok_or_else(|| "当前没有活动任务，请在 BatteryHub 中启动或恢复任务。".into())
 }
 pub(super) fn external_alive(token: &str) -> bool {
-    SESSION.lock().is_ok_and(|s| {
-        s.as_ref()
-            .is_some_and(|t| t.external && t.id == token && t.created.elapsed() < TTL)
-    })
+    SESSION
+        .lock()
+        .is_ok_and(|s| s.as_ref().is_some_and(|t| t.external && t.id == token))
 }
 pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if name == "usbCapture" {
@@ -590,6 +580,8 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         }
         "inspect" => return Ok(t.inspect()),
         "cycleLab" => return t.cycle_lab(&args),
+        "selectReports" => return t.select_reports(&args),
+        "exportProfile" => return custom::portable_profile(&json!({"profile":t.draft.profile})),
         "capture" => {
             let mut args = args;
             if let Some(note) = args["label"].as_str() {
@@ -613,24 +605,26 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         "replay" => return t.replay(&args),
         "validate" => return t.validated(&args),
         "test" if t.practice.is_some() => return t.grade(),
-        "test" if has_query(&t.draft.profile) => return Ok(t.query_test_status()),
+
         "sample" | "propose" | "test" => {}
         _ => return Err("工具未开放".into()),
     }
-    if t.remaining == 0 {
-        return Err("本次工具次数已用完，请重新授权。".into());
-    }
-    t.remaining -= 1;
+    let trial = if name == "test" && has_query(&t.draft.profile) {
+        let Some(permit) = t.client_trial()? else {
+            return Ok(t.query_test_status());
+        };
+        permit
+    } else {
+        Value::Null
+    };
     let result = match name {
         "sample" | "test" => {
-            if t.remaining < 16 {
-                return Err("本次试读次数已达上限".into());
-            }
             t.check_device()?;
             if name == "sample" {
                 t.sample()
             } else {
-                t.read(false, &Value::Null).map(|mut reading| {
+                t.read(false, &trial).map(|mut reading| {
+                    reading["hardwareRead"] = json!(true);
                     hide_ranking_values(&mut reading);
                     reading
                 })
@@ -654,15 +648,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先查現有紀錄，缺少時自行用 usbCapture（action=start 啟動、status 等待結束），不要讓使用者手動擷取。依指南觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，多條查詢核對 cycles、動態參數 dependencies、工作階段和分支 flows 和重播的 incompleteReasons，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures 和 live.analysis。依實際單位比對百分比、格數、狀態或電壓，不猜測未觀察的欄位。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並優先用 replay 的 observed 模式核對本次擷取，保留新讀數獨立驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，檢查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析廠商通訊的主要工具。若有 live.usb，由你決定何時使用 usbCapture，可用 selectReports 切換同一裝置的報告，單輪 start 或持續 watch，status 查看，stop 結束並保留資料。無需使用者手動擷取。live.canCapture 時可用 capture 直接讀取。可不限次數重試，空結果無需重新授權。結合獨立狀態變化分析各部件的電量和狀態，依序 validate、replay、propose、test。若 live.canTestQueries 為 true，可自行試讀有擷取依據的 query，核對 hardwareRead 與 audit。可用 exportProfile 匯出候選設定。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼僅限本機，暫停、撤銷、結束或退出後失效。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先查现有记录，缺少时自行用 usbCapture（action=start 启动、status 等待结束），不要让用户手动抓包。按指南观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，多条查询核对 cycles、动态参数 dependencies、会话和分支 flows 和回放的 incompleteReasons，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures 和 live.analysis。按实际单位对照百分比、格数、状态或电压，不猜测未观察的字段。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并优先用 replay 的 observed 模式核对本次采集，保留新读数独立验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，检查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析厂商通信的主要工具。若有 live.usb，由你决定何时使用 usbCapture，可用 selectReports 切换同一设备的报告，单轮 start 或持续 watch，status 查看，stop 结束并保留数据。无需用户手动抓包。live.canCapture 时可用 capture 直接读取。可不限次数重试，空结果无需重新授权。结合独立状态变化分析各部件的电量和状态，依次 validate、replay、propose、test。若 live.canTestQueries 为 true，可自行试读有抓包依据的 query，核对 hardwareRead 和 audit。可用 exportProfile 导出候选配置。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码仅限本机，暂停、撤销、结束或退出后失效。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb review existing traces and run usbCapture yourself if needed (action=start then status until complete). Do not ask me to perform capture. Observe automatic polling or opening the device page. No refresh button is needed. For multiple queries check live.usb.analysis.cycles, dependencies, flows and replay incompleteReasons. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures and live.analysis. Compare percentages, bars, states or voltage in their observed units. Leave unverified fields out. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and prefer replay observed mode for this session. Hold out a new reading for independent verification. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence, tested and inspect.live. USBPcap is the primary source for vendor exchanges. With live.usb, decide when to use usbCapture yourself. Use selectReports to change reports on this device. Use start for one window or watch for repeated windows, status for progress and stop to keep results. Do not ask me to capture manually. Use capture for direct reads with live.canCapture. Retry empty reads without reauthorization. Compare independent changes per part, then validate, replay, propose and test. With live.canTestQueries test a corroborated query yourself. Check hardwareRead and audit. Use exportProfile to export the candidate. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. This local grant ends on pause, revocation, completion or exit. Repeat captures as needed. There is no cumulative quota. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -670,10 +664,11 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
 fn external(t: &mut Task, locale: &str) -> Result<Value> {
     t.authorize_sink()?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    t.open_device_tools()?;
     if !t.external {
         bridge::start(t.id.clone())?;
         t.external = true;
-        t.log("本机客户端可接手，授权在任务创建 30 分钟后失效");
+        t.log("本机客户端可接手。暂停、撤销或结束任务可停止访问。");
     }
     t.localize(locale);
     let text = if t.practice.is_some() {
@@ -704,11 +699,11 @@ fn external(t: &mut Task, locale: &str) -> Result<Value> {
 
 fn start(d: Value, resume: bool) -> Result<Value> {
     let mut slot = guard()?;
-    if slot.as_ref().is_some_and(|t| t.created.elapsed() < TTL) {
+    if slot.is_some() {
         return Err("请先结束当前任务".into());
     }
     let mut draft = if resume {
-        load().ok_or("没有可恢复的近七天任务")?
+        load().ok_or("没有可恢复的任务")?
     } else {
         Draft {
             component_kind: tools::part_kind(&d)?.map(str::to_owned),
@@ -780,7 +775,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     match action {
         "practice" => {
             let mut slot = guard()?;
-            if slot.as_ref().is_some_and(|t| t.created.elapsed() < TTL) {
+            if slot.is_some() {
                 return Err("请先结束当前任务".into());
             }
             let t = practice::task(locale)?;
@@ -789,17 +784,17 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             return Ok(view);
         }
         "usbCapture" => return live::usb_capture(None, data),
+        "mcpConfig" => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            return Ok(
+                json!({"config":{"mcpServers":{"batteryhub":{"command":exe,"args":["mcp","--stdio"]}}}}),
+            );
+        }
         "start" | "resume" => return start(data, action == "resume"),
         "state" => {
             let mut slot = guard()?;
-            if slot
-                .as_ref()
-                .is_some_and(|task| task.created.elapsed() >= TTL)
-            {
-                *slot = None;
-            }
             return Ok(match slot.as_mut() {
-                Some(t) if t.created.elapsed() < TTL => {
+                Some(t) => {
                     t.localize(locale);
                     t.desktop_view()
                 }
@@ -935,6 +930,10 @@ mod matching_tests {
             for term in [
                 "inspect.live",
                 "live.canCapture",
+                "live.canTestQueries",
+                "selectReports",
+                "exportProfile",
+                "watch",
                 "usbCapture",
                 "capture",
                 "notes",
@@ -944,7 +943,6 @@ mod matching_tests {
                 "device.guide",
                 "--stdin",
                 "task=",
-                "30",
                 "query",
             ] {
                 assert!(text.contains(term), "{locale} missing {term}");

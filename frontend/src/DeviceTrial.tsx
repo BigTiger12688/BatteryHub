@@ -1,3 +1,4 @@
+import { ExportProfile } from "./ExportProfile"
 import { useRef, useState } from "react"
 import { Button, Input, Modal, TextArea } from "@heroui/react"
 import { ArrowLeft, Check, Copy, ExternalLink, Trash2, Upload } from "lucide-react"
@@ -441,6 +442,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                 </Button>
               ) : (
                 <>
+                  <ExportProfile disabled={busy} source={() => ({ profile: candidate.profile })} />
                   {matches && !saved && (
                     <Button
                       size="sm"

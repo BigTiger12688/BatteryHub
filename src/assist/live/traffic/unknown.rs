@@ -27,6 +27,7 @@ fn device() -> (Task, impl Fn(&mut Task, u8, bool, bool)) {
         selected: vec![0],
         captures: vec![],
         usb: Some(Usb::default()),
+        device_tools: false,
     });
     (task, move |task, pct, charging, broken| {
         let usb = task.live.as_mut().unwrap().usb.as_mut().unwrap();
@@ -108,7 +109,7 @@ fn local_observations_are_private_until_exact_desktop_handoff() {
         }
         let display = task.desktop_view();
         let usb = &display["localUsb"]["usb"];
-        assert_eq!(usb["remaining"], 5);
+        assert_eq!(usb["observations"], 1);
         assert_eq!(usb["analysis"]["latest"]["status"], "paired");
         let mut grant = json!({"confirm":true,"recipient":"client","reports":[0],"usb":true,"shareLocal":true,"sequences":[]});
         assert!(task.grant_capture(&grant).is_err());
@@ -150,9 +151,30 @@ fn infer_from_session_only_then_check_fresh_controls_and_negative_control() {
         assert_eq!(result["results"][7]["percent"], 0);
         task.propose(&json!({"profile":profile,"evidence":"Synthetic controls only"}))
             .unwrap();
+        let file = dispatch_tool(&mut task, "exportProfile", json!({})).unwrap();
+        assert_eq!(
+            custom::command("validate", json!({"json":file["json"]})).unwrap(),
+            profile
+        );
         let pending = dispatch_tool(&mut task, "test", json!({})).unwrap();
         assert_eq!(pending["requiresConfirmation"], true);
         assert!(task.test.is_null());
+        assert!(task.client_trial().unwrap().is_none());
+        task.live.as_mut().unwrap().device_tools = true;
+        for _ in 0..30 {
+            let trial = task.client_trial().unwrap().unwrap();
+            assert!(task.allows_query(&trial));
+            assert!(!task.confirmed(&trial));
+        }
+        task.live
+            .as_mut()
+            .unwrap()
+            .usb
+            .as_mut()
+            .unwrap()
+            .traces
+            .clear();
+        assert!(task.client_trial().is_err());
         capture(&mut task, 82, true, true);
         let changed = dispatch_tool(&mut task, "replay", args.clone()).unwrap();
         assert_eq!(changed["rowsWithConflicts"], 3);
@@ -222,7 +244,7 @@ fn unlisted_interleaved_feature_and_output_roundtrip() {
         t.draft.target = lab["descriptor"].clone();
         let records = recordings(&lab);
         let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
-        usb.used = records.len() as u8;
+        usb.used = records.len() as u64;
         usb.traces = records;
         let result = dispatch_tool(
             &mut t,
@@ -288,7 +310,7 @@ fn unknown_handshake_and_fragmented_replies_require_live_evidence() {
         let records = recordings(&lab);
         let set = |t: &mut Task, rows: Vec<Value>| {
             let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
-            usb.used = rows.len() as u8;
+            usb.used = rows.len() as u64;
             usb.traces = rows;
         };
         set(&mut t, vec![records[0].clone(); 3]);
@@ -343,7 +365,7 @@ fn unknown_session_requires_intact_evidence_for_resume_and_both_branches() {
         let mut records = recordings(&lab);
         let set = |t: &mut Task, r: Vec<Value>| {
             let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
-            usb.used = r.len() as u8;
+            usb.used = r.len() as u64;
             usb.traces = r;
         };
         set(&mut t, records.clone());
@@ -364,4 +386,26 @@ fn unknown_session_requires_intact_evidence_for_resume_and_both_branches() {
         let bad = dispatch_tool(&mut t, "replay", args).unwrap();
         assert_eq!(bad["total"], 0);
     }
+}
+
+#[test]
+fn snapshot_rotation_does_not_end_authorization_or_reuse_sequence_numbers() {
+    let (mut task, _) = device();
+    let r = &task.draft.target["reports"][0];
+    let mut frame = vec![0; r["length"].as_u64().unwrap() as usize];
+    frame[0] = r["reportId"].as_u64().unwrap() as u8;
+    let live = task.live.as_mut().unwrap();
+    for _ in 0..300 {
+        live.append(
+            &task.draft.target,
+            &[0],
+            std::slice::from_ref(&frame),
+            "",
+            "read",
+        )
+        .unwrap();
+    }
+    assert_eq!(live.captures.len(), SNAPSHOT_HISTORY);
+    assert_eq!(live.captures.last().unwrap()["seq"], 300);
+    assert!(live.requested(&json!({})).is_ok());
 }

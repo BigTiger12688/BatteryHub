@@ -67,7 +67,8 @@ impl UsbProgress {
     }
 }
 
-const NO_SNAPSHOT: &str = "当前报告无法直接读取，请在桌面确认查询后试读。";
+const NO_SNAPSHOT: &str =
+    "本次没有读到所选报告。可重试或用 usbCapture 观察厂商通信，无需重新授权。";
 const STALE: &str = "设备接口已变化或存在同型号设备，请重新选择。";
 
 #[derive(Clone)]
@@ -147,20 +148,18 @@ impl CaptureBinding {
     }
 
     pub(super) fn check_trial(&self, trial: &Trial) -> Result<()> {
-        let l = trial.profile.layout();
-        if trial.profile.ids() != self.pair
+        self.check_target(&trial.profile, &trial.path, trial.release)
+    }
+    pub(super) fn check_target(&self, profile: &Profile, path: &[u8], release: u16) -> Result<()> {
+        let l = profile.layout();
+        if profile.ids() != self.pair
             || (l.usage_page, l.usage) != self.collection
-            || trial.release != self.release
-            || trial.path != self.path
+            || release != self.release
+            || path != self.path
         {
             return Err(STALE.into());
         }
         Ok(())
-    }
-
-    pub(crate) fn can_capture(&self) -> bool {
-        // A shared request/reply poll cannot be sampled as a passive report.
-        profile_policy::shared(self.pair).is_none()
     }
 
     pub(crate) fn snapshots(&self, indexes: Vec<usize>, count: usize) -> Result<Vec<Vec<Vec<u8>>>> {
@@ -171,14 +170,13 @@ impl CaptureBinding {
         {
             return Err(STALE.into());
         }
-        // Passive tools cannot cause a write.
-        if !self.can_capture() {
-            return Err(NO_SNAPSHOT.into());
-        }
         let grant = self.clone();
         let deadline = Instant::now() + Duration::from_millis(1650);
         bounded(move |api| {
             let _guard = Sampling::start(grant.pair)?;
+            // A shared poll owns the pipe only during its transaction. Pause it
+            // for this read, without using any of its commands or cached data.
+            let _pause = profile_policy::pause(grant.pair)?;
             let inv = inventory(api, &grant.target)?;
             let info = channel(api, grant.pair, grant.collection)?;
             let desc = Descriptor::open(info).ok_or(STALE)?;
@@ -519,7 +517,7 @@ mod tests {
         let api = HidApi::new().unwrap();
         let pair = (0x3547, 0x0411);
         let target = Inventory::find(&api, pair).unwrap().inspect(pair);
-        assert_eq!(target["canSample"], false);
+        assert_eq!(target["canSample"], true);
         let i = target["reports"]
             .as_array()
             .unwrap()

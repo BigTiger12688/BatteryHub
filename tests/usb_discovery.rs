@@ -38,7 +38,7 @@ fn select_input() -> usize {
         json!({"vid":u16::from_str_radix(vid,16).unwrap(),"pid":u16::from_str_radix(pid,16).unwrap()}),
     );
     assert!(start["profile"].is_null() && start["tested"].is_null());
-    assert_eq!(start["usb"]["reason"], "ready");
+
     let inputs: Vec<_> = start["reportOptions"]
         .as_array()
         .unwrap()
@@ -61,10 +61,6 @@ fn observe_unknown_product() {
         return;
     };
     let report = select_input();
-    desktop(
-        "grantCapture",
-        json!({"confirm":true,"recipient":"client","reports":[report],"usb":true}),
-    );
     let external = desktop("external", json!({"text":""}));
     let token = external["prompt"]
         .as_str()
@@ -74,7 +70,7 @@ fn observe_unknown_product() {
         .unwrap()
         .get(..48)
         .unwrap();
-    let initial = mcp(token, "inspect", json!({}));
+    let initial = mcp(token, "selectReports", json!({"reports":[report]}));
     for key in ["candidate", "ruleExample", "tested"] {
         assert!(initial[key].is_null())
     }
@@ -265,4 +261,49 @@ fn check_holdout(token: &str, report: usize, window: &Value, fields: &Value) {
     assert_eq!(pending["requiresConfirmation"], true);
     assert_eq!(pending["hardwareRead"], false);
     eprintln!("MCP offline replay and proposal checked. No device commands sent.");
+}
+
+#[test]
+#[ignore = "Needs the specified USB receiver. Checks MCP handoff without starting USBPcap or running a query."]
+fn client_tools_start_idle() {
+    let Some(dir) = isolated("client_tools_start_idle") else {
+        return;
+    };
+    let report = select_input();
+    assert!(desktop("mcpConfig", json!({}))["config"].is_object());
+    assert!(desktop("state", json!({})).get("live").is_none());
+    let handoff = desktop("external", json!({"text":""}));
+    let token = &handoff["prompt"]
+        .as_str()
+        .unwrap()
+        .split("task=")
+        .nth(1)
+        .unwrap()[..48];
+    let inspect = mcp(token, "inspect", json!({}));
+    let live = &inspect["live"];
+    for key in ["canCapture", "canSelectReports"] {
+        assert_eq!(live[key], true, "{key}");
+    }
+    let driver = desktop("state", json!({}))["usb"]["reason"].clone();
+    println!("USBPcap status: {driver}");
+    assert_eq!(live["canTestQueries"], driver == "ready");
+    if driver == "ready" {
+        assert_eq!(live["usb"]["running"], false);
+        assert_eq!(live["usb"]["observations"], 0);
+    }
+    assert_eq!(live["captures"], json!([]));
+    let selected = mcp(token, "selectReports", json!({"reports":[report]}));
+    assert_eq!(selected["live"]["reports"], json!([report]));
+    let again = desktop("external", json!({}));
+    assert!(again["prompt"].as_str().unwrap().contains(token));
+    if driver == "ready" {
+        let idle = mcp(token, "usbCapture", json!({"action":"status"}));
+        assert_eq!(idle["usb"]["observations"], 0);
+        assert_eq!(idle["usb"]["running"], false);
+    } else {
+        assert!(live.get("usb").is_none());
+    }
+    desktop("cancel", json!({}));
+    assert!(batteryhub::assist::invoke(token, "inspect", json!({})).is_err());
+    fs::write(dir.join("passed"), b"ok").unwrap();
 }

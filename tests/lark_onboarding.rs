@@ -48,7 +48,8 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
         .unwrap()
         .get(..48)
         .unwrap();
-    assert!(assist::invoke(old, "capture", json!({})).is_err());
+    assert_eq!(mcp(old, "inspect", json!({}))["live"]["canCapture"], true);
+    desktop("revokeCapture", json!({}));
     assert!(assist::invoke(old, "grantCapture", json!({"confirm":true})).is_err());
     let report_idx = resumed["reportOptions"]
         .as_array()
@@ -66,7 +67,7 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
         "grantCapture",
         json!({"confirm":true,"recipient":"client","reports":[report_idx]}),
     );
-    assert_eq!(granted["live"]["remaining"], 24);
+    assert!(granted["live"].get("remaining").is_none());
     assert!(assist::invoke(old, "inspect", json!({})).is_err());
     assert!(assist::command("ai", json!({}), "zh-CN").is_err());
     let external = desktop("external", json!({"text":notes}));
@@ -81,20 +82,23 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
     let inspect = mcp(token, "inspect", json!({}));
     assert_ne!(token, old);
     assert_eq!(inspect["live"]["captures"], json!([]));
-    assert_eq!(inspect["live"]["canCapture"], false);
+    assert_eq!(inspect["live"]["canCapture"], true);
     let opened = assist::invoke(token, "open", json!({})).unwrap();
     assert!(
-        !opened["tools"]
+        opened["tools"]
             .as_array()
             .unwrap()
             .iter()
             .any(|t| t["function"]["name"] == "capture")
     );
     assert!(inspect["candidate"].is_null());
-    assert_eq!(
-        assist::invoke(token, "capture", json!({"reports":[report_idx],"count":1})).unwrap_err(),
-        "当前报告无法直接读取，请在桌面确认查询后试读。"
-    );
+    // Windows may not supply a snapshot for a query-driven receiver. A
+    // missing snapshot must not disable subsequent captures or USB observation.
+    if let Ok(result) = assist::invoke(token, "capture", json!({"reports":[report_idx],"count":1}))
+    {
+        assert_eq!(result["captures"][0]["reports"], json!([report_idx]));
+    }
+    assert_eq!(mcp(token, "inspect", json!({}))["live"]["canCapture"], true);
     assert_eq!(inspect["notes"], notes);
     // Use a distinct transmitter label to distinguish the custom rule from
     // the default driver when the shared scheduler delivers the next reading.
@@ -132,7 +136,11 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
         json!({"profile":profile,"confirmQuery":true,"label":"TX status"}),
     );
     let status = mcp(token, "status", json!({}));
-    let captured = &status["live"]["captures"][0];
+    let captured = status["live"]["captures"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
     assert_eq!(captured["label"], "TX status");
     assert_eq!(captured["reports"], json!([report_idx]));
     assert_eq!(captured["source"], "query");
@@ -225,7 +233,7 @@ fn lark_passive_usb_mcp() {
         .unwrap();
     let opened = assist::invoke(token, "open", json!({})).unwrap();
     let tools = opened["tools"].as_array().unwrap();
-    assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
+    assert!(tools.iter().any(|t| t["function"]["name"] == "capture"));
     assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
     let started = std::time::Instant::now();
     let result = mcp(token, "usbCapture", json!({"durationMs":30000}));

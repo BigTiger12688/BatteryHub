@@ -175,7 +175,7 @@ fn definitions() -> Value {
         ),
         (
             "test",
-            "Test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
+            "Test the proposed rule on the device. With live.canTestQueries, test verified vendor queries repeatedly after stopping usbCapture. Otherwise queries return requiresConfirmation or cached. hardwareRead=true marks a fresh read.",
         ),
         (
             "audit",
@@ -237,16 +237,28 @@ fn definitions() -> Value {
     );
     let label = json!({"type":"string","maxLength":75,"description":"Independent observations only. Space separated, unique names, e.g. p1=76% p2=3/5 p1.charge=1 p3=low p2.status=status:charging V=3841mV. Omit if unknown. Not proof or approval."});
     add(
+        "exportProfile",
+        "Return filename and UTF-8 json for the current candidate. No files are written. Do not include task notes, raw captures or tokens in the file.",
+        json!({}),
+        &[],
+    );
+    add(
+        "selectReports",
+        "Change active vendor reports on this device using inspect.reports indices from one collection. Stop usbCapture first. Changing selection clears the previous collection's traces. Repeating the selection refreshes USBPcap availability without losing traces. Returns inspect.",
+        json!({"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true}}),
+        &["reports"],
+    );
+    add(
         "capture",
-        "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. Optional label for independent controls. Compare inspect.live.analysis. No approval or device commands.",
+        "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. Optional label for independent controls. Compare inspect.live.analysis. Repeat without quota. No device commands.",
         json!({"label":label,"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true},
             "count":{"type":"integer","minimum":1,"maximum":3}}),
         &[],
     );
     add(
         "usbCapture",
-        "Passive only with live.usb. analysis.flows suggests session parameters, counters, branches and fragment boundaries. analysis.dependencies links earlier reply bytes to later requests. analysis.cycles links repeated orders to request event indices and analysis.groups. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
-        json!({"label":label,"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
+        "Passive only with live.usb. analysis.flows suggests session parameters, counters, branches and fragment boundaries. analysis.dependencies links earlier reply bytes to later requests. analysis.cycles links repeated orders to request event indices and analysis.groups. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs once in background. action=watch repeats windows until stop or an error. durationMs controls each window. No cumulative quota or task timer. status shows observations and recent traces by seq. Use a new label only after stopping. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
+        json!({"label":label,"action":{"type":"string","enum":["start","watch","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
         &[],
     );
     let mut choice = json!({"profile":profile,"index":index});
@@ -259,7 +271,7 @@ fn definitions() -> Value {
     choice["evidence"] = json!({"type":"string","minLength":4,"maxLength":800});
     add(
         "propose",
-        "Propose one profile or index with evidence. For query document the source and purpose of each command. Only the desktop user can authorize sending or activation.",
+        "Propose one profile or index with evidence. For query document the source and purpose of each command. Use test for authorized trials. The user enables monitoring.",
         choice,
         &["evidence"],
     );
@@ -284,7 +296,12 @@ pub(crate) fn scope_task_tools(
         tools.retain(|t| t["function"]["name"] != "usbCapture");
     }
     if !allow_capture {
-        tools.retain(|tool| tool["function"]["name"] != "capture");
+        tools.retain(|tool| {
+            !matches!(
+                tool["function"]["name"].as_str(),
+                Some("capture" | "selectReports")
+            )
+        });
     }
     if let Some(tool) = tools.iter_mut().find(|t| t["function"]["name"] == "replay") {
         let f = &mut tool["function"];
@@ -379,7 +396,7 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
                     .is_none_or(|v| v == "dynamic" || v == "session")
         }
         "usbCapture" => match map.get("action").map(Value::as_str) {
-            None | Some(Some("start")) => map.get("durationMs").is_none_or(|v| {
+            None | Some(Some("start" | "watch")) => map.get("durationMs").is_none_or(|v| {
                 v.as_u64().is_some_and(|ms| {
                     (2000..=u64::from(crate::hid::custom::USB_MAX_MS)).contains(&ms)
                 })
@@ -387,7 +404,7 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
             Some(Some("status" | "stop" | "analyze")) => map.len() == 1,
             _ => false,
         },
-        "capture" => {
+        "capture" | "selectReports" => {
             map.get("count")
                 .is_none_or(|v| matches!(v.as_u64(), Some(1..=3)))
                 && map.get("reports").is_none_or(|v| {

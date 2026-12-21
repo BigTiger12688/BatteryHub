@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|usbCapture|cycleLab|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -289,7 +289,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 15);
+        assert_eq!(exposed.len(), 17);
         for tool in exposed {
             assert!(!matches!(
                 tool["name"].as_str(),
@@ -315,12 +315,23 @@ mod tests {
         let id = s.id.clone();
         s.test = json!({"percent":15,"level":"Low","batteries":[{"name":"Cell","percent":15,"level":"Low","status":"normal"}]});
         let mut slot = super::super::guard().unwrap();
+        s.live = Some(super::super::live::Live::offline_usb());
         let handoff = super::super::external(&mut s, "zh-CN").unwrap();
         assert!(handoff["prompt"].as_str().unwrap().contains(&id));
         *slot = Some(s);
         drop(slot);
         let opened = request(&id, "open", json!({})).unwrap();
         assert_eq!(opened["device"]["name"], "QA");
+        let initial = &opened["device"]["live"];
+        assert_eq!(initial["usb"]["running"], false);
+        assert_eq!(initial["usb"]["observations"], 0);
+        assert_eq!(initial["canTestQueries"], true);
+        assert_eq!(initial["canCapture"], true);
+        assert_eq!(
+            request(&id, "selectReports", json!({"reports":[0]})).unwrap()["live"],
+            *initial
+        );
+        assert!(request(&id, "selectReports", json!({"reports":[1]})).is_err());
         let lab = request(&id, "cycleLab", json!({})).unwrap();
         assert_eq!(lab["hardwareRead"], false);
         let simulation=dispatch(&json!({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"cycleLab","arguments":{"task":id}}})).unwrap();
@@ -374,6 +385,7 @@ mod tests {
         let mut guard = super::super::guard().unwrap();
         let session = guard.as_mut().unwrap();
         assert_eq!(session.test["percent"], 15, "retain desktop approval data");
+        session.live = None;
         session.draft.profile =
             json!({"source":{"reports":[{"query":{"type":"output","bytes":[1,2]}}]}});
         drop(guard);
@@ -394,7 +406,7 @@ mod tests {
         }
         let mut guard = super::super::guard().unwrap();
         let session = guard.as_mut().unwrap();
-        assert_eq!(session.remaining, 24);
+        assert!(session.view().get("remaining").is_none());
         session.draft.profile = Value::Null;
         drop(guard);
         let p = request(
@@ -438,7 +450,7 @@ mod tests {
             let status = request(&id, "usbCapture", json!({"action":"status"})).unwrap();
             if status["usb"]["running"] == false {
                 assert_eq!(status["usb"]["analysis"]["latest"]["status"], "paired");
-                assert_eq!(status["usb"]["remaining"], 5);
+                assert_eq!(status["usb"]["observations"], 1);
                 assert_eq!(
                     status["usb"]["traces"][0]["events"]
                         .as_array()
@@ -453,6 +465,33 @@ mod tests {
         }
         let observed = request(&id, "inspect", json!({})).unwrap();
         assert_eq!(observed["live"]["usb"]["analysis"]["latest"]["pairs"], 3);
+        let watch = request(
+            &id,
+            "usbCapture",
+            json!({"action":"watch","durationMs":2000}),
+        )
+        .unwrap();
+        assert_eq!(watch["usb"]["watching"], true);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        for stopping in [false, true] {
+            loop {
+                let status = request(&id, "usbCapture", json!({"action":"status"})).unwrap();
+                let usb = &status["usb"];
+                if stopping && usb["running"] == false {
+                    assert_eq!(usb["watching"], false);
+                    assert!(usb["traces"].as_array().unwrap().len() >= 8);
+                    break;
+                }
+                if !stopping && usb["observations"].as_u64().unwrap() >= 9 {
+                    request(&id, "usbCapture", json!({"action":"stop"})).unwrap();
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        let resumed = request(&id, "usbCapture", json!({})).unwrap();
+        assert!(resumed["usb"]["observations"].as_u64().unwrap() >= 10);
         super::super::guard()
             .unwrap()
             .as_mut()

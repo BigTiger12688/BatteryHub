@@ -3,6 +3,7 @@
 mod alert_placement;
 mod battery_alerts;
 mod platform;
+mod profile_export;
 pub(crate) mod setup;
 mod updates;
 mod usb_installer;
@@ -342,6 +343,10 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
                 _ => return Err("演示模式不访问硬件或写入配置".into()),
             }
         }
+        if action == "exportFile" {
+            let main = app.get_webview_window("main").ok_or("BatteryHub")?;
+            return profile_export::save(main.hwnd().map_err(|e| e.to_string())?.0, data);
+        }
         let result = batteryhub::hid::custom::command(&action, data)?;
         if matches!(
             action.as_str(),
@@ -442,6 +447,10 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             }
             present(&app);
         }
+        "communityProfiles" => platform::open_page(
+            "https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell",
+        )
+        .map_err(|e| e.to_string())?,
         "requestList" => platform::open_page(platform::REQUESTS).map_err(|e| e.to_string())?,
         "requestDevices" if !demo => return Ok(json!(batteryhub::hid::support_candidates())),
         "requestDevices" | "ids" if demo => return Ok(json!([])),

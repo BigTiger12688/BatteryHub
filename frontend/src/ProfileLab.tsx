@@ -1,3 +1,4 @@
+import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
 import { Button, Card } from "@heroui/react"
 import {
@@ -284,6 +285,7 @@ export function ProfileLab({
               {say("用此模板编辑", "Edit this template", "用此範本編輯")}
               <ChevronRight size={14} />
             </Button>
+            <ExportProfile source={() => ({ profile: result.profile })} />
             <Button
               size="sm"
               variant="secondary"

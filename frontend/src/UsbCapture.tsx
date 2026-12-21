@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react"
-import { Button, Checkbox, Input, Label, Modal, TextField } from "@heroui/react"
+import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { Usb } from "lucide-react"
 import { action } from "./model"
 import { localizeMessage } from "./i18n"
@@ -76,7 +76,8 @@ export type UsbSession = {
   progress?: Counts & { elapsedMs: number }
   analysis?: Evidence
   error?: string
-  remaining: number
+  watching?: boolean
+  observations: number
   running: boolean
   traces: {
     seq: number
@@ -112,7 +113,7 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
   return (
     <div className="space-y-2">
       <strong className="text-sm font-medium text-foreground">{local(
-        "观察厂商通信（可选）", "觀察廠商通訊（選用）", "Optional vendor traffic capture",
+        "USBPcap · 厂商通信", "USBPcap · 廠商通訊", "USBPcap · Vendor traffic",
       )}</strong>
       <p>{local(
         "USBPcap 用于抓取厂商软件的电量查询和回包。日常监测无需安装。",
@@ -140,9 +141,9 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
 
 function driverMessage(status: UsbCapability["reason"]) {
   if (status === "ready") return local(
-    "USBPcap 已就绪。选择设备后，可授权 AI 客户端自动监听厂商通信。",
-    "USBPcap 已就緒。選取裝置後，可授權 AI 用戶端自動監聽廠商通訊。",
-    "USBPcap is ready. Select a device to allow your AI client to observe vendor traffic.",
+    "USBPcap 已就绪。AI 客户端可按需监听厂商通信。",
+    "USBPcap 已就緒。AI 用戶端可按需監聽廠商通訊。",
+    "USBPcap is ready. Your AI client can observe vendor traffic on demand.",
   )
   if (status === "inactive") return local(
     "USBPcap 已安装，但驱动尚未生效。请按安装向导的提示重启电脑，无需重复安装。普通读取不受影响。",
@@ -210,43 +211,26 @@ function UsbStatus() {
   )
 }
 
-export function UsbConsent({ capability, selected, change, refresh }: {
+export function UsbAccess({ capability, session, refresh }: {
   capability: UsbCapability
-  selected: boolean
-  change: (enabled: boolean) => void
+  session?: UsbSession | null
   refresh: () => Promise<void>
 }) {
-  const description = useId()
-  return (
-    <div className="space-y-1 border-t border-separator pt-3 text-xs leading-5 text-muted">
-      {capability.available && capability.reason === "ready" ? (
-        <>
-          <Checkbox isSelected={selected} onChange={change} aria-describedby={description}>
-            <Checkbox.Content>
-              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-              <span className="text-sm font-medium text-foreground">{local(
-                "同时观察厂商通信", "同時觀察廠商通訊", "Include vendor traffic",
-              )}</span>
-            </Checkbox.Content>
-          </Checkbox>
-          <div id={description} className="space-y-1">
-            <p>{local(
-              "允许 AI 用 USBPcap 观察厂商软件的电量查询，最多 6 次，每次最多 60 秒。",
-              "允許 AI 用 USBPcap 觀察廠商軟體的電量查詢，最多 6 次，每次最多 60 秒。",
-              "Allow AI to use USBPcap to observe battery queries up to 6 times for up to 60 seconds each.",
-            )}</p>
-            <p className={selected ? "text-foreground" : ""}>{local(
-              "驱动可能看到此设备的其他通信，无法识别发送进程。BatteryHub 在本机内存中过滤，不将记录写入磁盘。仅向所选 AI 分享此接口的厂商命令和勾选的回包，可能含设备标识。不会自动重发命令。",
-              "驅動程式可能看到此裝置的其他通訊，無法識別傳送程序。BatteryHub 在本機記憶體中篩選，不將紀錄寫入磁碟。僅向所選 AI 分享此介面的廠商命令和勾選的回覆，可能含裝置識別碼。不會自動重送命令。",
-              "The driver may see other traffic on this device and cannot identify the sending process. BatteryHub filters in memory and writes no trace files. Your AI receives only vendor commands on this interface and the replies you select. Reports may include device IDs. Commands are never resent automatically.",
-            )}</p>
-          </div>
-        </>
-      ) : capability.reason === "missing" ? (
-        <UsbInstaller refresh={refresh} />
-      ) : <p role="status">{driverMessage(capability.reason)}</p>}
+  if (capability.reason === "missing") return <UsbInstaller refresh={refresh} />
+  if (capability.reason !== "ready") return <div className="bh-bar">
+    <span role="status">{driverMessage(capability.reason)}</span>
+    <Button size="sm" variant="secondary" onPress={() => void refresh()}>{local("重新检测","重新偵測","Check again")}</Button>
+  </div>
+  return <div className="space-y-2">
+    <div className="bh-bar text-sm">
+      <Usb size={16} aria-hidden /><strong>USBPcap</strong>
+      <span role="status" className="text-muted">{!session ? local("已就绪","已就緒","Ready")
+        : session.running ? local("正在监听","正在監聽","Listening")
+        : local("可用 · 未监听","可用 · 未監聽","Available · Idle")}</span>
     </div>
-  )
+    {session && (session.running || session.analysis?.latest) &&
+      <TrafficCounts data={session.running ? session.progress : session.analysis?.latest ?? undefined} />}
+  </div>
 }
 
 function nextStep(next: Evidence["next"]) {
@@ -296,35 +280,35 @@ export function UsbControls({ usb, initiallyOpen = false, busy, starting, captur
   const [open, show] = useState(initiallyOpen)
   const [baseline, setBaseline] = useState(0)
   const running = starting || usb.running
-  const finished = !running && (usb.traces.length > baseline || !!usb.error)
+  const finished = !running && ((usb.traces.at(-1)?.seq ?? 0) > baseline || !!usb.error)
   const result = usb.analysis
   const title = local("通信分析", "通訊分析", "Traffic analysis")
   const listen = local("开始监听", "開始監聽", "Start listening")
   const end = local("结束并分析", "結束並分析", "Stop and analyze")
   const seconds = Math.floor((usb.progress?.elapsedMs ?? 0) / 1000)
   const time = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0")
-  const ready = !busy && !running && usb.remaining > 0
+  const ready = !busy && !running
   function start() {
-    setBaseline(usb.traces.length)
+    setBaseline(usb.traces.at(-1)?.seq ?? 0)
     capture()
   }
   return (
     <div className="space-y-2 border-t border-separator pt-3">
       <div className="bh-bar">
-        {!running && usb.remaining > 0 && <Button size="sm" isDisabled={!ready} onPress={() => {show(true);start()}}>
+        {!running && <Button size="sm" isDisabled={!ready} onPress={() => {show(true);start()}}>
           {listen}
         </Button>}
         <Button size="sm" variant="secondary" onPress={() => {
-          setBaseline(usb.traces.length ? usb.traces.length - 1 : 0)
+          setBaseline(Math.max(0, (usb.traces.at(-1)?.seq ?? 0) - 1))
           show(true)
         }}>
           <Usb size={15} />{title}{running && " · " + time}
         </Button>
-        <span className="tabular-nums">{local("剩余次数", "剩餘次數", "Sessions left")} {usb.remaining} / 6</span>
+        <span className="tabular-nums">{local("已监听", "已監聽", "Observations")} · {usb.observations}</span>
         {running && <Button size="sm" variant="ghost" onPress={stop} isDisabled={starting}>{end}</Button>}
       </div>
       {!running && usb.error ? <p role="alert">{localizeMessage(usb.error)}</p> : !running && result?.latest ? <p role="status">#{result.latest.seq} · {captureHint(result.latest.status)}</p>
-        : <p>{local("先开始监听，再在厂商软件或网页中连接设备、查看电量。", "先開始監聽，再於廠商軟體或網頁連接裝置、查看電量。", "Start listening before connecting in the vendor app or website and checking the battery.")}</p>}
+        : <p>{local("AI 可按需监听厂商通信。", "AI 可按需監聽廠商通訊。", "The AI client can listen on demand.")}</p>}
       <Modal.Backdrop isOpen={open} onOpenChange={show}>
         <Modal.Container scroll="inside">
           <Modal.Dialog className="max-w-md">
@@ -338,7 +322,7 @@ export function UsbControls({ usb, initiallyOpen = false, busy, starting, captur
                     <span className="tabular-nums">{time}</span>
                   </div>
                   <TrafficCounts data={usb.progress} />
-                  <p className="text-muted">{local("保持接收器连接，在厂商软件中打开设备页。检测到重复通信后会自动结束，最长 60 秒。", "保持接收器連線，在廠商軟體中開啟裝置頁。偵測到重複通訊後會自動結束，最長 60 秒。", "Keep the receiver connected and open its page in the vendor app. Listening ends after repeated traffic or 60 seconds.")}</p>
+                  <p className="text-muted">{usb.watching ? local("持续监听中，客户端可随时停止并分析。","持續監聽中，用戶端可隨時停止並分析。","Continuous observation. The client can stop and analyze at any time.") : local("保持接收器连接，在厂商软件中打开设备页。检测到重复通信后会自动结束，最长 60 秒。", "保持接收器連線，在廠商軟體中開啟裝置頁。偵測到重複通訊後會自動結束，最長 60 秒。", "Keep the receiver connected and open its page in the vendor app. Listening ends after repeated traffic or 60 seconds.")}</p>
                 </>
               ) : finished && usb.error ? <p role="alert">{localizeMessage(usb.error)}</p>
                 : finished && result ? (
@@ -349,7 +333,7 @@ export function UsbControls({ usb, initiallyOpen = false, busy, starting, captur
                       {result.latest.status !== "paired" && <p>{captureHint(result.latest.status)}</p>}
                     </>}
                     {(!result.latest || usb.traces.length > 1) && <>
-                    <div className="font-medium">{local("全部记录", "全部紀錄", "All captures")} · {usb.traces.length}</div>
+                    <div className="font-medium">{local("近期记录", "近期紀錄", "Recent captures")} · {usb.traces.length}</div>
                     <TrafficCounts data={result} />
                     </>}
                     {(!result.latest || result.latest.status === "paired") && <p>{nextStep(result.next)}</p>}
@@ -368,7 +352,7 @@ export function UsbControls({ usb, initiallyOpen = false, busy, starting, captur
                     <p className="text-muted">{local("仅监听已授权的接口，最长 60 秒。检测到重复通信后自动分析，不会向设备发送命令。", "僅監聽已授權的介面，最長 60 秒。偵測到重複通訊後自動分析，不會向裝置傳送指令。", "Listen on the authorized interface for up to 60 seconds. Repeated traffic is analyzed automatically. No commands are sent.")}</p>
                   </>
                 )}
-              {!running && usb.remaining > 0 && (
+              {!running && (
                 <>
                 <TextField value={label} onChange={setLabel} isDisabled={busy}>
                   <Label>{local("本轮实测值（可选）", "本輪實測值（選填）", "Observed values for this capture (optional)")}</Label>

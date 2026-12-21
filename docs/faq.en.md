@@ -66,31 +66,31 @@ Yes. Windows battery data, built-in drivers and personal rules still work. The c
 
 Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 
 ### Can AI capture reports? Will it record keystrokes?
 
 Yes. The client can access authorized vendor reports and filtered traffic. Ordinary keyboard, mouse and mixed input reports are excluded. Vendor data may still include device identifiers.
 
-The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
+Give the task code only to a trusted client. It can access full vendor reports, traces and notes for this device and may forward them to its model provider. There is no task timer or call quota. Pause, disconnect AI, end the task or exit to invalidate the code. Data already sent cannot be recalled.
 
 ### Why does every capture show the same level?
 
-Repeated reads can only reflect the current state. Label a capture “Unplugged”, connect the charger yourself, check that the same receiver is still reporting, then take another capture labeled “Charging”. Wait for an actual level change to isolate the battery field.
+The client can capture and label reports. If asked, change just one condition, such as connecting the charging cable. Keep the receiver connected. Identifying the level field also requires a real change in charge.
 
 ### The vendor app shows a level but my captures are empty. Which button should I use?
 
-Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 
-Let the client start capture, analyze traffic, draft a profile and replay it. No manual capture or percentage entry is required. If asked, open the vendor battery page or change one charging state. Review queries and verify a fresh test read in BatteryHub before enabling monitoring.
+Check USBPcap under **My AI client**. Copying the prompt leaves capture idle. The client chooses when to start and stop, read reports, analyze traffic, build a profile and replay it. No manual capture is needed. For an independent check, open the vendor battery page or change one charging state.
 
-### Why is Include vendor traffic missing?
+### Does copying the prompt start a capture?
 
-The AI capture shortcut includes this permission. For custom access, open Report access and recordings → Select reports. Check that USBPcap is available.
+No. **Available · Idle** means the tools are ready. The page displays traffic counts when the client calls usbCapture. **Disconnect AI** invalidates the task code and stops capture.
 
 ### Can AI install USBPcap? How do I install it myself?
 
-No. Select **USBPcap** at the top of **Custom devices** to check driver status before choosing a device. During a task, open **Full reports → Select reports**. **Install USBPcap** appears only if the driver is missing. Select it and confirm again to start the bundled installer. If the driver is installed but inactive, follow the restart instructions. There is no need to reinstall it.
+Check USBPcap under **Custom devices** or **My AI client**. If missing, choose **Install USBPcap** and follow the installer. A restart may be needed.
 
 USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart.
 
@@ -116,11 +116,11 @@ Leave the intended receiver connected, unplug other identical receivers and resc
 
 ### Why is confirmation required after a successful test?
 
-A successful test only proves that the rule returned a valid number. Compare it with the real level and, ideally, retest after the battery changes. Test again if five minutes have passed, the device was unplugged or the candidate or interface changed.
+A successful test only proves that the rule returned a valid number. Compare it with the real level and, ideally, retest after the battery changes. Test again if the device was unplugged or the candidate or interface changed.
 
 ### How do I move a rule to another computer?
 
-In Custom devices, copy the configuration from your personal rules. Save it as UTF-8 text. On the other PC, choose Import, paste the text or select the file, check the model and interface, then save, test and enable. Keep credentials and temporary task prompts private.
+In **Custom devices → My rules**, select **Export profile** and choose where to save the file. Each JSON file contains one rule. Restore it with **Import profile → Choose file**. Review names and queries before sharing.
 
 ### Why is my imported configuration rejected?
 
@@ -130,9 +130,9 @@ Paste a single JSON rule. Remove explanations and code fences from chat response
 
 Yes. One profile can use 1–8 reports on the same interface. Use `report` 0 for the main report and 1 for the first additional report. When the main report holds the level and the second holds the charging bit, set `charge.report` to 1. If a poll fails, check every ID, length and prefix, and the replay order.
 
-### Why approve a query after a successful AI simulation?
+### When can AI test a vendor query?
 
-Offline replay only checks how device replies decode. Even two matching request and reply pairs cannot establish the command’s purpose by timing alone. Verify the model, firmware, request bytes and purpose before approving a one-time test. Check the actual level and state before separately enabling monitoring. AI cannot approve either step for you. BatteryHub holds traffic in task memory. Fixed query bytes are saved with your profile, so check them before sharing.
+The client can test queries corroborated by current USB traffic. Even repeated commands can change settings. Verify their purpose and check fresh readings and charging states for each part before enabling monitoring.
 
 ### Should I import a profile if my LARK A2 already works?
 
@@ -148,7 +148,7 @@ Simplified and Traditional Chinese each copy a Chinese prompt. All other interfa
 
 ### How can I restore a task that my AI client cannot find?
 
-Keep BatteryHub running and confirm that your client can run commands on this Windows PC. Tasks expire after 30 minutes. Pausing invalidates the old authorization. Reconnect the same device, resume and copy a new prompt. If you moved the portable app, check the executable path in your MCP configuration.
+Keep BatteryHub running. After pausing or disconnecting, resume or reopen the task and copy the prompt again. Empty reads do not invalidate the task code.
 
 ### Can I post the task prompt on GitHub for support?
 

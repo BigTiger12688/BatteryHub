@@ -52,15 +52,15 @@ The installed and portable versions share `%LOCALAPPDATA%\BatteryHub-Rust\`. You
 | --- | --- |
 | `settings.json`, `known.json`, `history.json` | Monitoring preferences, known devices and battery history |
 | `status.json` | A snapshot for local status bars, removed when the desktop monitor exits normally |
-| `profiles.json`, `pending-device.json` | Custom device rules and a device setup draft you can resume within seven days |
+| `profiles.json`, `pending-device.json` | Custom device rules and a device setup draft you can resume |
 | `checks.json`, `updates\` | Update check records, predownloaded app updates and the device library cache |
 | `lang\` | [Local language packs](../src/lang/README.en.md) |
 
 ### My AI client
 
-Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 
-The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
+Give the task code only to a trusted client. It can access full vendor reports, traces and notes for this device and may forward them to its model provider. There is no task timer or call quota. Pause, disconnect AI, end the task or exit to invalidate the code. Data already sent cannot be recalled.
 
 ## Building from source
 

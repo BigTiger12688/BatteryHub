@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-pub(super) const NO_USB: &str = "请先在桌面授权抓取厂商通信。";
+pub(super) const NO_USB: &str = "USBPcap 不可用，请检查 inspect.usbPcapStatus。";
 pub(super) const BUSY: &str = "正在抓取厂商通信，请稍后重试。";
 const CANCEL: &str = "USB 采集已取消。";
 const BAD_ARGS: &str = "USB 采集参数无效。";
@@ -15,11 +15,15 @@ const CHAIN: &str = "动态参数需要至少三组不同取值的完整通信�
 const SERIES: &str = "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。";
 const CYCLES: &str = "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。";
 const PROOF: &str = "请先抓到至少两次相同查询及对应回包，再提交厂商查询。";
-const WINDOWS: u8 = 6;
+// Bound retained traffic, not the number of observations a task may run.
+// Preserve the old worst-case wire budget (6 full traces of 128 events).
+const MAX_RETAINED_EVENTS: usize = 768;
+const MAX_RETAINED_TRACES: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Usb {
-    used: u8,
+    used: u64,
+    watching: bool,
     pub(super) traces: Vec<Value>,
     progress: Option<Arc<custom::UsbProgress>>,
     error: Option<String>,
@@ -35,7 +39,7 @@ impl Drop for Usb {
 
 impl Usb {
     pub(super) fn view(&self) -> Value {
-        json!({"remaining":WINDOWS-self.used,"running":self.running.is_some(),"traces":self.traces,
+        json!({"observations":self.used,"watching":self.watching,"running":self.running.is_some(),"traces":self.traces,
             "progress":self.progress.as_ref().map(|p|p.view()),"error":self.error,
             "analysis":crate::assist::usb_analysis::analyze(&self.traces)})
     }
@@ -43,9 +47,6 @@ impl Usb {
     fn start(&mut self) -> Result<Arc<AtomicBool>> {
         if self.running.is_some() {
             return Err(BUSY.into());
-        }
-        if self.used >= WINDOWS {
-            return Err("本次 USB 采集次数已用完。".into());
         }
         self.used += 1;
         let stop = Arc::new(AtomicBool::new(false));
@@ -66,11 +67,35 @@ impl Usb {
         stop.store(true, Ordering::Release);
         self.progress = None;
         self.error = events.as_ref().err().cloned();
+        if self.error.is_some() {
+            self.watching = false;
+        }
         let events = events?;
         let row = json!({"seq":self.used,"label":note,"events":events});
+        // Retain the most recent empty result for diagnostics without letting
+        // repeated idle intervals push useful evidence out of the history.
+        if self
+            .traces
+            .last()
+            .is_some_and(|t| t["events"].as_array().is_some_and(Vec::is_empty))
+        {
+            self.traces.pop();
+        }
         self.traces.push(row.clone());
+        while self.traces.len() > 1
+            && (self.traces.len() > MAX_RETAINED_TRACES
+                || self
+                    .traces
+                    .iter()
+                    .filter_map(|r| r["events"].as_array())
+                    .map(Vec::len)
+                    .sum::<usize>()
+                    > MAX_RETAINED_EVENTS)
+        {
+            self.traces.remove(0);
+        }
         Ok(
-            json!({"hardwareRead":true,"usb":{"remaining":WINDOWS-self.used,"running":false,"analysis":crate::assist::usb_analysis::analyze(std::slice::from_ref(&row)),"traces":[row]}}),
+            json!({"hardwareRead":true,"usb":{"observations":self.used,"running":false,"analysis":crate::assist::usb_analysis::analyze(std::slice::from_ref(&row)),"traces":[row]}}),
         )
     }
 
@@ -192,7 +217,6 @@ pub(in crate::assist) fn usb_capture(auth: Option<&str>, args: Value) -> Result<
             }
             t.authorize_sink()?;
         }
-        let elapsed = t.created.elapsed();
         let id = t.id.clone();
         let live = t.observation(desktop).ok_or(NO_USB)?;
         let usb = live.usb.as_mut().ok_or(NO_USB)?;
@@ -200,39 +224,57 @@ pub(in crate::assist) fn usb_capture(auth: Option<&str>, args: Value) -> Result<
             if action == "stop"
                 && let Some(p) = &usb.progress
             {
+                usb.watching = false;
                 p.finish.store(true, Ordering::Release);
             }
             return Ok(json!({"hardwareRead":false,"usb":usb.view()}));
         }
-        if elapsed + Duration::from_millis(ms as u64 + 4500) >= TTL {
-            return Err(CANCEL.into());
-        }
         let stop = usb.start()?;
-        let progress = Arc::new(custom::UsbProgress::new(args.get("durationMs").is_none()));
+        usb.watching = action == "watch";
+        let progress = Arc::new(custom::UsbProgress::new(
+            !usb.watching && args.get("durationMs").is_none(),
+        ));
         usb.progress = Some(progress.clone());
         usb.error = None;
         (id, live.binding.clone(), stop, progress, usb.view())
     };
     let token = id.clone();
     let observe = move || {
-        let events = binding.usb_capture(ms, stop.clone(), progress);
-        let mut slot = guard()?;
-        let t = active(&mut slot)?;
-        if t.id != id {
-            return Err(CANCEL.into());
-        }
-        let usb = t
-            .observation(desktop)
-            .and_then(|s| s.usb.as_mut())
-            .ok_or(CANCEL)?;
-        let value = usb.finish(&stop, &note, events)?;
-        if desktop {
-            Ok(t.desktop_view())
-        } else {
-            Ok(value)
+        let mut stop = stop;
+        let mut progress = progress;
+        loop {
+            let events = binding.usb_capture(ms, stop.clone(), progress);
+            let mut slot = guard()?;
+            let t = active(&mut slot)?;
+            if t.id != id {
+                return Err(CANCEL.into());
+            }
+            let usb = t
+                .observation(desktop)
+                .and_then(|s| s.usb.as_mut())
+                .ok_or(CANCEL)?;
+            let value = usb.finish(&stop, &note, events)?;
+            if !usb.watching {
+                return if desktop {
+                    Ok(t.desktop_view())
+                } else {
+                    Ok(value)
+                };
+            }
+            // Replace the worker token under the same lock. A concurrent stop
+            // finishes the current batch, while revocation drops the binding.
+            stop = usb.start()?;
+            progress = Arc::new(custom::UsbProgress::new(false));
+            usb.progress = Some(progress.clone());
+            drop(slot);
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if stop.load(Ordering::Acquire) {
+                return Err(CANCEL.into());
+            }
         }
     };
-    if action == "start" {
+    if matches!(action, "start" | "watch") {
         if std::thread::Builder::new()
             .name("usb-observer".into())
             .spawn(move || {
@@ -247,6 +289,7 @@ pub(in crate::assist) fn usb_capture(auth: Option<&str>, args: Value) -> Result<
             {
                 usb.running = None;
                 usb.progress = None;
+                usb.watching = false;
                 usb.used -= 1;
             }
             return Err(CANCEL.into());
@@ -263,7 +306,7 @@ mod unknown;
 mod tests {
     use super::*;
     #[test]
-    fn usb_scope_stops_in_flight_reads_and_counts_attempts() {
+    fn usb_scope_allows_repeated_capture_and_stops_on_revoke() {
         let mut usb = Usb::default();
         let handle = usb.start().unwrap();
         assert!(usb.start().is_err());
@@ -273,13 +316,20 @@ mod tests {
         );
         assert!(usb.finish(&handle, "", Err("failed".into())).is_err());
         assert!(handle.load(Ordering::Acquire));
-        for i in 2..=WINDOWS {
+        for i in 2..=300 {
             let token = usb.start().unwrap();
             let result = usb.finish(&token, "battery refresh", Ok(vec![])).unwrap();
             assert_eq!(result["usb"]["traces"][0]["seq"], i);
-            assert_eq!(result["usb"]["remaining"], WINDOWS - i);
+            assert!(result["usb"].get("remaining").is_none());
         }
-        assert!(usb.start().is_err());
+        assert_eq!(usb.traces.len(), 1);
+        for _ in 0..10 {
+            let token = usb.start().unwrap();
+            usb.finish(&token, "", Ok(vec![json!({}); 128])).unwrap();
+        }
+        assert_eq!(usb.traces.len(), 6);
+        assert_eq!(usb.traces[0]["seq"], 305);
+        assert_eq!(usb.traces.last().unwrap()["seq"], 310);
         let mut usb = Usb::default();
         let pending = usb.start().unwrap();
         drop(usb);
