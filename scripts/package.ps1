@@ -37,6 +37,7 @@ try {
     New-Item -Path $bundle -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath 'target/release/BatteryHub.exe','LICENSE','README.md' -Destination $bundle -Force
     New-Item -Path "$bundle/icons" -ItemType Directory -Force | Out-Null
+    Copy-Item -LiteralPath 'third_party/usbpcap/USBPcap-source.zip','third_party/usbpcap/USBPcap-NOTICE.txt' -Destination $bundle -Force
     Copy-Item -LiteralPath 'icons/wordmark.svg' -Destination "$bundle/icons" -Force
     $exe = Join-Path $bundle 'BatteryHub.exe'
     $result = & $exe --demo --json | ConvertFrom-Json
@@ -44,7 +45,7 @@ try {
         throw "Packaged executable failed the JSON smoke test"
     }
     $zip = Join-Path 'dist' "$name.zip"
-    Compress-Archive -LiteralPath $exe,"$bundle/LICENSE","$bundle/README.md","$bundle/icons" -DestinationPath $zip -Force
+    Compress-Archive -LiteralPath $exe,"$bundle/LICENSE","$bundle/README.md","$bundle/icons","$bundle/USBPcap-source.zip","$bundle/USBPcap-NOTICE.txt" -DestinationPath $zip -Force
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$hash  $name.zip" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
     $nsis = @(Get-Command makensis.exe -ErrorAction Ignore | Select-Object -ExpandProperty Source)

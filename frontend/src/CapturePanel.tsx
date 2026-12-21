@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Select, TextField } from "@heroui/react"
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
@@ -54,11 +54,12 @@ export function queryDisclosure(recipient: Recipient, label: string) {
   return label ? notice + " · " + label : notice
 }
 
-function Consent({ device, recipient, api, close, grant }: {
+function Consent({ device, recipient, api, close, grant, refresh }: {
   device: Device
   recipient: Recipient
   api?: string
   close: () => void
+  refresh: () => Promise<void>
   grant: (ids: number[], usb: boolean) => void
 }) {
   const reports = device.reportOptions ?? []
@@ -69,7 +70,11 @@ function Consent({ device, recipient, api, close, grant }: {
   const [selected, setSelected] = useState(initial)
   const [ids, setIds] = useState(() => choices(initial).slice(0, 8))
   const [observe, setObserve] = useState(false)
-  const usb = observe && device.usb?.available === true && device.usb.reason === "ready"
+  const ready = device.usb?.available === true && device.usb.reason === "ready"
+  const usb = observe && ready
+  useEffect(() => {
+    if (!ready) setObserve(false)
+  }, [ready])
   const options = choices(selected)
   return (
     <Modal.Backdrop isOpen onOpenChange={(open) => { if (!open) close() }}>
@@ -123,7 +128,7 @@ function Consent({ device, recipient, api, close, grant }: {
                 ))}
               </div>
             </CheckboxGroup>
-            {device.usb && <UsbConsent capability={device.usb} selected={usb} change={setObserve} />}
+            {device.usb && <UsbConsent capability={device.usb} selected={usb} change={setObserve} refresh={refresh} />}
             <p className="text-xs leading-5 text-muted">{local(
               "允许 AI 主动抓取完整报告，普通采样最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
               "允許 AI 主動擷取完整報告，一般取樣最多 24 組。工作開始 30 分鐘後、暫停、結束或撤銷時失效。廠商查詢仍須逐次確認。",
@@ -168,7 +173,7 @@ function History({ live, options }: { live: LiveReports; options: Report[] }) {
   )
 }
 
-export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, capture, usbStarting, captureUsb, test }: {
+export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, refresh, capture, usbStarting, captureUsb, test }: {
   device: Device
   recipient: Recipient
   api?: string
@@ -179,6 +184,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
   setLabel: (text: string) => void
   grant: (reports: number[], usb: boolean, api?: string) => void
   revoke: () => void
+  refresh: () => Promise<void>
   capture: () => void
   usbStarting: boolean
   captureUsb: () => void
@@ -215,6 +221,10 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
         )}{device.usb?.available && local(
           " 也可单独勾选观察厂商软件的电量查询。", " 也可另外勾選觀察廠商軟體的電量查詢。",
           " You can also opt in to observing battery queries from the vendor app.",
+        )}{device.usb?.reason === "missing" && local(
+          " 如需观察厂商软件的电量查询，可在「选择报告」中手动安装 USBPcap。",
+          " 如需觀察廠商軟體的電量查詢，可在「選擇報告」中手動安裝 USBPcap。",
+          " To observe vendor battery queries, open Select reports and install USBPcap manually.",
         )}{recipient === "builtin" && !api && local(
           " 请先配置内置 AI。", " 請先設定內建 AI。", " Configure built-in AI first.",
         )}</p>
@@ -269,7 +279,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
           )}</p>
         </>
       )}
-      {!live && review && <Consent device={device} recipient={recipient} api={review.api}
+      {!live && review && <Consent device={device} recipient={recipient} api={review.api} refresh={refresh}
         close={() => setReview(undefined)} grant={(ids, usb) => {
           setReview(undefined)
           grant(ids, usb, review.api)

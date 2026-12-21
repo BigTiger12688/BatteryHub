@@ -277,7 +277,17 @@ mod tests {
     #[ignore = "Only polls the explicitly matched USB LARK A2 with HEART_GET"]
     fn attached_lark() {
         let devices = poll_lark();
+        assert!(
+            !devices.is_empty(),
+            "LARK A2 did not return a valid HEART_GET reply"
+        );
         println!("LARK A2 status reports decoded: {}", devices.len());
+        for tx in devices.iter().flat_map(|d| &d.batteries) {
+            println!(
+                "{} online={} battery={} charging={} muted={}",
+                tx.name, tx.online, tx.percent, tx.charging, tx.muted
+            );
+        }
         for d in devices {
             assert_eq!(d.batteries.len(), 2);
             assert!(

@@ -72,16 +72,42 @@ fn filters() -> Vec<String> {
         .collect()
 }
 
+fn installed() -> bool {
+    use winreg::{
+        RegKey,
+        enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY},
+    };
+    let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+    machine
+        .open_subkey(r"SYSTEM\CurrentControlSet\Services\USBPcap")
+        .is_ok()
+        || [KEY_WOW64_64KEY, KEY_WOW64_32KEY].into_iter().any(|view| {
+            machine
+                .open_subkey_with_flags(
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\USBPcap",
+                    KEY_READ | view,
+                )
+                .is_ok()
+        })
+}
+
+fn state(present: bool, installed: bool, elevated: bool) -> &'static str {
+    match (present, installed, elevated) {
+        (true, _, true) => "ready",
+        (true, _, false) => "access",
+        (false, true, _) => "inactive",
+        (false, false, _) => "missing",
+    }
+}
+
 pub(super) fn status() -> &'static str {
-    if filters().is_empty() {
-        return "missing";
-    }
-    // SAFETY: This checks the process token and never requests elevation.
-    if unsafe { IsUserAnAdmin() } == 0 {
-        "access"
-    } else {
-        "ready"
-    }
+    let present = !filters().is_empty();
+    // SAFETY: This only checks the process token and never requests elevation.
+    state(
+        present,
+        !present && installed(),
+        present && unsafe { IsUserAnAdmin() } != 0,
+    )
 }
 
 fn same_hub(path: &str, root: &str) -> bool {
@@ -150,18 +176,24 @@ fn check(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
-fn collect(dev: &mut Device, ms: u32, cancel: &AtomicBool) -> Result<Zeroizing<Vec<u8>>, String> {
-    let end = Instant::now() + Duration::from_millis(ms.into());
-    // Keep a single allocation. A reallocation would leave a copy of raw
-    // packets behind, especially on a busy composite device.
-    let mut out = Zeroizing::new(Vec::with_capacity(MAX));
+fn read_window(
+    out: &mut Vec<u8>,
+    end: Instant,
+    cancel: &AtomicBool,
+    mut read: impl FnMut(&mut [u8], Instant, &AtomicBool) -> Result<Option<usize>, String>,
+) -> Result<(), String> {
     let mut buf = Zeroizing::new(vec![0; 65536]);
     while Instant::now() < end {
         check(cancel)?;
-        let Some(n) = dev.read(&mut buf, end, cancel)? else {
+        let Some(n) = read(&mut buf, end, cancel)? else {
             break;
         };
         if n == 0 {
+            // A completed queued read may find an empty ring. This isn't EOF.
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        if n > buf.len() {
             return Err(DRIVER.into());
         }
         if out.len() + n > MAX {
@@ -169,7 +201,7 @@ fn collect(dev: &mut Device, ms: u32, cancel: &AtomicBool) -> Result<Zeroizing<V
         }
         out.extend_from_slice(&buf[..n]);
     }
-    Ok(out)
+    check(cancel)
 }
 
 pub(super) fn listen(
@@ -183,7 +215,7 @@ pub(super) fn listen(
         return Err(BAD.into());
     }
     match status() {
-        "missing" => return Err(MISSING.into()),
+        "missing" | "inactive" => return Err(MISSING.into()),
         "access" => return Err(ACCESS.into()),
         _ => {}
     }
@@ -203,14 +235,26 @@ pub(super) fn listen(
     if Instant::now() >= setup_by {
         return Err(DRIVER.into());
     }
+    // Keep one allocation even when more bytes arrive during shutdown.
+    let mut pcap = Zeroizing::new(Vec::with_capacity(MAX));
     dev.control(START, &filter, &mut []).ok_or(DRIVER)?;
-    let result = collect(&mut dev, duration_ms, cancelled);
+    let end = Instant::now() + Duration::from_millis(duration_ms.into());
+    let result = read_window(&mut pcap, end, cancelled, |buf, until, flag| {
+        dev.read(buf, until, flag)
+    });
     // Stop even on read errors, deadline, overflow or cancellation. Closing
     // the exclusive owner also clears the driver filter and frees its queue.
     let stopped = dev.control(STOP, &[], &mut []);
-    drop(dev);
-    let mut pcap = result?;
+    result?;
     stopped.ok_or(DRIVER)?;
+    check(cancelled)?;
+    // STOP clears the filter, but the last successful completion may still
+    // be buffered. Drain that queue with capture already disabled.
+    let end = Instant::now() + Duration::from_millis(30);
+    read_window(&mut pcap, end, cancelled, |buf, until, flag| {
+        dev.read(buf, until, flag)
+    })?;
+    drop(dev);
     check(cancelled)?;
     if topology::target(vid, pid)? != selected {
         return Err(TARGET.into());
@@ -226,6 +270,49 @@ pub(super) fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queued_empty_reads_do_not_erase_data_and_cancellation_wins() {
+        let stop = AtomicBool::new(false);
+        let end = Instant::now() + Duration::from_secs(2);
+        let mut result = vec![];
+        let mut reads = [Some(1), Some(0), None].into_iter();
+        read_window(&mut result, end, &stop, |buf, _, _| {
+            buf[0] = 1;
+            Ok(reads.next().unwrap())
+        })
+        .unwrap();
+        let mut tail = [Some(1), None].into_iter();
+        read_window(&mut result, end, &stop, |buf, _, _| {
+            buf[0] = 2;
+            Ok(tail.next().unwrap())
+        })
+        .unwrap();
+        assert_eq!(result, [1, 2]);
+        assert_eq!(
+            read_window(&mut result, end, &stop, |_, _, cancel| {
+                cancel.store(true, Ordering::Release);
+                Ok(None)
+            })
+            .unwrap_err(),
+            CANCEL
+        );
+        assert_eq!(
+            read_window(&mut result, end, &stop, |_, _, _| panic!()).unwrap_err(),
+            CANCEL
+        );
+    }
+
+    #[test]
+    fn pending_installation_never_grants_access_or_prompts_to_reinstall() {
+        for elevated in [true, false] {
+            assert_eq!(state(false, true, elevated), "inactive");
+            assert_eq!(state(false, false, elevated), "missing");
+        }
+        for installed in [true, false] {
+            assert_eq!(state(true, installed, false), "access");
+            assert_eq!(state(true, installed, true), "ready");
+        }
+    }
     #[test]
     fn filter_enables_exactly_one_nonzero_current_address() {
         for address in 1..=127u16 {
@@ -271,5 +358,104 @@ mod tests {
         }
         assert!(same_hub(r"\??\USB#ROOT_HUB30#1", r"\\?\usb#root_hub30#1"));
         assert!(!same_hub(r"\??\USB#ROOT_HUB30#1", r"\\?\usb#root_hub30#10"));
+    }
+    fn pipe_pair() -> (Device, std::fs::File) {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::{
+            Foundation::INVALID_HANDLE_VALUE,
+            Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND},
+            System::Pipes::{CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS},
+        };
+        let name = format!(
+            r"\\.\pipe\bh-local-qa-io-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        );
+        let w: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: A fresh process-local QA name, NUL-terminated. No remote clients.
+        let server = unsafe {
+            CreateNamedPipeW(
+                w.as_ptr(),
+                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                4096,
+                4096,
+                0,
+                std::ptr::null(),
+            )
+        };
+        assert_ne!(server, INVALID_HANDLE_VALUE);
+        let client = Device::open(&name, GENERIC_READ, true).unwrap();
+        // SAFETY: The check above confirmed that the pipe handle is owned and valid.
+        (client, unsafe { std::fs::File::from_raw_handle(server) })
+    }
+    #[test]
+    fn pending_reads_complete_timeout_and_cancel() {
+        use std::io::Write;
+        let (mut dev, mut sender) = pipe_pair();
+        let cancel = AtomicBool::new(false);
+        let mut buf = [0; 64];
+        sender.write_all(&[1; 64]).unwrap();
+        assert_eq!(
+            dev.read(
+                &mut buf,
+                Instant::now() + Duration::from_millis(200),
+                &cancel
+            ),
+            Ok(Some(64))
+        );
+        assert_eq!(buf, [1; 64]);
+        let read = dev.read(
+            &mut buf,
+            Instant::now() + Duration::from_millis(130),
+            &cancel,
+        );
+        assert_eq!(read, Ok(None));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                cancel.store(true, Ordering::Release);
+            });
+            let begin = Instant::now();
+            let read = dev.read(&mut buf, begin + Duration::from_secs(2), &cancel);
+            assert_eq!(read, Err(CANCEL.into()));
+            assert!(begin.elapsed() < Duration::from_secs(1));
+        });
+        cancel.store(false, Ordering::Release);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(80));
+                sender.write_all(&[2; 64]).unwrap();
+            });
+            let read = dev.read(&mut buf, Instant::now() + Duration::from_secs(2), &cancel);
+            assert_eq!(read, Ok(Some(64)));
+            assert_eq!(buf, [2; 64]);
+        });
+    }
+    #[test]
+    fn collect_returns_all_nonpacket_aligned_chunks() {
+        use std::io::Write;
+        let (mut dev, mut sender) = pipe_pair();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 1..=128 {
+                    sender.write_all(&[n; 1025]).unwrap();
+                }
+            });
+            let mut bytes = vec![];
+            read_window(
+                &mut bytes,
+                Instant::now() + Duration::from_millis(800),
+                &cancel,
+                |buf, until, flag| dev.read(buf, until, flag),
+            )
+            .unwrap();
+            assert_eq!(bytes.len(), 128 * 1025);
+            for (i, chunk) in bytes.chunks_exact(1025).enumerate() {
+                assert_eq!(chunk, &[(i + 1) as u8; 1025]);
+            }
+        });
     }
 }

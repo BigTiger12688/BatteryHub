@@ -100,12 +100,16 @@ For offline testing, supply complete data from a single poll, main report first,
 
 Some receivers return a level only after a fixed command. If you have the protocol, ask AI to verify it and prepare a profile with `query`. If only the vendor app can refresh the level, try observing a possible request.
 
-1. Under **Built-in AI** or **My AI client**, open **Full reports → Select reports**. If the optional Windows filter driver is missing, select **USBPcap website** to install it yourself. You may need to restart Windows and run BatteryHub as administrator. Ordinary reads work without it.
-2. Select the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Revoke any existing grant first. Copy a new prompt for an external client.
+**Do I need a driver?** Ordinary battery reads and **Capture reports** work without extra drivers or administrator rights. Only vendor traffic observation requires USBPcap. You do not need Wireshark. Installing this third-party kernel driver requires administrator privileges and may require a restart. USBPcap does not list Windows 11 as supported. AI cannot install the driver, and installation grants no capture access.
+
+1. Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status without choosing a device. During a task, revoke any existing grant and open **Full reports → Select reports** under **Built-in AI** or **My AI client**. If the driver is missing, select **Install USBPcap**. The bundled installer starts only after you confirm again. You may cancel at the prompt.
+2. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
 3. Open the vendor app’s battery page. Enter “Idle” as the label and select **Capture vendor traffic**. Leave everything alone for five seconds. Repeat once. Then label the actual level and capture twice more. Within five seconds of starting each capture, switch to the vendor app and refresh the battery level once. You can change just the charging state and capture again.
 4. Expand **Vendor traffic**. Ask AI to compare idle and refresh traffic, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
 
-**You and AI share six traffic captures.** Manual captures last five seconds. AI can request 2–10 seconds. The driver may see other traffic on the receiver and cannot identify the sending program. Only filtered vendor commands and selected replies go to the authorized recipient. They may include identifiers. BatteryHub keeps traffic in task memory. Fixed query bytes stay in the profile. Check them before sharing.
+**You and AI share six traffic captures.** Manual captures last five seconds. AI can request 2–10 seconds. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
+
+BatteryHub filters events in memory and writes no trace files. Only filtered vendor commands and the replies you selected go to the authorized recipient. They may include device identifiers. Fixed query bytes stay in the profile. Check them before sharing.
 
 **Repetition alone cannot establish safety.** Verify the purpose, model, interface, bytes and interval before selecting **Review and test**. Check again after the level changes and enable periodic monitoring separately once verified. Decline unknown requests and anything that changes settings, pairs, resets or updates firmware.
 

@@ -84,11 +84,21 @@ Repeated reads can only reflect the current state. Label a capture “Unplugged�
 
 ### Why is Include vendor traffic missing?
 
-This option is off by default and appears only for supported devices when USBPcap is accessible. Ordinary reads work without this driver. To observe traffic, select **USBPcap website** and install the driver yourself. You may need to restart Windows and run BatteryHub as administrator. Bluetooth-only devices, audio streams and ambiguous vendor interfaces are ineligible. Stop any comparison with the vendor app window and revoke any previous grant before changing the selection. Copy a fresh prompt after the task code changes.
+This option is off by default and requires USBPcap. Ordinary reads and **Capture reports** need no extra driver or administrator privileges. Stop any comparison with the vendor app window and revoke any earlier grant. Under **Built-in AI** or **My AI client**, open **Full reports → Select reports**. Bluetooth-only devices, audio streams and ambiguous vendor HID interfaces are ineligible.
+
+### Can AI install USBPcap? How do I install it myself?
+
+No. Select **USBPcap** at the top of **Custom devices** to check driver status before choosing a device. During a task, open **Full reports → Select reports**. **Install USBPcap** appears only if the driver is missing. Select it and confirm again to start the bundled installer. If the driver is installed but inactive, follow the restart instructions. There is no need to reinstall it.
+
+USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. The USBPcap project does not list Windows 11 as supported. You do not need Wireshark.
+
+### Can AI see traffic from my other USB devices?
+
+No. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters events in memory, discards unrelated data and writes no trace files. Only vendor commands on the selected interface and the replies you chose go to the authorized recipient. They may include device identifiers.
 
 ### Why is the traffic log empty, or why can’t AI propose a query yet?
 
-Check which receiver the vendor app uses, the selected reports and the timing of the refresh. The vendor app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. The driver may see other traffic on that device and cannot identify the sending program. Only filtered vendor commands and selected replies go to the authorized recipient.
+Check the receiver used by the vendor app, the selected reports and the timing of the refresh. The app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. If USBPcap access fails, check that the driver is active and run BatteryHub as administrator if necessary.
 
 While observation is authorized, each new query needs two identical requests, each followed by a matching reply. If there are only replies, the command changes each time or the purpose is unclear, ask the vendor for the protocol. Never guess or try unknown commands.
 

@@ -228,7 +228,7 @@ pub(crate) fn captured_test(
     )
 }
 
-pub(crate) fn usb_status() -> &'static str {
+pub fn usb_status() -> &'static str {
     transport::status()
 }
 

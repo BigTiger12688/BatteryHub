@@ -1,6 +1,6 @@
-//! Opt-in Windows acceptance test for the PC receiver, with at least one live TX.
-//! Only the fixed HEART_GET is used. No installed app, other HID device, remote
-//! model or user's profile store participates in this test.
+//! Opt-in Windows tests for the PC receiver. Isolate the profile store and
+//! never contact an AI provider. The passive test needs an independent
+//! utility refreshing the selected receiver's battery status.
 use batteryhub::{assist, hid, monitor};
 use serde_json::{Value, json};
 use std::{
@@ -34,16 +34,19 @@ fn mcp(token: &str, name: &str, mut args: Value) -> Value {
 #[test]
 #[ignore = "Requires a 3547:0411 LARK A2 PC receiver and a live transmitter. Runs three documented status queries."]
 fn lark_desktop_and_mcp() {
+    let Some(dir) = isolated("lark_desktop_and_mcp") else {
+        return;
+    };
+    let store = dir.join("BatteryHub-Rust");
+    run_profile_test(dir, store);
+}
+
+fn isolated(test: &str) -> Option<PathBuf> {
     let Some(dir) = std::env::var_os("BATTERYHUB_LARK_TEST") else {
         let dir = std::env::temp_dir().join(format!("batteryhub-lark-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let result = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "lark_desktop_and_mcp",
-                "--ignored",
-                "--nocapture",
-            ])
+            .args(["--exact", test, "--ignored", "--nocapture"])
             .env("LOCALAPPDATA", &dir)
             .env("BATTERYHUB_LARK_TEST", &dir)
             .status()
@@ -65,7 +68,7 @@ fn lark_desktop_and_mcp() {
         }
         fs::remove_dir(&dir).unwrap();
         assert!(result.success() && completed);
-        return;
+        return None;
     };
     let dir = PathBuf::from(dir);
     assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
@@ -78,7 +81,10 @@ fn lark_desktop_and_mcp() {
     let store = dir.join("BatteryHub-Rust");
     assert_eq!(monitor::data_dir(), store);
     assert!(!store.exists());
+    Some(dir)
+}
 
+fn run_profile_test(dir: PathBuf, store: PathBuf) {
     let target = json!({"vid":0x3547,"pid":0x0411});
     let start = desktop("start", target);
     assert_eq!(start["requiresConfirmation"], true);
@@ -249,5 +255,85 @@ fn lark_desktop_and_mcp() {
         hid::custom::command("list", json!({})).unwrap()[0]["enabled"],
         false
     );
+    fs::write(dir.join("passed"), b"ok").unwrap();
+}
+
+#[test]
+#[ignore = "Requires USBPcap access on Windows and a separate app refreshing LARK A2 PC at least twice in eight seconds"]
+fn lark_passive_usb_mcp() {
+    let Some(dir) = isolated("lark_passive_usb_mcp") else {
+        return;
+    };
+    let state = desktop("start", json!({"vid":0x3547,"pid":0x0411}));
+    assert_eq!(state["usb"]["reason"], "ready");
+    let id = state["reportOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| {
+            r["type"] == "input"
+                && r["usagePage"] == 0xff90
+                && r["usage"] == 1
+                && r["reportId"] == 0x55
+                && r["length"] == 64
+        })
+        .unwrap();
+    desktop(
+        "grantCapture",
+        json!({"confirm":true,"recipient":"client","reports":[id],"usb":true}),
+    );
+    let external = desktop("external", json!({"text":""}));
+    let token = external["prompt"]
+        .as_str()
+        .unwrap()
+        .split("task=")
+        .nth(1)
+        .unwrap()
+        .get(..48)
+        .unwrap();
+    let result = mcp(token, "usbCapture", json!({"durationMs":8000}));
+    let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
+    let mut matched = 0;
+    let mut sent = None;
+    let mut last = None;
+    for event in events {
+        let hex = event["hex"].as_str().unwrap();
+        let ms = event["ms"].as_u64().unwrap();
+        assert_eq!(hex.split_ascii_whitespace().count(), 64);
+        assert!(hex.starts_with("55 "));
+        if event["incoming"] == false {
+            sent = (event["kind"] == "output"
+                && hex.starts_with("55 AA DD 10 40 ")
+                && hex.split_ascii_whitespace().skip(5).all(|v| v == "00"))
+            .then_some(ms);
+        } else if event["kind"] == "input"
+            && hex.starts_with("55 BB DD 10 ")
+            && sent.is_some_and(|t| ms >= t && ms - t <= 750)
+        {
+            matched += 1;
+            last = Some(hex);
+            sent = None;
+        }
+    }
+    eprintln!(
+        "LARK A2 · {} scoped reports, {matched} battery query/reply pairs",
+        events.len()
+    );
+    assert!(matched >= 2);
+    let profile = &state["profile"];
+    let replay = mcp(
+        token,
+        "replay",
+        json!({"profile":profile,"frames":[{"hex":[last.unwrap()]}]}),
+    );
+    assert_eq!(
+        replay["results"][0]["batteries"].as_array().unwrap().len(),
+        2
+    );
+    assert!(mcp(token, "inspect", json!({}))["tested"].is_null());
+    desktop("revokeCapture", json!({}));
+    assert!(assist::invoke(token, "inspect", json!({})).is_err());
+    desktop("cancel", json!({}));
+    assert!(!monitor::data_dir().join("profiles.json").exists());
     fs::write(dir.join("passed"), b"ok").unwrap();
 }

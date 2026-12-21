@@ -18,7 +18,8 @@ use std::{
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
-pub(crate) use assistant::capture::{CaptureBinding, captured_test, usb_status};
+pub use assistant::capture::usb_status;
+pub(crate) use assistant::capture::{CaptureBinding, captured_test};
 mod catalog;
 mod lab;
 mod layout;

@@ -135,11 +135,15 @@ impl Device {
                     CancelIoEx(file, &ov);
                     // CancelIoEx only requests cancellation. The kernel may
                     // still be completing the transfer, so drain the request.
-                    GetOverlappedResult(file, &ov, &mut done, 1);
+                    let completed = GetOverlappedResult(file, &ov, &mut done, 1) != 0;
                     if cancel.load(Ordering::Acquire) {
                         return Err(CANCEL.into());
                     }
-                    return Ok(None);
+                    if completed && done > len {
+                        return Err(DRIVER.into());
+                    }
+                    // A queued read may have won the race with the deadline.
+                    return Ok(completed.then_some(done as usize));
                 }
                 if GetOverlappedResultEx(file, &ov, &mut done, timeout, 0) != 0 {
                     if done > len {

@@ -1,5 +1,5 @@
 import { copy } from "./clipboard"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Button, Card, Input, TextArea } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -17,6 +17,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Terminal,
+  Usb,
 } from "lucide-react"
 import { call, type Cell } from "./model"
 import { formatReading } from "./reading"
@@ -26,7 +27,7 @@ import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
 import { Profiles } from "./Profiles"
-import type { UsbCapability } from "./UsbCapture"
+import { UsbSetup, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, tokenChanged, queryDisclosure, type LiveReports } from "./CapturePanel"
 import { formatName, AISettings, service, type Service } from "./AI"
 
@@ -80,6 +81,8 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   const sequence = useRef(0)
   const loaded = useRef(0)
   const [ready, setReady] = useState(demo)
+  const [showUsb, setShowUsb] = useState(false)
+  const usbPanel = useId()
   const [notesDraft, setNotesDraft] = useState<string>()
   const blocked = !!busy || !ready || demo
   async function sync() {
@@ -87,6 +90,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     const next = await task("state")
     if (version === sequence.current) {
       if (!next.active) setNotesDraft(undefined)
+      else setShowUsb(false)
       show(next)
       setReady(true)
     }
@@ -237,11 +241,18 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             ? t("核对读数后，再把设备加入监测。")
             : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
         </p>
+        {!demo && !state.active && (
+          <Button size="sm" variant="ghost" aria-expanded={showUsb} aria-controls={showUsb ? usbPanel : undefined}
+            onPress={() => setShowUsb((open) => !open)}>
+            <Usb size={15} aria-hidden />USBPcap
+          </Button>
+        )}
         <Button size="sm" variant="ghost" onPress={help}>
           <BookOpen size={15} />
           {t("使用帮助")}
         </Button>
       </div>
+      {!demo && !state.active && showUsb && <UsbSetup id={usbPanel} />}
       {message && (
         <div role="status" className="bh-message">
           {message}
@@ -718,6 +729,7 @@ function Session({
           label={label}
           setLabel={setLabel}
           grant={grant}
+          refresh={sync}
           revoke={() => void revoke()}
           capture={() => capture("capture")}
           captureUsb={() => capture("usbCapture")}

@@ -4,6 +4,7 @@ mod alert_placement;
 mod battery_alerts;
 mod platform;
 mod updates;
+mod usb_installer;
 use batteryhub::{
     Device,
     monitor::{Feed, Monitor, Settings, data_dir},
@@ -385,7 +386,31 @@ async fn assistant(
 }
 
 #[tauri::command]
-async fn action(app: AppHandle, name: String, data: Value) -> Result<Value, String> {
+async fn action(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    name: String,
+    data: Value,
+) -> Result<Value, String> {
+    if name == "usbpcapStatus" {
+        usb_installer::check_request(window.label(), app.state::<Runtime>().guard().demo, &data)?;
+        return background(move || Ok(json!(batteryhub::hid::custom::usb_status()))).await;
+    }
+    if name == "installUSBPcap" {
+        let rt = app.state::<Runtime>();
+        usb_installer::check_request(window.label(), rt.guard().demo, &data)?;
+        let locale = rt.locale();
+        return background(move || {
+            if batteryhub::hid::custom::usb_status() != "missing" {
+                // Another instance might have installed it since the panel opened.
+                return Ok(Value::Null);
+            }
+            let owner = window.hwnd().map_err(|_| usb_installer::START_FAILED)?;
+            usb_installer::run(owner.0, &locale)?;
+            Ok(Value::Null)
+        })
+        .await;
+    }
     background(move || action_blocking(app, name, data)).await
 }
 fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, String> {
@@ -403,7 +428,6 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             .map_err(|e| e.to_string())?,
         "helpOnline" => platform::help_online(data["locale"].as_str().unwrap_or("en"))
             .map_err(|e| e.to_string())?,
-        "usbpcap" => platform::usbpcap().map_err(|e| e.to_string())?,
         "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
         "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
         "clear" => {

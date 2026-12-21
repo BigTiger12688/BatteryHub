@@ -1,0 +1,23 @@
+USBPcap 1.5.4.0
+Copyright (c) 2013-2020 Tomasz Moń and contributors
+
+BatteryHub includes the original signed Windows installer as an optional
+standalone package. It is only launched after the user requests installation
+and confirms the Windows dialog. Installing BatteryHub does not install
+USBPcap. Regular monitoring does not require this driver.
+
+The USBPcap driver is licensed under GPL version 2. USBPcapCMD is licensed
+under the BSD 2-Clause license. The accompanying USBPcap-source.zip contains
+the corresponding source code, build scripts, individual copyright notices
+and the license texts in nsis/gpl-2.0.txt and nsis/bsd-2clause.txt.
+
+Project and release
+https://github.com/desowin/usbpcap/releases/tag/1.5.4.0
+
+Unmodified USBPcapSetup-1.5.4.0.exe, also distributed by Wireshark
+https://dev-libs.wireshark.org/windows/packages/USBPcap/USBPcapSetup-1.5.4.0.exe
+SHA-256  87a7edf9bbbcf07b5f4373d9a192a6770d2ff3add7aa1e276e82e38582ccb622
+
+Corresponding source archive
+https://github.com/desowin/usbpcap/archive/refs/tags/1.5.4.0.zip
+SHA-256  ffaf87d521bef8cbea47963439e816f217b03ae6551a6822f5b4d6313c9f0363

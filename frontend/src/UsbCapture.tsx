@@ -1,11 +1,12 @@
-import { useId, useState } from "react"
-import { Button, Checkbox } from "@heroui/react"
-import { ExternalLink, Usb } from "lucide-react"
+import { useEffect, useId, useState } from "react"
+import { Button, Card, Checkbox } from "@heroui/react"
+import { Usb } from "lucide-react"
 import { action } from "./model"
 import { localizeMessage } from "./i18n"
 import { local } from "./multiProfile"
 
-export type UsbCapability = { available: boolean; reason: "missing" | "access" | "unsupported" | "ready" }
+type DriverStatus = "missing" | "access" | "inactive" | "ready"
+export type UsbCapability = { available: boolean; reason: DriverStatus | "unsupported" }
 export type UsbSession = {
   remaining: number
   running: boolean
@@ -16,14 +17,111 @@ export type UsbSession = {
   }[]
 }
 
-export function UsbConsent({ capability, selected, change }: {
+function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
+  const [launching, setLaunching] = useState(false)
+  const [finished, setFinished] = useState(false)
+  const [error, setError] = useState("")
+  const warning = useId()
+
+  async function install() {
+    if (launching) return
+    setLaunching(true)
+    setError("")
+    setFinished(false)
+    try {
+      // The desktop confirms separately and waits for the installer to exit.
+      // Refresh in place, without granting access or restarting a task.
+      await action("installUSBPcap")
+      await refresh()
+      setFinished(true)
+    } catch (e) {
+      setError(localizeMessage(e))
+    } finally {
+      setLaunching(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2">
+      <strong className="text-sm font-medium text-foreground">{local(
+        "观察厂商通信（可选）", "觀察廠商通訊（選用）", "Optional vendor traffic capture",
+      )}</strong>
+      <p>{local(
+        "未检测到 USBPcap。只有观察厂商软件如何查询电量时才需要它。普通读取无需安装驱动或管理员权限。",
+        "未偵測到 USBPcap。只有觀察廠商軟體如何查詢電量時才需要它。一般讀取無需安裝驅動程式或系統管理員權限。",
+        "USBPcap is missing. You only need it to observe battery queries from the vendor app. Regular reads require no extra drivers or administrator rights.",
+      )}</p>
+      <p id={warning}>{local(
+        "BatteryHub 已内置安装包，无需安装 Wireshark。USBPcap 是第三方内核驱动，安装需管理员权限，可能要重启电脑。USBPcap 项目未声明支持 Windows 11。下一步需再次确认，可取消。安装后仍需单独授权。",
+        "BatteryHub 已內附安裝程式，無需安裝 Wireshark。USBPcap 是第三方核心驅動程式，安裝需系統管理員權限，可能要重新啟動電腦。USBPcap 專案未聲明支援 Windows 11。下一步需再次確認，可取消。安裝後仍需另外授權。",
+        "BatteryHub includes the installer. You don’t need Wireshark. USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. USBPcap does not list Windows 11 as supported. You can confirm or cancel at the next prompt. Capture still requires separate permission.",
+      )}</p>
+      <Button type="button" size="sm" variant="outline" aria-describedby={warning}
+        isDisabled={launching} onPress={() => void install()}>
+        {local("安装 USBPcap", "安裝 USBPcap", "Install USBPcap")}
+      </Button>
+      {error && <p role="alert" className="text-foreground">{error}</p>}
+      {finished && <p role="status">{local(
+        "安装程序已结束，尚未检测到驱动。若安装程序提示重启，请保存工作后重启电脑。",
+        "安裝程式已結束，尚未偵測到驅動程式。若安裝程式提示重新啟動，請儲存工作後重新啟動電腦。",
+        "Setup closed but the driver is not yet available. If prompted by the installer, save your work and restart Windows.",
+      )}</p>}
+    </div>
+  )
+}
+
+function driverMessage(status: UsbCapability["reason"]) {
+  if (status === "ready") return local(
+    "USBPcap 已就绪。可在 AI 的「完整报告 → 选择报告」中单独授权观察厂商通信。",
+    "USBPcap 已就緒。可在 AI 的「完整報告 → 選擇報告」中另外授權觀察廠商通訊。",
+    "USBPcap is ready. To allow vendor traffic capture, open Full reports → Select reports in your AI task.",
+  )
+  if (status === "inactive") return local(
+    "USBPcap 已安装，但驱动尚未生效。请按安装向导的提示重启电脑，无需重复安装。普通读取不受影响。",
+    "USBPcap 已安裝，但驅動程式尚未生效。請依安裝精靈的提示重新啟動電腦，無需重複安裝。一般讀取不受影響。",
+    "USBPcap is installed but the driver is inactive. Restart Windows as directed by the installer. You don’t need to reinstall it. Regular reads are still available.",
+  )
+  if (status === "access") return local(
+    "无法访问 USBPcap。请检查驱动和管理员权限。普通读取不受影响。",
+    "無法存取 USBPcap。請檢查驅動程式與系統管理員權限。一般讀取不受影響。",
+    "Cannot access USBPcap. Check the driver and administrator permissions. Regular reads are still available.",
+  )
+  return local(
+    "当前设备不支持观察厂商通信，仍可读取已选报告。",
+    "目前裝置不支援觀察廠商通訊，仍可讀取所選報告。",
+    "Vendor traffic capture is unavailable for this device. You can still read the selected reports.",
+  )
+}
+
+// Mounted only when the user opens the shortcut. This check never creates
+// a device task, grants report access, or starts the installer.
+export function UsbSetup({ id }: { id: string }) {
+  const [status, setStatus] = useState<DriverStatus>()
+  const [error, setError] = useState("")
+  async function refresh() {
+    setStatus(await action<DriverStatus>("usbpcapStatus"))
+  }
+  useEffect(() => {
+    void refresh().catch((e) => setError(localizeMessage(e)))
+  }, [])
+  return (
+    <Card id={id} className="bh-panel">
+      {error ? <p role="alert">{error}</p> : status === "missing" ? (
+        <UsbInstaller refresh={refresh} />
+      ) : <p role="status">{status ? driverMessage(status) : local(
+        "正在检查 USBPcap…", "正在檢查 USBPcap…", "Checking USBPcap…",
+      )}</p>}
+    </Card>
+  )
+}
+
+export function UsbConsent({ capability, selected, change, refresh }: {
   capability: UsbCapability
   selected: boolean
   change: (enabled: boolean) => void
+  refresh: () => Promise<void>
 }) {
-  const [error, setError] = useState("")
   const description = useId()
-  const missing = capability.reason === "missing"
   return (
     <div className="space-y-1 border-t border-separator pt-3 text-xs leading-5 text-muted">
       {capability.available && capability.reason === "ready" ? (
@@ -40,39 +138,18 @@ export function UsbConsent({ capability, selected, change }: {
             <p>{local(
               "允许 AI 用 USBPcap 观察厂商软件的电量查询，最多 6 次，每次 2–10 秒。",
               "允許 AI 用 USBPcap 觀察廠商軟體的電量查詢，最多 6 次，每次 2–10 秒。",
-              "If the vendor app shows a battery level, AI can use USBPcap to observe its queries up to 6 times, for 2–10 seconds each.",
+              "Allow AI to use USBPcap to observe battery queries up to 6 times for 2–10 seconds each.",
             )}</p>
             <p className={selected ? "text-foreground" : ""}>{local(
-              "驱动可能接触此设备的其他通信，无法区分发送程序。仅向所选 AI 分享同一接口的厂商命令（Output / Set Feature）和勾选的回包，可能包含设备标识。不会自动重发命令。",
-              "驅動程式可能接觸此裝置的其他通訊，無法區分傳送程式。僅向所選 AI 分享同一介面的廠商命令（Output / Set Feature）與勾選的回覆，可能包含裝置識別碼。不會自動重送命令。",
-              "The driver may see other traffic on this device and cannot identify the sending app. Only vendor commands (Output / Set Feature) on this interface and the selected replies are shared with this AI. They may include device identifiers. Commands are never replayed automatically.",
+              "驱动可能看到此设备的其他通信，无法识别发送进程。BatteryHub 在本机内存中过滤，不将记录写入磁盘。仅向所选 AI 分享此接口的厂商命令和勾选的回包，可能含设备标识。不会自动重发命令。",
+              "驅動程式可能看到此裝置的其他通訊，無法識別傳送程序。BatteryHub 在本機記憶體中篩選，不將紀錄寫入磁碟。僅向所選 AI 分享此介面的廠商命令和勾選的回覆，可能含裝置識別碼。不會自動重送命令。",
+              "The driver may see other traffic on this device and cannot identify the sending process. BatteryHub filters in memory and writes no trace files. Your AI receives only vendor commands on this interface and the replies you select. Reports may include device IDs. Commands are never resent automatically.",
             )}</p>
           </div>
         </>
-      ) : missing ? (
-        <>
-          <p>{local(
-            "如需观察厂商软件如何查询电量，可另装 USBPcap 驱动。安装后可能需要重启电脑和管理员权限。普通读取无需安装。",
-            "如需觀察廠商軟體如何查詢電量，可另裝 USBPcap 驅動程式。安裝後可能需要重新啟動電腦和系統管理員權限。一般讀取無需安裝。",
-            "To observe battery queries from the vendor app, install the optional USBPcap driver. You may need to restart Windows and grant administrator access. Regular reads work without it.",
-          )}</p>
-          <Button size="sm" variant="ghost" onPress={() => {
-            setError("")
-            void action("usbpcap").catch((e) => setError(localizeMessage(e)))
-          }}>
-            {local("USBPcap 官网", "USBPcap 官網", "USBPcap website")}<ExternalLink size={13} />
-          </Button>
-          {error && <p role="alert">{error}</p>}
-        </>
-      ) : <p>{capability.reason === "access" ? local(
-        "无法访问 USBPcap。请检查驱动和管理员权限。仍可正常读取报告。",
-        "無法存取 USBPcap。請檢查驅動程式與系統管理員權限。仍可正常讀取報告。",
-        "Cannot access USBPcap. Check the driver and administrator permissions. Regular reads are still available.",
-      ) : local(
-        "当前设备不支持观察厂商通信，仍可读取已选报告。",
-        "目前裝置不支援觀察廠商通訊，仍可讀取所選報告。",
-        "Vendor traffic capture is unavailable for this device. You can still read the selected reports.",
-      )}</p>}
+      ) : capability.reason === "missing" ? (
+        <UsbInstaller refresh={refresh} />
+      ) : <p role="status">{driverMessage(capability.reason)}</p>}
     </div>
   )
 }

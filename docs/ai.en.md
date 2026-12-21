@@ -68,9 +68,13 @@ Without a reference level or a reliable protocol, the model should identify the 
 
 ### When the vendor has no public protocol
 
-If direct reads fail but the vendor app refreshes the level, you can observe its traffic with [USBPcap](https://desowin.org/usbpcap/). Install this optional Windows filter driver yourself. You may need to restart Windows and use administrator permissions. Ordinary snapshots work without it. The driver may see other traffic on this receiver and cannot identify which program sent a command.
+If direct reads fail but the vendor app can refresh the level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver or administrator privileges.
 
-1. Under **Full reports → Select reports**, choose the replies, then check **Include vendor traffic** before selecting **Allow for this task**. This extra option is off by default. Only the selected assistant gets filtered vendor requests on that interface and the chosen replies. They may contain identifiers.
+Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. You do not need Wireshark. Installation requires administrator privileges and may require a restart. [USBPcap’s official page](https://desowin.org/usbpcap/) does not list Windows 11 support. AI cannot install the driver for you.
+
+USBPcap may see other traffic on the same receiver and cannot identify the sending program. BatteryHub filters events in memory, discards unrelated data and writes no traffic logs.
+
+1. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
 2. Open the vendor app, enter “Idle” as the state label, select **Capture vendor traffic** and leave the device alone for five seconds. Repeat once. Label the actual level and do two more captures, refreshing the level once in the vendor app within five seconds of starting each capture. You can then change just the charging state and repeat. Expand **Vendor traffic** to check the results.
 3. Select **Start analysis**. AI can also start captures of 2–10 seconds. You refresh the level in the vendor app. Compare idle and refresh traffic to exclude periodic messages. Check which fields follow actual level and state changes. A single similar reading needs more evidence.
 
