@@ -16,6 +16,8 @@ query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位�
 
 已确认只读的握手可在第一条固定命令设 query.initialize=true，默认每轮等待匹配确认。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [采集序号,事件索引] 线索。核对全部变化字节和 checksumCandidates，不要猜测。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多复制 8 字节。report 是前序物理报告编号，from 是字节位置（ID 在 0，from 至少 1），请求目标 offset 至少 2。可选 echo 必须在所有对应回复前缀中设为通配。可选 query.checksum 格式同序号校验，覆盖全部参数。不可混用被动报告。AI 提交要有 USB 观察证据，每个参数在完整轮次中至少有三种不同取值，其中一轮与整个模板一致。回放检查 parameterMismatch。
 
+suggestedSource=observeVendor 建议优先观察厂商通信，仍需单独授权，也不能据此断定必须发送命令。canSample=false 时跳过百分比比对，请用户授权观察厂商通信。每轮核对 analysis.latest.status。empty 时在监听中用厂商软件连接，requestsOnly 核对回包选择，inputOnly 可能是主动上报，unpaired 检查时序。旧配对不能证明本轮成功。
+
 **跨轮会话**。analysis.flows 提供线索。每次连接从握手开始，连续采集多轮。仅在 initialize 上设置 query.sessionPolls（2 至 1024，含首轮），内存仅保留连接和确认回复，电量每轮重新读取。重连、失败、到期后重新握手并重置序号。两轮会话需验证两组独立的连续读数。sequence 和 parameters 可同时使用，写入位置及回显位置分别错开，全部替换后仅用 sequence.checksum 校验。
 
 **条件查询**。query.branch={"report":1,"offset":4,"mask":8,"equals":8,"otherwise":[…]} 表示前序回复对应字节与 mask 按位与后等于 equals 时选 bytes，否则选完整备用模板。两者报告 ID、长度、起始序号相同，至少一个固定命令字节不同。两条路径各验证至少两轮，回放核对续读和分支。

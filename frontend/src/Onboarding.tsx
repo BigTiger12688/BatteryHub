@@ -22,7 +22,7 @@ import {
 } from "lucide-react"
 import { call, type Cell } from "./model"
 import { formatReading } from "./reading"
-import { local, referenceHint, type Profile, type Report } from "./multiProfile"
+import { local, type Profile, type Report } from "./multiProfile"
 import { ConfirmTaskQuery, hasQuery, queryHint } from "./ReportPlan"
 import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
@@ -40,8 +40,11 @@ type Job = Device & {
   reportOptions?: Report[]
   live?: LiveReports | null
   usb?: UsbCapability
+  canSample?: boolean
+  suggestedSource?: "review" | "observeVendor" | "compareReports"
   samples: number
   references: number[]
+  referenceProgress?: { name: string; state: "missing" | "needsChange" | "ambiguous" | "unique" | "incomplete" | "noMatch"; matches: number }[]
   components?: string[]
   componentKind?: string | null
   componentReferences?: { name: string; percent: number }[]
@@ -310,7 +313,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                 <p>
                   {demo
                     ? say(
-                        "用下方示例体验添加流程。",
+                        "展开下方「手动搭建与示例」体验添加流程。",
                         "Try the samples below to walk through setup.",
                         "用下方範例體驗新增流程。",
                       )
@@ -350,14 +353,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
             )}
           </Card>
           <div className="bh-bar">
-            <Button size="sm" isDisabled={!!busy} onPress={() => startLab(true)}>
-              <LayoutGrid size={15} />
-              {buildTitle()}
-            </Button>
-            <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => startLab(false)}>
-              <FlaskConical size={15} />
-              {labTitle()}
-            </Button>
             <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => open("import")}>
               <FileJson size={15} />
               {t("导入配置")}
@@ -367,6 +362,19 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
               {t("高级管理")}
             </Button>
           </div>
+          <details>
+            <summary className="cursor-pointer text-sm text-muted">{local("手动搭建与示例","手動建立與範例","Manual setup and examples")}</summary>
+            <div className="bh-bar mt-3">
+              <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => startLab(true)}>
+                <LayoutGrid size={15} />
+                {buildTitle()}
+              </Button>
+              <Button size="sm" variant="secondary" isDisabled={!!busy} onPress={() => startLab(false)}>
+                <FlaskConical size={15} />
+                {labTitle()}
+              </Button>
+            </div>
+          </details>
           {[personal, library].map(
             (rows, i) =>
               rows.length > 0 && (
@@ -423,7 +431,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
 }
 
 const methods = [
-  ["reference", "厂商软件比对", "能在其他地方看到电量", Monitor],
   ["ai", "内置 AI", "用自己的 API Key 分析", Bot],
   ["client", "我的 AI 客户端", "交给能操作电脑的 AI", Terminal],
 ] as const
@@ -447,7 +454,8 @@ function Session({
   tell: (text: string) => void
 }) {
   const [selected, choose] = useState<string>(
-    job.watching ? "reference" : job.external ? "client" : job.answer ? "ai" : "",
+    job.watching ? "reference" : job.external ? "client" : job.answer ? "ai"
+      : !job.profile && (job.references.length || job.componentReferences?.length) ? "reference" : "",
   )
   const owner = job.live?.recipient === "builtin" ? "ai" : job.live?.recipient
   const method = owner ?? selected
@@ -524,7 +532,7 @@ function Session({
       tell(localizeMessage(e))
     }
   }
-  const queryOnly = job.live?.canCapture === false
+  const queryOnly = job.canSample === false || job.live?.canCapture === false
   type Request = { profile: Profile; enable: boolean; tested: Job["tested"] }
   const [review, setReview] = useState<Request>()
   function submit({ profile, enable, tested }: Request) {
@@ -617,7 +625,14 @@ function Session({
       </p>
     </div>
   )
-  const valid = /^([1-9][0-9]?|100)$/.test(reference)
+  const progress = job.referenceProgress?.find(g => g.name === (multi ? part : ""))
+  const readings = multi ? (job.componentReferences ?? []).filter(r => r.name === part).map(r => r.percent) : job.references
+  const duplicate = readings.includes(Number(reference)) && !switched
+  const valid = /^([1-9][0-9]?|100)$/.test(reference) && !duplicate
+  const canCompare = job.watching || (!queryOnly && !querying && job.reports > 0 && !owner)
+  const [showMethods, setShowMethods] = useState(false)
+  const comparing = canCompare && method === "reference" && (!job.tested || showMethods || job.watching)
+  const needsHelp = !job.profile || comparing || (!!method && method !== "reference") || showMethods
   return (
     <>
       <Card className="bh-panel">
@@ -626,7 +641,7 @@ function Session({
           <div className="mr-auto">
             <h2>{job.name}</h2>
             <p>
-              {id(job)} · {t("可读报告")} {job.reports} · {t("候选字段")} {job.samples}
+              {id(job)} · {t("可读报告")} {job.reports}
             </p>
           </div>
           {job.tested && (
@@ -636,7 +651,16 @@ function Session({
           )}
         </div>
         {job.watching && <p role="status">{t("正在比对")}</p>}
-        <Feedback message={localizeMessage(job.log.at(-1) ?? "")} />
+        {queryOnly && !job.live && !job.profile ? <p>{local(
+          "已找到接收器。这个接口不能直接读电量。选择 AI 后，在「选择报告」里勾选观察厂商通信。开始监听，再打开厂商软件或网页并连接设备。",
+          "已找到接收器。這個介面無法直接讀取電量。選擇 AI 後，在「選擇報告」勾選觀察廠商通訊。開始監聽，再開啟廠商軟體或網頁並連接裝置。",
+          "Receiver detected. Direct reads are unavailable. Choose an AI, then select reports and enable vendor traffic. Start listening before connecting in the vendor app or website."
+        )}</p> : job.suggestedSource === "observeVendor" && !job.live && !job.profile && !comparing ?
+          <p>{local(
+            "未找到明确的电量字段。若厂商软件能显示电量，建议选择 AI 并授权观察厂商通信。也可直接采样。",
+            "未找到明確的電量欄位。若廠商軟體能顯示電量，建議選擇 AI 並授權觀察廠商通訊。也可直接取樣。",
+            "No clear battery field yet. If the vendor app shows battery readings, choose an AI and allow vendor traffic. Direct sampling is also available."
+          )}</p> : <Feedback message={localizeMessage(job.log.at(-1) ?? "")} />}
         {!!job.tested?.batteries?.length && <PartLevels kind={kind} cells={job.tested.batteries} />}
         {!!job.profile && (
           <>
@@ -683,23 +707,26 @@ function Session({
         {job.log.length > 0 && (
           <details>
             <summary>{t("查看识别过程")}</summary>
+            <p>{t("候选字段")} · {job.samples}</p>
             {job.log.map((entry, i) => (
               <p key={i}>{localizeMessage(entry)}</p>
             ))}
           </details>
         )}
       </Card>
-      <h2>{queryOnly && job.profile
-        ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
-        : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
+      {!needsHelp && <Button size="sm" className="self-start" variant="ghost" onPress={() => setShowMethods(true)}>
+        {t("读数不符？换一种方式验证")}
+      </Button>}
+      {needsHelp && <>
+      <h2>{local("选择 AI 协助分析", "選擇 AI 協助分析", "Choose an AI to analyze the device")}</h2>
       <div className="bh-methods">
-        {methods.filter(([key]) => key !== "reference" || !queryOnly).map(([key, title, desc, Icon]) => (
+        {methods.map(([key, title, desc, Icon]) => (
           <Button
             key={key}
             variant="secondary"
             aria-pressed={method === key}
             isDisabled={blocked || job.watching || (!!owner && owner !== key)}
-            onPress={() => choose(key)}
+            onPress={() => choose(method === key && !owner ? "" : key)}
           >
             <Icon size={19} />
             <span>
@@ -709,6 +736,15 @@ function Session({
           </Button>
         ))}
       </div>
+      {canCompare && (!job.tested || showMethods) && (!method || comparing) && (
+        <Button variant="ghost" size="sm" className="self-start" isDisabled={blocked || job.watching}
+          aria-expanded={comparing} onPress={() => choose(comparing ? "" : "reference")}>
+          <Monitor size={15} />
+          {comparing ? local("收起本地比对","收起本機比對","Hide local comparison") :
+            local("能看到准确的百分比？试试本地比对", "看得到確切百分比？試試本機比對", "Know the exact percentage? Compare locally")}
+        </Button>
+      )}
+      </>}
       {(method === "ai" || method === "client") && (
         <CapturePanel
           key={method}
@@ -730,9 +766,17 @@ function Session({
           test={() => request(false)}
         />
       )}
-      {method === "reference" && (
+      {comparing && (
         <Card className="bh-panel">
-          <h2>{t("对照厂商显示的电量")}</h2>
+          <h2>{t("厂商软件比对")}</h2>
+          <p>{local(
+            "仅适用于设备直接上报百分比的情况。第一次只能找出可能的位置，电量变化后还要再比对。需要厂商命令、只有格数或只显示低电时，请改用 AI 分析。",
+            "僅適用於裝置直接回報百分比的情況。第一次只能找出可能的位置，電量變化後還要再比對。需要廠商指令、只有格數或只顯示低電時，請改用 AI 分析。",
+            "For devices that report a percentage directly. Compare again when the level changes to narrow down possible fields. Use AI for vendor commands, bars or low-battery flags."
+          )}</p>
+          <details open={multi || undefined}>
+          <summary>{local("设备有多块电池？", "裝置有多顆電池？", "Multiple batteries?")}</summary>
+          <div className="mt-3 grid gap-3">
           <PartsPicker
             names={parts}
             kind={kind}
@@ -760,6 +804,7 @@ function Session({
               {say("切回单电池", "Switch to single battery", "切回單電池")}
             </Button>
           )}
+          </div></details>
           {switched && (!!job.components?.length || !!job.references.length) && (
             <p>
               {!multi && job.components?.length
@@ -806,35 +851,18 @@ function Session({
                 ))}
               </div>
             </>
-          ) : (
-            <>
-              <p>
-                {t(
-                  "打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub 将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。",
-                )}
-              </p>
-              <div className="bh-bar">
-                <Button
-                  size="sm"
-                  isDisabled={blocked || !!job.components?.length}
-                  onPress={() => (job.watching ? send("unwatch") : send("watch", { kind }))}
-                >
-                  {job.watching ? t("停止比对") : t("开始窗口比对")}
-                </Button>
-                <span>
-                  {job.references.length
-                    ? t("已比对") + " " + job.references.map((n) => n + "%").join(" / ")
-                    : t("至少需要两次不同的电量读数")}
-                </span>
-              </div>
-            </>
-          )}
+          ) : null}
+          {progress && progress.state !== "missing" && <div role="status" className="rounded-xl bg-default px-4 py-3">
+            <strong>{readings.map(n => n + "%").join(" → ")} · {progress.matches} {t("处匹配")}</strong>
+            <p>{progress.state === "incomplete" ? local("部分报告未读到，无法排除其他位置。请检查连接或使用 AI。","部分報告未讀到，無法排除其他位置。請檢查連線或使用 AI。","Some reports are missing. Check the connection or use AI.")
+              : progress.state === "noMatch" ? local("没有位置跟随电量变化，请改用 AI 分析通信。","沒有位置跟隨電量變化，請改用 AI 分析通訊。","No field tracked the readings. Use AI to analyze the traffic.")
+              : progress.state === "unique" ? local("仅剩一个候选位置。核对其他部件和实际试读结果。","僅剩一個候選位置。核對其他部件和實際試讀結果。","One candidate remains. Check the other parts and test reading.")
+              : progress.state === "ambiguous" ? local("多个位置同时变化，暂时无法确定。请等待另一个电量值。","多個位置同時變化，暫時無法確定。請等待另一個電量值。","Multiple fields still match. Compare another distinct reading.")
+              : t("等电量变化后，输入新的百分比，再比对一次。")}</p>
+          </div>}
           {!job.watching && (
-            <details key={multi ? "multi" : "single"} open={multi || !!job.components?.length}>
-              <summary>
-                {multi ? partName(part, kind) + " · " + t("参考电量") : t("从手机或设备屏幕看到电量？")}
-              </summary>
-              <p className="mt-2">{referenceHint()}</p>
+            <div>
+              <strong>{multi ? partName(part, kind) + " · " + t("参考电量") : t("参考电量")}</strong>
               <div className="bh-bar mt-3">
                 <Input
                   aria-label={t("参考电量")}
@@ -860,9 +888,31 @@ function Session({
                   {t("比对一次")}
                 </Button>
               </div>
-              <p>{t("等电量变化后再输入一次。无法确定时可暂停任务，稍后继续。")}</p>
-            </details>
+              {duplicate && <p role="status">{t("等电量变化后，输入新的百分比，再比对一次。")}</p>}
+            </div>
           )}
+          {!multi && <details open={job.watching || undefined}>
+            <summary>{t("开始窗口比对")}</summary>
+              <p>
+                {t(
+                  "打开厂商软件，让窗口里只显示这台设备的电量。点击后请在 5 秒内切换到它。BatteryHub 将在本机每分钟读取该窗口的电量文字，直到找到唯一匹配或任务结束。",
+                )}
+              </p>
+              <div className="bh-bar">
+                <Button
+                  size="sm"
+                  isDisabled={blocked || !!job.components?.length}
+                  onPress={() => (job.watching ? send("unwatch") : send("watch", { kind }))}
+                >
+                  {job.watching ? t("停止比对") : t("开始窗口比对")}
+                </Button>
+                <span>
+                  {job.references.length
+                    ? t("已比对") + " " + job.references.map((n) => n + "%").join(" / ")
+                    : t("至少需要两次不同的电量读数")}
+                </span>
+              </div>
+          </details>}
         </Card>
       )}
       {method === "ai" && (

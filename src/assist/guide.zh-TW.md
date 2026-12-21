@@ -16,6 +16,8 @@ query.bytes 使用第一組完整請求。query.sequence.offset 是請求序號�
 
 已確認唯讀的交握可在第一條固定指令設 query.initialize=true，預設每輪等待相符確認。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [擷取序號,事件索引] 線索。核對全部變動位元組和 checksumCandidates，不要猜測。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多複製 8 位元組。report 是前序實體報告編號，from 是位元組位置（ID 在 0，from 至少 1），請求目標 offset 至少 2。選用的 echo 必須在所有對應回覆前綴設為萬用字元。選用的 query.checksum 格式同序號校驗，涵蓋全部參數。不可混用被動報告。AI 提交須有 USB 觀察證據，每個參數在完整輪次中至少有三種不同取值，其中一輪與整個範本相符。重播檢查 parameterMismatch。
 
+suggestedSource=observeVendor 建議優先觀察廠商通訊，仍需獨立授權，也不能據此斷定必須傳送指令。canSample=false 時跳過百分比比對，請使用者授權觀察廠商通訊。每輪核對 analysis.latest.status。empty 時在監聽中用廠商軟體連線，requestsOnly 核對回覆選擇，inputOnly 可能是主動回報，unpaired 檢查時序。舊配對不能證明本輪成功。
+
 **跨輪工作階段**。analysis.flows 提供線索。每次連線從交握開始，連續擷取多輪。僅在 initialize 上設定 query.sessionPolls（2 至 1024，含首輪），記憶體僅保留連線和確認回覆，每輪重新讀取電量。重新連線、失敗或到期後重新交握並重設序號。兩輪工作階段需驗證兩組獨立的連續讀數。sequence 和 parameters 可同時使用，寫入位置及回顯位置分別錯開，全部替換後僅用 sequence.checksum 校驗。
 
 **條件查詢**。query.branch={"report":1,"offset":4,"mask":8,"equals":8,"otherwise":[…]} 表示先前回覆的對應位元組與 mask 進行 AND 後等於 equals 時使用 bytes，否則使用完整備用範本。兩者報告 ID、長度、起始序號相同，至少一個固定位元組不同。兩條路徑各驗證至少兩輪，重播核對續讀和分支。

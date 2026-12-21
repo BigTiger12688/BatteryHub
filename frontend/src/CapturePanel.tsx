@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Select, TextField } from "@heroui/react"
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
+import { hasQuery } from "./ReportPlan"
 import { local, type Profile, type Report } from "./multiProfile"
 import { FieldEvidence, LabelHelp, type ReportEvidence, UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
 
@@ -19,6 +20,7 @@ type Device = {
   name: string
   vid: number
   pid: number
+  canSample?: boolean
   reportOptions?: Report[]
   profile: Profile | null
   live?: LiveReports | null
@@ -74,6 +76,7 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
   const [observe, setObserve] = useState(false)
   const ready = device.usb?.available === true && device.usb.reason === "ready"
   const usb = observe && ready
+  const requiresUsb = device.canSample === false && !hasQuery(device.profile)
   useEffect(() => {
     if (!ready) setObserve(false)
   }, [ready])
@@ -130,6 +133,11 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
                 ))}
               </div>
             </CheckboxGroup>
+            {requiresUsb && <p role="status" className="font-medium">{local(
+              "此接口不能直接采样。需要勾选下方的厂商通信，才能采集查询和回复。",
+              "此介面不能直接取樣。請勾選下方的廠商通訊，才能擷取查詢和回覆。",
+              "Direct sampling is unavailable. Enable vendor traffic below to capture requests and replies."
+            )}</p>}
             {device.usb && <UsbConsent capability={device.usb} selected={usb} change={setObserve} refresh={refresh} />}
             <p className="text-xs leading-5 text-muted">{local(
               "允许 AI 主动抓取完整报告，普通采样最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
@@ -139,7 +147,7 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
             <Button autoFocus variant="tertiary" onPress={close}>{t("取消")}</Button>
-            <Button isDisabled={!ids.length || ids.length > 8} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number), usb)}>
+            <Button isDisabled={!ids.length || ids.length > 8 || (requiresUsb && !usb)} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number), usb)}>
               {local("授权本次任务", "授權本次工作", "Allow for this task")}
             </Button>
           </Modal.Footer>
@@ -203,7 +211,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
         <ShieldCheck size={17} aria-hidden />
         <div className="mr-auto">
           <strong>{heading()}</strong>{" · "}
-          {live ? recipientName(live.recipient) : local("可选", "選用", "Optional")}
+          {live ? recipientName(live.recipient) : queryOnly ? local("厂商通信","廠商通訊","Vendor traffic") : local("可选", "選用", "Optional")}
         </div>
         {live ? (
           <Button size="sm" variant="outline" isDisabled={revoking} onPress={revoke}>
@@ -217,11 +225,15 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
         )}
       </div>
       {!live ? (
-        <p>{local(
+        <p>{queryOnly ? local(
+          "仅授权完整报告无法触发设备回复。需由独立的厂商软件发起查询，监听不会替它发送命令。",
+          "僅授權完整報告無法觸發裝置回覆。需由獨立的廠商軟體發起查詢，監聽不會替它傳送指令。",
+          "A report grant cannot trigger a reply. The vendor app must issue its own queries while BatteryHub listens."
+        ) : local(
           "默认只分享候选读数。AI 无法判断电量或充电状态时，可授权它读取所选报告的全部字节。",
           "預設只分享候選讀數。AI 無法判斷電量或充電狀態時，可授權它讀取所選報告的全部位元組。",
           "Only candidate readings are shared by default. If AI cannot identify battery levels or charging status, you can allow it to read the selected reports in full.",
-        )}{device.usb?.available && local(
+        )}{!queryOnly && device.usb?.available && local(
           " 也可单独勾选观察厂商软件的电量查询。", " 也可另外勾選觀察廠商軟體的電量查詢。",
           " You can also opt in to observing battery queries from the vendor app.",
         )}{device.usb?.reason === "missing" && local(
@@ -236,9 +248,9 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
             {options[live.reports[0]] && <code>{collection(options[live.reports[0]])}</code>}
             {live.reports.map((index) => options[index] && <span key={index}>{reportName(options[index])}</span>)}
-            <strong role="status" className="ml-auto tabular-nums text-foreground">
+            {(!queryOnly || !!query) && <strong role="status" className="ml-auto tabular-nums text-foreground">
               {local("剩余组数", "剩餘組數", "Captures left")} {live.remaining} / 24
-            </strong>
+            </strong>}
           </div>
           {live.remaining > 0 && (!queryOnly || !!query) && (
             <div className="flex flex-wrap items-end gap-2">

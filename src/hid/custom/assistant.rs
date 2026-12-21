@@ -263,7 +263,8 @@ impl Inventory {
         }
     }
     fn inspect(&self, pair: Product) -> Value {
-        json!({"name":self.name,"status":self.status,"vid":pair.0,"pid":pair.1,"reports":self.reports})
+        json!({"name":self.name,"status":self.status,"vid":pair.0,"pid":pair.1,"reports":self.reports,
+            "canSample":profile_policy::shared(pair).is_none()})
     }
 }
 

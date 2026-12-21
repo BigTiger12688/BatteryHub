@@ -505,6 +505,10 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
+        "此接口不支持直接采样，请授权观察厂商通信。" => (
+            "observe_vendor",
+            "Skip sample. Inspect live.usb and use usbCapture only with its own grant. Ask for vendor observation if absent.",
+        ),
         "会话轮数须为 2 至 1024 且只能配置在初始化握手上" => (
             "session_polls",
             "Set sessionPolls only on the first initialize command. Use 2 to 1024.",
@@ -877,6 +881,8 @@ fn limited(
         ],
         "sample" | "test" if practice => &["hardwareRead"],
         "inspect" => &[
+            "canSample",
+            "suggestedSource",
             "name",
             "vid",
             "pid",
@@ -892,6 +898,8 @@ fn limited(
             "requiresConfirmation",
         ],
         "status" => &[
+            "canSample",
+            "suggestedSource",
             "remaining",
             "samples",
             "references",

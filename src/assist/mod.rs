@@ -283,6 +283,28 @@ impl Task {
         }
         Ok(())
     }
+    // Recommend a source of evidence, never infer commands or grant access.
+    // A descriptor advertising outputs does not prove a query is required.
+    fn suggested_source(&self) -> &'static str {
+        let sample = &self.draft.sample;
+        let active_channel = reports(&self.draft.target).iter().any(|r| {
+            ["outputIds", "featureIds"]
+                .iter()
+                .any(|key| r[*key].as_array().is_some_and(|ids| !ids.is_empty()))
+        });
+        if !self.draft.profile.is_null() {
+            "review"
+        } else if self.draft.target["canSample"] == false
+            || (active_channel
+                && (sample["truncated"] == true
+                    || sample["fields"].as_array().is_none_or(Vec::is_empty)))
+        {
+            "observeVendor"
+        } else {
+            "compareReports"
+        }
+    }
+
     fn view(&self) -> Value {
         let reason = if self.practice.is_none() && !reports(&self.draft.target).is_empty() {
             custom::usb_status()
@@ -291,10 +313,10 @@ impl Task {
         };
         self.with_live(self.with_exercise(json!({"usb":{"available":reason=="ready","reason":reason},"reportOptions":reports(&self.draft.target), "active":self.created.elapsed()<TTL,"remaining":self.remaining,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
-            "reports":reports(&self.draft.target).len(),
+            "reports":reports(&self.draft.target).len(),"canSample":self.draft.target["canSample"] != false, "suggestedSource":self.suggested_source(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
             "references":self.draft.references.iter().filter(|r|r["component"].as_str().unwrap_or("").is_empty()).map(|r|&r["percent"]).collect::<Vec<_>>(),
-            "componentReferences":self.component_references(),"components":self.draft.components,"componentKind":self.draft.component_kind,
+            "referenceProgress":self.reference_progress(),"componentReferences":self.component_references(),"components":self.draft.components,"componentKind":self.draft.component_kind,
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
             "requiresConfirmation":has_query(&self.draft.profile) && self.test.is_null(),
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
@@ -317,6 +339,7 @@ impl Task {
         } else {
             Value::Null
         };
+        d["suggestedSource"] = json!(self.suggested_source());
         d["guide"] = json!(self.guide);
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
@@ -330,6 +353,9 @@ impl Task {
         self.with_live(self.with_exercise(d))
     }
     fn sample(&mut self, reference: Option<Reference<'_>>) -> Result<Value> {
+        if self.draft.target["canSample"] == false {
+            return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
+        }
         let mut request = self.request();
         if let Some(r) = reference {
             request["percent"] = json!(r.percent);
@@ -801,24 +827,28 @@ fn start(d: Value, resume: bool) -> Result<Value> {
                 json!({"official":true,"percent":auto["percent"],"level":auto["level"],"batteries":auto["batteries"]}),
             );
         }
-        match task.sample(None) {
-            Ok(sample)
-                if sample["truncated"] != true
-                    && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
-            {
-                let hint = json!({
-                    "index": 0,
-                    "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
-                });
-                let check = task
-                    .propose(&hint)
-                    .and_then(|_| task.read(false, &Value::Null));
-                if let Err(e) = check {
-                    task.log(e);
+        if task.draft.target["canSample"] == false {
+            task.log("此接口不支持直接采样，请授权观察厂商通信。");
+        } else {
+            match task.sample(None) {
+                Ok(sample)
+                    if sample["truncated"] != true
+                        && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
+                {
+                    let hint = json!({
+                        "index": 0,
+                        "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
+                    });
+                    let check = task
+                        .propose(&hint)
+                        .and_then(|_| task.read(false, &Value::Null));
+                    if let Err(e) = check {
+                        task.log(e);
+                    }
                 }
+                Ok(_) => {}
+                Err(e) => task.log(e),
             }
-            Ok(_) => {}
-            Err(e) => task.log(e),
         }
     }
     task.save()?;
@@ -958,6 +988,9 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             )?;
         }
         "watch" => {
+            if t.draft.target["canSample"] == false {
+                return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
+            }
             if t.live.is_some() {
                 return Err("请先撤销当前完整报告授权。".into());
             }

@@ -232,6 +232,9 @@ impl Task {
         let selected = selection(&data["reports"])?;
         validate_selection(&self.draft.target, &selected)?;
         let binding = custom::CaptureBinding::bind(self.draft.target.clone(), selected.clone())?;
+        if !binding.can_capture() && usb.is_none() && !super::has_query(&self.draft.profile) {
+            return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
+        }
         self.rotate_access()?;
         self.live = Some(Live {
             binding,

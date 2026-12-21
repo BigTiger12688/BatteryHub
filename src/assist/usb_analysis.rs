@@ -81,11 +81,14 @@ fn changes(g: &Group) -> Vec<usize> {
 pub fn analyze(traces: &[Value]) -> Value {
     let mut groups = BTreeMap::<_, Group>::new();
     let mut labels = BTreeMap::new();
+    let mut latest = Value::Null;
     let (mut incoming, mut outgoing) = (0, 0);
     for trace in traces {
         let Some(seq) = trace["seq"].as_u64() else {
             continue;
         };
+        let (in_before, out_before) = (incoming, outgoing);
+        let mut paired = std::collections::BTreeSet::new();
         labels.insert(seq, trace["label"].as_str().unwrap_or_default());
         let mut last = None;
         let mut seen = BTreeMap::<_, usize>::new();
@@ -130,11 +133,21 @@ pub fn analyze(traces: &[Value]) -> Value {
                 .entry((req.map(|(_, _, k, h)| (k, h)), reply, occurrence))
                 .or_default();
             if let Some((at, index, _, _)) = req {
+                paired.insert(index);
                 group.sent.get_or_insert((seq, index));
                 group.delays.push(time - at);
             }
             group.rows.push((seq, i, time, bytes));
         }
+        let (received, sent) = (incoming - in_before, outgoing - out_before);
+        let status = match (received, sent, paired.len()) {
+            (0, 0, _) => "empty",
+            (0, _, _) => "requestsOnly",
+            (_, 0, _) => "inputOnly",
+            (_, _, 0) => "unpaired",
+            _ => "paired",
+        };
+        latest = json!({"seq":seq,"incoming":received,"outgoing":sent,"pairs":paired.len(),"status":status});
     }
     let mut ranked = groups.into_iter().collect::<Vec<_>>();
     ranked.sort_by_key(|(_, g)| std::cmp::Reverse((g.rows.len(), g.sent.is_some())));
@@ -186,7 +199,7 @@ pub fn analyze(traces: &[Value]) -> Value {
             "changed":changes.iter().take(32).collect::<Vec<_>>(),"fields":candidates}));
     }
     let cycles = cycles::discover(traces, &results);
-    json!({"flows":flows::hints(traces),"dependencies":dependencies::hints(traces),"cycles":cycles,"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
+    json!({"latest":latest,"flows":flows::hints(traces),"dependencies":dependencies::hints(traces),"cycles":cycles,"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
 }
 
 #[cfg(test)]
@@ -194,6 +207,22 @@ mod tests {
     use super::*;
     fn trace(seq: u8, label: &str, reply: &str) -> Value {
         json!({"seq":seq,"label":label,"events":[{"ms":1,"kind":"output","incoming":false,"hex":"0A 17 32"},{"ms":15,"kind":"input","incoming":true,"hex":reply}]})
+    }
+    #[test]
+    fn latest_capture_does_not_inherit_old_pairs() {
+        let first = trace(1, "", "01 02 03");
+        for (events, status) in [
+            (json!([]), "empty"),
+            (json!([first["events"][0]]), "requestsOnly"),
+            (json!([first["events"][1]]), "inputOnly"),
+            (json!([first["events"][1], first["events"][0]]), "unpaired"),
+            (first["events"].clone(), "paired"),
+        ] {
+            let stats = analyze(&[first.clone(), json!({"seq":2,"events":events})]);
+            assert_eq!(stats["latest"]["status"], status);
+            assert_eq!(stats["latest"]["pairs"], usize::from(status == "paired"));
+            assert!(stats["pairs"].as_u64().unwrap() >= 1);
+        }
     }
     #[test]
     fn changed_fields_need_independent_references() {

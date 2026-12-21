@@ -1,6 +1,7 @@
 // Exact messages from the desktop, assistant, AI provider, device rules and updater.
 // Device names, model output and arbitrary diagnostic text are not translation keys.
 export const runtimeLabels: Record<string, string> = {
+  "此接口不支持直接采样，请授权观察厂商通信。": "Direct sampling is unavailable. Authorize vendor traffic observation to capture reports.",
   "请采集完整会话并验证续读、递增序号及每条条件分支，每条分支至少出现两次。": "Capture complete sessions. Verify continuation, counters and at least two polls for each branch.",
   "会话轮数须为 2 至 1024 且只能配置在初始化握手上": "Set 2–1024 polls on the initialization command only.",
   "动态分段需要独立的 Input 查询和有效的序号、长度及结束标记": "Use a separate Input query with valid index, length and termination fields.",

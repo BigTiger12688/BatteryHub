@@ -24,7 +24,9 @@ export type ReportEvidence = {
     }[]
   }[]
 }
+type Latest = Counts & { seq: number; status: "empty" | "requestsOnly" | "inputOnly" | "unpaired" | "paired" }
 type Evidence = Counts & {
+  latest?: Latest | null
   repeated: number
   sequences?: {sequence: { offset: number; echo: number; checksum?: {type: string} };trace: number}[]
   next: "sequence" | "openPage" | "checkReports" | "repeat" | "changeState" | "verify"
@@ -258,6 +260,19 @@ function nextStep(next: Evidence["next"]) {
   }
 }
 
+function captureHint(status: Latest["status"]) {
+  switch (status) {
+    case "empty": return local(
+      "本轮没有匹配的收发记录。先开始监听，再让厂商软件或网页连接设备。确认它能显示实时电量。只有 BatteryHub 在运行时，监听不会主动发出查询。",
+      "本輪沒有相符的收發紀錄。先開始監聽，再讓廠商軟體或網頁連接裝置。確認能顯示即時電量。只有 BatteryHub 執行時，監聽不會主動發出查詢。",
+      "No matching traffic this time. Start listening before connecting in the vendor app or website. Check that it shows live readings. Listening alone sends no queries.")
+    case "requestsOnly": return nextStep("checkReports")
+    case "inputOnly": return local("仅收到上报。设备可能主动推送，请让 AI 比较不同状态下的报告。","僅收到回報。裝置可能主動推送，請讓 AI 比較不同狀態的報告。","Only incoming reports. The device may push data. Compare reports under different conditions.")
+    case "unpaired": return local("收发记录没有按时序配对。请核对接口，并从厂商软件连接设备前开始监听。","收發紀錄未依時序配對。請核對介面，並從廠商軟體連接裝置前開始監聽。","No timed request/reply pairs. Verify the interface and start listening before the vendor app connects.")
+    case "paired": return local("已找到可能的请求与回复，还需要对照实际电量。","已找到可能的請求與回覆，還需要比對實際電量。","Possible pairs found. Check them against independent battery readings.")
+  }
+}
+
 function TrafficCounts({ data }: { data?: Counts }) {
   return <dl className="grid grid-cols-3 gap-2 rounded-xl bg-surface-secondary p-4 text-center">
     {[local("发送", "傳送", "Sent"), local("接收", "接收", "Received"), local("可能的配对", "可能的配對", "Possible pairs")].map((title, i) =>
@@ -295,6 +310,9 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
   return (
     <div className="space-y-2 border-t border-separator pt-3">
       <div className="bh-bar">
+        {!running && usb.remaining > 0 && <Button size="sm" isDisabled={!ready} onPress={() => {show(true);start()}}>
+          {listen}
+        </Button>}
         <Button size="sm" variant="secondary" onPress={() => {
           setBaseline(usb.traces.length ? usb.traces.length - 1 : 0)
           show(true)
@@ -304,7 +322,8 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
         <span className="tabular-nums">{local("剩余次数", "剩餘次數", "Sessions left")} {usb.remaining} / 6</span>
         {running && <Button size="sm" variant="ghost" onPress={stop} isDisabled={starting}>{end}</Button>}
       </div>
-      <p>{local("打开厂商软件，正常查看电量即可。", "開啟廠商軟體，正常查看電量即可。", "Open the vendor app and view the battery level as usual.")}</p>
+      {!running && result?.latest ? <p role="status">#{result.latest.seq} · {captureHint(result.latest.status)}</p>
+        : <p>{local("先开始监听，再在厂商软件或网页中连接设备、查看电量。", "先開始監聽，再於廠商軟體或網頁連接裝置、查看電量。", "Start listening before connecting in the vendor app or website and checking the battery.")}</p>}
       <Modal.Backdrop isOpen={open} onOpenChange={show}>
         <Modal.Container scroll="inside">
           <Modal.Dialog className="max-w-md">
@@ -323,9 +342,16 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
               ) : finished && usb.error ? <p role="alert">{localizeMessage(usb.error)}</p>
                 : finished && result ? (
                   <>
+                    {result.latest && <>
+                      <div className="font-medium">{local("本轮记录","本輪紀錄","Latest capture")} · #{result.latest.seq}</div>
+                      <TrafficCounts data={result.latest} />
+                      {result.latest.status !== "paired" && <p>{captureHint(result.latest.status)}</p>}
+                    </>}
+                    {(!result.latest || usb.traces.length > 1) && <>
                     <div className="font-medium">{local("全部记录", "全部紀錄", "All captures")} · {usb.traces.length}</div>
                     <TrafficCounts data={result} />
-                    <p>{nextStep(result.next)}</p>
+                    </>}
+                    {(!result.latest || result.latest.status === "paired") && <p>{nextStep(result.next)}</p>}
                     {result.sequences?.map(({sequence:s,trace},i)=><p key={i} className="text-xs text-muted">
                       #{trace} · {local("序号候选", "序號候選", "Possible counter")} · OUT #{s.offset} → IN #{s.echo} {s.checksum?.type}
                     </p>)}

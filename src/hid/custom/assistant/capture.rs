@@ -407,7 +407,18 @@ impl CaptureBinding {
         bounded_for(budget, move |api| {
             let _sampling = Sampling::start(grant.pair)?;
             // Exclude BatteryHub's own requests from the vendor evidence.
-            let _pause = profile_policy::pause(grant.pair)?;
+            // A built-in poll may be finishing when the user starts a trace.
+            // Let it finish before listening so it cannot contaminate evidence.
+            let wait_until = Instant::now() + Duration::from_millis(1100);
+            let _pause = loop {
+                match profile_policy::pause(grant.pair) {
+                    Ok(guard) => break guard,
+                    Err(_) if Instant::now() < wait_until && !cancelled.load(Ordering::Acquire) => {
+                        std::thread::sleep(Duration::from_millis(25))
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             let (interface, permits) = grant.usb_scope(api)?;
             if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
                 return Err("USB 采集已取消。".into());
@@ -501,6 +512,7 @@ mod tests {
         let api = HidApi::new().unwrap();
         let pair = (0x3547, 0x0411);
         let target = Inventory::find(&api, pair).unwrap().inspect(pair);
+        assert_eq!(target["canSample"], false);
         let i = target["reports"]
             .as_array()
             .unwrap()

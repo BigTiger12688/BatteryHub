@@ -174,6 +174,8 @@ Use Advanced to review or edit existing rules. Under My rules, select Copy profi
 
 ## Compare readings
 
+For devices reporting a percentage directly, open the local comparison below the AI options. A single reading can narrow down fields but cannot reveal a query. Compare again after the level changes. BatteryHub tests a unique match. If direct sampling is unavailable, select an AI and authorize vendor traffic. Start listening before connecting in the vendor app. Check the latest capture counts separately from the totals.
+
 A **reference level** is the current percentage you can independently verify in the manufacturer’s app or on the device. BatteryHub reads data from the device at the same time and looks for a field that changes along with that percentage. If the device shows only bars or text, choose the matching reading type in Advanced. Do not convert it to a percentage.
 
 ### Choose which parts to compare

@@ -908,6 +908,8 @@ fn usb_task() -> Value {
 fn query_only_receivers_can_share_reviewed_replies_and_observe_usb_without_passive_reads() {
     for allow_usb in [false, true] {
         let mut task = if allow_usb { usb_task() } else { vendor_task() };
+        task["canSample"] = json!(false);
+        task["suggestedSource"] = json!("observeVendor");
         task["live"]["canCapture"] = json!(false);
         task["live"]["captures"] = json!([{"seq":1,"source":"query","reports":[1],"label":"desktop trial","hex":["09 EA 29 00 21"]}]);
         let (answer, seen) = mock_context(
@@ -924,6 +926,8 @@ fn query_only_receivers_can_share_reviewed_replies_and_observe_usb_without_passi
         assert_eq!(has("usbCapture"), allow_usb);
         let context: Value =
             serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(context["canSample"], false);
+        assert_eq!(context["suggestedSource"], "observeVendor");
         assert_eq!(context["live"]["canCapture"], false);
         assert_eq!(context["live"]["captures"][0]["source"], "query");
         assert_eq!(context["live"]["usb"].is_object(), allow_usb);

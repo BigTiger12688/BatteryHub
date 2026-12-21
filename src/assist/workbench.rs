@@ -262,6 +262,13 @@ impl Task {
         self.combine(&self.draft.components, &sources, None, None)
             .ok()
     }
+    // Desktop progress never needs the report bytes or field positions.
+    pub(super) fn reference_progress(&self) -> Vec<Value> {
+        self.evidence_groups().into_iter().map(|group| {
+            json!({"name":group.name,"state":group.state(),"matches":group.sources.len()})
+        }).collect()
+    }
+
     pub(super) fn candidates(&self) -> Value {
         let groups = self
             .evidence_groups()
@@ -547,6 +554,26 @@ mod tests {
     use super::*;
     use crate::assist::{Draft, tool_args};
 
+    #[test]
+    fn unknown_receiver_routes_by_evidence_without_a_product_table() {
+        let mut t = target();
+        t.draft.target = json!({"name":"Unlisted","vid":41388,"pid":201,"reports":[{"type":"input","reportId":13,"length":24}]});
+        t.draft.sample = json!({"fields":[],"reportsRead":0});
+        assert_eq!(t.suggested_source(), "compareReports");
+        t.draft.target["reports"][0]["outputIds"] = json!([13]);
+        assert_eq!(t.inspect()["suggestedSource"], "observeVendor");
+        assert!(!t.has_usb());
+        t.draft.sample = json!({"fields":[{"percent":61}],"reportsRead":1});
+        assert_eq!(t.suggested_source(), "compareReports");
+        t.draft.sample["truncated"] = json!(true);
+        assert_eq!(t.suggested_source(), "observeVendor");
+        t.draft.target["reports"][0]["outputIds"] = json!([]);
+        t.draft.target["reports"][0]["featureIds"] = json!([27]);
+        assert_eq!(t.suggested_source(), "observeVendor");
+        t.draft.profile = json!({"name":"Example"});
+        assert_eq!(t.suggested_source(), "review");
+    }
+
     fn target() -> Task {
         let p: Value =
             serde_json::from_str(include_str!("../../docs/custom-device.earbuds.json")).unwrap();
@@ -819,6 +846,13 @@ mod tests {
         assert!(
             task.matched().is_none(),
             "removed part must not inherit stale data"
+        );
+        assert_eq!(
+            task.reference_progress(),
+            vec![
+                json!({"name":"Case","state":"needsChange","matches":1}),
+                json!({"name":"Left","state":"unique","matches":1})
+            ]
         );
         assert_eq!(task.candidates()["groups"][0]["state"], "needsChange");
         assert_eq!(task.candidates()["groups"][1]["state"], "unique");
