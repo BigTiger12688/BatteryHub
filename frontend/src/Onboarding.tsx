@@ -637,7 +637,7 @@ function Session({
         </div>
         {job.watching && <p role="status">{t("正在比对")}</p>}
         <Feedback message={localizeMessage(job.log.at(-1) ?? "")} />
-        {!!job.tested?.batteries?.length && <PartLevels cells={job.tested.batteries} />}
+        {!!job.tested?.batteries?.length && <PartLevels kind={kind} cells={job.tested.batteries} />}
         {!!job.profile && (
           <>
             <p>{localizeMessage(job.evidence)}</p>
@@ -797,7 +797,7 @@ function Session({
                       input("")
                     }}
                   >
-                    {partName(name)}
+                    {partName(name, kind)}
                     {job.componentReferences
                       ?.filter((item) => item.name === name)
                       .map((item) => item.percent + "%")
@@ -832,7 +832,7 @@ function Session({
           {!job.watching && (
             <details key={multi ? "multi" : "single"} open={multi || !!job.components?.length}>
               <summary>
-                {multi ? partName(part) + " · " + t("参考电量") : t("从手机或设备屏幕看到电量？")}
+                {multi ? partName(part, kind) + " · " + t("参考电量") : t("从手机或设备屏幕看到电量？")}
               </summary>
               <p className="mt-2">{referenceHint()}</p>
               <div className="bh-bar mt-3">

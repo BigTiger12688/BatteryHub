@@ -84,7 +84,8 @@ function color(d: Device, low: number) {
 function connectionName(via: string) {
   return via.replace("2.4 GHz receiver", () => t("2.4 GHz 接收器"))
 }
-function cellName(name: string) {
+function cellName(name: string, kind: string) {
+  if (kind !== "headset") return name
   return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
 }
 function Connection({ d }: { d: Device }) {
@@ -98,12 +99,12 @@ function Connection({ d }: { d: Device }) {
 }
 function Cells({ d, percent = true, compact = false }: { d: Device; percent?: boolean; compact?: boolean }) {
   const all = d.batteries ?? []
-  const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name).length > 9))
+  const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name, d.kind).length > 9))
   const lowest = all.find((c) => c.online && c.percent === d.percent && (c.level ?? "") === d.level && c.charging === d.charging)
     ?? all.find((c) => c.online)
     ?? all[0]
   const shown = summary ? [lowest] : all
-  const title = summary ? all.map((cell) => cellName(cell.name) + " " +
+  const title = summary ? all.map((cell) => cellName(cell.name, d.kind) + " " +
     (!cell.online ? t("离线") : percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell))).join(" · ") : undefined
   return (
     <span className={summary ? "cells cells-summary" : "cells"} title={title}>
@@ -111,7 +112,7 @@ function Cells({ d, percent = true, compact = false }: { d: Device; percent?: bo
         const linked = cell.online && d.connected
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
-            <span className="cell-name" title={cellName(cell.name)}>{cellName(cell.name)}</span>{" "}
+            <span className="cell-name" title={cellName(cell.name, d.kind)}>{cellName(cell.name, d.kind)}</span>{" "}
             <b>{linked ? (percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell)) : t("离线")}</b>
             {linked && cell.full && !cell.charging && (!cell.level ? cell.percent !== 100 : cell.level !== "Full") && <Check size={12} aria-label={t("已充满")} />}
             {linked && cell.charging && (
@@ -490,7 +491,7 @@ export function Details({
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
                     {d.batteries?.map((cell) => (
                       <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]" key={cell.name}>
-                        <strong>{cellName(cell.name)}</strong>
+                        <strong>{cellName(cell.name, d.kind)}</strong>
                         {cell.online && d.connected ? (
                           <div className="flex flex-wrap gap-2 items-center">
                             {cell.muted && (

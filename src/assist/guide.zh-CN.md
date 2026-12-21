@@ -15,8 +15,8 @@
 query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
 
 1. 先用已有的 inspect 数据，按需查 status 和 schema。先看 notes 中的协议依据和脱敏样例，再核对 candidate、evidence 和 tested。已有候选或试读时优先复核，避免重复提交。保留 componentKind、components 名称和顺序，可在同一 HID 接口上组合 1 到 8 个部件。通用 ruleExample 只示范格式。
-2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index、template 的 offsets 和 compose 仅适用于已确认的百分比字段。
-3. 其他单位用完整 profile。单个部件也在 source.batteries[] 设置 scale。percent 为实测百分比，bars 保留格数，state 用 states 映射离散码，estimate 仅限有依据的线性估算。保留 2/4、Low、~42% 的原意。电压未标定、状态码含义不明时不要猜。
+2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index 和 compose 仅适用于已确认的百分比字段。
+3. 其他单位用完整 profile 或 template.fields。单个部件也在 source.batteries[] 设置 scale。percent 为实测百分比，bars 保留格数，state 用 states 映射离散码，estimate 仅限有依据的线性估算。保留 2/4、Low、~42% 的原意。电压未标定、状态码含义不明时不要猜。 template 可按 components 和 offsets 的顺序提供等长的 fields 数组，每项设置 mask、min、max、encoding、scale、states、status 或独立标志。格数必须填写实际范围。不得根据部件名称推断设备类型、协议或字节位置。
 4. 独立核对工作状态。用 status 的 offset、mask、states 解析状态码，先掩码再右移。也可改用独立的 online、charge、full 位，两种方式互斥，均可另配 mute。最高档不证明充满。在线 0 有效，休眠、离线、错误、未知、未映射或 -1 均无有效电量。
 5. 跨报告时 source 是第 0 份，source.reports 按需追加 1 到 7 份，只填 type、reportId、length 和必要的 prefix、query。全部来自同一设备和接口，每份都要用到。部件的 report 默认 0，状态或标志可用自己的 report 覆盖部件来源。template.reportIndices 与 offsets 等长，按部件顺序填 inspect.reports 索引，首项等于 template.report。compose 自动分配配置内的报告编号。
 6. 只依据可靠协议或经重复抓取及对照验证的读数配置厂商电量查询 query，禁止尝试未知指令。query.type 为 output 或 feature，query.bytes 需含 ID 和补零，核对 outputIds、outputLength 或 featureIds、featureLength。每个回包需有不含 ID 的非空 prefix。完全相同的请求可共用一次发送，用 ID 或前缀区分 input 回包。独立查询 timeoutMs 合计最多 1400。

@@ -13,13 +13,27 @@ type Readout = { reading: Reading; release: number }
 type Sample = {
   result?: Readout
   failure?: string
-  reference: string
+  references: string[]
   verdict: "match" | "mismatch" | "failed" | "unknown"
 }
 const api = <T,>(action: string, data: object) => call<T>("profiles", { action, data })
 const hex = (n: number) => n.toString(16).padStart(4, "0").toUpperCase()
 const pair = (p: Profile) => hex(p.source.vid) + ":" + hex(p.source.pid)
 const MAX = 65536
+const MAX_SAMPLES = 32
+const cellsOf = (r: Reading) => r.batteries?.length ? r.batteries : [{ ...r, online: true }]
+// Named readings can omit an empty status code yet still carry independent flags.
+const hasValue = (cell?: { online: boolean; level?: string; percent: number }) =>
+  !!cell?.online && (!!cell.level || (Number.isInteger(cell.percent) && cell.percent >= 0 && cell.percent <= 100))
+const covered = (samples: Sample[], count: number) =>
+  samples.length > 0 && samples.every((s) => s.verdict === "match") &&
+  Array.from({ length: count }, (_, i) =>
+    samples.some((s) => {
+      const cell = s.result && cellsOf(s.result.reading)[i]
+      return hasValue(cell)
+    }),
+  ).every(Boolean)
+
 function failureCode(error: unknown) {
   const reason = String(error)
   if (reason.includes("超时")) return "timeout"
@@ -50,25 +64,25 @@ function evidence(version: string, issue: number, c: Candidate, samples: Sample[
       version,
       device: pair(c.profile),
       fingerprint: c.fingerprint,
-      samples: samples.map(({ result, reference, verdict, failure }) => {
+      samples: samples.map(({ result, references, verdict, failure }) => {
         if (!result) return { verdict, failure }
         const { release, reading: r } = result
-        const cells = r.batteries?.length ? r.batteries : [{ ...r, online: true }]
+        const cells = cellsOf(r)
         return {
           verdict,
-          reference: reference.trim(),
+          ...(cells.length === 1 ? { reference: references[0].trim() } : { references: references.map((v) => v.trim()) }),
           release,
           cells: cells.map((cell) => ({
-            value: cell.online && cell.percent >= 0 ? cell.level || cell.percent + "%" : null,
+            value: hasValue(cell) ? cell.level || cell.percent + "%" : null,
             charging: cell.charging,
             online: cell.online,
-            ...("status" in cell && { status: cell.status, full: cell.full, muted: cell.muted }),
+            ...("muted" in cell && { status: cell.status, full: cell.full, muted: cell.muted }),
           })),
         }
       }),
     },
     null,
-    2,
+    samples.length * (c.profile.source.batteries?.length ?? 1) > 32 ? 0 : 2,
   )
 }
 export function DeviceTrial({ version, back, close }: { version: string; back: () => void; close: () => void }) {
@@ -88,7 +102,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
   const release = samples.find((s) => s.result)?.result?.release
   const current = samples.at(-1)
   const report = candidate ? evidence(version, id, candidate, samples) : ""
-  const matches = !!samples.length && samples.every((s) => s.verdict === "match")
+  const matches = covered(samples, candidate?.profile.source.batteries?.length ?? 1)
   async function run(task: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
@@ -122,9 +136,9 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
           confirm: true,
           confirmQuery: review,
         })
-        record((old) => [...old, { result, reference: "", verdict: "unknown" }])
+        record((old) => [...old, { result, references: cellsOf(result.reading).map(() => ""), verdict: "unknown" }])
       } catch (e) {
-        record((old) => [...old, { reference: "", verdict: "failed", failure: failureCode(e) }])
+        record((old) => [...old, { references: [], verdict: "failed", failure: failureCode(e) }])
         throw e
       }
     })
@@ -265,7 +279,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                         <div className="rounded-xl bg-surface-secondary p-3" role="status">
                           <div className="flex flex-wrap justify-between gap-2">
                             <span>
-                              {t("实机读数")} · {samples.length}/8
+                              {t("实机读数")} · {samples.length}/{MAX_SAMPLES}
                             </span>
                             <strong>{formatReading(current.result.reading)}</strong>
                           </div>
@@ -273,7 +287,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                             <div key={i} className="mt-1 flex flex-wrap justify-between gap-2">
                               <span className="break-all">{cell.name}</span>
                               <span>
-                                {cell.online && cell.percent >= 0 && formatReading(cell)} {formatCellStatus(cell)}
+                                {hasValue(cell) && formatReading(cell)} {formatCellStatus(cell)} {cell.muted && t("已静音")}
                               </span>
                             </div>
                           ))}
@@ -281,16 +295,25 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                             <p>{current.result.reading.charging ? t("充电中") : t("未充电")}</p>
                           )}
                         </div>
-                        <label htmlFor="trial-ref">{t("参考电量")}</label>
-                        <Input
-                          id="trial-ref"
-                          value={current.reference}
-                          maxLength={100}
-                          className="w-full"
-                          disabled={busy}
-                          placeholder="72% · L 75% / R 68% · 3/4"
-                          onChange={(e) => adjust({ reference: e.target.value, verdict: "unknown" })}
-                        />
+                        {current.references.map((value, index) => (
+                          <div className="grid min-w-0 gap-1.5" key={index}>
+                            <label htmlFor={"trial-ref-" + index} className="break-words">
+                              {t("参考电量")}{current.references.length > 1 && " · " + candidate.profile.source.batteries?.[index].name}
+                            </label>
+                            <Input
+                              id={"trial-ref-" + index}
+                              value={value}
+                              maxLength={100}
+                              className="w-full"
+                              disabled={busy}
+                              placeholder={"72% · 3/4 · " + t("电量低") + " · " + t("离线")}
+                              onChange={(e) => adjust({
+                                references: current.references.map((r, i) => i === index ? e.target.value : r),
+                                verdict: "unknown",
+                              })}
+                            />
+                          </div>
+                        ))}
                         <div className="flex flex-wrap gap-2">
                           {(["match", "mismatch"] as const).map((v) => (
                             <Button
@@ -298,7 +321,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                               size="sm"
                               variant={current.verdict === v ? "primary" : "secondary"}
                               aria-pressed={current.verdict === v}
-                              isDisabled={busy || (v === "match" && !current.reference.trim())}
+                              isDisabled={busy || (v === "match" && current.references.some((r) => !r.trim()))}
                               onPress={() => adjust({ verdict: current.verdict === v ? "unknown" : v })}
                             >
                               {current.verdict === v && <Check size={14} />}
@@ -312,14 +335,16 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                       <>
                         <details>
                           <summary className="cursor-pointer font-medium">
-                            {t("测试反馈")} · {samples.length}/8
+                            {t("测试反馈")} · {samples.length}/{MAX_SAMPLES}
                           </summary>
                           <ol className="mt-2 grid gap-2">
                             {samples.map((s, i) => (
-                              <li key={i} className="flex flex-wrap items-center gap-2 text-xs">
+                              <li key={i} className="flex flex-wrap items-center gap-2 break-words text-xs">
                                 <strong>#{i + 1}</strong>
-                                <span>{s.result ? formatReading(s.result.reading) : s.failure}</span>
-                                <span className="min-w-0 flex-1 break-all">{s.reference}</span>
+                                <span>{s.result ? (s.result.reading.batteries?.map((cell) =>
+                                  [cell.name, hasValue(cell) && formatReading(cell), formatCellStatus(cell), cell.muted && t("已静音")]
+                                    .filter(Boolean).join(" ")).join(" · ") || formatReading(s.result.reading)) : s.failure}</span>
+                                <span className="min-w-0 flex-1 break-all">{s.references.join(" · ")}</span>
                                 <span>
                                   {s.verdict === "match" ? t("一致") : s.verdict === "mismatch" ? t("不一致") : ""}
                                 </span>
@@ -418,7 +443,7 @@ export function DeviceTrial({ version, back, close }: { version: string; back: (
                   )}
                   <Button
                     size="sm"
-                    isDisabled={busy || samples.length >= 8}
+                    isDisabled={busy || samples.length >= MAX_SAMPLES}
                     onPress={() => (hasQuery(candidate.profile) ? confirm(true) : read())}
                   >
                     {hasQuery(candidate.profile) ? t("核对查询并试读") : t("读取一次")}

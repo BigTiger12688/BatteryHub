@@ -24,10 +24,13 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
   const device = rows[Number(selected)]
   const [kind, setKind] = useState<string | null>(null)
   const category = kind ?? kindHint(model)
-  const info = device?.ids
-    ? device.info
+  // Descriptor usages describe a USB collection, not necessarily the product.
+  // Never attach the receiver's identifiers to a direct Bluetooth request.
+  const sameBus = !!device && (connection === "Bluetooth") === (device.connection === "Bluetooth")
+  const info = sameBus && device?.ids
+    ? device.info + "\nDevice type: " + category
     : ["BatteryHub " + version + " · Windows", "Type: " + category,
-        device ? "Bluetooth device without HID metadata" : "Manual entry · HID metadata unavailable"].join("\n")
+        connection === "Bluetooth" ? "Bluetooth device without HID metadata" : "Manual entry · HID metadata unavailable"].join("\n")
   function choose(key: string, options: Candidate[]) {
     const item = options[Number(key)]
     select(key)
@@ -113,7 +116,7 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
                     options={[["Other",t("其他")],["Bluetooth","Bluetooth"],["2.4 GHz","2.4 GHz"],["USB HID","USB HID"]]} />
                 </div>
               </div>
-              {!device?.ids && !loading && (
+              {!loading && (
                 <div>
                   <div className="mb-2 text-sm font-medium">{t("设备类型")}</div>
                   <Choice wide label={t("设备类型")} value={category} set={setKind}

@@ -1,7 +1,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
-import {classify, parse, candidatePatch, triage} from "./device-request.mjs"
+import {classify, parse, candidatePatch, triage, response} from "./device-request.mjs"
 
 const keyboard = "if0 0001:0006 9/2/0"
 const sonix = "if2 FF60:0061 33/33/0"
@@ -59,4 +59,26 @@ test("edited requests update one bot comment, group same IDs, and preserve human
   await triage(input)
   assert.equal(comments.length,1)
   assert.deepEqual(issue.labels.map(l=>l.name).sort(),["bug","device-request","device:1234-5678","status:needs-capture"])
+})
+
+test("triage separates transport, category, standard power and hardware revisions",()=>{
+  const id="342D:BEEF"
+  for (const info of ["HID release: 0010, 0012","Device type: mouse","Device type: gamepad"]) {
+    const issue=body(id,sonix+"\n"+info)
+    assert.equal(classify(issue).status,"needs-review")
+    assert.throws(()=>candidatePatch(issue))
+  }
+  assert.equal(classify(body(id,sonix+"\nHID release: 0012\nDevice type: keyboard")).status,"pid-add")
+  assert.equal(classify(body(id,sonix+"\nif3 0085:0065 8/0/0")).status,"standard")
+  assert.equal(classify(body("1234:5678","if1 FF02:0002 17/17/0\n+ 1 more")).status,"needs-review")
+  assert.equal(classify("Example\nBluetooth\nType: gamepad").status,"bluetooth")
+  assert.equal(classify(body(id,sonix,"BLE")).status,"bluetooth")
+})
+
+test("direct Bluetooth does not inherit a receiver issue label or a USB trial",()=>{
+  const result=classify(body("342D:BEEF",sonix,"Bluetooth"))
+  const reply=response(result)
+  assert.deepEqual(reply.labels,["device-request","status:bluetooth"])
+  assert.doesNotMatch(reply.body,/Try a proposed profile|342D:BEEF/)
+  assert.match(response(classify(body("1234:5678",sonix))).body,/Try a proposed profile/)
 })

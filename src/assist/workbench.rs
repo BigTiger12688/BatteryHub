@@ -95,25 +95,6 @@ pub(super) fn unique(refs: &[Value]) -> Option<Value> {
     Evidence::group("", refs).unique()
 }
 
-fn group_kind(names: &[String]) -> Option<&'static str> {
-    if names.is_empty() {
-        return None;
-    }
-    if names
-        .iter()
-        .all(|n| matches!(n.as_str(), "Left" | "Right" | "Case"))
-    {
-        Some("headset")
-    } else if names.iter().all(|n| {
-        n.strip_prefix("TX")
-            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
-    }) {
-        Some("microphone")
-    } else {
-        None
-    }
-}
-
 fn check_names(names: &[String]) -> Result<()> {
     if !(1..=8).contains(&names.len())
         || names.iter().enumerate().any(|(i, n)| {
@@ -204,7 +185,13 @@ impl Task {
                 .collect()
         }
     }
-    fn combine(&self, names: &[String], sources: &[Value], kind: Option<&str>) -> Result<Value> {
+    fn combine(
+        &self,
+        names: &[String],
+        sources: &[Value],
+        kind: Option<&str>,
+        fields: Option<&[Value]>,
+    ) -> Result<Value> {
         let Some(first) = sources.first() else {
             return Err("没有可比对的报告".into());
         };
@@ -227,7 +214,7 @@ impl Task {
             // descriptor indices. Reuse one slot for fields on the same report.
             let mut slots = vec![first];
             let mut cells = Vec::new();
-            for (name, source) in names.iter().zip(sources) {
+            for (i, (name, source)) in names.iter().zip(sources).enumerate() {
                 let index = slots
                     .iter()
                     .position(|r| same_report(source, r))
@@ -239,6 +226,13 @@ impl Task {
                     "min":source["min"],"max":source["max"]});
                 if index != 0 {
                     cell["report"] = json!(index);
+                }
+                if let Some(overrides) = fields {
+                    let values = overrides
+                        .get(i)
+                        .and_then(Value::as_object)
+                        .ok_or("请选择设备部件")?;
+                    cell.as_object_mut().unwrap().extend(values.clone());
                 }
                 cells.push(cell);
             }
@@ -255,15 +249,8 @@ impl Task {
             }
         }
         let selected = kind.or(self.draft.component_kind.as_deref());
-        let mut p = field_profile(&self.draft.target, &src, selected);
-        // Generic labels like Left or TX1 must never override the chosen kind
-        // or a known device type. Retain label hints for untyped receivers.
-        if selected.is_none()
-            && p["kind"] == "other"
-            && let Some(k) = group_kind(names)
-        {
-            p["kind"] = json!(k)
-        }
+        // Component labels describe positions, not the device category.
+        let p = field_profile(&self.draft.target, &src, selected);
         self.validated(&json!({"profile":p}))
     }
     pub(super) fn matched(&self) -> Option<Value> {
@@ -272,7 +259,8 @@ impl Task {
             .iter()
             .map(Evidence::unique)
             .collect::<Option<Vec<_>>>()?;
-        self.combine(&self.draft.components, &sources, None).ok()
+        self.combine(&self.draft.components, &sources, None, None)
+            .ok()
     }
     pub(super) fn candidates(&self) -> Value {
         let groups = self
@@ -307,27 +295,21 @@ impl Task {
         json!({"hasPrevious":old.is_some(),"fields":changes,"truncated":self.previous["truncated"]==true || self.draft.sample["truncated"]==true})
     }
     pub(super) fn template(&self, args: &Value) -> Result<Value> {
+        if !super::tools::tool_args("template", args) {
+            return Err("工具参数超出范围".into());
+        }
         let r = reports(&self.draft.target)
             .get(position(&args["report"])?)
             .ok_or("候选字段不存在")?;
-        let names: Vec<String> = match (args.get("components"), args.get("layout")) {
-            (Some(value), None) => {
-                let names: Vec<String> =
-                    serde_json::from_value(value.clone()).map_err(|_| "请选择设备部件")?;
-                check_names(&names)?;
-                names
-            }
-            (None, None) => vec![],
-            // Compatibility with prompts saved before arbitrary part lists.
-            (None, Some(layout)) => match layout.as_str() {
-                Some("single") => vec![],
-                Some("earbuds") => vec!["Left".into(), "Right".into()],
-                Some("earbudsCase") => vec!["Left".into(), "Right".into(), "Case".into()],
-                Some("dualMic") => vec!["TX1".into(), "TX2".into()],
-                _ => return Err("请选择设备部件".into()),
-            },
-            _ => return Err("请选择设备部件".into()),
+        let names = if let Some(value) = args.get("components") {
+            let names: Vec<String> =
+                serde_json::from_value(value.clone()).map_err(|_| "请选择设备部件")?;
+            check_names(&names)?;
+            names
+        } else {
+            vec![]
         };
+        let fields = args["fields"].as_array().map(Vec::as_slice);
         let offsets = args["offsets"].as_array().ok_or("请选择设备部件")?;
         if names.len().max(1) != offsets.len() {
             return Err("请选择设备部件".into());
@@ -360,7 +342,7 @@ impl Task {
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(
-            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?)?}),
+            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?,fields)?}),
         )
     }
     pub(super) fn compose(&self, args: &Value) -> Result<Value> {
@@ -381,7 +363,7 @@ impl Task {
             sources.push(field["source"].clone());
         }
         Ok(
-            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?)?}),
+            json!({"verified":false,"profile":self.combine(&names,&sources,super::tools::part_kind(args)?,None)?}),
         )
     }
     pub(super) fn audit(&self) -> Value {
@@ -586,6 +568,47 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn arbitrary_parts_and_mixed_units_on_distinct_reports() {
+        let mut t = target();
+        t.draft.target = json!({"name":"Workshop pack","vid":4660,"pid":43981,"reports":[
+            {"type":"feature","vid":4660,"pid":43981,"usagePage":65311,"usage":7,"reportId":32,"length":7},
+            {"type":"input","vid":4660,"pid":43981,"usagePage":65311,"usage":7,"reportId":18,"length":6}
+        ]});
+        let args = json!({"report":0,"reportIndices":[0,1,1],"offsets":[1,2,3],
+        "components":["Left","Right","Spare"],"kind":"other","fields":[
+            {"scale":"bars","mask":7,"max":4,"charge":{"report":1,"offset":4,"mask":1}},
+            {"scale":"state","mask":3,"max":3,"states":[{"raw":0,"label":"normal"},{"raw":3,"label":"low"}]},
+            {"online":{"report":0,"offset":4,"mask":2}}
+        ]});
+        let built = t.template(&args).unwrap();
+        assert_eq!(built["profile"]["kind"], "other");
+        assert_eq!(built["verified"], false);
+        let result = custom::command(
+            "preview",
+            json!({"profile":built["profile"],
+            "packet":["20 03 00 00 02 00 00","12 00 03 4D 01 00"]}),
+        )
+        .unwrap();
+        assert_eq!(result["batteries"][0]["level"], "3/4");
+        assert_eq!(result["batteries"][0]["charging"], true);
+        assert_eq!(result["batteries"][1]["level"], "Low");
+        assert_eq!(result["batteries"][2]["percent"], 77);
+        for k in ["report", "query", "name", "vid", "offset", "length"] {
+            let mut bad = args.clone();
+            bad["fields"][0][k] = json!(1);
+            assert!(!tool_args("template", &bad));
+            assert!(t.template(&bad).is_err());
+        }
+        let mut bad = args.clone();
+        bad["fields"][0]["charge"]["report"] = json!(5);
+        assert!(t.template(&bad).is_err());
+        assert!(!tool_args(
+            "template",
+            &json!({"report":0,"layout":"dualMic","offsets":[1,2]})
+        ));
+    }
+
     fn reference(t: &mut Task, names: &[String], role: usize, percent: u8, positions: &[usize]) {
         let samples = positions
             .iter()
@@ -742,10 +765,6 @@ mod tests {
                 assert_eq!(cell["offset"], offsets[i]);
             }
         }
-        assert_eq!(
-            group_kind(&["TX8".into(), "TX3".into()]),
-            Some("microphone")
-        );
         for req in [
             json!({"report":0,"offsets":[1,2],"components":["One"]}),
             json!({"report":0,"offsets":[1,2],"components":["Left","left"]}),
@@ -890,7 +909,7 @@ mod tests {
         reference(&mut t, &names, 2, 91, &[2]);
         let combined = t.matched().unwrap();
         let cells = &combined["source"]["batteries"];
-        assert_eq!(combined["kind"], "headset");
+        assert_eq!(combined["kind"], "other");
         assert_eq!(cells[0]["offset"], 2);
         assert_eq!(cells[1]["offset"], 3);
         assert_eq!(cells[2]["offset"], 4);
@@ -923,16 +942,16 @@ mod tests {
     #[test]
     fn template_and_composition_reject_overlap_mixed_interfaces_and_unauthorized_inputs() {
         let mut t = target();
-        let a = json!({"report":0,"layout":"dualMic","offsets":[2,3]});
+        let a = json!({"report":0,"components":["TX1","TX2"],"offsets":[2,3]});
         let b = json!({"components":[{"name":"TX1","index":0},{"name":"TX2","index":1}]});
         assert!(tool_args("template", &a) && tool_args("compose", &b));
         assert_eq!(t.template(&a).unwrap(), t.compose(&b).unwrap());
         let result = t.template(&a).unwrap();
         assert_eq!(result["verified"], false);
-        assert_eq!(result["profile"]["kind"], "microphone");
+        assert_eq!(result["profile"]["kind"], "other");
         for offsets in [json!([2, 2]), json!([2, 8]), json!([2]), json!([0, 1])] {
             assert!(
-                t.template(&json!({"report":0,"layout":"dualMic","offsets":offsets}))
+                t.template(&json!({"report":0,"components":["TX1","TX2"],"offsets":offsets}))
                     .is_err()
             );
         }

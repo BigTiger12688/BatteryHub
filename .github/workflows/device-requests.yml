@@ -39,8 +39,8 @@ jobs:
             const {pathToFileURL} = require("node:url")
             const mod = await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
             if (context.eventName === "workflow_dispatch") {
-              const result = mod.classify("VID:PID 3547:0411\nif1 FF90:0001 64/64/0")
-              if (result.status !== "listed") throw Error("Unexpected classification")
+              const result = mod.classify("VID:PID 1234:ABCD\nif2 FFCA:0011 12/0/0")
+              if (result.status !== "needs-capture") throw Error("Unexpected classification")
               return
             }
             await mod.triage({github,context})

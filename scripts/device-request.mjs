@@ -9,6 +9,10 @@ const advice = {
     "需要设备信息。请连接接收器，在托盘「申请设备支持」中选择对应设备，复制信息到原申请。找不到时，请写明连接方式、设备类型和参考读数。一次只填一个型号。",
     "Connect the receiver and use Request device support → Copy info. Edit this issue with one device’s details. If it is missing, describe its connection, type and reference reading."
   ],
+  standard: [
+    "设备声明了标准电量或电源接口。请先核对 Windows 和 BatteryHub 的读数，说明缺失的部件、单位和连接方式。无需先发送厂商指令。",
+    "A standard battery or power collection is present. Compare Windows and BatteryHub, including missing parts, units and connection mode. No vendor command is needed for this check."
+  ],
   bluetooth: [
     "请确认是蓝牙直连，说明 Windows 和厂商软件能否显示电量、哪些部件缺失。蓝牙设备无需提供 USB 抓包。",
     "Confirm direct Bluetooth, report what Windows and the vendor app show, and identify missing parts. No USB trace is needed for Bluetooth."
@@ -42,7 +46,10 @@ function section(text, heading) {
 export function parse(body) {
   const text = body.replaceAll("\r", "")
   const info = section(text, /^(?:BatteryHub device info|Device info|设备信息)/i) || (text.includes("### ") ? "" : text)
-  const connection = section(text, /^(?:Connection|连接方式)/i)
+  const connection = section(text, /^(?:Connection|连接方式)/i) || (!text.includes("### ") && info.split("\n")[1]?.trim()) || ""
+  const type = info.match(/^(?:Device type|Type):\s*([a-z]+)\s*$/im)?.[1]?.toLowerCase()
+  const revisions = info.match(/^HID release:[^\n]+/gim) || []
+  const ambiguous = revisions.length > 1 || revisions.some(line => !/^HID release: [a-f0-9]{4}$/i.test(line))
   const ids = [...info.matchAll(/^\s*(?:VID:PID|IDs)\s+([a-f0-9]{4}):([a-f0-9]{4})\b/gim)]
   const key = ids.length === 1 ? ids[0][1].toUpperCase()+":"+ids[0][2].toUpperCase() : ""
   const [vid,pid] = key.split(":").map(x => parseInt(x,16))
@@ -52,20 +59,22 @@ export function parse(body) {
     if (sizes.some(n => n>65535)) continue
     layouts.push({iface:index==="?"?-1:Number(index),page:parseInt(p,16),usage:parseInt(u,16),sizes})
   }
-  return {key,vid,pid,layouts,bluetooth:/^(Bluetooth|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
+  return {key,vid,pid,layouts,type,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
 }
 
 export function classify(body) {
   const data = parse(body)
   const {key, vid, pid, layouts, bluetooth, incomplete} = data
-  if (bluetooth) return {key,status:"bluetooth",drivers:[]}
+  if (bluetooth) return {key:"",status:"bluetooth",drivers:[]}
   if (!key || !layouts.length) return {key,status:"needs-info",drivers:[]}
+  if (data.ambiguous) return {key,status:"needs-review",drivers:[]}
   const result = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
     input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
   }))
+  if (incomplete && ["pid-add","auto-detect","vendor"].includes(result.status)) result.status="needs-review"
   if (result.status==="pid-add") {
     const matches=layouts.filter(x=>candidate(result.drivers[0],x))
-    if (incomplete || matches.length!==1 || matches[0].iface<0 || matches[0].iface>255) result.status="needs-review"
+    if ((data.type && !["keyboard","other"].includes(data.type)) || matches.length!==1 || matches[0].iface<0 || matches[0].iface>255) result.status="needs-review"
   }
   return {key,...result}
 }
@@ -120,7 +129,7 @@ export function response(result, related=[]) {
   return {labels,body:[marker,"**BatteryHub · 设备申请初审 / Device request review** "+heading,
     ...advice[status], links && "同 ID 申请 / Same ID: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
-    "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
+    !["bluetooth","standard","needs-info","listed"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }

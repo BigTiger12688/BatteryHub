@@ -50,12 +50,12 @@ function valueText(c: Cell) {
     .filter(Boolean)
     .join(" · ")
 }
-export function PartReadings({ cells }: { cells: Cell[] }) {
+export function PartReadings({ cells, kind }: { cells: Cell[]; kind: string }) {
   return (
     <div className="multi-readings">
       {cells.map((c) => (
         <span key={c.name}>
-          {partName(c.name)} <b>{valueText(c)}</b>
+          {partName(c.name, kind)} <b>{valueText(c)}</b>
         </span>
       ))}
     </div>
@@ -378,7 +378,7 @@ export function MultiEditor({
               aria-pressed={index === i}
               onPress={() => select(i)}
             >
-              <strong>{partName(p.name.trim()) || "#" + (i + 1)}</strong>
+              <strong>{partName(p.name.trim(), kind) || "#" + (i + 1)}</strong>
               <span>{c ? valueText(c) : positions() + " " + (p.offset || "?")}</span>
             </Button>
           )
@@ -396,7 +396,7 @@ export function MultiEditor({
           label={local("部件名称", "部件名稱", "Part name")}
           limit={24}
           value={part.name}
-          change={(name) => patch({ name, role: part.role ?? roleOf(part.name) })}
+          change={(name) => patch({ name, role: part.role ?? roleOf(part.name, kind) })}
           disabled={busy}
         />
         <Field
@@ -408,7 +408,7 @@ export function MultiEditor({
         <div className="multi-actions">
           {parts.length > 1 && (
             <OrderButtons
-              name={partName(part.name)}
+              name={partName(part.name, kind)}
               index={index}
               length={parts.length}
               disabled={busy}
@@ -683,7 +683,7 @@ export function MultiEditor({
                   "Uses these bytes only. No device access.",
                 )}
               </span>
-              {reading.batteries?.some((c) => c.status) && <PartReadings cells={reading.batteries} />}
+              {reading.batteries?.some((c) => c.status) && <PartReadings kind={kind} cells={reading.batteries} />}
             </>
           ) : (
             local(

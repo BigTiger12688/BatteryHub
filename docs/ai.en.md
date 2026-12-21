@@ -130,7 +130,7 @@ In groups, request and reply are [trace sequence, zero-based event index]. const
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
-| `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. |
+| `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. Optional per-part `fields` specify units, masks, status codes and flags such as charging. |
 | `compose` | Pair names with independently identified candidate positions across reports on the same interface and combine them into one profile. |
 | `replay` | Check up to eight authorized or simulated frames offline. Use one string in each `hex` or an array of complete replies in profile order. No device I/O occurs. |
 | `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |

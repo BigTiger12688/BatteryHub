@@ -41,9 +41,13 @@ fn loader(s: &str) -> bool {
             .any(|word| matches!(word, "isp" | "ota"))
 }
 
+pub(super) fn blocked_product(id: (u16, u16)) -> bool {
+    id == (0x1915, 0xAC0B)
+}
+
 pub(super) fn blocked(info: &DeviceInfo) -> bool {
     let id = (info.vendor_id(), info.product_id());
-    id == (0x1915, 0xAC0B) || ignored(id.0, id.1) || info.product_string().is_some_and(loader)
+    blocked_product(id) || ignored(id.0, id.1) || info.product_string().is_some_and(loader)
 }
 
 static UNSUPPORTED: RwLock<Vec<Device>> = RwLock::new(Vec::new());

@@ -15,6 +15,7 @@ mod lark;
 mod logitech;
 mod mice;
 mod playstation;
+mod profile_policy;
 mod rapoo;
 mod receivers;
 mod requests;

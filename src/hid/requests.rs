@@ -16,6 +16,7 @@ pub struct Candidate {
 #[derive(Default)]
 struct Interfaces {
     name: String,
+    releases: BTreeSet<u16>,
     kinds: BTreeSet<&'static str>,
     caps: BTreeSet<String>,
 }
@@ -35,16 +36,32 @@ fn clean_name(name: &str) -> String {
     name.chars().take(80).collect()
 }
 
-fn describe(kinds: &BTreeSet<&str>, ids: &str, caps: &BTreeSet<String>) -> String {
+fn describe(
+    kinds: &BTreeSet<&str>,
+    ids: &str,
+    caps: &BTreeSet<String>,
+    releases: &BTreeSet<u16>,
+) -> String {
     let mut text = format!("BatteryHub {} · Windows", env!("CARGO_PKG_VERSION"));
     if !kinds.is_empty() {
         text.push_str(&format!(
-            "\nType: {}",
+            "\nHID usages: {}",
             kinds.iter().copied().collect::<Vec<_>>().join(" / ")
         ));
     }
     if !ids.is_empty() {
         text.push_str(&format!("\nVID:PID {ids}"));
+    }
+    if !releases.is_empty() {
+        let values = releases
+            .iter()
+            .take(8)
+            .map(|v| format!("{v:04X}"))
+            .collect::<Vec<_>>();
+        text.push_str(&format!("\nHID release: {}", values.join(", ")));
+        if releases.len() > 8 {
+            text.push_str(", ...");
+        }
     }
     if !caps.is_empty() {
         text.push_str("\nHID: interface usagePage:usage input/output/feature");
@@ -72,6 +89,7 @@ pub fn support_candidates() -> Vec<Candidate> {
             let group = groups
                 .entry((dev.vendor_id(), dev.product_id(), link))
                 .or_default();
+            group.releases.insert(dev.release_number());
             if group.name.is_empty() {
                 group.name = clean_name(&product(dev, ""));
             }
@@ -107,7 +125,7 @@ pub fn support_candidates() -> Vec<Candidate> {
         out.push(Candidate {
             suggested: missing.iter().any(|d| d.detail == ids) && connection == "USB HID",
             model: group.name,
-            info: describe(&group.kinds, &ids, &group.caps),
+            info: describe(&group.kinds, &ids, &group.caps, &group.releases),
             ids,
             connection,
         });
@@ -126,7 +144,7 @@ pub fn support_candidates() -> Vec<Candidate> {
             model,
             ids: String::new(),
             connection: "Bluetooth",
-            info: describe(&BTreeSet::new(), "", &BTreeSet::new()),
+            info: describe(&BTreeSet::new(), "", &BTreeSet::new(), &BTreeSet::new()),
             suggested: false,
         });
     }
@@ -153,11 +171,19 @@ pub fn request_match(
     if matches!(vid, 0 | 0xffff) || matches!(pid, 0 | 0xffff) || layouts.is_empty() {
         return plain("needs-info");
     }
-    if matches!((vid, pid), (0x3547, 0x0412) | (0x1915, 0xac0b)) {
+    if super::profile_policy::reserved((vid, pid)) {
         return plain("needs-review");
     }
     if super::matched(vid, pid) {
         return plain("listed");
+    }
+    // A standard power collection does not justify a vendor query. Metadata
+    // alone cannot establish that it actually contains a battery percentage.
+    if layouts
+        .iter()
+        .any(|c| matches!(c.page, 0x84 | 0x85) || (c.page, c.usage) == (6, 0x20))
+    {
+        return plain("standard");
     }
     let keyboard = layouts.iter().any(|c| (c.page, c.usage) == (1, 6));
     let mut tables = BTreeSet::new();
@@ -216,9 +242,15 @@ mod tests {
             "if1 FF00:0001 64/64/0".to_string(),
             "if1 FF00:0001 64/64/0".to_string(),
         ]);
-        let report = describe(&BTreeSet::from(["mouse"]), "1234:ABCD", &caps);
+        let report = describe(
+            &BTreeSet::from(["mouse"]),
+            "1234:ABCD",
+            &caps,
+            &BTreeSet::from([0x0102, 0x0110]),
+        );
+        assert!(report.contains("HID release: 0102, 0110"));
         assert!(report.contains("VID:PID 1234:ABCD"));
-        assert!(report.contains("Type: mouse"));
+        assert!(report.contains("HID usages: mouse"));
         assert_eq!(report.matches("if1").count(), 1);
         for name in [
             r"HID\VID_1234",

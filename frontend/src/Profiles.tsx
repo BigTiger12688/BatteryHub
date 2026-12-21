@@ -313,7 +313,7 @@ function Toggle({
     </Switch>
   )
 }
-function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; charging: boolean }) {
+function Result({ r, simulated, charging, kind }: { kind: string; r: Reading; simulated: boolean; charging: boolean }) {
   const Icon = r.charging ? BatteryCharging : BatteryMedium
   return (
     <div
@@ -324,7 +324,7 @@ function Result({ r, simulated, charging }: { r: Reading; simulated: boolean; ch
       {simulated ? t("模拟结果") : t("实机读数")}
       <strong className="text-base tabular-nums">{formatReading(r)}</strong>
       {r.batteries?.length ? (
-        <PartReadings cells={r.batteries} />
+        <PartReadings kind={kind} cells={r.batteries} />
       ) : (
         charging && (r.charging ? t("充电中") : t("未充电"))
       )}
@@ -390,7 +390,10 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const multi = draft.batteries
   const sends = !!draft.plan.query || draft.plan.reports.some((r) => r.query)
   const channel = report && candidates.find((c) => ids(c) === ids(report))
-  const sampleId = multi && report && !sends && !draft.plan.reports.length && templateOf(report)
+  // Only explicit lab and preset actions may seed example data.
+  const [sampleId, setSampleId] = useState<Template | "custom" | undefined>(
+    seed?.source.batteries ? presetKey || "custom" : undefined,
+  )
   const availableReports = channels
     .filter((c) => !c.ambiguous)
     .flatMap((c) => c.options.map((r) => ({ label: c.name || t("未命名设备"), report: r })))
@@ -482,7 +485,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     setDraft(fields(p))
     setReport(p?.source)
     setBinding(id)
-    const k = !hasQuery(p) && !p?.source.reports?.length && p?.source.batteries && templateOf(p.source)
+    const k = sample && !hasQuery(p) && !p?.source.reports?.length && p?.source.batteries && templateOf(p.source)
+    setSampleId(k || undefined)
     setSimulated(sample && !k)
     setPacket(
       k
@@ -1068,46 +1072,37 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                                   "此設定已綁定指定介面。請先移除查詢和附加報告，再更換接收器。",
                                   "This profile is bound to one interface. Remove queries and extra reports before switching receivers.",
                                 )
-                              : sampleId ? local(
-                                  "切换至较短的报告时只保留部件名称。请按实机协议填写位置和状态位。",
-                                  "切換至較短的報告時只保留部件名稱。請依實機協定填寫位置及狀態位。",
-                                  "For a shorter report, only the part names carry over. Check the byte positions and flags against the device protocol.",
-                                )
                               : local(
-                                  "更换报告会保留部件设置，请根据实际协议调整。",
-                                  "變更報告會保留部件設定，請依實際協定調整。",
-                                  "Switching reports keeps your fields. Adjust them to match your hardware.",
+                                  "切换设备时只保留部件名称。请按实机协议填写位置和状态位。",
+                                  "切換裝置時只保留部件名稱。請依實機協定填寫位置及狀態位。",
+                                  "Only part names carry over to a different device. Check the offsets and flags against its reports.",
                                 )
                           }
                           change={(key) => {
                             const entry = availableReports.find((o) => keyOf(o.report) === key)
                             if (!entry || key === keyOf(report)) return
+                            setSampleId(undefined)
                             setReport(entry.report)
-                            const short = entry.report.length < report.length && !!sampleId
-                            change({
-                              ...(sampleId ? { name: entry.label.slice(0, 64) } : {}),
-                              ...(short
-                                ? {
-                                    prefix: "",
-                                    batteries: multi.map(({ name, role }, i) => ({
-                                      name,
-                                      role,
-                                      offset: i + 1 < entry.report.length ? String(i + 1) : "",
-                                      mask: "FF",
-                                      min: "0",
-                                      max: "100",
-                                    })),
-                                  }
-                                : {}),
-                            })
-                            if (short)
-                              setNote(
-                                local(
-                                  "所选报告较短，已按部件顺序重排示例位置并清除示例状态位，请根据实际协议核对。",
-                                  "所選報告較短，已按部件順序重排範例位置並清除範例狀態位，請依實際協定核對。",
-                                  "The shorter report uses sequential sample positions with flags cleared. Check the actual layout before testing.",
-                                ),
-                              )
+                            // Identical report lengths say nothing about the protocol.
+                            // Keep the user's part list, never copy sample byte positions.
+                            if (sampleId || modelId(entry.report) !== modelId(report)) {
+                              setBinding("")
+                              change({
+                                ...fields(),
+                                kind: draft.kind,
+                                name: entry.label.slice(0, 64),
+                                batteries: multi.map(({ name, role }) => ({
+                                  name, role, offset: "", mask: "FF", min: "0", max: "100",
+                                })),
+                              })
+                              setNote(local(
+                                "已保留部件名称。请根据当前设备的实际报告设置电量位置和状态。",
+                                "已保留部件名稱。請依目前裝置的實際報告設定電量位置和狀態。",
+                                "Part names kept. Set battery offsets and status fields from this device’s reports.",
+                              ))
+                            } else {
+                              change({})
+                            }
                             setPacket("")
                           }}
                           disabled={busy || !availableReports.length || sends || !!draft.plan.reports.length}
@@ -1144,6 +1139,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                             const option = options.find((r) => keyOf(r) === v)
                             if (option && option !== chosen) {
                               reset()
+                              setSampleId(undefined)
                               setReport(option)
                               setReference("")
                               setSamples([])
@@ -1342,7 +1338,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 <p className={caption}>
                   {t("填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。")}
                 </p>
-                {preview && <Result r={preview} simulated charging={draft.charging} />}
+                {preview && <Result kind={draft.kind} r={preview} simulated charging={draft.charging} />}
                 <div className="grid grid-cols-2 gap-4 border-t border-separator pt-4 @3xl:grid-cols-4">
                   {field("offset", t("电量位置"), t("从 1 开始数，第 0 字节是报告 ID。"), "1", 3)}
                   {field("mask", t("电量掩码"), t("十六进制。FF 读取整个字节。"), "FF")}
@@ -1434,7 +1430,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   <strong className="text-sm">
                     {multi.length === 1 ? scaleNames()[multi[0].scale ?? "percent"] : multiTitle() + " · " + multi.length}
                   </strong>
-                  <div className="text-sm break-words">{multi.map((c) => partName(c.name)).join(" · ")}</div>
+                  <div className="text-sm break-words">{multi.map((c) => partName(c.name, draft.kind)).join(" · ")}</div>
                   {sampleId && !locked && (
                     <p>
                       {local(
@@ -1467,7 +1463,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 </Button>
               </div>
             )}
-            {verified && <Result r={verified} simulated={false} charging={draft.charging} />}
+            {verified && <Result kind={draft.kind} r={verified} simulated={false} charging={draft.charging} />}
             {current && (
               <div className="flex flex-wrap items-center gap-2">
                 <Chip size="sm" color={current.enabled ? "success" : "default"}>
@@ -1717,7 +1713,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
               )}
               {confirm === "test" && current?.enabled && <p>{help.save}</p>}
               {confirm === "enable" && verified && (
-                <Result r={verified} simulated={false} charging={draft.charging} />
+                <Result kind={draft.kind} r={verified} simulated={false} charging={draft.charging} />
               )}
             </AlertDialog.Body>
             <AlertDialog.Footer>

@@ -21,8 +21,8 @@ import "./parts-picker.css"
 
 export const say = (zh: string, en: string, tw: string) =>
   localeCode() === "zh-CN" ? zh : localeCode() === "zh-TW" ? tw : en
-export const partName = (name: string) =>
-  name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
+export const partName = (name: string, kind?: string) =>
+  kind !== "headset" ? name : name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
 export const buildTitle = () => say("自由组合", "Build your own", "自由組合")
 export const micName = (name: string) => /^TX[1-8]$/i.test(name.trim())
 export const deviceKinds = () =>
@@ -53,8 +53,9 @@ export type PartRole = (typeof earParts)[number] | "microphone"
 const key = (s: string) => s.trim().toLowerCase()
 
 const earRole = (name: string) =>
-  earParts.find((ear) => key(ear) === key(name) || key(partName(ear)) === key(name))
-export const roleOf = (name: string): PartRole | undefined => (micName(name) ? "microphone" : earRole(name))
+  earParts.find((ear) => key(ear) === key(name) || key(partName(ear, "headset")) === key(name))
+export const roleOf = (name: string, kind: string): PartRole | undefined =>
+  kind === "microphone" && micName(name) ? "microphone" : kind === "headset" ? earRole(name) : undefined
 
 // A number keeps the whole original part, including all fields and status bits.
 // Strings only represent newly requested parts, never a new position in a report.
@@ -88,18 +89,18 @@ export function PartsPicker({
 }: Props) {
   const [custom, enter] = useState("")
   const indices = names.map((_, i) => i)
-  const resolved = names.map((name, i) => roles[i] ?? roleOf(name))
+  const resolved = names.map((name, i) => roles[i] ?? roleOf(name, kind))
   const count = resolved.filter((role) => role === "microphone").length
   const maxCount = partLimit - names.length + count
   const atLimit = names.length >= partLimit
   const full = disabled || atLimit
   const micLabel = say("麦克风数量", "Microphone count", "麥克風數量")
   const find = (name: string) => names.findIndex((n) => key(n) === key(name))
-  const raw = earRole(custom) ?? custom.trim()
+  const raw = kind === "headset" ? earRole(custom) ?? custom.trim() : custom.trim()
   const duplicate =
     raw &&
-    ((!!earRole(raw) && resolved.includes(earRole(raw))) ||
-      names.some((n) => key(n) === key(raw) || key(partName(n)) === key(raw)))
+    ((kind === "headset" && !!earRole(raw) && resolved.includes(earRole(raw))) ||
+      names.some((n) => key(n) === key(raw) || key(partName(n, kind)) === key(raw)))
   const invalid = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(raw)
   function addBattery() {
     if (full) return
@@ -208,7 +209,7 @@ export function PartsPicker({
                   onPress={() => (active ? remove(index) : onChange([...indices, role], names.length))}
                 >
                   {active ? <Check size={14} /> : <Plus size={14} />}
-                  {partName(role)}
+                  {partName(role, kind)}
                 </Button>
               )
             })}
@@ -253,7 +254,7 @@ export function PartsPicker({
       {showOrder && names.length > 0 && (
         <div className="parts-order" role="group" aria-label={say("部件顺序", "Part order", "部件順序")}>
           {names.map((name, i) => {
-            const label = partName(name)
+            const label = partName(name, kind)
             return (
               <div key={i} className="parts-chip">
                 <span>{label}</span>

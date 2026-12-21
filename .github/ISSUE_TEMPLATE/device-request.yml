@@ -36,9 +36,9 @@ body:
     attributes:
       label: "BatteryHub device info / 设备信息"
       description: |
-        Paste **Copy info** from the app if this field is empty. Include the VID:PID and HID lines if available.
+        Paste **Copy info** from the app if this field is empty. Keep the VID:PID, HID release and interface lines for this connection only.
         If the app shows only a version, give the device type and explain why the identifiers are unavailable (for example, Bluetooth headphones missing from the list).
-        若未预填，请粘贴软件中「复制信息」的内容，保留可用的 VID:PID 和 HID 接口信息。
+        若未预填，请粘贴软件中「复制信息」的内容，只保留本次连接对应的 VID:PID、HID release 和接口信息。
         如果只有版本号，请补充设备类型及未识别的情况，例如「蓝牙耳机已配对，列表中找不到」。
       render: text
     validations:
@@ -64,8 +64,8 @@ body:
         Which parts have batteries? What does BatteryHub show? Include the reference app name and a reading if available. If no reading is available, describe what you tried. A public product or software link helps.
         哪些部件有电池？BatteryHub 显示什么？请提供可对照的软件名和实际读数。没有参考读数时写明尝试过的方法，可附产品或厂商软件公开链接。
       placeholder: |
-        Vendor app shows L 72%, R 60%, case 3/4 bars. BatteryHub only shows L.
-        厂商软件显示左耳 72%、右耳 60%、充电盒 3/4 格，BatteryHub 只显示左耳。
+        The receiver reports the keyboard at 3/4 bars and the mouse as Low. BatteryHub only shows the keyboard.
+        接收器显示键盘还有 3/4 格，鼠标为低电量。BatteryHub 只显示键盘。
     validations:
       required: true
   - type: dropdown

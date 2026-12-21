@@ -174,10 +174,16 @@ fn definitions() -> Value {
     ] {
         add(name, description, json!({}), &[]);
     }
+    let mut field = profile["properties"]["source"]["properties"]["batteries"]["items"].clone();
+    field.as_object_mut().unwrap().remove("required");
+    for key in ["name", "report", "offset", "role"] {
+        field["properties"].as_object_mut().unwrap().remove(key);
+    }
     add(
         "template",
-        "Build a passive percent profile. Supply inspect.reports index in report. For multiple reports set reportIndices in part order starting with report. Give one documented offset per part. Omit names for a single scalar.",
+        "Build an unverified passive profile. Use inspect.reports indices, reportIndices in part order starting with report, and one documented offset per part. Omit components for one percent scalar. For named parts, fields are optional decoding settings in the same order. Defaults: u8 percent, mask 255, min 0, max 100. Set actual ranges, units and status flags from evidence. Flag report numbers are local slots in first-use order.",
         json!({
+            "fields":{"type":"array","items":field,"minItems":1,"maxItems":8},
             "report":index,"reportIndices":{"type":"array","items":index,"minItems":1,"maxItems":8},"kind":{"type":"string","enum":KINDS},
             "components":{"type":"array","items":{"type":"string","minLength":1,"maxLength":24},"minItems":1,"maxItems":8},
             "offsets":{"type":"array","items":{"type":"integer","minimum":1,"maximum":255},"minItems":1,"maxItems":8}
@@ -315,17 +321,8 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     };
     let params = &item["function"]["parameters"];
-    // Accept previously generated CLI calls, without suggesting fixed layouts to models.
-    let legacy = name == "template"
-        && !map.contains_key("components")
-        && matches!(
-            args["layout"].as_str(),
-            Some("single" | "earbuds" | "earbudsCase" | "dualMic")
-        );
     if part_kind(args).is_err()
-        || map
-            .keys()
-            .any(|k| params["properties"].get(k).is_none() && !(legacy && k == "layout"))
+        || map.keys().any(|k| params["properties"].get(k).is_none())
         || params["required"]
             .as_array()
             .unwrap()
@@ -387,10 +384,21 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
                                     && list.iter().all(|id| id.as_u64().is_some_and(|n| n <= 255))
                             })
                         })
-                        && (legacy
-                            || map.get("components").map_or(v.len() == 1, |names| {
-                                names.as_array().is_some_and(|ns| ns.len() == v.len())
-                            }))
+                        && map.get("components").map_or(v.len() == 1, |names| {
+                            names.as_array().is_some_and(|ns| ns.len() == v.len())
+                        })
+                        && map.get("fields").is_none_or(|fields| {
+                            let allowed = &params["properties"]["fields"]["items"]["properties"];
+                            map.contains_key("components")
+                                && fields.as_array().is_some_and(|list| {
+                                    list.len() == v.len()
+                                        && list.iter().all(|f| {
+                                            f.as_object().is_some_and(|o| {
+                                                o.keys().all(|k| allowed.get(k).is_some())
+                                            })
+                                        })
+                                })
+                        })
                 })
         }
         "compose" => args["components"]

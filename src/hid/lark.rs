@@ -4,7 +4,21 @@ use super::{Device, HidApi, blocked, ignored, lengths, opaque, query};
 use crate::Component;
 use std::{sync::Mutex, time::Duration};
 
-pub(super) static TRANSACTION: Mutex<()> = Mutex::new(());
+pub(super) static INPUT: super::profile_policy::SharedInput = super::profile_policy::SharedInput {
+    product: (VID, RX),
+    collection: (0xff90, 1),
+    report: (0x55, 64),
+    prefix: &[0xbb, 0xdd, 0x10],
+    output: &HEART_GET,
+    interval_sec: LARK_INTERVAL.as_secs() as u16,
+    via: crate::monitor::LARK_VIA,
+    valid_frame,
+    transaction: Mutex::new(()),
+};
+
+pub(super) fn unsupported_variant(pair: (u16, u16)) -> bool {
+    pair == (VID, CAMERA)
+}
 pub const LARK_INTERVAL: Duration = Duration::from_millis(3000);
 const VID: u16 = 0x3547;
 const RX: u16 = 0x0411;
@@ -27,12 +41,17 @@ fn accepts(vid: u16, pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> boo
     (vid, pid) == (VID, RX) && usage == (0xFF90, 1) && (sizes.0, sizes.1) == (64, 64)
 }
 
-pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
-    if r.len() != 64 || r[..4] != [0x55, 0xBB, 0xDD, 0x10] {
-        return None;
-    }
-    let length = usize::from(u16::from_be_bytes([r[5], r[6]]));
-    if !(16..=r.len() - 7).contains(&length) {
+fn valid_frame(r: &[u8]) -> bool {
+    r.len() == INPUT.report.1 as usize
+        && r[0] == INPUT.report.0
+        && r[1..].starts_with(INPUT.prefix)
+        && (16..=r.len() - 7).contains(&usize::from(u16::from_be_bytes([r[5], r[6]])))
+        && r[7..9].iter().all(|&n| n <= 1)
+        && r[9..11].iter().all(|&n| n <= 100)
+}
+
+fn decode(r: &[u8], key: &str) -> Option<Device> {
+    if !valid_frame(r) {
         return None;
     }
     let mut d = Device {
@@ -44,15 +63,8 @@ pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
         ..Device::default()
     };
     for i in 0..2 {
-        let online = match r[7 + i] {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let online = r[7 + i] == 1;
         let level = r[9 + i];
-        if level > 100 {
-            return None;
-        }
         // Status is the last byte of the first 16-byte payload, not byte 21.
         let charging = online && r[22] & (4 << i) != 0;
         let muted = online && r[22] & (1 << i) != 0;
@@ -82,7 +94,7 @@ pub(super) fn decode(r: &[u8], key: &str) -> Option<Device> {
 /// One direct poll, scheduled every 3 s by the desktop. No state is carried
 /// across requests, so a disconnected TX cannot inherit a previous reading.
 pub fn poll_lark() -> Vec<Device> {
-    let Ok(_guard) = TRANSACTION.try_lock() else {
+    let Ok(_guard) = INPUT.transaction.try_lock() else {
         return Vec::new();
     };
     if ignored(VID, RX) {
@@ -101,7 +113,7 @@ pub fn poll_lark() -> Vec<Device> {
         .collect::<Vec<_>>();
     // An imported rule is valid for one unambiguous collection only.
     let custom = if receivers.len() == 1 {
-        super::custom::lark_override()
+        super::custom::override_for(&INPUT)
     } else {
         None
     };
@@ -122,7 +134,12 @@ pub fn poll_lark() -> Vec<Device> {
         let key = format!("lark:a2:{}", opaque(info.path().to_bytes()));
         if !ignored(VID, RX)
             && let Some(reading) = query(&device, &HEART_GET, timeout, |r| match &custom {
-                Some(rule) => rule.decode(r, &key),
+                Some(rule) => rule.decode(r, &key).map(|mut d| {
+                    if r[13] <= 3 {
+                        d.detail = format!("Noise reduction {}", r[13]);
+                    }
+                    d
+                }),
                 None => decode(r, &key),
             })
         {

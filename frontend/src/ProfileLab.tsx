@@ -33,13 +33,13 @@ export type LabSelection = {
   kind?: string
 }
 type Result = { profile: unknown; packets: (string | string[])[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
-export function PartLevels({ cells }: { cells: Cell[] }) {
+export function PartLevels({ cells, kind }: { cells: Cell[]; kind: string }) {
   return (
     <div className="part-levels">
       {cells.map((cell) => (
         <div key={cell.name}>
           <div>
-            <strong>{partName(cell.name)}</strong>
+            <strong>{partName(cell.name, kind)}</strong>
             <b>{!cell.online ? formatCellStatus(cell) : formatReading(cell)}</b>
           </div>
           <span>
@@ -93,7 +93,7 @@ export function ProfileLab({
   const reading = result?.readings[index]
   const frames = result?.packets[index]
   const packet = Array.isArray(frames) ? frames.join("\n") : frames ?? ""
-  const last = partName(components.at(-1) ?? "")
+  const last = partName(components.at(-1) ?? "", kind)
   const labels = custom
     ? [say("全部在线", "All online", "全部在線"), last + " " + t("离线"), t("已充满")]
     : example === "gamepads"
@@ -207,7 +207,7 @@ export function ProfileLab({
               )}
             </div>
             <div aria-live="polite">
-              <PartLevels cells={reading.batteries ?? []} />
+              <PartLevels kind={reading.kind} cells={reading.batteries ?? []} />
               <div className="lab-lowest">
                 {reading.connected && reading.percent >= 0 ? (
                   <>
@@ -215,7 +215,7 @@ export function ProfileLab({
                     <strong>{formatReading(reading)}</strong>
                     {partName(
                       reading.batteries?.find((c) => c.online && c.percent === reading.percent &&
-                        c.charging === reading.charging && (c.level ?? "") === (reading.level ?? ""))?.name ?? "",
+                        c.charging === reading.charging && (c.level ?? "") === (reading.level ?? ""))?.name ?? "", reading.kind,
                     )}
                   </>
                 ) : (

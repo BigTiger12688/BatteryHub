@@ -21,6 +21,8 @@ struct Sample {
     failure: Option<String>,
     #[serde(default)]
     reference: String,
+    #[serde(default)]
+    references: Vec<String>,
     release: Option<u16>,
     #[serde(default)]
     cells: Vec<Cell>,
@@ -32,10 +34,8 @@ struct Cell {
     charging: bool,
     online: bool,
     status: Option<String>,
-    #[serde(rename = "full")]
-    _full: Option<bool>,
-    #[serde(rename = "muted")]
-    _muted: Option<bool>,
+    full: Option<bool>,
+    muted: Option<bool>,
 }
 
 fn ids(profile: &Value) -> String {
@@ -45,6 +45,58 @@ fn ids(profile: &Value) -> String {
         src["vid"].as_u64().unwrap(),
         src["pid"].as_u64().unwrap()
     )
+}
+
+// Only values the profile decoder can emit count towards coverage.
+// Human review still checks free text, units and independent observations.
+fn check_level(part: &Value, value: &str, reference: &str) -> bool {
+    let scale = part["scale"].as_str().unwrap_or("percent");
+    let reference = reference.trim();
+    let numeric = |s: &str| s.trim_end_matches('%').trim().parse::<u32>().ok();
+    match scale {
+        "percent" | "estimate" => {
+            let prefix = if scale == "estimate" { "~" } else { "" };
+            let Some(n) = numeric(value.trim_start_matches('~')) else {
+                return false;
+            };
+            if n > 100 || value != format!("{prefix}{n}%") || reference.contains('/') {
+                return false;
+            }
+            let observed = reference.split_whitespace().next().unwrap_or_default();
+            numeric(observed.trim_start_matches('~')).is_none_or(|known| known == n)
+        }
+        "bars" => {
+            let max = part["max"].as_u64().unwrap() - part["min"].as_u64().unwrap();
+            let Some(n) = value.split('/').next().and_then(|s| s.parse::<u64>().ok()) else {
+                return false;
+            };
+            let observed = reference.split_whitespace().next().unwrap_or_default();
+            n <= max
+                && value == format!("{n}/{max}")
+                && !observed.contains('%')
+                && (!observed.contains('/') || observed == value)
+        }
+        "state" => {
+            let declared = |label: &str| {
+                part["states"].as_array().is_some_and(|states| {
+                    states.iter().any(|s| {
+                        s["label"]
+                            .as_str()
+                            .is_some_and(|v| v.eq_ignore_ascii_case(label))
+                    })
+                })
+            };
+            declared(value)
+                && !matches!(value, "Unknown" | "Offline")
+                && [
+                    "Empty", "Critical", "Low", "Normal", "Medium", "High", "Full",
+                ]
+                .contains(&value)
+                && (!declared(reference) || value.eq_ignore_ascii_case(reference))
+                && !reference.contains(['%', '/'])
+        }
+        _ => false,
+    }
 }
 
 fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<Vec<u8>, String> {
@@ -73,60 +125,93 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
     };
     let parts = src["batteries"].as_array();
     let n = parts.map_or(1, Vec::len);
-    if !(2..=8).contains(&report.samples.len())
+    if !(2..=32).contains(&report.samples.len())
         || report.samples.iter().any(|s| {
             s.release != Some(release)
                 || s.verdict != "match"
                 || s.failure.is_some()
-                || s.reference.trim().is_empty()
                 || s.cells.len() != n
-                || !s.cells.iter().any(|c| c.online && c.value.is_some())
+                || if n == 1 {
+                    s.reference.trim().is_empty() || !s.references.is_empty()
+                } else {
+                    s.references.len() != n || s.references.iter().any(|r| r.trim().is_empty())
+                }
         })
     {
-        return Err("Require 2–8 matched, referenced samples of the same hardware revision".into());
+        return Err("Require 2–32 matched samples with references for each part of the same hardware revision".into());
     }
     for i in 0..n {
+        let part = parts.map_or(src, |parts| &parts[i]);
         let mut levels = std::collections::BTreeSet::new();
-        let mut charging = std::collections::BTreeSet::new();
+        let mut seen = [[false; 2]; 4];
+        let fields = ["online", "charge", "full", "mute"];
         for s in &report.samples {
             let c = &s.cells[i];
+            let reference = if n == 1 {
+                &s.reference
+            } else {
+                &s.references[i]
+            };
+            let status = c.status.as_deref().unwrap_or("");
+            if let Some(states) = part["status"]["states"].as_array() {
+                if !states.iter().any(|entry| entry["label"] == status)
+                    || (status == "charging") != c.charging
+                    || (status == "full") != c.full.unwrap_or(false)
+                {
+                    return Err(format!("Part {} status contradicts the mapping", i + 1));
+                }
+            } else if !status.is_empty() {
+                return Err(format!("Part {} has no status field", i + 1));
+            }
+            if c.charging && part.get("charge").is_none() && status != "charging"
+                || c.muted == Some(true) && part.get("mute").is_none()
+            {
+                return Err(format!("Part {} flag is not configured", i + 1));
+            }
+            seen[0][usize::from(c.online)] = true;
             if !c.online {
+                if c.value.is_some()
+                    || c.charging
+                    || c.full == Some(true)
+                    || c.muted == Some(true)
+                    || !matches!(status, "" | "offline")
+                {
+                    return Err(format!("Part {} inconsistent offline reading", i + 1));
+                }
                 continue;
             }
-            if matches!(
-                c.status.as_deref(),
-                Some("unknown" | "error" | "sleeping" | "offline")
-            ) {
-                return Err("Unverified component status".into());
+            if status == "sleeping" && c.value.is_none() && part.get("status").is_some() {
+                continue;
             }
-            if let Some(v) = &c.value {
-                if v.trim().is_empty() || v.len() > 32 {
-                    return Err("Invalid component value".into());
+            if !matches!(status, "" | "normal" | "charging" | "full")
+                || (status == "charging" && !c.charging)
+                || (status == "full" && c.full != Some(true))
+            {
+                return Err(format!("Part {} unverified status", i + 1));
+            }
+            let Some(v) = &c.value else {
+                return Err(format!("Part {} missing level", i + 1));
+            };
+            if !check_level(part, v, reference) {
+                return Err(format!(
+                    "Part {} level or reference contradicts the profile",
+                    i + 1
+                ));
+            }
+            levels.insert(v);
+            for (idx, flag) in [Some(c.charging), c.full, c.muted].into_iter().enumerate() {
+                if let Some(value) = flag {
+                    seen[idx + 1][usize::from(value)] = true;
                 }
-                // Check unambiguous single references as well as the user's verdict.
-                // Free text, approximate levels and multi-part references need human review.
-                if n == 1
-                    && let Some(actual) = v.strip_suffix('%').and_then(|v| v.parse::<u8>().ok())
-                    && let Ok(known) = s
-                        .reference
-                        .trim()
-                        .trim_end_matches('%')
-                        .trim()
-                        .parse::<u8>()
-                    && actual != known
-                {
-                    return Err("Reference percentage does not match the reading".into());
-                }
-                levels.insert(v);
-                charging.insert(c.charging);
             }
         }
-        let part = parts.map_or(src, |parts| &parts[i]);
-        if levels.len() < 2 || (part.get("charge").is_some() && charging.len() < 2) {
-            return Err(format!(
-                "Part {} needs different battery levels and any configured charging transition",
-                i + 1
-            ));
+        if levels.len() < 2 {
+            return Err(format!("Part {} needs two distinct levels", i + 1));
+        }
+        for (field, observed) in fields.into_iter().zip(seen) {
+            if part.get(field).is_some() && observed != [true, true] {
+                return Err(format!("Part {} needs both states of {field}", i + 1));
+            }
         }
     }
     // Use only the original profile for the rule. Feedback never supplies code,
@@ -201,6 +286,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multi_part_reviews_check_each_unit_and_flag_independently() {
+        let profile = json!({"name":"Field kit","kind":"other","intervalSec":30,
+        "source":{"type":"input","vid":4660,"pid":43981,"usagePage":65280,"usage":7,
+            "reportId":7,"length":12,"batteries":[
+            {"name":"Base","offset":1,"min":0,"max":4,"mask":7,"scale":"bars","online":{"offset":5,"mask":1}},
+            {"name":"Spare","offset":3,"min":0,"max":1,"mask":1,"scale":"state",
+              "states":[{"raw":0,"label":"normal"},{"raw":1,"label":"low"}],"mute":{"offset":5,"mask":2}}
+        ]}});
+        let candidate = command("trialProfile", json!({"profile":profile})).unwrap();
+        let sample = |a: Option<&str>, b: &str, m: bool| {
+            json!({"verdict":"match","release":3,
+            "references":[a.unwrap_or("offline"),b],"cells":[
+                {"value":a,"online":a.is_some(),"charging":false},
+                {"value":b,"online":true,"charging":false,"muted":m}
+            ]})
+        };
+        let mut report: Report = serde_json::from_value(
+            json!({"trial":1,"issue":7,"version":"dev","device":"1234:ABCD",
+            "fingerprint":candidate["fingerprint"],"samples":[sample(Some("1/4"),"Low",false),
+                sample(Some("3/4"),"Normal",true),sample(None,"Normal",true)]}),
+        )
+        .unwrap();
+        let run = |r: &Report| stage(7, &candidate, r, br#"{"schema":1,"version":1,"rules":[]}"#);
+        assert!(run(&report).is_ok());
+        report.samples[0].references[0] = "3/4".into();
+        assert!(run(&report).is_err());
+        report.samples[0].references[0] = "1/4".into();
+        report.samples[0].cells[1].muted = Some(true);
+        assert!(run(&report).is_err());
+        report.samples[0].cells[1].muted = Some(false);
+        report.samples[0].cells[1].value = Some("15%".into());
+        assert!(run(&report).is_err());
+        report.samples[0].cells[1].value = Some("Low".into());
+        report.samples.pop();
+        assert!(run(&report).is_err());
+    }
+
     #[test]
     fn only_matching_feedback_can_stage_a_new_library() {
         let candidate = command(

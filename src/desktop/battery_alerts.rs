@@ -41,6 +41,7 @@ impl Notice {
         let alias = settings.name(device);
         let name = if let Some(label) = part.as_deref() {
             let part_name = match label {
+                _ if device.kind != "headset" => label,
                 "Left" => translate(locale, "左耳", "Left"),
                 "Right" => translate(locale, "右耳", "Right"),
                 "Case" => translate(locale, "充电盒", "Case"),
@@ -473,6 +474,7 @@ mod tests {
         let mut d = Device {
             key: "custom:a".into(),
             name: "Earbuds".into(),
+            kind: "headset".into(),
             percent: 1,
             charging: true,
             batteries: vec![
@@ -502,6 +504,13 @@ mod tests {
         assert_eq!(current.card["name"], "耳机 · 右耳");
         assert_eq!(current.card["percent"], 4);
         assert_eq!(current.fallback, "耳机 · 右耳 · 4%");
+        let mut split = d.clone();
+        split.kind = "keyboard".into();
+        let side = part_reading(&split, &split.batteries[0]);
+        assert_eq!(
+            Notice::new("zh-CN", &settings, &side, Alert::Low).card["name"],
+            "耳机 · Right"
+        );
         d.batteries[0].online = false;
         assert!(n.refreshed(&settings, &d).is_none());
         d.batteries[0].online = true;
@@ -570,6 +579,7 @@ mod tests {
         let mut d = Device {
             key: "custom:target".into(),
             name: "Earbuds".into(),
+            kind: "headset".into(),
             percent: 42,
             batteries: vec![
                 batteryhub::Component {

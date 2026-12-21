@@ -168,7 +168,7 @@ impl Inventory {
         if super::super::ignored(pair.0, pair.1) {
             return Err("设备已被忽略，请先在设置中恢复读取".into());
         }
-        if matched(pair.0, pair.1) && pair != (0x3547, 0x0411) {
+        if matched(pair.0, pair.1) && profile_policy::shared(pair).is_none() {
             found.status = "builtin";
             return Ok(found);
         }
@@ -416,7 +416,7 @@ fn observe(
     let mut count = 0;
     let mut truncated = inventory.reports.len() > MAX_READS;
     for r in inventory.reports.iter().take(MAX_READS) {
-        if (r.vid, r.pid) == (0x3547, 0x0411) {
+        if profile_policy::shared((r.vid, r.pid)).is_some() {
             continue;
         }
         if Instant::now() >= deadline {
@@ -536,8 +536,20 @@ pub(super) fn support_read(profile: Profile, release: Option<u16>) -> Result<Val
         return Err("设备读取超时".into());
     }
     let d = sample.profile.decode_set("support", &sample.frames)?;
-    require_reading(&d)?;
-    Ok(json!({"reading":reading_json(&d),"release":sample.release}))
+    support_result(&d, sample.release)
+}
+
+// A valid frame with all parts switched off or sleeping is useful evidence.
+// It does not count as a live reading and never grants activation.
+fn support_result(d: &Device, release: u16) -> Result<Value> {
+    if !d
+        .batteries
+        .iter()
+        .any(|c| !c.online || matches!(c.status.as_str(), "sleeping" | "unknown" | "error"))
+    {
+        require_reading(d)?;
+    }
+    Ok(json!({"reading":reading_json(d),"release":release}))
 }
 
 impl State {
@@ -689,6 +701,33 @@ pub(super) fn command(action: &str, data: Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_evidence_is_not_activation() {
+        for (online, status) in [
+            (false, "offline"),
+            (true, "sleeping"),
+            (true, "unknown"),
+            (true, "error"),
+        ] {
+            let d = Device {
+                connected: online,
+                batteries: vec![crate::Component {
+                    name: "Spare".into(),
+                    online,
+                    status: status.into(),
+                    percent: -1,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let result = support_result(&d, 345).unwrap();
+            assert_eq!(result["reading"]["batteries"][0]["status"], status);
+            assert_eq!(result["reading"]["batteries"][0]["percent"], -1);
+            assert!(require_reading(&d).is_err());
+        }
+        assert!(support_result(&Device::default(), 345).is_err());
+    }
+
     fn report() -> Report {
         Report {
             mode: "feature",

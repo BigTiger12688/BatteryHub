@@ -1,6 +1,7 @@
 //! Custom USB battery profiles. Discovery reads descriptors only. A sample
 //! compares selected vendor-defined reports against a known battery percentage
 //! in memory. Complete vendor reports require a separate scoped capture binding.
+use super::profile_policy;
 use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -141,8 +142,8 @@ impl Profile {
     }
 
     fn via(&self) -> &'static str {
-        if self.layout().is_lark_query() {
-            return crate::monitor::LARK_VIA;
+        if let Some(driver) = self.layout().shared_input() {
+            return driver.via;
         }
         match self.layout().connection {
             Some(Connection::Receiver) => "2.4 GHz",
@@ -166,12 +167,10 @@ impl Profile {
             detail: format!("{:04X}:{:04X}", f.vid, f.pid),
             ..Default::default()
         };
-        if f.is_lark_query() {
-            let native = packets
-                .first()
-                .and_then(|p| super::lark::decode(p.as_ref(), id))
-                .ok_or("LARK A2 心跳回包无效")?;
-            device.detail = native.detail;
+        if let Some(driver) = f.shared_input()
+            && !matches!(packets, [p] if (driver.valid_frame)(p.as_ref()))
+        {
+            return Err("报告长度、报告 ID 或固定前缀不匹配".into());
         }
         if let [packet] = packets {
             f.decode(packet.as_ref(), &mut device)?;
@@ -203,7 +202,7 @@ pub(crate) fn prefix_matches(data: &[u8], prefix: &[u8], mask: &[u8]) -> bool {
 fn accepts_product(vid: u16, pid: u16) -> bool {
     !matches!(vid, 0 | 0xffff)
         && !matches!(pid, 0 | 0xffff)
-        && !matches!((vid, pid), (0x1915, 0xac0b) | (0x3554, 0xfb40))
+        && !profile_policy::reserved((vid, pid))
         && !matched(vid, pid)
 }
 
@@ -668,8 +667,8 @@ fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
                 && c.usage() != 0
                 && !excluded.contains(&(vid, pid))
                 && (accepts_product(vid, pid)
-                    || ((vid, pid) == (0x3547, 0x0411)
-                        && (c.usage_page(), c.usage()) == (0xff90, 1)))
+                    || profile_policy::shared((vid, pid))
+                        .is_some_and(|d| d.collection == (c.usage_page(), c.usage())))
         })
         .collect()
 }
@@ -759,7 +758,7 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant) -> Result<Device> 
     p.validate()?;
     let (c, d) = open_report(api, p.layout())?;
     if p.layout().has_query()
-        && !p.layout().is_lark_query()
+        && p.layout().shared_input().is_none()
         && assistant::has_standard_battery(api, p.ids())
     {
         return Err("该设备已由标准电量接口管理".into());
@@ -768,29 +767,33 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant) -> Result<Device> 
 }
 
 // Keep the receiver's native timer, path key and history. A confirmed personal
-// rule can reinterpret the same response without polling the microphone twice.
-pub(super) struct LarkOverride(Profile);
+// rule can reinterpret the same response without polling the device twice.
+pub(super) struct PollOverride(Profile);
 
-impl LarkOverride {
+impl PollOverride {
     pub(super) fn timeout(&self) -> u64 {
         self.0.layout().query_timeout().unwrap_or(750)
     }
     pub(super) fn decode(&self, packet: &[u8], key: &str) -> Option<Device> {
-        let mut d = self.0.decode("lark", packet).ok()?;
+        let mut d = self.0.decode("shared", packet).ok()?;
         d.key = key.to_owned();
         Some(d)
     }
 }
 
-pub(super) fn lark_override() -> Option<LarkOverride> {
+pub(super) fn override_for(driver: &profile_policy::SharedInput) -> Option<PollOverride> {
     let profile = with_state(|s| {
         Ok(s.records
             .iter()
-            .find(|r| r.enabled && r.profile.layout().is_lark_query())
+            .find(|r| {
+                r.enabled
+                    && r.profile.ids() == driver.product
+                    && r.profile.layout().shared_input().is_some()
+            })
             .map(|r| r.profile.clone()))
     })
     .ok()??;
-    Some(LarkOverride(profile))
+    Some(PollOverride(profile))
 }
 
 #[derive(Deserialize)]
@@ -1015,7 +1018,7 @@ pub fn poll() -> Vec<Device> {
             .iter()
             .filter(|r| {
                 r.enabled
-                    && !r.profile.layout().is_lark_query()
+                    && r.profile.layout().shared_input().is_none()
                     && s.cache.get(&r.id).is_none_or(|(t, _)| {
                         t.elapsed().as_secs() >= u64::from(r.profile.interval_sec)
                     })
@@ -1048,7 +1051,7 @@ pub fn poll() -> Vec<Device> {
     let mut rows: Vec<Device> = with_state(|s| {
         Ok(s.records
             .iter()
-            .filter(|r| r.enabled && !r.profile.layout().is_lark_query())
+            .filter(|r| r.enabled && r.profile.layout().shared_input().is_none())
             .map(|r| {
                 let (vid, pid) = r.profile.ids();
                 if !super::ignored(vid, pid)

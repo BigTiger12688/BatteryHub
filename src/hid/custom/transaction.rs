@@ -109,23 +109,22 @@ impl Layout {
         self.query.as_ref().map(|q| q.timeout_ms.into())
     }
 
-    pub(super) fn is_lark_query(&self) -> bool {
-        (
-            self.vid,
-            self.pid,
-            self.usage_page,
-            self.usage,
-            self.report_id,
-            self.length,
-        ) == (0x3547, 0x0411, 0xff90, 1, 0x55, 64)
+    pub(super) fn shared_input(&self) -> Option<&'static profile_policy::SharedInput> {
+        let driver = profile_policy::shared((self.vid, self.pid))?;
+        let q = self.query.as_ref()?;
+        ((self.usage_page, self.usage) == driver.collection
+            && (self.report_id, self.length) == driver.report
             && self.reports.is_empty()
-            && self.prefix_mask.iter().take(3).all(|&m| m == 255)
-            && self.prefix.starts_with(&[0xbb, 0xdd, 0x10])
-            && self.query.as_ref().is_some_and(|q| {
-                q.sequence.is_none()
-                    && q.mode == SendMode::Output
-                    && q.bytes == super::super::lark::HEART_GET
-            })
+            && self
+                .prefix_mask
+                .iter()
+                .take(driver.prefix.len())
+                .all(|&m| m == 255)
+            && self.prefix.starts_with(driver.prefix)
+            && q.sequence.is_none()
+            && q.mode == SendMode::Output
+            && q.bytes == driver.output)
+            .then_some(driver)
     }
 
     pub(super) fn validate_reports(&self) -> Result<()> {
@@ -195,10 +194,11 @@ impl Profile {
         })
     }
     pub(super) fn validate_plan(&self) -> Result<()> {
-        if self.layout().is_lark_query()
-            && (!matches!(self.source, Source::Input(_)) || self.interval_sec != 3)
+        if let Some(driver) = self.layout().shared_input()
+            && (!matches!(self.source, Source::Input(_))
+                || self.interval_sec != u32::from(driver.interval_sec))
         {
-            return Err("LARK A2 仅支持每 3 秒读取 HEART_GET 输入报告".into());
+            return Err("共享读取需使用内置驱动的报告类型和轮询间隔".into());
         }
         let plan = self.plan();
         for (i, r) in plan.iter().enumerate() {
@@ -404,15 +404,7 @@ impl Profile {
         deadline: Instant,
         permission: impl Fn() -> bool,
     ) -> Result<Vec<Vec<u8>>> {
-        let _lark_guard = if self.layout().is_lark_query() {
-            Some(
-                super::super::lark::TRANSACTION
-                    .try_lock()
-                    .map_err(|_| "LARK A2 正在读取，请稍后重试")?,
-            )
-        } else {
-            None
-        };
+        let _guard = profile_policy::pause(self.ids())?;
         let strict = self.layout().has_query() || !self.layout().reports.is_empty() || id == "test";
         let caps = Capabilities::from_descriptor(desc, strict);
         let mut transport = Usb {
@@ -575,7 +567,7 @@ mod tests {
     #[ignore = "One documented HEART_GET on the attached LARK A2 PC receiver only"]
     fn attached_custom_lark() {
         let p = profile(LARK);
-        assert!(p.layout().is_lark_query());
+        assert!(p.layout().shared_input().is_some());
         let info = command("inspect", json!({"vid":0x3547,"pid":0x0411})).unwrap();
         eprintln!("reported capabilities: {}", info["reports"]);
         assert!(
@@ -904,7 +896,7 @@ mod tests {
         v["source"]["query"]["timeoutMs"] = json!(600);
         v["source"].as_object_mut().unwrap().remove("connection");
         v["source"]["batteries"][0]["name"] = json!("Host");
-        let rule = LarkOverride(profile(&v.to_string()));
+        let rule = PollOverride(profile(&v.to_string()));
         assert_eq!(rule.timeout(), 600);
         let mut sample = [0u8; 64];
         sample[..14].copy_from_slice(&[0x55, 0xbb, 0xdd, 0x10, 0x80, 0, 16, 1, 0, 96, 0, 0, 0, 2]);
@@ -912,7 +904,7 @@ mod tests {
         assert_eq!(device.key, "lark:a2:physical");
         assert_eq!(device.via, "2.4 GHz");
         assert_eq!(device.batteries[0].name, "Host");
-        assert_eq!(device.detail, "Noise reduction 2");
+        assert_eq!(device.detail, "3547:0411");
         assert_eq!(device.percent, 96);
         sample[6] = 15;
         assert!(rule.decode(&sample, "lark:a2:physical").is_none());

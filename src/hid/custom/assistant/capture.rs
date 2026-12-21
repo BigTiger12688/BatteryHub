@@ -126,8 +126,8 @@ impl CaptureBinding {
     }
 
     pub(crate) fn can_capture(&self) -> bool {
-        // The PC receiver only supplies battery reports after HEART_GET.
-        self.pair != (0x3547, 0x0411)
+        // A shared request/reply poll cannot be sampled as a passive report.
+        profile_policy::shared(self.pair).is_none()
     }
 
     pub(crate) fn snapshots(&self, indexes: Vec<usize>, count: usize) -> Result<Vec<Vec<Vec<u8>>>> {
@@ -138,7 +138,7 @@ impl CaptureBinding {
         {
             return Err(STALE.into());
         }
-        // The PC receiver requires HEART_GET. Passive tools cannot cause a write.
+        // Passive tools cannot cause a write.
         if !self.can_capture() {
             return Err(NO_SNAPSHOT.into());
         }
@@ -373,16 +373,8 @@ impl CaptureBinding {
         let end = Instant::now() + budget;
         bounded_for(budget, move |api| {
             let _sampling = Sampling::start(grant.pair)?;
-            // Do not misattribute our own periodic HEART_GET to the vendor app.
-            let _pause = if grant.pair == (0x3547, 0x0411) {
-                Some(
-                    crate::hid::lark::TRANSACTION
-                        .try_lock()
-                        .map_err(|_| "LARK A2 正在读取，请稍后重试")?,
-                )
-            } else {
-                None
-            };
+            // Exclude BatteryHub's own requests from the vendor evidence.
+            let _pause = profile_policy::pause(grant.pair)?;
             let (interface, permits) = grant.usb_scope(api)?;
             if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
                 return Err("USB 采集已取消。".into());
