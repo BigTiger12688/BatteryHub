@@ -31,7 +31,7 @@ export type Mode = "feature" | "input"
 export type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
 export type Report = Endpoint & { type: Mode; reportId: number; length: number }
 export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number }
-export type Reply = Pick<Report, "type" | "reportId" | "length"> & { prefix: number[]; query?: Query }
+export type Reply = Pick<Report, "type" | "reportId" | "length"> & { prefix: number[]; prefixMask?: number[]; query?: Query }
 type Flag<T> = { report?: number; offset: T; mask: T; inverted?: boolean }
 type Encoding = "u8" | "u16le" | "u16be"
 type Level<T> = { offset: T; mask: T; min: T; max: T; charge?: Flag<T> }
@@ -365,7 +365,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
       !/^(?:[a-f\d]{2})+$/i.test(text) ||
       data.length !== r.length ||
       data[0] !== r.reportId ||
-      r.prefix.some((v, i) => data[i + 1] !== v)
+      !matchesPrefix(r, data)
     )
       throw Error("#" + index + " · " + t("报告长度、报告 ID 或固定前缀不匹配"))
     return data
@@ -431,4 +431,33 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
     .filter((c) => c.online && c.percent >= 0)
     .sort((a, b) => a.percent - b.percent || Number(a.charging) - Number(b.charging))[0]
   return { batteries, percent: lowest?.percent ?? -1, level: lowest?.level, charging: lowest?.charging ?? false }
+}
+
+export const prefixHelp = () => local(
+  "从报告 ID 后开始。用 ?? 跳过计数器，例如 A1 ?? 02。至少保留一个完整字节。",
+  "從報告 ID 後開始。用 ?? 跳過計數器，例如 A1 ?? 02。至少保留一個完整位元組。",
+  "Start after the report ID. Skip a counter with ?? as in A1 ?? 02. Keep one full byte.",
+)
+
+export function parsePrefix(text: string) {
+  const digits = text.replace(/\s/g, "").toUpperCase()
+  if (!/^(?:[0-9A-F?]{2}){0,16}$/.test(digits)) throw Error(prefixHelp())
+  const pairs = digits.match(/../g) ?? []
+  const prefix = pairs.map(s => parseInt(s.replaceAll("?", "0"), 16))
+  if (!digits.includes("?")) return { prefix }
+  const prefixMask = pairs.map(s => parseInt(s.replace(/[0-9A-F]/g, "F").replaceAll("?", "0"), 16))
+  if (!prefixMask.includes(255)) throw Error(prefixHelp())
+  return { prefix, prefixMask }
+}
+
+export function showPrefix(r: Pick<Reply, "prefix" | "prefixMask">) {
+  return (r.prefix ?? []).map((b,i) => {
+    const mask = r.prefixMask?.[i] ?? 255
+    const digits = b.toString(16).toUpperCase().padStart(2,"0")
+    return (mask & 240 ? digits[0] : "?") + (mask & 15 ? digits[1] : "?")
+  }).join(" ")
+}
+
+export function matchesPrefix(r: Reply, data: number[]) {
+  return data.length > r.prefix.length && r.prefix.every((v,i) => (data[i+1] & (r.prefixMask?.[i] ?? 255)) === v)
 }

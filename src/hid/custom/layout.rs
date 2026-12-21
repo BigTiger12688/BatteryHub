@@ -445,12 +445,21 @@ impl Battery {
 }
 
 impl Layout {
-    fn headers(&self) -> impl Iterator<Item = (u8, u16, &[u8])> {
-        std::iter::once((self.report_id, self.length, self.prefix.as_slice())).chain(
-            self.reports
-                .iter()
-                .map(|r| (r.report_id, r.length, r.prefix.as_slice())),
-        )
+    fn headers(&self) -> impl Iterator<Item = (u8, u16, &[u8], &[u8])> {
+        std::iter::once((
+            self.report_id,
+            self.length,
+            self.prefix.as_slice(),
+            self.prefix_mask.as_slice(),
+        ))
+        .chain(self.reports.iter().map(|r| {
+            (
+                r.report_id,
+                r.length,
+                r.prefix.as_slice(),
+                r.prefix_mask.as_slice(),
+            )
+        }))
     }
 
     fn fields(&self) -> Result<Cow<'_, [Battery]>> {
@@ -517,7 +526,7 @@ impl Layout {
         let fields = self.fields()?;
         let mut used = self
             .headers()
-            .map(|(_, length, prefix)| UsedBits {
+            .map(|(_, length, prefix, _)| UsedBits {
                 bytes: vec![0; usize::from(length)],
                 start: 1 + prefix.len(),
                 referenced: false,
@@ -559,11 +568,11 @@ impl Layout {
         if packets.len() != self.reports.len() + 1 {
             return Err("本次收到的报告数量与配置不符".into());
         }
-        for ((id, length, prefix), packet) in self.headers().zip(packets) {
+        for ((id, length, prefix, mask), packet) in self.headers().zip(packets) {
             let packet = packet.as_ref();
             if packet.len() != usize::from(length)
                 || packet.first() != Some(&id)
-                || !packet[1..].starts_with(prefix)
+                || !prefix_matches(&packet[1..], prefix, mask)
             {
                 return Err("报告长度、报告 ID 或固定前缀不匹配".into());
             }

@@ -1,7 +1,7 @@
 import { AlertDialog, Button, Input, Label, ListBox, Select, TextArea, TextField } from "@heroui/react"
 import { Plus, ShieldAlert, Trash2 } from "lucide-react"
 import { t } from "./i18n"
-import { flagKeys, local, type Mode, type PartDraft, type Profile, type Query, type Report } from "./multiProfile"
+import { parsePrefix, prefixHelp, showPrefix, flagKeys, local, type Mode, type PartDraft, type Profile, type Query, type Report } from "./multiProfile"
 
 type Command = { type: Query["type"]; hex: string; timeout: string }
 type Extra = { type: Mode; id: string; length: string; prefix: string; query?: Command }
@@ -47,7 +47,7 @@ export function editPlan(source?: Profile["source"]): Plan {
     query: command(source?.query),
     reports: (source?.reports ?? []).map((r) => ({
       type: r.type, id: hex(r.reportId), length: String(r.length),
-      prefix: dump(r.prefix ?? []), query: command(r.query),
+      prefix: showPrefix(r), query: command(r.query),
     })),
   }
 }
@@ -82,7 +82,7 @@ export function buildPlan(plan: Plan, prefix: string) {
       ))
     return {
       type: r.type, reportId: parseInt(r.id, 16), length,
-      prefix: decodeHex(r.prefix, 16), ...command(r.query, r.prefix, i + 1),
+      ...parsePrefix(r.prefix), ...command(r.query, r.prefix, i + 1),
     }
   })
   return { ...command(plan.query, prefix, 0), ...(reports.length ? { reports } : {}) }
@@ -213,6 +213,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
         <div className="report-row">
           <strong>{labels[0]}</strong>
           <CommandFields busy={busy} value={query} channel={channel} change={(query) => change({ ...plan, query }, prefix)} />
+          {(query || reports.length > 0) && <p className="text-xs leading-5 text-muted">{prefixHelp()}</p>}
           {query && <Entry label={prefixLabel} value={prefix} limit={48} busy={busy} change={(text) => change(plan, text)} />}
         </div>
         {reports.map((r, i) => {
@@ -273,7 +274,7 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
     if (!query) return
     const key = query.type + ":" + dump(query.bytes)
     const record = commands.get(key) ?? { query, replies: [] }
-    record.replies.push("#" + i + " · " + reportText(reply) + " · " + dump(reply.prefix))
+    record.replies.push("#" + i + " · " + reportText(reply) + " · " + showPrefix(reply))
     commands.set(key, record)
   })
   return (

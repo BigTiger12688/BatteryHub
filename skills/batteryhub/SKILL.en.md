@@ -38,6 +38,12 @@ Vendor traffic capture uses USBPcap only. The user can check the driver under **
 5. With `live.usb` active, each `query` in `propose` needs at least two observed pairs. Both `OUT` events must have identical type, ID and all bytes including padding. For each, an authorized `IN` must match in the same trace before the next `OUT` and within `timeoutMs`. Verify type, ID, length and fixed `prefix` after the ID. Keep changing level and status bytes out of the prefix. Two matches satisfy the submission check but cannot establish purpose. Never reproduce unknown controls, settings writes, pairing, resets or firmware operations.
 6. Run `validate`, then `replay` with complete `incoming: true` replies from one round per frame, in profile order. Exclude `OUT` and never fill gaps from other rounds. Give trace numbers, comparisons, field mappings and outstanding uncertainties in `evidence`. Stop after proposing a query. Ask the user to review the command and approve one test in BatteryHub, verify the readings and separately approve monitoring. Traffic stays in task memory, but `query.bytes` is saved with the profile. Never copy raw traffic to a reply, log, shared notes or external search.
 
+**Compare multiple readings**
+
+Use label on capture or usbCapture (sync or action=start) only with independent observations. Example `L=76% R=3/5 charge=1 level=low mode=status:charging V=3810mV`. Limit 75 characters. Keep names and units consistent, once per name. An AI label proves nothing by itself. Inspect again. Compare `live.analysis` by global report index and source, or `live.usb.analysis.groups`. occurrence is zero-based order only. fields.matches counts alternatives even if positions is shortened. Verify encoding, mask, polarity, range and codes with another observation. Vary one condition to resolve ties. Voltage needs calibration before estimation.
+
+Use disjoint reply prefixes for streamed Inputs or multiple Input replies to the same fixed request sharing an ID. For `A1 ?? 02` use `prefix=[161,0,2]` and `prefixMask=[255,0,255]`. Allowed masks are 0, 15, 240 and 255. Zero ignored bits and keep at least one full byte. Never mask outgoing commands.
+
 ## Offline replay examples
 
 For a separate offline sample check, open PowerShell beside the trusted Windows executable. These commands use a temporary in-memory store. They need no task ID or AI service.

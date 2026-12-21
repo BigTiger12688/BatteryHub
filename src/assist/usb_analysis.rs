@@ -10,63 +10,67 @@ struct Group {
     delays: Vec<u64>,
 }
 
-fn controls(label: &str) -> impl Iterator<Item = (&str, u8, bool)> {
-    label.split([' ', ',', '，', ';', '；']).filter_map(|item| {
-        let (name, val) = item.rsplit_once('=').unwrap_or(("battery", item));
-        let percent = val.ends_with('%');
-        let n = val.trim_end_matches('%').parse::<u8>().ok()?;
-        (name.chars().count() <= 32
-            && !name.is_empty()
-            && (if percent {
-                n <= 100
-            } else {
-                n <= 1 && item.contains('=')
-            }))
-        .then_some((name, n, percent))
-    })
-}
+mod fields;
+use fields::fields;
+pub(super) use fields::valid_label;
 
-fn fields(g: &Group, labels: &BTreeMap<u64, &str>) -> Vec<Value> {
-    let mut refs = BTreeMap::<_, Vec<_>>::new();
-    for (seq, _, _, data) in &g.rows {
-        for (name, n, pct) in controls(labels[seq]) {
-            refs.entry((name, pct)).or_default().push((n, data));
+/// Passive HID snapshots and confirmed trials have no USB timing. Separate
+/// each authorized descriptor, source and reply occurrence within a group.
+pub(crate) fn snapshots(captures: &[Value]) -> Vec<Value> {
+    let mut groups = BTreeMap::new();
+    let mut labels = BTreeMap::new();
+    for row in captures {
+        let Some(seq) = row["seq"].as_u64() else {
+            continue;
+        };
+        labels.insert(seq, row["label"].as_str().unwrap_or_default());
+        let mut seen = BTreeMap::<u64, usize>::new();
+        let (Some(reports), Some(hex)) = (row["reports"].as_array(), row["hex"].as_array()) else {
+            continue;
+        };
+        for (index, (report, packet)) in reports.iter().zip(hex).enumerate() {
+            let (Some(report), Some(text)) = (report.as_u64(), packet.as_str()) else {
+                continue;
+            };
+            let Ok(bytes) = text
+                .split_ascii_whitespace()
+                .map(|b| u8::from_str_radix(b, 16))
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                continue;
+            };
+            let Some(&id) = bytes.first() else { continue };
+            let nth = seen.entry(report).or_default();
+            let key = (
+                report,
+                row["source"].as_str().unwrap_or("read"),
+                *nth,
+                id,
+                bytes.len(),
+            );
+            *nth += 1;
+            groups
+                .entry(key)
+                .or_insert_with(Group::default)
+                .rows
+                .push((seq, index, 0, bytes));
         }
     }
-    refs.into_iter()
-        .take(12)
-        .map(|((name, pct), rows)| {
-            let levels = rows.iter().map(|r| r.0).collect::<BTreeSet<_>>();
-            let mut candidates = vec![];
-            if levels.len() >= 2 {
-                for offset in 1..rows[0].1.len() {
-                    if pct {
-                        for mask in [255, 127] {
-                            if rows.iter().all(|(n, d)| d[offset] & mask == *n) {
-                                candidates.push(json!({"offset":offset,"mask":mask}));
-                                break;
-                            }
-                        }
-                    } else {
-                        for bit in 0..8 {
-                            let mask = 1u8 << bit;
-                            for inverted in [false, true] {
-                                if rows
-                                    .iter()
-                                    .all(|(n, d)| (d[offset] & mask != 0) ^ inverted == (*n == 1))
-                                {
-                                    candidates.push(
-                                        json!({"offset":offset,"mask":mask,"inverted":inverted}),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            json!({"name":name,"unit":if pct{"percent"}else{"flag"},"distinct":levels.len(),
-            "matches":candidates.len(),"positions":candidates.iter().take(8).collect::<Vec<_>>()})
+    groups
+        .into_iter()
+        .filter(|(_, group)| group.rows.len() >= 2)
+        .take(8)
+        .map(|((report, source, nth, id, len), g)| {
+            json!({"report":report,"reportId":id,"source":source,"occurrence":nth,"length":len,
+            "count":g.rows.len(),"changed":changes(&g),"fields":fields(&g,&labels)})
         })
+        .collect()
+}
+
+fn changes(g: &Group) -> Vec<usize> {
+    let data = &g.rows[0].3;
+    (1..data.len())
+        .filter(|&i| g.rows.iter().any(|row| row.3[i] != data[i]))
         .collect()
 }
 
@@ -80,7 +84,7 @@ pub fn analyze(traces: &[Value]) -> Value {
         };
         labels.insert(seq, trace["label"].as_str().unwrap_or_default());
         let mut last = None;
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::<_, usize>::new();
         for (i, e) in trace["events"].as_array().into_iter().flatten().enumerate() {
             let Some(time) = e["ms"].as_u64() else {
                 continue;
@@ -107,11 +111,19 @@ pub fn analyze(traces: &[Value]) -> Value {
             };
             let Some(&id) = bytes.first() else { continue };
             let reply = (kind, id, bytes.len());
-            let req = last.filter(|(at, _, _, _)| {
-                time.checked_sub(*at).is_some_and(|d| d <= 1000) && seen.insert(reply)
-            });
+            let req = last.filter(|(at, _, _, _)| time.checked_sub(*at).is_some_and(|d| d <= 1000));
+            // Some receivers multiplex parts on one report ID. Keep subsequent
+            // replies separate, but do not count duplicates as extra requests.
+            let occurrence = if req.is_some() {
+                let n = seen.entry(reply).or_default();
+                let index = *n;
+                *n += 1;
+                index
+            } else {
+                0
+            };
             let group = groups
-                .entry((req.map(|(_, _, k, h)| (k, h)), reply))
+                .entry((req.map(|(_, _, k, h)| (k, h)), reply, occurrence))
                 .or_default();
             if let Some((at, index, _, _)) = req {
                 group.sent.get_or_insert((seq, index));
@@ -122,10 +134,14 @@ pub fn analyze(traces: &[Value]) -> Value {
     }
     let mut ranked = groups.into_iter().collect::<Vec<_>>();
     ranked.sort_by_key(|(_, g)| std::cmp::Reverse((g.rows.len(), g.sent.is_some())));
-    let pairs: usize = ranked.iter().map(|(_, g)| g.delays.len()).sum();
+    let pairs: usize = ranked
+        .iter()
+        .filter(|((_, _, n), _)| *n == 0)
+        .map(|(_, g)| g.delays.len())
+        .sum();
     let repeats = ranked
         .iter()
-        .filter(|(_, g)| g.sent.is_some() && g.rows.len() >= 2)
+        .filter(|((_, _, n), g)| *n == 0 && g.sent.is_some() && g.rows.len() >= 2)
         .count();
     let mut next = if incoming == 0 && outgoing == 0 {
         "openPage"
@@ -137,11 +153,9 @@ pub fn analyze(traces: &[Value]) -> Value {
         "changeState"
     };
     let mut results = vec![];
-    for ((_, (kind, id, length)), g) in ranked.iter().take(6) {
+    for ((_, (kind, id, length), occurrence), g) in ranked.iter().take(8) {
         let first = &g.rows[0];
-        let changes = (1..*length)
-            .filter(|&i| g.rows.iter().any(|r| r.3[i] != first.3[i]))
-            .collect::<Vec<_>>();
+        let changes = changes(g);
         let stable = changes.first().copied().unwrap_or(*length).min(17);
         let mut periods = g
             .rows
@@ -151,14 +165,16 @@ pub fn analyze(traces: &[Value]) -> Value {
             .collect::<Vec<_>>();
         periods.sort_unstable();
         let candidates = fields(g, &labels);
-        if candidates
-            .iter()
-            .any(|c| c["matches"] == 1 && c["unit"] == "percent")
+        if next == "changeState"
+            && candidates.iter().any(|c| {
+                c["matches"] == 1
+                    && matches!(c["unit"].as_str(), Some("percent" | "bars" | "state"))
+            })
         {
             next = "verify"
         }
         results.push(json!({"kind":kind,"reportId":id,"length":length,"count":g.rows.len(),
-            "request":g.sent,"reply":[first.0,first.1],"maxDelayMs":g.delays.iter().max(),
+            "occurrence":occurrence,"request":g.sent,"reply":[first.0,first.1],"maxDelayMs":g.delays.iter().max(),
             "medianIntervalMs":periods.get(periods.len()/2),"constantStart":if g.rows.len()>1 {&first.3[1..stable]}else{&[]},
             "changed":changes.iter().take(32).collect::<Vec<_>>(),"fields":candidates}));
     }
@@ -186,6 +202,68 @@ mod tests {
         assert_eq!(g["fields"][1]["positions"][0]["mask"], 128);
         assert_eq!(g["maxDelayMs"], 14);
         assert!(g["medianIntervalMs"].is_null());
+    }
+    #[test]
+    fn independent_parts_voltage_and_states_survive_descriptor_reordering() {
+        let samples = [
+            json!({"seq":1,"label":"AI · L=72% R=2/5 V=3800mV level=low mode=status:normal","reports":[5,2],"hex":["09 C1 48 20 0E D8","06 03 00"]}),
+            json!({"seq":2,"label":"L=64% R=3/5 V=3900mV level=normal mode=status:charging","reports":[2,5],"hex":["06 0A 04","09 C1 40 30 0F 3C"]}),
+            json!({"seq":3,"label":"L=55% R=1/5 V=4000mV level=low mode=status:normal","reports":[5,2],"hex":["09 C1 37 10 0F A0","06 03 00"]}),
+            json!({"seq":4,"source":"query","label":"L=0%","reports":[5],"hex":["09 C1 02 FF FF FF"]}),
+        ];
+        let groups = snapshots(&samples);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1]["report"], 5);
+        let field = |i: usize, name: &str| {
+            groups[i]["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(field(1, "L")["positions"][0]["offset"], 2);
+        let bars = field(1, "R");
+        assert_eq!(bars["positions"][0]["mask"], 240);
+        assert_eq!(bars["positions"][0]["max"], 5);
+        let mv = field(1, "V");
+        assert_eq!(mv["positions"][0]["encoding"], "u16be");
+        assert_eq!(mv["positions"][0]["calibrationRequired"], true);
+        assert_eq!(
+            field(0, "level")["positions"][0]["states"][0]["label"],
+            "low"
+        );
+        assert_eq!(
+            field(0, "mode")["positions"][1]["states"][1]["label"],
+            "charging"
+        );
+        assert_eq!(field(0, "mode")["matches"], 2);
+    }
+    #[test]
+    fn additional_replies_do_not_inflate_poll_counts() {
+        let rows = [
+            (1, "A=69% B=31%", "07 B2 02", "07 1F 00"),
+            (2, "A=72% B=44%", "07 D0 02", "07 2C 00"),
+            (3, "A=68% B=36%", "07 A8 02", "07 24 00"),
+        ]
+        .map(|(seq, label, a, b)| {
+            let mut v = trace(seq, label, a);
+            v["events"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"ms":20,"kind":"input","incoming":true,"hex":b}));
+            v
+        });
+        let v = analyze(&rows);
+        assert_eq!(v["pairs"], 3);
+        assert_eq!(v["repeated"], 1);
+        assert_eq!(
+            v["groups"][0]["fields"][0]["positions"][0]["encoding"],
+            "u16le"
+        );
+        assert_eq!(v["groups"][1]["occurrence"], 1);
+        assert_eq!(v["groups"][1]["fields"][1]["positions"][0]["offset"], 1);
     }
     #[test]
     fn late_unsolicited_and_duplicate_replies_do_not_prove_a_query() {

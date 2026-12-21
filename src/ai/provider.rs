@@ -589,6 +589,12 @@ fn tool_error(error: &str) -> Value {
                 "Use every local report slot, with source at 0 and source.reports at 1 through 7.",
             )
         }
+        "前缀掩码须与前缀等长，至少保留一个完整字节，忽略的位须填零" => {
+            (
+                "prefix_mask",
+                "Match prefixMask length to prefix. Use 0, 15, 240 or 255 with at least one 255. Zero ignored bits.",
+            )
+        }
         "电量或状态位超出报告范围、占用前缀或与其他字段重叠"
         | "固定前缀最多 16 字节，不能覆盖电量字节" => (
             "overlap",
@@ -608,7 +614,7 @@ fn tool_error(error: &str) -> Value {
         }
         "无法区分重复报告，请检查报告 ID、查询和回包前缀" => (
             "ambiguous",
-            "For distinct input replies to one request use different IDs or disjoint documented prefixes.",
+            "For distinct input replies with the same request or passive stream use different IDs or disjoint documented prefixes.",
         ),
         "独立状态码不能与在线、充电或充满标志同时配置"
         | "状态掩码只能包含一位"

@@ -58,6 +58,8 @@ fn profile_schema() -> Value {
     let response = json!({"type":"string","enum":["feature","input"]});
     let length = json!({"type":"integer","minimum":2,"maximum":256});
     let prefix = json!({"type":"array","items":byte,"maxItems":16});
+    let prefix_mask = json!({"type":"array","items":{"type":"integer","enum":[0,15,240,255]},"maxItems":16,
+        "description":"Optional same-length response mask. 0 skips changing bytes. Keep at least one 255. Set ignored prefix bits to 0. Never mask a request."});
     let query = json!({
         "type":"object","additionalProperties":false,"required":["type","bytes"],
         "description":"Documented battery request only. Include ID and padding. Requires response prefix and desktop approval.",
@@ -67,7 +69,7 @@ fn profile_schema() -> Value {
     });
     let extra = json!({
         "type":"object","additionalProperties":false,"required":["type","reportId","length"],
-        "properties":{"type":response,"reportId":byte,"length":length,"prefix":prefix,"query":query}
+        "properties":{"type":response,"reportId":byte,"length":length,"prefix":prefix,"prefixMask":prefix_mask,"query":query}
     });
     let flag = json!({
         "type":"object","additionalProperties":false,"required":["offset","mask"],
@@ -96,7 +98,7 @@ fn profile_schema() -> Value {
         "properties":{
             "type":response,
             "vid":word,"pid":word,"usagePage":word,"usage":word,
-            "reportId":byte,"length":length,"prefix":prefix,"query":query,
+            "reportId":byte,"length":length,"prefix":prefix,"prefixMask":prefix_mask,"query":query,
             "reports":{"type":"array","items":extra,"maxItems":7},
             "connection":{"type":"string","enum":["usb","2.4g"]},
             "offset":offset,"mask":byte,"min":byte,"max":byte,"charge":flag,
@@ -207,17 +209,18 @@ fn definitions() -> Value {
         }),
         &["profile", "frames"],
     );
+    let label = json!({"type":"string","maxLength":75,"description":"Independent observations only. Space separated, unique names, e.g. L=76% R=3/5 charge=1 level=low mode=status:charging V=3841mV. Omit if unknown. Not proof or approval."});
     add(
         "capture",
-        "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. No approval, label or device commands.",
-        json!({"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true},
+        "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. Optional label for independent controls. Compare inspect.live.analysis. No approval or device commands.",
+        json!({"label":label,"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true},
             "count":{"type":"integer","minimum":1,"maximum":3}}),
         &[],
     );
     add(
         "usbCapture",
-        "Passive only with live.usb. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
-        json!({"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
+        "Passive only with live.usb. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
+        json!({"label":label,"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
         &[],
     );
     let mut choice = json!({"profile":profile,"index":index});
@@ -323,6 +326,13 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
             .unwrap()
             .iter()
             .any(|k| !map.contains_key(k.as_str().unwrap()))
+    {
+        return false;
+    }
+    if matches!(name, "capture" | "usbCapture")
+        && map
+            .get("label")
+            .is_some_and(|v| !v.as_str().is_some_and(super::usb_analysis::valid_label))
     {
         return false;
     }

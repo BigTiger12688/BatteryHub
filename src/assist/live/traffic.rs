@@ -80,6 +80,13 @@ impl Usb {
         let Ok(prefix) = serde_json::from_value::<Vec<u8>>(part["prefix"].clone()) else {
             return false;
         };
+        let mask = match part.get("prefixMask") {
+            None => vec![],
+            Some(value) => match serde_json::from_value::<Vec<u8>>(value.clone()) {
+                Ok(m) => m,
+                Err(_) => return false,
+            },
+        };
         let Some(id) = part["reportId"].as_u64() else {
             return false;
         };
@@ -116,7 +123,7 @@ impl Usb {
                 };
                 if packet.len() == part["length"].as_u64().unwrap_or(0) as usize
                     && packet.first().is_some_and(|b| u64::from(*b) == id)
-                    && packet[1..].starts_with(&prefix)
+                    && custom::prefix_matches(&packet[1..], &prefix, &mask)
                 {
                     sent = None;
                     hits += 1;
@@ -164,7 +171,12 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
     if !desktop && (args.to_string().len() > MAX_TOOL_ARGS || !tool_args("usbCapture", &args)) {
         return Err(BAD_ARGS.into());
     }
-    let note = label(&args)?.to_owned();
+    let note = label(&args)?;
+    let note = if !desktop && !note.is_empty() {
+        format!("AI · {note}")
+    } else {
+        note.to_owned()
+    };
     let mut options = args.clone();
     if desktop && let Some(map) = options.as_object_mut() {
         map.remove("label");
@@ -296,12 +308,45 @@ mod tests {
         assert!(!usb.corroborates(&q));
         usb.traces.push(json!({"events":[out,reply]}));
         assert!(usb.corroborates(&q));
+        let mut masked = q.clone();
+        masked["prefix"] = json!([170, 64]);
+        masked["prefixMask"] = json!([255, 240]);
+        assert!(usb.corroborates(&masked));
+        masked["prefix"][1] = json!(80);
+        assert!(!usb.corroborates(&masked));
         let mut other = q.clone();
         other["query"]["bytes"][2] = json!(1);
         assert!(!usb.corroborates(&other));
     }
     #[test]
     fn no_tool_can_choose_a_bus_or_inject_a_command() {
+        for tool in ["capture", "usbCapture"] {
+            assert!(tool_args(
+                tool,
+                &json!({"label":"左=3/5 charge=1 V=3800mV mode=status:normal"})
+            ));
+            for label in [
+                "A=2/1",
+                "A=1 A=0",
+                "label",
+                "HID#=2%",
+                "充电=1\n",
+                "R=101%",
+                "R=2/0",
+            ] {
+                assert!(!tool_args(tool, &json!({"label":label})));
+            }
+        }
+        assert!(tool_args(
+            "usbCapture",
+            &json!({"action":"start","label":"52%"})
+        ));
+        for action in ["stop", "status", "analyze"] {
+            assert!(!tool_args(
+                "usbCapture",
+                &json!({"action":action,"label":"52%"})
+            ));
+        }
         assert!(tool_args("usbCapture", &json!({})));
         for ms in [2000, 5000, 15000, 30000, 60000] {
             assert!(tool_args("usbCapture", &json!({"durationMs":ms})))

@@ -61,6 +61,7 @@ impl Report {
             min: Some(0),
             max: Some(100),
             prefix: vec![],
+            prefix_mask: vec![],
             query: None,
             reports: vec![],
             charge: None,

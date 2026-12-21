@@ -8,13 +8,67 @@ import { local } from "./multiProfile"
 type DriverStatus = "missing" | "access" | "inactive" | "ready"
 export type UsbCapability = { available: boolean; reason: DriverStatus | "unsupported" }
 type Counts = { incoming: number; outgoing: number; pairs: number }
+export type ReportEvidence = {
+  count: number
+  occurrence: number
+  changed: number[]
+  fields: {
+    name: string
+    unit: "percent" | "bars" | "flag" | "state" | "status" | "mV"
+    distinct: number
+    matches: number
+    positions: {
+      offset: number; mask: number; encoding?: string; max?: number
+      inverted?: boolean; scaled?: boolean; calibrationRequired?: boolean
+      states?: { raw: number; label: string }[]
+    }[]
+  }[]
+}
 type Evidence = Counts & {
   repeated: number
   next: "openPage" | "checkReports" | "repeat" | "changeState" | "verify"
-  groups: { kind: string; reportId: number; count: number; medianIntervalMs?: number
-    changed: number[]; fields: { name: string; matches: number; positions: { offset: number; mask: number }[] }[]
-  }[]
+  groups: (ReportEvidence & { kind: string; reportId: number; medianIntervalMs?: number })[]
 }
+
+export function LabelHelp() {
+  return <details className="text-xs leading-5 text-muted">
+    <summary className="cursor-pointer">{local("怎么标注？", "怎麼標註？", "How to label readings")}</summary>
+    <p>{local(
+      "填厂商软件或设备实际显示的值。只填已知项，每轮沿用同一名称，只改变一个条件。",
+      "填入廠商軟體或裝置實際顯示的值。只填已知項目，每輪沿用同一名稱，只改變一個條件。",
+      "Use only values you can see on the device or in its app. Keep the same names and change one condition at a time.",
+    )}</p>
+    <p>{local("百分比、格数、充电（1 是，0 否）", "百分比、格數、充電（1 是，0 否）", "Percent, bars, charging (1 on, 0 off)")} · <code dir="ltr">A=78% B=3/5 charge=1</code></p>
+    <p>{local("低电、休眠、电压", "低電、休眠、電壓", "Low, sleeping, voltage")} · <code dir="ltr">level=low mode=status:sleeping V=3810mV</code></p>
+  </details>
+}
+
+export function FieldEvidence({ group }: { group: ReportEvidence }) {
+  const units = {
+    percent: "%", bars: local("格数", "格數", "Bars"), flag: local("标志位", "旗標", "Flag"),
+    state: local("电量档位", "電量級別", "Level"), status: local("状态", "狀態", "Status"), mV: "mV",
+  }
+  return <>
+    {group.occurrence > 0 && <p>{local("同 ID 的第 ", "同 ID 的第 ", "Same ID, reply #")}{group.occurrence + 1}{local(" 份回包，需核对前缀", " 份回覆，需核對前綴", " — verify the prefix")}</p>}
+    {!!group.changed.length && <p className="wrap-anywhere">{local("变化位置", "變化位置", "Changed offsets")} · {group.changed.join(", ")}</p>}
+    {group.fields.map((f, i) => <div key={i} className="wrap-anywhere">
+      <bdi className="font-medium text-foreground">{f.name}</bdi> · {units[f.unit]} · {f.distinct < 2
+        ? local("还需要一个不同的读数", "還需要一個不同的讀數", "Need a different reading")
+        : !f.matches ? local("未找到匹配", "未找到符合項目", "No match")
+        : f.matches > 1 ? local("多个可能位置，请再对照", "多個可能位置，請再比對", "Ambiguous, collect another reading") + " (" + f.matches + ")"
+        : local("候选位置", "候選位置", "Candidate offset")}
+      {f.positions.slice(0, 3).map((p, j) => <div key={j} className="select-text">
+        <code dir="ltr">#{p.offset} · 0x{p.mask.toString(16).toUpperCase()}{p.encoding && " · " + p.encoding}
+          {(p.scaled || f.unit === "bars") && " · 0–" + p.max}
+          {p.states?.map(s => " · " + s.raw + "→" + s.label)}
+        </code>
+        {p.inverted && local(" · 反向", " · 反向", " · Inverted")}
+        {p.calibrationRequired && local(" · 估算前需校准", " · 估算前須校準", " · Calibrate before estimating")}
+      </div>)}
+    </div>)}
+  </>
+}
+
 export type UsbSession = {
   progress?: Counts & { elapsedMs: number }
   analysis?: Evidence
@@ -273,10 +327,7 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
                     {result.groups.map((g, index) => <div key={index} className="border-t border-separator pt-2 text-xs leading-5 text-muted">
                       <strong className="font-medium text-foreground">{g.kind} · ID {g.reportId.toString(16).toUpperCase()} · ×{g.count}</strong>
                       {g.medianIntervalMs != null && <> · {g.medianIntervalMs} ms</>}
-                      {!!g.changed.length && <p>{local("变化位置", "變化位置", "Changed offsets")} · {g.changed.join(", ")}</p>}
-                      {g.fields.map((f, i) => <p key={i} className="wrap-anywhere"><bdi>{f.name}</bdi> · {f.matches === 1
-                        ? local("候选位置 ", "候選位置 ", "Candidate offset ") + f.positions[0].offset + local(" · 掩码 ", " · 遮罩 ", " · Mask ") + f.positions[0].mask
-                        : local("尚未确定", "尚未確定", "Unconfirmed")}</p>)}
+                      <FieldEvidence group={g} />
                     </div>)}
                   </>
                 ) : (
@@ -286,11 +337,14 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
                   </>
                 )}
               {!running && usb.remaining > 0 && (
+                <>
                 <TextField value={label} onChange={setLabel} isDisabled={busy}>
                   <Label>{local("本轮实测值（可选）", "本輪實測值（選填）", "Observed values for this capture (optional)")}</Label>
                   <Input className="border border-separator shadow-none" maxLength={80}
-                    placeholder={local("例如 78% 或 A=78% B=36% 充电=1", "例如 78% 或 A=78% B=36% 充電=1", "e.g. 78% or A=78% B=36% charging=1")} />
+                    placeholder={local("例如 78% 或 A=78% B=3/5 充电=1", "例如 78% 或 A=78% B=3/5 充電=1", "e.g. 78% or A=78% B=3/5 charging=1")} />
                 </TextField>
+                <LabelHelp />
+                </>
               )}
             </Modal.Body>
             <Modal.Footer className="flex-wrap">

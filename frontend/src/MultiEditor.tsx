@@ -10,7 +10,7 @@ import {
   flagKeys,
   flagLabel,
   local,
-  partName,
+  partName, prefixHelp,
   rawLabel,
   scaleNames,
   setScale,
@@ -642,7 +642,7 @@ export function MultiEditor({
                   change={setPrefix}
                   placeholder="AA 0F"
                 />
-                <p>{t("报告 ID 后始终相同的十六进制字节，用于排除其他消息。")}</p>
+                <p>{prefixHelp()}</p>
               </>
             )}
           </Disclosure.Body>

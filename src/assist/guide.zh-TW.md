@@ -6,6 +6,10 @@
 
 僅在 live.usb 已授權時使用 usbCapture。先看 analysis。{} 自適應監聽，最長 60 秒，durationMs 可指定 2000 至 60000。action=start 背景啟動，status 檢視進度，stop 結束並保留資料，analyze 跨輪比對。running 為 false 後查看結果。groups 中 request 和 reply 是 [紀錄序號,從零開始的事件索引]。constantStart 只表示目前樣本相同的開頭，不能直接當成前綴。依 next 決定開啟裝置頁、檢查介面、重複採樣、改變一個狀態或獨立驗證。用「狀態標註」填寫獨立讀數，如 A=72% B=35% 充電=1。換一個實際讀數再擷取一輪，每輪只改變一個條件。0 和 1 表示關閉和開啟。至少兩個不同讀數才能篩選位置，仍需用第三組驗證。無法識別傳送程序。incoming=false 為主機 output 或 feature，true 為回覆，hex 含 ID。每條新查詢須有兩次完全相同的請求，各自在逾時及下一條請求前收到 ID 和前綴相符的回覆。用獨立狀態變化核實，僅把回覆交給 replay。無法排除設定寫入、配對、韌體或動態命令時停止。不重送指令。
 
+僅在有外部實測依據時，給 capture 或 usbCapture（同步或 action=start）附上 label。例如 L=76% R=3/5 charge=1 level=low mode=status:charging V=3810mV。限 75 字元，同名同單位，每輪每項一次。AI 標註不構成獨立證明。重新 inspect，比對 live.analysis（全域報告索引、來源）或 live.usb.analysis.groups。occurrence 從 0 開始，只代表順序。fields 中 matches 是候選數，positions 可能截短。檢查位元組順序、遮罩、反向、範圍、狀態碼。多解時只改變一個條件，用新一輪排除巧合。電壓須有校準依據才能估算。
+
+同一 ID 的主動回報 Input 或同一固定查詢的多份 Input，須用互斥的回覆前綴區分。例如 A1 ?? 02 對應 prefix=[161,0,2] 和 prefixMask=[255,0,255]。遮罩可用 0、15、240、255，忽略位元填零，至少保留一個完整位元組。請求不得使用萬用字元。
+
 1. 先用現有的 inspect 資料，視需要查詢 status 和 schema。先看 notes 中的協定依據和去識別化範例，再核對 candidate、evidence 和 tested。已有候選或試讀時先複核，避免重複提交。保留 componentKind、components 名稱及順序，可在同一個 HID 介面上組合 1 到 8 個部件。通用 ruleExample 只示範格式。
 2. 有真實百分比參考才用 compare，有歧義時查 candidates。每個部件須有可信的協定依據，或至少兩次不同參考值唯一吻合。優先照用 compare.profile。缺樣本時可用一次 sample，不傳參考值。它只傳回篩選過的百分比候選，diff 只表示變化。單次吻合不夠。index 從最新 sample.fields 的 0 開始。index、template 的 offsets 和 compose 只適用於已確認的百分比欄位。
 3. 其他單位用完整 profile。單一部件也在 source.batteries[] 設定 scale。percent 為實測百分比，bars 保留格數，state 用 states 對應離散碼，estimate 僅限有依據的線性估算。保留 2/4、Low、~42% 的原意。電壓未校正、狀態碼含義不明時不要猜。

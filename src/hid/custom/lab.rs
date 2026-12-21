@@ -4,6 +4,18 @@ use super::{Device, Record, Result, State, Value, decode_store, json, packets};
 
 fn fixture(kind: &str) -> Result<Value> {
     let (profile, frames, expected) = match kind {
+        "gamepads" => {
+            return Ok(json!({
+                "json":include_str!("../../../docs/custom-device.gamepads.json"),
+                "packets":[
+                    ["09 A1 0A 01 31","09 A1 0B 02 12"],
+                    ["09 A1 19 01 21","09 A1 1A 02 13"],
+                    ["09 A1 FE 01 01","09 A1 FF 02 41"],
+                    ["09 A1 00 01 30","09 A1 01 02 40"]
+                ],
+                "expected":["1/4","2/4","0/4",-1]
+            }));
+        }
         "earbuds" => (
             include_str!("../../../docs/custom-device.earbuds.json"),
             vec![
@@ -299,6 +311,17 @@ mod tests {
         assert_eq!(mic["readings"][1]["batteries"][0]["muted"], true);
         assert_eq!(mic["readings"][1]["batteries"][1]["charging"], true);
         assert_eq!(mic["readings"][0]["batteries"][1]["online"], false);
+    }
+
+    #[test]
+    fn gamepads_with_counters_show_bars_and_ignore_sleeping_or_disconnected_slots() {
+        let v = run(json!({"example":"gamepads"})).unwrap();
+        assert_eq!(v["levels"], json!(["1/4", "2/4", "0/4", -1]));
+        assert_eq!(v["readings"][0]["batteries"][1]["charging"], true);
+        assert_eq!(v["readings"][1]["batteries"][1]["status"], "sleeping");
+        assert_eq!(v["readings"][2]["batteries"][0]["online"], true);
+        assert_eq!(v["readings"][3]["batteries"][0]["online"], false);
+        assert_eq!(v["enabled"], true);
     }
 
     #[test]

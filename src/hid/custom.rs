@@ -61,6 +61,8 @@ struct Layout {
     length: u16,
     #[serde(default)]
     prefix: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prefix_mask: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connection: Option<Connection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +186,16 @@ fn require_reading(d: &Device) -> Result<()> {
     } else {
         Err("没有有效的在线部件读数，请唤醒设备后重试".into())
     }
+}
+
+/// Identical matching for transport, offline replay and USB evidence.
+pub(crate) fn prefix_matches(data: &[u8], prefix: &[u8], mask: &[u8]) -> bool {
+    data.len() >= prefix.len()
+        && (mask.is_empty() || mask.len() == prefix.len())
+        && prefix
+            .iter()
+            .enumerate()
+            .all(|(i, &byte)| data[i] & mask.get(i).copied().unwrap_or(255) == byte)
 }
 
 fn accepts_product(vid: u16, pid: u16) -> bool {
@@ -826,6 +838,7 @@ impl Sample {
             report_id: self.report_id,
             length: self.length,
             prefix: vec![],
+            prefix_mask: vec![],
             query: None,
             reports: vec![],
             offset: Some(1),

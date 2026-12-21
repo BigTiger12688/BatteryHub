@@ -3,7 +3,7 @@ import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Se
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
 import { local, type Profile, type Report } from "./multiProfile"
-import { UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
+import { FieldEvidence, LabelHelp, type ReportEvidence, UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
 
 export type Recipient = "builtin" | "client"
 export type LiveReports = {
@@ -12,6 +12,7 @@ export type LiveReports = {
   canCapture: boolean
   remaining: number
   usb?: UsbSession | null
+  analysis?: (ReportEvidence & {report: number; source: "read" | "query"})[]
   captures: { seq: number; reports: number[]; hex: string[]; label: string; source: "read" | "query" }[]
 }
 type Device = {
@@ -244,7 +245,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
               <TextField className="min-w-44 flex-1" value={label} onChange={setLabel} isDisabled={busy}>
                 <Label>{local("状态标注（可选）", "狀態標註（選填）", "State label (optional)")}</Label>
                 <Input className="border border-separator shadow-none" maxLength={80} placeholder={local(
-                  "例如，刚插上充电线", "例如，剛接上充電線", "e.g. Just plugged in the charger",
+                  "例如 鼠标=3/5 充电=1", "例如 滑鼠=3/5 充電=1", "e.g. Mouse=3/5 charge=1",
                 )} />
               </TextField>
               {live.remaining > 0 && !queryOnly && (
@@ -272,6 +273,19 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
                   "可讓 AI 直接擷取。也可先擷取一組，改變一個狀態並標註後再擷取，讓 AI 比對。",
                   "AI can capture reports directly. You can also capture a baseline, change one condition, label it and capture again.",
                 )}</p>
+          {live.remaining > 0 && (!queryOnly || !!query) && <LabelHelp />}
+          {!!live.analysis?.length && <details>
+            <summary className="cursor-pointer">{local("对比报告", "比對報告", "Compare reports")} · {live.analysis.length}</summary>
+            <div className="mt-2 max-h-72 space-y-2 overflow-auto text-xs leading-5 text-muted">
+              {live.analysis.map((g, i) => <div key={i} className="rounded-lg bg-surface-secondary p-3">
+                <strong className="font-medium text-foreground">
+                  {options[g.report] ? reportName(options[g.report]) : "#" + g.report}
+                  {" · "}{g.source === "query" ? local("查询回包", "查詢回覆", "Query reply") : local("直接读取", "直接讀取", "Direct read")} · ×{g.count}
+                </strong>
+                <FieldEvidence group={g} />
+              </div>)}
+            </div>
+          </details>}
           {!!live.captures.length && <History live={live} options={options} />}
           {live.usb && <UsbControls label={label} setLabel={setLabel} stop={stopUsb} usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
           <p>{local(

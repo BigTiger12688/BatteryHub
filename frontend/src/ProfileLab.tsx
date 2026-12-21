@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Gamepad2,
   Headphones,
   Mic,
   MicOff,
@@ -23,7 +24,7 @@ import "./profile-lab.css"
 export const labTitle = () => say("试用示例设备", "Try sample devices", "試用範例裝置")
 export const earsTitle = () => say("左右耳与充电盒", "Earbuds and case", "左右耳與充電盒")
 export const micsTitle = () => say("双麦克风", "Dual microphones", "雙麥克風")
-export type Example = "earbuds" | "dual-mic" | "custom"
+export type Example = "gamepads" | "earbuds" | "dual-mic" | "custom"
 export type LabSelection = {
   example: Example
   index: number
@@ -31,7 +32,7 @@ export type LabSelection = {
   slots?: number[]
   kind?: string
 }
-type Result = { profile: unknown; packets: string[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
+type Result = { profile: unknown; packets: (string | string[])[]; readings: Device[]; levels: (number | string)[]; enabled: boolean }
 export function PartLevels({ cells }: { cells: Cell[] }) {
   return (
     <div className="part-levels">
@@ -90,9 +91,13 @@ export function ProfileLab({
     }
   }, [example, components, custom, slots, kind])
   const reading = result?.readings[index]
+  const frames = result?.packets[index]
+  const packet = Array.isArray(frames) ? frames.join("\n") : frames ?? ""
   const last = partName(components.at(-1) ?? "")
   const labels = custom
     ? [say("全部在线", "All online", "全部在線"), last + " " + t("离线"), t("已充满")]
+    : example === "gamepads"
+      ? [say("P2 充电", "P2 charging", "P2 充電"), say("P2 休眠", "P2 sleeping", "P2 休眠"), say("P1 零格", "P1 empty", "P1 零格")]
     : example === "earbuds"
       ? [
           say("右耳充电", "Right charging", "右耳充電"),
@@ -132,8 +137,8 @@ export function ProfileLab({
         </div>
         {!custom && (
           <div className="lab-types">
-            {(["custom", "earbuds", "dual-mic"] as const).map((key) => {
-              const Icon = key === "custom" ? LayoutGrid : key === "earbuds" ? Headphones : Mic
+            {(["custom", "gamepads", "earbuds", "dual-mic"] as const).map((key) => {
+              const Icon = key === "custom" ? LayoutGrid : key === "gamepads" ? Gamepad2 : key === "earbuds" ? Headphones : Mic
               return (
                 <Button
                   key={key}
@@ -150,7 +155,7 @@ export function ProfileLab({
                   }}
                 >
                   <Icon size={19} />
-                  {key === "custom" ? buildTitle() : key === "earbuds" ? earsTitle() : micsTitle()}
+                  {key === "custom" ? buildTitle() : key === "gamepads" ? say("双手柄", "Paired gamepads", "雙手把") : key === "earbuds" ? earsTitle() : micsTitle()}
                 </Button>
               )
             })}
@@ -239,7 +244,12 @@ export function ProfileLab({
                       "模擬報告，包含第 0 位元組的報告 ID。",
                     )}
               </p>
-              <pre>{result.packets[index]}</pre>
+              {example === "gamepads" && <p>{say(
+                "两个手柄共用 ID 09。A1 后的计数器会变化，01 和 02 区分手柄。最后一个字节同时记录格数和状态。",
+                "Both pads use ID 09. A counter follows A1, then 01 or 02 selects the pad. The last byte carries both bars and status.",
+                "兩支手把共用 ID 09。A1 後的計數器會變化，01 和 02 區分手把。最後一個位元組同時記錄格數和狀態。",
+              )}</p>}
+              <pre>{packet}</pre>
               <pre>{JSON.stringify(result.profile, null, 2)}</pre>
             </details>
           </>
@@ -267,7 +277,7 @@ export function ProfileLab({
                 const name =
                   kind === "other" ? t("自定义设备") : deviceKinds().find(([id]) => id === kind)?.[1]
                 const profile = custom ? { ...(result.profile as object), name } : result.profile
-                edit(profile, result.packets[index], { example, index, components, kind, slots })
+                edit(profile, packet, { example, index, components, kind, slots })
               }}
             >
               <SlidersHorizontal size={15} />

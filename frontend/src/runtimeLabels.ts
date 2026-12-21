@@ -11,6 +11,7 @@ export const runtimeLabels: Record<string, string> = {
   "报告长度、ID 或用途与设备声明不符，已停止读取": "Reading stopped. The report length, ID or usage does not match the HID descriptor.",
   "报告列表需要按部件顺序填写，并以主报告开头": "List reports in part order, starting with the primary report.",
   "同一接口最多组合 8 份报告，多报告需使用部件列表": "Use up to 8 reports per HID collection. Multiple reports require a list of parts.",
+  "前缀掩码须与前缀等长，至少保留一个完整字节，忽略的位须填零": "Match the prefix length, keep one complete byte and zero all ignored bits.",
   "查询需指定包含 ID 的 2 至 256 字节、100 至 1000 毫秒超时和非空回包前缀": "Include 2–256 bytes with the report ID, a timeout of 100–1000 ms and a reply prefix.",
   "同一查询的超时必须一致": "Set the same timeout for identical queries.",
   "一轮查询的累计等待时间不能超过 1400 毫秒": "Total wait time per round cannot exceed 1400 ms.",

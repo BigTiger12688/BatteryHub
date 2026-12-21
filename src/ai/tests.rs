@@ -1251,6 +1251,10 @@ fn authorized_model_infers_fields_from_labeled_frames_and_fresh_controls() {
                 assert!(initial["candidate"].is_null());
                 assert_eq!(initial["live"]["reports"], json!([1, 2]));
                 assert_eq!(prior[0]["label"], "41% unplugged");
+                assert_eq!(
+                    initial["live"]["analysis"][0]["fields"][0]["positions"][0]["offset"],
+                    2
+                );
                 assert!(!body.to_string().contains("09 EA 48 04 23"));
                 tool("capture", json!({"reports":[1],"count":2}))
             }
@@ -2187,10 +2191,23 @@ fn builtin_usb_background_controls_rebuild_analysis_from_approved_events() {
             Format::ChatCompletions,
             &Job::new(),
             usb_task(),
-            vec![tool("usbCapture", json!({"action":action})), done()],
+            vec![
+                tool(
+                    "usbCapture",
+                    if action == "start" {
+                        json!({"action":action,"label":"L=72% R=2/4"})
+                    } else {
+                        json!({"action":action})
+                    },
+                ),
+                done(),
+            ],
             |name, args| {
                 assert_eq!(name, "usbCapture");
                 assert_eq!(args["action"], action);
+                if action == "start" {
+                    assert_eq!(args["label"], "L=72% R=2/4");
+                }
                 Ok(
                     json!({"hardwareRead":false,"usb":{"running":false,"remaining":4,
                     "progress":{"elapsedMs":8000,"incoming":2,"outgoing":2,"pairs":2,"private":"never-forward"},

@@ -37,6 +37,8 @@ pub(super) struct ExtraReport {
     pub(super) length: u16,
     #[serde(default)]
     pub(super) prefix: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) prefix_mask: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query: Option<Query>,
 }
@@ -47,14 +49,27 @@ struct Reply<'a> {
     id: u8,
     length: u16,
     prefix: &'a [u8],
+    mask: &'a [u8],
     query: Option<&'a Query>,
 }
 
 impl Reply<'_> {
+    // Two patterns are disjoint only if a bit checked by both disagrees.
+    fn overlaps(self, other: Self) -> bool {
+        self.prefix
+            .iter()
+            .zip(other.prefix)
+            .enumerate()
+            .all(|(i, (a, b))| {
+                let mask = self.mask.get(i).copied().unwrap_or(255)
+                    & other.mask.get(i).copied().unwrap_or(255);
+                (a ^ b) & mask == 0
+            })
+    }
     fn accepts(self, packet: &[u8]) -> bool {
         packet.len() == usize::from(self.length)
             && packet.first() == Some(&self.id)
-            && packet[1..].starts_with(self.prefix)
+            && prefix_matches(&packet[1..], self.prefix, self.mask)
     }
 }
 
@@ -65,6 +80,7 @@ impl Layout {
             id: self.report_id,
             length: self.length,
             prefix: &self.prefix,
+            mask: &self.prefix_mask,
             query: self.query.as_ref(),
         })
         .chain(self.reports.iter().map(|r| Reply {
@@ -72,6 +88,7 @@ impl Layout {
             id: r.report_id,
             length: r.length,
             prefix: &r.prefix,
+            mask: &r.prefix_mask,
             query: r.query.as_ref(),
         }))
         .collect()
@@ -95,6 +112,7 @@ impl Layout {
             self.length,
         ) == (0x3547, 0x0411, 0xff90, 1, 0x55, 64)
             && self.reports.is_empty()
+            && self.prefix_mask.iter().take(3).all(|&m| m == 255)
             && self.prefix.starts_with(&[0xbb, 0xdd, 0x10])
             && self.query.as_ref().is_some_and(|q| {
                 q.mode == SendMode::Output && q.bytes == super::super::lark::HEART_GET
@@ -109,6 +127,16 @@ impl Layout {
         for r in self.plan(ReportMode::Input) {
             if !(2..=256).contains(&r.length) {
                 return Err("报告长度应为 2 至 256，电量偏移须在报告 ID 之后且小于长度".into());
+            }
+            if !r.mask.is_empty()
+                && (r.mask.len() != r.prefix.len()
+                    || !r.mask.contains(&255)
+                    || r.mask
+                        .iter()
+                        .zip(r.prefix)
+                        .any(|(&m, &b)| !matches!(m, 0 | 15 | 240 | 255) || b & !m != 0))
+            {
+                return Err("前缀掩码须与前缀等长，至少保留一个完整字节，忽略的位须填零".into());
             }
             if r.prefix.len() > 16 || r.prefix.len() + 1 >= usize::from(r.length) {
                 return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
@@ -161,11 +189,7 @@ impl Profile {
                 if r.mode != other.mode || r.id != other.id || r.query != other.query {
                     continue;
                 }
-                if r.query.is_none()
-                    || r.mode == ReportMode::Feature
-                    || r.prefix.starts_with(other.prefix)
-                    || other.prefix.starts_with(r.prefix)
-                {
+                if r.mode == ReportMode::Feature || r.overlaps(*other) {
                     return Err("无法区分重复报告，请检查报告 ID、查询和回包前缀".into());
                 }
             }
@@ -229,6 +253,7 @@ trait Transport {
     fn prepare(&mut self) -> Result<()> {
         Ok(())
     }
+    fn prepare_stream(&mut self) -> Result<()>;
     fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>>;
     fn send(&mut self, q: &Query) -> Result<()>;
     fn receive(&mut self, unnumbered: bool, deadline: Instant) -> Result<Vec<u8>>;
@@ -243,6 +268,14 @@ struct Usb<'a> {
 }
 
 impl Transport for Usb<'_> {
+    fn prepare_stream(&mut self) -> Result<()> {
+        // As for passive capture, never stream mixed keyboard or button input.
+        let fields = self.desc.fields(HidP_Input).ok_or(MISMATCH)?;
+        if !fields.buttons.is_empty() || fields.values.iter().any(|v| v.UsagePage < 0xff00) {
+            return Err(MISMATCH.into());
+        }
+        self.prepare()
+    }
     fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>> {
         if r.query.is_some() {
             // Feature responses must use the same handle as the preceding request.
@@ -414,6 +447,22 @@ impl Profile {
             }
             guard(deadline)?;
             let Some(query) = r.query else {
+                // Multiplexed unsolicited reports must come from the same fresh
+                // stream. GET_INPUT_REPORT could return the same slot repeatedly.
+                if r.mode == ReportMode::Input {
+                    let slots: Vec<_> = plan
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, x)| x.query.is_none() && x.mode == r.mode && x.id == r.id)
+                        .map(|(j, _)| j)
+                        .collect();
+                    if slots.len() > 1 {
+                        let end = deadline.min(Instant::now() + Duration::from_millis(1000));
+                        io.prepare_stream()?;
+                        receive_slots(io, &plan, &mut frames, slots, end, guard)?;
+                        continue;
+                    }
+                }
                 let packet = io.fetch(r)?;
                 if !r.accepts(&packet) {
                     return Err(MISMATCH.into());
@@ -445,25 +494,36 @@ impl Profile {
                     frames[j] = packet;
                 }
             }
-            for _ in 0..64 {
-                if pending.is_empty() {
-                    break;
-                }
-                guard(end)?;
-                let packet = io.receive(plan[pending[0]].id == 0, end)?;
-                if let Some(pos) = pending.iter().position(|&j| plan[j].accepts(&packet)) {
-                    let j = pending.swap_remove(pos);
-                    frames[j] = packet;
-                }
-            }
-            if !pending.is_empty() {
-                return Err(TIMEOUT.into());
-            }
-            guard(end)?;
+            receive_slots(io, &plan, &mut frames, pending, end, guard)?;
         }
         guard(deadline)?;
         Ok(frames)
     }
+}
+
+fn receive_slots(
+    io: &mut impl Transport,
+    plan: &[Reply<'_>],
+    frames: &mut [Vec<u8>],
+    mut pending: Vec<usize>,
+    end: Instant,
+    guard: impl Fn(Instant) -> Result<()>,
+) -> Result<()> {
+    for _ in 0..64 {
+        if pending.is_empty() {
+            break;
+        }
+        guard(end)?;
+        let packet = io.receive(plan[pending[0]].id == 0, end)?;
+        if let Some(pos) = pending.iter().position(|&j| plan[j].accepts(&packet)) {
+            let j = pending.swap_remove(pos);
+            frames[j] = packet;
+        }
+    }
+    if !pending.is_empty() {
+        return Err(TIMEOUT.into());
+    }
+    guard(end)
 }
 
 #[cfg(test)]
@@ -521,6 +581,9 @@ mod tests {
         passive: VecDeque<Vec<u8>>,
     }
     impl Transport for Mock {
+        fn prepare_stream(&mut self) -> Result<()> {
+            Ok(())
+        }
         fn send(&mut self, q: &Query) -> Result<()> {
             self.sends.push(q.bytes.clone());
             Ok(())
@@ -582,6 +645,51 @@ mod tests {
         assert_eq!(io.sends.len(), 2);
     }
     #[test]
+    fn masked_headers_route_shared_ids_without_accepting_ambiguous_frames() {
+        let mut v = queried();
+        let s = &mut v["source"];
+        s["length"] = json!(6);
+        s["prefix"] = json!([161, 0, 1]);
+        s["prefixMask"] = json!([255, 0, 255]);
+        let extra = &mut s["reports"][0];
+        extra["reportId"] = json!(2);
+        extra["length"] = json!(6);
+        extra["prefix"] = json!([161, 0, 2]);
+        extra["prefixMask"] = json!([255, 0, 255]);
+        for (i, part) in s["batteries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            part["offset"] = json!(4 + i);
+            part["online"]["offset"] = json!(4);
+            part["charge"]["offset"] = json!(5);
+        }
+        let p = profile(&v.to_string());
+        for counter in [0, 18, 255] {
+            let a = [2, 161, counter, 1, 75, 33];
+            let b = [2, 161, 31, 2, 3, 2];
+            let d = p.decode_set("mock", &[a, b]).unwrap();
+            assert_eq!(d.percent, 33);
+            assert!(d.batteries[1].charging);
+            assert!(p.decode_set("mock", &[b, a]).is_err());
+        }
+        for mask in [
+            json!([255]),
+            json!([0, 0, 0]),
+            json!([255, 12, 255]),
+            json!([255, 0, 240]),
+        ] {
+            let mut bad = v.clone();
+            bad["source"]["prefixMask"] = mask;
+            assert!(parse_profile(&json!({"profile":bad})).is_err());
+        }
+        v["source"]["prefix"] = json!([161, 0, 0]);
+        v["source"]["prefixMask"] = json!([255, 0, 0]);
+        assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+    #[test]
     fn shared_id_distinguishes_prefixes_and_rejects_overlapping_matches() {
         let mut v = queried();
         v["source"]["reports"][0]["reportId"] = json!(2);
@@ -592,6 +700,30 @@ mod tests {
         };
         assert_eq!(run(&p, &mut io).unwrap().percent, 33);
         v["source"]["reports"][0]["prefix"] = json!([161]);
+        assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+    #[test]
+    fn passive_multiplexed_input_uses_one_stream_with_no_command_or_stale_slots() {
+        let mut v = json!(profile(MULTI));
+        v["source"]["reports"][0]["type"] = json!("input");
+        v["source"]["reports"][0]["reportId"] = json!(2);
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([
+                vec![2, 177, 3, 2],
+                vec![2, 177, 3, 0],
+                vec![2, 160, 0, 0],
+                reply(),
+            ]),
+            ..Default::default()
+        };
+        let reading = run(&p, &mut io).unwrap();
+        assert_eq!(reading.percent, 33);
+        assert!(reading.batteries[1].charging);
+        io.incoming.push_back(reply());
+        assert!(run(&p, &mut io).is_err());
+        assert!(io.sends.is_empty());
+        v["source"]["reports"][0]["prefix"] = json!([]);
         assert!(parse_profile(&json!({"profile":v})).is_err());
     }
     #[test]

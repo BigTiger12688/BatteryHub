@@ -82,7 +82,7 @@ fn label(data: &Value) -> Result<&str> {
 impl Live {
     fn view(&self) -> Value {
         let mut value = json!({"canCapture":self.binding.can_capture(), "recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
-            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures});
+            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures,"analysis":super::usb_analysis::snapshots(&self.captures)});
         if let Some(usb) = &self.usb {
             value["usb"] = usb.view();
         }

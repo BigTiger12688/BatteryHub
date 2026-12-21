@@ -34,9 +34,11 @@ Find the receiver under **Custom devices → Choose device**. Select **Auto-dete
 > **Check the recipient before granting access.** Built-in AI sends authorized reports to your configured model provider, which may charge for the request. An external client may forward them to its own provider. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor reports can still contain device identifiers. Select only what you need.
 
 1. **Choose reports.** Open **Full reports → Select reports**. Pick 1–8 vendor HID reports on one interface. To [observe vendor traffic](#observe-a-vendor-battery-query), opt in separately here. Check the device, recipient and report IDs, then choose **Allow for this task**. Only the selected recipient gets full reports. Granting access changes the task code, so copy a fresh prompt for an external client.
-2. **Label an observation.** If the manufacturer’s app shows your mouse at 68% and unplugged, enter “Mouse 68%, unplugged” in **State label (optional)**. Select **Capture reports**, then **View captures**. A label takes one line of up to 80 characters and leaves the reading unchanged.
+2. **Label an observation.** If the manufacturer’s app shows your mouse at 68% and unplugged, enter “Mouse=68% charge=0” in **State label (optional)**. Select **Capture reports**, then **View captures**. A label takes one line of up to 80 characters and leaves the reading unchanged.
 3. **Change one condition.** Plug in the charger yourself. Check that the same wireless receiver is still reporting, then label and capture another set. You can also wait for a real change in battery level. AI can request multiple Input or Feature snapshots and compare bits. You handle physical changes such as plugging in cables, waking a device or switching it off.
 4. **Check the result.** Ask AI to replay the received reports offline. If BatteryHub needs to send a fixed command, verify that it only requests battery or status information. Review its bytes before approving a one-time test. Allowing full reports does not send this command. Check each part’s reading and state before separately enabling monitoring.
+
+**What if my device only shows bars or states?** Check the device or its app. Capture `Pad=2/4 charge=0`, plug it in and capture `Pad=2/4 charge=1`, then wait for a change and capture `Pad=3/4 charge=1`. Keep the same names and units. Open **Compare reports** to review candidates. For low and normal indications use `level=low` and `level=normal`. A voltage such as `V=3810mV` needs calibration before you can estimate a percentage.
 
 BatteryHub keeps up to 24 sets of full reports in memory for the current task, which lasts at most 30 minutes. **Revoke access** stops sharing and changes the task code. Revoke access and grant it again if you switch assistants or change the built-in AI service URL. Copy a fresh prompt to continue with an external client. Revocation cannot recall data already sent to a provider or client.
 
@@ -82,18 +84,21 @@ Choose a **Device type**. The default is **Other**. You can also choose Mouse, K
 
 BatteryHub generates sample reports, saves the profile in memory, reloads it, tests the readings and checks that monitoring can be enabled. Sample devices stay out of your dashboard. For real hardware, you choose the names and display order. **The receiver’s protocol determines the battery offsets.**
 
-### Check two fixed examples
+### Check the sample readings
 
-Under **Try sample devices**, choose either example below. Each uses a fixed set of reports so you can repeat the same test.
+Under **Try sample devices**, choose an example below. Each uses a fixed set of reports so you can repeat the same test.
 
 | Sample and profile | Select each scenario | Expected tray level |
 | --- | --- | --- |
+| [Paired gamepads](custom-device.gamepads.json) | P2 charging → P2 sleeping → P1 empty → All offline | 1/4 → 2/4 → 0/4 → No reading |
 | [Earbuds and case](custom-device.earbuds.json) | Right charging → Left offline → Fully charged → All offline | 38% → 24% → 100% → No reading |
 | [Dual microphones](custom-device.dual-mic.json) | TX1 only → Both online → TX2 at 0% → All offline | 96% → 18% → 0% → No reading |
 
 1. Select **Earbuds and case → Right charging**. Left is at 84%, Right is charging at 38% and Case is at 71%. The tray uses the lowest valid online level, so it shows 38%.
 2. Expand **Inspect report and profile**, then select **Edit this template**. In **Test report**, change `26` in `01 AA 54 26 47 07 02 00` to `14`. Hexadecimal `14` means decimal 20. The right earbud should change to 20% while the two other readings stay the same. Now change `07` to `05`. The right earbud goes offline, making the case the lowest at 71%.
 3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. The demo decodes locally. For hardware, use the [built-in driver](lark-a2.en.md) or see the [profile with a query](custom-device.lark-a2.json).
+
+**Two gamepads with one report ID.** In **Try sample devices → Paired gamepads**, switch between charging, sleep, empty and disconnected. Both synthetic reports have ID `09`. `A1 ?? 01` identifies P1 and `A1 ?? 02` identifies P2. `??` skips the rolling counter. The last byte holds bars (mask `70` hex) and status (`03` hex). The [example profile](custom-device.gamepads.json) uses a short passive Input stream and sends no command. Only incoming prefixes allow wildcards. Use distinct selectors and keep at least one full byte. The receiver must report both slots within the same read window, including an offline status for missing pads.
 
 ### Repeat the test in PowerShell
 
@@ -117,9 +122,11 @@ $parts.levels -join ', '
 
 Expect `96, -1, 100, -1` for the keyboard, `60, 72, 100, -1` for the four mics and `84, 96, 100, -1` for the case and right earbud. The four values show the lowest level with all parts online, the last part offline, all parts fully charged and all parts offline. A value of `-1` means there is no valid reading, as when the keyboard’s only battery goes offline.
 
-Use `earbuds` or `dual-mic` without `components` to replay the two fixed examples from the table above.
+Replay any of the three samples without specifying components.
 
 ```powershell
+$pads = .\BatteryHub.exe profile-lab gamepads | Out-String | ConvertFrom-Json
+$pads.levels
 $buds = .\BatteryHub.exe profile-lab earbuds | Out-String | ConvertFrom-Json
 $buds.levels
 $buds.readings[0].batteries
@@ -427,6 +434,7 @@ Offline and out-of-range values do not affect the minimum. If the receiver also 
 | Field | Meaning | What to enter |
 | --- | --- | --- |
 | Fixed prefix `source.prefix` | Constant bytes that identify the reply | Optional for direct reads. Use up to 16 fixed bytes immediately after the report ID. Form value `AA 0F` becomes `[170,15]` in JSON. Exclude changing values such as battery level or charging status. |
+| `source.prefixMask` | Ignore selected parts of a reply prefix | Omit for exact matching. `A1 ?? 02` becomes `prefix: [161,0,2]` with `prefixMask: [255,0,255]`. `A?` uses 240 and `?F` uses 15. Keep at least one exact byte and set ignored bits to zero. |
 | Battery offset `source.offset` | Byte containing the level | Byte 0 is reserved for the report ID. Use `1` through `length − 1`, counting the prefix too. |
 | Battery mask `source.mask` | Bits holding the level | `FF` selects the whole byte, `7F` the low seven bits and `0F` the low four. Select one contiguous group of bits. BatteryHub shifts higher bits to the right automatically. |
 | Minimum `source.min` | Raw value for an empty battery | Usually `0`. Must be less than the maximum. |

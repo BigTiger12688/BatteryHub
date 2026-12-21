@@ -66,6 +66,7 @@ import {
   scaleNames,
   setScale,
   templates,
+  matchesPrefix, parsePrefix, prefixHelp, showPrefix,
   templateKeys,
   templateOf,
   title,
@@ -177,7 +178,7 @@ function fields(p?: Profile) {
     mask: hex(s?.mask ?? 255),
     min: String(s?.min ?? 0),
     max: String(s?.max ?? 100),
-    prefix: p?.source.prefix?.map((n) => hex(n)).join(" ") ?? "",
+    prefix: p ? showPrefix(p.source) : "",
     charging: !!s?.charge,
     flag: s?.charge ? String(s.charge.offset) : "",
     bit: hex(s?.charge?.mask ?? 1),
@@ -193,8 +194,6 @@ function build(report: Report, d: Draft): Profile {
       throw Error(label + " · " + (base === 16 ? t("需要十六进制数") : t("需要十进制整数")))
     return parseInt(v, base)
   }
-  const prefix = d.prefix.replace(/\s/g, "")
-  if (!/^(?:[\da-f]{2}){0,16}$/i.test(prefix)) throw Error(t("前缀请按字节输入，最多 16 个字节"))
   const intervalSec = integer(d.interval, t("读取间隔"))
   if (intervalSec < 3 || intervalSec > 3600) throw Error(t("读取间隔须为 3 至 3600 秒。"))
   const { vid, pid, type, usagePage, usage, reportId, length } = report
@@ -207,7 +206,7 @@ function build(report: Report, d: Draft): Profile {
     usage,
     reportId,
     length,
-    prefix: (prefix.match(/../g) ?? []).map((v) => parseInt(v, 16)),
+    ...parsePrefix(d.prefix),
     ...buildPlan(d.plan, d.prefix),
     ...(d.connection ? { connection: d.connection } : {}),
   }
@@ -582,7 +581,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
         !/^(?:[a-f\d]{2})+$/i.test(text) ||
         data.length !== src.length ||
         data[0] !== src.reportId ||
-        src.prefix.some((v, i) => data[i + 1] !== v) ||
+        !matchesPrefix(src, data) ||
         src.offset < 1 ||
         src.offset >= data.length ||
         !src.mask ||
@@ -1353,7 +1352,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 {!draft.plan.query && field(
                   "prefix",
                   t("固定前缀（可选）"),
-                  t("报告 ID 后始终相同的十六进制字节，用于排除其他消息。"),
+                  prefixHelp(),
                   "AA 0F",
                   48,
                 )}

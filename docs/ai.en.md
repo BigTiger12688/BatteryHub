@@ -81,6 +81,12 @@ USBPcap may see other traffic on the same receiver and cannot identify the sendi
 
 See [Observe a vendor battery query](custom-devices.en.md#observe-a-vendor-battery-query).
 
+**Compare multiple readings**
+
+Use label on capture or usbCapture (sync or action=start) only with independent observations. Example `L=76% R=3/5 charge=1 level=low mode=status:charging V=3810mV`. Limit 75 characters. Keep names and units consistent, once per name. An AI label proves nothing by itself. Inspect again. Compare `live.analysis` by global report index and source, or `live.usb.analysis.groups`. occurrence is zero-based order only. fields.matches counts alternatives even if positions is shortened. Verify encoding, mask, polarity, range and codes with another observation. Vary one condition to resolve ties. Voltage needs calibration before estimation.
+
+Use disjoint reply prefixes for streamed Inputs or multiple Input replies to the same fixed request sharing an ID. For `A1 ?? 02` use `prefix=[161,0,2]` and `prefixMask=[255,0,255]`. Allowed masks are 0, 15, 240 and 255. Zero ignored bits and keep at least one full byte. Never mask outgoing commands.
+
 ## Check just the parts you use
 
 In **Custom devices → Auto-detect → Compare readings**, choose the device type. Mice, keyboards, headsets, gamepads, microphones, speakers, phones and other devices can all use a single level or 1–8 individually named parts. The type sets the device category in the app. Reading the battery still requires an accessible report containing the level.

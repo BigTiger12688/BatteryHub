@@ -27,7 +27,7 @@ const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
   BatteryHub --quit          Stop the running monitor
   BatteryHub assist open TASK --json  Local device task tools (assist help for details)
   BatteryHub mcp --stdio     MCP server for user-approved tasks
-  BatteryHub profile-lab earbuds|dual-mic  Test a complete profile without hardware
+  BatteryHub profile-lab gamepads|earbuds|dual-mic  Test a complete profile without hardware
   BatteryHub profile-lab --stdin  Replay JSON {profile, packets, expected?} locally
   BatteryHub --version       Print the version
 
@@ -198,10 +198,10 @@ fn profile_lab(args: &[String]) -> Result<(), String> {
             }
             serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
         }
-        [arg] if matches!(arg.as_str(), "earbuds" | "dual-mic") => {
+        [arg] if matches!(arg.as_str(), "gamepads" | "earbuds" | "dual-mic") => {
             serde_json::json!({"example":arg})
         }
-        _ => return Err("Usage: BatteryHub profile-lab earbuds|dual-mic|--stdin".into()),
+        _ => return Err("Usage: BatteryHub profile-lab gamepads|earbuds|dual-mic|--stdin".into()),
     };
     let mut result = batteryhub::hid::custom::command("lab", payload)?;
     if let Some(readings) = result

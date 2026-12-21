@@ -43,6 +43,12 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 5. 有 `live.usb` 时，`propose` 的每条 `query` 均需至少两对实测证据。同一条 `OUT` 的类型、ID、全部字节和补零必须完全相同。每次都要在同一段记录、下一条 `OUT` 之前和 `timeoutMs` 内收到匹配的授权 `IN`。核对类型、ID、长度及 ID 后的固定 `prefix`。可变电量和状态不写入前缀。重复两次只满足提交条件，不能证明命令用途。不得重放未知控制指令、配置、配对、重置或固件操作。
 6. 先 `validate`，再把每一轮 `incoming: true` 的完整回包按配置顺序送入 `replay`。不要把 `OUT` 放进帧，缺包不跨轮补齐。`evidence` 写清记录编号、对照结果、对应字段和仍需核实的内容。提交后停止，请用户在桌面核对命令并单次试读，复核读数后另行确认监测。通信记录只留在任务内存里，但 `query.bytes` 随配置保存。不要在回复、日志、共享备注或外部搜索中复制原始记录。
 
+**对照多种读数**
+
+只在有外部实测依据时，给 capture 或 usbCapture（同步或 action=start）附加 label。例 `L=76% R=3/5 charge=1 level=low mode=status:charging V=3810mV`。限 75 字符，同名同单位，每轮每项一次。AI 标注不构成独立证明。重新 inspect，对比 `live.analysis`（全局报告索引、来源）或 `live.usb.analysis.groups`。occurrence 从 0 开始，只代表顺序。fields 中 matches 是候选数，positions 可能截短。检查大小端、掩码、反向、量程、状态码。多解时改变单一条件，用新一轮排除巧合。电压须有校准依据才能估算。
+
+同一 ID 的主动上报 Input 或同一固定查询的多份 Input，须用互斥的回包前缀区分。例 `A1 ?? 02` 对应 `prefix=[161,0,2]` 和 `prefixMask=[255,0,255]`。掩码可用 0、15、240、255，忽略位填零，至少保留一个完整字节。请求不得使用通配符。
+
 ## 离线回放示例
 
 如需单独检查离线样本，可以在可信的 Windows 版 BatteryHub 程序所在目录打开 PowerShell。以下命令通过临时内存配置测试，不需要任务编号、AI 服务或真实硬件。

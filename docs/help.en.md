@@ -57,8 +57,10 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 In **Custom devices**, select your unrecognized receiver, choose **Auto-detect**, then **Built-in AI** or **My AI client**. Sampling returns only candidate fields by default. If the level or charging state remains unclear, you can grant access to selected reports.
 
 1. Open **Full reports → Select reports**. Pick 1–8 reports from one vendor HID interface. Check the recipient and select **Allow for this task**.
-2. Enter an observation such as “Mouse 68%, unplugged” in **State label (optional)**. Choose **Capture reports**, then **View captures**. Plug the charger in yourself, check that the same receiver is still in use and label another capture.
+2. Enter an observation such as “Mouse=68% charge=0” in **State label (optional)**. Choose **Capture reports**, then **View captures**. Plug the charger in yourself, check that the same receiver is still in use and label another capture.
 3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If only the vendor app shows a level, you can separately allow traffic observation. Review and approve a test before BatteryHub sends a fixed query. Monitoring requires separate confirmation.
+
+**What if my device only shows bars or states?** Check the device or its app. Capture `Pad=2/4 charge=0`, plug it in and capture `Pad=2/4 charge=1`, then wait for a change and capture `Pad=3/4 charge=1`. Keep the same names and units. Open **Compare reports** to review candidates. For low and normal indications use `level=low` and `level=normal`. A voltage such as `V=3810mV` needs calibration before you can estimate a percentage.
 
 **Who receives the reports?** Only your selected recipient. Built-in AI sends reports to your configured provider. An external client may forward them. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor data can still contain device identifiers.
 

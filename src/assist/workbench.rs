@@ -397,6 +397,7 @@ impl Task {
                 || source["reports"] != r["reports"]
                 || source["query"] != r["query"]
                 || source["prefix"] != r["prefix"]
+                || source["prefixMask"] != r["prefixMask"]
                 || source["batteries"].as_array().is_some_and(|cells| {
                     cells
                         .iter()
