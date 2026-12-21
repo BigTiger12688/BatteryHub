@@ -73,6 +73,7 @@ export const runtimeLabels: Record<string, string> = {
   "该规则超出本次授权的设备或接口": "This rule targets a device or interface outside the scope of this task.",
   "请给出具体的协议或比对依据": "Specify the protocol details or comparison results that support this rule.",
   "已校验候选规则，等待实机试读": "The proposed rule passed validation. Test it on the device next.",
+  "练习仅使用内置样例，不能操作真实设备。": "Practice uses built-in samples only. It cannot access real devices.",
   "还没有候选规则": "No rule has been proposed yet.",
   "请先试读并核对电量": "Test the rule and verify the battery level first.",
   "已收到有效回复，请核对实际电量":

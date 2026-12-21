@@ -4,14 +4,14 @@
 
 If the **Dashboard** already shows the right battery level, you can skip this guide. **Custom devices** is for USB peripherals and 2.4 GHz receivers that BatteryHub has yet to recognize. Many of these devices exchange information with Windows using HID (Human Interface Device). Each message from the device is called a *report*. Some reports include a battery reading.
 
-Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
+No receiver handy? Start with [Practice without hardware](#test-without-hardware). For a real device, plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
 | What you have | Where to start |
 | --- | --- |
-| No receiver, but you want to try a keyboard or combine several parts | [Test without hardware](#test-without-hardware) |
+| You want to verify a rule, try AI or combine parts before connecting a receiver | [Practice and samples](#test-without-hardware) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
 | Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
 | A receiver needs a query first or splits its reply across reports | [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports) |
@@ -26,6 +26,16 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 > **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If the receiver needs a command first, check the manufacturer’s battery protocol. This workflow cannot handle Bluetooth-only devices or unsolicited events alone.
 
 ## Test without hardware
+
+Open **Custom devices → Practice without hardware** to check a profile for a fictional keyboard and mouse receiver. If detection is running for real hardware, pause that task first.
+
+1. Expand **View protocol and samples**. The Input report contains both battery levels. The Feature report tells you which parts are online and charging.
+2. Choose **Load reference rule**, then **Check profile**. This runs locally without hardware, an API key or AI. Expand **View profile** to compare the fields with the [keyboard and mouse profile](custom-device.multi-report.json).
+3. Compare **Expected** with **Actual** for **Both online**, **Mouse offline**, **Charging at 0%** and **Both offline**. An online 0% is a valid reading. When the mouse goes offline, only the connected keyboard counts, even if the report still contains the mouse’s last level.
+
+To try an AI-generated rule, choose **Built-in AI** or **My AI client** in the exercise. Built-in AI calls your configured model API only when you start analysis. Your provider may charge for it. For an external client, copy the practice prompt to that client, then check the results in BatteryHub.
+
+Practice runs in memory without accessing hardware. You cannot pause it, save the rule as a personal profile or enable monitoring. Choose **Exit practice** to return to your paused hardware task. **Passing verifies the rule against these four samples. A real device still needs its own protocol and a live test.**
 
 ### Build your own set of parts
 
@@ -160,24 +170,28 @@ Without a query, Input reads only the selected vendor-defined report. BatteryHub
 
 ### Keyboard and mouse on one receiver
 
-Download the [multi-report profile](custom-device.multi-report.json) into the folder containing `BatteryHub.exe`. The command below replays samples without contacting hardware. The device IDs are fictional.
+Download the [multi-report profile](custom-device.multi-report.json) into the folder containing `BatteryHub.exe`. The command below replays all four cases from **Practice without hardware** without contacting hardware. The device IDs are fictional.
 
 ```powershell
 $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 @{
     profile = $profile
     packets = @(
-        @("02 A1 4B 26", "03 B1 03 02"),
-        @("02 A1 4B 26", "03 B1 01 00")
+        @("02 A1 4B 21", "03 B1 03 02"),
+        @("02 A1 4B 21", "03 B1 01 02"),
+        @("02 A1 00 47", "03 B1 03 01"),
+        @("02 A1 0E 63", "03 B1 00 03")
     )
-    expected = @(38, 75)
+    expected = @(33, 75, 0, -1)
 } | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdin
 ```
 
-| Poll | Levels | States | Expected result |
+| Scenario | Levels | States | Expected result |
 | --- | --- | --- | --- |
-| First | `02 A1 4B 26` | `03 B1 03 02` | Keyboard at 75%, mouse charging at 38%. Minimum 38%. |
-| Second | `02 A1 4B 26` | `03 B1 01 00` | Mouse offline. Its old value is still present, but the minimum is now the keyboard at 75%. |
+| Both online | `02 A1 4B 21` | `03 B1 03 02` | Keyboard at 75%, mouse charging at 33%. Minimum 33%. |
+| Mouse offline | `02 A1 4B 21` | `03 B1 01 02` | Ignore the stale mouse level and charging bit. Minimum 75% from the keyboard. |
+| Charging at 0% | `02 A1 00 47` | `03 B1 03 01` | Keyboard charging at 0%, mouse at 71%. Minimum 0%. |
+| Both offline | `02 A1 0E 63` | `03 B1 00 03` | No valid readings. The command returns `-1`. |
 
 1. `source` is report `0`. List up to seven additional reports in `source.reports`, starting at index `1`. Specify `type`, `reportId`, `length` and any documented `prefix` for each. They share the same VID, PID, usage page and usage. Every report must supply at least one field.
 2. Multiple reports require `source.batteries`. Here the level offsets are 2 and 3 in the main report. Both `online.report` and `charge.report` are `1`, selecting the first additional report. `report` is the **position in this profile**. The device’s `reportId` is a separate number.

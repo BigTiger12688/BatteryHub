@@ -27,6 +27,72 @@ fn renamed_sample(kind: &str) -> Value {
     replay
 }
 
+// Use the files distributed with BatteryHub. Neither import nor replay grants
+// permission to send a vendor request, even after an export and a new import.
+fn receiver_profiles() -> [Value; 2] {
+    [
+        include_str!("../docs/custom-device.multi-report.json"),
+        include_str!("../docs/custom-device.lark-a2.json"),
+    ]
+    .map(|raw| command("validate", json!({"json":raw})).unwrap())
+}
+
+fn check_reimport(row: &Value, expected: &Value) {
+    let id = &row["id"];
+    assert_eq!(row["enabled"], false);
+    let exported = command("export", json!({"id":id})).unwrap();
+    assert_eq!(&exported, expected);
+    command("delete", json!({"id":id,"confirm":true})).unwrap();
+    let saved = command("save", json!({"json":exported.to_string(),"enabled":true})).unwrap();
+    let imported = saved.as_array().unwrap().last().unwrap();
+    let new_id = &imported["id"];
+    assert_ne!(id, new_id);
+    assert_eq!(imported["enabled"], false);
+    let profile = command("export", json!({"id":new_id})).unwrap();
+    assert_eq!(&profile, expected);
+    let replay =
+        |packet: Value| command("preview", json!({"profile":profile,"packet":packet})).unwrap();
+    if profile["source"]["reports"]
+        .as_array()
+        .is_some_and(|r| !r.is_empty())
+    {
+        let both = replay(json!(["02 A1 4B 21", "03 B1 03 02"]));
+        assert_eq!(both["percent"], 33);
+        assert_eq!(both["batteries"][1]["charging"], true);
+        let alone = replay(json!(["02 A1 00 21", "03 B1 01 03"]));
+        assert_eq!(alone["percent"], 0);
+        assert_eq!(alone["batteries"][0]["charging"], true);
+        assert_eq!(alone["batteries"][1]["online"], false);
+        assert_eq!(alone["batteries"][1]["charging"], false);
+    } else {
+        assert_eq!(
+            profile["source"]["query"]["bytes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            64
+        );
+        let frame = format!(
+            "55 BB DD 10 80 00 10 01 01 60 32 {}09 {}",
+            "00 ".repeat(11),
+            "00 ".repeat(41)
+        );
+        let pair = replay(json!(frame));
+        assert_eq!(pair["percent"], 50);
+        assert_eq!(pair["batteries"][0]["percent"], 96);
+        assert_eq!(pair["batteries"][0]["muted"], true);
+        assert_eq!(pair["batteries"][1]["charging"], true);
+    }
+    assert!(
+        command(
+            "toggle",
+            json!({"id":new_id,"enabled":true,"confirm":true,"confirmQuery":true})
+        )
+        .is_err()
+    );
+    command("delete", json!({"id":new_id,"confirm":true})).unwrap();
+}
+
 #[test]
 fn personal_profile_roundtrip() {
     let Some(sandbox) = std::env::var_os("BATTERYHUB_TEST_PROFILE_DIR") else {
@@ -78,9 +144,16 @@ fn personal_profile_roundtrip() {
             );
             command("save", json!({"profile":result["profile"]})).unwrap();
         }
+        for profile in receiver_profiles() {
+            command("save", json!({"profile":profile})).unwrap();
+        }
     } else {
         let saved = command("list", json!({})).unwrap();
-        assert_eq!(saved.as_array().unwrap().len(), 2);
+        let profiles = receiver_profiles();
+        assert_eq!(saved.as_array().unwrap().len(), 2 + profiles.len());
+        for (row, expected) in saved.as_array().unwrap()[2..].iter().zip(&profiles) {
+            check_reimport(row, expected);
+        }
         for (row, kind) in saved
             .as_array()
             .unwrap()

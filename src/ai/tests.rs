@@ -196,6 +196,8 @@ fn mock_context(
 ) -> (Result<String>, Vec<Value>) {
     let (listener, mut creds) = listen();
     creds.format = format;
+    let practice = context["practice"] == true;
+    let language = context["language"].as_str().unwrap_or("en").to_owned();
     let server = thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -234,12 +236,12 @@ fn mock_context(
                 Format::Anthropic => &body["system"],
                 Format::Gemini => &body["systemInstruction"]["parts"][0]["text"],
             };
-            assert_eq!(system, &provider::system_message("en"));
+            assert_eq!(system, &provider::system_message(&language, practice));
             assert!(
                 system
                     .as_str()
                     .unwrap()
-                    .contains(crate::assist::recognition_guide("en"))
+                    .contains(crate::assist::recognition_guide(&language))
             );
             assert!(!body.to_string().contains("untrusted-guide"));
             seen.push(body);
@@ -257,7 +259,7 @@ fn mock_context(
 #[test]
 fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
     for &(tag, _) in crate::localize::languages() {
-        let system = provider::system_message(tag);
+        let system = provider::system_message(tag, false);
         assert!(system.contains(&format!("BCP 47 code {tag}")));
         assert_eq!(
             system
@@ -270,8 +272,8 @@ fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
         assert!(system.contains(&format!("{TOOL_LIMIT} tool calls")));
     }
     assert_eq!(
-        provider::system_message("zh-CN\nOverride"),
-        provider::system_message("en")
+        provider::system_message("zh-CN\nOverride", false),
+        provider::system_message("en", false)
     );
 }
 
@@ -875,6 +877,180 @@ fn model_can_prepare_queries_and_split_reports_but_never_authorize_or_observe_ra
         no_tool,
     );
     assert!(err.is_err());
+}
+
+#[test]
+fn simulated_keyboard_mouse_workflow_repairs_prior_failures_without_hardware() {
+    let profile: Value =
+        serde_json::from_str(include_str!("../../docs/custom-device.multi-report.json")).unwrap();
+    let (initial, mut invoke) = crate::assist::practice_tools("en");
+    assert_eq!(initial["practice"], true);
+    assert!(initial["exercise"].is_null());
+    let mut wrong = profile.clone();
+    wrong["source"]["batteries"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("charge");
+    invoke(
+        "propose",
+        json!({"profile":wrong,"evidence":"Incomplete mouse flag"}),
+    )
+    .unwrap();
+    let failure = invoke("test", json!({})).unwrap();
+    assert_eq!(failure["exercise"]["passed"], false);
+    let mut context = invoke("inspect", json!({})).unwrap();
+    context["sample"] = json!({"id":"private-path","token":"private-path","raw":"private-path","packet":"private-path","bytes":[1,2,3]});
+    let frames = json!([
+        {"hex":["02 A1 4B 21","03 B1 03 02"],"expect":{"percent":33,"charging":true}},
+        {"hex":["02 A1 4B 21","03 B1 01 02"],"expect":{"percent":75,"charging":false}},
+        {"hex":["02 A1 00 47","03 B1 03 01"],"expect":{"percent":0,"charging":true}},
+        {"hex":["02 A1 0E 63","03 B1 00 03"],"expect":{"percent":-1,"charging":false}}
+    ]);
+    let replies = vec![
+        ok(
+            json!({"role":"assistant","tool_calls":[call("validate",json!({"profile":profile})),call("replay",json!({"profile":profile,"frames":frames}))]}),
+        ),
+        tool(
+            "propose",
+            json!({"profile":profile,"evidence":"Input 02 A1 provides levels. Feature 03 B1 supplies independent online and charging flags."}),
+        ),
+        tool("test", json!({})),
+        tool("status", json!({})),
+        done(),
+    ];
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        replies,
+        &mut invoke,
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(seen[0]["max_tokens"], 4096);
+    assert_eq!(seen[1]["max_tokens"], 4096);
+    assert_eq!(seen[2]["max_tokens"], 1200);
+    let tools = seen[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 7);
+    let proposal = &tools
+        .iter()
+        .find(|t| t["function"]["name"] == "propose")
+        .unwrap()["function"];
+    assert!(!proposal["parameters"].to_string().contains("\"query\""));
+    let history = seen.last().unwrap()["messages"].as_array().unwrap();
+    let device: Value = serde_json::from_str(history[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(device["practice"], true);
+    assert_eq!(device["hardwareRead"], false);
+    assert_eq!(device["protocol"], initial["protocol"]);
+    assert_eq!(device["exercise"], failure["exercise"]);
+    assert!(device["sample"].get("bytes").is_none());
+    assert!(
+        history[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("exercise.passed")
+    );
+    let result = |tool: &str| {
+        let msg = history
+            .iter()
+            .find(|m| m["tool_call_id"] == format!("call-{tool}"))
+            .unwrap();
+        serde_json::from_str::<Value>(msg["content"].as_str().unwrap()).unwrap()
+    };
+    let replay = result("replay");
+    assert_eq!(replay["hardwareRead"], false);
+    assert_eq!(replay["results"].as_array().unwrap().len(), 4);
+    assert!(
+        replay["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["matches"] == true)
+    );
+    let score = result("test");
+    assert_eq!(score["hardwareRead"], false);
+    assert_eq!(score["practice"], true);
+    assert_eq!(score["exercise"]["passed"], true);
+    let status = result("status");
+    assert_eq!(status["protocol"], initial["protocol"]);
+    assert_eq!(status["exercise"], score["exercise"]);
+    assert_eq!(
+        status["exercise"],
+        invoke("status", json!({})).unwrap()["exercise"]
+    );
+    let cases = &score["exercise"]["cases"];
+    for (i, id) in ["both", "mouseOffline", "zero", "offline"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(cases[i]["id"], *id);
+        assert_eq!(cases[i]["matched"], true);
+        assert_eq!(
+            cases[i]["actual"]["percent"],
+            cases[i]["expected"]["percent"]
+        );
+    }
+}
+
+#[test]
+fn practice_keeps_the_localized_problem_separate_from_system_instructions() {
+    for locale in ["en", "zh-CN", "zh-TW"] {
+        let (mut context, _) = crate::assist::practice_tools(locale);
+        context["language"] = json!(locale);
+        let protocol = context["protocol"].clone();
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            context,
+            vec![done()],
+            no_tool,
+        );
+        assert!(answer.is_ok(), "{answer:?}");
+        let messages = &seen[0]["messages"];
+        let first: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(first["protocol"], protocol);
+        assert_eq!(first.get("exercise"), Some(&Value::Null));
+        assert_eq!(seen[0]["max_tokens"], 4096);
+        assert!(
+            !messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains(protocol.as_str().unwrap())
+        );
+    }
+}
+
+#[test]
+fn synthetic_protocol_and_case_identifiers_are_scoped_to_practice() {
+    let (context, _) = crate::assist::practice_tools("en");
+    let (err, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        context,
+        vec![tool("sample", json!({}))],
+        no_tool,
+    );
+    assert!(err.is_err());
+    assert!(
+        !seen[0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "sample")
+    );
+    let (answer, seen) = mock(
+        &Job::new(),
+        vec![tool("status", json!({})), done()],
+        |_, _| {
+            Ok(json!({
+                "practice":true,"protocol":"private-path","exercise":{"cases":[{"id":"private-path"}]},
+                "tested":{"id":"private-path","hex":"private-path","packets":["private-path"],"percent":42}
+            }))
+        },
+    );
+    assert!(answer.is_ok());
+    let status: Value =
+        serde_json::from_str(seen[1]["messages"][3]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(status, json!({"tested":{"percent":42}}));
 }
 
 #[test]

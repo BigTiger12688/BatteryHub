@@ -68,6 +68,12 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 In Custom devices, select your receiver and choose Auto-detect. BatteryHub will try to read reports from the device. If the battery field is still unclear, choose Built-in AI or My AI client to help identify it. Verify the test reading against the actual battery level before enabling monitoring.
 
+### Can I learn to add a rule without an unsupported device?
+
+Yes. Go to **Custom devices → Practice without hardware**, then **Load reference rule → Check profile**. All four keyboard and mouse cases run locally without an API key. You can also try Built-in AI or your own AI client. Starting a built-in analysis may incur provider fees.
+
+You cannot pause, save or enable a practice rule. On exit you can resume a paused hardware task. Passing verifies the sample data only. It does not establish compatibility with another device.
+
 ### Why is my receiver missing from automatic detection?
 
 Check for ignored models and active personal rules. A disabled rule for the same model does not block Auto-detect. Keep it if you want. Reconnect the receiver and rescan. The receiver needs an eligible vendor USB HID interface. Bluetooth-only devices and ordinary key input interfaces are ineligible. If the receiver needs a fixed request, confirm the protocol with its manufacturer.

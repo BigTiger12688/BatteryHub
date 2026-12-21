@@ -54,7 +54,13 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 ### Try setup without a receiver
 
-Open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
+Open **Custom devices → Practice without hardware**. Pause any active hardware task first. Choose **Load reference rule**, then **Check profile**. No hardware or API key is needed. The fictional keyboard and mouse receiver sends levels in an Input report and connection and charging flags in a Feature report. Expand **View protocol and samples** and **View profile** to check all four cases.
+
+You can also ask **Built-in AI** to generate a rule or copy the practice prompt from **My AI client**. Built-in AI calls your configured model API only when you start analysis. Your provider may charge for it.
+
+Practice never accesses hardware and cannot be paused, saved as a personal profile or enabled for monitoring. **Exit practice** clears the exercise and keeps your paused hardware task. Passing verifies the samples only. Real hardware still needs a separate test.
+
+To pick your own parts, open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
 
 Select **Add battery** or enter a name to add a custom part. A profile can contain **one to eight parts**. Give each part a unique name. You can remove parts or change their order.
 

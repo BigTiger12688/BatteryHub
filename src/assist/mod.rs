@@ -1,5 +1,6 @@
 //! One local, user-scoped onboarding job. Neither transport can approve a rule.
 mod bridge;
+mod practice;
 mod reference;
 mod tools;
 mod workbench;
@@ -22,6 +23,7 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 // Eight 256-byte replies can exceed 8 KiB even before adding a query profile.
 pub(crate) const MAX_TOOL_ARGS: usize = 64 * 1024;
+pub(crate) use practice::scope_practice_tools;
 const MAX_NOTES: usize = 12_000;
 const NOTES_LIMIT: &str = "设备备注不能超过 12,000 个字符，请精简后重试。";
 const LARK_EVIDENCE: &str =
@@ -50,6 +52,8 @@ struct Reference<'a> {
     kind: Option<&'a str>,
 }
 struct Task {
+    // Deliberately outside Draft: no serialized field can turn a saved real task into a practice task.
+    practice: Option<practice::Practice>,
     id: String,
     created: Instant,
     draft: Draft,
@@ -221,6 +225,7 @@ fn field_profile(target: &Value, src: &Value, preferred: Option<&str>) -> Value 
 impl Task {
     fn new(draft: Draft) -> Result<Self> {
         Ok(Self {
+            practice: None,
             id: id()?,
             created: Instant::now(),
             draft,
@@ -244,6 +249,9 @@ impl Task {
     }
 
     fn save(&mut self) -> Result<()> {
+        if self.practice.is_some() {
+            return Ok(());
+        }
         self.save_to(&data_dir())
     }
     fn save_to(&mut self, dir: &std::path::Path) -> Result<()> {
@@ -281,7 +289,7 @@ impl Task {
         Ok(())
     }
     fn view(&self) -> Value {
-        json!({"active":self.created.elapsed()<TTL,"remaining":self.remaining,
+        self.with_exercise(json!({"active":self.created.elapsed()<TTL,"remaining":self.remaining,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
@@ -290,7 +298,7 @@ impl Task {
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
             "requiresConfirmation":has_query(&self.draft.profile) && self.test.is_null(),
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
-            "watching":self.watching.is_some()})
+            "watching":self.watching.is_some()}))
     }
     fn inspect(&self) -> Value {
         let mut d = self.draft.target.clone();
@@ -310,7 +318,7 @@ impl Task {
         d["tested"] = self.test.clone();
         hide_ranking_values(&mut d["tested"]);
         d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
-        d
+        self.with_exercise(d)
     }
     fn sample(&mut self, reference: Option<Reference<'_>>) -> Result<Value> {
         let mut request = self.request();
@@ -348,6 +356,9 @@ impl Task {
             args["profile"].clone()
         };
         let profile = custom::command("validate", json!({"profile":p}))?;
+        if self.practice.is_some() && has_query(&profile) {
+            return Err(practice::ISOLATED.into());
+        }
         if !fits(&self.draft.target, &profile["source"]) {
             return Err("该规则超出本次授权的设备或接口".into());
         }
@@ -404,7 +415,12 @@ impl Task {
         self.draft.profile = p.clone();
         self.draft.evidence = evidence.into();
         self.test = Value::Null;
-        self.log("已校验候选规则，等待实机试读");
+        if let Some(p) = &mut self.practice {
+            p.exercise = Value::Null;
+            self.reply.clear();
+        } else {
+            self.log("已校验候选规则，等待实机试读");
+        }
         Ok(p)
     }
     // Only a desktop action that displays this exact candidate can authorize
@@ -480,13 +496,36 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if t.id != token {
         return Err("任务编号无效".into());
     }
+    dispatch_tool(t, name, args)
+}
+
+#[cfg(test)]
+pub(crate) fn practice_tools(locale: &str) -> (Value, impl FnMut(&str, Value) -> Result<Value>) {
+    let mut task = practice::task(locale).unwrap();
+    (task.inspect(), move |name, args| {
+        dispatch_tool(&mut task, name, args)
+    })
+}
+
+fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
     if args.to_string().len() > MAX_TOOL_ARGS
         || !(tool_args(name, &args) || (name == "open" && args == json!({})))
     {
         return Err("工具参数超出范围".into());
     }
+    if t.practice.is_some() && name != "open" && !practice::TOOLS.contains(&name) {
+        return Err(practice::ISOLATED.into());
+    }
     match name {
-        "open" => return Ok(json!({"device":t.inspect(),"tools":tools()})),
+        "open" => {
+            let mut list = tools();
+            if t.practice.is_some()
+                && let Some(all) = list.as_array_mut()
+            {
+                scope_practice_tools(all);
+            }
+            return Ok(json!({"device":t.inspect(),"tools":list}));
+        }
         "inspect" => return Ok(t.inspect()),
         "status" => {
             let mut status = t.view();
@@ -497,11 +536,13 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
         "candidates" => return Ok(t.candidates()),
         "diff" => return Ok(t.diff()),
         "audit" => return Ok(t.audit()),
+        "schema" if t.practice.is_some() => return Ok(practice::schema(t.guide)),
         "schema" => return Ok(tools::schema(t.guide)),
         "template" => return t.template(&args),
         "compose" => return t.compose(&args),
         "replay" => return t.replay(&args),
         "validate" => return t.validated(&args),
+        "test" if t.practice.is_some() => return t.grade(),
         "test" if has_query(&t.draft.profile) => return Ok(t.query_test_status()),
         "sample" | "propose" | "test" => {}
         _ => return Err("工具未开放".into()),
@@ -590,9 +631,13 @@ impl Task {
         Ok(())
     }
 }
-fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
+fn open_command(exe: &str, token: &str) -> String {
     let quoted = exe.replace('\'', "''");
-    let command = format!("& '{quoted}' assist open {token} --json | Out-String");
+    format!("& '{quoted}' assist open {token} --json | Out-String")
+}
+
+fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
+    let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
             "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
@@ -615,8 +660,12 @@ fn external(t: &mut Task, locale: &str) -> Result<Value> {
         t.external = true;
         t.log("本机客户端可接手，授权在任务创建 30 分钟后失效");
     }
-    t.guide = recognition_guide(locale);
-    let text = client_prompt(locale, &exe.to_string_lossy(), &t.id);
+    t.localize(locale);
+    let text = if t.practice.is_some() {
+        practice::prompt(locale, &exe.to_string_lossy(), &t.id)
+    } else {
+        client_prompt(locale, &exe.to_string_lossy(), &t.id)
+    };
     Ok(
         json!({"prompt":text,"config":{"mcpServers":{"batteryhub":{"command":exe,"args":["mcp","--stdio"]}}}}),
     )
@@ -696,17 +745,41 @@ fn start(d: Value, resume: bool) -> Result<Value> {
 }
 pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     match action {
+        "practice" => {
+            let mut slot = guard()?;
+            if slot.as_ref().is_some_and(|t| t.created.elapsed() < TTL) {
+                return Err("请先结束当前任务".into());
+            }
+            let t = practice::task(locale)?;
+            let view = t.view();
+            *slot = Some(t);
+            return Ok(view);
+        }
         "start" | "resume" => return start(data, action == "resume"),
         "state" => {
-            let slot = guard()?;
-            return Ok(match slot.as_ref() {
-                Some(t) if t.created.elapsed() < TTL => t.view(),
+            let mut slot = guard()?;
+            return Ok(match slot.as_mut() {
+                Some(t) if t.created.elapsed() < TTL => {
+                    t.localize(locale);
+                    t.view()
+                }
                 _ => json!({"active":false,"pending":load().map(|d|d.target["name"].clone())}),
             });
         }
         "cancel" | "pause" => {
-            crate::ai::cancel();
             let mut slot = guard()?;
+            let practicing = slot.as_ref().is_some_and(|t| t.practice.is_some());
+            if data["practice"] == true && !practicing {
+                return Ok(Value::Null);
+            }
+            if practicing && action == "pause" {
+                return Err(practice::ISOLATED.into());
+            }
+            crate::ai::cancel();
+            if practicing {
+                *slot = None;
+                return Ok(Value::Null);
+            }
             if action == "pause" {
                 if let Some(t) = slot.as_mut() {
                     if data.get("text").is_some() {
@@ -724,6 +797,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             let (token, context) = {
                 let mut slot = guard()?;
                 let t = active(&mut slot)?;
+                t.localize(locale);
                 t.reply.clear();
                 t.log("正在调用已配置的模型");
                 (t.id.clone(), t.inspect())
@@ -749,6 +823,17 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
     }
     let mut slot = guard()?;
     let t = active(&mut slot)?;
+    if t.practice.is_some() {
+        match action {
+            "solution" => t.solution()?,
+            "check" => {
+                t.grade()?;
+            }
+            "external" => return external(t, locale),
+            _ => return Err(practice::ISOLATED.into()),
+        }
+        return Ok(t.view());
+    }
     match action {
         "external" => {
             if data.get("text").is_some() {

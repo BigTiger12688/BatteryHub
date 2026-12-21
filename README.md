@@ -89,7 +89,9 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 ## 🧩 Add an unlisted device
 
-**One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part. [Try it without hardware](docs/custom-devices.en.md#test-without-hardware).
+**One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part.
+
+**No spare device?** Open [Practice without hardware](docs/custom-devices.en.md#test-without-hardware). Load the reference rule or ask AI to write one for a simulated keyboard and mouse. Compare four sets of readings, including an offline mouse and a keyboard charging at 0%. The reference rule runs locally without an API key.
 
 Arrange **one to eight parts** in any order, even when battery levels and charging flags arrive in separate reports. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 

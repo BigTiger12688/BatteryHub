@@ -5,7 +5,9 @@
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-Go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
+No device handy? Open **Custom devices → Practice without hardware** to work with a fictional keyboard and mouse receiver. **Load reference rule → Check profile** checks four cases locally without an API key. To try AI, start a built-in analysis in the exercise or copy the practice prompt to your own client. Built-in AI uses your model API only when you start analysis, and the provider may charge you. Practice cannot access hardware or enable monitoring. See [Practice without hardware](custom-devices.en.md#test-without-hardware).
+
+For a real device, go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
 
 > **Check costs and privacy first.** Built-in AI uses the model provider you choose. Testing the connection sends one short request. An analysis may send several requests. Your provider may charge for these requests. Saving settings does not contact the provider. During analysis, the service receives a description of the selected device, possible battery readings, your notes and relevant tool results. Choose a provider you trust and leave personal information, keys and verification codes out of your notes.
 
@@ -89,7 +91,7 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 
 | Tool | Permitted action |
 | --- | --- |
-| `inspect` | View the authorized device’s model, device type, part names, readable reports, supported request IDs and lengths, device notes, existing samples and an example of the rule format. The example illustrates the format only. |
+| `inspect` | View the authorized device’s model, device type, part names, readable reports, supported request IDs and lengths, device notes, existing samples and an example of the rule format. Practice tasks include `practice: true` and the synthetic exercise in `protocol`. |
 | `sample` | Request a limited, read-only local sample. The tool returns only filtered candidate fields. The model cannot supply its own reference percentage. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
@@ -101,7 +103,7 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 | `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
-| `test` | Try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
+| `test` | Practice checks four cases locally. For a real device, try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
 | `status` | Check progress and test results for this task. |
 
 Only the desktop user can approve a query and enable monitoring. These tools cannot run arbitrary scripts, read or write files, update firmware, independently send commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.

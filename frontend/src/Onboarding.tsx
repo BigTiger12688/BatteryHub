@@ -26,12 +26,16 @@ import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { PartsPicker, buildTitle, say, partName, kindHint, resolveNames } from "./PartsPicker"
 import { Profiles } from "./Profiles"
+import { DevicePractice, practiceTitle, type Exercise } from "./DevicePractice"
 import { formatName, AISettings, service, type Service } from "./AI"
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
 type Row = { id: string; enabled: boolean; profile: { name: string; source: Device } }
 type Job = Device & {
   active: true
+  practice?: boolean
+  protocol?: string
+  exercise?: Exercise | null
   reports: number
   samples: number
   references: number[]
@@ -111,7 +115,11 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   }
   useEffect(() => {
     if (demo || mode !== "auto") return
-    void sync().catch((e) => tell(localizeMessage(e)))
+    // A practice task survives navigation. Check it before enumerating USB devices.
+    if (!ready) {
+      void sync().catch((e) => tell(localizeMessage(e)))
+      return
+    }
     if (state.active) {
       let polling = false
       const timer = setInterval(() => {
@@ -136,7 +144,7 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
       void un.then((remove) => remove())
       loaded.current++
     }
-  }, [demo, mode, state.active])
+  }, [demo, mode, ready, state.active])
   async function run(name: string, fn: () => Promise<void>) {
     if (busy) return
     work(name)
@@ -224,11 +232,39 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   return (
     <div className="bh-stack">
       <div className="bh-bar">
-        <p className="mr-auto">
-          {state.active
-            ? t("核对读数后，再把设备加入监测。")
-            : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
-        </p>
+        {state.active && state.practice ? (
+          <>
+            <div className="mr-auto min-w-48 flex-1">
+              <h2>{practiceTitle()}</h2>
+              <p>{local(
+                "只用模拟数据，不访问真机，也不改动已暂停的任务。",
+                "僅使用模擬資料，不存取實機，也不變更已暫停的工作。",
+                "Uses simulated data. Your devices and paused task stay untouched.",
+              )}</p>
+            </div>
+            <Button size="sm" variant="secondary" isDisabled={blocked && busy !== "ai"}
+              onPress={() => {
+                if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
+                else send("cancel", { practice: true })
+              }}>
+              {busy === "ai" ? t("停止分析") : local("退出练习", "離開練習", "Exit practice")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="mr-auto min-w-48 flex-1">
+              {state.active
+                ? t("核对读数后，再把设备加入监测。")
+                : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
+            </p>
+            {!state.active && (
+              <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => send("practice")}>
+                <FlaskConical size={15} />
+                {practiceTitle()}
+              </Button>
+            )}
+          </>
+        )}
         <Button size="sm" variant="ghost" onPress={help}>
           <BookOpen size={15} />
           {t("使用帮助")}
@@ -243,21 +279,23 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
         <>
           <Session job={state} busy={busy} send={send} run={run} tell={tell}
             notes={notesDraft ?? state.notes} edit={setNotesDraft} />
-          <div className="bh-bar">
-            <span className="mr-auto">{t("暂停后，本机保留进度 7 天。")}</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              isDisabled={blocked && busy !== "ai"}
-              onPress={() => {
-                if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
-                else send("pause", { text: notesDraft ?? state.notes })
-              }}
-            >
-              {busy === "ai" ? t("停止分析") : t("暂停任务")}
-            </Button>
-            {discard}
-          </div>
+          {!state.practice && (
+            <div className="bh-bar">
+              <span className="mr-auto">{t("暂停后，本机保留进度 7 天。")}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={blocked && busy !== "ai"}
+                onPress={() => {
+                  if (busy === "ai") void service("cancel").catch((e) => tell(localizeMessage(e)))
+                  else send("pause", { text: notesDraft ?? state.notes })
+                }}
+              >
+                {busy === "ai" ? t("停止分析") : t("暂停任务")}
+              </Button>
+              {discard}
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -284,8 +322,8 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                 isDisabled={scanning || !!busy || demo}
                 onPress={() => {
                   tell("")
-                  void sync().catch((e) => tell(localizeMessage(e)))
-                  void refresh()
+                  if (!ready) void sync().catch((e) => tell(localizeMessage(e)))
+                  else void refresh()
                 }}
               >
                 <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
@@ -438,7 +476,7 @@ function Session({
   tell: (text: string) => void
 }) {
   const [method, choose] = useState<string>(
-    job.watching ? "reference" : job.external ? "client" : job.answer ? "ai" : "",
+    !job.practice && job.watching ? "reference" : job.external ? "client" : job.answer ? "ai" : "",
   )
   const [reference, input] = useState("")
   const [parts, selectParts] = useState<string[]>(job.components ?? [])
@@ -474,7 +512,7 @@ function Session({
     })
   }
   function request(enable: boolean) {
-    if (!job.profile) return
+    if (job.practice || !job.profile) return
     const action = { profile: job.profile, enable, tested: job.tested }
     if (querying) setReview(action)
     else submit(action)
@@ -503,7 +541,7 @@ function Session({
   function sendToClient(kind: "prompt" | "config") {
     void run("client", async () => {
       setPreview("")
-      const data = await task<HandOff>("external", { text: notes })
+      const data = await task<HandOff>("external", job.practice ? {} : { text: notes })
       setPreview(data.prompt)
       await copy(kind === "prompt" ? data.prompt : JSON.stringify(data.config, null, 2))
       tell(
@@ -513,7 +551,7 @@ function Session({
       )
     })
   }
-  const notesField = (
+  const notesField = !job.practice && (
     <div className="grid min-w-0 gap-2">
       <div className="flex items-center justify-between gap-2 text-sm">
         <label htmlFor="device-notes">{t("设备备注")}</label>
@@ -547,79 +585,87 @@ function Session({
   const valid = /^([1-9][0-9]?|100)$/.test(reference)
   return (
     <>
-      <Card className="bh-panel">
-        <div className="bh-bar">
-          <Cable size={20} />
-          <div className="mr-auto">
-            <h2>{job.name}</h2>
-            <p>
-              {id(job)} · {t("可读报告")} {job.reports} · {t("候选字段")} {job.samples}
-            </p>
-          </div>
-          {job.tested && (
-            <strong className="bh-percent">
-              {formatReading(job.tested)}{job.tested.charging && <small> {t("充电中")}</small>}
-            </strong>
-          )}
-        </div>
-        <p role="status">
-          {job.watching && <>{t("正在比对")} · </>}
-          {localizeMessage(job.log.at(-1) ?? "")}
-        </p>
-        {!!job.tested?.batteries?.length && <PartLevels cells={job.tested.batteries} />}
-        {!!job.profile && (
-          <>
-            <p>{localizeMessage(job.evidence)}</p>
-            {querying && <p>{queryHint()}</p>}
-            {review && (
-              <ConfirmTaskQuery
-                profile={review.profile}
-                enable={review.enable}
-                retest
-                busy={blocked || job.watching || (review.enable && switched)}
-                cancel={() => setReview(undefined)}
-                proceed={() => {
-                  setReview(undefined)
-                  submit(review)
-                }}
-              />
+      {job.practice ? (
+        <DevicePractice profile={job.profile} protocol={job.protocol} exercise={job.exercise} busy={blocked} send={send} />
+      ) : (
+        <Card className="bh-panel">
+          <div className="bh-bar">
+            <Cable size={20} />
+            <div className="mr-auto">
+              <h2>{job.name}</h2>
+              <p>
+                {id(job)} · {t("可读报告")} {job.reports} · {t("候选字段")} {job.samples}
+              </p>
+            </div>
+            {job.tested && (
+              <strong className="bh-percent">
+                {formatReading(job.tested)}{job.tested.charging && <small> {t("充电中")}</small>}
+              </strong>
             )}
-            <div className="bh-bar">
-              {job.tested && (
+          </div>
+          <p role="status">
+            {job.watching && <>{t("正在比对")} · </>}
+            {localizeMessage(job.log.at(-1) ?? "")}
+          </p>
+          {!!job.tested?.batteries?.length && <PartLevels cells={job.tested.batteries} />}
+          {!!job.profile && (
+            <>
+              <p>{localizeMessage(job.evidence)}</p>
+              {querying && <p>{queryHint()}</p>}
+              {review && (
+                <ConfirmTaskQuery
+                  profile={review.profile}
+                  enable={review.enable}
+                  retest
+                  busy={blocked || job.watching || (review.enable && switched)}
+                  cancel={() => setReview(undefined)}
+                  proceed={() => {
+                    setReview(undefined)
+                    submit(review)
+                  }}
+                />
+              )}
+              <div className="bh-bar">
+                {job.tested && (
+                  <Button
+                    size="sm"
+                    isDisabled={blocked || job.watching || switched}
+                    onPress={() => request(true)}
+                  >
+                    <Check size={15} />
+                    {t("确认并加入监测")}
+                  </Button>
+                )}
                 <Button
                   size="sm"
-                  isDisabled={blocked || job.watching || switched}
-                  onPress={() => request(true)}
+                  variant="secondary"
+                  isDisabled={blocked || job.watching}
+                  onPress={() => request(false)}
                 >
-                  <Check size={15} />
-                  {t("确认并加入监测")}
+                  {querying ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : t("重新试读")}
                 </Button>
-              )}
-              <Button
-                size="sm"
-                variant="secondary"
-                isDisabled={blocked || job.watching}
-                onPress={() => request(false)}
-              >
-                {querying ? local("核对查询并试读", "核對查詢並試讀", "Review and test") : t("重新试读")}
-              </Button>
-            </div>
-          </>
-        )}
-        {job.log.length > 1 && (
-          <details>
-            <summary>{t("查看识别过程")}</summary>
-            {job.log.map((entry, i) => (
-              <p key={i}>{localizeMessage(entry)}</p>
-            ))}
-          </details>
-        )}
-      </Card>
-      <h2>{queryOnly
-        ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
-        : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
+              </div>
+            </>
+          )}
+          {job.log.length > 1 && (
+            <details>
+              <summary>{t("查看识别过程")}</summary>
+              {job.log.map((entry, i) => (
+                <p key={i}>{localizeMessage(entry)}</p>
+              ))}
+            </details>
+          )}
+        </Card>
+      )}
+      <h2>
+        {job.practice
+          ? local("用 AI 生成练习配置", "用 AI 產生練習設定", "Create a practice profile with AI")
+          : queryOnly
+            ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
+            : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}
+      </h2>
       <div className="bh-methods">
-        {methods.filter(([key]) => key !== "reference" || !queryOnly).map(([key, title, desc, Icon]) => (
+        {methods.filter(([key]) => key !== "reference" || (!queryOnly && !job.practice)).map(([key, title, desc, Icon]) => (
           <Button
             key={key}
             variant="secondary"
@@ -638,7 +684,7 @@ function Session({
       {(method === "ai" || method === "client") && (
         <p>{t("AI 会自动获取设备接入指南，无需另传文档。")}</p>
       )}
-      {method === "reference" && (
+      {!job.practice && method === "reference" && (
         <Card className="bh-panel">
           <h2>{t("对照厂商显示的电量")}</h2>
           <PartsPicker
@@ -800,7 +846,11 @@ function Session({
               <p>
                 {formatName(model.format)} · {t("API 地址")} <bdi>{model.baseUrl}</bdi>
                 <br />
-                {t(
+                {job.practice ? local(
+                  "将把练习题和模拟数据发送给此服务商，可能产生费用。",
+                  "會將練習題與模擬資料傳給此服務商，可能產生費用。",
+                  "The provider will receive the exercise and simulated data. Charges may apply.",
+                ) : t(
                   "分析时会向该地址发送这台设备的接口信息、候选读数、下方备注和工具结果。服务商可能计费。请勿填入密钥或隐私信息。",
                 )}
               </p>
@@ -819,7 +869,7 @@ function Session({
                     isDisabled={blocked || tooLong}
                     onPress={() =>
                       void run("ai", async () => {
-                        await task("notes", { text: notes })
+                        if (!job.practice) await task("notes", { text: notes })
                         await task("ai")
                       })
                     }
@@ -848,12 +898,20 @@ function Session({
         <Card className="bh-panel">
           <h2>{t("让本机 AI 接手")}</h2>
           <p>
-            {t(
+            {job.practice ? local(
+              "把提示词粘贴给能运行本机命令的 AI 客户端。它会读取模拟样本并提交配置，然后在这里点击「验证配置」。",
+              "將提示詞貼給可執行本機命令的 AI 用戶端。它會讀取模擬樣本並提交設定，再回到這裡點選「驗證設定」。",
+              "Paste the prompt into an AI client with local command access. Once it submits a profile for the simulated samples, select Check profile here.",
+            ) : t(
               "把提示词粘贴给能运行本机命令的 Codex、Claude 等客户端。AI 可以对当前设备取样、比对和试读，结果会自动回到这里。一般无需配置 MCP。",
             )}
           </p>
           <p>
-            {t(
+            {job.practice ? local(
+              "提示词包含本机路径和临时授权，只交给可信客户端。退出练习后授权失效。",
+              "提示詞包含本機路徑和臨時授權，僅交給可信用戶端。離開練習後授權失效。",
+              "Share the local path and temporary access only with a trusted client. Access ends when you leave practice.",
+            ) : t(
               "提示词含本机路径和临时授权，仅交给可信客户端。任务创建 30 分钟后失效，暂停或结束也会撤销授权。",
             )}
           </p>

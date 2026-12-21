@@ -150,13 +150,16 @@ fn definitions() -> Value {
         ),
         (
             "test",
-            "Test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
+            "For practice, score synthetic cases only. For hardware, test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
         ),
         (
             "audit",
             "Check percent fields against independent percentage references and identify which parts have test readings. Cannot verify non-percent scales or flags.",
         ),
-        ("status", "Get task progress and the last measured result."),
+        (
+            "status",
+            "Get task progress and prior readings, or synthetic exercise results in practice.",
+        ),
     ] {
         add(name, description, json!({}), &[]);
     }
