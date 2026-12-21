@@ -1,5 +1,5 @@
 //! Bounded one-byte sequence numbers for status requests. No expressions,
-//! user-supplied code, handshakes or general-purpose packet rewriting.
+//! user-supplied code or unbounded packet rewriting.
 use super::*;
 use std::collections::VecDeque;
 
@@ -61,6 +61,41 @@ impl Sequence {
         }
         Some(frame)
     }
+}
+
+/// One byte from an already accepted physical reply in this poll.
+/// Only the template payload may change. No computed addresses or expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Parameter {
+    pub report: usize,
+    pub from: usize,
+    pub offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<usize>,
+}
+
+pub(crate) fn render(
+    bytes: &mut [u8],
+    params: &[Parameter],
+    checksum: Option<Checksum>,
+    packets: &[impl AsRef<[u8]>],
+) -> Option<()> {
+    for p in params {
+        *bytes.get_mut(p.offset)? = *packets.get(p.report)?.as_ref().get(p.from)?;
+    }
+    if let Some(c) = checksum {
+        let value = c.calculate(bytes)?;
+        *bytes.get_mut(c.offset)? = value;
+    }
+    Some(())
+}
+
+pub(crate) fn echoes(params: &[Parameter], sent: &[u8], reply: &[u8]) -> bool {
+    params.iter().all(|p| {
+        p.echo
+            .is_none_or(|e| sent.get(p.offset).is_some_and(|b| Some(b) == reply.get(e)))
+    })
 }
 
 #[derive(Default)]

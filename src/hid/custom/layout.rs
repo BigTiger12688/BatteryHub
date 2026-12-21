@@ -532,6 +532,15 @@ impl Layout {
                 referenced: false,
             })
             .collect::<Vec<_>>();
+        for slot in self.control_slots() {
+            used[slot].referenced = true;
+        }
+        for (dest, tail, start) in self.fragments() {
+            let n = used[tail].bytes.len() - start;
+            used[dest].bytes.extend(std::iter::repeat_n(0, n));
+            used[tail].referenced = true;
+            used[tail].bytes.clear();
+        }
         for field in fields.iter() {
             field.validate(&mut used)?;
         }
@@ -577,6 +586,17 @@ impl Layout {
                 return Err("报告长度、报告 ID 或固定前缀不匹配".into());
             }
         }
+        self.verify_echoes(packets)?;
+        let mut joined = packets
+            .iter()
+            .map(|p| Cow::Borrowed(p.as_ref()))
+            .collect::<Vec<_>>();
+        for (dest, tail, start) in self.fragments() {
+            joined[dest]
+                .to_mut()
+                .extend_from_slice(&packets[tail].as_ref()[start..]);
+        }
+        let packets = &joined;
         if self.batteries.is_none() {
             let cell = fields[0].read(packets);
             if cell.percent < 0 {

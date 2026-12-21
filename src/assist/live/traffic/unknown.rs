@@ -182,25 +182,7 @@ fn unlisted_interleaved_feature_and_output_roundtrip() {
         // Route the public synthetic observations through actual grant-bound
         // replay and proposal checks. Neither path can transmit a command.
         t.draft.target = lab["descriptor"].clone();
-        let mut records = vec![];
-        for trace in lab["samples"].as_array().unwrap() {
-            let events = trace["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| {
-                    let hex = row[3]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|v| format!("{:02X}", v.as_u64().unwrap()))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    json!({"ms":row[0],"kind":row[1],"incoming":row[2],"hex":hex})
-                })
-                .collect::<Vec<_>>();
-            records.push(json!({"events":events,"seq":trace["seq"],"label":trace["label"]}));
-        }
+        let records = recordings(&lab);
         let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
         usb.used = records.len() as u8;
         usb.traces = records;
@@ -221,5 +203,83 @@ fn unlisted_interleaved_feature_and_output_roundtrip() {
         let pending = dispatch_tool(&mut t, "test", json!({})).unwrap();
         assert_eq!(pending["requiresConfirmation"], true);
         assert!(t.test.is_null());
+    }
+}
+
+fn recordings(lab: &Value) -> Vec<Value> {
+    let mut records = vec![];
+    for trace in lab["samples"].as_array().unwrap() {
+        let events = trace["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let hex = row[3]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| format!("{:02X}", v.as_u64().unwrap()))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                json!({"ms":row[0],"kind":row[1],"incoming":row[2],"hex":hex})
+            })
+            .collect::<Vec<_>>();
+        records.push(json!({"events":events,"seq":trace["seq"],"label":trace["label"]}));
+    }
+    records
+}
+
+#[test]
+fn unknown_handshake_and_fragmented_replies_require_live_evidence() {
+    for _ in 0..24 {
+        let (mut t, _) = device();
+        let lab = dispatch_tool(&mut t, "cycleLab", json!({"mode":"dynamic"})).unwrap();
+        assert_eq!(lab["hardwareRead"], false);
+        let profile = crate::assist::cycle_client::solve_dynamic(&lab);
+        let score = dispatch_tool(&mut t, "cycleLab", json!({"profile":profile})).unwrap();
+        assert_eq!(score["passed"], true, "{score}");
+        assert!(t.draft.profile.is_null() && t.test.is_null());
+        let mut wrong = profile.clone();
+        for slot in wrong["source"]["reports"].as_array_mut().unwrap() {
+            slot["query"].as_object_mut().unwrap().remove("parameters");
+            slot["query"].as_object_mut().unwrap().remove("checksum");
+        }
+        let score = dispatch_tool(&mut t, "cycleLab", json!({"profile":wrong})).unwrap();
+        assert_eq!(score["passed"], false);
+        t.draft.target = lab["descriptor"].clone();
+        let records = recordings(&lab);
+        let set = |t: &mut Task, rows: Vec<Value>| {
+            let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
+            usb.used = rows.len() as u8;
+            usb.traces = rows;
+        };
+        set(&mut t, vec![records[0].clone(); 3]);
+        assert_eq!(t.check_usb_proposal(&profile).unwrap_err(), CHAIN);
+        set(&mut t, records.clone());
+        let args = json!({"observed":"usb","profile":profile});
+        let replay = dispatch_tool(&mut t, "replay", args.clone()).unwrap();
+        assert_eq!(replay["total"], 10);
+        assert_eq!(replay["rowsWithConflicts"], 0);
+        assert_eq!(replay["rowsWithMatches"], 10);
+        t.propose(&json!({"profile":profile,"evidence":"offline simulation"}))
+            .unwrap();
+        assert_eq!(
+            dispatch_tool(&mut t, "test", json!({})).unwrap()["requiresConfirmation"],
+            true
+        );
+        let mut broken = records;
+        for trace in &mut broken {
+            for event in trace["events"].as_array_mut().unwrap() {
+                if event["kind"] == "feature" {
+                    let hex = event["hex"].as_str().unwrap();
+                    let check = u8::from_str_radix(&hex[9..], 16).unwrap() ^ 1;
+                    event["hex"] = json!(format!("{}{:02X}", &hex[..9], check));
+                }
+            }
+        }
+        set(&mut t, broken);
+        let replay = dispatch_tool(&mut t, "replay", args).unwrap();
+        assert_eq!(replay["incompleteReasons"]["parameterMismatch"], 10);
+        assert_eq!(t.check_usb_proposal(&profile).unwrap_err(), CHAIN);
     }
 }

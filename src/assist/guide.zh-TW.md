@@ -4,21 +4,25 @@
 
 僅 inspect.live 授權完整廠商報告。先看 live.captures。live.canCapture 為 false 時，查看 source=query 回覆，缺少時請使用者在桌面核對有依據的查詢並試讀。另行授權的 live.usb 仍可觀察。僅當 live.canCapture 為 true 時用 capture（count 為 1 到 3，reports 限 live.reports 內 inspect.reports 的全域索引）。hex 依 reports 順序含 ID。重複擷取排除雜訊，依 label 比對各部件充電、斷線和電量變化。缺證據時請使用者只改變一項狀態並標註擷取。勿依靜止值猜測協定。capture 不傳送指令，source=query 表示使用者已確認試讀的回覆。勿在 evidence、輸出、記錄或檔案中複述報告。未授權時只用篩選後的 sample。
 
-僅在 live.usb 已授權時使用 usbCapture。先看 analysis。{} 自適應監聽，最長 60 秒，durationMs 可指定 2000 至 60000。action=start 背景啟動，status 檢視進度，stop 結束並保留資料，analyze 跨輪比對。running 為 false 後查看結果。groups 中 request 和 reply 是 [紀錄序號,從零開始的事件索引]。constantStart 只表示目前樣本相同的開頭，不能直接當成前綴。依 next 決定開啟裝置頁、檢查介面、重複採樣、改變一個狀態或獨立驗證。用「狀態標註」填寫獨立讀數，如 p1=72% p2=35% p1.charge=1。換一個實際讀數再擷取一輪，每輪只改變一個條件。0 和 1 表示關閉和開啟。至少兩個不同讀數才能篩選位置，仍需用第三組驗證。無法識別傳送程序。incoming=false 為主機 output 或 feature，true 為回覆，hex 含 ID。每條固定查詢須有兩次完全相同的請求，各自在逾時及下一條請求前收到 ID 和前綴相符的回覆。用獨立狀態變化核實，僅把回覆交給 replay。無法排除設定寫入、配對、韌體或其他動態命令時停止。不重送指令。
+僅在 live.usb 已授權時使用 usbCapture。先看 analysis。{} 自適應監聽，最長 60 秒，durationMs 可指定 2000 至 60000。action=start 背景啟動，status 檢視進度，stop 結束並保留資料，analyze 跨輪比對。running 為 false 後查看結果。groups 中 request 和 reply 是 [紀錄序號,從零開始的事件索引]。constantStart 只表示目前樣本相同的開頭，不能直接當成前綴。依 next 決定開啟裝置頁、檢查介面、重複採樣、改變一個狀態或獨立驗證。用「狀態標註」填寫獨立讀數，如 p1=72% p2=35% p1.charge=1。換一個實際讀數再擷取一輪，每輪只改變一個條件。0 和 1 表示關閉和開啟。至少兩個不同讀數才能篩選位置，仍需用第三組驗證。無法識別傳送程序。incoming=false 為主機 output 或 feature，true 為回覆，hex 含 ID。每條固定查詢須有兩次完全相同的請求，各自在逾時及下一條請求前收到 ID 和前綴相符的回覆。用獨立狀態變化核實，僅把回覆交給 replay。無法排除設定寫入、配對、韌體或不支援的動態命令時停止。不重送指令。
 
 僅在有外部實測依據時，給 capture 或 usbCapture（同步或 action=start）附上 label。例如 p1=76% p2=3/5 p1.charge=1 p3=low p2.status=status:charging V=3810mV。限 75 字元，同名同單位，每輪每項一次。AI 標註不構成獨立證明。重新 inspect，比對 live.analysis（全域報告索引、來源）或 live.usb.analysis.groups。occurrence 從 0 開始，只代表順序。fields 中 matches 是候選數，positions 可能截短。檢查位元組順序、遮罩、反向、範圍、狀態碼。多解時只改變一個條件，用新一輪排除巧合。電壓須有校準依據才能估算。
 
 同一 ID 的主動回報 Input 或同一固定查詢的多份 Input，須用互斥的回覆前綴區分。例如 A1 ?? 02 對應 prefix=[161,0,2] 和 prefixMask=[255,0,255]。遮罩可用 0、15、240、255，忽略位元填零，至少保留一個完整位元組。請求不得使用萬用字元。
 
-**遞增序號查詢**。僅適用於每次加 1、255 後回到 0 且回覆原樣帶回序號的唯讀協定。先檢查 live.usb.analysis.sequences。AI 提交需在同一段紀錄中連續觀察三組相符的請求和回覆。識別遞增規律後仍需獨立核對指令用途。禁止試送、猜測或自動批准。協定不明或需要交握時停止。
+**遞增序號查詢**。僅適用於每次加 1、255 後回到 0 且回覆原樣帶回序號的唯讀協定。先檢查 live.usb.analysis.sequences。AI 提交需在同一段紀錄中連續觀察三組相符的請求和回覆。識別遞增規律後仍需獨立核對指令用途。禁止試送、猜測或自動批准。協定不明或需要驗證身分時停止。
 
 query.bytes 使用第一組完整請求。query.sequence.offset 是請求序號位置（至少 2），echo 是回覆中原樣傳回序號的位置，須在前綴中標為 ??。報告 ID 的位置為 0。選用的 query.sequence.checksum 包含 type（sum8、negSum8 或 xor8）、start 和 offset。從 start 算到校驗位元組 offset 之前，範圍須包含序號，結果取低 8 位元。範本校驗必須正確。同一設定僅允許一種遞增指令，重新啟動後從範本重新計數。
+
+已確認唯讀的交握可在第一條固定指令設 query.initialize=true，每輪等待相符確認。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [擷取序號,事件索引] 線索。核對全部變動位元組和 checksumCandidates，不要猜測。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多複製 8 位元組。report 是前序實體報告編號，from 是位元組位置（ID 在 0，from 至少 1），請求目標 offset 至少 2。選用的 echo 必須在所有對應回覆前綴設為萬用字元。選用的 query.checksum 格式同序號校驗，涵蓋全部參數。不可混用 sequence 或被動報告。AI 提交須有 USB 觀察證據，每個參數在完整輪次中至少有三種不同取值，其中一輪與整個範本相符。重播檢查 parameterMismatch。
+
+分段 Input 回覆按邏輯順序設定完全相同的 query，設 join=true，前綴互斥。首段保留全部位元組，後續段去掉 ID 和前綴再附加，欄位引用首段編號。抵達順序可變，重播仍按設定順序傳各實體封包。跨段多位元組欄位用獨立讀數核對位元組順序。
 
 validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣）或 observed="usb"（單條或多條連續查詢），不傳 frames。工具核對本次授權的全部記錄。獨立對照按設定順序從 1 編號，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。旗標可用 online、charge、full、mute。desktopControls 只統計桌面標註中各部件相符的不同電量。核對 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零筆記錄、缺少對照或僅有 AI 標註都無法證明讀數正確。排除衝突後用新的獨立讀數複核再提交。區分自行提供的範例、工作階段重播和實機試讀。
 
 多條固定查詢先看 analysis.cycles。requests 為 [擷取序號,從零開始的事件索引]，groupIndices 按步驟關聯 analysis.groups。結合對照排查其他順序和省略的事件，重複本身不能證明用途。按設定首次出現順序傳送，同一命令可共用多份回覆。開啟 USB 觀察時至少要有兩輪完整紀錄，每輪限同一段擷取，中間不得插入其他命令。單輪 spanMs 和不同命令的 timeoutMs 總和均不得超過 1400 毫秒。核對重播的 queriesPerCycle、requests 和 incompleteReasons，禁止跨輪拼接。混合主動與被動報告需單獨核對。
 
-若 inspect.notes 僅為 /cycleLab 或使用者明確要求這項模擬，只用 cycleLab。傳 {} 取得隨機樣本，根據模擬對照推斷命令和各部件欄位，再向 cycleLab 傳 {profile} 做隱藏測試。回報 matched/cases 和 passed。禁止將模擬資料用於實機，禁止呼叫 propose 或 test。
+若 inspect.notes 僅為 /cycleLab 或 /dynamicLab 或使用者明確要求這項模擬，只用 cycleLab。傳 {} 取得隨機樣本，根據模擬對照推斷命令和各部件欄位，再向 cycleLab 傳 {profile} 做隱藏測試。回報 matched/cases 和 passed。禁止將模擬資料用於實機，禁止呼叫 propose 或 test。
 
 1. 先用現有的 inspect 資料，視需要查詢 status 和 schema。先看 notes 中的協定依據和去識別化範例，再核對 candidate、evidence 和 tested。已有候選或試讀時先複核，避免重複提交。保留 componentKind、components 名稱及順序，可在同一個 HID 介面上組合 1 到 8 個部件。通用 ruleExample 只示範格式。
 2. 有真實百分比參考才用 compare，有歧義時查 candidates。每個部件須有可信的協定依據，或至少兩次不同參考值唯一吻合。優先照用 compare.profile。缺樣本時可用一次 sample，不傳參考值。它只傳回篩選過的百分比候選，diff 只表示變化。單次吻合不夠。index 從最新 sample.fields 的 0 開始。index 和 compose 只適用於已確認的百分比欄位。

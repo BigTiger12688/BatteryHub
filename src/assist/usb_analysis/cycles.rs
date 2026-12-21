@@ -150,23 +150,29 @@ impl<'a> Plan<'a> {
 
     fn check<'r>(&self, rows: &'r [Exchange<'_>]) -> Result<Cycle<'r>, &'static str> {
         let mut requests = Vec::new();
+        let mut span_ms = 0;
+        let mut replies = vec![&[][..]; self.slots.len()];
         for (i, q) in self.steps.iter().enumerate() {
             let row = rows.get(i).ok_or("truncated")?;
-            if !row.request_matches(q) {
-                return Err("interrupted");
+            if !row.follows_replies(q, &replies) {
+                return Err(if q["parameters"].is_array() {
+                    "parameterMismatch"
+                } else {
+                    "interrupted"
+                });
             }
             requests.push(row.event);
-        }
-        let mut span_ms = 0;
-        let mut replies = Vec::new();
-        for &(step, slot) in &self.slots {
-            let row = &rows[step];
-            let (delay, packet) = row.response(slot).ok_or("missingOrAmbiguousReply")?;
-            span_ms = span_ms.max((row.ms - rows[0].ms).saturating_add(delay));
-            if span_ms > MAX_SPAN_MS {
-                return Err("spanExceeded");
+            for (index, &(step, slot)) in self.slots.iter().enumerate() {
+                if step != i {
+                    continue;
+                }
+                let (delay, packet) = row.response(slot).ok_or("missingOrAmbiguousReply")?;
+                span_ms = span_ms.max((row.ms - rows[0].ms).saturating_add(delay));
+                if span_ms > MAX_SPAN_MS {
+                    return Err("spanExceeded");
+                }
+                replies[index] = packet;
             }
-            replies.push(packet);
         }
         Ok(Cycle {
             requests,
@@ -183,6 +189,35 @@ impl<'a> Plan<'a> {
             .enumerate()
             .filter(move |(_, row)| self.steps.first().is_some_and(|q| row.request_matches(q)))
             .map(move |(i, _)| self.check(&rows[i..]))
+    }
+
+    // A copied parameter must vary independently of the template. Require a
+    // complete matching template run, plus three distinct observed values
+    // for every substituted byte. No synthetic frames can enter this proof.
+    pub fn supported_parameters(&self, traces: &[Value]) -> bool {
+        let params = self
+            .steps
+            .iter()
+            .flat_map(|q| q["parameters"].as_array().into_iter().flatten())
+            .filter_map(|p| Some((p["report"].as_u64()? as usize, p["from"].as_u64()? as usize)))
+            .collect::<Vec<_>>();
+        let mut values = vec![std::collections::BTreeSet::new(); params.len()];
+        let mut template = false;
+        for t in traces {
+            let rows = exchanges(t);
+            for cycle in self.scan(&rows).flatten() {
+                template |= cycle.requests.iter().zip(&self.steps).all(|(event, q)| {
+                    rows.iter()
+                        .any(|r| r.event == *event && r.request_matches(q))
+                });
+                for (j, &(slot, at)) in params.iter().enumerate() {
+                    if let Some(&b) = cycle.replies.get(slot).and_then(|r| r.get(at)) {
+                        values[j].insert(b);
+                    }
+                }
+            }
+        }
+        template && !values.is_empty() && values.iter().all(|v| v.len() >= 3)
     }
 
     pub fn repeated(&self, traces: &[Value]) -> bool {

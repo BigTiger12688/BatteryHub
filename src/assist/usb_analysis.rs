@@ -11,6 +11,7 @@ struct Group {
 }
 
 pub(super) mod cycles;
+mod dependencies;
 pub(super) mod fields;
 pub(super) mod sequence;
 use fields::fields;
@@ -184,7 +185,7 @@ pub fn analyze(traces: &[Value]) -> Value {
             "changed":changes.iter().take(32).collect::<Vec<_>>(),"fields":candidates}));
     }
     let cycles = cycles::discover(traces, &results);
-    json!({"cycles":cycles,"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
+    json!({"dependencies":dependencies::hints(traces),"cycles":cycles,"sequences":sequences,"incoming":incoming,"outgoing":outgoing,"pairs":pairs,"repeated":repeats,"next":next,"groups":results,"totalGroups":ranked.len()})
 }
 
 #[cfg(test)]

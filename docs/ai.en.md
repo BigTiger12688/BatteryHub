@@ -58,7 +58,7 @@ Suppose BatteryHub does not recognize your wireless mouse. The numbers below ill
 5. Review any previous test results before deciding whether to change the rule. If the rule has yet to be tested, select **Test again**. Compare the result with the manufacturer’s app or the device display. Ideally, wait for another change in battery level and check that the reading follows it. If the rule includes charging status, check what happens when you plug in and unplug the charging cable.
 6. Select **Confirm and monitor** only after verifying the result. If the reading is wrong, never changes or comes from a different device, stop and run detection again. A model’s conclusion, a valid rule format or a numeric response alone cannot prove that the value represents battery level.
 
-Without a reference level or a reliable protocol, the model should identify the missing evidence. A profile can include a fixed vendor battery request. Dynamic handshakes, settings changes and firmware operations are outside this workflow. See [Fixed queries and multiple reports](custom-devices.en.md#fixed-queries-and-multiple-reports).
+Without a reference level or a reliable protocol, the model should identify the missing evidence. A profile can include a fixed vendor battery request. Authentication challenges, settings changes and firmware operations are outside this workflow. See [Fixed queries and multiple reports](custom-devices.en.md#fixed-queries-and-multiple-reports).
 
 ### How to collect readings for comparison
 
@@ -87,15 +87,21 @@ Use label on capture or usbCapture (sync or action=start) only with independent 
 
 Use disjoint reply prefixes for streamed Inputs or multiple Input replies to the same fixed request sharing an ID. For `A1 ?? 02` use `prefix=[161,0,2]` and `prefixMask=[255,0,255]`. Allowed masks are 0, 15, 240 and 255. Zero ignored bits and keep at least one full byte. Never mask outgoing commands.
 
-**Counter queries** work only for read-only polling with a +1 byte counter wrapping from 255 to 0 and echoed by the device. Check live.usb.analysis.sequences. An AI proposal requires three consecutive matching exchanges in one trace. Independently confirm the command purpose even if the pattern matches. Never probe or approve a request. Stop on ambiguous protocols or handshakes.
+**Counter queries** work only for read-only polling with a +1 byte counter wrapping from 255 to 0 and echoed by the device. Check live.usb.analysis.sequences. An AI proposal requires three consecutive matching exchanges in one trace. Independently confirm the command purpose even if the pattern matches. Never probe or approve a request. Stop on ambiguous protocols or authentication challenges.
 
 Use the first complete request for query.bytes. Set query.sequence.offset to the request counter offset (at least 2) and echo to the reply offset marked ?? in the prefix. ID is at 0. Optional query.sequence.checksum has type (sum8, negSum8 or xor8), start and offset. Cover the bytes from start up to but excluding checksum offset, including the counter. Keep the low byte. The template must pass this check. Use one counter command per profile. A restart resets the sequence to the template.
+
+For a verified read-only handshake set query.initialize=true on the first fixed command only. Require a matching ACK every poll. Inspect analysis.dependencies. sourceRequest, request, copies[].sources[].reply and replyHeaders are [trace,event] hints. Verify all changing bytes and alternative checksumCandidates, never guess. Copy at most eight bytes using query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}]. Source report and from are physical slot and byte (ID=0, from>=1). Destination offset>=2. Optional echo must be wildcarded in every reply prefix. Optional query.checksum uses the counter checksum format and covers all parameters. Do not combine with sequence or passive reports. AI submission needs USB observation, three distinct values per copied byte across complete polls and one exact template cycle. Check parameterMismatch in replay.
+
+For fragmented Input replies use identical query objects with join=true and disjoint prefixes. Order fragments in the profile, regardless of arrival order. Read fields from the first slot, retaining its full packet then appending each subsequent fragment without ID or prefix. Replay physical packets in profile order. Test multi-byte fields across boundaries in both byte orders against independent controls.
 
 ## How does the AI connect several queries?
 
 Some receivers report one battery as a percentage, another in bars and both charging flags in a third reply. BatteryHub looks for repeated command sequences using the transport and all command bytes, even when IDs match. With USB observation active, a proposed series needs at least two complete cycles. Each must fit one recording and 1,400 ms. A conflicting reply, a missing step or an intervening command invalidates that run. Check actual readings against the vendor display before approving any query.
 
 **Try it with synthetic data.** In Custom devices, select a device and enter only `/cycleLab` in Device notes. Start the built-in AI or copy the prompt for your AI client. The task exposes only the simulation and instructions. No USB observation is needed. The AI gets random examples and submits a profile for four hidden checks. The result measures decoding of that simulation only. Clear the note before starting a real device task.
+
+**Dynamic simulation.** Enter only `/dynamicLab` instead to test initialization, changing parameters, fragmented data and stale replies. The same `cycleLab` tool serves both modes.
 
 ## Check just the parts you use
 

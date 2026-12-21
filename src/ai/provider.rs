@@ -505,6 +505,22 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
+        "动态参数需要至少三组不同取值的完整通信，并包含与模板一致的一轮。" => {
+            (
+                "usb_dependencies",
+                "Collect three distinct observations for each copied byte. One complete cycle must match all templates. Check analysis.dependencies and parameterMismatch.",
+            )
+        }
+        "动态参数只能引用前序回复，不能修改报告 ID、命令字或重复写入同一位置" => {
+            (
+                "parameter",
+                "Use a previous physical report, from >= 1, unique offsets >= 2 and optional echoes on wildcard bytes.",
+            )
+        }
+        "动态校验必须覆盖所有参数并匹配查询模板" => (
+            "checksum",
+            "Check the template checksum and include all dynamic parameters in its range.",
+        ),
         "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。" => {
             (
                 "usb_cycles",

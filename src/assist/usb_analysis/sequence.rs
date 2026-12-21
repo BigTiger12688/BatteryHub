@@ -1,7 +1,7 @@
 //! A candidate is three consecutive host requests in one capture, each
 //! followed by a timely response echoing the incremented serial.
 use super::*;
-use crate::hid::custom::sequence::{Algorithm, Checksum, Sequence};
+use crate::hid::custom::sequence::{Algorithm, Checksum, Parameter, Sequence, echoes, render};
 
 pub(in crate::assist) struct Exchange<'a> {
     pub(in crate::assist) event: usize,
@@ -84,13 +84,32 @@ impl Exchange<'_> {
             .is_some_and(|&value| seq.frame(&seed, value).as_ref() == Some(&self.bytes))
     }
 
+    pub(super) fn follows_replies(&self, q: &Value, replies: &[&[u8]]) -> bool {
+        let Some(params) = q.get("parameters") else {
+            return self.request_matches(q);
+        };
+        let (Ok(params), Ok(mut bytes), Ok(checksum)) = (
+            serde_json::from_value::<Vec<Parameter>>(params.clone()),
+            serde_json::from_value::<Vec<u8>>(q["bytes"].clone()),
+            serde_json::from_value::<Option<Checksum>>(q["checksum"].clone()),
+        ) else {
+            return false;
+        };
+        q["type"] == self.kind
+            && render(&mut bytes, &params, checksum, replies).is_some()
+            && bytes == self.bytes
+    }
+
     // Each requested reply must come from the same command instance. Multiple
     // matching but different replies need a stronger discriminator.
     pub(super) fn response(&self, part: &Value) -> Option<(u64, &[u8])> {
         let q = &part["query"];
-        if !self.request_matches(q) {
-            return None;
-        }
+        let params = q
+            .get("parameters")
+            .map(|v| serde_json::from_value::<Vec<Parameter>>(v.clone()))
+            .transpose()
+            .ok()?
+            .unwrap_or_default();
         let prefix = serde_json::from_value::<Vec<u8>>(part["prefix"].clone()).ok()?;
         let mask = match part.get("prefixMask") {
             Some(m) => serde_json::from_value::<Vec<u8>>(m.clone()).ok()?,
@@ -106,6 +125,7 @@ impl Exchange<'_> {
                 && *delay <= q["timeoutMs"].as_u64().unwrap_or(500)
                 && part["length"] == data.len()
                 && part["reportId"] == data[0]
+                && echoes(&params, &self.bytes, data)
                 && sequence.is_none_or(|seq| data.get(seq.echo) == self.bytes.get(seq.offset))
                 && crate::hid::custom::prefix_matches(&data[1..], &prefix, &mask)
         });
@@ -119,7 +139,9 @@ pub(in crate::assist) fn supported(traces: &[Value], parts: &[&Value]) -> bool {
         return false;
     };
     let q = &part["query"];
-    let complete = |row: &Exchange<'_>| parts.iter().all(|p| row.response(p).is_some());
+    let complete = |row: &Exchange<'_>| {
+        row.request_matches(q) && parts.iter().all(|p| row.response(p).is_some())
+    };
     if q["sequence"].is_null() {
         return traces
             .iter()

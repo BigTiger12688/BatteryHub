@@ -31,7 +31,10 @@ export type Mode = "feature" | "input"
 export type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
 export type Report = Endpoint & { type: Mode; reportId: number; length: number }
 export type Sequence = { offset: number; echo: number; checksum?: {type: "sum8" | "negSum8" | "xor8"; start: number; offset: number} }
-export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number; sequence?: Sequence }
+export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number; sequence?: Sequence
+  initialize?: boolean; join?: boolean; checksum?: Sequence["checksum"]
+  parameters?: { report: number; from: number; offset: number; echo?: number }[]
+}
 export type Reply = Pick<Report, "type" | "reportId" | "length"> & { prefix: number[]; prefixMask?: number[]; query?: Query }
 type Flag<T> = { report?: number; offset: T; mask: T; inverted?: boolean }
 type Encoding = "u8" | "u16le" | "u16be"
@@ -231,15 +234,36 @@ export function flagLabel(key: (typeof flagKeys)[number]) {
   }[key]
 }
 
+// Fragment indices stay physical for parameters. Only the field reader
+// addresses the concatenated payload in the first fragment.
+function fragmentMap(reports: Reply[]) {
+  return reports.map((r, i) => {
+    if (!r.query?.join) return i
+    return reports.findIndex(x => x.query?.type === r.query?.type &&
+      x.query?.bytes.join(",") === r.query?.bytes.join(","))
+  })
+}
+
 // Name the conflicting part in the editor. Rust independently validates the
 // complete profile at every import, simulation, real read and save boundary.
 export function checkParts(source: MultiLayout) {
   if (!source.batteries.length || source.batteries.length > 8) throw Error(t("部件数量应为 1 至 8 个"))
   const reports: Reply[] = [source, ...(source.reports ?? [])]
-  if (reports.some((r) => r.prefix.length + 1 >= r.length))
+  if (reports.some((r) => r.prefix.length + (r.query?.initialize ? 0 : 1) >= r.length))
     throw Error(t("固定前缀最多 16 字节，不能覆盖电量字节"))
-  const used = reports.map((r) => Array.from({ length: r.length }, () => [] as { mask: number; field: string }[]))
   const referenced = new Set<number>()
+  const lengths = reports.map(r => r.length)
+  fragmentMap(reports).forEach((dest, i) => {
+    const q = reports[i].query
+    if (q?.initialize) referenced.add(i)
+    q?.parameters?.forEach(p => referenced.add(p.report))
+    if (dest !== i) {
+      lengths[dest] += reports[i].length - reports[i].prefix.length - 1
+      lengths[i] = 0
+      referenced.add(i)
+    }
+  })
+  const used = lengths.map((length) => Array.from({ length }, () => [] as { mask: number; field: string }[]))
   const names = new Set<string>()
   for (const p of source.batteries) {
     const name = p.name.trim().toLowerCase()
@@ -252,7 +276,7 @@ export function checkParts(source: MultiLayout) {
       if (!r) throw Error(label + " · " + local("请选择有效的报告", "請選擇有效的報告", "Select an available report"))
       referenced.add(report)
       const field = label + " · " + type + (reports.length > 1 ? " · #" + report : "")
-      if (index >= r.length || index <= r.prefix.length)
+      if (index >= lengths[report] || index <= r.prefix.length)
         throw Error(
           field +
             " · " +
@@ -260,7 +284,7 @@ export function checkParts(source: MultiLayout) {
             " " +
             (r.prefix.length + 1) +
             "–" +
-            (r.length - 1),
+            (lengths[report] - 1),
         )
       const conflict = used[report][index].find((previous) => previous.mask & mask)
       if (conflict)
@@ -370,6 +394,13 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
     )
       throw Error("#" + index + " · " + t("报告长度、报告 ID 或固定前缀不匹配"))
     return data
+  })
+  for (const [i, r] of reports.entries()) {
+    if (r.query?.parameters?.some(p => p.echo !== undefined && frames[p.report]?.[p.from] !== frames[i][p.echo]))
+      throw Error("#" + i + " · " + t("报告长度、报告 ID 或固定前缀不匹配"))
+  }
+  fragmentMap(reports).forEach((dest, i) => {
+    if (dest !== i) frames[dest].push(...frames[i].slice(1 + reports[i].prefix.length))
   })
   const batteries = source.batteries.map((p) => {
     const data = frames[p.report ?? 0]

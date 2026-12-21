@@ -2227,48 +2227,62 @@ fn builtin_usb_background_controls_rebuild_analysis_from_approved_events() {
 
 #[test]
 fn builtin_can_run_synthetic_cycles_without_a_usb_grant() {
-    let (context, invoke) = crate::assist::lab_tools();
-    let (answer, seen) = mock_responder(
-        Format::ChatCompletions,
-        &Job::new(),
-        context,
-        3,
-        |turn, body| {
-            let tools = body["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 1);
-            assert_eq!(tools[0]["function"]["name"], "cycleLab");
-            if turn == 0 {
-                return tool("cycleLab", json!({}));
-            }
-            let last = body["messages"].as_array().unwrap().last().unwrap();
-            let result: Value = serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
-            if turn == 1 {
-                let profile = crate::assist::cycle_client::solve_lab(&result);
-                return tool("cycleLab", json!({"profile":profile}));
-            }
-            assert_eq!(result["passed"], true);
-            assert_eq!(result["matched"], 4);
-            done()
-        },
-        invoke,
-    );
-    assert!(answer.is_ok(), "{answer:?}");
-    let call = &seen[1]["messages"][3];
-    let data: Value = serde_json::from_str(call["content"].as_str().unwrap()).unwrap();
-    assert_eq!(data["synthetic"], true);
-    assert_eq!(data["hardwareRead"], false);
-    assert_eq!(
-        data["analysis"]["cycles"][0]["requests"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    assert_eq!(
-        data["samples"][0]["rows"][0][3].as_array().unwrap().len(),
-        4
-    );
-    assert_eq!(seen[1]["max_tokens"], 4096);
+    for notes in ["/cycleLab", "/dynamicLab"] {
+        let (context, invoke) = crate::assist::lab_tools(notes);
+        let (answer, seen) = mock_responder(
+            Format::ChatCompletions,
+            &Job::new(),
+            context,
+            3,
+            |turn, body| {
+                let tools = body["tools"].as_array().unwrap();
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["function"]["name"], "cycleLab");
+                if turn == 0 {
+                    return tool("cycleLab", json!({}));
+                }
+                let last = body["messages"].as_array().unwrap().last().unwrap();
+                let result: Value =
+                    serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                if turn == 1 {
+                    let profile = if result["mode"] == "dynamic" {
+                        crate::assist::cycle_client::solve_dynamic(&result)
+                    } else {
+                        crate::assist::cycle_client::solve_lab(&result)
+                    };
+                    return tool("cycleLab", json!({"profile":profile}));
+                }
+                assert_eq!(result["passed"], true);
+                assert_eq!(result["matched"], 4);
+                done()
+            },
+            invoke,
+        );
+        assert!(answer.is_ok(), "{answer:?}");
+        let call = &seen[1]["messages"][3];
+        let data: Value = serde_json::from_str(call["content"].as_str().unwrap()).unwrap();
+        assert_eq!(data["synthetic"], true);
+        assert_eq!(data["hardwareRead"], false);
+        if notes == "/dynamicLab" {
+            assert_eq!(
+                data["analysis"]["dependencies"][0]["copies"][0]["distinct"],
+                10
+            );
+        } else {
+            assert_eq!(
+                data["analysis"]["cycles"][0]["requests"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+            assert_eq!(
+                data["samples"][0]["rows"][0][3].as_array().unwrap().len(),
+                4
+            );
+        }
+        assert_eq!(seen[1]["max_tokens"], 4096);
+    }
 }
 
 #[test]

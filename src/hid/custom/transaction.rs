@@ -28,6 +28,14 @@ pub(super) struct Query {
     timeout_ms: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sequence: Option<sequence::Sequence>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    initialize: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    join: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parameters: Vec<sequence::Parameter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checksum: Option<sequence::Checksum>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -80,6 +88,7 @@ impl Reply<'_> {
     }
 }
 
+mod dependencies;
 impl Layout {
     fn plan(&self, mode: ReportMode) -> Vec<Reply<'_>> {
         std::iter::once(Reply {
@@ -122,6 +131,10 @@ impl Layout {
                 .all(|&m| m == 255)
             && self.prefix.starts_with(driver.prefix)
             && q.sequence.is_none()
+            && !q.initialize
+            && !q.join
+            && q.parameters.is_empty()
+            && q.checksum.is_none()
             && q.mode == SendMode::Output
             && q.bytes == driver.output)
             .then_some(driver)
@@ -132,6 +145,7 @@ impl Layout {
             return Err("同一接口最多组合 8 份报告，多报告需使用部件列表".into());
         }
         let mut unique: Vec<&Query> = Vec::new();
+        self.check_dependencies()?;
         for r in self.plan(ReportMode::Input) {
             if !(2..=256).contains(&r.length) {
                 return Err("报告长度应为 2 至 256，电量偏移须在报告 ID 之后且小于长度".into());
@@ -146,7 +160,10 @@ impl Layout {
             {
                 return Err("前缀掩码须与前缀等长，至少保留一个完整字节，忽略的位须填零".into());
             }
-            if r.prefix.len() > 16 || r.prefix.len() + 1 >= usize::from(r.length) {
+            if r.prefix.len() > 16
+                || r.prefix.len() + 1 + usize::from(!r.query.is_some_and(|q| q.initialize))
+                    > usize::from(r.length)
+            {
                 return Err("固定前缀最多 16 字节，不能覆盖电量字节".into());
             }
             if let Some(q) = r.query {
@@ -202,6 +219,9 @@ impl Profile {
         }
         let plan = self.plan();
         for (i, r) in plan.iter().enumerate() {
+            if r.mode != ReportMode::Input && r.query.is_some_and(|q| q.join) {
+                return Err("仅 Input 回复可按分段合并".into());
+            }
             for other in &plan[..i] {
                 if r.mode != other.mode || r.id != other.id || r.query != other.query {
                     continue;
@@ -326,7 +346,7 @@ impl Transport for Usb<'_> {
         }
     }
     fn prepare(&mut self) -> Result<()> {
-        // A fresh input queue for each distinct request. Never reuse a previous poll's data.
+        // Always open a fresh queue at the start of a poll.
         let dev = self
             .info
             .open_device(self.api)
@@ -454,6 +474,12 @@ impl Profile {
             }
             Ok(())
         };
+        // A receiver may bind initialization and reply parameters to one
+        // open handle. This transport lives for exactly one poll.
+        let linked = plan.iter().any(|r| {
+            r.query
+                .is_some_and(|q| q.initialize || !q.parameters.is_empty())
+        });
         let mut frames = vec![Vec::new(); plan.len()];
         for (i, &r) in plan.iter().enumerate() {
             if !frames[i].is_empty() {
@@ -485,21 +511,29 @@ impl Profile {
                 continue;
             };
             let end = deadline.min(Instant::now() + Duration::from_millis(query.timeout_ms.into()));
-            io.prepare()?;
+            if !linked || i == 0 {
+                io.prepare()?;
+            }
             // Device opening may block. Recheck both the deadline and approval
             // before writing, even if the caller already timed out.
             guard(end)?;
+            let mut outbound = query.clone();
             let serial = if let Some(seq) = query.sequence {
                 let value = io.next_serial(self.ids(), query, query.bytes[seq.offset])?;
-                let mut outbound = query.clone();
                 outbound.bytes = seq.frame(&query.bytes, value).ok_or(MISMATCH)?;
-                guard(end)?;
-                io.send(&outbound)?;
                 Some(value)
             } else {
-                io.send(query)?;
+                sequence::render(
+                    &mut outbound.bytes,
+                    &query.parameters,
+                    query.checksum,
+                    &frames,
+                )
+                .ok_or(MISMATCH)?;
                 None
             };
+            guard(end)?;
+            io.send(&outbound)?;
             let mut pending = Vec::new();
             // Each command executes once, even when it produces multiple replies.
             for (j, &reply) in plan
@@ -512,13 +546,23 @@ impl Profile {
                 } else {
                     guard(end)?;
                     let packet = io.fetch(reply)?;
-                    if !reply.accepts(&packet, serial) {
+                    if !reply.accepts(&packet, serial)
+                        || !sequence::echoes(&query.parameters, &outbound.bytes, &packet)
+                    {
                         return Err(MISMATCH.into());
                     }
                     frames[j] = packet;
                 }
             }
-            receive_slots(io, &plan, &mut frames, pending, end, guard, serial)?;
+            receive_slots(
+                io,
+                &plan,
+                &mut frames,
+                pending,
+                end,
+                guard,
+                Some((&outbound, serial)),
+            )?;
         }
         guard(deadline)?;
         Ok(frames)
@@ -532,18 +576,31 @@ fn receive_slots(
     mut pending: Vec<usize>,
     end: Instant,
     guard: impl Fn(Instant) -> Result<()>,
-    serial: Option<u8>,
+    sent: Option<(&Query, Option<u8>)>,
 ) -> Result<()> {
+    let accepts = |j: usize, packet: &[u8]| {
+        plan[j].accepts(packet, sent.and_then(|(_, s)| s))
+            && sent.is_none_or(|(q, _)| sequence::echoes(&q.parameters, &q.bytes, packet))
+    };
     for _ in 0..64 {
         if pending.is_empty() {
             break;
         }
         guard(end)?;
         let packet = io.receive(plan[pending[0]].id == 0, end)?;
-        if let Some(pos) = pending
-            .iter()
-            .position(|&j| plan[j].accepts(&packet, serial))
+        if let Some((q, _)) = sent
+            && (q.join || !q.parameters.is_empty())
+            && frames.iter().enumerate().any(|(j, f)| {
+                !f.is_empty()
+                    && plan[j].mode == ReportMode::Input
+                    && plan[j].query == plan[pending[0]].query
+                    && accepts(j, &packet)
+                    && *f != packet
+            })
         {
+            return Err(MISMATCH.into());
+        }
+        if let Some(pos) = pending.iter().position(|&j| accepts(j, &packet)) {
             let j = pending.swap_remove(pos);
             frames[j] = packet;
         }
@@ -604,12 +661,17 @@ mod tests {
     use std::collections::VecDeque;
     #[derive(Default)]
     struct Mock {
+        opens: usize,
         counters: sequence::Counters,
         sends: Vec<Vec<u8>>,
         incoming: VecDeque<Vec<u8>>,
         passive: VecDeque<Vec<u8>>,
     }
     impl Transport for Mock {
+        fn prepare(&mut self) -> Result<()> {
+            self.opens += 1;
+            Ok(())
+        }
         fn next_serial(&mut self, pair: Product, q: &Query, seed: u8) -> Result<u8> {
             Ok(self.counters.next(pair, q, seed))
         }
@@ -676,6 +738,115 @@ mod tests {
         assert!(run(&p, &mut io).is_err());
         assert_eq!(io.sends.len(), 2);
     }
+    fn dependent_profile() -> Value {
+        let q = json!({"type":"feature","bytes":[9,64,5,69],"timeoutMs":400,"parameters":[
+            {"report":0,"from":2,"offset":2,"echo":2}],"checksum":{"type":"sum8","start":1,"offset":3},"join":true});
+        json!({"name":"Unlisted kit","kind":"other","intervalSec":30,"source":{
+            "vid":4660,"pid":49154,"type":"input","usagePage":65281,"usage":1,"reportId":2,"length":4,
+            "query":{"type":"output","bytes":[7,22,0,0],"initialize":true,"timeoutMs":400},"prefix":[160],
+            "reports":[
+                {"type":"input","reportId":3,"length":4,"prefix":[201,0],"prefixMask":[255,0],"query":q},
+                {"type":"input","reportId":3,"length":4,"prefix":[202,0],"prefixMask":[255,0],"query":q}
+            ],
+            "batteries":[{"name":"Battery","report":1,"offset":3,"mask":65535,"min":0,"max":10000,"encoding":"u16le"}]
+        }})
+    }
+
+    #[test]
+    fn live_transport_builds_from_fresh_ack_and_reassembles_in_declared_order() {
+        let v = dependent_profile();
+        let p = profile(&v.to_string());
+        let mut io = Mock::default();
+        // Bad ACK: the subsequent Feature request must never leave the host.
+        io.incoming.push_back(vec![2, 159, 8, 0]);
+        assert!(run(&p, &mut io).is_err());
+        assert_eq!(io.sends, [vec![7, 22, 0, 0]]);
+        for token in [5u8, 250, 0] {
+            io.incoming.extend([
+                vec![2, 160, token, 0],
+                vec![3, 201, token.wrapping_sub(1), 0],
+                vec![3, 202, token, 0x1d],
+                vec![3, 201, token, 0x4c],
+            ]);
+            assert_eq!(run(&p, &mut io).unwrap().percent, 75);
+            assert_eq!(
+                io.sends[io.sends.len() - 2..],
+                [
+                    vec![7, 22, 0, 0],
+                    vec![9, 64, token, token.wrapping_add(64)]
+                ]
+            );
+        }
+        assert_eq!(io.opens, 4);
+        io.incoming
+            .extend([vec![2, 160, 1, 0], vec![3, 202, 1, 0x1d]]);
+        assert!(run(&p, &mut io).is_err());
+        io.incoming.extend([
+            vec![2, 160, 2, 0],
+            vec![3, 201, 2, 1],
+            vec![3, 201, 2, 2],
+            vec![3, 202, 2, 3],
+        ]);
+        assert!(run(&p, &mut io).is_err());
+        let mut bad = dependent_profile();
+        for r in bad["source"]["reports"].as_array_mut().unwrap() {
+            r["query"]["bytes"][0] = json!(8);
+        }
+        let mut io = Mock::default();
+        assert!(run(&profile(&bad.to_string()), &mut io).is_err());
+        assert!(io.sends.is_empty());
+    }
+
+    #[test]
+    fn third_step_copies_two_bytes_from_different_physical_replies() {
+        let mut v = dependent_profile();
+        v["source"]["reports"].as_array_mut().unwrap().push(
+            json!({"type":"input","reportId":2,"length":4,
+            "prefix":[99],"query":{"type":"output","bytes":[7,33,5,29],"timeoutMs":400,
+            "parameters":[{"report":0,"from":2,"offset":2},{"report":2,"from":3,"offset":3}]}}),
+        );
+        v["source"]["batteries"][0]["charge"] = json!({"report":3,"offset":2,"mask":4});
+        let p = profile(&v.to_string());
+        let mut io = Mock::default();
+        io.incoming.extend([
+            vec![2, 160, 9, 0],
+            vec![3, 201, 9, 0x4c],
+            vec![3, 202, 9, 0x1d],
+            vec![2, 99, 4, 0],
+        ]);
+        let d = run(&p, &mut io).unwrap();
+        assert_eq!(io.opens, 1);
+        assert!(d.charging);
+        assert_eq!(
+            io.sends,
+            [vec![7, 22, 0, 0], vec![9, 64, 9, 73], vec![7, 33, 9, 29]]
+        );
+    }
+
+    #[test]
+    fn reject_unsafe_references_before_transport() {
+        for (path, n) in [
+            ("/parameters/0/report", 1),
+            ("/parameters/0/from", 0),
+            ("/parameters/0/from", 4),
+            ("/parameters/0/offset", 1),
+            ("/parameters/0/echo", 1),
+            ("/parameters/0/echo", 0),
+            ("/checksum/offset", 2),
+            ("/checksum/start", 3),
+            ("/bytes/3", 77),
+        ] {
+            let mut v = dependent_profile();
+            for r in v["source"]["reports"].as_array_mut().unwrap() {
+                *r["query"].pointer_mut(path).unwrap() = json!(n);
+            }
+            assert!(parse_profile(&json!({"profile":v})).is_err(), "{path}");
+        }
+        let mut v = dependent_profile();
+        v["source"]["batteries"][0]["report"] = json!(2);
+        assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+
     #[test]
     fn sequence_updates_checksum_wraps_and_rejects_stale_echoes() {
         let mut v = json!({"name":"Receiver","intervalSec":30,"kind":"other","source":{

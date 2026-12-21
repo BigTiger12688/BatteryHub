@@ -10,6 +10,7 @@ pub(super) const NO_USB: &str = "请先在桌面授权抓取厂商通信。";
 pub(super) const BUSY: &str = "正在抓取厂商通信，请稍后重试。";
 const CANCEL: &str = "USB 采集已取消。";
 const BAD_ARGS: &str = "USB 采集参数无效。";
+const CHAIN: &str = "动态参数需要至少三组不同取值的完整通信，并包含与模板一致的一轮。";
 const SERIES: &str = "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。";
 const CYCLES: &str = "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。";
 const PROOF: &str = "请先抓到至少两次相同查询及对应回包，再提交厂商查询。";
@@ -87,6 +88,13 @@ impl Task {
     pub(in crate::assist) fn check_usb_proposal(&self, profile: &Value) -> Result<()> {
         let dynamic =
             profile_reports(&profile["source"]).any(|part| part["query"]["sequence"].is_object());
+        let chain =
+            profile_reports(&profile["source"]).any(|r| r["query"]["parameters"].is_array());
+        if (chain || profile_reports(&profile["source"]).any(|r| r["query"]["initialize"] == true))
+            && !self.has_usb()
+        {
+            return Err(NO_USB.into());
+        }
         if dynamic && !self.has_usb() {
             return Err(SERIES.into());
         }
@@ -109,6 +117,9 @@ impl Task {
             if !covered.iter().any(|&(slot, _)| slot == index) {
                 return Err(super::SCOPE.into());
             }
+            if chain {
+                continue;
+            }
             if plan[..index].iter().any(|p| p["query"] == part["query"]) {
                 continue;
             }
@@ -122,6 +133,9 @@ impl Task {
             }
         }
         let cycle = crate::assist::usb_analysis::cycles::Plan::new(&plan);
+        if chain && !cycle.supported_parameters(&usb.traces) {
+            return Err(CHAIN.into());
+        }
         if cycle.len() > 1 && !cycle.repeated(&usb.traces) {
             return Err(CYCLES.into());
         }

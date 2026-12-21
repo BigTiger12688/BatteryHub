@@ -36,7 +36,7 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 
 多条固定查询先看 analysis.cycles。requests 为 [采集序号,从零开始的事件索引]，groupIndices 按步骤关联 analysis.groups。结合对照排查其他顺序和省略的事件，重复本身不能证明用途。按配置首次出现顺序发送，同一命令可共用多份回复。开启 USB 观察时至少要有两轮完整记录，每轮限同一段采集，中间不得插入其他命令。单轮 spanMs 和不同命令的 timeoutMs 总和均不得超过 1400 毫秒。核对回放的 queriesPerCycle、requests 和 incompleteReasons，禁止跨轮拼接。混合主动与被动报告需单独核对。
 
-若 inspect.notes 仅为 /cycleLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
+若 inspect.notes 仅为 /cycleLab 或 /dynamicLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
 
 ## 观察厂商电量查询
 
@@ -57,9 +57,13 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 
 同一 ID 的主动上报 Input 或同一固定查询的多份 Input，须用互斥的回包前缀区分。例 `A1 ?? 02` 对应 `prefix=[161,0,2]` 和 `prefixMask=[255,0,255]`。掩码可用 0、15、240、255，忽略位填零，至少保留一个完整字节。请求不得使用通配符。
 
-**递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要握手时停止。
+**递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要认证时停止。
 
 query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
+
+已确认只读的握手可在第一条固定命令设 query.initialize=true，每轮等待匹配确认。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [采集序号,事件索引] 线索。核对全部变化字节和 checksumCandidates，不要猜测。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多复制 8 字节。report 是前序物理报告编号，from 是字节位置（ID 在 0，from 至少 1），请求目标 offset 至少 2。可选 echo 必须在所有对应回复前缀中设为通配。可选 query.checksum 格式同序号校验，覆盖全部参数。不可混用 sequence 或被动报告。AI 提交要有 USB 观察证据，每个参数在完整轮次中至少有三种不同取值，其中一轮与整个模板一致。回放检查 parameterMismatch。
+
+分段 Input 回复按逻辑顺序配置完全相同的 query，设 join=true，前缀互斥。首段保留全部字节，后续段去掉 ID 和前缀再追加，字段引用首段编号。到达顺序可变，回放仍按配置顺序传各物理包。跨段多字节字段用独立读数核对大小端。
 
 ## 离线回放示例
 
@@ -166,7 +170,7 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 **如何判断证据够不够**
 
 1. 先看 `inspect`、`status` 和 `schema`。若已有 `tested`，用 `audit` 和独立依据复核，保留通过验证的结果，避免重复提交或试读。有真实百分比时用 `candidates` 和 `compare`。需有可靠协议，或每个部件至少两个不同的独立参考读数唯一匹配。保留合并后的掩码。数值在 0 到 100 之间、`diff` 发现变化或首次试读成功，都不能单独证明它是电量。缺少证据就停止。
-2. 如需核实公开协议，仅用必要的公开型号、VID/PID 和接口信息查阅厂商资料或可核查的对应实现，不上传本地路径、任务编号、序列号、私有备注、报告内容或截图。对照具体固件、接口类型、报告 ID、长度和字段定义，记录来源和不确定之处。遇到用途不明的命令、写入设置、动态握手或不支持的编码时停止并说明限制。
+2. 如需核实公开协议，仅用必要的公开型号、VID/PID 和接口信息查阅厂商资料或可核查的对应实现，不上传本地路径、任务编号、序列号、私有备注、报告内容或截图。对照具体固件、接口类型、报告 ID、长度和字段定义，记录来源和不确定之处。遇到用途不明的命令、写入设置、身份认证或不支持的编码时停止并说明限制。
 3. 仅对已证实的百分比字段使用 `index`、`template` 的偏移或 `compose`。其他读数须提交完整 `profile`，保留授权报告的 `type`、`vid`、`pid`、`usagePage`、`usage`、`reportId` 和 `length`，省略 `release`。先 `validate`，再用 `replay` 试算已授权的记录、公开或合成样例，按需核对 `expect.level` 和 `expect.batteries[].status`。有依据后只提交 `profile` 或 `index` 之一并附 `evidence`。不得包含可执行代码。查询仅限有依据的电量或状态请求。
 4. 回复中区分“候选”“校验通过”“已试读”与“已启用”。列出实测值、证据和仍需核对的项目。提醒用户对照厂商软件或设备屏幕，并在电量变化后复核。若包含充电状态，再核对插拔充电线时的变化。仅在结果正确时由用户在 BatteryHub 点击 **确认并加入监测**。无法确认时说明最小下一步。
 

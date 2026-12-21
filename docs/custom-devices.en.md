@@ -62,7 +62,7 @@ BatteryHub keeps up to 24 sets of full reports in memory for the current task, w
 
 Only the authorized recipient receives filtered vendor commands on the target interface (Output or Set Feature) and selected replies (Input or Get Feature). Audio, ordinary keyboard and pointer data and mixed input reports are excluded. Messages may include device identifiers. Built-in AI sends them to your configured provider. An external client may forward them.
 
-**No matching events?** Confirm the vendor app is using this receiver and check the interface and report IDs. The app may show cached data, or the device may use a different protocol. Never guess commands, change settings or try firmware updates to find a query. Dynamic handshakes and multi-step requests may need a dedicated driver.
+**No matching events?** Confirm the vendor app is using this receiver and check the interface and report IDs. The app may show cached data, or the device may use a different protocol. Never guess commands, change settings or try firmware updates to find a query. Authentication challenges and multi-step requests may need a dedicated driver.
 
 ## Test without hardware
 
@@ -249,12 +249,16 @@ $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdi
 
 - Place the request in `source.query` or the corresponding `source.reports[].query`. Choose `output` or `feature` for its `type`. Supply all 2–256 bytes as decimal numbers in `bytes`, including the request ID and required padding. The reply still uses `input` or `feature` and must specify a fixed `prefix` after its ID.
 - `timeoutMs` defaults to 500 and accepts 100–1000. If one request produces several replies, repeat the identical query and timeout on each. The sum for distinct requests must stay within 1400 ms per poll.
-- **Use only verified battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Dynamic handshakes and multi-step protocols need a dedicated driver.
+- **Use only verified battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Authentication challenges and persistent sessions need a dedicated driver.
 
 
-**Counter queries** work only for read-only polling with a +1 byte counter wrapping from 255 to 0 and echoed by the device. Check live.usb.analysis.sequences. An AI proposal requires three consecutive matching exchanges in one trace. Independently confirm the command purpose even if the pattern matches. Never probe or approve a request. Stop on ambiguous protocols or handshakes.
+**Counter queries** work only for read-only polling with a +1 byte counter wrapping from 255 to 0 and echoed by the device. Check live.usb.analysis.sequences. An AI proposal requires three consecutive matching exchanges in one trace. Independently confirm the command purpose even if the pattern matches. Never probe or approve a request. Stop on ambiguous protocols or authentication challenges.
 
 Use the first complete request for query.bytes. Set query.sequence.offset to the request counter offset (at least 2) and echo to the reply offset marked ?? in the prefix. ID is at 0. Optional query.sequence.checksum has type (sum8, negSum8 or xor8), start and offset. Cover the bytes from start up to but excluding checksum offset, including the counter. Keep the low byte. The template must pass this check. Use one counter command per profile. A restart resets the sequence to the template.
+
+For a verified read-only handshake set query.initialize=true on the first fixed command only. Require a matching ACK every poll. Inspect analysis.dependencies. sourceRequest, request, copies[].sources[].reply and replyHeaders are [trace,event] hints. Verify all changing bytes and alternative checksumCandidates, never guess. Copy at most eight bytes using query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}]. Source report and from are physical slot and byte (ID=0, from>=1). Destination offset>=2. Optional echo must be wildcarded in every reply prefix. Optional query.checksum uses the counter checksum format and covers all parameters. Do not combine with sequence or passive reports. AI submission needs USB observation, three distinct values per copied byte across complete polls and one exact template cycle. Check parameterMismatch in replay.
+
+For fragmented Input replies use identical query objects with join=true and disjoint prefixes. Order fragments in the profile, regardless of arrival order. Read fields from the first slot, retaining its full packet then appending each subsequent fragment without ID or prefix. Replay physical packets in profile order. Test multi-byte fields across boundaries in both byte orders against independent controls.
 ## Compare individual parts
 
 If the manufacturer’s app shows individual percentages, BatteryHub can look for each part in directly readable reports with different IDs on the same interface. If the receiver requires a request first, see [Fixed queries and multiple reports](#fixed-queries-and-multiple-reports).

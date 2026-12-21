@@ -335,6 +335,16 @@ mod tests {
             score
         );
         assert_eq!(lab["analysis"]["cycles"][0]["repeats"], 10);
+        let challenge = request(&id, "cycleLab", json!({"mode":"dynamic"})).unwrap();
+        let profile = crate::assist::cycle_client::solve_dynamic(&challenge);
+        let grade=dispatch(&json!({"jsonrpc":"2.0","id":44,"method":"tools/call","params":{"name":"cycleLab","arguments":{"task":id,"profile":profile}}})).unwrap();
+        let score: Value =
+            serde_json::from_str(grade["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(score["passed"], true);
+        assert_eq!(
+            request(&id, "cycleLab", json!({"profile":profile})).unwrap(),
+            score
+        );
         assert!(request(&id, "cycleLab", json!({"confirm":true})).is_err());
         assert_eq!(opened["device"]["guide"], recognition_guide("zh-CN"));
         let inspected = dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect","arguments":{"task":id}}})).unwrap();

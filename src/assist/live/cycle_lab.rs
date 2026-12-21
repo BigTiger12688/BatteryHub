@@ -6,10 +6,19 @@ use super::*;
 pub(in crate::assist) struct CycleLab {
     seed: [u8; 24],
     pid: u16,
+    dynamic: bool,
 }
 
 impl Task {
     pub(in crate::assist) fn cycle_lab(&mut self, args: &Value) -> Result<Value> {
+        let dynamic = self.draft.notes.trim() == "/dynamicLab" || args["mode"] == "dynamic";
+        if self
+            .cycle_lab
+            .as_ref()
+            .is_some_and(|lab| lab.dynamic != dynamic && args.get("profile").is_none())
+        {
+            self.cycle_lab = None;
+        }
         if self.cycle_lab.is_none() {
             if args.get("profile").is_some() {
                 return Err("请先获取模拟样本。".into());
@@ -22,7 +31,7 @@ impl Task {
             } else {
                 0xabcd
             };
-            self.cycle_lab = Some(CycleLab { seed, pid });
+            self.cycle_lab = Some(CycleLab { seed, pid, dynamic });
         }
         let lab = self.cycle_lab.as_ref().unwrap();
         match args.get("profile") {
@@ -44,6 +53,9 @@ impl CycleLab {
 
     fn trace(&self, seq: usize, (level, bars, a, b): (u8, u8, bool, bool), rounds: usize) -> Value {
         let s = &self.seed;
+        if self.dynamic {
+            return self.dynamic_trace(seq, (level, bars, a, b), rounds);
+        }
         let mut order = [0usize, 1, 2];
         order.swap(0, (s[3] % 3) as usize);
         order.swap(1, 1 + (s[4] % 2) as usize);
@@ -110,6 +122,83 @@ impl CycleLab {
         json!({"seq":seq,"events":events,"label":label})
     }
 
+    // Independent wire generator. It does not use the driver's rendering,
+    // checksum, fragment assembly or matching functions.
+    fn dynamic_trace(
+        &self,
+        seq: usize,
+        (level, bars, a, b): (u8, u8, bool, bool),
+        rounds: usize,
+    ) -> Value {
+        let s = &self.seed;
+        let id = 1 + s[0] % 90;
+        let mut events = vec![];
+        let mut push = |ms: usize, kind: &str, bytes: &[u8]| {
+            let hex = bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            events.push(json!({"ms":ms,"incoming":kind=="input","kind":kind,"hex":hex}));
+        };
+        for round in 0..rounds {
+            let ms = round * 2200;
+            let nonce = s[6].wrapping_add(((seq * 2 + round) as u8).wrapping_mul(53));
+            let mut ack = [0xdd; 12];
+            ack[0] = id;
+            ack[1] = s[7];
+            ack[2 + s[8] as usize % 10] = nonce;
+            push(ms, "output", &[101 + s[1] % 60, s[3], s[4], 0]);
+            push(ms + 12, "input", &ack);
+            let op = 1 + s[5] % 124;
+            let sum = op.wrapping_add(nonce);
+            let check = if s[9] & 1 == 0 {
+                sum
+            } else {
+                sum.wrapping_neg()
+            };
+            push(ms + 36, "feature", &[171 + s[2] % 60, op, nonce, check]);
+            let mut head = [0xee; 12];
+            let mut tail = [0xaa; 12];
+            for (k, part) in [&mut head, &mut tail].into_iter().enumerate() {
+                part[0] = id;
+                part[1] = s[10].wrapping_add(k as u8);
+                part[2] = nonce;
+            }
+            let word = u16::from(level) * 100;
+            let [first, second] = if s[11] & 1 == 0 {
+                word.to_le_bytes()
+            } else {
+                word.to_be_bytes()
+            };
+            head[11] = first;
+            tail[3] = second;
+            head[3 + s[12] as usize % 8] = bars;
+            let x = s[13] % 8;
+            let y = (x + 1 + s[14] % 7) % 8;
+            tail[4 + s[15] as usize % 8] =
+                (u8::from(a ^ (s[16] & 1 != 0)) << x) | (u8::from(b ^ (s[16] & 2 != 0)) << y);
+            // Stale data has a valid prefix but the previous poll's echo.
+            if rounds == 1 || round == 1 {
+                let mut old = head;
+                old[2] = nonce.wrapping_sub(53);
+                old[11] ^= 255;
+                push(ms + 43, "input", &old);
+            }
+            if (round + seq + s[17] as usize) % 2 == 1 {
+                std::mem::swap(&mut head, &mut tail)
+            }
+            push(ms + 52, "input", &head);
+            push(ms + 64, "input", &tail);
+        }
+        let label = format!(
+            "p1={level}% p2={bars}/5 p1.charge={} p2.charge={}",
+            u8::from(a),
+            u8::from(b)
+        );
+        json!({"seq":seq,"events":events,"label":label})
+    }
+
     fn challenge(&self) -> Value {
         let controls = [
             (71, 4, false, false),
@@ -147,6 +236,7 @@ impl CycleLab {
             })
             .collect::<Vec<_>>();
         json!({"synthetic":true,"hardwareRead":false,"descriptor":self.target(),
+            "mode":if self.dynamic {"dynamic"} else {"fixed"},
             "instructions":"Synthetic only. rows = [ms,kind,incoming,decimal octets including ID]. Infer a profile with kind other and parts p1 then p2. Match their original units and independent charging states. Submit only to cycleLab with profile. Do not call propose, test or live tools.",
             "samples":samples,"analysis":analysis})
     }
@@ -187,9 +277,14 @@ impl CycleLab {
                     && row["checks"]["conflicts"] == json!([])
             })
             .count();
+        let expected = if self.dynamic { 2 } else { 3 };
+        let shape = !self.dynamic
+            || (src["query"]["initialize"] == true
+                && src["reports"][0]["query"]["join"] == true
+                && src["reports"][0]["query"]["parameters"].is_array());
         Ok(
             json!({"synthetic":true,"hardwareRead":false,"cases":cases,"matched":matched,
-            "passed":matched==cases && result["queriesPerCycle"]==3 && result["incomplete"]==0,
+            "passed":shape && matched==cases && result["queriesPerCycle"]==expected && result["incomplete"]==0,
             "complete":result["total"],"incompleteReasons":result["incompleteReasons"]}),
         )
     }

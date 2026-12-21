@@ -4,21 +4,25 @@
 
 仅 inspect.live 授权完整厂商报告。先看 live.captures。live.canCapture 为 false 时，查看 source=query 回包，缺少时请用户在桌面核对有依据的查询并试读。单独授权的 live.usb 仍可观察。仅当 live.canCapture 为 true 时用 capture（count 为 1 到 3，reports 限 live.reports 内 inspect.reports 的全局索引）。hex 按 reports 顺序含 ID。重复排噪，按 label 对比各部件充电、断开和电量变化。缺证据时请用户只改变一项状态并标注抓取。勿凭静止值猜协议。capture 不发命令，source=query 表示用户已确认试读的回包。勿在 evidence、输出、日志或文件中复述报告。无授权仅用筛选后的 sample。
 
-仅在 live.usb 已授权时使用 usbCapture。先看 analysis。{} 自适应监听，最长 60 秒，durationMs 可指定 2000 至 60000。action=start 后台启动，status 查看进度，stop 结束并保留数据，analyze 跨轮对比。running 为 false 后查看结果。groups 中 request 和 reply 是 [记录序号,从零开始的事件索引]。constantStart 只表示当前样本相同的开头，不能直接当作前缀。按 next 决定打开设备页、检查接口、重复采样、改变一个状态或独立验证。用「状态标注」填写独立读数，如 p1=72% p2=35% p1.charge=1。换一个实际读数再抓一轮，每轮只改变一个条件。0 和 1 表示关闭和开启。至少两个不同读数才能筛选位置，仍要用第三组验证。无法识别进程。incoming=false 为主机 output 或 feature，true 为回复，hex 含 ID。每条固定查询须有两次完全相同的请求，各自在超时及下一条请求前收到 ID 和前缀匹配的回复。用独立状态变化核实，仅把回复交给 replay。无法排除设置写入、配对、固件或其他动态命令时停止。不重发命令。
+仅在 live.usb 已授权时使用 usbCapture。先看 analysis。{} 自适应监听，最长 60 秒，durationMs 可指定 2000 至 60000。action=start 后台启动，status 查看进度，stop 结束并保留数据，analyze 跨轮对比。running 为 false 后查看结果。groups 中 request 和 reply 是 [记录序号,从零开始的事件索引]。constantStart 只表示当前样本相同的开头，不能直接当作前缀。按 next 决定打开设备页、检查接口、重复采样、改变一个状态或独立验证。用「状态标注」填写独立读数，如 p1=72% p2=35% p1.charge=1。换一个实际读数再抓一轮，每轮只改变一个条件。0 和 1 表示关闭和开启。至少两个不同读数才能筛选位置，仍要用第三组验证。无法识别进程。incoming=false 为主机 output 或 feature，true 为回复，hex 含 ID。每条固定查询须有两次完全相同的请求，各自在超时及下一条请求前收到 ID 和前缀匹配的回复。用独立状态变化核实，仅把回复交给 replay。无法排除设置写入、配对、固件或不支持的动态命令时停止。不重发命令。
 
 只在有外部实测依据时，给 capture 或 usbCapture（同步或 action=start）附加 label。例 p1=76% p2=3/5 p1.charge=1 p3=low p2.status=status:charging V=3810mV。限 75 字符，同名同单位，每轮每项一次。AI 标注不构成独立证明。重新 inspect，对比 live.analysis（全局报告索引、来源）或 live.usb.analysis.groups。occurrence 从 0 开始，只代表顺序。fields 中 matches 是候选数，positions 可能截短。检查大小端、掩码、反向、量程、状态码。多解时改变单一条件，用新一轮排除巧合。电压须有校准依据才能估算。
 
 同一 ID 的主动上报 Input 或同一固定查询的多份 Input，须用互斥的回包前缀区分。例 A1 ?? 02 对应 prefix=[161,0,2] 和 prefixMask=[255,0,255]。掩码可用 0、15、240、255，忽略位填零，至少保留一个完整字节。请求不得使用通配符。
 
-**递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要握手时停止。
+**递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要认证时停止。
 
 query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
+
+已确认只读的握手可在第一条固定命令设 query.initialize=true，每轮等待匹配确认。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [采集序号,事件索引] 线索。核对全部变化字节和 checksumCandidates，不要猜测。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多复制 8 字节。report 是前序物理报告编号，from 是字节位置（ID 在 0，from 至少 1），请求目标 offset 至少 2。可选 echo 必须在所有对应回复前缀中设为通配。可选 query.checksum 格式同序号校验，覆盖全部参数。不可混用 sequence 或被动报告。AI 提交要有 USB 观察证据，每个参数在完整轮次中至少有三种不同取值，其中一轮与整个模板一致。回放检查 parameterMismatch。
+
+分段 Input 回复按逻辑顺序配置完全相同的 query，设 join=true，前缀互斥。首段保留全部字节，后续段去掉 ID 和前缀再追加，字段引用首段编号。到达顺序可变，回放仍按配置顺序传各物理包。跨段多字节字段用独立读数核对大小端。
 
 validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（单条或多条连续查询），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。desktopControls 只统计桌面标注中各部件匹配的不同电量。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。区分自行提供的样例、会话回放和实机试读。
 
 多条固定查询先看 analysis.cycles。requests 为 [采集序号,从零开始的事件索引]，groupIndices 按步骤关联 analysis.groups。结合对照排查其他顺序和省略的事件，重复本身不能证明用途。按配置首次出现顺序发送，同一命令可共用多份回复。开启 USB 观察时至少要有两轮完整记录，每轮限同一段采集，中间不得插入其他命令。单轮 spanMs 和不同命令的 timeoutMs 总和均不得超过 1400 毫秒。核对回放的 queriesPerCycle、requests 和 incompleteReasons，禁止跨轮拼接。混合主动与被动报告需单独核对。
 
-若 inspect.notes 仅为 /cycleLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
+若 inspect.notes 仅为 /cycleLab 或 /dynamicLab 或用户明确要求这项模拟，只用 cycleLab。传 {} 获取随机样本，根据模拟对照推断命令和各部件字段，再向 cycleLab 传 {profile} 做隐藏测试。报告 matched/cases 和 passed。禁止将模拟数据用于实机，禁止调用 propose 或 test。
 
 1. 先用已有的 inspect 数据，按需查 status 和 schema。先看 notes 中的协议依据和脱敏样例，再核对 candidate、evidence 和 tested。已有候选或试读时优先复核，避免重复提交。保留 componentKind、components 名称和顺序，可在同一 HID 接口上组合 1 到 8 个部件。通用 ruleExample 只示范格式。
 2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index 和 compose 仅适用于已确认的百分比字段。

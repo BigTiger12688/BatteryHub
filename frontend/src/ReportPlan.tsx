@@ -4,7 +4,12 @@ import { t } from "./i18n"
 import { parsePrefix, prefixHelp, showPrefix, flagKeys, local, type Mode, type PartDraft, type Profile, type Query, type Sequence, type Report } from "./multiProfile"
 
 type CounterDraft = { offset: string; echo: string; algo: "none" | "sum8" | "negSum8" | "xor8"; start: string; dest: string }
-type Command = { type: Query["type"]; hex: string; timeout: string; counter?: CounterDraft }
+type Param = { report: string; from: string; offset: string; echo: string }
+type Command = {
+  type: Query["type"]; hex: string; timeout: string; counter?: CounterDraft
+  initialize?: boolean; join?: boolean; parameters?: Param[]; sum?: Pick<CounterDraft, "algo" | "start" | "dest">
+}
+const newParameter = (): Param => ({ report: "0", from: "", offset: "", echo: "" })
 const serialLabel = () => local("递增序号", "遞增序號", "Incrementing counter")
 const serialOffset = () => local("请求序号位置", "請求序號位置", "Request offset")
 const echoOffset = () => local("回包回显位置", "回覆回顯位置", "Echo offset")
@@ -59,7 +64,10 @@ export function hasQuery(p?: Profile | null) {
 
 export function editPlan(source?: Profile["source"]): Plan {
   const command = (q?: Query) =>
-    q && { type: q.type, hex: dump(q.bytes), timeout: String(q.timeoutMs ?? 500), counter: editCounter(q.sequence) }
+    q && { type: q.type, hex: dump(q.bytes), timeout: String(q.timeoutMs ?? 500), counter: editCounter(q.sequence),
+      initialize: q.initialize, join: q.join,
+      parameters: q.parameters?.map(p => ({ report: String(p.report), from: String(p.from), offset: String(p.offset), echo: String(p.echo ?? "") })),
+      sum: q.checksum && { algo: q.checksum.type, start: String(q.checksum.start), dest: String(q.checksum.offset) } }
   return {
     query: command(source?.query),
     reports: (source?.reports ?? []).map((r) => ({
@@ -87,7 +95,23 @@ export function buildPlan(plan: Plan, prefix: string) {
         "查詢需要完整的指令、回覆前綴及 100 到 1000 毫秒的逾時。",
         "Provide the complete command, reply prefix and a timeout of 100 to 1000 ms.",
       ))
-    return { query: { type: q.type, bytes, timeoutMs, ...(q.counter && { sequence: buildCounter(q.counter) }) } }
+    function position(v: string) {
+      if (!/^\d{1,3}$/.test(v)) throw Error("#" + index + " · " + local("请填写十进制位置", "請填寫十進位位置", "Enter decimal offsets"))
+      return Number(v)
+    }
+    const query: Query = { type: q.type, bytes, timeoutMs }
+    if (q.counter) query.sequence = buildCounter(q.counter)
+    if (q.initialize) query.initialize = true
+    if (q.join) query.join = true
+    if (q.parameters) {
+      query.parameters = q.parameters.map(p => ({
+        report: position(p.report), from: position(p.from), offset: position(p.offset),
+        ...(p.echo && { echo: position(p.echo) }),
+      }))
+      if (q.sum && q.sum.algo !== "none")
+        query.checksum = { type: q.sum.algo, start: position(q.sum.start), offset: position(q.sum.dest) }
+    }
+    return { query }
   }
   const reports = plan.reports.map((r, i) => {
     const length = Number(r.length)
@@ -162,7 +186,8 @@ function Entry({ label, value, change, limit, busy }: {
   )
 }
 
-function CommandFields({ value, change, channel, busy }: {
+function CommandFields({ value, change, channel, busy, slot }: {
+  slot: number
   value?: Command
   change: (q?: Command) => void
   channel?: Channel
@@ -170,6 +195,13 @@ function CommandFields({ value, change, channel, busy }: {
 }) {
   const c = value?.counter
   const patch = (diff: Partial<CounterDraft>) => { if (value && c) change({ ...value, counter: { ...c, ...diff } }) }
+  const params = value?.parameters
+  const sum = value?.sum ?? { algo: "none", start: "0", dest: "" }
+  const modes: [string, string][] = [
+    ["fixed", local("固定命令", "固定指令", "Fixed bytes")], ["serial", serialLabel()],
+    slot === 0 ? ["init", local("初始化握手", "初始化交握", "Initialization")] :
+      ["linked", local("从前序回复取值", "從前序回覆取值", "Copy from earlier replies")],
+  ]
   const output = value?.type === "output"
   const ids = output ? channel?.outputIds : channel?.featureIds
   const size = output ? channel?.output : channel?.feature
@@ -189,9 +221,49 @@ function CommandFields({ value, change, channel, busy }: {
             <Label>{local("发送内容（十六进制，含报告 ID 和补零）", "傳送內容（十六進位，含報告 ID 和補零）", "Full request in hex, including report ID and padding")}</Label>
             <TextArea rows={3} spellCheck={false} maxLength={1024} className="font-mono text-xs" />
           </TextField>
-          <Choice label={local("请求模式", "請求模式", "Request mode")} options={[["fixed",local("固定命令", "固定指令", "Fixed bytes")],["serial",serialLabel()]]}
-            busy={busy} value={c ? "serial" : "fixed"} change={id => change({ ...value, counter: id === "serial"
-              ? {offset:"",echo:"",algo:"none",start:"0",dest:""} : undefined })} />
+          <Choice label={local("请求模式", "請求模式", "Request mode")} options={modes}
+            busy={busy} value={c ? "serial" : value.initialize ? "init" : params ? "linked" : "fixed"}
+            change={id => change({ ...value, initialize: id === "init",
+              counter: id === "serial" ? c ?? {offset:"",echo:"",algo:"none",start:"0",dest:""} : undefined,
+              parameters: id === "linked" ? params ?? [newParameter()] : undefined,
+              sum: id === "linked" ? value.sum : undefined,
+              join: (id === "fixed" || id === "linked") && value.join })} />
+          {value.initialize && <p>{local("每轮先握手，收到匹配回复后继续。", "每輪先交握，收到相符回覆後繼續。", "Wait for a matching reply at the start of each poll.")}</p>}
+          {params && <>
+            <p>{local("从本轮较早的报告复制字节。位置从 0 开始，回显可留空，使用时在回复前缀填 ??。", "從本輪較早的報告複製位元組。位置從 0 開始，回顯可留空，使用時在回覆前綴填 ??。", "Copy bytes from earlier reports in this poll. Offsets start at 0. For an optional echo use ?? in the reply prefix.")}</p>
+            {params.map((p, n) => {
+              const update = (diff: Partial<Param>) => change({ ...value, parameters: params.map((v,j) => n === j ? { ...v, ...diff } : v) })
+              return <div key={n} className="grid min-w-0 gap-2">
+                <div className="multi-numbers">
+                  <Choice label={local("来源报告", "來源報告", "Source report")} busy={busy} value={p.report}
+                    options={Array.from({ length: slot }, (_, j) => [String(j), "#" + j])} change={report => update({report})} />
+                  <Entry label={local("来源位置", "來源位置", "Source offset")} busy={busy} value={p.from} limit={3} change={from => update({from})} />
+                  <Entry label={local("请求位置", "請求位置", "Request offset")} busy={busy} value={p.offset} limit={3} change={offset => update({offset})} />
+                  <Entry label={echoOffset()} busy={busy} value={p.echo} limit={2} change={echo => update({echo})} />
+                </div>
+                {params.length > 1 && <Button variant="ghost" size="sm" className="justify-self-end" isDisabled={busy}
+                  onPress={() => change({...value, parameters: params.filter((_, j) => j !== n)})}>
+                  <Trash2 size={14} />{local("移除参数","移除參數","Remove parameter")}
+                </Button>}
+              </div>
+            })}
+            <Button size="sm" variant="secondary" className="justify-self-start" isDisabled={busy || params.length >= 8}
+              onPress={() => change({...value, parameters: [...params, newParameter()]})}>
+              <Plus size={14} />{local("添加参数","新增參數","Add parameter")}
+            </Button>
+            <div className="multi-numbers">
+              <Choice label={local("校验", "校驗", "Checksum")} options={[["none",noSum()],["sum8","Sum8"],["negSum8","−Sum8"],["xor8","XOR8"]]}
+                value={sum.algo} change={algo => change({...value, sum: {...sum, algo: algo as CounterDraft["algo"]}})} busy={busy} />
+              {sum.algo !== "none" && <>
+                <Entry label={local("校验起点", "校驗起點", "Checksum start")} value={sum.start} change={start => change({...value, sum: {...sum,start}})} limit={3} busy={busy} />
+                <Entry label={local("校验字节位置", "校驗位元組位置", "Checksum offset")} value={sum.dest} change={dest => change({...value, sum: {...sum,dest}})} limit={3} busy={busy} />
+              </>}
+            </div>
+          </>}
+          {!c && !value.initialize && <Choice busy={busy} label={local("回复处理","回覆處理","Reply handling")}
+            options={[["single", local("独立报告","獨立報告","Separate reports")],["join",local("按报告顺序合并分段","依報告順序合併分段","Join fragments in report order")]]}
+            value={value.join ? "join" : "single"} change={id => change({...value,join:id === "join"})} />}
+          {value.join && <p>{local("各段使用相同查询和不同前缀。后续段去除 ID 和前缀，所有字段引用首段。", "各段使用相同查詢和不同前綴。後續段移除 ID 和前綴，所有欄位引用首段。", "Repeat the query with distinct prefixes. Later fragments lose their ID and prefix. Assign fields to the first fragment.")}</p>}
           {c && <>
             <p>{local("位置从报告 ID 的 0 开始，使用十进制。序号每次加 1，255 后回到 0。回显位置在前缀中填 ??。",
               "位置從報告 ID 的 0 開始，使用十進位。序號每次加 1，255 後回到 0。回顯位置在前綴中填 ??。",
@@ -249,7 +321,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
         <p>{queryHint()}</p>
         <div className="report-row">
           <strong>{labels[0]}</strong>
-          <CommandFields busy={busy} value={query} channel={channel} change={(query) => change({ ...plan, query }, prefix)} />
+          <CommandFields slot={0} busy={busy} value={query} channel={channel} change={(query) => change({ ...plan, query }, prefix)} />
           {(query || reports.length > 0) && <p className="text-xs leading-5 text-muted">{prefixHelp()}</p>}
           {query && <Entry label={prefixLabel} value={prefix} limit={48} busy={busy} change={(text) => change(plan, text)} />}
         </div>
@@ -281,7 +353,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
                 <Entry busy={busy} label={local("长度 (B)", "長度 (B)", "Length (B)")} value={r.length} limit={3} change={(length) => patch({ length })} />
               </div>
               <Entry label={prefixLabel} value={r.prefix} limit={48} busy={busy} change={(prefix) => patch({ prefix })} />
-              <CommandFields busy={busy} value={r.query} channel={channel} change={(query) => patch({ query })} />
+              <CommandFields slot={i + 1} busy={busy} value={r.query} channel={channel} change={(query) => patch({ query })} />
             </div>
           )
         })}
@@ -334,6 +406,13 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
             {query.type === "output" ? "HID Output" : "HID Feature"} · {query.bytes.length} B · {query.timeoutMs ?? 500} ms
           </div>
           <code dir="ltr" className="my-2 block select-text break-words whitespace-normal text-xs leading-5">{dump(query.bytes)}</code>
+          {query.initialize && <p className="text-xs">{local("每轮先握手，等待确认回复", "每輪先交握，等待確認回覆", "Start each poll with a handshake and wait for acknowledgement")}</p>}
+          {query.parameters?.map(p => <p key={p.offset} className="text-xs">
+            {local("动态参数", "動態參數", "Dynamic parameter")} · <bdi dir="ltr">{local("回复", "回覆", "Reply")} #{p.report}[{p.from}] → {local("请求", "請求", "Request")}[{p.offset}]</bdi>
+            {p.echo !== undefined && <> · {echoOffset()} #{p.echo}</>}
+          </p>)}
+          {query.checksum && <p dir="ltr" className="text-xs">{query.checksum.type} [#{query.checksum.start} … #{query.checksum.offset - 1}] → #{query.checksum.offset}</p>}
+          {query.join && <p className="text-xs">{local("按下列顺序拼接分段，后续段去除 ID 和前缀", "依下列順序合併分段，後續段移除 ID 和前綴", "Join fragments in the order below, stripping subsequent IDs and prefixes")}</p>}
           {query.sequence && <div className="mb-2 text-xs">
             <strong>{serialLabel()} · 0–255 (+1)</strong>
             <p>{serialOffset()} #{query.sequence.offset} · {echoOffset()} #{query.sequence.echo}</p>
