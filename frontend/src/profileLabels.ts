@@ -184,6 +184,8 @@ export const profileLabels: Record<string, string> = {
   "文件不能超过 64 KiB。": "File size must not exceed 64 KiB.",
   选择文件: "Choose file",
   配置内容: "Profile JSON",
+  "支持 HID Input 与 Feature 回包、厂商查询和多份报告，最大 64 KiB。":
+    "HID Input and Feature replies, vendor queries and multiple reports. Up to 64 KiB.",
   "回包需使用 HID Input 或 Feature，配置最大 64 KiB。":
     "Use HID Input or Feature for replies. Profile limit 64 KiB.",
   "请在桌面应用中验证并导入。": "Validate and import in the desktop app.",

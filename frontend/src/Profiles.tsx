@@ -1590,11 +1590,11 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
         }}
       >
         <Modal.Container>
-          <Modal.Dialog className="sm:max-w-[500px]">
+          <Modal.Dialog className="sm:max-w-[500px]" dir="auto">
             <Modal.Header>
               <Modal.Heading>{t("导入配置")}</Modal.Heading>
             </Modal.Header>
-            <Modal.Body className="gap-3">
+            <Modal.Body className="flex flex-col gap-3">
               <p className={caption}>
                 {t("选择或粘贴可信的 JSON 配置。导入后先核对，保存前不会自动读取设备。")}
               </p>
@@ -1614,17 +1614,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                     })
                 }}
               />
-              <Button
-                className="self-start"
-                size="sm"
-                variant="secondary"
-                isDisabled={busy}
-                onPress={() => file.current?.click()}
-              >
-                <Upload size={15} />
-                {t("选择文件")}
-              </Button>
               <TextField
+                className="w-full min-w-0 shrink-0 gap-2"
                 value={raw}
                 isDisabled={busy}
                 onChange={(v) => {
@@ -1632,25 +1623,35 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   setRaw(v)
                 }}
               >
-                <Label>{t("配置内容")}</Label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label>{t("配置内容")}</Label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    isDisabled={busy}
+                    onPress={() => file.current?.click()}
+                  >
+                    <Upload size={15} />
+                    {t("选择文件")}
+                  </Button>
+                </div>
                 <TextArea
-                  className="font-mono text-xs shadow-none"
+                  variant="secondary"
+                  className="min-h-32 w-full resize-y px-3 py-2 font-mono text-xs leading-5 shadow-none"
                   rows={7}
+                  dir="ltr"
                   maxLength={65536}
                   spellCheck={false}
                 />
                 <Description className={caption}>
-                  {local(
-                    "支持 HID Input 与 Feature 回包、厂商查询和多份报告，最大 64 KiB。",
-                    "支援 HID Input 與 Feature 回覆、廠商查詢與多份報告，最大 64 KiB。",
-                    "HID Input and Feature replies, vendor queries and multiple reports. Up to 64 KiB.",
-                  )}
+                  {t("支持 HID Input 与 Feature 回包、厂商查询和多份报告，最大 64 KiB。")}
                 </Description>
               </TextField>
               {importing && errorLine}
               {!desktop && <p className={caption}>{t("请在桌面应用中验证并导入。")}</p>}
             </Modal.Body>
-            <Modal.Footer>
+            <Modal.Footer className="flex-wrap">
               <Button
                 variant="tertiary"
                 isDisabled={busy}
