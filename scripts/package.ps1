@@ -58,9 +58,13 @@ try {
     $nsis += "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe"
     $builder = $nsis | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (!$builder) { throw "Install NSIS 3 to build the Windows installer" }
-    & $builder /V2 "/DVERSION=$version" "/DNUMVERSION=$numericVersion" "/DBUNDLE=$name" installer/BatteryHub.nsi
+    & $builder /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DNUMVERSION=$numericVersion" "/DBUNDLE=$name" installer/BatteryHub.nsi
     if ($LASTEXITCODE) { throw "NSIS failed" }
     $setup = Join-Path 'dist' "$name-Setup.exe"
+    # Run the actual distribution on disposable hosted Windows VMs only.
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        & "$PSScriptRoot/test-installer.ps1" -Bundle $name -HostedRunner
+    }
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
     "$hash  $name-Setup.exe" | Set-Content -Encoding ascii -LiteralPath "$setup.sha256"
     Get-Item -LiteralPath $exe,$zip,$setup,"$zip.sha256","$setup.sha256" | Select-Object FullName,Length

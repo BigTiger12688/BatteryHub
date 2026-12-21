@@ -84,6 +84,7 @@ impl Default for Device {
         }
     }
 }
+pub mod account;
 pub mod ai;
 pub mod alerts;
 pub mod assist;

@@ -528,11 +528,12 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
 }
 
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
+    let elevate = !demo && platform::elevation::should_relaunch(tray)?;
     if platform::active(demo, tray, launch_history) {
         return Ok(());
     }
-    if !demo && platform::elevation::relaunch(tray, launch_history)? {
-        return Ok(());
+    if elevate {
+        return platform::elevation::relaunch(tray, launch_history);
     }
     let m = Monitor::open(demo);
     let locale = language(&m.settings);

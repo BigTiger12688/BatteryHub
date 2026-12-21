@@ -1,8 +1,13 @@
 Unicode true
+; Capture the initiating identity before UAC can switch accounts. The wizard
+; still requests elevation, while /S inherits the caller's existing token.
 RequestExecutionLevel user
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!define PUBLISHER "BigTiger"
+!define DIFFERENT_USER 15
+!define UNKNOWN_USER 16
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryHub"
 !define OLD "Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryHubRust"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -13,12 +18,12 @@ Icon "..\icons\icon.ico"
 UninstallIcon "..\icons\icon.ico"
 OutFile "..\dist\${BUNDLE}-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\BatteryHub"
-InstallDirRegKey HKCU "${ARP}" "InstallLocation"
 !ifndef NUMVERSION
   !define NUMVERSION "${VERSION}.0"
 !endif
 VIProductVersion "${NUMVERSION}"
 VIAddVersionKey "ProductName" "BatteryHub"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "BatteryHub"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -37,6 +42,7 @@ Var OldPath
 Var Existing
 Var RunName
 Var RunValue
+Var WizardOptions
 
 !macro close_monitor
   FindWindow $0 "BatteryHub.Rust.Monitor"
@@ -53,16 +59,177 @@ Var RunValue
   ${EndIf}
 !macroend
 
+; This code runs before reading installation state or extracting the UI.
+; The SID argument can only veto an install, never select a profile or hive.
+!macro profile_check prefix
+Function ${prefix}ProfileError
+  ; Direct "Run as different user" has no original caller to resume.
+  IfSilent done
+  System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
+  IntOp $0 $0 & 0x3ff
+  ${If} $0 == 4
+    MessageBox MB_OK|MB_ICONSTOP "无法确认当前桌面的 Windows 账户。请返回自己的账户，直接双击安装或卸载程序，不要选择“以其他用户身份运行”。"
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "BatteryHub could not verify the desktop account. Sign in to your own Windows account and open the installer or uninstaller directly, without Run as different user."
+  ${EndIf}
+  done:
+FunctionEnd
+
+Function ${prefix}ReadUserSid
+  ; $R0 is a query-only token handle. TOKEN_USER starts with a SID pointer.
+  StrCpy $R1 ""
+  System::Alloc 256
+  Pop $R2
+  StrCmp $R2 0 done
+  System::Call 'advapi32::GetTokenInformation(p R0, i 1, p R2, i 256, *i .R3) i .R4'
+  StrCmp $R4 0 free
+  System::Call '*$R2(p .R3)'
+  System::Call 'advapi32::ConvertSidToStringSidW(p R3, *p .R4) i .R5'
+  StrCmp $R5 0 free
+  System::Call '*$R4(&w${NSIS_MAX_STRLEN} .R1)'
+  System::Call 'kernel32::LocalFree(p R4)'
+  free:
+    System::Free $R2
+  done:
+FunctionEnd
+
+Function ${prefix}CheckProfile
+  ; Windows 10+ pseudo-handle for the process token, no CloseHandle required.
+  StrCpy $R0 -4
+  Call ${prefix}ReadUserSid
+  StrCmp $R1 "" unknown
+  StrCpy $9 $R1
+  ; Reject a credential switch before querying another user's shell. The
+  ; latter may be inaccessible even with an elevated token.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/BHOWNER=" $1
+  IfErrors check_desktop
+  StrCmp $1 $9 0 switched
+  check_desktop:
+  ; Reject direct Run As and updates initiated by a different account in
+  ; this desktop session. Do not inspect an arbitrary explorer.exe or the
+  ; console session: the installer may be running in a remote desktop.
+  System::Call 'user32::GetShellWindow() p .R2'
+  StrCmp $R2 0 no_shell
+  System::Call 'user32::GetWindowThreadProcessId(p R2, *i .R3) i .R4'
+  StrCmp $R4 0 unknown
+  System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i R3) p .R4'
+  StrCmp $R4 0 unknown
+  System::Call 'advapi32::OpenProcessToken(p R4, i 8, *p .R0) i .R5'
+  System::Call 'kernel32::CloseHandle(p R4)'
+  StrCmp $R5 0 unknown
+  Call ${prefix}ReadUserSid
+  System::Call 'kernel32::CloseHandle(p R0)'
+  StrCmp $R1 "" unknown
+  StrCmp $R1 $9 ok
+  !if "${prefix}" == ""
+    Call ProfileError
+  !endif
+  switched:
+  !if "${prefix}" == "un."
+    Call un.ProfileError
+  !endif
+  SetErrorLevel ${DIFFERENT_USER}
+  Quit
+  no_shell:
+    ; Non-interactive build agents have no desktop. Never install for a
+    ; service account or infer an interactive account on its behalf.
+    IfSilent 0 unknown
+    StrCmp $9 "S-1-5-18" unknown
+    StrCmp $9 "S-1-5-19" unknown
+    StrCmp $9 "S-1-5-20" unknown
+    ; If Explorer is restarting on an interactive desktop, fail closed.
+    System::Call 'user32::GetProcessWindowStation() p .R2'
+    System::Call '*(i 0,i 0,i 0) p .R3'
+    StrCmp $R3 0 unknown
+    System::Call 'user32::GetUserObjectInformationW(p R2, i 1, p R3, i 12, *i .R4) i .R5'
+    System::Call '*$R3(i,i,i .R4)'
+    System::Free $R3
+    StrCmp $R5 0 unknown
+    IntOp $R5 $R4 & 1
+    StrCmp $R5 0 ok unknown
+  unknown:
+    Call ${prefix}ProfileError
+    SetErrorLevel ${UNKNOWN_USER}
+    Quit
+  ok:
+FunctionEnd
+!macroend
+!insertmacro profile_check ""
+!insertmacro profile_check "un."
+
+Function StartWizard
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/BHOWNER=" $1
+  IfErrors initial
+  UserInfo::GetAccountType
+  Pop $0
+  StrCmp $0 "Admin" ready failed
+  initial:
+    UserInfo::GetAccountType
+    Pop $0
+    StrCmp $0 "Admin" ready
+    ; ShellExecuteEx lets us distinguish a different consenting account from
+    ; cancellation or installation failure. Forward only the initiator's SID.
+    StrCpy $1 "/BHOWNER=$9"
+    StrCpy $2 "$EXEPATH"
+    ; NSIS uses the 32-bit SHELLEXECUTEINFOW layout. Keep the three UTF-16
+    ; buffers alive until ShellExecuteEx has consumed them.
+    System::Call '*(&w6 "runas") p .R0'
+    System::Call '*(&w${NSIS_MAX_STRLEN} r2) p .R1'
+    System::Call '*(&w${NSIS_MAX_STRLEN} r1) p .R2'
+    System::Call '*(i 60, i 0x140, p 0, p R0, p R1, p R2, p 0, i 1, p 0, p 0, p 0, p 0, i 0, p 0, p 0) p .r3'
+    StrCmp $3 0 failed
+    System::Call 'shell32::ShellExecuteExW(p r3) i .r4 ?e'
+    Pop $5
+    System::Call '*$3(i,i,p,p,p,p,p,i,p,p,p,p,i,p,p .r6)'
+    System::Free $R0
+    System::Free $R1
+    System::Free $R2
+    System::Free $3
+    StrCmp $4 0 denied
+    StrCmp $6 0 failed
+    System::Call 'kernel32::WaitForSingleObject(p r6, i -1) i .r4'
+    System::Call 'kernel32::GetExitCodeProcess(p r6, *i .r5) i .r7'
+    System::Call 'kernel32::CloseHandle(p r6)'
+    StrCmp $4 0 0 failed
+    StrCmp $7 0 failed
+    ; The elevated process did no work if credentials changed. Resume in
+    ; this original, unelevated process using only its own user-writable paths.
+    StrCmp $5 ${DIFFERENT_USER} ready
+    SetErrorLevel $5
+    Quit
+  denied:
+    StrCmp $5 1223 0 failed
+    SetErrorLevel 2
+    Quit
+  failed:
+    SetErrorLevel 12
+    Quit
+  ready:
+FunctionEnd
+
 Function .onInit
+  SetShellVarContext current
   ${IfNot} ${RunningX64}
     SetErrorLevel 11
     Quit
   ${EndIf}
+  Call CheckProfile
+  IfSilent +2
+  Call StartWizard
   StrCpy $Existing 0
+  StrCpy $WizardOptions 0
   StrCpy $MenuLink 1
   StrCpy $DesktopLink 0
   StrCpy $Startup 0
   ReadRegStr $OldPath HKCU "${ARP}" "InstallLocation"
+  ${If} $OldPath != ""
+  ${AndIf} $INSTDIR == "$LOCALAPPDATA\Programs\BatteryHub"
+    StrCpy $INSTDIR $OldPath
+  ${EndIf}
   ${If} $OldPath == ""
     ReadRegStr $OldPath HKCU "${OLD}" "InstallLocation"
     ${If} $OldPath != ""
@@ -115,6 +282,7 @@ Function .onInit
     ClearErrors
     ${GetOptions} $0 "/BH=" $1
     IfErrors defaults
+    StrCpy $WizardOptions 1
     StrCpy $DesktopLink $1 1 0
     StrCpy $MenuLink $1 1 1
     ${If} $Startup != 2
@@ -143,7 +311,7 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-Section "BatteryHub"
+Section "BatteryHub" SecApp
   ; Perform the same preflight for silent and interactive installs, before
   ; closing the monitor or changing any files, shortcuts or registry values.
   StrCpy $0 $INSTDIR
@@ -182,17 +350,44 @@ Section "BatteryHub"
   File "..\third_party\usbpcap\USBPcap-NOTICE.txt"
   WriteUninstaller "$INSTDIR\Uninstall-BatteryHub.exe"
   IfErrors fail
-  ${If} $MenuLink == 1
-    CreateShortcut "$SMPROGRAMS\BatteryHub.lnk" "$INSTDIR\BatteryHub.exe"
-  ${ElseIf} $Existing == 1
-    Delete "$SMPROGRAMS\BatteryHub.lnk"
-  ${EndIf}
-  ${If} $DesktopLink == 1
-    CreateShortcut "$DESKTOP\BatteryHub.lnk" "$INSTDIR\BatteryHub.exe"
-  ${ElseIf} $Existing == 1
-    Delete "$DESKTOP\BatteryHub.lnk"
-  ${EndIf}
+  ; Register the installed payload before touching optional shell folders.
+  ; Use one per-user entry for both interactive setup and Store /S.
+  WriteRegStr HKCU "${ARP}" "DisplayName" "BatteryHub"
+  WriteRegStr HKCU "${ARP}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${ARP}" "DisplayIcon" '"$INSTDIR\BatteryHub.exe",0'
+  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall-BatteryHub.exe"'
+  WriteRegStr HKCU "${ARP}" "QuietUninstallString" '"$INSTDIR\Uninstall-BatteryHub.exe" /S'
+  WriteRegDWORD HKCU "${ARP}" "NoModify" 1
+  WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
+  WriteRegStr HKCU "${ARP}" "URLInfoAbout" "https://github.com/BigTiger12688/BatteryHub"
+  WriteRegStr HKCU "${ARP}" "HelpLink" "https://github.com/BigTiger12688/BatteryHub/issues"
+  SectionGetSize ${SecApp} $0
+  WriteRegDWORD HKCU "${ARP}" "EstimatedSize" $0
   IfErrors fail
+  ; Some fresh Windows profiles have no Programs folder yet. A redirected,
+  ; unavailable shell folder must not invalidate an unattended install.
+  !macro apply_link folder flag
+    ClearErrors
+    ${If} "${folder}" != ""
+      ${If} ${flag} == 1
+        CreateDirectory "${folder}"
+        CreateShortcut "${folder}\BatteryHub.lnk" "$INSTDIR\BatteryHub.exe"
+      ${ElseIf} $Existing == 1
+        Delete "${folder}\BatteryHub.lnk"
+      ${EndIf}
+    ${ElseIf} ${flag} == 1
+      SetErrors
+    ${EndIf}
+    ${If} ${Errors}
+    ${AndIf} $WizardOptions == 1
+      Goto fail
+    ${EndIf}
+    ClearErrors
+  !macroend
+  !insertmacro apply_link "$SMPROGRAMS" $MenuLink
+  !insertmacro apply_link "$DESKTOP" $DesktopLink
   ClearErrors
   ReadRegStr $0 HKCU "${RUN}" "$RunName"
   ${If} $0 == $RunValue
@@ -204,16 +399,6 @@ Section "BatteryHub"
       DeleteRegValue HKCU "${RUN}" "$RunName"
     ${EndIf}
   ${EndIf}
-  IfErrors fail
-  WriteRegStr HKCU "${ARP}" "DisplayName" "BatteryHub"
-  WriteRegStr HKCU "${ARP}" "Publisher" "BigTiger"
-  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\BatteryHub.exe"
-  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall-BatteryHub.exe"'
-  WriteRegStr HKCU "${ARP}" "QuietUninstallString" '"$INSTDIR\Uninstall-BatteryHub.exe" /S'
-  WriteRegDWORD HKCU "${ARP}" "NoModify" 1
-  WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
   IfErrors fail
   ; Only retire the old default program files after a successful replacement.
   ; Settings, history and any unknown user files remain untouched.
@@ -231,7 +416,9 @@ Section "BatteryHub"
   ${If} $OldPath == $INSTDIR
     Delete "$INSTDIR\Uninstall-BatteryHub-Rust.exe"
   ${EndIf}
-  Delete "$SMPROGRAMS\BatteryHub (Rust).lnk"
+  ${If} "$SMPROGRAMS" != ""
+    Delete "$SMPROGRAMS\BatteryHub (Rust).lnk"
+  ${EndIf}
   DeleteRegKey HKCU "${OLD}"
   SetErrorLevel 0
   Goto done
@@ -293,6 +480,36 @@ Function un.delete_user_data
 FunctionEnd
 
 Function un.onInit
+  SetShellVarContext current
+  Call un.CheckProfile
+  ; A different signed-in user may also have access to a shared drive.
+  ; Require their own registration to point to this exact installation.
+  ReadRegStr $1 HKCU "${ARP}" "InstallLocation"
+  ${If} $1 != $INSTDIR
+    Call un.ProfileError
+    SetErrorLevel ${DIFFERENT_USER}
+    Quit
+  ${EndIf}
+  ; A custom location (e.g. Program Files) may still need same-user UAC.
+  ; Probe directory write access without creating a file. Silent callers must
+  ; provide sufficient rights themselves. Never drop registration on denial.
+  StrCpy $0 $INSTDIR
+  System::Call 'kernel32::CreateFileW(w r0, i 2, i 7, p 0, i 3, i 0x02000000, p 0) p .r1'
+  ${If} $1 == -1
+    IfSilent denied
+    UserInfo::GetAccountType
+    Pop $0
+    StrCmp $0 "Admin" denied
+    ClearErrors
+    ExecShell "runas" "$INSTDIR\Uninstall-BatteryHub.exe" "/BHOWNER=$9"
+    IfErrors denied
+    SetErrorLevel 0
+    Quit
+    denied:
+      SetErrorLevel 5
+      Quit
+  ${EndIf}
+  System::Call 'kernel32::CloseHandle(p r1)'
   IfSilent uninstall
   SetSilent silent
   InitPluginsDir
@@ -318,10 +535,29 @@ FunctionEnd
 
 Section "Uninstall"
   ReadRegStr $1 HKCU "${ARP}" "InstallLocation"
+  ${If} $1 != $INSTDIR
+    SetErrorLevel ${DIFFERENT_USER}
+    Quit
+  ${EndIf}
+  !insertmacro close_monitor
+  ClearErrors
+  Delete "$INSTDIR\BatteryHub.exe"
+  IfErrors remove_failed
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\USBPcap-source.zip"
+  Delete "$INSTDIR\USBPcap-NOTICE.txt"
+  IfErrors remove_failed
+  Delete "$INSTDIR\Uninstall-BatteryHub.exe"
+  IfErrors remove_failed
+  ReadRegStr $1 HKCU "${ARP}" "InstallLocation"
   ${If} $1 == $INSTDIR
-    !insertmacro close_monitor
-    Delete "$SMPROGRAMS\BatteryHub.lnk"
-    Delete "$DESKTOP\BatteryHub.lnk"
+    ${If} "$SMPROGRAMS" != ""
+      Delete "$SMPROGRAMS\BatteryHub.lnk"
+    ${EndIf}
+    ${If} "$DESKTOP" != ""
+      Delete "$DESKTOP\BatteryHub.lnk"
+    ${EndIf}
     DeleteRegKey HKCU "${ARP}"
     !macro remove_run value
       ReadRegStr $0 HKCU "${RUN}" "${value}"
@@ -332,11 +568,11 @@ Section "Uninstall"
     !insertmacro remove_run BatteryHub
     !insertmacro remove_run BatteryHubRust
   ${EndIf}
-  Delete "$INSTDIR\BatteryHub.exe"
-  Delete "$INSTDIR\LICENSE"
-  Delete "$INSTDIR\README.md"
-  Delete "$INSTDIR\USBPcap-source.zip"
-  Delete "$INSTDIR\USBPcap-NOTICE.txt"
-  Delete "$INSTDIR\Uninstall-BatteryHub.exe"
   RMDir "$INSTDIR"
+  SetErrorLevel 0
+  Goto removed
+  remove_failed:
+    SetErrorLevel 5
+    Quit
+  removed:
 SectionEnd

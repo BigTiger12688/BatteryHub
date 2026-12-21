@@ -45,6 +45,7 @@
   },
   "bundle": {
     "active": false,
+    "publisher": "BigTiger",
     "icon": [
       "icons/icon.ico"
     ]

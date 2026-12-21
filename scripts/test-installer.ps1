@@ -1,0 +1,237 @@
+#Requires -Version 7.0
+# From PowerShell: ./scripts/test-installer.ps1 -Bundle BatteryHub-0.6.5-windows-x64
+# Default mode compiles the same NSIS source with private profile/registry paths.
+# Only a disposable hosted runner may install the unmodified distribution.
+param([Parameter(Mandatory)][string]$Bundle, [switch]$HostedRunner)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows' }
+if ($Bundle -notmatch '^BatteryHub-[a-zA-Z0-9.-]+$') { throw 'Invalid bundle name' }
+$version = (Get-Content -Raw "$root/tauri.conf.json" | ConvertFrom-Json).version
+$source = "$root/dist/$Bundle/BatteryHub.exe"
+$setup = "$root/dist/$Bundle-Setup.exe"
+$arp = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+$run = 'Software\Microsoft\Windows\CurrentVersion\Run'
+$menu = [Environment]::GetFolderPath('Programs')
+$desktop = [Environment]::GetFolderPath('DesktopDirectory')
+$profileDir = $env:LOCALAPPDATA
+$registryRoots = @("HKCU:\$arp", "HKLM:\$arp", 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+if ($HostedRunner) {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'The real installer test requires a GitHub-hosted runner'
+    }
+} else {
+    $id = [guid]::NewGuid().ToString('N')
+    $profileDir = "$root\target\Store QA $id"
+    $menu = "$profileDir\Menu"
+    $desktop = "$profileDir\Desktop"
+    $setup = "$profileDir\BatteryHub-QA.exe"
+    $scope = "Software\BatteryHubInstallerTest-$id"
+    $script = Get-Content -LiteralPath "$root/installer/BatteryHub.nsi" -Raw
+    $script = $script.Replace($arp, "$scope\Uninstall").Replace($run, "$scope\Run").
+        Replace('$LOCALAPPDATA', $profileDir).Replace('$SMPROGRAMS', $menu).Replace('$DESKTOP', $desktop).
+        Replace('BatteryHub.Rust.Monitor', "BatteryHub.Test.$id").Replace('..\', "$root\")
+    $script = $script -replace '(?m)^OutFile .*$', ('OutFile "' + $setup + '"')
+    if ($script -match 'Software\\Microsoft|\$LOCALAPPDATA|\$SMPROGRAMS|\$DESKTOP\b|BatteryHub\.Rust\.Monitor' -or
+        !$script.Contains("InstallDir `"$profileDir\Programs\BatteryHub`"")) { throw 'Failed to isolate installer' }
+    $arp = "$scope\Uninstall"
+    $run = "$scope\Run"
+    $registryRoots += "HKCU:\$arp"
+    # Only in this isolated build, exercise the interactive parent/child
+    # handoff without a credential prompt. Substitute a different SID in
+    # the child and a headless stand-in for the wizard's Install button.
+    $wizard = @'
+  System::Call 'kernel32::GetCurrentProcessId() i .r4'
+  FileOpen $6 "$EXEDIR\wizard.pid" w
+  FileWrite $6 "$4"
+  FileClose $6
+  ExecWait '"$EXEPATH" /S /BH=111 /D=$INSTDIR' $0
+'@
+    $child = @'
+  IfSilent +5
+  System::Call 'kernel32::GetCurrentProcessId() i .r4'
+  FileOpen $6 "$EXEDIR\child.pid" w
+  FileWrite $6 "$4"
+  FileClose $6
+  StrCmp $1 $9 0 switched
+'@
+    $uiLine = @($script -split '\r?\n' | Where-Object { $_ -match 'ExecWait .*--setup-ui' })
+    if ($uiLine.Count -ne 1) { throw 'Unexpected wizard entry point' }
+    $script = $script -replace '(?m)^    StrCmp \$0 "Admin" ready\r?$', '    StrCpy $$0 "User"'
+    $script = $script.Replace('w6 "runas"', 'w6 "open"').
+        Replace('StrCpy $1 "/BHOWNER=$9"', 'StrCpy $1 "/BHOWNER=S-1-0-0"').
+        Replace('StrCmp $1 $9 0 switched', $child).
+        Replace($uiLine[0], $wizard)
+    if ($script.Contains('w6 "runas"') -or !$script.Contains('w6 "open"') -or
+        !$script.Contains('"/BHOWNER=S-1-0-0"') -or !$script.Contains('child.pid')) {
+        throw 'Cannot simulate cross-account setup safely'
+    }
+    New-Item -ItemType Directory -Path $profileDir | Out-Null
+    Set-Content -LiteralPath "$profileDir/test.nsi" -Value $script -Encoding utf8BOM
+    $builder = @((Get-Command makensis.exe -ErrorAction Ignore).Source,
+        "${env:ProgramFiles(x86)}\NSIS\makensis.exe", "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe") |
+        Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if (!$builder) { throw 'NSIS 3 is required' }
+    & $builder /V2 "/DVERSION=$version" "/DBUNDLE=$Bundle" "$profileDir/test.nsi"
+    if ($LASTEXITCODE) { throw 'Test package build failed' }
+}
+
+function Get-ProgramEntries {
+    foreach ($path in $registryRoots) {
+        if (Test-Path -LiteralPath $path) {
+            foreach ($key in (Get-Item -LiteralPath $path).GetSubKeyNames()) { "$path\$key" }
+        }
+    }
+}
+function Invoke-SilentPackage([string]$File, [string]$Options = '/S', [int]$ExpectedCode = 0) {
+    $process = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (!$process.WaitForExit(50)) {
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne 0) { throw "Unexpected setup window: $File" }
+        if ($timer.Elapsed.TotalSeconds -gt 90) { throw "Timeout: $File" }
+    }
+    if ($process.ExitCode -ne $ExpectedCode) { throw "$File returned $($process.ExitCode), expected $ExpectedCode" }
+}
+function Get-LoginCommand {
+    # Disabling startup leaves an existing Run key without our value.
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($run)
+    if ($null -ne $key) {
+        try { return $key.GetValue('BatteryHub') }
+        finally { $key.Dispose() }
+    }
+}
+function Test-ProductInfo([string]$File) {
+    $info = (Get-Item -LiteralPath $File).VersionInfo
+    if ($info.CompanyName -cne 'BigTiger' -or $info.ProductName -cne 'BatteryHub' -or
+        $info.ProductVersion -ne $version) { throw "Incorrect PE product information: $File" }
+}
+
+$entry = "HKCU:\$arp\BatteryHub"
+$folder = "$profileDir\Programs\BatteryHub"
+$uninstall = "$folder\Uninstall-BatteryHub.exe"
+$link = "$menu\BatteryHub.lnk"
+foreach ($path in @($entry, "${entry}Rust", $folder, $link, "$desktop\BatteryHub.lnk", "$menu\BatteryHub (Rust).lnk")) {
+    if (Test-Path -LiteralPath $path) { throw "Not a clean test profile: $path" }
+}
+Test-ProductInfo $setup
+Test-ProductInfo $source
+if (Get-LoginCommand) { throw 'Existing BatteryHub startup command in test profile' }
+$before = @(Get-ProgramEntries)
+$hash = (Get-FileHash -LiteralPath $source).Hash
+$owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$other = 'S-1-0-0'
+Invoke-SilentPackage $setup "/S /BHOWNER=$other /BH=111" 15
+if ((Test-Path -LiteralPath $entry) -or (Test-Path -LiteralPath $folder) -or
+    (Test-Path -LiteralPath $link) -or (Get-LoginCommand)) { throw 'Cross-account setup modified the target profile' }
+Write-Output 'Mismatched owner refused before installation'
+$data = "$profileDir\BatteryHub-Rust"
+if (Test-Path -LiteralPath $data) { throw 'User data already exists' }
+New-Item -ItemType Directory -Path $data | Out-Null
+$fixtures = @{
+    'history.json' = '[{"percent":61}]'
+    'settings.json' = '{"language":"zh-CN"}'
+    'profiles.json' = '[{"name":"QA"}]'
+}
+foreach ($file in $fixtures.Keys) {
+    Set-Content -LiteralPath "$data/$file" -Value $fixtures[$file] -NoNewline
+}
+function Assert-ProfilePreserved {
+    foreach ($file in $fixtures.Keys) {
+        if ((Get-Content -LiteralPath "$data/$file" -Raw) -cne $fixtures[$file]) {
+            throw "Modified user file: $file"
+        }
+    }
+}
+foreach ($stage in @('Clean install', 'In-place reinstall')) {
+    $options = if ($stage -eq 'Clean install') { '/S' } else { "/S /BHOWNER=$owner" }
+    Invoke-SilentPackage $setup $options
+    $added = @(Get-ProgramEntries | Where-Object { $_ -notin $before })
+    if ($added.Count -ne 1 -or $added[0] -ne $entry) { throw "Unexpected program entries: $added" }
+    $app = Get-ItemProperty -LiteralPath $entry
+    if ($app.DisplayName -cne 'BatteryHub' -or $app.Publisher -cne 'BigTiger' -or
+        $app.DisplayVersion -ne $version -or $app.InstallLocation -ne $folder -or $app.EstimatedSize -le 0 -or
+        $app.UninstallString -ne ('"' + $uninstall + '"') -or
+        $app.QuietUninstallString -ne ('"' + $uninstall + '" /S')) { throw 'Invalid uninstall entry' }
+    Test-ProductInfo $uninstall
+    if ((Get-FileHash -LiteralPath "$folder\BatteryHub.exe").Hash -ne $hash) { throw 'Payload mismatch' }
+    if (!(Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$desktop\BatteryHub.lnk") -or
+        (Get-LoginCommand)) {
+        throw 'Unexpected shortcuts or autostart'
+    }
+    $exes = @(Get-ChildItem -LiteralPath $folder -Filter '*.exe' -Recurse)
+    if ($exes.Count -ne 2) { throw 'Extra executable installed' }
+    Assert-ProfilePreserved
+    Write-Output "$stage passed: /S, one entry, $($app.DisplayName) $version by $($app.Publisher)"
+}
+# The wizard passes desktop, menu and login as three flags to the same worker.
+# A plain /S upgrade must preserve both enabled and disabled choices.
+foreach ($login in @(1, 0, 1)) {
+    $expected = if ($login) { '"' + $folder + '\BatteryHub.exe" --tray' } else { $null }
+    foreach ($options in @("/S /BH=01$login", '/S')) {
+        Invoke-SilentPackage $setup $options
+        if ((Get-LoginCommand) -cne $expected) { throw "Incorrect login setting after $options ($login)" }
+    }
+}
+Write-Output 'Autostart passed: enabled, disabled, retained on silent upgrade'
+Invoke-SilentPackage $setup "/S /BHOWNER=$other /BH=000" 15
+if ((Get-LoginCommand) -cne $expected -or !(Test-Path -LiteralPath $link)) { throw 'Cross-account update changed login or shortcuts' }
+# _?= keeps NSIS in the calling process so we observe the actual exit code.
+Invoke-SilentPackage $uninstall "/S /BHOWNER=$other _?=$folder" 15
+if (!(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $uninstall) -or
+    (Get-LoginCommand) -cne $expected) { throw 'Cross-account uninstall changed the original profile' }
+Write-Output 'Mismatched owner refused on upgrade and uninstall'
+if (!$HostedRunner) {
+    # A real second process must reject the SID, and the original process
+    # must resume the wizard.
+    if (Test-Path -LiteralPath "$profileDir/child.pid") { throw 'Unexpected handoff during silent setup' }
+    $parent = Start-Process -FilePath $setup -WindowStyle Hidden -PassThru
+    if (!$parent.WaitForExit(90000) -or $parent.ExitCode -ne 0) { throw 'Wizard handoff failed' }
+    $childId = [int](Get-Content -LiteralPath "$profileDir/child.pid" -Raw)
+    $wizardId = [int](Get-Content -LiteralPath "$profileDir/wizard.pid" -Raw)
+    if (!$childId -or $childId -eq $parent.Id -or $wizardId -ne $parent.Id) {
+        throw 'Wizard was not resumed by the initiating process'
+    }
+    Invoke-SilentPackage $setup
+    Assert-ProfilePreserved
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($path in @($link, "$desktop\BatteryHub.lnk")) {
+        if (!(Test-Path -LiteralPath $path) -or $shell.CreateShortcut($path).TargetPath -ne "$folder\BatteryHub.exe") {
+            throw "Wrong shortcut target after handoff: $path"
+        }
+    }
+    if ((Get-ItemProperty -LiteralPath $entry).InstallLocation -ne $folder -or (Get-LoginCommand) -cne $expected) {
+        throw 'Wrong install folder or startup entry after handoff'
+    }
+    Write-Output 'Simulated credential switch passed: original wizard PID, folder, both shortcut targets and login'
+    $locked = [IO.File]::OpenRead("$folder\BatteryHub.exe")
+    try {
+        Invoke-SilentPackage $uninstall "/S _?=$folder" 5
+        if (!(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $uninstall) -or
+            (Get-LoginCommand) -cne $expected) { throw 'Failed uninstall lost registration' }
+        Write-Output 'Locked file: uninstall registration and login retained'
+    } finally {
+        $locked.Dispose()
+    }
+}
+Invoke-SilentPackage $uninstall
+# NSIS may finish cleanup in a temporary child process.
+$limit = [datetime]::UtcNow.AddSeconds(45)
+while ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry)) {
+    if ([datetime]::UtcNow -gt $limit) { throw 'Silent uninstall incomplete' }
+    Start-Sleep -Milliseconds 150
+}
+if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$desktop\BatteryHub.lnk") -or (Get-LoginCommand)) {
+    throw 'Shortcut or startup command left behind'
+}
+Assert-ProfilePreserved
+Write-Output 'Silent uninstall passed, settings, profiles and history preserved'
+if (!$HostedRunner) {
+    foreach ($key in @("$scope\Uninstall", "$scope\Run", $scope)) {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)
+    }
+    Remove-Item -LiteralPath $setup, "$profileDir/test.nsi"
+    foreach ($file in $fixtures.Keys) { Remove-Item -LiteralPath "$data/$file" }
+    Remove-Item -LiteralPath "$profileDir/child.pid", "$profileDir/wizard.pid"
+    foreach ($dir in @($menu, $desktop, "$profileDir\Programs", $data, $profileDir)) { [IO.Directory]::Delete($dir) }
+}

@@ -37,11 +37,28 @@ fn parameters(tray: bool, history: bool, trace: bool, experimental: bool) -> Str
     flags.join(" ")
 }
 
-pub(in crate::desktop) fn relaunch(tray: bool, history: bool) -> io::Result<bool> {
+pub(in crate::desktop) fn should_relaunch(tray: bool) -> io::Result<bool> {
     // Never elevate a development webview that loads a local HTTP server.
-    if cfg!(debug_assertions) || !cfg!(feature = "custom-protocol") || is_admin() {
+    if cfg!(debug_assertions) || !cfg!(feature = "custom-protocol") {
         return Ok(false);
     }
+    batteryhub::account::desktop_needs_elevation().inspect_err(|_| {
+        // Do not load the other account's settings to choose the language.
+        if !tray {
+            use windows_sys::Win32::{Globalization::GetUserDefaultUILanguage, UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK}};
+            // SAFETY: reads the Windows UI language, no input pointers.
+            let chinese = unsafe { GetUserDefaultUILanguage() } & 0x3ff == 4;
+            let message = if chinese {
+                "无法确认 BatteryHub 和当前桌面属于同一账户。请在自己的 Windows 桌面上直接打开 BatteryHub，不要选择“以其他用户身份运行”。"
+            } else {
+                "BatteryHub could not verify the desktop account. Open BatteryHub directly from your own Windows desktop without Run as different user."
+            };
+            super::message(std::ptr::null_mut(), message, MB_OK | MB_ICONWARNING);
+        }
+    })
+}
+
+pub(in crate::desktop) fn relaunch(tray: bool, history: bool) -> io::Result<()> {
     let exe = env::current_exe()?;
     let dir = exe
         .parent()
@@ -82,7 +99,7 @@ pub(in crate::desktop) fn relaunch(tray: bool, history: bool) -> io::Result<bool
         }
     }
     // UAC cancellation also ends this launch; never prompt in a loop.
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]
