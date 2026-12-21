@@ -243,12 +243,30 @@ fn disconnect(mut d: Device) -> Device {
         cell.online = false;
         cell.charging = false;
         cell.muted = false;
+        cell.full = false;
     }
     d
 }
 
+// Independent of the short poll grace period. Only the aggregate reading
+// survives a power-off, never the previous radio or charging state.
+struct LastReading {
+    percent: i32,
+    level: String,
+    time: Option<i64>,
+}
+
+impl LastReading {
+    fn restore(&self, d: &mut Device) {
+        d.percent = self.percent;
+        d.level.clone_from(&self.level);
+        d.cached_at = self.time;
+    }
+}
+
 #[derive(Default)]
 pub struct Monitor {
+    last: BTreeMap<String, LastReading>,
     pub settings: Settings,
     pub devices: Vec<Device>,
     pub history: History,
@@ -327,13 +345,33 @@ impl Monitor {
         let mut history: History = load(&dir.join("history.json"))?;
         let dirty = history.prune(Utc::now().timestamp());
         let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
-        let devices = normalize(saved)
-            .into_iter()
-            .filter(|d| Feed::of(&d.key) != Feed::Custom)
-            .take(512)
-            .map(disconnect)
-            .collect();
+        let mut last = BTreeMap::new();
+        let mut devices = vec![];
+        for mut d in normalize(saved).into_iter().take(512).map(disconnect) {
+            // Recover an empty saved row only for the same known device.
+            if d.level.is_empty()
+                && let Some(point) = history.last_sample(&d.key)
+                && (d.percent < 0 || d.percent == point.percent)
+            {
+                d.percent = point.percent;
+                d.cached_at.get_or_insert(point.time);
+            }
+            if d.percent >= 0 {
+                last.insert(
+                    d.key.clone(),
+                    LastReading {
+                        percent: d.percent,
+                        level: d.level.clone(),
+                        time: d.cached_at,
+                    },
+                );
+            }
+            if Feed::of(&d.key) != Feed::Custom {
+                devices.push(d);
+            }
+        }
         Ok(Self {
+            last,
             settings,
             devices,
             history,
@@ -365,8 +403,33 @@ impl Monitor {
                 incoming.push(disconnect(old));
             }
         }
+        for d in incoming {
+            if d.live() {
+                self.last.insert(
+                    d.key.clone(),
+                    LastReading {
+                        percent: d.percent,
+                        level: d.level.clone(),
+                        time: Some(now),
+                    },
+                );
+                retain.push(d);
+            } else if !d.connected {
+                // A receiver can keep sending explicit offline reports indefinitely.
+                let mut offline = disconnect(d);
+                if let Some(last) = self.last.get(&offline.key) {
+                    last.restore(&mut offline);
+                }
+                retain.push(offline);
+            } else {
+                retain.push(d);
+            }
+        }
+        if feed == Feed::Custom {
+            self.last
+                .retain(|key, _| Feed::of(key) != feed || retain.iter().any(|d| d.key == *key));
+        }
         self.devices = retain;
-        self.devices.extend(incoming);
         self.sort();
         let changed = before != self.devices;
         if !changed
@@ -468,6 +531,7 @@ impl Monitor {
             return false;
         }
         self.devices.retain(|d| d.key != key);
+        self.last.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
         true
@@ -535,7 +599,13 @@ impl Monitor {
                 save(&dir.join("settings.json"), &self.settings)?
             }
             if self.catalog_dirty {
-                save(&dir.join("known.json"), &self.devices)?
+                let mut saved = self.devices.clone();
+                for d in &mut saved {
+                    if let Some(last) = self.last.get(&d.key) {
+                        last.restore(d);
+                    }
+                }
+                save(&dir.join("known.json"), &saved)?
             }
             if self.dirty {
                 save(&dir.join("history.json"), &self.history)?
@@ -821,6 +891,93 @@ mod tests {
         );
         assert!(c.update(vec![], 122).is_empty());
     }
+    #[test]
+    fn receiver_offline_reports_keep_only_the_last_real_reading() {
+        for (feed, key, level) in [
+            (Feed::Lark, "lark:a2:rx", ""),
+            (Feed::Standard, "mouse", ""),
+            (Feed::Custom, "custom:case", "Low"),
+        ] {
+            let mut m = Monitor::default();
+            m.settings.record = false;
+            let row = |connected, percent| Device {
+                key: key.into(),
+                connected,
+                percent,
+                charging: connected,
+                level: if connected && percent > 0 {
+                    level.into()
+                } else {
+                    String::new()
+                },
+                ..Default::default()
+            };
+            let now = 1_760_000_000;
+            m.receive(feed, vec![row(false, -1)], now);
+            assert_eq!(m.devices[0].percent, -1);
+            m.receive(feed, vec![row(true, 94)], now + 1);
+            for delta in [4, 7, 600] {
+                assert!(
+                    m.receive(feed, vec![row(false, -1)], now + delta)
+                        .is_empty()
+                );
+                let off = &m.devices[0];
+                assert_eq!(off.percent, 94);
+                assert_eq!(off.level, level);
+                assert_eq!(off.cached_at, Some(now + 1));
+                assert!(!off.live() && !off.connected && !off.charging);
+                assert_eq!(m.minimum(), None);
+                assert_eq!(m.status()["devices"][0]["low"], false);
+            }
+            m.receive(feed, vec![row(true, 0)], now + 650);
+            assert_eq!(m.minimum(), Some(0));
+            m.receive(feed, vec![row(false, -1)], now + 660);
+            assert_eq!(m.devices[0].percent, 0);
+            assert!(m.forget(key));
+            m.receive(feed, vec![row(false, -1)], now + 670);
+            assert_eq!(m.devices[0].percent, -1);
+        }
+    }
+
+    #[test]
+    fn empty_offline_row_recovers_from_matching_history_and_survives_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-offline-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        let now = Utc::now().timestamp();
+        let row = Device {
+            key: "lark:a2:one".into(),
+            percent: 94,
+            ..Device::default()
+        };
+        let offline = Device {
+            connected: false,
+            percent: -1,
+            ..row.clone()
+        };
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        m.settings.record = true;
+        m.receive(Feed::Lark, vec![row.clone()], now);
+        save(&dir.join("known.json"), &vec![offline.clone()]).unwrap();
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        assert_eq!(m.devices[0].percent, 94);
+        let other = Device {
+            key: "lark:a2:two".into(),
+            ..offline.clone()
+        };
+        m.receive(Feed::Lark, vec![offline, other], now + 3);
+        assert_eq!(m.history.summary(&row, now + 3, 1).count, 1);
+        m.clear(None);
+        let m = Monitor::from_dir(dir.clone()).unwrap();
+        assert_eq!(m.devices[0].percent, 94);
+        assert_eq!(m.devices[0].cached_at, Some(now));
+        assert_eq!(m.devices[1].percent, -1);
+        assert_eq!(m.minimum(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn settings_and_history_survive_restart() {
         let dir = std::env::temp_dir().join(format!(

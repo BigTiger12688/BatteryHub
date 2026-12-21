@@ -155,6 +155,10 @@ impl Series {
 }
 
 impl History {
+    pub(crate) fn last_sample(&self, key: &str) -> Option<Point> {
+        self.series.get(key)?.samples.back().copied()
+    }
+
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
         if !valid_key(&device.key) || !valid_time(now) || !device.live() || !device.level.is_empty()

@@ -234,6 +234,32 @@ mod tests {
     }
 
     #[test]
+    fn power_off_keeps_the_last_live_minimum_without_reviving_either_mic() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut r = sample();
+        let now = 1_760_000_000;
+        for (i, fields) in [[1, 1, 94, 38], [1, 0, 94, 38], [0; 4], [0; 4]]
+            .into_iter()
+            .enumerate()
+        {
+            r[7..11].copy_from_slice(&fields);
+            r[22] = 0x0f;
+            let d = decode(&r, "lark:a2:test").unwrap();
+            m.receive(Feed::Lark, vec![d], now + 3 * i as i64);
+            assert_eq!(m.minimum(), [Some(38), Some(94), None, None][i]);
+        }
+        let off = &m.devices[0];
+        assert_eq!((off.percent, off.cached_at), (94, Some(now + 3)));
+        assert!(!off.connected && !off.charging);
+        assert!(
+            off.batteries
+                .iter()
+                .all(|b| !b.online && !b.muted && !b.charging && b.percent == -1)
+        );
+    }
+
+    #[test]
     fn malformed_headers_lengths_online_bits_and_levels_are_rejected() {
         assert!(decode(&HEART_GET, "test").is_none());
         assert!(decode(&sample()[..63], "test").is_none());
