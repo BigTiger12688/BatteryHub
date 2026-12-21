@@ -1,0 +1,443 @@
+import { useRef, useState } from "react"
+import { Button, Input, Modal, TextArea } from "@heroui/react"
+import { ArrowLeft, Check, Copy, ExternalLink, Trash2, Upload } from "lucide-react"
+import { t, localizeMessage } from "./i18n"
+import { action, call } from "./model"
+import { copy } from "./clipboard"
+import type { Profile, Reading } from "./multiProfile"
+import { formatReading, formatCellStatus } from "./reading"
+import { ConfirmTaskQuery, hasQuery } from "./ReportPlan"
+
+type Candidate = { profile: Profile; fingerprint: string }
+type Readout = { reading: Reading; release: number }
+type Sample = {
+  result?: Readout
+  failure?: string
+  reference: string
+  verdict: "match" | "mismatch" | "failed" | "unknown"
+}
+const api = <T,>(action: string, data: object) => call<T>("profiles", { action, data })
+const hex = (n: number) => n.toString(16).padStart(4, "0").toUpperCase()
+const pair = (p: Profile) => hex(p.source.vid) + ":" + hex(p.source.pid)
+const MAX = 65536
+function failureCode(error: unknown) {
+  const reason = String(error)
+  if (reason.includes("超时")) return "timeout"
+  if (reason.includes("未找到")) return "not-found"
+  if (reason.includes("多个接口")) return "ambiguous"
+  if (/设备声明|字段|超出量程/.test(reason)) return "report-mismatch"
+  if (/停用|占用|支持|忽略/.test(reason)) return "unavailable"
+  if (/在线部件/.test(reason)) return "offline"
+  return "read-error"
+}
+function issueId(value: string) {
+  const id = Number(
+    value
+      .trim()
+      .match(
+        /^(?:https:\/\/github\.com\/BigTiger12688\/BatteryHub\/issues\/|#)?([1-9]\d{0,9})\/?(?:#issuecomment-\d+)?$/i,
+      )?.[1],
+  )
+  return id <= 0xffffffff ? id : 0
+}
+
+// Keep raw reports, HID paths, device names, queries and local errors out of public replies.
+function evidence(version: string, issue: number, c: Candidate, samples: Sample[]) {
+  return JSON.stringify(
+    {
+      trial: 1,
+      issue,
+      version,
+      device: pair(c.profile),
+      fingerprint: c.fingerprint,
+      samples: samples.map(({ result, reference, verdict, failure }) => {
+        if (!result) return { verdict, failure }
+        const { release, reading: r } = result
+        const cells = r.batteries?.length ? r.batteries : [{ ...r, online: true }]
+        return {
+          verdict,
+          reference: reference.trim(),
+          release,
+          cells: cells.map((cell) => ({
+            value: cell.online && cell.percent >= 0 ? cell.level || cell.percent + "%" : null,
+            charging: cell.charging,
+            online: cell.online,
+            ...("status" in cell && { status: cell.status, full: cell.full, muted: cell.muted }),
+          })),
+        }
+      }),
+    },
+    null,
+    2,
+  )
+}
+export function DeviceTrial({ version, back, close }: { version: string; back: () => void; close: () => void }) {
+  const file = useRef<HTMLInputElement>(null)
+  const [issueText, issue] = useState("")
+  const [raw, setRaw] = useState("")
+  const [expected, setExpected] = useState("")
+  const [candidate, select] = useState<Candidate>()
+  const [samples, record] = useState<Sample[]>([])
+  const [busy, work] = useState(false)
+  const [review, confirm] = useState(false)
+  const [error, warn] = useState("")
+  const [copied, mark] = useState(false)
+  const [saved, save] = useState(false)
+  const locked = useRef(false)
+  const id = issueId(issueText)
+  const release = samples.find((s) => s.result)?.result?.release
+  const current = samples.at(-1)
+  const report = candidate ? evidence(version, id, candidate, samples) : ""
+  const matches = !!samples.length && samples.every((s) => s.verdict === "match")
+  async function run(task: () => Promise<void>) {
+    if (locked.current) return
+    locked.current = true
+    work(true)
+    warn("")
+    try {
+      await task()
+    } catch (e) {
+      warn(localizeMessage(e))
+    } finally {
+      work(false)
+      locked.current = false
+    }
+  }
+  function reset() {
+    select(undefined)
+    record([])
+    save(false)
+    mark(false)
+    warn("")
+  }
+  function read() {
+    if (!candidate || (hasQuery(candidate.profile) && !review)) return
+    confirm(false)
+    void run(async () => {
+      mark(false)
+      try {
+        const result = await api<Readout>("trialRead", {
+          ...candidate,
+          release,
+          confirm: true,
+          confirmQuery: review,
+        })
+        record((old) => [...old, { result, reference: "", verdict: "unknown" }])
+      } catch (e) {
+        record((old) => [...old, { reference: "", verdict: "failed", failure: failureCode(e) }])
+        throw e
+      }
+    })
+  }
+  function adjust(changes: Partial<Sample>) {
+    record((old) => old.map((s, i) => (i === old.length - 1 ? { ...s, ...changes } : s)))
+    mark(false)
+  }
+  const heading = t("试用候选配置")
+  return (
+    <>
+      <Modal.Backdrop
+        isOpen
+        isDismissable={!busy && !review}
+        onOpenChange={(v) => {
+          if (!v && !busy && !review) close()
+        }}
+      >
+        <Modal.Container scroll="inside">
+          <Modal.Dialog className="device-trial sm:max-w-[560px]" dir="auto">
+            <Modal.Header>
+              <Modal.Heading className="flex items-center gap-2">
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("返回")}
+                  isDisabled={busy}
+                  onPress={() => (candidate ? reset() : back())}
+                >
+                  <ArrowLeft size={16} />
+                </Button>
+                {heading}
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body>
+              <div className="grid min-w-0 gap-4 text-sm">
+                {!candidate ? (
+                  <>
+                    <p className="text-sm leading-6 text-muted">
+                      {t("选择维护者在原申请中提供的 JSON，或粘贴内容。试读不会自动保存或启用监测。")}
+                    </p>
+                    <div>
+                      <label className="mb-2 block font-medium" htmlFor="trial-issue">
+                        {t("申请编号或链接")}
+                      </label>
+                      <Input
+                        id="trial-issue"
+                        dir="ltr"
+                        className="w-full"
+                        value={issueText}
+                        placeholder="#123"
+                        maxLength={160}
+                        disabled={busy}
+                        onChange={(e) => {
+                          issue(e.target.value)
+                          warn("")
+                        }}
+                      />
+                      {issueText && !id ? (
+                        <p className="mt-1 text-xs text-muted">
+                          https://github.com/BigTiger12688/BatteryHub/issues/123
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="grid gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label htmlFor="trial-json" className="font-medium">
+                          {t("配置内容")}
+                        </label>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          isDisabled={busy}
+                          onPress={() => file.current?.click()}
+                        >
+                          <Upload size={15} />
+                          {t("选择文件")}
+                        </Button>
+                      </div>
+                      <input
+                        ref={file}
+                        type="file"
+                        accept=".json,application/json"
+                        hidden
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          e.target.value = ""
+                          if (f)
+                            void run(async () => {
+                              setRaw("")
+                              setExpected("")
+                              if (f.size > MAX) throw Error(t("文件不能超过 64 KiB。"))
+                              const hit = f.name.match(/^BatteryHub-(\d+)-([a-f0-9]{16})\.json$/i)
+                              if (hit) {
+                                issue(hit[1])
+                                setExpected(hit[1] + "-" + hit[2].toLowerCase())
+                              }
+                              setRaw(await f.text())
+                            })
+                        }}
+                      />
+                      <TextArea
+                        id="trial-json"
+                        className="w-full resize-y font-mono text-xs"
+                        variant="secondary"
+                        dir="ltr"
+                        rows={6}
+                        spellCheck={false}
+                        maxLength={MAX + 1}
+                        value={raw}
+                        disabled={busy}
+                        onChange={(e) => {
+                          setRaw(e.target.value)
+                          if (!e.target.value) setExpected("")
+                          warn("")
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="rounded-xl bg-surface-secondary p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="break-all">{candidate.profile.name}</strong>
+                        <span dir="ltr">#{id}</span>
+                      </div>
+                      <p className="mt-1 break-all font-mono text-xs text-muted" dir="ltr">
+                        {pair(candidate.profile)} · {candidate.profile.source.type} ·{" "}
+                        {candidate.fingerprint.slice(0, 16)}
+                      </p>
+                    </div>
+                    <p className="text-sm leading-5 text-muted">
+                      {t("核对型号和接收器。对照厂商读数，再改变电量或充电状态复测。")}
+                    </p>
+                    {current?.result && (
+                      <div className="grid gap-3">
+                        <div className="rounded-xl bg-surface-secondary p-3" role="status">
+                          <div className="flex flex-wrap justify-between gap-2">
+                            <span>
+                              {t("实机读数")} · {samples.length}/8
+                            </span>
+                            <strong>{formatReading(current.result.reading)}</strong>
+                          </div>
+                          {current.result.reading.batteries?.map((cell, i) => (
+                            <div key={i} className="mt-1 flex flex-wrap justify-between gap-2">
+                              <span className="break-all">{cell.name}</span>
+                              <span>
+                                {cell.online && cell.percent >= 0 && formatReading(cell)} {formatCellStatus(cell)}
+                              </span>
+                            </div>
+                          ))}
+                          {!candidate.profile.source.batteries && candidate.profile.source.charge && (
+                            <p>{current.result.reading.charging ? t("充电中") : t("未充电")}</p>
+                          )}
+                        </div>
+                        <label htmlFor="trial-ref">{t("参考电量")}</label>
+                        <Input
+                          id="trial-ref"
+                          value={current.reference}
+                          maxLength={100}
+                          className="w-full"
+                          disabled={busy}
+                          placeholder="72% · L 75% / R 68% · 3/4"
+                          onChange={(e) => adjust({ reference: e.target.value, verdict: "unknown" })}
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          {(["match", "mismatch"] as const).map((v) => (
+                            <Button
+                              key={v}
+                              size="sm"
+                              variant={current.verdict === v ? "primary" : "secondary"}
+                              aria-pressed={current.verdict === v}
+                              isDisabled={busy || (v === "match" && !current.reference.trim())}
+                              onPress={() => adjust({ verdict: current.verdict === v ? "unknown" : v })}
+                            >
+                              {current.verdict === v && <Check size={14} />}
+                              {v === "match" ? t("一致") : t("不一致")}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {samples.length > 0 && (
+                      <>
+                        <details>
+                          <summary className="cursor-pointer font-medium">
+                            {t("测试反馈")} · {samples.length}/8
+                          </summary>
+                          <ol className="mt-2 grid gap-2">
+                            {samples.map((s, i) => (
+                              <li key={i} className="flex flex-wrap items-center gap-2 text-xs">
+                                <strong>#{i + 1}</strong>
+                                <span>{s.result ? formatReading(s.result.reading) : s.failure}</span>
+                                <span className="min-w-0 flex-1 break-all">{s.reference}</span>
+                                <span>
+                                  {s.verdict === "match" ? t("一致") : s.verdict === "mismatch" ? t("不一致") : ""}
+                                </span>
+                                <Button
+                                  isIconOnly
+                                  size="sm"
+                                  variant="ghost"
+                                  isDisabled={busy}
+                                  aria-label={t("确认删除") + " #" + (i + 1)}
+                                  onPress={() => {
+                                    record(samples.filter((_, n) => n !== i))
+                                    warn("")
+                                    mark(false)
+                                  }}
+                                >
+                                  <Trash2 size={14} />
+                                </Button>
+                              </li>
+                            ))}
+                          </ol>
+                          <pre
+                            dir="ltr"
+                            className="mt-2 max-h-40 select-text overflow-auto whitespace-pre-wrap break-all rounded-xl bg-surface-secondary p-3 text-xs"
+                          >
+                            {report}
+                          </pre>
+                        </details>
+                        <p className="text-xs leading-5 text-muted">
+                          {t("检查反馈后，复制并粘贴到原申请。请勿填写个人信息。")}
+                        </p>
+                        {saved && <p role="status">{t("已保存为停用状态。测试成功后即可启用。")}</p>}
+                      </>
+                    )}
+                  </>
+                )}
+                {error && (
+                  <p role="alert" className="break-words text-sm">
+                    {error}
+                  </p>
+                )}
+              </div>
+            </Modal.Body>
+            <Modal.Footer className="flex-wrap gap-2">
+              <Button size="sm" variant="ghost" isDisabled={busy} onPress={close}>
+                {t("关闭")}
+              </Button>
+              {!candidate ? (
+                <Button
+                  size="sm"
+                  isDisabled={busy || !id || !raw.trim()}
+                  onPress={() =>
+                    void run(async () => {
+                      const checked = await api<Candidate>("trialProfile", { json: raw })
+                      if (expected && expected !== id + "-" + checked.fingerprint.slice(0, 16))
+                        throw Error(t("设备或规则已变化，请重新测试"))
+                      select(checked)
+                    })
+                  }
+                >
+                  {t("验证并导入")}
+                </Button>
+              ) : (
+                <>
+                  {matches && !saved && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busy}
+                      onPress={() =>
+                        void run(async () => {
+                          await api("save", { profile: candidate.profile })
+                          save(true)
+                        })
+                      }
+                    >
+                      {t("仅保存")}
+                    </Button>
+                  )}
+                  {samples.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={busy}
+                      onPress={() =>
+                        void run(async () => {
+                          await copy("```json\n" + report + "\n```")
+                          mark(true)
+                          await action("requestFeedback", { issue: id })
+                        })
+                      }
+                    >
+                      {copied ? <Check size={14} /> : <Copy size={14} />}
+                      {copied ? t("已复制") : t("复制并打开申请")}
+                      <ExternalLink size={13} />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    isDisabled={busy || samples.length >= 8}
+                    onPress={() => (hasQuery(candidate.profile) ? confirm(true) : read())}
+                  >
+                    {hasQuery(candidate.profile) ? t("核对查询并试读") : t("读取一次")}
+                  </Button>
+                </>
+              )}
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+      {review && candidate && (
+        <ConfirmTaskQuery
+          profile={candidate.profile}
+          enable={false}
+          busy={busy}
+          cancel={() => confirm(false)}
+          proceed={read}
+        />
+      )}
+    </>
+  )
+}

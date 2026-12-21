@@ -44,6 +44,14 @@
 
 收到候选配置后，先在本机试读，和参考读数比对后再启用。请在原申请回复型号、连接模式、读数、充电变化和断开再连接的结果。没有可读数据的设备可能只能标记为待研究。
 
+**收到候选配置后怎么试？**
+
+1. 打开「申请设备支持 → 试用候选配置」，只使用维护者在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
+2. 核对型号、VID/PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
+3. 在「参考电量」填写同一时刻的厂商读数，如 `72% 充电中`，选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录八轮。多部件逐个对照，格数或文字状态按原样填写。读不到也可以反馈。
+4. 展开「测试反馈」检查记录。点「复制并打开申请」，在原帖粘贴，核对后自行提交。包含你填写的参考值，请勿填写个人信息。可补充重新连接后是否正常。
+5. 关闭弹窗会清空试测记录，请先复制。只协助测试时无需保存。想提前使用可点「仅保存」，稍后在「自定义设备 → 高级管理」试读并启用。个人配置即使停用也会优先占用设备。确认官方设备库已收录相同接收器和硬件版本后，先用「复制配置」备份，再删除对应的个人配置，切换到官方规则。
+
 ## English
 
 Right-click the tray icon, select **Request device support** and choose the device. Check the exact model, receiver revision, firmware if known, and connection mode. Keep the VID:PID and HID lines. If these are missing, give the device type and describe detection. Include a reference reading, its source, the BatteryHub result and whether you can help test. No capture driver is needed to file a request.
@@ -55,6 +63,14 @@ If more evidence is needed, compare the same connection mode in the vendor utili
 If available, share a public protocol reference, a reviewed profile or sanitized field observations. Include interface, usage, report type and ID, offset convention, units, masks and charging or offline flags. Active polling also needs evidence of a read-only query and matching replies. Never replay unknown commands. Keep full traces, logs, addresses, serial numbers, credentials and task codes private. For Bluetooth, start with Windows and vendor readings instead of a USB trace.
 
 Compare any proposed fix against real readings, charging changes and reconnects before enabling monitoring. Reply in the original issue with the result.
+
+**How do I test a proposed profile?**
+
+1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
+2. Connect only the target device. Check the model, VID/PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
+3. Enter the simultaneous reference reading, such as `72% charging`. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to eight rounds. Compare each part separately. Preserve bars and text states. Failed reads can also be reported.
+4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
+5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
 
 ## 维护者 · Maintainers
 
@@ -69,3 +85,20 @@ node scripts/device-request.mjs path/to/issue-body.md
 - 初审调用项目的 Rust 驱动 ID 和协议匹配逻辑。按 `device:vid-pid` 关联历史申请。只更新机器人的一条评论，保留手动标签。
 - 仅维护者在核对后添加 `prepare-patch` 标签，可为明确的 SONiX 或 BY 键盘候选生成 `candidate.patch`。在该次 Actions 运行的 Artifacts 下载。仅生成并检查差异文件，不提交代码，不合并。多解、信息不全或无适配表的情况需要人工分析。
 - For a single eligible SONiX or BY keyboard candidate, a maintainer may apply the `prepare-patch` label. Download the diff from Actions. Inspect it in a separate branch, run tests, then arrange a real-device trial. No source is changed automatically.
+
+### 从申请到收录 · From trial to review
+
+对能用普通 USB HID 配置表达的设备，先用 Windows 上的工具验证配置并生成文件。将示例中的 123 换成实际申请编号。生成的文件位于 `target/device-trials/`。核对并在原申请里提供该文件和指纹的前 16 位，或将 JSON 放在代码块中。指纹用于识别配置，不能代替来源核对。
+
+For compatible USB HID devices, replace 123 with the actual issue number. Prepare the standard JSON on Windows. Share the generated file from `target/device-trials/` and the first 16 fingerprint characters on the original issue, or paste the JSON in a code block. A fingerprint identifies the rule and does not authenticate the author.
+
+```powershell
+cargo run --locked --example device_trial -- prepare 123 profile.json
+cargo run --locked --example device_trial -- stage 123 profile.json feedback.md
+```
+
+把用户回帖中的单个 JSON 代码块保存为 `feedback.md`，用原配置运行第二条命令。每个部件至少需要两个不同电量，配置了充电标志时还要验证充电变化。编号、指纹、硬件版本、对照不符或存在失败记录时请先跟进。设备无法提供两种读数时，保留人工审核。私有查询、蓝牙和超出配置能力的协议由维护者单独审查驱动，不直接进入自动设备库。
+
+工具只在本地生成 `library-*.json`。样本是用户自述，维护者仍需检查每个部件的名称、对照值、充电变化和重连情况。核对最新库版本后审核差异，单独提交到 [设备库源码](../device-library/library.json)，按[设备库更新流程](../docs/update.md)验证、签名和发布。工具不回帖、不改写源码、不发布。
+
+Save only the JSON block from the reply in `feedback.md`. Stage with the original profile. Require two levels per component and a transition for configured charge flags. Follow up on failed or unmatched samples. Review vendor queries, Bluetooth and unsupported protocols separately. The tool only stages a local library file. Review the self-reported evidence, reconnection behavior, latest library version and diff before committing [the library](../device-library/library.json) and following the [signed update procedure](../docs/update.en.md).

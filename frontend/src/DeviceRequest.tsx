@@ -4,12 +4,14 @@ import { Check, Copy, ExternalLink, MessageSquarePlus, RefreshCw } from "lucide-
 import { action } from "./model"
 import { t, localizeMessage } from "./i18n"
 import { Choice } from "./Settings"
+import { DeviceTrial } from "./DeviceTrial"
 import { copy } from "./clipboard"
 import { deviceKinds, kindHint } from "./PartsPicker"
 
 type Candidate = { model: string; connection: string; ids: string; info: string; suggested: boolean }
 
 export function DeviceRequest({ version, preferred, close }: { version: string; preferred: string; close: () => void }) {
+  const [trial, setTrial] = useState(false)
   const [rows, list] = useState<Candidate[]>([])
   const [selected, select] = useState("manual")
   const [model, edit] = useState("")
@@ -66,6 +68,7 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
       work(false)
     }
   }
+  if (trial) return <DeviceTrial version={version} back={() => setTrial(false)} close={close} />
   return <Modal>
     <Modal.Backdrop isOpen onOpenChange={v => { if (!v) close() }}>
       <Modal.Container scroll="inside">
@@ -79,6 +82,14 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
           <Modal.Body>
             <div className="grid min-w-0 grid-cols-1 gap-4">
               <div>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setTrial(true)}>
+                    {t("试用候选配置")}
+                  </Button>
+                  <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void run("requestList")}>
+                    {t("查看已有申请")}
+                  </Button>
+                </div>
                 <div className="mb-1 flex items-center justify-between">
                   <span className="text-sm font-medium">{t("选择设备")}</span>
                   <Button size="sm" variant="ghost" isDisabled={loading} onPress={() => refresh(scan + 1)}>
@@ -117,9 +128,6 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
             </div>
           </Modal.Body>
           <Modal.Footer className="flex-wrap gap-2">
-            <Button className="me-auto" size="sm" variant="ghost" isDisabled={busy} onPress={() => void run("requestList")}>
-              {t("查看已有申请")}
-            </Button>
             <Button size="sm" variant="secondary" isDisabled={busy || loading || !model.trim()} onPress={() => void run("copy")}>
               {copied ? <Check size={15} /> : <Copy size={15} />}{copied ? t("已复制") : t("复制信息")}
             </Button>

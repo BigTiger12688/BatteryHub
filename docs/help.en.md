@@ -60,6 +60,14 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 4. Complete the [request form](https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml) with the source of your readings, what BatteryHub shows and whether you can test. For example, “The vendor app shows 72% left and 60% right. BatteryHub only shows the left earbud.” If there is no reading, describe what you tried. If HID details are missing, give the device type and explain why.
 5. If asked, compare two levels or check what changes when you plug in the charger. Test any proposed profile locally and reply in the issue with your results. Keep raw captures, full logs, serial numbers, addresses and keys private.
 
+**How do I test a proposed profile?**
+
+1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
+2. Connect only the target device. Check the model, VID/PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
+3. Enter the simultaneous reference reading, such as `72% charging`. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to eight rounds. Compare each part separately. Preserve bars and text states. Failed reads can also be reported.
+4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
+5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
+
 ### How can AI capture device reports?
 
 In **Custom devices**, select your unrecognized receiver, choose **Auto-detect**, then **Built-in AI** or **My AI client**. Sampling returns only candidate fields by default. If the level or charging state remains unclear, you can grant access to selected reports.

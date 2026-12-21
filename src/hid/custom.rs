@@ -24,6 +24,7 @@ mod catalog;
 mod lab;
 mod layout;
 pub(crate) mod sequence;
+mod support_trial;
 mod transaction;
 pub use catalog::{activate_library, validate_library};
 use layout::{Battery, Connection, Flag};
@@ -1078,6 +1079,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             ))
         }),
         "inspect" | "auto" | "observe" | "test" | "approve" => assistant::command(action, data),
+        "trialProfile" | "trialRead" => support_trial::command(action, &data),
         "validate" => Ok(json!(parse_profile(&data)?)),
         "preview" => {
             let p = parse_profile(&data)?;

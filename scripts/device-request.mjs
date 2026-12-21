@@ -120,6 +120,7 @@ export function response(result, related=[]) {
   return {labels,body:[marker,"**BatteryHub · 设备申请初审 / Device request review** "+heading,
     ...advice[status], links && "同 ID 申请 / Same ID: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
+    "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }

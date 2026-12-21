@@ -29,6 +29,12 @@ try {
     if ($LASTEXITCODE) { throw "Clippy failed" }
     cargo test --locked
     if ($LASTEXITCODE) { throw "Tests failed" }
+    cargo test --locked --example device_trial
+    if ($LASTEXITCODE) { throw "Device trial review tests failed" }
+    cargo build --locked --example device_request
+    if ($LASTEXITCODE) { throw "Device request classifier build failed" }
+    node --test scripts/device-request.test.mjs
+    if ($LASTEXITCODE) { throw "Device request tests failed" }
     cargo build --release --locked
     if ($LASTEXITCODE) { throw "Build failed" }
 

@@ -487,7 +487,13 @@ struct Trial {
     frames: Vec<Vec<u8>>,
 }
 
-fn trial(api: &HidApi, profile: Profile, old: Option<&Tested>, deadline: Instant) -> Result<Trial> {
+fn trial(
+    api: &HidApi,
+    profile: Profile,
+    old: Option<&Tested>,
+    expected_release: Option<u16>,
+    deadline: Instant,
+) -> Result<Trial> {
     let inventory = Inventory::find(api, profile.ids())?;
     inventory.require_available()?;
     let l = profile.layout();
@@ -503,6 +509,7 @@ fn trial(api: &HidApi, profile: Profile, old: Option<&Tested>, deadline: Instant
     let path = c.path().to_bytes();
     if blocked(c)
         || d.release != c.release_number()
+        || expected_release.is_some_and(|version| version != d.release)
         || old.is_some_and(|tested| tested.path != path || tested.release != d.release)
         || Instant::now() >= deadline
     {
@@ -515,6 +522,22 @@ fn trial(api: &HidApi, profile: Profile, old: Option<&Tested>, deadline: Instant
         release: d.release,
         frames,
     })
+}
+
+// Support requests share descriptor checks and read limits with assistant tests,
+// but never create, clear, or consume a pending assistant approval.
+pub(super) fn support_read(profile: Profile, release: Option<u16>) -> Result<Value> {
+    let deadline = Instant::now() + Duration::from_millis(1650);
+    let sample = bounded(move |api| {
+        let _guard = Sampling::start(profile.ids())?;
+        trial(api, profile, None, release, deadline)
+    })?;
+    if Instant::now() >= deadline {
+        return Err("设备读取超时".into());
+    }
+    let d = sample.profile.decode_set("support", &sample.frames)?;
+    require_reading(&d)?;
+    Ok(json!({"reading":reading_json(&d),"release":sample.release}))
 }
 
 impl State {
@@ -600,7 +623,7 @@ fn test(
     // caller on timeout. Commit only a successful fresh read, on this thread.
     let trial = bounded(move |api| {
         let _guard = Sampling::start(pair)?;
-        trial(api, p, prior.as_ref(), deadline)
+        trial(api, p, prior.as_ref(), None, deadline)
     })?;
     if Instant::now() >= deadline {
         return Err("设备读取超时".into());

@@ -448,6 +448,17 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         "requestList" => platform::open_page(platform::REQUESTS).map_err(|e| e.to_string())?,
         "requestDevices" if !demo => return Ok(json!(batteryhub::hid::support_candidates())),
         "requestDevices" | "ids" if demo => return Ok(json!([])),
+        "requestFeedback" => {
+            let issue = data["issue"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n > 0)
+                .ok_or("Invalid issue number")?;
+            platform::open_page(&format!(
+                "https://github.com/BigTiger12688/BatteryHub/issues/{issue}#issuecomment-new"
+            ))
+            .map_err(|e| e.to_string())?
+        }
         "requestDraft" => platform::open_request(
             data["model"].as_str().unwrap_or_default(),
             data["connection"].as_str().unwrap_or_default(),
