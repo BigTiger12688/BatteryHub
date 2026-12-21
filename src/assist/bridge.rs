@@ -345,6 +345,13 @@ mod tests {
             request(&id, "cycleLab", json!({"profile":profile})).unwrap(),
             score
         );
+        let challenge = request(&id, "cycleLab", json!({"mode":"session"})).unwrap();
+        let profile = crate::assist::cycle_client::solve_session(&challenge);
+        let grade=dispatch(&json!({"jsonrpc":"2.0","id":45,"method":"tools/call","params":{"name":"cycleLab","arguments":{"task":id,"profile":profile}}})).unwrap();
+        let score: Value =
+            serde_json::from_str(grade["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(score["passed"], true);
+        assert_eq!(score["complete"], 16);
         assert!(request(&id, "cycleLab", json!({"confirm":true})).is_err());
         assert_eq!(opened["device"]["guide"], recognition_guide("zh-CN"));
         let inspected = dispatch(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect","arguments":{"task":id}}})).unwrap();

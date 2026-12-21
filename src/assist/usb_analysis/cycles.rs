@@ -111,10 +111,14 @@ pub(super) fn discover(traces: &[Value], groups: &[Value]) -> Vec<Value> {
     out
 }
 
-pub(in crate::assist) struct Cycle<'a> {
+pub(in crate::assist) struct Cycle {
     pub requests: Vec<usize>,
     pub span_ms: u64,
-    pub replies: Vec<&'a [u8]>,
+    pub replies: Vec<Vec<u8>>,
+    pub resumed: bool,
+    pub branches: Vec<Option<bool>>,
+    serials: Vec<Option<u8>>,
+    template: bool,
 }
 
 // The live driver sends each distinct command once, in first-use order.
@@ -148,25 +152,55 @@ impl<'a> Plan<'a> {
         self.steps.len()
     }
 
-    fn check<'r>(&self, rows: &'r [Exchange<'_>]) -> Result<Cycle<'r>, &'static str> {
-        let mut requests = Vec::new();
+    fn check(
+        &self,
+        rows: &[Exchange<'_>],
+        prior: Option<&[u8]>,
+        round: u64,
+    ) -> Result<Cycle, &'static str> {
+        let resumed = prior.is_some();
+        let skip = usize::from(resumed);
+        let mut requests = vec![];
         let mut span_ms = 0;
-        let mut replies = vec![&[][..]; self.slots.len()];
-        for (i, q) in self.steps.iter().enumerate() {
-            let row = rows.get(i).ok_or("truncated")?;
-            if !row.follows_replies(q, &replies) {
-                return Err(if q["parameters"].is_array() {
+        let mut replies = vec![Vec::new(); self.slots.len()];
+        if let Some(ack) = prior {
+            replies[0] = ack.to_vec()
+        }
+        let mut branches = vec![None; self.len()];
+        let mut serials = vec![None; self.len()];
+        let mut template = true;
+        for (i, q) in self.steps.iter().enumerate().skip(skip) {
+            let row = rows.get(i - skip).ok_or("truncated")?;
+            let Some((branch, serial)) = row.follows_replies(q, &replies) else {
+                return Err(if q["branch"].is_object() {
+                    "branchOrParameterMismatch"
+                } else if q["parameters"].is_array() {
                     "parameterMismatch"
                 } else {
                     "interrupted"
                 });
+            };
+            if self.steps[0]["sessionPolls"].is_number()
+                && let Some(value) = serial
+            {
+                let at = q["sequence"]["offset"].as_u64().unwrap() as usize;
+                if value != (q["bytes"][at].as_u64().unwrap() as u8).wrapping_add(round as u8) {
+                    return Err("serialMismatch");
+                }
             }
+            branches[i] = branch;
+            serials[i] = serial;
+            template &= q["bytes"] == json!(row.bytes);
             requests.push(row.event);
             for (index, &(step, slot)) in self.slots.iter().enumerate() {
                 if step != i {
                     continue;
                 }
-                let (delay, packet) = row.response(slot).ok_or("missingOrAmbiguousReply")?;
+                let (delay, packet) = row.response(slot).ok_or(if q["stream"].is_object() {
+                    "fragmentMismatch"
+                } else {
+                    "missingOrAmbiguousReply"
+                })?;
                 span_ms = span_ms.max((row.ms - rows[0].ms).saturating_add(delay));
                 if span_ms > MAX_SPAN_MS {
                     return Err("spanExceeded");
@@ -178,17 +212,98 @@ impl<'a> Plan<'a> {
             requests,
             span_ms,
             replies,
+            resumed,
+            branches,
+            serials,
+            template,
         })
     }
 
-    pub fn scan<'r>(
-        &'r self,
-        rows: &'r [Exchange<'_>],
-    ) -> impl Iterator<Item = Result<Cycle<'r>, &'static str>> + 'r {
-        rows.iter()
-            .enumerate()
-            .filter(move |(_, row)| self.steps.first().is_some_and(|q| row.request_matches(q)))
-            .map(move |(i, _)| self.check(&rows[i..]))
+    pub fn scan(&self, rows: &[Exchange<'_>]) -> impl Iterator<Item = Result<Cycle, &'static str>> {
+        let mut results = vec![];
+        let Some(first) = self.steps.first() else {
+            return results.into_iter();
+        };
+        let limit = first["sessionPolls"].as_u64().unwrap_or(1);
+        let mut ack: Option<Vec<u8>> = None;
+        let mut round = 0;
+        let mut i = 0;
+        while i < rows.len() {
+            let start = rows[i].request_matches(first);
+            if start {
+                ack = None;
+                round = 0;
+            }
+            if ack.is_none() && !start {
+                i += 1;
+                continue;
+            }
+            let item = self.check(&rows[i..], ack.as_deref(), round);
+            match &item {
+                Ok(c) => {
+                    i += c.requests.len();
+                    round += 1;
+                    ack = (round < limit).then(|| c.replies[0].clone());
+                }
+                Err(_) => {
+                    i += 1;
+                    ack = None;
+                    round = 0;
+                }
+            }
+            results.push(item);
+        }
+        results.into_iter()
+    }
+
+    // Check every conditional path and counter on complete polls. A
+    // continuation in another trace cannot prove a session or sequence.
+    pub fn supported_flow(&self, traces: &[Value]) -> bool {
+        let mut branches = vec![[0usize; 2]; self.len()];
+        let short = self.steps[0]["sessionPolls"] == 2;
+        let mut pairs = 0;
+        let mut has_run = false;
+        let mut resumed = false;
+        let mut template = false;
+        let mut total = 0;
+        for t in traces {
+            let rows = exchanges(t);
+            let mut last: Option<Vec<Option<u8>>> = None;
+            let mut run = 0;
+            for result in self.scan(&rows) {
+                let Ok(c) = result else {
+                    last = None;
+                    run = 0;
+                    continue;
+                };
+                template |= c.template;
+                resumed |= c.resumed;
+                total += 1;
+                for (i, value) in c.branches.iter().enumerate() {
+                    if let Some(v) = value {
+                        branches[i][usize::from(*v)] += 1
+                    }
+                }
+                let continues = last.as_ref().is_some_and(|s| {
+                    s.iter()
+                        .zip(&c.serials)
+                        .all(|(a, b)| a.map(|n| n.wrapping_add(1)) == *b)
+                });
+                run = if continues { run + 1 } else { 1 };
+                if short && c.resumed && continues {
+                    pairs += 1;
+                }
+                has_run |= if short { pairs >= 2 } else { run >= 3 };
+                last = Some(c.serials);
+            }
+        }
+        template
+            && total >= 2
+            && self.steps.iter().enumerate().all(|(i, q)| {
+                (!q["branch"].is_object() || branches[i].iter().all(|&n| n >= 2))
+                    && (!q["sequence"].is_object() || has_run)
+                    && (!q["sessionPolls"].is_number() || resumed)
+            })
     }
 
     // A copied parameter must vary independently of the template. Require a
@@ -206,10 +321,7 @@ impl<'a> Plan<'a> {
         for t in traces {
             let rows = exchanges(t);
             for cycle in self.scan(&rows).flatten() {
-                template |= cycle.requests.iter().zip(&self.steps).all(|(event, q)| {
-                    rows.iter()
-                        .any(|r| r.event == *event && r.request_matches(q))
-                });
+                template |= cycle.template;
                 for (j, &(slot, at)) in params.iter().enumerate() {
                     if let Some(&b) = cycle.replies.get(slot).and_then(|r| r.get(at)) {
                         values[j].insert(b);

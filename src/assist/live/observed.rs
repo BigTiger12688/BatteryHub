@@ -93,6 +93,8 @@ impl Report {
                 if let Some(row) = self.rows.last_mut() {
                     row["requests"] = json!(cycle.requests);
                     row["spanMs"] = json!(cycle.span_ms);
+                    row["resumed"] = json!(cycle.resumed);
+                    row["branches"] = json!(cycle.branches);
                 }
             }
         }

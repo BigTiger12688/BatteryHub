@@ -22,6 +22,7 @@ mod assistant;
 pub use assistant::capture::usb_status;
 pub(crate) use assistant::capture::{CaptureBinding, USB_MAX_MS, UsbProgress, captured_test};
 mod catalog;
+pub(crate) mod flow;
 mod lab;
 mod layout;
 pub(crate) mod sequence;
@@ -243,6 +244,7 @@ fn packet(text: &str) -> Result<Vec<u8>> {
 // records, enabled flags, opaque IDs or previous verification state.
 #[derive(Default)]
 struct State {
+    sessions: BTreeMap<String, transaction::Session>,
     records: Vec<Record>,
     verified: BTreeSet<String>,
     cache: BTreeMap<String, (Instant, Device)>,
@@ -403,6 +405,7 @@ impl State {
         write(&next)?;
         self.pending.clear();
         if let Some(id) = data["id"].as_str() {
+            self.sessions.remove(id);
             self.cache.remove(id);
             self.verified.remove(id);
         }
@@ -753,7 +756,10 @@ fn open_report<'a>(api: &'a HidApi, layout: &Layout) -> Result<(&'a DeviceInfo, 
     Ok((c, desc))
 }
 
-fn read_one(api: &HidApi, record: &Record, deadline: Instant) -> Result<Device> {
+fn read_one(api: &HidApi, record: &Record, deadline: Instant, background: bool) -> Result<Device> {
+    // Take before enumeration, so missing/changed devices and failed reads
+    // drop the handle instead of reviving a cached session on reconnection.
+    let session = with_state(|s| Ok(s.sessions.remove(&record.id)))?;
     let p = &record.profile;
     p.validate()?;
     let (c, d) = open_report(api, p.layout())?;
@@ -763,6 +769,10 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant) -> Result<Device> 
     {
         return Err("该设备已由标准电量接口管理".into());
     }
+    if background && record.enabled && p.layout().session_polls().is_some() {
+        return record.poll_session(api, c, &d, deadline, session);
+    }
+    drop(session);
     p.collect(&record.id, api, c, &d, deadline, || record.current())
 }
 
@@ -960,6 +970,10 @@ static SAMPLING: Mutex<Option<(u16, u16)>> = Mutex::new(None);
 struct Sampling;
 impl Sampling {
     fn start(pair: (u16, u16)) -> Result<Self> {
+        with_state(|s| {
+            s.sessions.retain(|_, session| session.product() != pair);
+            Ok(())
+        })?;
         *SAMPLING.lock().map_err(|_| "配置暂不可用")? = Some(pair);
         Ok(Self)
     }
@@ -1036,7 +1050,7 @@ pub fn poll() -> Vec<Device> {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let d = read_one(api, &r, deadline).unwrap_or_else(|_| r.offline());
+                let d = read_one(api, &r, deadline, true).unwrap_or_else(|_| r.offline());
                 with_state(|s| {
                     if s.records.contains(&r) && Instant::now() < deadline {
                         s.cache.insert(r.id, (started, d));
@@ -1137,7 +1151,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             })?;
             let current = record.clone();
             let deadline = Instant::now() + Duration::from_millis(1650);
-            let d = bounded(move |api| read_one(api, &current, deadline))?;
+            let d = bounded(move |api| read_one(api, &current, deadline, false))?;
             with_state(|s| s.verify_read(&record, &d))?;
             Ok(json!(d))
         }

@@ -30,6 +30,12 @@ pub(super) struct Query {
     sequence: Option<sequence::Sequence>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     initialize: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_polls: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<flow::Branch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stream: Option<flow::Stream>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     join: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -82,13 +88,17 @@ impl Reply<'_> {
         {
             return false;
         }
-        packet.len() == usize::from(self.length)
+        (packet.len() == usize::from(self.length)
+            || (self.query.is_some_and(|q| q.stream.is_some())
+                && packet.len() <= usize::from(self.length)))
             && packet.first() == Some(&self.id)
             && prefix_matches(&packet[1..], self.prefix, self.mask)
     }
 }
 
 mod dependencies;
+mod sessions;
+pub(super) use sessions::Session;
 impl Layout {
     fn plan(&self, mode: ReportMode) -> Vec<Reply<'_>> {
         std::iter::once(Reply {
@@ -131,6 +141,9 @@ impl Layout {
                 .all(|&m| m == 255)
             && self.prefix.starts_with(driver.prefix)
             && q.sequence.is_none()
+            && q.branch.is_none()
+            && q.stream.is_none()
+            && q.session_polls.is_none()
             && !q.initialize
             && !q.join
             && q.parameters.is_empty()
@@ -177,12 +190,9 @@ impl Layout {
                     );
                 }
                 if let Some(seq) = q.sequence
-                    && (!seq.valid(&q.bytes, r.mask) || unique.iter().any(|other| *other != q))
+                    && !seq.valid(&q.bytes, r.mask)
                 {
-                    return Err("动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致".into());
-                }
-                if q.sequence.is_none() && unique.iter().any(|other| other.sequence.is_some()) {
-                    return Err("动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致".into());
+                    return Err("序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致".into());
                 }
                 if let Some(previous) = unique
                     .iter()
@@ -219,7 +229,8 @@ impl Profile {
         }
         let plan = self.plan();
         for (i, r) in plan.iter().enumerate() {
-            if r.mode != ReportMode::Input && r.query.is_some_and(|q| q.join) {
+            if r.mode != ReportMode::Input && r.query.is_some_and(|q| q.join || q.stream.is_some())
+            {
                 return Err("仅 Input 回复可按分段合并".into());
             }
             for other in &plan[..i] {
@@ -346,7 +357,7 @@ impl Transport for Usb<'_> {
         }
     }
     fn prepare(&mut self) -> Result<()> {
-        // Always open a fresh queue at the start of a poll.
+        // Start a fresh queue for an independent command or a new session.
         let dev = self
             .info
             .open_device(self.api)
@@ -459,6 +470,17 @@ impl Profile {
         deadline: Instant,
         allowed: impl Fn() -> bool,
     ) -> Result<Vec<Vec<u8>>> {
+        self.read_round(caps, io, deadline, allowed, None)
+    }
+
+    fn read_round(
+        &self,
+        caps: &Capabilities,
+        io: &mut impl Transport,
+        deadline: Instant,
+        allowed: impl Fn() -> bool,
+        prior: Option<(&[u8], u16)>,
+    ) -> Result<Vec<Vec<u8>>> {
         self.validate()?;
         let plan = self.plan();
         // Authorize the complete plan before the first hardware operation.
@@ -475,12 +497,24 @@ impl Profile {
             Ok(())
         };
         // A receiver may bind initialization and reply parameters to one
-        // open handle. This transport lives for exactly one poll.
+        // open handle. Only a validated session may resume that handle.
         let linked = plan.iter().any(|r| {
             r.query
-                .is_some_and(|q| q.initialize || !q.parameters.is_empty())
+                .is_some_and(|q| q.initialize || q.branch.is_some() || !q.parameters.is_empty())
         });
         let mut frames = vec![Vec::new(); plan.len()];
+        if let Some((ack, poll)) = prior {
+            if poll == 0
+                || self
+                    .layout()
+                    .session_polls()
+                    .is_none_or(|limit| poll >= limit)
+                || !plan[0].accepts(ack, None)
+            {
+                return Err(MISMATCH.into());
+            }
+            frames[0] = ack.to_vec();
+        }
         for (i, &r) in plan.iter().enumerate() {
             if !frames[i].is_empty() {
                 continue;
@@ -519,21 +553,46 @@ impl Profile {
             guard(end)?;
             let mut outbound = query.clone();
             let serial = if let Some(seq) = query.sequence {
-                let value = io.next_serial(self.ids(), query, query.bytes[seq.offset])?;
-                outbound.bytes = seq.frame(&query.bytes, value).ok_or(MISMATCH)?;
-                Some(value)
+                let seed = query.bytes[seq.offset];
+                Some(if self.layout().session_polls().is_some() {
+                    seed.wrapping_add(prior.map_or(0, |(_, poll)| poll as u8))
+                } else {
+                    io.next_serial(self.ids(), query, seed)?
+                })
             } else {
-                sequence::render(
-                    &mut outbound.bytes,
-                    &query.parameters,
-                    query.checksum,
-                    &frames,
-                )
-                .ok_or(MISMATCH)?;
                 None
             };
+            outbound.bytes = flow::request(
+                &query.bytes,
+                query.branch.as_ref(),
+                &query.parameters,
+                query.sequence,
+                serial,
+                query.checksum,
+                &frames,
+            )
+            .ok_or(MISMATCH)?;
             guard(end)?;
             io.send(&outbound)?;
+            if let Some(stream) = query.stream {
+                let mut fragments = flow::Fragments::default();
+                for _ in 0..64 {
+                    guard(end)?;
+                    let packet = io.receive(r.id == 0, end)?;
+                    if !r.accepts(&packet, serial)
+                        || !sequence::echoes(&query.parameters, &outbound.bytes, &packet)
+                    {
+                        continue;
+                    }
+                    fragments.push(stream, &packet).ok_or(MISMATCH)?;
+                    if fragments.complete() {
+                        break;
+                    }
+                }
+                guard(end)?;
+                frames[i] = fragments.finish(stream).ok_or(MISMATCH)?;
+                continue;
+            }
             let mut pending = Vec::new();
             // Each command executes once, even when it produces multiple replies.
             for (j, &reply) in plan
@@ -689,6 +748,100 @@ mod tests {
             self.passive.pop_front().ok_or(TIMEOUT.into())
         }
     }
+    #[test]
+    fn session_transport_matches_unknown_wire_commands_through_wrap_and_reconnect() {
+        let (_, mut invoke) = crate::assist::lab_tools("/sessionLab");
+        let lab = invoke("cycleLab", json!({})).unwrap();
+        let spec = crate::assist::cycle_client::solve_session(&lab);
+        let p = profile(&spec.to_string());
+        for sample in lab["samples"].as_array().unwrap() {
+            let rows = sample["rows"].as_array().unwrap();
+            let id = |n: usize| rows[n][3][0].as_u64().unwrap() as u8;
+            let caps = Capabilities {
+                input: (12, vec![id(1)]),
+                output: (4, vec![id(0)]),
+                feature: (6, vec![id(4)]),
+            };
+            let mut io = Mock::default();
+            let mut expected = vec![];
+            for row in rows {
+                let bytes: Vec<u8> = serde_json::from_value(row[3].clone()).unwrap();
+                if row[2] == true {
+                    io.incoming.push_back(bytes)
+                } else {
+                    expected.push(bytes)
+                }
+            }
+            let mut ack = None::<Vec<u8>>;
+            for poll in 0..4 {
+                let frames = p
+                    .read_round(
+                        &caps,
+                        &mut io,
+                        Instant::now() + Duration::from_secs(2),
+                        || true,
+                        ack.as_deref().map(|a| (a, poll)),
+                    )
+                    .unwrap();
+                p.decode_set("mock", &frames).unwrap();
+                ack = Some(frames[0].clone());
+            }
+            // Expired, foreign and revoked sessions must fail before sending.
+            for (ack, poll, allowed) in [
+                (ack.as_deref().unwrap(), 4, true),
+                (&[0u8; 12][..], 1, true),
+                (ack.as_deref().unwrap(), 1, false),
+            ] {
+                assert!(
+                    p.read_round(
+                        &caps,
+                        &mut io,
+                        Instant::now() + Duration::from_secs(2),
+                        || allowed,
+                        Some((ack, poll))
+                    )
+                    .is_err()
+                );
+            }
+            assert_eq!(io.opens, 1);
+            assert!(io.incoming.is_empty());
+            assert_eq!(io.sends, expected);
+        }
+    }
+
+    #[test]
+    fn reject_unsafe_session_fields_and_overlapping_writes_before_io() {
+        let (_, mut invoke) = crate::assist::lab_tools("/sessionLab");
+        let lab = invoke("cycleLab", json!({})).unwrap();
+        let spec = crate::assist::cycle_client::solve_session(&lab);
+        let slot = &spec["source"]["reports"][1]["query"];
+        for (key, value) in [
+            ("/query/sessionPolls", json!(1025)),
+            ("/reports/1/query/branch/report", json!(2)),
+            ("/reports/1/query/branch/otherwise", slot["bytes"].clone()),
+            (
+                "/reports/1/query/parameters/0/offset",
+                slot["sequence"]["offset"].clone(),
+            ),
+            (
+                "/reports/1/query/parameters/0/echo",
+                slot["sequence"]["echo"].clone(),
+            ),
+            ("/reports/1/query/stream/minLength", json!(100000000)),
+            (
+                "/reports/1/query/stream/index",
+                slot["stream"]["length"].clone(),
+            ),
+            ("/reports/1/query/stream/base", json!(2)),
+            ("/batteries/0/report", json!(0)),
+            ("/batteries/0/offset", json!(6)),
+        ] {
+            let mut invalid = spec.clone();
+            *invalid["source"].pointer_mut(key).unwrap() = value;
+            assert!(parse_profile(&json!({"profile":invalid})).is_err(), "{key}");
+        }
+    }
+
     fn caps() -> Capabilities {
         Capabilities {
             input: (4, vec![2, 3]),

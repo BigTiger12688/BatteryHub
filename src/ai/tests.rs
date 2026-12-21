@@ -2227,7 +2227,7 @@ fn builtin_usb_background_controls_rebuild_analysis_from_approved_events() {
 
 #[test]
 fn builtin_can_run_synthetic_cycles_without_a_usb_grant() {
-    for notes in ["/cycleLab", "/dynamicLab"] {
+    for notes in ["/cycleLab", "/dynamicLab", "/sessionLab"] {
         let (context, invoke) = crate::assist::lab_tools(notes);
         let (answer, seen) = mock_responder(
             Format::ChatCompletions,
@@ -2245,7 +2245,9 @@ fn builtin_can_run_synthetic_cycles_without_a_usb_grant() {
                 let result: Value =
                     serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
                 if turn == 1 {
-                    let profile = if result["mode"] == "dynamic" {
+                    let profile = if result["mode"] == "session" {
+                        crate::assist::cycle_client::solve_session(&result)
+                    } else if result["mode"] == "dynamic" {
                         crate::assist::cycle_client::solve_dynamic(&result)
                     } else {
                         crate::assist::cycle_client::solve_lab(&result)
@@ -2263,7 +2265,9 @@ fn builtin_can_run_synthetic_cycles_without_a_usb_grant() {
         let data: Value = serde_json::from_str(call["content"].as_str().unwrap()).unwrap();
         assert_eq!(data["synthetic"], true);
         assert_eq!(data["hardwareRead"], false);
-        if notes == "/dynamicLab" {
+        if notes == "/sessionLab" {
+            assert_eq!(data["mode"], "session");
+        } else if notes == "/dynamicLab" {
             assert_eq!(
                 data["analysis"]["dependencies"][0]["copies"][0]["distinct"],
                 10

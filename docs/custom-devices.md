@@ -62,7 +62,7 @@
 
 BatteryHub 只向获授权的一方提供目标接口筛选后的厂商命令（Output 或 Set Feature）和勾选的回包（Input 或 Get Feature），不分享音频、常规键鼠或混合输入。记录仍可能含设备标识，内置 AI 会发给你配置的服务商，外部客户端也可能转发。
 
-**没有匹配的记录？** 确认厂商软件正在使用这个接收器，重新核对接口和报告编号。软件可能只显示缓存，设备也可能通过其他协议通信。不要猜发命令、改设备设置或尝试更新固件。身份认证或跨轮会话可能需要专用驱动。
+**没有匹配的记录？** 确认厂商软件正在使用这个接收器，重新核对接口和报告编号。软件可能只显示缓存，设备也可能通过其他协议通信。不要猜发命令、改设备设置或尝试更新固件。身份认证可能需要专用驱动。
 
 ## 无硬件测试
 
@@ -254,9 +254,15 @@ $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdi
 
 **递增序号查询**。只适用于每次加 1、255 后回到 0 且回复原样带回序号的只读协议。先检查 live.usb.analysis.sequences。AI 提交需要在同一段记录中连续观察三组匹配的请求和回复。识别到递增规律仍需独立核对命令用途。禁止试发、猜测或自动批准。协议不明或需要认证时停止。
 
-query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。同一配置仅允许一种递增命令，重启后从模板重新计数。
+query.bytes 用第一组完整请求。query.sequence.offset 是请求序号位置（至少 2），echo 是回包中原样返回序号的位置，须在前缀中标为 ??。报告 ID 的位置为 0。可选的 query.sequence.checksum 含 type（sum8、negSum8 或 xor8）、start 和 offset。计算从 start 到校验字节 offset 之前的值，范围须包含序号，结果取低 8 位。模板校验必须正确。重启后从模板重新计数。
 
-已确认只读的握手可在第一条固定命令设 query.initialize=true，每轮等待匹配确认。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [采集序号,事件索引] 线索。核对全部变化字节和 checksumCandidates，不要猜测。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多复制 8 字节。report 是前序物理报告编号，from 是字节位置（ID 在 0，from 至少 1），请求目标 offset 至少 2。可选 echo 必须在所有对应回复前缀中设为通配。可选 query.checksum 格式同序号校验，覆盖全部参数。不可混用 sequence 或被动报告。AI 提交要有 USB 观察证据，每个参数在完整轮次中至少有三种不同取值，其中一轮与整个模板一致。回放检查 parameterMismatch。
+已确认只读的握手可在第一条固定命令设 query.initialize=true，默认每轮等待匹配确认。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [采集序号,事件索引] 线索。核对全部变化字节和 checksumCandidates，不要猜测。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多复制 8 字节。report 是前序物理报告编号，from 是字节位置（ID 在 0，from 至少 1），请求目标 offset 至少 2。可选 echo 必须在所有对应回复前缀中设为通配。可选 query.checksum 格式同序号校验，覆盖全部参数。不可混用被动报告。AI 提交要有 USB 观察证据，每个参数在完整轮次中至少有三种不同取值，其中一轮与整个模板一致。回放检查 parameterMismatch。
+
+**跨轮会话**。analysis.flows 提供线索。每次连接从握手开始，连续采集多轮。仅在 initialize 上设置 query.sessionPolls（2 至 1024，含首轮），内存仅保留连接和确认回复，电量每轮重新读取。重连、失败、到期后重新握手并重置序号。两轮会话需验证两组独立的连续读数。sequence 和 parameters 可同时使用，写入位置及回显位置分别错开，全部替换后仅用 sequence.checksum 校验。
+
+**条件查询**。query.branch={"report":1,"offset":4,"mask":8,"equals":8,"otherwise":[…]} 表示前序回复对应字节与 mask 按位与后等于 equals 时选 bytes，否则选完整备用模板。两者报告 ID、长度、起始序号相同，至少一个固定命令字节不同。两条路径各验证至少两轮，回放核对续读和分支。
+
+**动态分段**。Input 查询用 query.stream 代替 join。单包变长只填 length、payload 和 minLength。多段时 index、length、count 分别是段号、当段有效数据长度、总段数的字节位置。也可将 count 换成结束标志位置 last 和单比特掩码 lastMask。base 为首段编号 0 或 1，payload 为数据起点，minLength 为合并后最短长度。保留首段头，按段号拼接有效数据。字段放在头部之后、最短长度以内。最多 32 段，合计 256 字节。USB 观察回放用原始记录，手动回放每个 stream 传一份合并结果。不得补齐缺段或拼接不同会话。
 
 分段 Input 回复按逻辑顺序配置完全相同的 query，设 join=true，前缀互斥。首段保留全部字节，后续段去掉 ID 和前缀再追加，字段引用首段编号。到达顺序可变，回放仍按配置顺序传各物理包。跨段多字节字段用独立读数核对大小端。
 ## 分部件比对

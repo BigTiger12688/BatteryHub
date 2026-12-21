@@ -284,7 +284,13 @@ impl Task {
             return custom::command("test", data);
         };
         let mapping = live.query_slots(&self.draft.target, &self.draft.profile);
-        if mapping.is_empty() || live.captures.len() == LIMIT {
+        // An assembled message is not a raw HID report. Keep the decoded
+        // trial available and use the USB grant for physical fragment evidence.
+        if mapping.is_empty()
+            || live.captures.len() == LIMIT
+            || profile_reports(&self.draft.profile["source"])
+                .any(|r| r["query"]["stream"].is_object())
+        {
             return custom::command("test", data);
         }
         let note = label(desktop)?;

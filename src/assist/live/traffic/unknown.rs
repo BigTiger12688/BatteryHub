@@ -283,3 +283,47 @@ fn unknown_handshake_and_fragmented_replies_require_live_evidence() {
         assert_eq!(t.check_usb_proposal(&profile).unwrap_err(), CHAIN);
     }
 }
+
+#[test]
+fn unknown_session_requires_intact_evidence_for_resume_and_both_branches() {
+    for _ in 0..24 {
+        let (mut t, _) = device();
+        let lab = dispatch_tool(&mut t, "cycleLab", json!({"mode":"session"})).unwrap();
+        let p = crate::assist::cycle_client::solve_session(&lab);
+        let score = dispatch_tool(&mut t, "cycleLab", json!({"profile":p})).unwrap();
+        assert_eq!(score["passed"], true, "{score}");
+        assert_eq!(score["complete"], 16);
+        assert!(t.draft.profile.is_null() && t.test.is_null());
+        let mut wrong = p.clone();
+        let b = &mut wrong["source"]["reports"][1]["query"]["branch"];
+        b["equals"] = json!(b["equals"].as_u64().unwrap() ^ b["mask"].as_u64().unwrap());
+        assert_eq!(
+            dispatch_tool(&mut t, "cycleLab", json!({"profile":wrong})).unwrap()["passed"],
+            false
+        );
+        t.draft.target = lab["descriptor"].clone();
+        let mut records = recordings(&lab);
+        let set = |t: &mut Task, r: Vec<Value>| {
+            let usb = t.live.as_mut().unwrap().usb.as_mut().unwrap();
+            usb.used = r.len() as u8;
+            usb.traces = r;
+        };
+        set(&mut t, records.clone());
+        let args = json!({"observed":"usb","profile":p});
+        let replay = dispatch_tool(&mut t, "replay", args.clone()).unwrap();
+        assert_eq!(replay["total"], 20);
+        assert_eq!(replay["rowsWithMatches"], 20);
+        assert_eq!(replay["rowsWithConflicts"], 0);
+        t.check_usb_proposal(&p).unwrap();
+        assert!(t.check_usb_proposal(&wrong).is_err());
+        // Break the first reply train, then ensure later rounds cannot
+        // borrow the ACK from this incomplete session.
+        for record in &mut records {
+            record["events"].as_array_mut().unwrap().remove(5);
+        }
+        set(&mut t, records);
+        assert!(t.check_usb_proposal(&p).is_err());
+        let bad = dispatch_tool(&mut t, "replay", args).unwrap();
+        assert_eq!(bad["total"], 0);
+    }
+}

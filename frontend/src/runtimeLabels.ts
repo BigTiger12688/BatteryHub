@@ -1,17 +1,20 @@
 // Exact messages from the desktop, assistant, AI provider, device rules and updater.
 // Device names, model output and arbitrary diagnostic text are not translation keys.
 export const runtimeLabels: Record<string, string> = {
+  "请采集完整会话并验证续读、递增序号及每条条件分支，每条分支至少出现两次。": "Capture complete sessions. Verify continuation, counters and at least two polls for each branch.",
+  "会话轮数须为 2 至 1024 且只能配置在初始化握手上": "Set 2–1024 polls on the initialization command only.",
+  "动态分段需要独立的 Input 查询和有效的序号、长度及结束标记": "Use a separate Input query with valid index, length and termination fields.",
+  "条件分支须读取前序回复，备选查询需保留报告 ID、长度和序号起点，并至少改变一个固定命令字节": "Use an earlier reply and an alternate command with the same report ID, length and counter seed but at least one different fixed command byte.",
   "动态参数需要至少三组不同取值的完整通信，并包含与模板一致的一轮。": "Capture three distinct values per parameter in complete cycles, including a full template match.",
   "动态参数只能引用前序回复，不能修改报告 ID、命令字或重复写入同一位置": "Copy from earlier replies only. Keep the report ID and command fixed and use unique parameter offsets.",
   "动态校验必须覆盖所有参数并匹配查询模板": "The checksum must cover all parameters and match the query template.",
   "动态查询的每一步均需配置查询命令": "Each step of a dynamic poll requires a query.",
-  "递增序号不可与握手、回复参数或分段合并混用": "Use the counter separately from initialization, reply parameters and fragment assembly.",
   "初始化握手必须是第一条独立查询且仅有一份回复": "Initialization requires a single response to the first fixed query.",
   "分段合并至少需要两份可区分的回复": "Configure at least two distinct fragments.",
   "仅 Input 回复可按分段合并": "Only Input reports can be joined.",
   "当前任务仅允许模拟测试。": "This task only allows simulation.",
   "请先抓到至少两轮顺序一致、回包完整的连续查询，单轮不超过 1400 毫秒。": "Capture two complete cycles in the same order, each within 1400 ms.",
-  "动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致": "Use one command, a counter offset of at least 2 and a wildcard echo byte. Check the template checksum.",
+  "序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致": "Use a counter offset of at least 2 and a wildcard echo byte. Check the template checksum.",
   "递增序号查询需在同一轮中连续抓到三组匹配的请求和回显。": "Capture three consecutive requests with matching counter echoes in one trace.",
   "设备备注不能超过 12,000 个字符，请精简后重试。": "Shorten the notes to 12,000 characters or fewer.",
   "设备备注格式错误": "Invalid device notes.",

@@ -1,7 +1,8 @@
 //! A candidate is three consecutive host requests in one capture, each
 //! followed by a timely response echoing the incremented serial.
 use super::*;
-use crate::hid::custom::sequence::{Algorithm, Checksum, Parameter, Sequence, echoes, render};
+use crate::hid::custom::flow;
+use crate::hid::custom::sequence::{Algorithm, Checksum, Parameter, Sequence, echoes};
 
 pub(in crate::assist) struct Exchange<'a> {
     pub(in crate::assist) event: usize,
@@ -84,25 +85,40 @@ impl Exchange<'_> {
             .is_some_and(|&value| seq.frame(&seed, value).as_ref() == Some(&self.bytes))
     }
 
-    pub(super) fn follows_replies(&self, q: &Value, replies: &[&[u8]]) -> bool {
-        let Some(params) = q.get("parameters") else {
-            return self.request_matches(q);
-        };
-        let (Ok(params), Ok(mut bytes), Ok(checksum)) = (
-            serde_json::from_value::<Vec<Parameter>>(params.clone()),
-            serde_json::from_value::<Vec<u8>>(q["bytes"].clone()),
-            serde_json::from_value::<Option<Checksum>>(q["checksum"].clone()),
-        ) else {
-            return false;
-        };
-        q["type"] == self.kind
-            && render(&mut bytes, &params, checksum, replies).is_some()
-            && bytes == self.bytes
+    pub(super) fn follows_replies(
+        &self,
+        q: &Value,
+        replies: &[Vec<u8>],
+    ) -> Option<(Option<bool>, Option<u8>)> {
+        if q["type"] != self.kind {
+            return None;
+        }
+        let params = q
+            .get("parameters")
+            .map(|v| serde_json::from_value::<Vec<Parameter>>(v.clone()))
+            .transpose()
+            .ok()?
+            .unwrap_or_default();
+        let bytes: Vec<u8> = serde_json::from_value(q["bytes"].clone()).ok()?;
+        let checksum = serde_json::from_value(q["checksum"].clone()).ok()?;
+        let branch: Option<flow::Branch> = serde_json::from_value(q["branch"].clone()).ok()?;
+        let sequence: Option<Sequence> = serde_json::from_value(q["sequence"].clone()).ok()?;
+        let serial = sequence.and_then(|s| self.bytes.get(s.offset).copied());
+        let sent = flow::request(
+            &bytes,
+            branch.as_ref(),
+            &params,
+            sequence,
+            serial,
+            checksum,
+            replies,
+        )?;
+        (sent == self.bytes).then(|| (branch.and_then(|b| b.primary(replies)), serial))
     }
 
     // Each requested reply must come from the same command instance. Multiple
     // matching but different replies need a stronger discriminator.
-    pub(super) fn response(&self, part: &Value) -> Option<(u64, &[u8])> {
+    pub(super) fn response(&self, part: &Value) -> Option<(u64, Vec<u8>)> {
         let q = &part["query"];
         let params = q
             .get("parameters")
@@ -120,17 +136,31 @@ impl Exchange<'_> {
             .map(|v| serde_json::from_value::<Sequence>(v.clone()))
             .transpose()
             .ok()?;
+        let stream: Option<flow::Stream> = serde_json::from_value(q["stream"].clone()).ok()?;
         let mut replies = self.replies.iter().filter(|(kind, delay, data)| {
             part["type"] == *kind
                 && *delay <= q["timeoutMs"].as_u64().unwrap_or(500)
-                && part["length"] == data.len()
+                && (part["length"] == data.len()
+                    || (stream.is_some()
+                        && data.len() <= part["length"].as_u64().unwrap_or_default() as usize))
                 && part["reportId"] == data[0]
                 && echoes(&params, &self.bytes, data)
                 && sequence.is_none_or(|seq| data.get(seq.echo) == self.bytes.get(seq.offset))
                 && crate::hid::custom::prefix_matches(&data[1..], &prefix, &mask)
         });
+        if let Some(s) = stream {
+            let mut fragments = flow::Fragments::default();
+            let mut end = 0;
+            for (_, delay, data) in replies {
+                fragments.push(s, data)?;
+                end = *delay;
+            }
+            return Some((end, fragments.finish(s)?));
+        }
         let (_, delay, first) = replies.next()?;
-        replies.all(|r| &r.2 == first).then_some((*delay, first))
+        replies
+            .all(|r| &r.2 == first)
+            .then(|| (*delay, first.clone()))
     }
 }
 

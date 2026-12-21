@@ -65,7 +65,14 @@ fn profile_schema() -> Value {
         "description":"Documented battery request only. Include ID and padding. Requires response prefix and desktop approval.",
         "properties":{"type":{"type":"string","enum":["output","feature"]},
             "bytes":{"type":"array","items":byte,"minItems":2,"maxItems":256},
-            "initialize":{"type":"boolean","description":"First fixed read-only handshake, expect one ACK every poll."},
+            "sessionPolls":{"type":"integer","minimum":2,"maximum":1024,"description":"On initialization only. Reuse the handle and ACK for this many polls including the first. No battery fields on the ACK."},
+            "branch":{"type":"object","additionalProperties":false,"required":["report","offset","mask","equals","otherwise"],
+                "description":"Test an earlier reply byte AND mask against equals. If different use otherwise as the full alternate read-only template. Same ID and length, change at least one fixed command byte.",
+                "properties":{"report":report,"offset":offset,"mask":offset,"equals":byte,"otherwise":{"type":"array","items":byte,"minItems":2,"maxItems":256}}},
+            "stream":{"type":"object","additionalProperties":false,"required":["length","payload","minLength"],
+                "description":"Variable Input. For one packet supply only length, payload and minLength. For fragments use byte offsets index, length (payload size), count (total packets) or last plus lastMask, then payload start. base 0 or 1. Keep the first header then concatenate payloads in index order. minLength is the minimum assembled byte length including header. Up to 32 packets and 256 assembled bytes.",
+                "properties":{"index":offset,"length":offset,"payload":offset,"minLength":length,"base":{"type":"integer","enum":[0,1]},"count":offset,"last":offset,"lastMask":offset}},
+            "initialize":{"type":"boolean","description":"First fixed read-only handshake. Expect one ACK per session or per poll without sessionPolls."},
             "join":{"type":"boolean","description":"Same query for distinct Input fragments. Append later payloads without ID and prefix to first in profile order."},
             "parameters":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["report","from","offset"],
               "properties":{"report":report,"from":offset,"offset":{"type":"integer","minimum":2,"maximum":255},"echo":{"type":"integer","minimum":1,"maximum":16}},
@@ -73,7 +80,7 @@ fn profile_schema() -> Value {
             "checksum":{"type":"object","additionalProperties":false,"required":["type","start","offset"],
                  "properties":{"type":{"type":"string","enum":["sum8","negSum8","xor8"]},"start":byte,"offset":byte}},
             "sequence":{"type":"object","additionalProperties":false,"required":["offset","echo"],
-                "description":"Only for a documented +1 mod 256 counter. bytes is the first observed request. echo is an ignored prefix byte in each reply. Requires three consecutive matching exchanges and desktop approval.",
+                "description":"For +1 mod 256 counters, optionally combined with parameters. Use sequence.checksum for the final request. bytes is the first observed request. echo is an ignored prefix byte in each reply. Requires three consecutive matching exchanges (two separate pairs for sessionPolls=2) and desktop approval.",
                 "properties":{"offset":{"type":"integer","minimum":2,"maximum":255},"echo":{"type":"integer","minimum":1,"maximum":16},
                     "checksum":{"type":"object","additionalProperties":false,"required":["type","start","offset"],
                     "properties":{"type":{"type":"string","enum":["sum8","negSum8","xor8"]},"start":byte,"offset":byte}}}},
@@ -147,8 +154,8 @@ fn definitions() -> Value {
     );
     add(
         "cycleLab",
-        "Only on explicit request for a synthetic challenge. {} gives random USB observations and descriptors. Use mode=dynamic for an unknown handshake and fragmented replies. Submit {profile} here alone to grade on unseen controls. No hardware, capture grant, proposal, or persistent changes. Never reuse simulation data on a real device.",
-        json!({"profile":profile,"mode":{"type":"string","enum":["dynamic"]}}),
+        "Only on explicit request for a synthetic challenge. {} gives random USB observations and descriptors. Use mode=dynamic for a handshake or mode=session for persistent polls, branches, counters and variable fragments. Submit {profile} here alone to grade on unseen controls. No hardware, capture grant, proposal, or persistent changes. Never reuse simulation data on a real device.",
+        json!({"profile":profile,"mode":{"type":"string","enum":["dynamic","session"]}}),
         &[],
     );
     add(
@@ -246,7 +253,7 @@ fn definitions() -> Value {
     );
     add(
         "usbCapture",
-        "Passive only with live.usb. analysis.dependencies links earlier reply bytes to later requests. analysis.cycles links repeated orders to request event indices and analysis.groups. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
+        "Passive only with live.usb. analysis.flows suggests session parameters, counters, branches and fragment boundaries. analysis.dependencies links earlier reply bytes to later requests. analysis.cycles links repeated orders to request event indices and analysis.groups. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. Supply label only at start or on synchronous capture. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
         json!({"label":label,"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
         &[],
     );
@@ -319,7 +326,7 @@ pub(super) fn schema(guide: &str) -> Value {
         "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
         "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID, PID, usagePage and usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
-        "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB query/reply pairs. With live.usb, require two complete fixed-query cycles in first-use order, no interruptions, each <=1400 ms. analysis.cycles and analysis.dependencies are hints only. For parameters require three complete runs varying every copied byte, one matching the full template. No parameters on initialization. For query.sequence require three consecutive pairs with matching byte echoes. Checksum covers [start,offset). Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
+        "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB query/reply pairs. With live.usb, require two complete fixed-query cycles in first-use order, no interruptions, each <=1400 ms. analysis.cycles, analysis.dependencies and analysis.flows are hints only. Verify both branches twice and session continuation within each trace. For parameters require three complete runs varying every copied byte, one matching the full template. No parameters on initialization. For query.sequence require three consecutive pairs with matching byte echoes (two independent pairs if sessionPolls=2). Checksum covers [start,offset). Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
         "confirmation":"Validate, replay and propose. A query needs manual desktop review before a one-time test. Then inspect status or audit. Never request approval through tool arguments.",
         "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",
         "scales":{
@@ -375,7 +382,9 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
     match name {
         "cycleLab" => {
             args.get("profile").is_none_or(Value::is_object)
-                && args.get("mode").is_none_or(|v| v == "dynamic")
+                && args
+                    .get("mode")
+                    .is_none_or(|v| v == "dynamic" || v == "session")
         }
         "usbCapture" => match map.get("action").map(Value::as_str) {
             None | Some(Some("start")) => map.get("durationMs").is_none_or(|v| {

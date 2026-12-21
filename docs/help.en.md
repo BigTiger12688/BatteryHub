@@ -244,7 +244,7 @@ Check the connection first. The same mouse may provide different information ove
 
 “Can Windows read the receiver’s battery directly? If it needs a fixed status request, please provide the send type, complete bytes, timeout and minimum interval. For each reply, please include the type, ID, length, prefix, level offsets, ranges, online and charging flags for each part, and an example with known readings.”
 
-A report is a set of data sent from the device to the computer. Each poll can include a read-only handshake, parameters copied from earlier replies and fragmented reports. Authentication or persistent sessions may require a dedicated driver. If a device never sends battery information, the software has no reading to display.
+A report is a set of data sent from the device to the computer. Reuse a read-only handshake across polls, combine counters and copied parameters, choose queries by reply and join variable fragments. Authentication may require a dedicated driver. If a device never sends battery information, the software has no reading to display.
 
 ## Building firmware
 

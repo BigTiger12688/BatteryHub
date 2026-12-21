@@ -5,7 +5,10 @@ import { parsePrefix, prefixHelp, showPrefix, flagKeys, local, type Mode, type P
 
 type CounterDraft = { offset: string; echo: string; algo: "none" | "sum8" | "negSum8" | "xor8"; start: string; dest: string }
 type Param = { report: string; from: string; offset: string; echo: string }
+type BranchDraft = Record<"report" | "offset" | "mask" | "equals" | "otherwise", string>
+type StreamDraft = Record<"index" | "length" | "payload" | "minLength" | "base" | "end" | "lastMask", string> & { mode: "count" | "last" | "size" }
 type Command = {
+  session?: string; branch?: BranchDraft; stream?: StreamDraft
   type: Query["type"]; hex: string; timeout: string; counter?: CounterDraft
   initialize?: boolean; join?: boolean; parameters?: Param[]; sum?: Pick<CounterDraft, "algo" | "start" | "dest">
 }
@@ -63,9 +66,14 @@ export function hasQuery(p?: Profile | null) {
 }
 
 export function editPlan(source?: Profile["source"]): Plan {
-  const command = (q?: Query) =>
+  const command = (q?: Query): Command | undefined =>
     q && { type: q.type, hex: dump(q.bytes), timeout: String(q.timeoutMs ?? 500), counter: editCounter(q.sequence),
-      initialize: q.initialize, join: q.join,
+      initialize: q.initialize, join: q.join, session: q.sessionPolls?.toString(),
+      branch: q.branch && { report: String(q.branch.report), offset: String(q.branch.offset),
+        mask: String(q.branch.mask), equals: String(q.branch.equals), otherwise: dump(q.branch.otherwise) },
+      stream: q.stream && { index: String(q.stream.index ?? ""), length: String(q.stream.length), payload: String(q.stream.payload),
+        minLength: String(q.stream.minLength), base: String(q.stream.base ?? 0), mode: q.stream.index == null ? "size" : q.stream.count == null ? "last" : "count",
+        end: String(q.stream.count ?? q.stream.last), lastMask: String(q.stream.lastMask ?? "") },
       parameters: q.parameters?.map(p => ({ report: String(p.report), from: String(p.from), offset: String(p.offset), echo: String(p.echo ?? "") })),
       sum: q.checksum && { algo: q.checksum.type, start: String(q.checksum.start), dest: String(q.checksum.offset) } }
   return {
@@ -102,6 +110,24 @@ export function buildPlan(plan: Plan, prefix: string) {
     const query: Query = { type: q.type, bytes, timeoutMs }
     if (q.counter) query.sequence = buildCounter(q.counter)
     if (q.initialize) query.initialize = true
+    if (q.initialize && q.session && q.session !== "1") {
+      if (!/^\d{1,4}$/.test(q.session) || +q.session < 2 || +q.session > 1024)
+        throw Error(local("会话轮数须为 1 至 1024", "工作階段輪數須為 1 至 1024", "Choose 1 to 1024 polls per session"))
+      query.sessionPolls = +q.session
+    }
+    const b = q.branch
+    if (b) query.branch = { report: position(b.report), offset: position(b.offset), mask: position(b.mask),
+      equals: position(b.equals), otherwise: decodeHex(b.otherwise, 256) }
+    const s = q.stream
+    if (s) {
+      query.stream = { length: position(s.length), payload: position(s.payload), minLength: position(s.minLength) }
+      if (s.mode !== "size") {
+        query.stream.index = position(s.index)
+        query.stream.base = position(s.base)
+        if (s.mode === "count") query.stream.count = position(s.end)
+        else { query.stream.last = position(s.end); query.stream.lastMask = position(s.lastMask) }
+      }
+    }
     if (q.join) query.join = true
     if (q.parameters) {
       query.parameters = q.parameters.map(p => ({
@@ -202,6 +228,7 @@ function CommandFields({ value, change, channel, busy, slot }: {
     slot === 0 ? ["init", local("初始化握手", "初始化交握", "Initialization")] :
       ["linked", local("从前序回复取值", "從前序回覆取值", "Copy from earlier replies")],
   ]
+  if (slot > 0) modes.push(["combined", local("序号和动态参数", "序號和動態參數", "Counter and parameters")])
   const output = value?.type === "output"
   const ids = output ? channel?.outputIds : channel?.featureIds
   const size = output ? channel?.output : channel?.feature
@@ -222,13 +249,18 @@ function CommandFields({ value, change, channel, busy, slot }: {
             <TextArea rows={3} spellCheck={false} maxLength={1024} className="font-mono text-xs" />
           </TextField>
           <Choice label={local("请求模式", "請求模式", "Request mode")} options={modes}
-            busy={busy} value={c ? "serial" : value.initialize ? "init" : params ? "linked" : "fixed"}
+            busy={busy} value={c && params ? "combined" : c ? "serial" : value.initialize ? "init" : params ? "linked" : "fixed"}
             change={id => change({ ...value, initialize: id === "init",
-              counter: id === "serial" ? c ?? {offset:"",echo:"",algo:"none",start:"0",dest:""} : undefined,
-              parameters: id === "linked" ? params ?? [newParameter()] : undefined,
-              sum: id === "linked" ? value.sum : undefined,
-              join: (id === "fixed" || id === "linked") && value.join })} />
-          {value.initialize && <p>{local("每轮先握手，收到匹配回复后继续。", "每輪先交握，收到相符回覆後繼續。", "Wait for a matching reply at the start of each poll.")}</p>}
+              counter: id === "serial" || id === "combined" ? c ?? {offset:"",echo:"", ...sum} : undefined,
+              branch: id === "init" ? undefined : value.branch, stream: id === "init" ? undefined : value.stream,
+              parameters: id === "linked" || id === "combined" ? params ?? [newParameter()] : undefined,
+              sum: id === "linked" ? c ?? value.sum : undefined,
+              join: id !== "init" && value.join })} />
+          {value.initialize && <>
+            <Entry label={local("每次握手后读取轮数", "每次交握後讀取輪數", "Polls per handshake")} busy={busy}
+              limit={4} value={value.session ?? "1"} change={session => change({...value, session})} />
+            <p>{local("默认每轮握手，最多保持 1024 轮。断开或读取失败后重新握手。","預設每輪交握，最多保持 1024 輪。斷線或讀取失敗後重新交握。","Default 1, maximum 1024. Disconnects and read failures reset the session.")}</p>
+          </>}
           {params && <>
             <p>{local("从本轮较早的报告复制字节。位置从 0 开始，回显可留空，使用时在回复前缀填 ??。", "從本輪較早的報告複製位元組。位置從 0 開始，回顯可留空，使用時在回覆前綴填 ??。", "Copy bytes from earlier reports in this poll. Offsets start at 0. For an optional echo use ?? in the reply prefix.")}</p>
             {params.map((p, n) => {
@@ -251,18 +283,16 @@ function CommandFields({ value, change, channel, busy, slot }: {
               onPress={() => change({...value, parameters: [...params, newParameter()]})}>
               <Plus size={14} />{local("添加参数","新增參數","Add parameter")}
             </Button>
-            <div className="multi-numbers">
+            {!c && <div className="multi-numbers">
               <Choice label={local("校验", "校驗", "Checksum")} options={[["none",noSum()],["sum8","Sum8"],["negSum8","−Sum8"],["xor8","XOR8"]]}
                 value={sum.algo} change={algo => change({...value, sum: {...sum, algo: algo as CounterDraft["algo"]}})} busy={busy} />
               {sum.algo !== "none" && <>
                 <Entry label={local("校验起点", "校驗起點", "Checksum start")} value={sum.start} change={start => change({...value, sum: {...sum,start}})} limit={3} busy={busy} />
                 <Entry label={local("校验字节位置", "校驗位元組位置", "Checksum offset")} value={sum.dest} change={dest => change({...value, sum: {...sum,dest}})} limit={3} busy={busy} />
               </>}
-            </div>
+            </div>}
           </>}
-          {!c && !value.initialize && <Choice busy={busy} label={local("回复处理","回覆處理","Reply handling")}
-            options={[["single", local("独立报告","獨立報告","Separate reports")],["join",local("按报告顺序合并分段","依報告順序合併分段","Join fragments in report order")]]}
-            value={value.join ? "join" : "single"} change={id => change({...value,join:id === "join"})} />}
+          {!value.initialize && <FlowFields {...{busy,slot,value,change}} />}
           {value.join && <p>{local("各段使用相同查询和不同前缀。后续段去除 ID 和前缀，所有字段引用首段。", "各段使用相同查詢和不同前綴。後續段移除 ID 和前綴，所有欄位引用首段。", "Repeat the query with distinct prefixes. Later fragments lose their ID and prefix. Assign fields to the first fragment.")}</p>}
           {c && <>
             <p>{local("位置从报告 ID 的 0 开始，使用十进制。序号每次加 1，255 后回到 0。回显位置在前缀中填 ??。",
@@ -406,7 +436,14 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
             {query.type === "output" ? "HID Output" : "HID Feature"} · {query.bytes.length} B · {query.timeoutMs ?? 500} ms
           </div>
           <code dir="ltr" className="my-2 block select-text break-words whitespace-normal text-xs leading-5">{dump(query.bytes)}</code>
-          {query.initialize && <p className="text-xs">{local("每轮先握手，等待确认回复", "每輪先交握，等待確認回覆", "Start each poll with a handshake and wait for acknowledgement")}</p>}
+          {query.sessionPolls && <p className="text-xs">{local("每次握手后读取轮数","每次交握後讀取輪數","Polls per handshake")} · {query.sessionPolls}</p>}
+          {query.branch && <div className="my-2 text-xs">
+            <p>{local("以下条件成立时使用上方模板，否则使用下方模板","以下條件成立時使用上方範本，否則使用下方範本","Use the template above if true, otherwise use the one below")}</p>
+            <code dir="ltr">#{query.branch.report}[{query.branch.offset}] &amp; {query.branch.mask} = {query.branch.equals}</code>
+            <code dir="ltr" className="block select-text break-words whitespace-normal">{dump(query.branch.otherwise)}</code>
+          </div>}
+          {query.stream && <p className="text-xs">{local("动态分段","動態分段","Variable fragments")} · <code dir="ltr" className="break-all">{JSON.stringify(query.stream)}</code></p>}
+          {query.initialize && !query.sessionPolls && <p className="text-xs">{local("每轮先握手，等待确认回复", "每輪先交握，等待確認回覆", "Start each poll with a handshake and wait for acknowledgement")}</p>}
           {query.parameters?.map(p => <p key={p.offset} className="text-xs">
             {local("动态参数", "動態參數", "Dynamic parameter")} · <bdi dir="ltr">{local("回复", "回覆", "Reply")} #{p.report}[{p.from}] → {local("请求", "請求", "Request")}[{p.offset}]</bdi>
             {p.echo !== undefined && <> · {echoOffset()} #{p.echo}</>}
@@ -466,4 +503,52 @@ export function ConfirmTaskQuery({ profile, enable, busy, cancel, proceed, save,
       </AlertDialog.Container>
     </AlertDialog.Backdrop>
   )
+}
+
+function FlowFields({ busy, slot, value, change }: {
+  busy: boolean; slot: number; value: Command; change: (q: Command) => void
+}) {
+  const b = value.branch, s = value.stream
+  const branch = (patch: Partial<BranchDraft>) => change({ ...value, branch: {
+    report: "0", offset: "", mask: "255", equals: "", otherwise: "", ...b, ...patch,
+  } })
+  const stream = (patch: Partial<StreamDraft>) => change({ ...value, join: false, stream: {
+    index: "", length: "", payload: "", minLength: "", base: "0", end: "", lastMask: "", mode: "count", ...s, ...patch,
+  } })
+  return <>
+    {slot > 0 && <Choice busy={busy} label={local("命令选择", "指令選擇", "Command selection")}
+      options={[["one", local("使用同一模板","使用同一範本","One template")],["branch",local("按前序回复选择","依前序回覆選擇","Choose by earlier reply")]]}
+      value={b ? "branch" : "one"} change={v => v === "branch" ? branch({}) : change({...value, branch: undefined})} />}
+    {b && <>
+      <p>{local("回复字节与掩码按位与后，若等于指定值，使用上方模板。否则使用备用模板。", "回覆位元組與遮罩進行 AND 後，若等於指定值，使用上方範本。否則使用備用範本。", "Use the first template if (reply byte AND mask) equals the value. Otherwise use the alternate template.")}</p>
+      <div className="multi-numbers">
+        <Choice label={local("来源报告","來源報告","Source report")} busy={busy} value={b.report}
+          options={Array.from({length:slot},(_, i) => [String(i), "#" + i])} change={report=>branch({report})} />
+        <Entry busy={busy} label={local("位置","位置","Offset")} limit={3} value={b.offset} change={offset=>branch({offset})} />
+        <Entry busy={busy} label={local("掩码（十进制）","遮罩（十進位）","Mask (decimal)")} limit={3} value={b.mask} change={mask=>branch({mask})} />
+        <Entry busy={busy} label={local("等于（十进制）","等於（十進位）","Equals (decimal)")} limit={3} value={b.equals} change={equals=>branch({equals})} />
+      </div>
+      <TextField isDisabled={busy} value={b.otherwise} onChange={otherwise => branch({ otherwise })}>
+        <Label>{local("备用模板（完整十六进制）","備用範本（完整十六進位）","Alternate template (full hex)")}</Label>
+        <TextArea rows={3} spellCheck={false} maxLength={1024} className="font-mono text-xs" />
+      </TextField>
+    </>}
+    <Choice busy={busy} label={local("回复处理","回覆處理","Reply handling")}
+      options={[["single", local("独立报告","獨立報告","Separate reports")],["join",local("按报告顺序合并分段","依報告順序合併分段","Join fragments in report order")],
+        ["size",local("单包 · 动态长度","單包 · 動態長度","One packet · variable length")],
+        ["count",local("动态分段 · 总段数","動態分段 · 總段數","Variable · fragment count")],["last",local("动态分段 · 结束标志","動態分段 · 結束旗標","Variable · final flag")]]}
+      value={s?.mode ?? (value.join ? "join" : "single")} change={id => id === "size" || id === "count" || id === "last" ? stream({mode:id}) : change({...value,stream:undefined,join:id === "join"})} />
+    {s && <>
+      <p>{local("位置从 0 开始。每段只取有效数据，按段号拼接并保留第一段的头。最多 32 段、合计 256 字节。","位置從 0 開始。每段只取有效資料，依段號拼接並保留第一段的標頭。最多 32 段、合計 256 位元組。","Use zero-based offsets. Join valid payloads in index order after the first header. Up to 32 fragments, 256 bytes total.")}</p>
+      <div className="multi-numbers">
+        {s.mode !== "size" && <><Entry busy={busy} limit={3} label={local("段号位置","段號位置","Index offset")} value={s.index} change={index=>stream({index})} />
+        <Choice busy={busy} label={local("首段编号","首段編號","First index")} value={s.base} options={[["0","0"],["1","1"]]} change={base=>stream({base})} /></>}
+        <Entry busy={busy} limit={3} label={local("有效长度位置","有效長度位置","Length offset")} value={s.length} change={length=>stream({length})} />
+        <Entry busy={busy} limit={3} label={local("数据起点","資料起點","Payload start")} value={s.payload} change={payload=>stream({payload})} />
+        {s.mode !== "size" && <Entry busy={busy} limit={3} label={s.mode === "count" ? local("总段数位置","總段數位置","Count offset") : local("结束标志位置","結束旗標位置","Final flag offset")} value={s.end} change={end=>stream({end})} />}
+        {s.mode === "last" && <Entry busy={busy} limit={3} label={local("结束掩码（十进制）","結束遮罩（十進位）","Final mask (decimal)")} value={s.lastMask} change={lastMask=>stream({lastMask})} />}
+        <Entry busy={busy} limit={3} label={local("合并后最短长度","合併後最短長度","Minimum joined length")} value={s.minLength} change={minLength=>stream({minLength})} />
+      </div>
+    </>}
+  </>
 }

@@ -593,6 +593,7 @@ impl State {
         };
         check_records(&records)?;
         write(&records)?;
+        self.sessions.retain(|_, session| session.product() != pair);
         self.records = records;
         self.pending.remove(&pair);
         self.verified.remove(&id);

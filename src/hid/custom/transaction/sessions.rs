@@ -1,0 +1,95 @@
+//! Only the background poller can own a session. Keep ACK and handle together.
+//! An error drops both, including on unplug, timeout or revoked consent.
+use super::*;
+
+pub(in crate::hid::custom) struct Session {
+    profile: Profile,
+    path: Vec<u8>,
+    release: u16,
+    when: Instant,
+    polls: u16,
+    ack: Vec<u8>,
+    device: hidapi::HidDevice,
+}
+impl Session {
+    pub(in crate::hid::custom) fn product(&self) -> Product {
+        self.profile.ids()
+    }
+}
+
+impl Record {
+    pub(in crate::hid::custom) fn poll_session(
+        &self,
+        api: &HidApi,
+        info: &DeviceInfo,
+        desc: &Descriptor,
+        deadline: Instant,
+        old: Option<Session>,
+    ) -> Result<Device> {
+        let p = &self.profile;
+        let limit = p.layout().session_polls().ok_or(MISMATCH)?;
+        let _guard = profile_policy::pause(p.ids())?;
+        let path = info.path().to_bytes();
+        let previous = old.filter(|s| {
+            s.profile == *p
+                && s.path == path
+                && s.release == desc.release
+                && s.polls < limit
+                && s.when.elapsed() <= Duration::from_secs(u64::from(p.interval_sec) * 2 + 5)
+        });
+        let mut transport = Usb {
+            api,
+            info,
+            desc,
+            deadline,
+            device: None,
+        };
+        let (ack, polls) = match previous {
+            Some(s) => {
+                // Discard queued input from between polls before sending a new
+                // request. A continuously busy queue cannot prove freshness.
+                let mut buf = [0u8; 256];
+                for n in 0..=64 {
+                    if Instant::now() >= deadline {
+                        return Err(TIMEOUT.into());
+                    }
+                    if s.device.read_timeout(&mut buf, 0).map_err(|_| MISMATCH)? == 0 {
+                        break;
+                    }
+                    if n == 64 {
+                        return Err(MISMATCH.into());
+                    }
+                }
+                transport.device = Some(s.device);
+                (Some(s.ack), s.polls)
+            }
+            None => (None, 0),
+        };
+        let frames = p.read_round(
+            &Capabilities::from_descriptor(desc, true),
+            &mut transport,
+            deadline,
+            || !blocked(info) && info.release_number() == desc.release && self.current(),
+            ack.as_deref().map(|a| (a, polls)),
+        )?;
+        let d = p.decode_set(&self.id, &frames)?;
+        if polls + 1 < limit && d.connected && Instant::now() < deadline {
+            let next = Session {
+                profile: p.clone(),
+                path: path.to_vec(),
+                release: desc.release,
+                when: Instant::now(),
+                polls: polls + 1,
+                ack: frames[0].clone(),
+                device: transport.device.ok_or(MISMATCH)?,
+            };
+            with_state(|s| {
+                if s.records.contains(self) {
+                    s.sessions.insert(self.id.clone(), next);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(d)
+    }
+}

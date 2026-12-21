@@ -160,3 +160,135 @@ pub(crate) fn solve_dynamic(data: &Value) -> Value {
         "batteries":[{"name":"p1","report":1,"offset":d["length"].as_u64().unwrap()-1,"mask":65535,"min":0,"max":max,"encoding":encoding,"charge":flag(2)},
         {"name":"p2","report":1,"offset":bars,"mask":255,"min":0,"max":5,"scale":"bars","charge":flag(3)}]}})
 }
+
+// This test client only receives the public tool response.
+pub(crate) fn solve_session(data: &Value) -> Value {
+    let d = &data["descriptor"]["reports"][0];
+    let flow = data["analysis"]["flows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["sessionParameters"][0].is_object())
+        .unwrap();
+    let token = &flow["sessionParameters"][0];
+    let seq = &flow["counters"][0];
+    let decision = &flow["branches"][0];
+    let stream = &flow["fragments"][0];
+    let first = &data["samples"][0]["rows"];
+    let at = flow["request"][1].as_u64().unwrap() as usize;
+    let req = &first[at];
+    let mut other = req[3].clone();
+    let pos = decision["alternate"][1].as_u64().unwrap() as usize;
+    let selector = decision["selector"].as_u64().unwrap() as usize;
+    other[selector] = first[pos][3][selector].clone();
+    let serial = seq["offset"].as_u64().unwrap() as usize;
+    let echo = seq["echoes"][0].as_u64().unwrap() as usize;
+    let index = stream["index"].as_u64().unwrap() as usize;
+    let base = stream["base"].as_u64().unwrap();
+    let mut observations = vec![];
+    let mut sends = vec![];
+    for t in data["samples"].as_array().unwrap() {
+        let refs = t["label"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .map(|v| {
+                v.split('=')
+                    .nth(1)
+                    .unwrap()
+                    .split(['%', '/'])
+                    .next()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let rows = t["rows"].as_array().unwrap();
+        for (n, row) in rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r[1] == req[1] && r[2] == false)
+        {
+            sends.push(&row[3]);
+            let mut packets = rows[n + 1..]
+                .iter()
+                .take_while(|r| r[2] == true)
+                .filter(|r| r[3][echo] == row[3][serial])
+                .map(|r| &r[3])
+                .collect::<Vec<_>>();
+            packets.sort_by_key(|p| p[index].as_u64().unwrap());
+            assert_eq!(packets[0][index], base);
+            observations.push((refs.clone(), packets));
+        }
+    }
+    let end = req[3].as_array().unwrap().len() - 1;
+    let start = (0..end)
+        .find(|&i| {
+            sends.iter().all(|q| {
+                q.as_array().unwrap()[i..end]
+                    .iter()
+                    .map(|x| x.as_u64().unwrap())
+                    .sum::<u64>()
+                    % 256
+                    == q[end]
+            })
+        })
+        .unwrap();
+    other[end] = json!(
+        other.as_array().unwrap()[start..end]
+            .iter()
+            .map(|x| x.as_u64().unwrap())
+            .sum::<u64>()
+            % 256
+    );
+    let len = d["length"].as_u64().unwrap() as usize;
+    let (length, payload, fields) = (1..len)
+        .flat_map(|n| (n + 1..len).map(move |p| (n, p)))
+        .find_map(|(n, p)| {
+            let joined = observations
+                .iter()
+                .map(|(refs, parts)| {
+                    let mut flat = vec![];
+                    for part in parts {
+                        let size = part[n].as_u64()? as usize;
+                        if size == 0 {
+                            return None;
+                        }
+                        flat.extend_from_slice(part.as_array()?.get(p..p + size)?);
+                    }
+                    Some((refs, flat))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let fields = (0..4)
+                .map(|key| {
+                    (0..joined[0].1.len())
+                        .find(|&i| {
+                            joined
+                                .iter()
+                                .all(|(refs, flat)| flat.get(i) == Some(&json!(refs[key])))
+                        })
+                        .map(|i| i + p)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some((n, p, fields))
+        })
+        .unwrap();
+    let mut spec = json!({"index":index,"base":base,"length":length,"payload":payload,"minLength":fields.iter().max().unwrap()+1});
+    if stream["countOffsets"][0].is_number() {
+        spec["count"] = stream["countOffsets"][0].clone()
+    } else {
+        spec["last"] = stream["endFlags"][0]["last"].clone();
+        spec["lastMask"] = stream["endFlags"][0]["lastMask"].clone()
+    }
+    let q = json!({"type":req[1],"bytes":req[3],"timeoutMs":400,"stream":spec,
+        "branch":{"report":1,"offset":decision["previousOffset"],"equals":decision["equals"],"mask":decision["mask"],"otherwise":other},
+        "parameters":[{"report":0,"from":token["fromFirstReply"][0],"offset":token["offset"],"echo":token["echoes"][0]}],
+        "sequence":{"offset":serial,"echo":echo,"checksum":{"type":"sum8","start":start,"offset":end}}});
+    json!({"kind":"other","intervalSec":30,"name":"Session field test","source":{
+        "type":"input","reportId":d["reportId"],"length":len,"vid":d["vid"],"pid":d["pid"],"usagePage":d["usagePage"],"usage":d["usage"],
+        "prefix":[first[1][3][1]],"query":{"type":first[0][1],"bytes":first[0][3],"timeoutMs":400,"initialize":true,"sessionPolls":4},
+        "reports":[{"type":"input","length":len,"reportId":d["reportId"],"prefix":[first[at-1][3][1]],"query":{"type":first[at-2][1],"bytes":first[at-2][3],"timeoutMs":400}},
+        {"type":"input","length":len,"reportId":d["reportId"],"prefix":[first[at+1][3][1],0,0],"prefixMask":[255,0,0],"query":q}],
+        "batteries":[{"name":"p1","report":2,"offset":fields[0],"min":0,"max":100,"mask":255,"charge":{"offset":fields[2],"mask":1}},
+            {"name":"p2","report":2,"offset":fields[1],"min":0,"max":5,"mask":255,"scale":"bars","charge":{"offset":fields[3],"mask":1}}]}})
+}

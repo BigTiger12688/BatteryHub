@@ -7,16 +7,17 @@ pub(in crate::assist) struct CycleLab {
     seed: [u8; 24],
     pid: u16,
     dynamic: bool,
+    session: bool,
 }
 
 impl Task {
     pub(in crate::assist) fn cycle_lab(&mut self, args: &Value) -> Result<Value> {
-        let dynamic = self.draft.notes.trim() == "/dynamicLab" || args["mode"] == "dynamic";
-        if self
-            .cycle_lab
-            .as_ref()
-            .is_some_and(|lab| lab.dynamic != dynamic && args.get("profile").is_none())
-        {
+        let session = self.draft.notes.trim() == "/sessionLab" || args["mode"] == "session";
+        let dynamic =
+            !session && (self.draft.notes.trim() == "/dynamicLab" || args["mode"] == "dynamic");
+        if self.cycle_lab.as_ref().is_some_and(|lab| {
+            (lab.session != session || lab.dynamic != dynamic) && args.get("profile").is_none()
+        }) {
             self.cycle_lab = None;
         }
         if self.cycle_lab.is_none() {
@@ -31,7 +32,12 @@ impl Task {
             } else {
                 0xabcd
             };
-            self.cycle_lab = Some(CycleLab { seed, pid, dynamic });
+            self.cycle_lab = Some(CycleLab {
+                seed,
+                pid,
+                dynamic,
+                session,
+            });
         }
         let lab = self.cycle_lab.as_ref().unwrap();
         match args.get("profile") {
@@ -47,12 +53,15 @@ impl CycleLab {
         json!({"vid":4660,"pid":self.pid,"reports":[{
             "vid":4660,"pid":self.pid,"usagePage":65296,"usage":5,"type":"input",
             "reportId":1+s[0]%90,"length":12,"outputIds":[101+s[1]%60],"outputLength":4,
-            "featureIds":[171+s[2]%60],"featureLength":4
+            "featureIds":[171+s[2]%60],"featureLength":if self.session {6}else{4}
         }]})
     }
 
     fn trace(&self, seq: usize, (level, bars, a, b): (u8, u8, bool, bool), rounds: usize) -> Value {
         let s = &self.seed;
+        if self.session {
+            return self.session_trace(seq, (level, bars, a, b), rounds == 1);
+        }
         if self.dynamic {
             return self.dynamic_trace(seq, (level, bars, a, b), rounds);
         }
@@ -236,7 +245,7 @@ impl CycleLab {
             })
             .collect::<Vec<_>>();
         json!({"synthetic":true,"hardwareRead":false,"descriptor":self.target(),
-            "mode":if self.dynamic {"dynamic"} else {"fixed"},
+            "mode":if self.session {"session"} else if self.dynamic {"dynamic"} else {"fixed"},
             "instructions":"Synthetic only. rows = [ms,kind,incoming,decimal octets including ID]. Infer a profile with kind other and parts p1 then p2. Match their original units and independent charging states. Submit only to cycleLab with profile. Do not call propose, test or live tools.",
             "samples":samples,"analysis":analysis})
     }
@@ -264,6 +273,39 @@ impl CycleLab {
             .enumerate()
             .map(|(i, c)| self.trace(20 + i, c, 1))
             .collect::<Vec<_>>();
+        if self.session {
+            let mut matched = 0;
+            let mut complete = 0;
+            let mut failures = std::collections::BTreeMap::new();
+            for t in &hidden {
+                let mut r = Report::default();
+                r.usb(&p, std::slice::from_ref(t))?;
+                let result = r.finish("synthetic");
+                for (key, v) in result["incompleteReasons"].as_object().unwrap() {
+                    *failures.entry(key.clone()).or_insert(0) += v.as_u64().unwrap();
+                }
+                let rows = result["results"].as_array().unwrap();
+                complete += rows.len();
+                if rows.len() == 4
+                    && rows.iter().enumerate().all(|(i, row)| {
+                        row["resumed"] == (i != 0)
+                            && row["checks"]["matched"] == 4
+                            && row["checks"]["conflicts"] == json!([])
+                    })
+                {
+                    matched += 1;
+                }
+            }
+            let q = &src["reports"][1]["query"];
+            let shape = q["sequence"].is_object()
+                && q["branch"].is_object()
+                && q["stream"].is_object()
+                && q["parameters"].is_array();
+            return Ok(
+                json!({"synthetic":true,"hardwareRead":false,"cases":cases,"matched":matched,"complete":complete,
+                "passed":shape && matched==cases && failures.is_empty(),"incompleteReasons":failures}),
+            );
+        }
         let mut report = Report::default();
         report.usb(&p, &hidden)?;
         let result = report.finish("synthetic");
@@ -287,5 +329,105 @@ impl CycleLab {
             "passed":shape && matched==cases && result["queriesPerCycle"]==expected && result["incomplete"]==0,
             "complete":result["total"],"incompleteReasons":result["incompleteReasons"]}),
         )
+    }
+}
+
+impl CycleLab {
+    // The synthetic endpoint generates wire bytes independently of request()
+    // and Fragments. Each trace is a separate connection.
+    fn session_trace(
+        &self,
+        seq: usize,
+        (level, bars, a, b): (u8, u8, bool, bool),
+        hidden: bool,
+    ) -> Value {
+        let s = &self.seed;
+        let id = 1 + s[0] % 90;
+        let out = 101 + s[1] % 60;
+        let feature = 171 + s[2] % 60;
+        let token = s[3].wrapping_add((seq as u8).wrapping_mul(37));
+        let mut events = vec![];
+        let mut emit = |ms: usize, kind: &str, bytes: &[u8]| {
+            let hex = bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            events.push(json!({"ms":ms,"incoming":kind=="input","kind":kind,"hex":hex}));
+        };
+        let mut ack = [0x5a; 12];
+        ack[0] = id;
+        ack[1] = s[4];
+        ack[2 + s[5] as usize % 10] = token;
+        emit(0, "output", &[out, s[6], 0, 0]);
+        emit(12, "input", &ack);
+        let base = s[7] & 1;
+        for round in 0..4 {
+            let ms = round * 3000 + 42;
+            let choice = (round + seq + usize::from(s[8])).is_multiple_of(2);
+            let serial = 254u8.wrapping_add(round as u8);
+            emit(ms, "output", &[out, s[6].wrapping_add(1), 0, 0]);
+            let mut status = [0x88; 12];
+            status[0] = id;
+            status[1] = s[4].wrapping_add(1);
+            status[2 + s[9] as usize % 10] = u8::from(choice) << (s[10] % 8);
+            emit(ms + 8, "input", &status);
+            let op = s[11].wrapping_add(u8::from(choice));
+            let sum = op
+                .wrapping_add(token)
+                .wrapping_add(serial)
+                .wrapping_add(s[16]);
+            let mut cmd = [feature, op, token, serial, s[16], sum];
+            if s[17] & 1 == 1 {
+                cmd.swap(1, 4);
+            }
+            if s[12] & 1 == 1 {
+                cmd.swap(2, 3)
+            }
+            emit(ms + 20, "feature", &cmd);
+            let mut payload = vec![level, bars, u8::from(a), u8::from(b)];
+            payload.rotate_left(s[13] as usize % 4);
+            // Vary both logical size and transfer size. HID padding must
+            // never become part of the battery value.
+            if (round + seq).is_multiple_of(2) {
+                payload.push(0xfe)
+            }
+            let count = 1 + (seq + round + s[14] as usize) % 4;
+            let make = |index: usize| {
+                let mut reply = [0xcc; 12];
+                reply[..4].copy_from_slice(&[id, s[4].wrapping_add(2), serial, token]);
+                reply[4] = index as u8 + base;
+                reply[5] = if s[15] & 1 == 0 {
+                    count as u8
+                } else {
+                    u8::from(index + 1 == count) << 7
+                };
+                let start = index * payload.len() / count;
+                let end = (index + 1) * payload.len() / count;
+                reply[6] = (end - start) as u8;
+                reply[7..7 + end - start].copy_from_slice(&payload[start..end]);
+                reply
+            };
+            if hidden || round > 0 {
+                let mut stale = make(0);
+                stale[2] = serial.wrapping_sub(1);
+                stale[7] ^= 255;
+                emit(ms + 28, "input", &stale);
+            }
+            for n in 0..count {
+                let index = if (round + usize::from(hidden)).is_multiple_of(2) {
+                    n
+                } else {
+                    count - n - 1
+                };
+                emit(ms + 34 + n * 6, "input", &make(index));
+            }
+        }
+        let label = format!(
+            "p1={level}% p2={bars}/5 p1.charge={} p2.charge={}",
+            u8::from(a),
+            u8::from(b)
+        );
+        json!({"seq":seq,"events":events,"label":label})
     }
 }

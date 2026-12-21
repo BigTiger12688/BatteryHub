@@ -532,6 +532,15 @@ impl Layout {
                 referenced: false,
             })
             .collect::<Vec<_>>();
+        for (i, slot) in used.iter_mut().enumerate() {
+            if let Some(s) = self.stream_at(i) {
+                slot.bytes.resize(s.min_length, 0);
+                slot.start = s.payload;
+            }
+        }
+        if self.session_polls().is_some() {
+            used[0].bytes.clear();
+        }
         for slot in self.control_slots() {
             used[slot].referenced = true;
         }
@@ -577,9 +586,13 @@ impl Layout {
         if packets.len() != self.reports.len() + 1 {
             return Err("本次收到的报告数量与配置不符".into());
         }
-        for ((id, length, prefix, mask), packet) in self.headers().zip(packets) {
+        for (i, ((id, length, prefix, mask), packet)) in self.headers().zip(packets).enumerate() {
             let packet = packet.as_ref();
-            if packet.len() != usize::from(length)
+            if !self
+                .stream_at(i)
+                .map_or(packet.len() == usize::from(length), |s| {
+                    (s.min_length..=256).contains(&packet.len())
+                })
                 || packet.first() != Some(&id)
                 || !prefix_matches(&packet[1..], prefix, mask)
             {

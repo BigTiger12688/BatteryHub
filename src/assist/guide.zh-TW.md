@@ -12,9 +12,15 @@
 
 **遞增序號查詢**。僅適用於每次加 1、255 後回到 0 且回覆原樣帶回序號的唯讀協定。先檢查 live.usb.analysis.sequences。AI 提交需在同一段紀錄中連續觀察三組相符的請求和回覆。識別遞增規律後仍需獨立核對指令用途。禁止試送、猜測或自動批准。協定不明或需要驗證身分時停止。
 
-query.bytes 使用第一組完整請求。query.sequence.offset 是請求序號位置（至少 2），echo 是回覆中原樣傳回序號的位置，須在前綴中標為 ??。報告 ID 的位置為 0。選用的 query.sequence.checksum 包含 type（sum8、negSum8 或 xor8）、start 和 offset。從 start 算到校驗位元組 offset 之前，範圍須包含序號，結果取低 8 位元。範本校驗必須正確。同一設定僅允許一種遞增指令，重新啟動後從範本重新計數。
+query.bytes 使用第一組完整請求。query.sequence.offset 是請求序號位置（至少 2），echo 是回覆中原樣傳回序號的位置，須在前綴中標為 ??。報告 ID 的位置為 0。選用的 query.sequence.checksum 包含 type（sum8、negSum8 或 xor8）、start 和 offset。從 start 算到校驗位元組 offset 之前，範圍須包含序號，結果取低 8 位元。範本校驗必須正確。重新啟動後從範本重新計數。
 
-已確認唯讀的交握可在第一條固定指令設 query.initialize=true，每輪等待相符確認。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [擷取序號,事件索引] 線索。核對全部變動位元組和 checksumCandidates，不要猜測。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多複製 8 位元組。report 是前序實體報告編號，from 是位元組位置（ID 在 0，from 至少 1），請求目標 offset 至少 2。選用的 echo 必須在所有對應回覆前綴設為萬用字元。選用的 query.checksum 格式同序號校驗，涵蓋全部參數。不可混用 sequence 或被動報告。AI 提交須有 USB 觀察證據，每個參數在完整輪次中至少有三種不同取值，其中一輪與整個範本相符。重播檢查 parameterMismatch。
+已確認唯讀的交握可在第一條固定指令設 query.initialize=true，預設每輪等待相符確認。查看 analysis.dependencies，其中 sourceRequest、request、copies[].sources[].reply 和 replyHeaders 是 [擷取序號,事件索引] 線索。核對全部變動位元組和 checksumCandidates，不要猜測。query.parameters=[{"report":0,"from":3,"offset":2,"echo":2}] 最多複製 8 位元組。report 是前序實體報告編號，from 是位元組位置（ID 在 0，from 至少 1），請求目標 offset 至少 2。選用的 echo 必須在所有對應回覆前綴設為萬用字元。選用的 query.checksum 格式同序號校驗，涵蓋全部參數。不可混用被動報告。AI 提交須有 USB 觀察證據，每個參數在完整輪次中至少有三種不同取值，其中一輪與整個範本相符。重播檢查 parameterMismatch。
+
+**跨輪工作階段**。analysis.flows 提供線索。每次連線從交握開始，連續擷取多輪。僅在 initialize 上設定 query.sessionPolls（2 至 1024，含首輪），記憶體僅保留連線和確認回覆，每輪重新讀取電量。重新連線、失敗或到期後重新交握並重設序號。兩輪工作階段需驗證兩組獨立的連續讀數。sequence 和 parameters 可同時使用，寫入位置及回顯位置分別錯開，全部替換後僅用 sequence.checksum 校驗。
+
+**條件查詢**。query.branch={"report":1,"offset":4,"mask":8,"equals":8,"otherwise":[…]} 表示先前回覆的對應位元組與 mask 進行 AND 後等於 equals 時使用 bytes，否則使用完整備用範本。兩者報告 ID、長度、起始序號相同，至少一個固定位元組不同。兩條路徑各驗證至少兩輪，重播核對續讀和分支。
+
+**動態分段**。Input 查詢用 query.stream 代替 join。單包變長只填 length、payload 和 minLength。多段時 index、length、count 分別是段號、當段有效資料長度、總段數的位元組位置。也可將 count 換成結束旗標位置 last 和單位元遮罩 lastMask。base 為首段編號 0 或 1，payload 為資料起點，minLength 為合併後最短長度。保留首段標頭，按段號拼接有效資料。欄位放在標頭之後、最短長度以內。最多 32 段，合計 256 位元組。USB 觀察重播用原始紀錄，手動重播每個 stream 傳一份合併結果。不可補齊缺段或拼接不同工作階段。
 
 分段 Input 回覆按邏輯順序設定完全相同的 query，設 join=true，前綴互斥。首段保留全部位元組，後續段去掉 ID 和前綴再附加，欄位引用首段編號。抵達順序可變，重播仍按設定順序傳各實體封包。跨段多位元組欄位用獨立讀數核對位元組順序。
 
@@ -22,7 +28,7 @@ validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣
 
 多條固定查詢先看 analysis.cycles。requests 為 [擷取序號,從零開始的事件索引]，groupIndices 按步驟關聯 analysis.groups。結合對照排查其他順序和省略的事件，重複本身不能證明用途。按設定首次出現順序傳送，同一命令可共用多份回覆。開啟 USB 觀察時至少要有兩輪完整紀錄，每輪限同一段擷取，中間不得插入其他命令。單輪 spanMs 和不同命令的 timeoutMs 總和均不得超過 1400 毫秒。核對重播的 queriesPerCycle、requests 和 incompleteReasons，禁止跨輪拼接。混合主動與被動報告需單獨核對。
 
-若 inspect.notes 僅為 /cycleLab 或 /dynamicLab 或使用者明確要求這項模擬，只用 cycleLab。傳 {} 取得隨機樣本，根據模擬對照推斷命令和各部件欄位，再向 cycleLab 傳 {profile} 做隱藏測試。回報 matched/cases 和 passed。禁止將模擬資料用於實機，禁止呼叫 propose 或 test。
+若 inspect.notes 僅為 /cycleLab、/dynamicLab 或 /sessionLab 或使用者明確要求這項模擬，只用 cycleLab。傳 {} 取得隨機樣本，根據模擬對照推斷命令和各部件欄位，再向 cycleLab 傳 {profile} 做隱藏測試。回報 matched/cases 和 passed。禁止將模擬資料用於實機，禁止呼叫 propose 或 test。
 
 1. 先用現有的 inspect 資料，視需要查詢 status 和 schema。先看 notes 中的協定依據和去識別化範例，再核對 candidate、evidence 和 tested。已有候選或試讀時先複核，避免重複提交。保留 componentKind、components 名稱及順序，可在同一個 HID 介面上組合 1 到 8 個部件。通用 ruleExample 只示範格式。
 2. 有真實百分比參考才用 compare，有歧義時查 candidates。每個部件須有可信的協定依據，或至少兩次不同參考值唯一吻合。優先照用 compare.profile。缺樣本時可用一次 sample，不傳參考值。它只傳回篩選過的百分比候選，diff 只表示變化。單次吻合不夠。index 從最新 sample.fields 的 0 開始。index 和 compose 只適用於已確認的百分比欄位。

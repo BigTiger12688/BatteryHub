@@ -32,6 +32,9 @@ export type Endpoint = { vid: number; pid: number; usagePage: number; usage: num
 export type Report = Endpoint & { type: Mode; reportId: number; length: number }
 export type Sequence = { offset: number; echo: number; checksum?: {type: "sum8" | "negSum8" | "xor8"; start: number; offset: number} }
 export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number; sequence?: Sequence
+  sessionPolls?: number
+  branch?: { report: number; offset: number; mask: number; equals: number; otherwise: number[] }
+  stream?: { index?: number; length: number; payload: number; minLength: number; base?: number; count?: number; last?: number; lastMask?: number }
   initialize?: boolean; join?: boolean; checksum?: Sequence["checksum"]
   parameters?: { report: number; from: number; offset: number; echo?: number }[]
 }
@@ -252,10 +255,11 @@ export function checkParts(source: MultiLayout) {
   if (reports.some((r) => r.prefix.length + (r.query?.initialize ? 0 : 1) >= r.length))
     throw Error(t("固定前缀最多 16 字节，不能覆盖电量字节"))
   const referenced = new Set<number>()
-  const lengths = reports.map(r => r.length)
+  const lengths = reports.map(r => r.query?.sessionPolls ? 0 : r.query?.stream?.minLength ?? r.length)
   fragmentMap(reports).forEach((dest, i) => {
     const q = reports[i].query
     if (q?.initialize) referenced.add(i)
+    if (q?.branch) referenced.add(q.branch.report)
     q?.parameters?.forEach(p => referenced.add(p.report))
     if (dest !== i) {
       lengths[dest] += reports[i].length - reports[i].prefix.length - 1
@@ -276,7 +280,7 @@ export function checkParts(source: MultiLayout) {
       if (!r) throw Error(label + " · " + local("请选择有效的报告", "請選擇有效的報告", "Select an available report"))
       referenced.add(report)
       const field = label + " · " + type + (reports.length > 1 ? " · #" + report : "")
-      if (index >= lengths[report] || index <= r.prefix.length)
+      if (index >= lengths[report] || index < (r.query?.stream?.payload ?? r.prefix.length + 1))
         throw Error(
           field +
             " · " +
@@ -388,7 +392,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
     const r = reports[index]
     if (
       !/^(?:[a-f\d]{2})+$/i.test(text) ||
-      data.length !== r.length ||
+      (r.query?.stream ? data.length < r.query.stream.minLength || data.length > 256 : data.length !== r.length) ||
       data[0] !== r.reportId ||
       !matchesPrefix(r, data)
     )

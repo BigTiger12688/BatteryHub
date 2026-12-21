@@ -505,6 +505,26 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
+        "会话轮数须为 2 至 1024 且只能配置在初始化握手上" => (
+            "session_polls",
+            "Set sessionPolls only on the first initialize command. Use 2 to 1024.",
+        ),
+        "动态分段需要独立的 Input 查询和有效的序号、长度及结束标记" => (
+            "stream",
+            "Use an independent Input query with length and payload offsets. For fragments supply index and either count or last with lastMask.",
+        ),
+        "条件分支须读取前序回复，备选查询需保留报告 ID、长度和序号起点，并至少改变一个固定命令字节" => {
+            (
+                "branch",
+                "Select by an earlier reply. Keep the same ID, length and initial counter. Change a fixed command byte in otherwise.",
+            )
+        }
+        "请采集完整会话并验证续读、递增序号及每条条件分支，每条分支至少出现两次。" => {
+            (
+                "flow",
+                "Observe a complete session with continued polls. Verify the counter run and each branch at least twice.",
+            )
+        }
         "动态参数需要至少三组不同取值的完整通信，并包含与模板一致的一轮。" => {
             (
                 "usb_dependencies",
@@ -643,10 +663,10 @@ fn tool_error(error: &str) -> Value {
             "sequence_proof",
             "Require three consecutive exchanges in one authorized trace. Check the first complete request and echoed counters.",
         ),
-        "动态查询需使用单一命令，序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致" => {
+        "序号偏移至少为 2，回显位置须为通配字节，校验值须与模板一致" => {
             (
                 "sequence",
-                "One command, offset >= 2, echo on a skipped prefix byte. Recheck the checksum on the template.",
+                "Counter offset >= 2, echo on a skipped prefix byte. Recheck the checksum on the template.",
             )
         }
         "同一查询的超时必须一致" | "一轮查询的累计等待时间不能超过 1400 毫秒" => {
