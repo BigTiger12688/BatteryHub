@@ -19,7 +19,7 @@ mod rapoo;
 mod receivers;
 mod requests;
 mod safety;
-pub use requests::support_candidates;
+pub use requests::{RequestInterface, request_match, support_candidates};
 mod shared;
 mod sound_pad;
 mod special;

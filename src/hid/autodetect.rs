@@ -55,7 +55,7 @@ fn never(id: Id) -> bool {
                 | (0x1915, 0xAC0B)
         )
 }
-fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
+pub(super) fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
     if never((vid, pid)) {
         return None;
     }

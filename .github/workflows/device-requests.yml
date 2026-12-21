@@ -1,0 +1,67 @@
+name: Device support requests
+on:
+  issues:
+    types: [opened, edited, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-request-${{ github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.sender.type != 'Bot' &&
+       contains(github.event.issue.labels.*.name, 'device-request') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'device-request' || github.event.label.name == 'prepare-patch'))
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the offline classifier against the Windows drivers
+        run: cargo build --locked --example device_request
+      - name: Check request handling without posting
+        run: node --test scripts/device-request.test.mjs
+      - name: Review the request
+        if: github.event.label.name != 'prepare-patch'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {pathToFileURL} = require("node:url")
+            const mod = await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
+            if (context.eventName === "workflow_dispatch") {
+              const result = mod.classify("VID:PID 3547:0411\nif1 FF90:0001 64/64/0")
+              if (result.status !== "listed") throw Error("Unexpected classification")
+              return
+            }
+            await mod.triage({github,context})
+      - name: Prepare a candidate only when a maintainer labels the request
+        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner,repo}=context.repo
+            const {data}=await github.rest.repos.getCollaboratorPermissionLevel({owner,repo,username:context.payload.sender.login})
+            if (!["admin","write","maintain"].includes(data.permission)) throw Error("Maintainer required")
+            const {pathToFileURL}=require("node:url")
+            const mod=await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
+            mod.writeCandidate(context.payload.issue.body)
+      - name: Check that the proposed diff applies without modifying the checkout
+        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        shell: pwsh
+        run: git apply --check candidate.patch
+      - uses: actions/upload-artifact@v4
+        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        with:
+          name: candidate-${{ github.event.issue.number }}
+          path: candidate.patch
+          if-no-files-found: error

@@ -57,7 +57,8 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 1. Right-click the tray icon and choose **Request device support**, or open it from **Custom devices**. [Check existing requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) first. Add your findings to an existing issue for the same model.
 2. Select a device and check the brand, exact model and connection. A receiver name can differ from the device model. Choose **Enter model manually** if it is missing. You do not need a packet capture or AI.
 3. Remove personal information from the name. **Open GitHub draft** sends the displayed fields to GitHub. Review the draft, sign in and submit to publish it. If fields are empty, use **Copy info** and paste into the device info field.
-4. You can also [request device support directly](https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml). Mention whether the vendor app shows battery levels and which parts you want to track. Leave out keys, serial numbers and full logs.
+4. Complete the [request form](https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml) with the source of your readings, what BatteryHub shows and whether you can test. For example, “The vendor app shows 72% left and 60% right. BatteryHub only shows the left earbud.” If there is no reading, describe what you tried. If HID details are missing, give the device type and explain why.
+5. If asked, compare two levels or check what changes when you plug in the charger. Test any proposed profile locally and reply in the issue with your results. Keep raw captures, full logs, serial numbers, addresses and keys private.
 
 ### How can AI capture device reports?
 

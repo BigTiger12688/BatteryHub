@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SONIX: &[(u16, u16, i32)] = &[
+pub(super) const SONIX: &[(u16, u16, i32)] = &[
     (0x05AC, 0x024F, 3),
     (0x0C45, 0xFEFE, 3),
     (0x0C45, 0xFDFD, 3),

@@ -134,6 +134,78 @@ pub fn support_candidates() -> Vec<Candidate> {
     out
 }
 
+/// Numeric descriptor data only. The GitHub classifier does not open hardware.
+#[derive(serde::Deserialize)]
+pub struct RequestInterface {
+    pub iface: i32,
+    pub page: u16,
+    pub usage: u16,
+    pub sizes: (u16, u16, u16),
+}
+
+/// A layout is evidence for triage, never permission to poll a new receiver.
+pub fn request_match(
+    vid: u16,
+    pid: u16,
+    layouts: &[RequestInterface],
+) -> (&'static str, Vec<&'static str>) {
+    let plain = |status| (status, vec![]);
+    if matches!(vid, 0 | 0xffff) || matches!(pid, 0 | 0xffff) || layouts.is_empty() {
+        return plain("needs-info");
+    }
+    if matches!((vid, pid), (0x3547, 0x0412) | (0x1915, 0xac0b)) {
+        return plain("needs-review");
+    }
+    if super::matched(vid, pid) {
+        return plain("listed");
+    }
+    let keyboard = layouts.iter().any(|c| (c.page, c.usage) == (1, 6));
+    let mut tables = BTreeSet::new();
+    let mut families = BTreeSet::new();
+    for c in layouts {
+        let usage = (c.page, c.usage);
+        if usage == (0xff60, 0x61)
+            && c.sizes == (33, 33, 0)
+            && super::boards::SONIX.iter().any(|row| row.0 == vid)
+        {
+            tables.insert("SONiX");
+        }
+        if matches!(usage, (0xff02 | 0xff04, 2))
+            && matches!(c.sizes, (20..=1024, 20..=1024, _))
+            && matches!(vid, 0x3554 | 0x41e4)
+        {
+            tables.insert("BY");
+        }
+        if let Some(name) = super::autodetect::family((vid, pid), c.iface, usage, c.sizes) {
+            families.insert(name);
+        }
+    }
+    if !tables.is_empty() {
+        let status = if keyboard && tables.len() == 1 && families.is_empty() {
+            "pid-add"
+        } else {
+            "needs-review"
+        };
+        return (status, tables.into_iter().chain(families).collect());
+    }
+    if vid == 0x046d {
+        return ("vendor", vec!["Logitech HID++"]);
+    }
+    if vid == 0x3434
+        && layouts
+            .iter()
+            .any(|c| matches!((c.page, c.usage), (0xff60, 0x61) | (0xff0a, 1)))
+    {
+        return ("vendor", vec!["Keychron"]);
+    }
+    let status = match families.len() {
+        0 => "needs-capture",
+        1 => "auto-detect",
+        _ => "needs-review",
+    };
+    (status, families.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

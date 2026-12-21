@@ -12,6 +12,9 @@ body:
 
         **每次申请一个型号。** 右键点击 BatteryHub 托盘图标，选择「申请设备支持」可自动填写。也可直接在这里填写型号与连接方式。如果只显示通用接收器名称，请改为设备上的实际型号。
 
+        [How to help verify a device / 如何协助实测](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md)
+        A bot checks the device info and suggests next steps. 机器人会核对设备信息并提示下一步。
+
         This issue is public. Remove personal names, serial numbers, addresses and keys. Do not attach raw captures or full logs.
         提交后公开可见。请移除个人姓名、序列号、地址及密钥，不要上传原始抓包或完整日志。
   - type: input
@@ -32,11 +35,47 @@ body:
     id: info
     attributes:
       label: "BatteryHub device info / 设备信息"
-      description: "If empty, use Copy info in BatteryHub and paste here. Skip if unavailable. 留空时可用软件中的「复制信息」粘贴，没有设备信息也能提交。"
+      description: |
+        Paste **Copy info** from the app if this field is empty. Include the VID:PID and HID lines if available.
+        If the app shows only a version, give the device type and explain why the identifiers are unavailable (for example, Bluetooth headphones missing from the list).
+        若未预填，请粘贴软件中「复制信息」的内容，保留可用的 VID:PID 和 HID 接口信息。
+        如果只有版本号，请补充设备类型及未识别的情况，例如「蓝牙耳机已配对，列表中找不到」。
       render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: reference
+    attributes:
+      label: "Where can you see the battery level? / 在哪里能看到电量？"
+      multiple: true
+      options:
+        - "Windows"
+        - "Vendor app or website / 厂商软件或网页"
+        - "Device screen or LEDs / 设备屏幕或指示灯"
+        - "Another tool / 其他工具"
+        - "No reading found / 暂未找到"
+    validations:
+      required: true
   - type: textarea
     id: details
     attributes:
-      label: "What should BatteryHub show? / 希望显示哪些电量？"
-      description: "Which parts have batteries? Can Windows or the vendor app show the charge? Include a public product or software link if available. 请说明有哪些电池、系统或厂商软件能否显示电量，可附产品或厂商软件的公开链接。"
-      placeholder: "Left earbud, right earbud, case / 左耳、右耳和充电盒"
+      label: "Readings and symptoms / 对照读数与实际表现"
+      description: |
+        Which parts have batteries? What does BatteryHub show? Include the reference app name and a reading if available. If no reading is available, describe what you tried. A public product or software link helps.
+        哪些部件有电池？BatteryHub 显示什么？请提供可对照的软件名和实际读数。没有参考读数时写明尝试过的方法，可附产品或厂商软件公开链接。
+      placeholder: |
+        Vendor app shows L 72%, R 60%, case 3/4 bars. BatteryHub only shows L.
+        厂商软件显示左耳 72%、右耳 60%、充电盒 3/4 格，BatteryHub 只显示左耳。
+    validations:
+      required: true
+  - type: dropdown
+    id: testing
+    attributes:
+      label: "Can you test on the device? / 你能用实物协助验证吗？"
+      description: "Testing is voluntary. A maintainer may ask for a second reading or a local trial. 协助测试完全自愿，可能需要补充不同状态的读数或在本机试读。"
+      options:
+        - "Yes, I can try a profile and compare readings / 可以试用配置并对照读数"
+        - "I can provide observations only / 只能补充读数或现象"
+        - "Not available / 暂时无法协助"
+    validations:
+      required: true

@@ -5,6 +5,7 @@ import { action } from "./model"
 import { t, localizeMessage } from "./i18n"
 import { Choice } from "./Settings"
 import { copy } from "./clipboard"
+import { deviceKinds, kindHint } from "./PartsPicker"
 
 type Candidate = { model: string; connection: string; ids: string; info: string; suggested: boolean }
 
@@ -19,10 +20,16 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
   const [copied, mark] = useState(false)
   const [error, warn] = useState("")
   const device = rows[Number(selected)]
-  const info = device?.info ?? "BatteryHub " + version + " · Windows"
+  const [kind, setKind] = useState<string | null>(null)
+  const category = kind ?? kindHint(model)
+  const info = device?.ids
+    ? device.info
+    : ["BatteryHub " + version + " · Windows", "Type: " + category,
+        device ? "Bluetooth device without HID metadata" : "Manual entry · HID metadata unavailable"].join("\n")
   function choose(key: string, options: Candidate[]) {
     const item = options[Number(key)]
     select(key)
+    setKind(null)
     edit(item?.model.slice(0, 64).replace(/[\uD800-\uDBFF]$/, "") ?? "")
     connect(item?.connection ?? "Other")
     warn("")
@@ -40,7 +47,7 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
       .finally(() => { if (!closed) load(false) })
     return () => { closed = true }
   }, [scan, preferred])
-  useEffect(() => { mark(false) }, [model, connection, selected])
+  useEffect(() => { mark(false) }, [model, connection, selected, info])
   async function run(type: "copy" | "requestDraft" | "requestList") {
     warn("")
     work(true)
@@ -95,6 +102,13 @@ export function DeviceRequest({ version, preferred, close }: { version: string; 
                     options={[["Other",t("其他")],["Bluetooth","Bluetooth"],["2.4 GHz","2.4 GHz"],["USB HID","USB HID"]]} />
                 </div>
               </div>
+              {!device?.ids && !loading && (
+                <div>
+                  <div className="mb-2 text-sm font-medium">{t("设备类型")}</div>
+                  <Choice wide label={t("设备类型")} value={category} set={setKind}
+                    options={deviceKinds().map(([key, name]) => [key, name])} />
+                </div>
+              )}
               <div className="rounded-xl bg-surface-secondary p-3">
                 <pre dir="ltr" className="max-h-36 select-text overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-5">{info}</pre>
               </div>
