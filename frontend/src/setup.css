@@ -54,7 +54,19 @@
 .license-link:hover { text-decoration: underline }
 .installer .license-text { margin-top: 16px; user-select: text }
 .license-text pre { font: 13px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
-.installer [role=alert], .installer .keep { margin: 12px 2px 0; font-size: 13px; color: #4b4b4b }
+.remove-data {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: var(--section-gap);
+  padding-block: 10px;
+}
+.remove-data .checkbox, .remove-data h2 { font-size: 14px; font-weight: 550 }
+.remove-data .checkbox__content { gap: 10px; width: 100%; max-width: none; cursor: pointer }
+.remove-data .checkbox__control { border-radius: 5px; box-shadow: inset 0 0 0 1px #8a8a8a }
+.remove-data p { margin-top: 7px; font-size: 13px; color: var(--muted); line-height: 1.45 }
+.installer [role=alert] { margin: 12px 2px 0; font-size: 13px; color: #4b4b4b }
 .setup-result { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; flex-grow: 1; min-height: 180px }
 .setup-result h2 { font-size: 21px; font-weight: 600 }
 .setup-result .pending { width: 32px; height: 32px; border: 3px solid #ddd; border-top-color: #171717; border-radius: 50%; animation: setup-spin .9s linear infinite }

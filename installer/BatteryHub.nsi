@@ -42,7 +42,14 @@ Var RunValue
   FindWindow $0 "BatteryHub.Rust.Monitor"
   ${If} $0 != 0
     SendMessage $0 32771 0 0 /TIMEOUT=4000
-    Sleep 500
+    StrCpy $2 50
+    wait_for_monitor:
+      Sleep 100
+      FindWindow $0 "BatteryHub.Rust.Monitor"
+      IntOp $2 $2 - 1
+      StrCmp $0 0 closed
+      IntCmp $2 0 closed closed wait_for_monitor
+    closed:
   ${EndIf}
 !macroend
 
@@ -192,15 +199,75 @@ Section "BatteryHub"
   done:
 SectionEnd
 
+; Only the registered interactive uninstaller can request this operation.
+; Never recursively remove the data directory or follow a junction.
+Function un.delete_user_data
+  ReadRegStr $1 HKCU "${ARP}" "InstallLocation"
+  StrCmp $1 "$INSTDIR" 0 failed
+  !insertmacro close_monitor
+  StrCmp $0 0 +2
+  Goto failed
+  StrCpy $R0 "$LOCALAPPDATA\BatteryHub-Rust"
+  StrCpy $0 $R0
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    StrCmp $2 2 done
+    StrCmp $2 3 done
+    Goto failed
+  ${EndIf}
+  IntOp $2 $1 & 0x410
+  IntCmp $2 0x10 +1 failed failed
+  ClearErrors
+  Delete "$R0\ai.json"
+  Delete "$R0\settings.json"
+  Delete "$R0\history.json"
+  Delete "$R0\known.json"
+  Delete "$R0\status.json"
+  Delete "$R0\profiles.json"
+  Delete "$R0\official-disabled.json"
+  Delete "$R0\pending-device.json"
+  Delete "$R0\hid-families.tsv"
+  Delete "$R0\g435-estimate.json"
+  Delete "$R0\checks.json"
+  Delete "$R0\checks.tmp"
+  Delete "$R0\trace.log"
+  Delete "$R0\ai-????????????????.tmp"
+  Delete "$R0\settings.*.tmp"
+  Delete "$R0\history.*.tmp"
+  Delete "$R0\known.*.tmp"
+  Delete "$R0\status.*.tmp"
+  Delete "$R0\pending-*.tmp"
+  Delete "$R0\profiles.json.*.tmp"
+  Delete "$R0\official-disabled.json.*.tmp"
+  IfErrors failed
+  ; Retain exported files, custom translations and shared runtime caches.
+  RMDir "$R0"
+  done:
+    ClearErrors
+    Return
+  failed:
+    SetErrors
+FunctionEnd
+
 Function un.onInit
   IfSilent uninstall
   SetSilent silent
   InitPluginsDir
   CopyFiles /SILENT "$INSTDIR\BatteryHub.exe" "$PLUGINSDIR\BatteryHub.exe"
-  ClearErrors
-  ExecWait '"$PLUGINSDIR\BatteryHub.exe" --remove-ui "$INSTDIR"' $0
-  IfErrors cancel
-  StrCmp $0 42 uninstall
+  StrCpy $3 ""
+  prompt:
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\BatteryHub.exe" --remove-ui "$INSTDIR" $3' $0
+    IfErrors cancel
+    StrCmp $0 42 uninstall
+    StrCmp $0 43 0 cancel
+    StrCpy $0 0
+    Call un.delete_user_data
+    IfErrors retry uninstall
+  retry:
+    StrCpy $3 "retry"
+    Goto prompt
   cancel:
     SetErrorLevel 2
     Quit

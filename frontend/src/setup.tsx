@@ -2,7 +2,7 @@ import "./styles.css"
 import "./setup.css"
 import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { Button, Switch } from "@heroui/react"
+import { Button, Checkbox, Switch } from "@heroui/react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { ArrowRight, Check, ChevronDown, Folder, Globe2, Grid2X2, Minus, Monitor, Power, Rocket, X } from "lucide-react"
@@ -15,6 +15,7 @@ type Info = {
   existing: boolean
   managed: boolean
   remove: boolean
+  retry?: boolean
   version: string
   desktop: boolean
   menu: boolean
@@ -32,12 +33,14 @@ function Wizard({ info }: { info: Info }) {
   const [options, setOptions] = useState({ desktop: info.desktop, menu: info.menu, startup: info.startup, launch: true })
   const [busy, working] = useState(false)
   const [done, ready] = useState(false)
-  const [error, warn] = useState("")
+  const [error, warn] = useState(info.retry ? "failed" : "")
+  const [purge, setPurge] = useState(false)
+  const [confirm, setConfirm] = useState(false)
   const [legal, showLegal] = useState(false)
   const rtl = ["ar","fa","he"].includes(lang)
   const [install, update, location, change, desktop, menu, startup, open, cancel, installing, complete, finish,
-    remove, keep, invalid, failed, managed, locale, description] = rows[lang]
-  const action = info.remove ? remove : done ? finish : info.existing ? update : install
+    remove, keep, invalid, failed, managed, locale, description, erase, warning, eraseAction] = rows[lang]
+  const action = confirm ? eraseAction : info.remove ? remove : done ? finish : info.existing ? update : install
   useEffect(() => {
     document.documentElement.lang = lang
     document.documentElement.dir = rtl ? "rtl" : "ltr"
@@ -45,11 +48,16 @@ function Wizard({ info }: { info: Info }) {
   }, [lang, rtl, action])
   async function apply() {
     if (busy) return
+    if (info.remove && purge && !confirm) {
+      warn("")
+      setConfirm(true)
+      return
+    }
     working(true)
     warn("")
     try {
       if (done || info.remove) {
-        await invoke("setup_finish", { launch: !info.remove && options.launch })
+        await invoke("setup_finish", { launch: !info.remove && options.launch, purge: info.remove && purge && confirm })
       } else {
         await invoke("setup_apply", { directory, desktop: options.desktop, menu: options.menu, startup: options.startup })
         ready(true)
@@ -102,7 +110,17 @@ function Wizard({ info }: { info: Info }) {
             if (path) {setDirectory(path);warn("")}
           }}>{change}</Button>}
         </section>
-        {info.remove ? <p className="keep">{keep}</p> : <section className="switches">
+        {info.remove ? <section className="remove-data">
+          {confirm ? <h2>{erase}</h2> : (
+            <Checkbox isSelected={purge} onChange={setPurge} aria-describedby="data-scope">
+              <Checkbox.Content>
+                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                {erase}
+              </Checkbox.Content>
+            </Checkbox>
+          )}
+          <p id="data-scope" aria-live="polite">{purge ? warning : keep}</p>
+        </section> : <section className="switches">
           {entries.map(([key, Icon, text])=>{
             const locked = key === "startup" && info.managed
             return <Switch key={key} aria-label={text} isDisabled={locked} isSelected={options[key]}
@@ -122,8 +140,11 @@ function Wizard({ info }: { info: Info }) {
       {legal ? <Button className="ms-auto" onPress={()=>showLegal(false)}>{finish}</Button> : <>
         <button className="license-link" onClick={()=>showLegal(true)} disabled={busy}>GPL-3.0</button>
         <div className="grow" />
-        {!done && <Button variant="ghost" isDisabled={busy} onPress={()=>void getCurrentWindow().close()}>{cancel}</Button>}
-        <Button className="primary-action" variant="primary" isDisabled={busy} onPress={()=>void apply()}>
+        {!done && <Button variant="ghost" isDisabled={busy} onPress={()=>{
+          if (confirm) { setConfirm(false); setPurge(false) }
+          else void getCurrentWindow().close()
+        }}>{cancel}</Button>}
+        <Button key={confirm ? "erase" : "apply"} className="primary-action" variant="primary" isDisabled={busy} onPress={()=>void apply()}>
           {busy ? installing : action}{!info.remove && !done && !busy && <ArrowRight size={16} className={rtl ? "rotate-180" : ""} />}
         </Button>
       </>}

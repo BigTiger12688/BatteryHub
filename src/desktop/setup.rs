@@ -78,6 +78,7 @@ fn setup_state(state: State<'_, Setup>) -> Value {
     let fresh = state.package.is_some() && existing == b'0';
     json!({
         "remove": state.package.is_none(),
+        "retry": existing == b'2',
         "directory": state.directory,
         "desktop": fresh || desktop == b'1',
         "menu": fresh || menu == b'1',
@@ -175,9 +176,16 @@ async fn setup_apply(
 }
 
 #[tauri::command]
-fn setup_finish(state: State<'_, Setup>, app: AppHandle, launch: bool) -> Result<(), &'static str> {
+fn setup_finish(
+    state: State<'_, Setup>,
+    app: AppHandle,
+    launch: bool,
+    purge: bool,
+) -> Result<(), &'static str> {
     if state.package.is_none() {
-        state.code.store(42, Ordering::SeqCst);
+        state
+            .code
+            .store(if purge { 43 } else { 42 }, Ordering::SeqCst);
     } else if launch {
         let installed = state
             .installed
@@ -206,6 +214,9 @@ pub(crate) fn run(args: &[String]) -> Option<u8> {
                 options.as_bytes().try_into().ok()?,
             )
         }
+        [mode, dir, retry] if mode == "--remove-ui" && retry == "retry" => {
+            (None, dir.clone(), *b"0002")
+        }
         [mode, dir] if mode == "--remove-ui" => (None, dir.clone(), *b"0000"),
         _ => return None,
     };
@@ -233,7 +244,7 @@ pub(crate) fn run(args: &[String]) -> Option<u8> {
                 .decorations(false)
                 .shadow(true)
                 .resizable(false)
-                .inner_size(580., if remove { 356. } else { 552. })
+                .inner_size(580., if remove { 432. } else { 552. })
                 .center()
                 .theme(Some(tauri::Theme::Light))
                 .build()?;
@@ -262,7 +273,7 @@ mod tests {
         let mut locales = std::collections::BTreeSet::new();
         for line in dictionary.lines() {
             let parts: Vec<_> = line.split('\t').collect();
-            assert_eq!(parts.len(), 20);
+            assert_eq!(parts.len(), 23);
             assert!(parts.iter().all(|x| !x.trim().is_empty()));
             assert!(locales.insert(parts[0]));
         }
