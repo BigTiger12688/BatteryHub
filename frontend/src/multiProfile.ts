@@ -91,11 +91,6 @@ export function title(k: Template) {
 }
 export const multiTitle = () => local("多部件", "多部件", "Multiple batteries")
 export const rawLabel = () => local("原始值", "原始值", "Raw value")
-export const referenceHint = () => local(
-  "只填设备实际显示的百分比。若只有格数或文字状态，请在「高级管理」中选择对应的读数类型，不要自行折算。",
-  "只填裝置實際顯示的百分比。若只有格數或文字狀態，請在「進階管理」中選擇對應的讀數類型，請勿自行換算。",
-  "Enter only a percentage shown by the device. For bars or text, select the matching reading type in Advanced. Do not convert it yourself.",
-)
 export const statusByte = () => local("状态字节", "狀態位元組", "Status byte")
 export const scaleNames = (): Record<Scale, string> => ({
   percent: local("百分比", "百分比", "Percentage"),
