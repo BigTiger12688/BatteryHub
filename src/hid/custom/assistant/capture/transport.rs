@@ -209,7 +209,7 @@ pub(super) fn listen(
     pid: u16,
     duration_ms: u32,
     cancelled: &AtomicBool,
-    heartbeat: Option<&mut dyn FnMut() -> Result<(), String>>,
+    mut progress: impl FnMut(&[u8], u16, &[u8]) -> Result<bool, String>,
 ) -> Result<Trace, String> {
     check(cancelled)?;
     if vid == 0 || !(1..=super::USB_MAX_MS).contains(&duration_ms) {
@@ -240,26 +240,19 @@ pub(super) fn listen(
     let mut pcap = Zeroizing::new(Vec::with_capacity(MAX));
     dev.control(START, &filter, &mut []).ok_or(DRIVER)?;
     let end = Instant::now() + Duration::from_millis(duration_ms.into());
-    // Start the filter first. Always reach STOP, even on an unsuccessful
-    // desktop query or if access is revoked between the two reads.
+    // Keep the same address filter and pending transfers across progress ticks.
     let result = (|| {
-        let mut drain = |deadline| {
-            read_window(&mut pcap, deadline, cancelled, |buf, until, flag| {
+        while Instant::now() < end {
+            let tick = (Instant::now() + Duration::from_millis(500)).min(end);
+            read_window(&mut pcap, tick, cancelled, |buf, until, flag| {
                 dev.read(buf, until, flag)
-            })
-        };
-        if let Some(send) = heartbeat {
+            })?;
             check(cancelled)?;
-            send()?;
-            let next = Instant::now() + crate::hid::LARK_INTERVAL;
-            drain(next.min(end))?;
-            check(cancelled)?;
-            if Instant::now() >= end {
-                return Err(DRIVER.into());
+            if progress(&pcap, selected.address, &selected.config)? {
+                break;
             }
-            send()?;
         }
-        drain(end)
+        Ok::<(), String>(())
     })();
     // Stop even on read errors, deadline, overflow or cancellation. Closing
     // the exclusive owner also clears the driver filter and frees its queue.
@@ -350,13 +343,17 @@ mod tests {
     fn invalid_args_and_cancellation_stop_before_device_access() {
         let flag = AtomicBool::new(true);
         assert_eq!(
-            listen(0x3547, 0x411, 3000, &flag, None).err().as_deref(),
+            listen(0x3547, 0x411, 3000, &flag, |_, _, _| unreachable!())
+                .err()
+                .as_deref(),
             Some(CANCEL)
         );
         flag.store(false, Ordering::Release);
         for ms in [0, super::super::USB_MAX_MS + 1, u32::MAX] {
             assert_eq!(
-                listen(0x3547, 0x411, ms, &flag, None).err().as_deref(),
+                listen(0x3547, 0x411, ms, &flag, |_, _, _| unreachable!())
+                    .err()
+                    .as_deref(),
                 Some(BAD)
             );
         }

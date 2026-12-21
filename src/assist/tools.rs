@@ -216,8 +216,8 @@ fn definitions() -> Value {
     );
     add(
         "usbCapture",
-        "Only with live.usb. Observe 2–30 seconds (default 15) of automatic polling or device page opening. No refresh button required. localQuery marks a user-triggered BatteryHub query. No writes. Returns usb.traces with ordered events. incoming=false is host output/feature, incoming=true is device input/feature. Full normalized HID hex with ID. Process identity is unknown.",
-        json!({"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
+        "Passive only with live.usb. {} listens adaptively up to 60s. Optional durationMs fixes the window. action=start runs in background. status shows counts. stop keeps the observed events. analyze compares all traces and state labels. Inspect after running becomes false. No writes. request and reply are [trace sequence,event index]. Do not infer process identity.",
+        json!({"action":{"type":"string","enum":["start","status","stop","analyze"]},"durationMs":{"type":"integer","minimum":2000,"maximum":crate::hid::custom::USB_MAX_MS}}),
         &[],
     );
     let mut choice = json!({"profile":profile,"index":index});
@@ -327,10 +327,15 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     }
     match name {
-        "usbCapture" => map.get("durationMs").is_none_or(|v| {
-            v.as_u64()
-                .is_some_and(|ms| (2000..=u64::from(crate::hid::custom::USB_MAX_MS)).contains(&ms))
-        }),
+        "usbCapture" => match map.get("action").map(Value::as_str) {
+            None | Some(Some("start")) => map.get("durationMs").is_none_or(|v| {
+                v.as_u64().is_some_and(|ms| {
+                    (2000..=u64::from(crate::hid::custom::USB_MAX_MS)).contains(&ms)
+                })
+            }),
+            Some(Some("status" | "stop" | "analyze")) => map.len() == 1,
+            _ => false,
+        },
         "capture" => {
             map.get("count")
                 .is_none_or(|v| matches!(v.as_u64(), Some(1..=3)))

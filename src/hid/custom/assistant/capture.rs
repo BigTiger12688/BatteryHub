@@ -5,7 +5,47 @@ use std::sync::Arc;
 mod transport;
 mod wire;
 
-pub(crate) const USB_MAX_MS: u32 = 30_000;
+pub(crate) const USB_MAX_MS: u32 = 60_000;
+pub(crate) struct UsbProgress {
+    pub(crate) finish: AtomicBool,
+    started: Instant,
+    adaptive: bool,
+    counts: std::sync::Mutex<(u64, u64, u64)>,
+}
+impl UsbProgress {
+    pub(crate) fn new(adaptive: bool) -> Self {
+        Self {
+            finish: AtomicBool::new(false),
+            started: Instant::now(),
+            adaptive,
+            counts: Default::default(),
+        }
+    }
+    pub(crate) fn view(&self) -> Value {
+        let (incoming, outgoing, pairs) = self.counts.lock().map(|v| *v).unwrap_or_default();
+        json!({"elapsedMs":self.started.elapsed().as_millis(),"incoming":incoming,"outgoing":outgoing,"pairs":pairs})
+    }
+    fn update(&self, events: Vec<Value>) -> bool {
+        let full = events.len() >= 128;
+        let stats = crate::assist::usb_analysis::analyze(&[json!({"seq":1,"events":events})]);
+        if let Ok(mut value) = self.counts.lock() {
+            *value = (
+                stats["incoming"].as_u64().unwrap_or(0),
+                stats["outgoing"].as_u64().unwrap_or(0),
+                stats["pairs"].as_u64().unwrap_or(0),
+            );
+        }
+        full || (self.adaptive
+            && self.started.elapsed() >= Duration::from_secs(8)
+            && stats["groups"].as_array().is_some_and(|groups| {
+                groups.iter().any(|g| {
+                    g["count"].as_u64().is_some_and(|n| n >= 3)
+                        && (g["request"].is_array() || stats["outgoing"] == 0)
+                })
+            }))
+    }
+}
+
 const NO_SNAPSHOT: &str = "当前报告无法直接读取，请在桌面确认查询后试读。";
 const STALE: &str = "设备接口已变化或存在同型号设备，请重新选择。";
 
@@ -322,13 +362,10 @@ impl CaptureBinding {
         &self,
         ms: u32,
         cancelled: Arc<AtomicBool>,
-        confirm_lark: bool,
+        progress: Arc<UsbProgress>,
     ) -> Result<Vec<Value>> {
         use zeroize::Zeroizing;
-        if !(2000..=USB_MAX_MS).contains(&ms)
-            || (confirm_lark
-                && (self.pair != (0x3547, 0x0411) || self.collection != (0xff90, 1) || ms != 5000))
-        {
+        if !(2000..=USB_MAX_MS).contains(&ms) {
             return Err("USB 采集参数无效。".into());
         }
         let grant = self.clone();
@@ -350,40 +387,20 @@ impl CaptureBinding {
             if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
                 return Err("USB 采集已取消。".into());
             }
-            // A desktop confirmation applies only to this receiver, this exact
-            // collection, and the built-in read-only query. Never replay trace bytes.
-            let device = if confirm_lark {
-                if !["input", "output"].into_iter().all(|kind| {
-                    permits.contains(&wire::Permit {
-                        kind,
-                        id: 0x55,
-                        length: 64,
-                    })
-                }) {
-                    return Err(STALE.into());
-                }
-                let info = channel(api, grant.pair, grant.collection)?;
-                Some(info.open_device(api).map_err(|_| STALE)?)
-            } else {
-                None
-            };
-            let mut heartbeat = || {
-                device
-                    .as_ref()
-                    .ok_or(STALE)?
-                    .write(&crate::hid::lark::HEART_GET)
-                    .map(|_| ())
-                    .map_err(|_| STALE.to_owned())
-            };
             let trace = transport::listen(
                 grant.pair.0,
                 grant.pair.1,
                 ms,
                 &cancelled,
-                if confirm_lark {
-                    Some(&mut heartbeat)
-                } else {
-                    None
+                |pcap, address, config| {
+                    if progress.finish.load(Ordering::Acquire) {
+                        return Ok(true);
+                    }
+                    if pcap.len() < 24 {
+                        return Ok(false);
+                    }
+                    let packets = wire::parse(pcap, address, config, interface, &permits)?;
+                    Ok(progress.update(grant.usb_events(packets)))
                 },
             )?;
             let data = Zeroizing::new(trace.pcap);
@@ -394,6 +411,9 @@ impl CaptureBinding {
             let (after, verified) = grant.usb_scope(&fresh)?;
             if after != interface || verified != permits {
                 return Err(STALE.into());
+            }
+            if data.is_empty() && progress.finish.load(Ordering::Acquire) {
+                return Ok(vec![]);
             }
             let packets = wire::parse(&data, trace.address, &trace.config, interface, &permits)?;
             Ok(grant.usb_events(packets))

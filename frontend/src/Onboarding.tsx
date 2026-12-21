@@ -493,28 +493,26 @@ function Session({
       setRevoking(false)
     }
   }
-  function capture(name: "capture" | "usbCapture", mode?: "lark" | 15000 | 30000) {
+  function capture(name: "capture" | "usbCapture") {
     const current = permission.current
     void run(name, async () => {
       try {
-        const options = mode === "lark" ? { confirmLark: true } : mode ? { durationMs: mode } : {}
-        const result = await task<Job>(name, { label: label.trim(), ...options })
-        if (mode && permission.current === current) {
-          const events = result.live?.usb?.traces.at(-1)?.events ?? []
-          const replies = events.filter((event) => event.incoming).length
-          tell(events.length
-            ? local("抓取完成", "擷取完成", "Capture complete") + "  ·  OUT " + (events.length - replies) + "  ·  IN " + replies
-            : local("没有匹配的通信。请检查所选报告或重新打开设备页。", "沒有符合的通訊。請檢查所選報告或重新開啟裝置頁。", "No matching traffic. Check the selected reports or reopen the device page."))
-        }
-        setLabel("")
+        await task(name, { label: label.trim(), ...(name === "usbCapture" ? { action: "start" } : {}) })
+        if (current === permission.current) setLabel("")
       } catch (e) {
-        // A revoked capture may finish after the task code has already changed.
         if (permission.current === current) throw e
       }
     })
   }
-  // This receiver never yields a passive battery sample to compare against.
-  const queryOnly = job.vid === 0x3547 && job.pid === 0x0411
+  async function stopCapture() {
+    try {
+      await task("usbCapture", { action: "stop" })
+      await sync()
+    } catch (e) {
+      tell(localizeMessage(e))
+    }
+  }
+  const queryOnly = job.live?.canCapture === false
   type Request = { profile: Profile; enable: boolean; tested: Job["tested"] }
   const [review, setReview] = useState<Request>()
   function submit({ profile, enable, tested }: Request) {
@@ -679,7 +677,7 @@ function Session({
           </details>
         )}
       </Card>
-      <h2>{queryOnly
+      <h2>{queryOnly && job.profile
         ? local("需要 AI 协助核对？", "需要 AI 協助核對？", "Want AI help reviewing this rule?")
         : job.tested ? t("读数不符？换一种方式验证") : t("还需要一些线索")}</h2>
       <div className="bh-methods">
@@ -714,7 +712,8 @@ function Session({
           refresh={sync}
           revoke={() => void revoke()}
           capture={() => capture("capture")}
-          captureUsb={(mode) => capture("usbCapture", mode)}
+          captureUsb={() => capture("usbCapture")}
+          stopUsb={() => void stopCapture()}
           usbStarting={busy === "usbCapture"}
           test={() => request(false)}
         />

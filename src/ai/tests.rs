@@ -1087,7 +1087,7 @@ fn usb_tools_cannot_be_granted_by_a_client_status_or_tool_argument() {
     }
     for args in [
         json!({"durationMs":1999}),
-        json!({"durationMs":30001}),
+        json!({"durationMs":60001}),
         json!({"confirmLark":true}),
         json!({"label":"query"}),
         json!({"reports":[0]}),
@@ -2178,4 +2178,32 @@ fn cancellation_during_tool_prevents_next_round() {
     });
     assert_eq!(result.unwrap_err(), CANCELLED);
     assert_eq!(job.requests.load(SeqCst), 1);
+}
+
+#[test]
+fn builtin_usb_background_controls_rebuild_analysis_from_approved_events() {
+    for action in ["start", "status", "stop", "analyze"] {
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            usb_task(),
+            vec![tool("usbCapture", json!({"action":action})), done()],
+            |name, args| {
+                assert_eq!(name, "usbCapture");
+                assert_eq!(args["action"], action);
+                Ok(
+                    json!({"hardwareRead":false,"usb":{"running":false,"remaining":4,
+                    "progress":{"elapsedMs":8000,"incoming":2,"outgoing":2,"pairs":2,"private":"never-forward"},
+                    "analysis":{"secret":"never-forward"},"traces":[usb_trace(1,"09 EA 48 04 23"),usb_trace(2,"09 EA 47 04 23")]}}),
+                )
+            },
+        );
+        assert!(answer.is_ok(), "{answer:?}");
+        let history = seen[1]["messages"].as_array().unwrap();
+        let value: Value =
+            serde_json::from_str(history.last().unwrap()["content"].as_str().unwrap()).unwrap();
+        assert!(!value.to_string().contains("never-forward"));
+        assert_eq!(value["usb"]["analysis"]["repeated"], 1);
+        assert_eq!(value["usb"]["analysis"]["groups"][0]["changed"], json!([2]));
+    }
 }

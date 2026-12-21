@@ -5,6 +5,7 @@ pub(crate) use live::{check_capture_label, check_destination};
 mod practice;
 mod reference;
 mod tools;
+pub(crate) mod usb_analysis;
 mod workbench;
 pub use bridge::cli;
 pub(crate) use tools::recognition_guide;
@@ -33,8 +34,6 @@ mod challenge;
 pub(crate) use challenge::practice_infer;
 const MAX_NOTES: usize = 12_000;
 const NOTES_LIMIT: &str = "设备备注不能超过 12,000 个字符，请精简后重试。";
-const LARK_EVIDENCE: &str =
-    "已匹配 LARK A2 PC 接收器。HEART_GET 从同一份回包读取 TX1 和 TX2 的电量与状态。";
 const TTL: Duration = Duration::from_secs(1800);
 static SESSION: Mutex<Option<Task>> = Mutex::new(None);
 
@@ -148,23 +147,6 @@ fn fits(target: &Value, src: &Value) -> bool {
         })
 }
 fn example(target: &Value, preferred: Option<&str>) -> Value {
-    // LARK A2's documented HEART_GET template is bound to the PC receiver.
-    // Never suggest changing its PID to fit the camera or another model.
-    if target["vid"] == 0x3547 {
-        if target["pid"] == 0x0412 {
-            return Value::Null;
-        }
-        if target["pid"] == 0x0411 {
-            let profile: Value =
-                serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json"))
-                    .expect("embedded LARK A2 profile");
-            return if fits(target, &profile["source"]) {
-                profile
-            } else {
-                Value::Null
-            };
-        }
-    }
     let Some(r) = reports(target).first() else {
         return Value::Null;
     };
@@ -316,12 +298,11 @@ impl Task {
     }
     fn inspect(&self) -> Value {
         let mut d = self.draft.target.clone();
-        d["ruleExample"] =
-            if self.draft.components.is_empty() || (d["vid"] == 0x3547 && d["pid"] == 0x0411) {
-                example(&d, self.draft.component_kind.as_deref())
-            } else {
-                Value::Null
-            };
+        d["ruleExample"] = if self.draft.components.is_empty() && !self.has_usb() {
+            example(&d, self.draft.component_kind.as_deref())
+        } else {
+            Value::Null
+        };
         d["guide"] = json!(self.guide);
         d["components"] = json!(self.draft.components);
         d["componentKind"] = json!(self.draft.component_kind);
@@ -401,21 +382,6 @@ impl Task {
         }
         Ok(profile)
     }
-    // Known PC receiver only. Preparing this candidate never samples the device
-    // and grants neither a one-time read nor background polling.
-    fn prepare_receiver(&mut self) -> Result<bool> {
-        let target = &self.draft.target;
-        if target["vid"] != 0x3547 || target["pid"] != 0x0411 {
-            return Ok(false);
-        }
-        let p = example(target, None);
-        if p.is_null() {
-            return Ok(false);
-        }
-        self.propose(&json!({"profile":p,"evidence":LARK_EVIDENCE}))?;
-        Ok(true)
-    }
-
     fn propose(&mut self, args: &Value) -> Result<Value> {
         if self.practice.as_ref().is_some_and(|p| !p.ready()) {
             return Err("请先采集全部实验场景，再提交配置。".into());
@@ -691,15 +657,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。LARK A2 可請我點選「查詢並擷取」。若 inspect.live 存在，先看 live.captures。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並用 replay 驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並用 replay 驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。LARK A2 可请我点击「查询并抓取」。若 inspect.live 存在，先看 live.captures。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并用 replay 验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并用 replay 验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to observe automatic polling or opening the device page. No refresh button is needed. For LARK A2 ask me to use Query and capture. When inspect.live is present, review live.captures. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and verify with replay. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to observe automatic polling or opening the device page. No refresh button is needed. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and verify with replay. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -768,26 +734,24 @@ fn start(d: Value, resume: bool) -> Result<Value> {
                 json!({"official":true,"percent":auto["percent"],"level":auto["level"],"batteries":auto["batteries"]}),
             );
         }
-        if !task.prepare_receiver()? {
-            match task.sample(None) {
-                Ok(sample)
-                    if sample["truncated"] != true
-                        && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
-                {
-                    let hint = json!({
-                        "index": 0,
-                        "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
-                    });
-                    let check = task
-                        .propose(&hint)
-                        .and_then(|_| task.read(false, &Value::Null));
-                    if let Err(e) = check {
-                        task.log(e);
-                    }
+        match task.sample(None) {
+            Ok(sample)
+                if sample["truncated"] != true
+                    && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
+            {
+                let hint = json!({
+                    "index": 0,
+                    "evidence": "仅发现一个声明为百分比的字段，请对照设备或厂商软件确认。"
+                });
+                let check = task
+                    .propose(&hint)
+                    .and_then(|_| task.read(false, &Value::Null));
+                if let Err(e) = check {
+                    task.log(e);
                 }
-                Ok(_) => {}
-                Err(e) => task.log(e),
             }
+            Ok(_) => {}
+            Err(e) => task.log(e),
         }
     }
     task.save()?;
@@ -1044,8 +1008,8 @@ mod matching_tests {
                 "reportIndices",
                 "requiresConfirmation",
                 "frames[].hex",
-                "HEART_GET",
-                "0412",
+                "analysis",
+                "stop",
             ] {
                 assert!(guide.contains(term), "{locale} missing {term}");
             }
@@ -1118,7 +1082,7 @@ mod matching_tests {
     }
 
     #[test]
-    fn lark_pc_receiver_gets_exact_query_and_dual_transmitter_replay() {
+    fn no_prefilled_receiver_query_and_explicit_profile_replays() {
         let p: Value =
             serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json")).unwrap();
         let target = json!({"vid":13639,"pid":1041,"name":"USB","reports":[
@@ -1130,14 +1094,12 @@ mod matching_tests {
             ..Default::default()
         })
         .unwrap();
-        assert_eq!(t.inspect()["ruleExample"], p);
-        assert!(t.prepare_receiver().unwrap());
+        assert!(t.inspect()["candidate"].is_null());
+        assert!(t.inspect()["ruleExample"]["source"]["query"].is_null());
+        assert!(!t.inspect().to_string().contains("HEART_GET"));
+        t.propose(&json!({"profile":p,"evidence":"explicitly supplied in this regression test"}))
+            .unwrap();
         assert_eq!(t.view()["requiresConfirmation"], true);
-        assert_eq!(
-            t.inspect()["candidate"]["source"]["query"],
-            p["source"]["query"]
-        );
-        assert_eq!(t.inspect()["evidence"], LARK_EVIDENCE);
         assert!(t.inspect()["tested"].is_null());
         assert!(!t.allows_query(&json!({})));
         let mut frame = [0u8; 64];
@@ -1155,16 +1117,7 @@ mod matching_tests {
         assert!(t.test.is_null());
         let mut wrong = target;
         wrong["reports"][0]["outputIds"] = json!([84]);
-        assert!(example(&wrong, None).is_null());
-        let mut unmatched = Task::new(Draft {
-            target: wrong.clone(),
-            ..Default::default()
-        })
-        .unwrap();
-        assert!(!unmatched.prepare_receiver().unwrap());
-        assert!(unmatched.draft.profile.is_null());
-        wrong["pid"] = json!(0x0412);
-        assert!(example(&wrong, None).is_null());
+        assert!(!fits(&wrong, &p["source"]));
         let mut invalid = p;
         invalid["source"]["query"]["bytes"][3] = json!(17);
         assert!(t.validated(&json!({"profile":invalid})).is_err());

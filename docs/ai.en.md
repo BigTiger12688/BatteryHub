@@ -76,8 +76,8 @@ USBPcap may see other traffic on the same receiver and cannot identify the sendi
 
 1. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 2. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
-3. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
-4. AI can listen passively for 2–30 seconds, default 15. A trace with localQuery=HEART_GET includes BatteryHub queries. AI cannot trigger this action. Label the actual reading and vary just one condition, such as connecting the charger. Verify the change.
+3. Open **Traffic analysis** and select **Start listening**. Keep the receiver connected and open the device page in the vendor app. Capture stops after repeated traffic or 60 seconds. Run it in the background or select **Stop and analyze** to keep the data so far.
+4. Use **State label** for independent readings such as A=72% B=35% charging=1. Capture another level and vary one condition at a time. Use 0 and 1 for off and on. At least two distinct readings are required to find offsets. Verify with a third.
 
 See [Observe a vendor battery query](custom-devices.en.md#observe-a-vendor-battery-query).
 
@@ -106,7 +106,7 @@ AI can show which part still needs another reading. If you have a public protoco
 2. AI can put fixed requests in `query` and additional replies in `source.reports`. For example, use `charge.report` 1 when the main report holds the level and the next one indicates charging. For offline replay, use only `IN` replies from the same round. Skip `OUT` commands. You can also use public or synthetic samples. Check one part offline, an online 0% reading and charging.
 3. **AI cannot send a query on your behalf.** Verify that the request only reads battery or device status. Check the receiver, bytes and interval before choosing **Review and test**. Sharing the raw reply from that test also requires permission for the matching report. Ask AI to review the result. Approve periodic monitoring separately once verified. Never try a command of uncertain purpose.
 
-For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GET` rule ready to test when the `3547:0411` HID descriptor matches. AI need not reconstruct the command. Preparing the candidate sends no extra query. Approve the one-time test and monitoring separately.
+In groups, request and reply are [trace sequence, zero-based event index]. constantStart is only an observed common start. Do not copy it as a prefix. Use next to open the page, check reports, repeat sampling, change one condition or verify independently.
 
 ## What the model can do
 
@@ -115,7 +115,7 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 | `inspect` | Review the model, parts, report descriptors, notes, candidate and existing readings. When authorized, `live` shows the permitted scope and captures. |
 | `sample` | Return filtered candidate fields only. AI cannot provide its own reference level. |
 | `capture` | Request 1–3 sets of snapshots from the vendor reports you authorized for this recipient. This tool never sends vendor queries. |
-| `usbCapture` | With separate permission, observe the selected USB receiver for 2–30 seconds, default 15. Return filtered requests and replies without resending commands. |
+| `usbCapture` | Only use usbCapture with live.usb. Check analysis first. {} listens adaptively for up to 60 seconds. durationMs fixes a 2000–60000 ms window. Set action to start for background listening, status for progress, stop to finish and keep data, or analyze for cross-trace analysis. Read results once running is false. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |

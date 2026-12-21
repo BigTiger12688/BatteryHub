@@ -80,7 +80,7 @@ Repeated reads can only reflect the current state. Label a capture “Unplugged�
 
 ### The vendor app shows a level but my captures are empty. Which button should I use?
 
-Enable **Include vendor traffic** under **Full reports → Select reports** and grant access. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
+Enable **Include vendor traffic** under **Full reports → Select reports** and grant access. Open **Traffic analysis** and select **Start listening**. Keep the receiver connected and open the device page in the vendor app. Capture stops after repeated traffic or 60 seconds. Run it in the background or select **Stop and analyze** to keep the data so far.
 
 ### Why is Include vendor traffic missing?
 
@@ -146,7 +146,7 @@ Offline replay only checks how device replies decode. Even two matching request 
 
 ### Should I import a profile if my LARK A2 already works?
 
-No. The built-in driver supports `3547:0411`. To customize the fields, use Auto-detect. A matching HID descriptor provides a `HEART_GET` candidate without sending an extra query. Approve a single test, verify the result and authorize monitoring separately. The enabled rule shares the built-in three-second poll. The `0412` camera receiver is incompatible.
+The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
 ### Why is a personal rule still active after a library update?
 

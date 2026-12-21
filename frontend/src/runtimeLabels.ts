@@ -3,7 +3,6 @@
 export const runtimeLabels: Record<string, string> = {
   "设备备注不能超过 12,000 个字符，请精简后重试。": "Shorten the notes to 12,000 characters or fewer.",
   "设备备注格式错误": "Invalid device notes.",
-  "已匹配 LARK A2 PC 接收器。HEART_GET 从同一份回包读取 TX1 和 TX2 的电量与状态。": "LARK A2 PC receiver detected. HEART_GET reads battery levels and status for both transmitters in one reply.",
   "各部件需要来自同一设备的同一接口": "All parts must belong to one HID collection on the same device.",
   "请按配置顺序提供 1 至 8 份报告": "Provide 1–8 reports in profile order.",
   "该设备已由标准电量接口管理": "This device already uses the standard battery interface.",

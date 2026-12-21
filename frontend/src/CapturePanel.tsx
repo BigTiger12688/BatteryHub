@@ -3,12 +3,13 @@ import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Se
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
 import { local, type Profile, type Report } from "./multiProfile"
-import { UsbConsent, UsbControls, type UsbCaptureMode, type UsbSession, type UsbCapability } from "./UsbCapture"
+import { UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
 
 export type Recipient = "builtin" | "client"
 export type LiveReports = {
   recipient: Recipient
   reports: number[]
+  canCapture: boolean
   remaining: number
   usb?: UsbSession | null
   captures: { seq: number; reports: number[]; hex: string[]; label: string; source: "read" | "query" }[]
@@ -173,7 +174,7 @@ function History({ live, options }: { live: LiveReports; options: Report[] }) {
   )
 }
 
-export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, refresh, capture, usbStarting, captureUsb, test }: {
+export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, refresh, capture, usbStarting, captureUsb, stopUsb, test }: {
   device: Device
   recipient: Recipient
   api?: string
@@ -187,7 +188,8 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
   refresh: () => Promise<void>
   capture: () => void
   usbStarting: boolean
-  captureUsb: (mode: UsbCaptureMode) => void
+  captureUsb: () => void
+  stopUsb: () => void
   test: () => void
 }) {
   const { reportOptions: options = [], live } = device
@@ -237,7 +239,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
               {local("剩余组数", "剩餘組數", "Captures left")} {live.remaining} / 24
             </strong>
           </div>
-          {(live.remaining > 0 || (live.usb?.remaining ?? 0) > 0) && (
+          {live.remaining > 0 && (!queryOnly || !!query) && (
             <div className="flex flex-wrap items-end gap-2">
               <TextField className="min-w-44 flex-1" value={label} onChange={setLabel} isDisabled={busy}>
                 <Label>{local("状态标注（可选）", "狀態標註（選填）", "State label (optional)")}</Label>
@@ -261,9 +263,9 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
             ? t("本次完整报告采样次数已用完。")
             : queryOnly
               ? local(
-                  "此接收器需要厂商查询。每次核对并确认试读后，才会记录所选回包。",
-                  "此接收器需要廠商查詢。每次核對並確認試讀後，才會記錄所選回覆。",
-                  "This receiver requires a vendor query. Review and approve each test to record its reply.",
+                  "此接口无法直接读取。可先监听厂商软件的通信，分析回包。",
+                  "此介面無法直接讀取。可先監聽廠商軟體的通訊，分析回覆。",
+                  "Direct reads are unavailable. Observe the vendor app to analyze its traffic.",
                 )
               : local(
                   "可让 AI 直接抓取。也可先抓一组，再改变一个状态并标注后重抓，让 AI 对比。",
@@ -271,7 +273,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
                   "AI can capture reports directly. You can also capture a baseline, change one condition, label it and capture again.",
                 )}</p>
           {!!live.captures.length && <History live={live} options={options} />}
-          {live.usb && <UsbControls lark={queryOnly} usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
+          {live.usb && <UsbControls label={label} setLabel={setLabel} stop={stopUsb} usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
           <p>{local(
             "切换 AI 前请先撤销。撤销清除本机记录，已发送的数据无法收回。",
             "切換 AI 前請先撤銷。撤銷會清除本機紀錄，已傳送的資料無法收回。",

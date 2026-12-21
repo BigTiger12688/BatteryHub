@@ -18,7 +18,7 @@ The driver skips unrelated or damaged reports during the 750-millisecond input w
 
 ## Custom decoding
 
-If the built-in readings are correct, skip setup. To adjust parts or fields, use **Auto-detect** for the PC receiver in **Custom devices**. When the HID descriptor for `3547:0411` matches the interface, report IDs and lengths above, BatteryHub offers a `HEART_GET` rule ready to test. Preparing the rule sends no extra query.
+The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
 Review the request bytes, approve a single test and check the TX1 and TX2 levels and states. **Periodic monitoring requires a separate confirmation.** You can also download the [LARK A2 profile](custom-device.lark-a2.json) and [replay four sample frames offline](custom-devices.en.md#devices-that-need-a-vendor-query). The generic dual microphone demo uses fictional IDs and cannot be applied directly to hardware.
 

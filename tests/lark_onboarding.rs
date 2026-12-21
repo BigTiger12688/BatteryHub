@@ -3,36 +3,10 @@
 //! utility refreshing the selected receiver's battery status.
 use batteryhub::{assist, hid, monitor};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
-
-fn desktop(action: &str, args: Value) -> Value {
-    assist::command(action, args, "zh-CN").unwrap_or_else(|e| panic!("{action}: {e}"))
-}
-
-fn mcp(token: &str, name: &str, mut args: Value) -> Value {
-    args["task"] = json!(token);
-    let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
-    let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
-        .args(["mcp", "--stdio"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    writeln!(child.stdin.take().unwrap(), "{msg}").unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(out.status.success());
-    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
-    if reply["result"]["isError"] == true {
-        panic!("{name}: {}", reply["result"]["content"][0]["text"]);
-    }
-    assert_eq!(reply["result"]["isError"], false, "{name}");
-    serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
-}
+use std::{fs, io::Write, path::PathBuf};
+#[path = "support/device_task.rs"]
+mod device_task;
+use device_task::{desktop, isolated, mcp};
 
 #[test]
 #[ignore = "Requires a 3547:0411 LARK A2 PC receiver and a live transmitter. Runs three documented status queries."]
@@ -44,55 +18,13 @@ fn lark_desktop_and_mcp() {
     run_profile_test(dir, store);
 }
 
-fn isolated(test: &str) -> Option<PathBuf> {
-    let Some(dir) = std::env::var_os("BATTERYHUB_LARK_TEST") else {
-        let dir = std::env::temp_dir().join(format!("batteryhub-lark-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let result = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--ignored", "--nocapture"])
-            .env("LOCALAPPDATA", &dir)
-            .env("BATTERYHUB_LARK_TEST", &dir)
-            .status()
-            .unwrap();
-        let completed = dir.join("passed").is_file();
-        if completed {
-            fs::remove_file(dir.join("passed")).unwrap();
-        }
-        // Remove only this test's own files.
-        let store = dir.join("BatteryHub-Rust");
-        for name in ["profiles.json", "pending-device.json", "ai.json"] {
-            let path = store.join(name);
-            if path.exists() {
-                fs::remove_file(path).unwrap();
-            }
-        }
-        if store.exists() {
-            fs::remove_dir(&store).unwrap();
-        }
-        fs::remove_dir(&dir).unwrap();
-        assert!(result.success() && completed);
-        return None;
-    };
-    let dir = PathBuf::from(dir);
-    assert_eq!(dir.parent(), Some(std::env::temp_dir().as_path()));
-    assert!(
-        dir.file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("batteryhub-lark-")
-    );
-    let store = dir.join("BatteryHub-Rust");
-    assert_eq!(monitor::data_dir(), store);
-    assert!(!store.exists());
-    Some(dir)
-}
-
 fn run_profile_test(dir: PathBuf, store: PathBuf) {
     let target = json!({"vid":0x3547,"pid":0x0411});
     let start = desktop("start", target);
-    assert_eq!(start["requiresConfirmation"], true);
+    assert!(start["profile"].is_null());
     assert!(start["tested"].is_null());
-    let profile = start["profile"].clone();
+    let profile: Value =
+        serde_json::from_str(include_str!("../docs/custom-device.lark-a2.json")).unwrap();
     let mut expected = [0u8; 64];
     expected[..5].copy_from_slice(&[0x55, 0xaa, 0xdd, 0x10, 0x40]);
     assert_eq!(
@@ -158,7 +90,7 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
             .iter()
             .any(|t| t["function"]["name"] == "capture")
     );
-    assert_eq!(inspect["candidate"], profile);
+    assert!(inspect["candidate"].is_null());
     assert_eq!(
         assist::invoke(token, "capture", json!({"reports":[report_idx],"count":1})).unwrap_err(),
         "当前报告无法直接读取，请在桌面确认查询后试读。"
@@ -276,20 +208,8 @@ fn lark_passive_usb_mcp() {
     let Some(dir) = isolated("lark_passive_usb_mcp") else {
         return;
     };
-    run_usb_capture(dir, false);
-}
-
-#[test]
-#[ignore = "Requires USBPcap and a LARK A2 PC. Confirms two built-in HEART_GET requests without a vendor app."]
-fn lark_desktop_usb_query() {
-    let Some(dir) = isolated("lark_desktop_usb_query") else {
-        return;
-    };
-    run_usb_capture(dir, true);
-}
-
-fn run_usb_capture(dir: PathBuf, local_query: bool) {
     let (state, id) = usb_receiver();
+    assert!(state["profile"].is_null());
     desktop(
         "grantCapture",
         json!({"confirm":true,"recipient":"client","reports":[id],"usb":true}),
@@ -307,26 +227,14 @@ fn run_usb_capture(dir: PathBuf, local_query: bool) {
     let tools = opened["tools"].as_array().unwrap();
     assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
     assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
-    let result = if local_query {
-        assert!(assist::invoke(token, "usbCapture", json!({"confirmLark":true})).is_err());
-        let view = desktop("usbCapture", json!({"confirmLark":true}));
-        let usb = &view["live"]["usb"];
-        assert_eq!(usb["remaining"], 5);
-        assert_eq!(usb["traces"][0]["localQuery"], "HEART_GET");
-        let inspect = mcp(token, "inspect", json!({}));
-        assert_eq!(inspect["live"]["usb"], *usb);
-        inspect["live"].clone()
-    } else {
-        let started = std::time::Instant::now();
-        let result = mcp(token, "usbCapture", json!({"durationMs":30000}));
-        eprintln!("MCP passive capture duration: {:?}", started.elapsed());
-        assert!(started.elapsed().as_millis() >= 29_900);
-        assert!(result["usb"]["traces"][0].get("localQuery").is_none());
-        result
-    };
+    let started = std::time::Instant::now();
+    let result = mcp(token, "usbCapture", json!({"durationMs":30000}));
+    eprintln!("MCP passive capture duration: {:?}", started.elapsed());
+    assert!(started.elapsed().as_millis() >= 29_900);
     let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
     let last = check_pairs(events);
-    let profile = &state["profile"];
+    let profile: Value =
+        serde_json::from_str(include_str!("../docs/custom-device.lark-a2.json")).unwrap();
     let replay = mcp(
         token,
         "replay",

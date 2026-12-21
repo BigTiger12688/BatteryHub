@@ -17,6 +17,8 @@ const WINDOWS: u8 = 6;
 pub(super) struct Usb {
     used: u8,
     traces: Vec<Value>,
+    progress: Option<Arc<custom::UsbProgress>>,
+    error: Option<String>,
     running: Option<Arc<AtomicBool>>,
 }
 impl Drop for Usb {
@@ -29,7 +31,9 @@ impl Drop for Usb {
 
 impl Usb {
     pub(super) fn view(&self) -> Value {
-        json!({"remaining":WINDOWS-self.used,"running":self.running.is_some(),"traces":self.traces})
+        json!({"remaining":WINDOWS-self.used,"running":self.running.is_some(),"traces":self.traces,
+            "progress":self.progress.as_ref().map(|p|p.view()),"error":self.error,
+            "analysis":crate::assist::usb_analysis::analyze(&self.traces)})
     }
 
     fn start(&mut self) -> Result<Arc<AtomicBool>> {
@@ -50,21 +54,19 @@ impl Usb {
         stop: &Arc<AtomicBool>,
         note: &str,
         events: Result<Vec<Value>>,
-        local_query: bool,
     ) -> Result<Value> {
         if !self.running.as_ref().is_some_and(|s| Arc::ptr_eq(s, stop)) {
             return Err(CANCEL.into());
         }
         self.running = None;
         stop.store(true, Ordering::Release);
+        self.progress = None;
+        self.error = events.as_ref().err().cloned();
         let events = events?;
-        let mut row = json!({"seq":self.used,"label":note,"events":events});
-        if local_query {
-            row["localQuery"] = json!("HEART_GET");
-        }
+        let row = json!({"seq":self.used,"label":note,"events":events});
         self.traces.push(row.clone());
         Ok(
-            json!({"hardwareRead":true,"usb":{"remaining":WINDOWS-self.used,"running":false,"traces":[row]}}),
+            json!({"hardwareRead":true,"usb":{"remaining":WINDOWS-self.used,"running":false,"analysis":crate::assist::usb_analysis::analyze(std::slice::from_ref(&row)),"traces":[row]}}),
         )
     }
 
@@ -162,20 +164,19 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
     if !desktop && (args.to_string().len() > MAX_TOOL_ARGS || !tool_args("usbCapture", &args)) {
         return Err(BAD_ARGS.into());
     }
-    let note = label(&args)?;
-    let local_query = desktop && args["confirmLark"] == true;
-    let ms = if local_query {
-        5000
-    } else {
-        match args.get("durationMs") {
-            Some(n) => n
-                .as_u64()
-                .filter(|ms| (2000..=u64::from(custom::USB_MAX_MS)).contains(ms))
-                .ok_or(BAD_ARGS)? as u32,
-            None => 15_000,
-        }
-    };
-    let (id, binding, stop) = {
+    let note = label(&args)?.to_owned();
+    let mut options = args.clone();
+    if desktop && let Some(map) = options.as_object_mut() {
+        map.remove("label");
+    }
+    if !tool_args("usbCapture", &options) {
+        return Err(BAD_ARGS.into());
+    }
+    let action = args["action"].as_str().unwrap_or("capture");
+    let ms = args["durationMs"]
+        .as_u64()
+        .map_or(custom::USB_MAX_MS, |n| n as u32);
+    let (id, binding, stop, progress, started) = {
         let mut slot = guard()?;
         let t = active(&mut slot)?;
         if let Some((token, builtin)) = auth {
@@ -184,25 +185,65 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
             }
             t.authorize_sink(builtin)?;
         }
+        let live = t.live.as_mut().ok_or(NO_USB)?;
+        let usb = live.usb.as_mut().ok_or(NO_USB)?;
+        if matches!(action, "status" | "stop" | "analyze") {
+            if action == "stop"
+                && let Some(p) = &usb.progress
+            {
+                p.finish.store(true, Ordering::Release);
+            }
+            return Ok(json!({"hardwareRead":false,"usb":usb.view()}));
+        }
         if t.created.elapsed() + Duration::from_millis(ms as u64 + 4500) >= TTL {
             return Err(CANCEL.into());
         }
-        let live = t.live.as_mut().ok_or(NO_USB)?;
-        if local_query && live.binding.can_capture() {
-            return Err(BAD_ARGS.into());
-        }
-        let stop = live.usb.as_mut().ok_or(NO_USB)?.start()?;
-        (t.id.clone(), live.binding.clone(), stop)
+        let stop = usb.start()?;
+        let progress = Arc::new(custom::UsbProgress::new(args.get("durationMs").is_none()));
+        usb.progress = Some(progress.clone());
+        usb.error = None;
+        (
+            t.id.clone(),
+            live.binding.clone(),
+            stop,
+            progress,
+            usb.view(),
+        )
     };
-    let events = binding.usb_capture(ms, stop.clone(), local_query);
-    let mut slot = guard()?;
-    let t = active(&mut slot)?;
-    if t.id != id {
-        return Err(CANCEL.into());
+    let token = id.clone();
+    let observe = move || {
+        let events = binding.usb_capture(ms, stop.clone(), progress);
+        let mut slot = guard()?;
+        let t = active(&mut slot)?;
+        if t.id != id {
+            return Err(CANCEL.into());
+        }
+        let usb = t.live.as_mut().and_then(|s| s.usb.as_mut()).ok_or(CANCEL)?;
+        let value = usb.finish(&stop, &note, events)?;
+        if desktop { Ok(t.view()) } else { Ok(value) }
+    };
+    if action == "start" {
+        if std::thread::Builder::new()
+            .name("usb-observer".into())
+            .spawn(move || {
+                let _ = observe();
+            })
+            .is_err()
+        {
+            let mut slot = guard()?;
+            let t = active(&mut slot)?;
+            if t.id == token
+                && let Some(usb) = t.live.as_mut().and_then(|s| s.usb.as_mut())
+            {
+                usb.running = None;
+                usb.progress = None;
+                usb.used -= 1;
+            }
+            return Err(CANCEL.into());
+        }
+        return Ok(json!({"hardwareRead":false,"usb":started}));
     }
-    let usb = t.live.as_mut().and_then(|s| s.usb.as_mut()).ok_or(CANCEL)?;
-    let value = usb.finish(&stop, note, events, local_query)?;
-    if desktop { Ok(t.view()) } else { Ok(value) }
+    observe()
 }
 
 #[cfg(test)]
@@ -214,19 +255,14 @@ mod tests {
         let handle = usb.start().unwrap();
         assert!(usb.start().is_err());
         assert!(
-            usb.finish(&Arc::new(AtomicBool::new(false)), "", Ok(vec![]), false)
+            usb.finish(&Arc::new(AtomicBool::new(false)), "", Ok(vec![]))
                 .is_err()
         );
-        assert!(
-            usb.finish(&handle, "", Err("failed".into()), false)
-                .is_err()
-        );
+        assert!(usb.finish(&handle, "", Err("failed".into())).is_err());
         assert!(handle.load(Ordering::Acquire));
         for i in 2..=WINDOWS {
             let token = usb.start().unwrap();
-            let result = usb
-                .finish(&token, "battery refresh", Ok(vec![]), false)
-                .unwrap();
+            let result = usb.finish(&token, "battery refresh", Ok(vec![])).unwrap();
             assert_eq!(result["usb"]["traces"][0]["seq"], i);
             assert_eq!(result["usb"]["remaining"], WINDOWS - i);
         }
@@ -267,11 +303,16 @@ mod tests {
     #[test]
     fn no_tool_can_choose_a_bus_or_inject_a_command() {
         assert!(tool_args("usbCapture", &json!({})));
-        for ms in [2000, 5000, 15000, 30000] {
+        for ms in [2000, 5000, 15000, 30000, 60000] {
             assert!(tool_args("usbCapture", &json!({"durationMs":ms})))
         }
+        for action in ["start", "stop", "status", "analyze"] {
+            assert!(tool_args("usbCapture", &json!({"action":action})));
+        }
         for bad in [
-            json!({"durationMs":30001}),
+            json!({"action":"stop","durationMs":3000}),
+            json!({"action":"send"}),
+            json!({"durationMs":60001}),
             json!({"confirmLark":true}),
             json!({"durationMs":0}),
             json!({"durationMs":"2000"}),

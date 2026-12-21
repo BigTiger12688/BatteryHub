@@ -105,10 +105,10 @@ Some receivers return a level only after a fixed command. If you have the protoc
 1. Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status without choosing a device. During a task, revoke any existing grant and open **Full reports → Select reports** under **Built-in AI** or **My AI client**. If the driver is missing, select **Install USBPcap**. The bundled installer starts only after you confirm again. You may cancel at the prompt.
 2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
-4. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
+4. Open **Traffic analysis** and select **Start listening**. Keep the receiver connected and open the device page in the vendor app. Capture stops after repeated traffic or 60 seconds. Run it in the background or select **Stop and analyze** to keep the data so far. Use **State label** for independent readings such as A=72% B=35% charging=1. Capture another level and vary one condition at a time. Use 0 and 1 for off and on. At least two distinct readings are required to find offsets. Verify with a third.
 5. Expand **Vendor traffic**. Ask AI to compare idle traffic, polling and state changes, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
 
-**You and AI share six traffic captures.** AI can listen passively for 2–30 seconds, default 15. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
+**You and AI share six traffic captures.** Each capture keeps up to 128 matching reports. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
 
 BatteryHub filters events in memory and writes no trace files. Only filtered vendor commands and the replies you selected go to the authorized recipient. They may include device identifiers. Fixed query bytes stay in the profile. Check them before sharing.
 
@@ -134,7 +134,7 @@ If your device works but the Dashboard shows no battery level, BatteryHub can tr
 4. If you’re unsure, choose Built-in AI or My AI client. If the manufacturer’s app shows an exact percentage, you can also use Compare readings to find the battery field locally.
 5. Once you have a candidate rule, select Test again. If the reading matches, choose Confirm and monitor. Repeat the test if more than five minutes have passed, the device has reconnected or the rule has changed.
 
-**LARK A2 PC receiver** — When `3547:0411` and its HID descriptor match, BatteryHub prepares a `HEART_GET` rule without an extra query. Approve a single test, check TX1 and TX2 and confirm periodic monitoring separately. The `0412` camera receiver is incompatible.
+The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
 ### How can I give AI the manufacturer’s protocol?
 

@@ -631,8 +631,8 @@ fn tool_error(error: &str) -> Value {
         ),
         "LARK A2 仅支持每 3 秒读取 HEART_GET 输入报告" | "LARK A2 心跳回包无效" => {
             (
-                "lark",
-                "Use the exact receiver ruleExample and its documented reply format.",
+                "protected",
+                "This device has built-in safety constraints. Recheck captured evidence or use native monitoring. Do not try alternative commands.",
             )
         }
         "没有有效的在线部件读数，请唤醒设备后重试" => (
