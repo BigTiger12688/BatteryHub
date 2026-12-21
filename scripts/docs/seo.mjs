@@ -1,5 +1,9 @@
 // Keep page titles specific enough to stand on their own outside the sidebar.
 const summaries = {
+  sitemap: {
+    en: ["Sitemap", "Browse BatteryHub downloads, device support, setup guides and developer documentation."],
+    zh: ["站点地图", "浏览 BatteryHub 下载、设备支持、使用指南及开发文档。"],
+  },
   download: {
     en: ["Download for Windows x64", "Choose the BatteryHub installer or portable ZIP for Windows x64. Both downloads come from the latest stable release on GitHub."],
     zh: ["下载 Windows x64 版", "选择 BatteryHub 安装包或免安装 ZIP 压缩包，两个文件都来自 GitHub 最新正式版。"],
@@ -120,6 +124,7 @@ export function sitemap(base, docs) {
     return [`  <url>`, `    <loc>${escape(base + canonical(lang, id))}</loc>`, ...links, `  </url>`].join("\n")
   })
   return `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/css" href="sitemap.css"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urls.join("\n")}
 </urlset>

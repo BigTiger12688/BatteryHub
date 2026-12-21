@@ -131,3 +131,8 @@ footer { display:flex; flex-wrap:wrap; gap:8px 14px; justify-content:space-betwe
   .brand { font-size:.9rem }
   .brand img { width:22px; height:22px }
 }
+
+main .directory { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); list-style:none; gap:.6rem; padding:0 }
+main .directory li { margin:0 }
+.directory a { display:flex; height:100%; align-items:center; justify-content:space-between; gap:1rem; background:var(--soft); padding:.8rem 1rem; border-radius:.65rem; text-decoration:none }
+.directory a:hover, .directory a:focus-visible { background:var(--ink); color:var(--bg) }

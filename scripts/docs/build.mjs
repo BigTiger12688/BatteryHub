@@ -67,6 +67,27 @@ for (const item of pages) {
 }
 checkDownloads(docs, base, repo)
 
+// Use the same page inventory for visitor navigation and crawler sitemaps.
+for (const lang of locales) {
+  const zh = lang === "zh"
+  const groups = [
+    [zh ? "开始使用" : "Get started", ["index", "download", "help", "faq"]],
+    [zh ? "设备支持" : "Device support", ["devices", "custom-devices", "ai", "skill", "lark-a2"]],
+    [zh ? "项目资料" : "Project resources", ["update", "development", "drivers", "languages"]],
+  ]
+  const remaining = new Map(pages.map(([id,,cn,en]) => [id, zh ? cn : en]))
+  const html = '<h1>' + (zh ? "站点地图" : "Sitemap") + '</h1>' + groups.map(([title, ids]) =>
+    `<h2>${title}</h2><ul class="directory">` + ids.map(id => {
+      const title = remaining.get(id)
+      if (!remaining.delete(id)) throw Error("Duplicate or missing directory entry: " + id)
+      return `<li><a href="${route("", id) || "./"}">${title}<span aria-hidden="true">→</span></a></li>`
+    }).join("") + "</ul>").join("") +
+    '<p><a href="../sitemap.xml">XML</a> · <a href="../sitemap.txt">TXT</a></p>'
+  if (remaining.size) throw Error("Unlisted pages: " + [...remaining.keys()].join(", "))
+  docs.set("directory-"+lang, {source:"scripts/docs/build.mjs", lang, id:"sitemap", html, headings:[], url:lang+"/sitemap.html"})
+}
+pages.push(["sitemap", null, "站点地图", "Sitemap"])
+
 function helpContents(doc, content) {
   // The source keeps these topics at H2 for the in-app reader. Use the same
   // bilingual heading order as the language switcher, without changing IDs.
@@ -141,7 +162,7 @@ for (const doc of docs.values()) {
   const alt = [...docs.values()].find(d => d.id === id && d.lang === other)
   if (doc.headings.map(h=>h.level).join() !== alt.headings.map(h=>h.level).join())
     throw Error("Section order differs in " + doc.source)
-  const content = doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
+  const content = id === "sitemap" ? doc.html : doc.html.replace(/\b(href|src)="([^"]+)"/g, (_, attr, value) =>
     attr+'="'+link(doc,value)+'"')
     .replace(/<p align="center">\s*<a href="download\.html">[\s\S]*?<\/p>/, group => group.replaceAll(" ·", ""))
     .replace(/<table>/g,'<div class="scroll"><table>').replaceAll("</table>","</table></div>")
@@ -166,7 +187,7 @@ ${metadata(base, repo, id, lang)}
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
 <main>${id === "help" ? helpContents(doc, content) : content}
-<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="../sitemap.xml">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="sitemap.html">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
 </div></body></html>`
   write(doc.url, page)
   if (home && !zh) {
@@ -190,5 +211,5 @@ write("page-hashes.json", JSON.stringify(fingerprints))
 // Plain-text equivalent for consumers that cannot process the multilingual XML.
 write("sitemap.txt", Object.keys(fingerprints).join("\n")+"\n")
 for (const name of assets) write(name, fs.readFileSync(name))
-for (const name of ["style.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+for (const name of ["style.css","sitemap.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

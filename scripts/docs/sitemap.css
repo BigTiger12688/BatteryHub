@@ -1,0 +1,5 @@
+urlset { color-scheme:light dark; display:block; max-width:60rem; margin:2rem auto; padding:0 1rem; font:15px/1.6 system-ui,sans-serif }
+urlset::before { content:"BatteryHub · XML Sitemap"; display:block; font-size:1.5rem; font-weight:600; margin-bottom:1rem }
+url, loc { display:block; overflow-wrap:anywhere }
+url { padding:.55rem 0; border-bottom:1px solid #8885 }
+url > *:not(loc) { display:none }
