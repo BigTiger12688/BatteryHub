@@ -68,13 +68,13 @@ Without a reference level or a reliable protocol, the model should identify the 
 
 ### When the vendor has no public protocol
 
-If direct reads fail but the vendor app can refresh the level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver or administrator privileges.
+If direct reads fail but the vendor app can refresh the level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver.
 
 Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. Installation requires administrator privileges and may require a restart. AI cannot install the driver for you.
 
 USBPcap may see other traffic on the same receiver and cannot identify the sending program. BatteryHub filters events in memory, discards unrelated data and writes no traffic logs.
 
-1. The installation prompt grants rights only to the installer. To observe vendor traffic, BatteryHub itself must run as administrator. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.
+1. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 2. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
 3. Open the vendor app, enter “Idle” as the state label, select **Capture vendor traffic** and leave the device alone for five seconds. Repeat once. Label the actual level and do two more captures, refreshing the level once in the vendor app within five seconds of starting each capture. You can then change just the charging state and repeat. Expand **Vendor traffic** to check the results.
 4. Select **Start analysis**. AI can also start captures of 2–10 seconds. You refresh the level in the vendor app. Compare idle and refresh traffic to exclude periodic messages. Check which fields follow actual level and state changes. A single similar reading needs more evidence.

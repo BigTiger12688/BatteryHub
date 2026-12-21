@@ -512,6 +512,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     if platform::active(demo, tray, launch_history) {
         return Ok(());
     }
+    if !demo && platform::elevation::relaunch(tray, launch_history)? {
+        return Ok(());
+    }
     let m = Monitor::open(demo);
     let locale = language(&m.settings);
     if !demo {

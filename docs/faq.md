@@ -92,7 +92,7 @@
 
 USBPcap 是第三方内核驱动，安装需要管理员权限，可能要重启电脑。
 
-安装授权只对安装程序生效。观察厂商通信需要以管理员身份运行 BatteryHub。若提示无法访问 USBPcap，请右键单击托盘图标，选择「退出 BatteryHub」，再右键单击 BatteryHub.exe 或其快捷方式，选择「以管理员身份运行」。普通监测无需管理员权限。
+BatteryHub 启动时会请求管理员权限。若无法访问 USBPcap，请从托盘退出 BatteryHub，重新打开并确认 Windows 提示。
 
 ### 观察厂商通信会把其他 USB 设备的数据发给 AI 吗
 

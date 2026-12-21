@@ -1,6 +1,7 @@
 //! A local named pipe exists only for a user-created external session.
 //! Only the desktop process owns hardware. No TCP listener or API key here.
 use super::{Result, external_alive, invoke, recognition_guide, tools};
+mod local_pipe;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -75,12 +76,7 @@ pub(super) fn start(token: String) -> Result<()> {
     let rt = runtime()?;
     let mut server = {
         let _guard = rt.enter();
-        ServerOptions::new()
-            .first_pipe_instance(true)
-            .reject_remote_clients(true)
-            .max_instances(1)
-            .create(path)
-            .map_err(|e| e.to_string())?
+        local_pipe::create(&path).map_err(|e| e.to_string())?
     };
     thread::Builder::new()
         .name("device-assist".into())

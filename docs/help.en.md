@@ -7,7 +7,7 @@
 **Check the Dashboard first.** If your device already shows the correct battery level, you can start using BatteryHub right away. You can skip custom profiles, AI setup and extra drivers.
 
 1. Turn on the device. Plug its wireless receiver into your computer or pair and connect it in Windows if you use Bluetooth.
-2. Start BatteryHub. Move the mouse or press a key to wake the device, then open Dashboard and select Refresh.
+2. Start BatteryHub and accept the Windows administrator prompt. Move the mouse or press a key to wake the device, then open Dashboard and select Refresh.
 3. Find the device card and check its name and battery level. Some earbuds report separate levels for the left earbud, right earbud and charging case.
 4. If the device is missing, clear your search and check Hidden and Offline. For a USB receiver, try Custom devices next.
 
@@ -100,10 +100,10 @@ For offline testing, supply complete data from a single poll, main report first,
 
 Some receivers return a level only after a fixed command. If you have the protocol, ask AI to verify it and prepare a profile with `query`. If only the vendor app can refresh the level, try observing a possible request.
 
-**Do I need a driver?** Ordinary battery reads and **Capture reports** work without extra drivers or administrator rights. Only vendor traffic observation requires USBPcap. Installing this third-party kernel driver requires administrator privileges and may require a restart. AI cannot install the driver, and installation grants no capture access.
+**Do I need a driver?** Ordinary battery reads and **Capture reports** work without extra drivers. Only vendor traffic observation requires USBPcap. Installing this third-party kernel driver requires administrator privileges and may require a restart. AI cannot install the driver, and installation grants no capture access.
 
 1. Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status without choosing a device. During a task, revoke any existing grant and open **Full reports → Select reports** under **Built-in AI** or **My AI client**. If the driver is missing, select **Install USBPcap**. The bundled installer starts only after you confirm again. You may cancel at the prompt.
-2. The installation prompt grants rights only to the installer. To observe vendor traffic, BatteryHub itself must run as administrator. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.
+2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
 4. Open the vendor app’s battery page. Enter “Idle” as the label and select **Capture vendor traffic**. Leave everything alone for five seconds. Repeat once. Then label the actual level and capture twice more. Within five seconds of starting each capture, switch to the vendor app and refresh the battery level once. You can change just the charging state and capture again.
 5. Expand **Vendor traffic**. Ask AI to compare idle and refresh traffic, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.

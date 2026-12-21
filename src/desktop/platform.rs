@@ -10,6 +10,7 @@ use windows_sys::Win32::{
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
 mod autostart;
+pub(super) mod elevation;
 pub(super) use autostart::{refresh_startup, set_startup, startup_status};
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
@@ -209,13 +210,13 @@ pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
         if wnd.is_null() {
             return false;
         }
-        PostMessageW(
+        let sent = PostMessageW(
             wnd,
             if background { REFRESH } else { ACTIVATE },
             usize::from(history),
             0,
         );
-        true
+        background || sent != 0
     }
 }
 
@@ -260,6 +261,14 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
         );
         if window.is_null() {
             return;
+        }
+        // A normal shortcut and the per-user uninstaller must still be
+        // able to show or close the elevated instance. Neither message
+        // accepts a path, a command, or a pointer from the sender.
+        if !demo && elevation::is_admin() {
+            for id in [ACTIVATE, EXIT] {
+                ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, null_mut());
+            }
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

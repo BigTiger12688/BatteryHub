@@ -2,12 +2,7 @@
 //! touches the user settings directory, a real provider, or any USB device.
 use super::{provider::Api, settings::Credentials, *};
 use settings::Format;
-use std::{
-    io::{Read, Write},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    thread,
-};
+use std::{io::Write, net::TcpListener, sync::mpsc, thread};
 
 const KEY: &str = "mock-secret-a1b2c3";
 const TOKEN: &str = "session-capability-123";
@@ -106,49 +101,10 @@ fn dpapi_round_trip_binds_endpoint_and_keeps_metadata_clean() {
     assert!(stored.resolve(Value::Null).is_err());
 }
 
-fn read_request(stream: &mut TcpStream) -> (String, Value) {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    let mut data = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        let n = stream.read(&mut buffer).unwrap();
-        assert!(n > 0);
-        data.extend_from_slice(&buffer[..n]);
-        if let Some(i) = data.windows(4).position(|s| s == b"\r\n\r\n") {
-            let lines = String::from_utf8(data[..i].to_vec())
-                .unwrap()
-                .to_ascii_lowercase();
-            let len: usize = lines
-                .lines()
-                .find_map(|s| s.strip_prefix("content-length: "))
-                .unwrap()
-                .parse()
-                .unwrap();
-            if data.len() >= i + 4 + len {
-                return (
-                    lines,
-                    serde_json::from_slice(&data[i + 4..i + 4 + len]).unwrap(),
-                );
-            }
-        }
-    }
-}
+#[path = "../../tests/support/loopback.rs"]
+mod loopback;
+use loopback::{call, ok, read_request, response};
 
-fn response(code: u16, message: &str, extra: &str) -> String {
-    format!(
-        "HTTP/1.1 {code} Mock\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{message}",
-        message.len()
-    )
-}
-fn ok(m: Value) -> String {
-    let v = json!({"usage":{"total_tokens":100},"choices":[{"message":m}]});
-    response(200, &v.to_string(), "")
-}
-fn call(name: &str, args: Value) -> Value {
-    json!({"type":"function","id":format!("call-{name}"),"function":{"name":name,"arguments":args.to_string()}})
-}
 fn tool(name: &str, args: Value) -> String {
     ok(json!({"role":"assistant","tool_calls":[call(name,args)],"reasoning_content":PRIVATE}))
 }

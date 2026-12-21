@@ -27,6 +27,9 @@ fn mcp(token: &str, name: &str, mut args: Value) -> Value {
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
     let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    if reply["result"]["isError"] == true {
+        panic!("{name}: {}", reply["result"]["content"][0]["text"]);
+    }
     assert_eq!(reply["result"]["isError"], false, "{name}");
     serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
@@ -57,7 +60,7 @@ fn isolated(test: &str) -> Option<PathBuf> {
         }
         // Remove only this test's own files.
         let store = dir.join("BatteryHub-Rust");
-        for name in ["profiles.json", "pending-device.json"] {
+        for name in ["profiles.json", "pending-device.json", "ai.json"] {
             let path = store.join(name);
             if path.exists() {
                 fs::remove_file(path).unwrap();
@@ -273,20 +276,7 @@ fn lark_passive_usb_mcp() {
     let Some(dir) = isolated("lark_passive_usb_mcp") else {
         return;
     };
-    let state = desktop("start", json!({"vid":0x3547,"pid":0x0411}));
-    assert_eq!(state["usb"]["reason"], "ready");
-    let id = state["reportOptions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|r| {
-            r["type"] == "input"
-                && r["usagePage"] == 0xff90
-                && r["usage"] == 1
-                && r["reportId"] == 0x55
-                && r["length"] == 64
-        })
-        .unwrap();
+    let (state, id) = usb_receiver();
     desktop(
         "grantCapture",
         json!({"confirm":true,"recipient":"client","reports":[id],"usb":true}),
@@ -306,6 +296,65 @@ fn lark_passive_usb_mcp() {
     assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
     let result = mcp(token, "usbCapture", json!({"durationMs":8000}));
     let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
+    let last = check_pairs(events);
+    let profile = &state["profile"];
+    let replay = mcp(
+        token,
+        "replay",
+        json!({"profile":profile,"frames":[{"hex":[last]}]}),
+    );
+    assert_eq!(
+        replay["results"][0]["batteries"].as_array().unwrap().len(),
+        2
+    );
+    let raw: Vec<_> = last
+        .split_ascii_whitespace()
+        .map(|v| u8::from_str_radix(v, 16).unwrap())
+        .collect();
+    for i in 0..2 {
+        let tx = &replay["results"][0]["batteries"][i];
+        let online = raw[7 + i] == 1;
+        assert_eq!(tx["online"], online);
+        let percent = if online { raw[9 + i] as i32 } else { -1 };
+        assert_eq!(tx["percent"], percent);
+        if online {
+            assert_eq!(tx["charging"], raw[22] & (4 << i) != 0);
+            assert_eq!(tx["muted"], raw[22] & (1 << i) != 0);
+        }
+        eprintln!(
+            "USB replay TX{} online={online} battery={percent} charging={} muted={}",
+            i + 1,
+            tx["charging"],
+            tx["muted"]
+        );
+    }
+    assert!(mcp(token, "inspect", json!({}))["tested"].is_null());
+    desktop("revokeCapture", json!({}));
+    assert!(assist::invoke(token, "inspect", json!({})).is_err());
+    desktop("cancel", json!({}));
+    assert!(!monitor::data_dir().join("profiles.json").exists());
+    fs::write(dir.join("passed"), b"ok").unwrap();
+}
+
+fn usb_receiver() -> (Value, usize) {
+    let state = desktop("start", json!({"vid":0x3547,"pid":0x0411}));
+    assert_eq!(state["usb"]["reason"], "ready");
+    let id = state["reportOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| {
+            r["type"] == "input"
+                && r["usagePage"] == 0xff90
+                && r["usage"] == 1
+                && r["reportId"] == 0x55
+                && r["length"] == 64
+        })
+        .unwrap();
+    (state, id)
+}
+
+fn check_pairs(events: &[Value]) -> &str {
     let mut matched = 0;
     let mut sent = None;
     let mut last = None;
@@ -333,19 +382,61 @@ fn lark_passive_usb_mcp() {
         events.len()
     );
     assert!(matched >= 2);
-    let profile = &state["profile"];
-    let replay = mcp(
-        token,
-        "replay",
-        json!({"profile":profile,"frames":[{"hex":[last.unwrap()]}]}),
+    last.unwrap()
+}
+
+#[path = "support/loopback.rs"]
+mod loopback;
+
+#[test]
+#[ignore = "Requires USBPcap and separate LARK A2 PC polling. Uses only a local mock model."]
+fn lark_builtin_usb() {
+    use loopback::{call, ok, read_request};
+    let Some(dir) = isolated("lark_builtin_usb") else {
+        return;
+    };
+    let (_, id) = usb_receiver();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let saved =
+        batteryhub::ai::command("save", json!({"baseUrl":url,"model":"local-test"})).unwrap();
+    assert_eq!(saved["baseUrl"], url);
+    assert_eq!(saved["hasKey"], false);
+    desktop(
+        "grantCapture",
+        json!({"confirm":true,"recipient":"builtin","reports":[id],"usb":true,"baseUrl":url}),
     );
-    assert_eq!(
-        replay["results"][0]["batteries"].as_array().unwrap().len(),
-        2
-    );
-    assert!(mcp(token, "inspect", json!({}))["tested"].is_null());
+    assert!(assist::command("external", json!({}), "en").is_err());
+    let model = std::thread::spawn(move || {
+        for turn in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (headers, body) = read_request(&mut stream);
+            assert!(!headers.contains("authorization:"));
+            let message = if turn == 0 {
+                let tools = body["tools"].as_array().unwrap();
+                assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
+                assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
+                json!({"role":"assistant","tool_calls":[call("usbCapture",json!({"durationMs":8000}))]})
+            } else {
+                let result = body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|m| m["tool_call_id"] == "call-usbCapture")
+                    .unwrap();
+                let result: Value =
+                    serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
+                assert_eq!(result["hardwareRead"], true);
+                check_pairs(result["usb"]["traces"][0]["events"].as_array().unwrap());
+                json!({"role":"assistant","content":"Local observation complete."})
+            };
+            stream.write_all(ok(message).as_bytes()).unwrap();
+        }
+    });
+    let view = desktop("ai", json!({}));
+    model.join().unwrap();
+    assert!(view["tested"].is_null());
     desktop("revokeCapture", json!({}));
-    assert!(assist::invoke(token, "inspect", json!({})).is_err());
     desktop("cancel", json!({}));
     assert!(!monitor::data_dir().join("profiles.json").exists());
     fs::write(dir.join("passed"), b"ok").unwrap();
