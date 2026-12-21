@@ -245,7 +245,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
               <TextField className="min-w-44 flex-1" value={label} onChange={setLabel} isDisabled={busy}>
                 <Label>{local("状态标注（可选）", "狀態標註（選填）", "State label (optional)")}</Label>
                 <Input className="border border-separator shadow-none" maxLength={80} placeholder={local(
-                  "例如 鼠标=3/5 充电=1", "例如 滑鼠=3/5 充電=1", "e.g. Mouse=3/5 charge=1",
+                  "例如 p1=3/5 p1.charge=1", "例如 p1=3/5 p1.charge=1", "e.g. p1=3/5 p1.charge=1",
                 )} />
               </TextField>
               {live.remaining > 0 && !queryOnly && (

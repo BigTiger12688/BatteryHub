@@ -421,6 +421,9 @@ impl Task {
     }
     pub(super) fn replay(&self, args: &Value) -> Result<Value> {
         let p = self.validated(args)?;
+        if let Some(source) = args["observed"].as_str() {
+            return self.observed(&p, source);
+        }
         let frames = args["frames"]
             .as_array()
             .filter(|v| (1..=8).contains(&v.len()))
@@ -461,7 +464,7 @@ impl Task {
                 Err(error) => results.push(json!({"decoded":false,"error":error})),
             }
         }
-        Ok(json!({"hardwareRead":false,"results":results}))
+        Ok(json!({"hardwareRead":false,"source":"supplied","results":results}))
     }
 }
 
@@ -568,6 +571,28 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn observed_replay_is_session_scoped_and_optional() {
+        for (passive, usb, expected) in [
+            (false, false, json!(null)),
+            (true, false, json!(["capture"])),
+            (false, true, json!(["usb"])),
+            (true, true, json!(["capture", "usb"])),
+        ] {
+            let mut tools = crate::assist::tools();
+            crate::assist::scope_task_tools(tools.as_array_mut().unwrap(), false, passive, usb);
+            let f = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["function"]["name"] == "replay")
+                .unwrap();
+            assert_eq!(
+                f["function"]["parameters"]["properties"]["observed"]["enum"],
+                expected
+            );
+        }
+    }
     #[test]
     fn arbitrary_parts_and_mixed_units_on_distinct_reports() {
         let mut t = target();

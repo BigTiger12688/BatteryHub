@@ -10,7 +10,7 @@ struct Group {
     delays: Vec<u64>,
 }
 
-mod fields;
+pub(super) mod fields;
 pub(super) mod sequence;
 use fields::fields;
 pub(super) use fields::valid_label;

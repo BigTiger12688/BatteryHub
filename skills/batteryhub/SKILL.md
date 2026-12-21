@@ -27,8 +27,12 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 
 3. 成功返回 `captures`、`remaining` 和 `hardwareRead: true`。每组有 `seq`、`reports`、`hex`、`label`、`source`。`hex[i]` 对应这一组的 `reports[i]`，包含偏移 0 处的报告 ID。`source: "read"` 表示直接读取 Input 或 Feature 快照。先比较同一状态下的两组以排除噪声，再查找随真实状态变化的位。
 4. AI 无法改变设备物理状态。需要对照时，让用户一次改变一个条件，在「状态标注（可选）」描述实际观察，再点「抓取一组」。用 `status` 查看新记录。区分在线 0%、离线残值、充电和未知状态。标注是上下文，不能代替独立的百分比证据。不要用连续读取冒充状态变化。
-5. 对照描述符生成配置，用 `validate` 校验。按配置中的报告顺序重排同一组的完整回包，放进 `replay.frames[].hex`。每批最多 8 帧，缺少报告时重新采集，不跨组补齐。核对部件名、电量单位和状态后用 `propose` 提交，`evidence` 写明依据，省略原始字节。直接读取规则可调用 `test` 一次。
+5. 对照描述符生成配置，用 `validate` 校验。手动提供样例时，按配置中的报告顺序重排同一组的完整回包，放进 `replay.frames[].hex`。每批最多 8 帧，缺少报告时重新采集，不跨组补齐。核对部件名、电量单位和状态后用 `propose` 提交，`evidence` 写明依据，省略原始字节。直接读取规则可调用 `test` 一次。
 6. `capture` 不发送自定义命令。仅对有依据的固定电量查询写入 `query`，不得猜测或试发。请用户在桌面端核对并确认试读。已授权的响应会以 `source: "query"` 出现在 `live.captures`，用 `status` 复核。启用监测另需确认。
+
+## 回放本次采集
+
+validate 后优先用 replay，传 profile 和 observed="capture"（被动采样）或 observed="usb"（一条查询的一份或多份回复），不传 frames。工具核对本次授权的全部记录。独立对照按配置顺序从 1 标号，例如 p1=72% p1.charge=1 p2=3/5 p3=low p3.status=status:normal。标志可用 online、charge、full、mute。核对 total、incomplete、decodeFailures、rowsWithConflicts、rowsUnchecked 和 omitted。零条记录、缺少对照或仅有 AI 标注都无法证明读数正确。排除冲突后用新的独立读数复核再提交。多条不同命令需要人工核对完整周期，禁止跨轮拼接。区分自行提供的样例、会话回放和实机试读。
 
 ## 观察厂商电量查询
 

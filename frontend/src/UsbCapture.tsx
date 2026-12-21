@@ -35,12 +35,12 @@ export function LabelHelp() {
   return <details className="text-xs leading-5 text-muted">
     <summary className="cursor-pointer">{local("怎么标注？", "怎麼標註？", "How to label readings")}</summary>
     <p>{local(
-      "填厂商软件或设备实际显示的值。只填已知项，每轮沿用同一名称，只改变一个条件。",
-      "填入廠商軟體或裝置實際顯示的值。只填已知項目，每輪沿用同一名稱，只改變一個條件。",
-      "Use only values you can see on the device or in its app. Keep the same names and change one condition at a time.",
+      "按部件顺序用 p1、p2 等标注厂商软件或设备显示的值。只填已知项，每轮只改变一个条件。",
+      "依部件順序用 p1、p2 等標註廠商軟體或裝置顯示的值。只填已知項目，每輪只改變一個條件。",
+      "Use p1, p2 and so on in part order. Record only values shown on the device or in its app. Change one condition at a time.",
     )}</p>
-    <p>{local("百分比、格数、充电（1 是，0 否）", "百分比、格數、充電（1 是，0 否）", "Percent, bars, charging (1 on, 0 off)")} · <code dir="ltr">A=78% B=3/5 charge=1</code></p>
-    <p>{local("低电、休眠、电压", "低電、休眠、電壓", "Low, sleeping, voltage")} · <code dir="ltr">level=low mode=status:sleeping V=3810mV</code></p>
+    <p>{local("百分比、格数、充电（1 是，0 否）", "百分比、格數、充電（1 是，0 否）", "Percent, bars, charging (1 on, 0 off)")} · <code dir="ltr">p1=78% p2=3/5 p1.charge=1</code></p>
+    <p>{local("低电、休眠、电压", "低電、休眠、電壓", "Low, sleeping, voltage")} · <code dir="ltr">p1=low p2.status=status:sleeping V=3810mV</code></p>
   </details>
 }
 
@@ -346,7 +346,7 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
                 <TextField value={label} onChange={setLabel} isDisabled={busy}>
                   <Label>{local("本轮实测值（可选）", "本輪實測值（選填）", "Observed values for this capture (optional)")}</Label>
                   <Input className="border border-separator shadow-none" maxLength={80}
-                    placeholder={local("例如 78% 或 A=78% B=3/5 充电=1", "例如 78% 或 A=78% B=3/5 充電=1", "e.g. 78% or A=78% B=3/5 charging=1")} />
+                    placeholder={local("例如 78% 或 p1=78% p2=3/5 p1.charge=1", "例如 78% 或 p1=78% p2=3/5 p1.charge=1", "e.g. 78% or p1=78% p2=3/5 p1.charge=1")} />
                 </TextField>
                 <LabelHelp />
                 </>

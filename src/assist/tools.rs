@@ -212,15 +212,16 @@ fn definitions() -> Value {
     let hex = json!({"type":"string","maxLength":1024});
     add(
         "replay",
-        "Offline only. Decode up to eight authorized captures, public or synthetic examples. For each frame supply one hex string or an ordered array of all replies, starting at report 0. No commands are sent. Do not supply unrelated private reports.",
+        "Offline only. Prefer observed=capture or usb to decode session records with independent labels, without copying bytes. Otherwise supply frames (up to eight ordered reply sets). Never combine the two. No commands.",
         json!({
             "profile":profile,
+            "observed":{"type":"string","enum":["capture","usb"]},
             "frames":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["hex"],
                 "properties":{"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]},"expect":expected}}}
         }),
-        &["profile", "frames"],
+        &["profile"],
     );
-    let label = json!({"type":"string","maxLength":75,"description":"Independent observations only. Space separated, unique names, e.g. L=76% R=3/5 charge=1 level=low mode=status:charging V=3841mV. Omit if unknown. Not proof or approval."});
+    let label = json!({"type":"string","maxLength":75,"description":"Independent observations only. Space separated, unique names, e.g. p1=76% p2=3/5 p1.charge=1 p3=low p2.status=status:charging V=3841mV. Omit if unknown. Not proof or approval."});
     add(
         "capture",
         "Only when inspect.live.canCapture is true. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. Optional label for independent controls. Compare inspect.live.analysis. No approval or device commands.",
@@ -270,6 +271,24 @@ pub(crate) fn scope_task_tools(
     }
     if !allow_capture {
         tools.retain(|tool| tool["function"]["name"] != "capture");
+    }
+    if let Some(tool) = tools.iter_mut().find(|t| t["function"]["name"] == "replay") {
+        let f = &mut tool["function"];
+        let modes = [("capture", allow_capture), ("usb", allow_usb)]
+            .into_iter()
+            .filter_map(|(mode, ok)| ok.then_some(mode))
+            .collect::<Vec<_>>();
+        if modes.is_empty() {
+            f["parameters"]["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("observed");
+            f["parameters"]["required"] = json!(["profile", "frames"]);
+            f["description"] =
+                json!("Offline only. Supply up to eight complete ordered reply sets. No commands.");
+        } else {
+            f["parameters"]["properties"]["observed"]["enum"] = json!(modes);
+        }
     }
     if practice {
         super::practice::scope_practice_tools(tools);
@@ -404,7 +423,14 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         "compose" => args["components"]
             .as_array()
             .is_some_and(|v| (1..=8).contains(&v.len())),
-        "replay" => args["profile"].is_object() && args["frames"].is_array(),
+        "replay" => {
+            args["profile"].is_object()
+                && match (args.get("observed"), args.get("frames")) {
+                    (Some(source), None) => matches!(source.as_str(), Some("capture" | "usb")),
+                    (None, Some(frames)) => frames.is_array(),
+                    _ => false,
+                }
+        }
         _ => map.is_empty(),
     }
 }

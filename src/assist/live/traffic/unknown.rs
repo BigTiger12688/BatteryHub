@@ -1,0 +1,155 @@
+//! Synthetic transport boundary. No open device, built-in driver, HID writes
+//! or saved draft. The client sees the public inspect result, never the seed.
+use super::*;
+use crate::assist::dispatch_tool;
+
+fn device() -> (Task, impl Fn(&mut Task, u8, bool, bool)) {
+    let mut r = [0u8; 10];
+    getrandom::fill(&mut r).unwrap();
+    let length = usize::from(r[0] % 19) + 10;
+    let id = r[1].max(1);
+    let cmd = r[2].max(1);
+    let offset = 2 + usize::from(r[3]) % (length - 4);
+    let flag = if offset == 2 { 3 } else { 2 };
+    let mask = 1u8 << (r[4] % 8);
+    let inverted = r[5] & 1 != 0;
+    let target = json!({"vid":4660,"pid":43981,"name":"Unlisted","reports":[
+        {"vid":4660,"pid":43981,"usagePage":65297,"usage":6,"type":"input","length":length,"reportId":id,
+         "outputIds":[cmd],"outputLength":4}
+    ]});
+    let mut task = Task::new(Draft {
+        target,
+        ..Default::default()
+    })
+    .unwrap();
+    task.live = Some(Live {
+        binding: custom::CaptureBinding::offline_fixture(),
+        selected: vec![0],
+        endpoint: None,
+        captures: vec![],
+        usb: Some(Usb::default()),
+    });
+    (task, move |task, pct, charging, broken| {
+        let usb = task.live.as_mut().unwrap().usb.as_mut().unwrap();
+        let token = usb.start().unwrap();
+        let mut events = vec![];
+        for j in 0..3 {
+            let mut bytes = vec![0; length];
+            bytes[0] = id;
+            bytes[1] = r[6];
+            bytes[offset] = if broken { pct + 1 } else { pct };
+            bytes[flag] = if charging ^ inverted { mask } else { 0 };
+            bytes[length - 1] = r[7].wrapping_add(j);
+            let hex = bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            events.push(
+                json!({"ms":u32::from(j)*800,"incoming":false,"kind":"output",
+                "hex":format!("{cmd:02X} {:02X} {:02X} 00",r[8],r[9])}),
+            );
+            events.push(json!({"ms":u32::from(j)*800+15,"incoming":true,"kind":"input","hex":hex}));
+        }
+        let note = format!("p1={pct}% p1.charge={}", u8::from(charging));
+        usb.finish(&token, &note, Ok(events)).unwrap();
+    })
+}
+
+fn infer(public: &Value) -> Value {
+    assert!(public["ruleExample"].is_null());
+    let usb = &public["live"]["usb"];
+    let group = &usb["analysis"]["groups"][0];
+    let field = |label: &str| {
+        let field = group["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == label)
+            .unwrap();
+        assert_eq!(field["matches"], 1);
+        &field["positions"][0]
+    };
+    let level = field("p1");
+    let flag = field("p1.charge");
+    let wire = |i: usize| {
+        usb["traces"][0]["events"][i]["hex"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .map(|b| u8::from_str_radix(b, 16).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut src = public["reports"][0].clone();
+    src.as_object_mut()
+        .unwrap()
+        .retain(|k, _| !k.starts_with("output"));
+    src["query"] = json!({"type":"output","bytes":wire(0)});
+    src["prefix"] = json!([wire(1)[1]]);
+    src["batteries"] = json!([{"name":"Pack","offset":level["offset"],"mask":level["mask"],"min":0,
+        "max":level["max"],"charge":flag}]);
+    json!({"name":"Unlisted","kind":"other","intervalSec":30,"source":src})
+}
+
+#[test]
+fn infer_from_session_only_then_check_fresh_controls_and_negative_control() {
+    for _ in 0..12 {
+        let (mut task, capture) = device();
+        capture(&mut task, 74, false, false);
+        capture(&mut task, 74, true, false);
+        capture(&mut task, 58, true, false);
+        let public = dispatch_tool(&mut task, "inspect", json!({})).unwrap();
+        let profile = infer(&public);
+        let profile = dispatch_tool(&mut task, "validate", json!({"profile":profile})).unwrap();
+        let args = json!({"profile":profile,"observed":"usb"});
+        capture(&mut task, 0, false, false);
+        let result = dispatch_tool(&mut task, "replay", args.clone()).unwrap();
+        assert_eq!(result["total"], 12);
+        assert_eq!(result["desktopControls"][0]["distinctLevels"], 3);
+        assert_eq!(result["rowsWithMatches"], 12);
+        assert_eq!(result["rowsWithConflicts"], 0);
+        assert_eq!(result["rowsUnchecked"], 0);
+        assert_eq!(result["results"][7]["percent"], 0);
+        task.propose(&json!({"profile":profile,"evidence":"Synthetic controls only"}))
+            .unwrap();
+        let pending = dispatch_tool(&mut task, "test", json!({})).unwrap();
+        assert_eq!(pending["requiresConfirmation"], true);
+        assert!(task.test.is_null());
+        capture(&mut task, 82, true, true);
+        let changed = dispatch_tool(&mut task, "replay", args.clone()).unwrap();
+        assert_eq!(changed["rowsWithConflicts"], 3);
+        task.live = None;
+        assert!(dispatch_tool(&mut task, "replay", args).is_err());
+    }
+}
+
+#[test]
+fn passive_replay_orders_reports_and_never_borrows_missing_or_ungranted_slots() {
+    let (mut task, _) = device();
+    let a = json!({"type":"input","vid":4660,"pid":43981,"usagePage":65297,"usage":6,"reportId":9,"length":4});
+    let b = json!({"type":"feature","reportId":12,"length":3});
+    let mut src = a.clone();
+    src["reports"] = json!([b]);
+    src["batteries"] = json!([{"name":"Aux","offset":1,"min":0,"max":100,"mask":255,"charge":{"report":1,"offset":1,"mask":4}}]);
+    let mut descriptor = a.clone();
+    for k in ["type", "reportId", "length"] {
+        descriptor[k] = b[k].clone()
+    }
+    task.draft.target["reports"] = json!([descriptor, a]);
+    let args = json!({"observed":"capture","profile":{"kind":"other","name":"Aux","intervalSec":30,"source":src}});
+    assert!(dispatch_tool(&mut task, "replay", args.clone()).is_err());
+    let live = task.live.as_mut().unwrap();
+    live.selected = vec![0, 1];
+    let rows = &mut live.captures;
+    rows.push(json!({"seq":1,"source":"read","reports":[0,1],"hex":["0C 04 01","09 1E 00 00"],"label":"30% charge=1"}));
+    rows.push(json!({"seq":2,"source":"read","reports":[0],"hex":["0C 04 01"]}));
+    rows.push(json!({"seq":3,"source":"read","reports":[1],"hex":["09 23 00 00"]}));
+    rows.push(json!({"seq":4,"source":"read","reports":[1,0],"hex":["09 25 00 00","0C 00 01"],"label":"AI · 37%"}));
+    let v = dispatch_tool(&mut task, "replay", args).unwrap();
+    assert_eq!(v["total"], 2);
+    assert_eq!(v["incomplete"], 2);
+    assert_eq!(v["results"][0]["checks"]["matched"], 2);
+    assert_eq!(v["desktopControls"][0]["distinctLevels"], 1);
+    assert_eq!(v["results"][1]["percent"], 37);
+    assert!(task.test.is_null());
+}

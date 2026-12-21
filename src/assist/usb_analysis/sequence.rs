@@ -3,8 +3,8 @@
 use super::*;
 use crate::hid::custom::sequence::{Algorithm, Checksum, Sequence};
 
-struct Exchange<'a> {
-    event: usize,
+pub(in crate::assist) struct Exchange<'a> {
+    pub(in crate::assist) event: usize,
     kind: &'a str,
     bytes: Vec<u8>,
     replies: Vec<(&'a str, u64, Vec<u8>)>,
@@ -20,7 +20,7 @@ fn packet(e: &Value) -> Option<Vec<u8>> {
     (2..=256).contains(&bytes.len()).then_some(bytes)
 }
 
-fn exchanges(trace: &Value) -> Vec<Exchange<'_>> {
+pub(in crate::assist) fn exchanges(trace: &Value) -> Vec<Exchange<'_>> {
     let mut rows = vec![];
     let mut start = None;
     for (event, e) in trace["events"].as_array().into_iter().flatten().enumerate() {
@@ -58,35 +58,83 @@ fn follows(rows: &[Exchange<'_>], rule: Sequence) -> bool {
     })
 }
 
-pub(in crate::assist) fn supported(traces: &[Value], part: &Value) -> bool {
+impl Exchange<'_> {
+    pub(in crate::assist) fn request_matches(&self, q: &Value) -> bool {
+        if q["type"] != self.kind {
+            return false;
+        }
+        if q["sequence"].is_null() {
+            return q["bytes"] == json!(self.bytes);
+        }
+        let (Ok(seq), Ok(seed)) = (
+            serde_json::from_value::<Sequence>(q["sequence"].clone()),
+            serde_json::from_value::<Vec<u8>>(q["bytes"].clone()),
+        ) else {
+            return false;
+        };
+        self.bytes
+            .get(seq.offset)
+            .is_some_and(|&value| seq.frame(&seed, value).as_ref() == Some(&self.bytes))
+    }
+
+    // Each requested reply must come from the same command instance. Multiple
+    // matching but different replies need a stronger discriminator.
+    pub(in crate::assist) fn response(&self, part: &Value) -> Option<&[u8]> {
+        let q = &part["query"];
+        if !self.request_matches(q) {
+            return None;
+        }
+        let prefix = serde_json::from_value::<Vec<u8>>(part["prefix"].clone()).ok()?;
+        let mask = match part.get("prefixMask") {
+            Some(m) => serde_json::from_value::<Vec<u8>>(m.clone()).ok()?,
+            None => vec![],
+        };
+        let sequence = q
+            .get("sequence")
+            .map(|v| serde_json::from_value::<Sequence>(v.clone()))
+            .transpose()
+            .ok()?;
+        let mut replies = self.replies.iter().filter(|(kind, delay, data)| {
+            part["type"] == *kind
+                && *delay <= q["timeoutMs"].as_u64().unwrap_or(500)
+                && part["length"] == data.len()
+                && part["reportId"] == data[0]
+                && sequence.is_none_or(|seq| data.get(seq.echo) == self.bytes.get(seq.offset))
+                && crate::hid::custom::prefix_matches(&data[1..], &prefix, &mask)
+        });
+        let first = &replies.next()?.2;
+        replies.all(|r| &r.2 == first).then_some(first)
+    }
+}
+
+pub(in crate::assist) fn supported(traces: &[Value], parts: &[&Value]) -> bool {
+    let Some(part) = parts.first() else {
+        return false;
+    };
     let q = &part["query"];
-    let (Ok(seq), Ok(seed), Ok(prefix), Ok(mask)) = (
+    let complete = |row: &Exchange<'_>| parts.iter().all(|p| row.response(p).is_some());
+    if q["sequence"].is_null() {
+        return traces
+            .iter()
+            .flat_map(exchanges)
+            .filter(complete)
+            .take(2)
+            .count()
+            == 2;
+    }
+    let (Ok(seq), Ok(seed)) = (
         serde_json::from_value::<Sequence>(q["sequence"].clone()),
         serde_json::from_value::<Vec<u8>>(q["bytes"].clone()),
-        serde_json::from_value::<Vec<u8>>(part["prefix"].clone()),
-        serde_json::from_value::<Vec<u8>>(part["prefixMask"].clone()),
     ) else {
         return false;
     };
-    if !seq.valid(&seed, &mask) {
-        return false;
-    }
-    traces.iter().any(|t| {
-        exchanges(t).windows(3).any(|rows| {
-            rows[0].bytes == seed
-                && q["type"] == rows[0].kind
-                && follows(rows, seq)
-                && rows.iter().all(|row| {
-                    row.replies.iter().any(|(kind, delay, data)| {
-                        part["type"] == *kind
-                            && *delay <= q["timeoutMs"].as_u64().unwrap_or(500)
-                            && part["length"] == data.len()
-                            && part["reportId"] == data[0]
-                            && data.get(seq.echo) == row.bytes.get(seq.offset)
-                            && crate::hid::custom::prefix_matches(&data[1..], &prefix, &mask)
-                    })
-                })
-        })
+    parts.iter().all(|p| {
+        serde_json::from_value::<Vec<u8>>(p["prefixMask"].clone())
+            .is_ok_and(|m| seq.valid(&seed, &m))
+    }) && traces.iter().any(|t| {
+        exchanges(t)
+            .windows(3)
+            .any(|rows| rows[0].bytes == seed && follows(rows, seq) && rows.iter().all(complete))
     })
 }
 
@@ -188,7 +236,7 @@ mod tests {
            {"ms":209,"incoming":true,"kind":"input","hex":"02 A1 00 48"}
         ]});
         let rows = std::slice::from_ref(&trace);
-        assert!(supported(rows, &part));
+        assert!(supported(rows, &[&part]));
         assert!(
             hints(rows)
                 .iter()
@@ -202,10 +250,10 @@ mod tests {
         ] {
             let mut t = trace.clone();
             t["events"][i]["hex"] = json!(bad);
-            assert!(!supported(&[t], &part));
+            assert!(!supported(&[t], &[&part]));
         }
         let mut short = trace;
         short["events"].as_array_mut().unwrap().truncate(4);
-        assert!(!supported(&[short.clone(), short], &part));
+        assert!(!supported(&[short.clone(), short], &[&part]));
     }
 }

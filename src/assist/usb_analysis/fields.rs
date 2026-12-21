@@ -64,6 +64,98 @@ pub(in crate::assist) fn valid_label(label: &str) -> bool {
         && !names.is_empty()
 }
 
+// Labels are independent evidence only when supplied by a human. Preserve
+// their provenance separately and never infer an observation from a packet.
+pub(in crate::assist) fn compare_labels(label: &str, reading: &Value, src: &Value) -> Value {
+    let mut matched = 0;
+    let mut conflicts = Vec::new();
+    let mut levels = Vec::new();
+    let mut unchecked = 0;
+    let parts = reading["batteries"].as_array().filter(|a| !a.is_empty());
+    let count = parts.map_or(1, Vec::len);
+    let mut seen = BTreeSet::new();
+    for (name, unit, n) in items(label).filter_map(parse) {
+        let (part, field) = name.rsplit_once('.').unwrap_or((name, ""));
+        // Use ordinal keys even for parts with spaces or identical roles.
+        let index = (0..count)
+            .find(|i| part == format!("p{}", i + 1))
+            .or_else(|| parts?.iter().position(|c| c["name"] == part));
+        let Some(i) = index.or_else(|| {
+            (count == 1
+                && (part == "battery"
+                    || matches!(part, "online" | "charge" | "full" | "mute" | "status")))
+            .then_some(0)
+        }) else {
+            unchecked += 1;
+            continue;
+        };
+        let key = if index.is_none() && part != "battery" {
+            part
+        } else {
+            field
+        };
+        let cell = parts.map_or(reading, |p| &p[i]);
+        let config = src["batteries"].get(i).unwrap_or(src);
+        let flag = |property: &str| {
+            let via_status = config["status"]["states"].as_array().is_some_and(|states| {
+                states.iter().any(|s| {
+                    s["label"]
+                        == match key {
+                            "charge" => "charging",
+                            "full" => "full",
+                            "online" => "offline",
+                            _ => "",
+                        }
+                })
+            });
+            let available = (config[key].is_object() || via_status)
+                && (key == "online" || cell["online"] != false);
+            available
+                .then(|| cell[property].as_bool())
+                .flatten()
+                .map(|b| b == (n == 1))
+        };
+        let good = match (key, unit) {
+            ("", Percent) => Some(cell["percent"].as_u64() == Some(u64::from(n))),
+            ("", Bars(max)) => Some(
+                cell["level"]
+                    .as_str()
+                    .is_some_and(|v| v == format!("{n}/{max}")),
+            ),
+            ("", State) => Some(
+                cell["level"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(LEVELS[n as usize])),
+            ),
+            ("charge", Flag) => flag("charging"),
+            ("online", Flag) => flag("online"),
+            ("full", Flag) => flag("full"),
+            ("mute", Flag) => flag("muted"),
+            ("status", Status) => cell["status"].as_str().map(|v| v == STATUSES[n as usize]),
+            _ => None,
+        };
+        if good.is_some() && (!seen.insert((i, key)) || good == Some(false)) {
+            conflicts.push(format!(
+                "p{}{}",
+                i + 1,
+                if key.is_empty() {
+                    String::new()
+                } else {
+                    format!(".{key}")
+                }
+            ));
+        } else if good == Some(true) {
+            if key.is_empty() {
+                levels.push(i + 1)
+            }
+            matched += 1;
+        } else {
+            unchecked += 1;
+        }
+    }
+    json!({"matched":matched,"conflicts":conflicts,"unchecked":unchecked,"levelParts":levels})
+}
+
 type Rows<'a> = Vec<(u16, &'a [u8])>;
 /// Keep the best-supported interpretation per offset. Alternatives on different
 /// offsets stay visible; fixed high bits do not prove which flags they encode.

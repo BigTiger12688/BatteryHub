@@ -499,6 +499,11 @@ fn needs_protocol_output(context: &Value) -> bool {
 // the original bytes, device paths or free-form text that must stay local.
 fn tool_error(error: &str) -> Value {
     let (code, hint) = match error {
+        "USB 自动回放需要所有回包来自同一条查询。"
+        | "被动回放无法验证主动查询，请使用 USB 采集记录。" => (
+            "replay_scope",
+            "Use observed=capture for passive snapshots or observed=usb for one shared query. Never combine separate polls.",
+        ),
         "请先在桌面授权抓取厂商通信。" | "USB 采集已取消。" => (
             "usb_scope",
             "Stop observation. Only the user can grant access in BatteryHub.",

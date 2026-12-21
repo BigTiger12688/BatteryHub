@@ -1,6 +1,7 @@
 //! An opt-in desktop capability. Neither the grant nor the reports are part
 //! of the persisted Draft. Each sink is authorized separately.
 use super::*;
+mod observed;
 mod traffic;
 pub(super) use traffic::usb_capture;
 

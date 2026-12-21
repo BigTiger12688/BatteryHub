@@ -82,6 +82,18 @@ fn channel(api: &HidApi, pair: Product, collection: (u16, u16)) -> Result<&Devic
 }
 
 impl CaptureBinding {
+    #[cfg(test)]
+    pub(crate) fn offline_fixture() -> Self {
+        Self {
+            pair: (0, 0),
+            collection: (0, 0),
+            path: vec![],
+            release: 0,
+            target: Value::Null,
+            selected: vec![],
+        }
+    }
+
     pub(crate) fn bind(target: Value, selected: Vec<usize>) -> Result<Self> {
         let pair = super::target(&target)?;
         bounded(move |api| {

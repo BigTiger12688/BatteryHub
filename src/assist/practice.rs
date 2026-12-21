@@ -111,6 +111,14 @@ pub(super) fn scope_practice_tools(schemas: &mut Vec<Value>) {
             passive_profile(profile);
         }
         let description = match f["name"].as_str() {
+            Some("replay") => {
+                f["parameters"]["properties"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("observed");
+                f["parameters"]["required"] = json!(["profile", "frames"]);
+                "Decode up to eight synthetic frames in profile order. No hardware."
+            }
             Some("propose") => {
                 "Submit a passive profile with evidence from all experiments. No commands."
             }
