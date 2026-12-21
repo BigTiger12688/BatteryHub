@@ -187,6 +187,8 @@ for (const {lang, id} of docs.values()) {
   fingerprints[base + url] = createHash("sha256").update(content).digest("hex")
 }
 write("page-hashes.json", JSON.stringify(fingerprints))
+// Plain-text equivalent for consumers that cannot process the multilingual XML.
+write("sitemap.txt", Object.keys(fingerprints).join("\n")+"\n")
 for (const name of assets) write(name, fs.readFileSync(name))
 for (const name of ["style.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")
