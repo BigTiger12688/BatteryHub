@@ -1,5 +1,6 @@
 //! Separate installation webview. No monitor, elevation, device or AI commands.
 use super::*;
+use batteryhub::localize;
 use std::{
     os::windows::{
         io::{FromRawHandle, OwnedHandle},
@@ -75,6 +76,16 @@ fn setup_state(state: State<'_, Setup>) -> Value {
     let [desktop, menu, startup, existing] = state.flags;
     let exe = Path::new(&state.directory).join("BatteryHub.exe");
     let managed = startup == b'2' || platform::autostart::setup_locked(&exe.to_string_lossy());
+    let languages = localize::builtin_languages();
+    let preference = Settings::load_current()
+        .language
+        .as_deref()
+        .and_then(|tag| localize::supported(tag, languages));
+    let system = localize::system();
+    let system_labels: std::collections::BTreeMap<_, _> = languages
+        .iter()
+        .map(|(code, _)| (*code, localize::translate(code, "跟随系统", "System")))
+        .collect();
     let fresh = state.package.is_some() && existing == b'0';
     json!({
         "remove": state.package.is_none(),
@@ -86,8 +97,10 @@ fn setup_state(state: State<'_, Setup>) -> Value {
         "managed": managed,
         "existing": existing == b'1',
         "version": env!("CARGO_PKG_VERSION"),
-        "locale": batteryhub::localize::system(),
-        "languages": &batteryhub::localize::languages()[..26],
+        "preference": preference,
+        "systemLocale": system,
+        "systemLabels": system_labels,
+        "languages": languages,
     })
 }
 
@@ -130,7 +143,16 @@ async fn setup_apply(
     desktop: bool,
     menu: bool,
     startup: bool,
-) -> Result<(), &'static str> {
+    language: Option<String>,
+) -> Result<bool, &'static str> {
+    if let Some(tag) = language.as_deref()
+        && tag != "system"
+        && !localize::builtin_languages()
+            .iter()
+            .any(|(code, _)| *code == tag)
+    {
+        return Err("invalid");
+    }
     let package = state.package.clone().ok_or("failed")?;
     if !valid_path(&directory) || (state.flags[3] == b'1' && directory != state.directory) {
         return Err("invalid");
@@ -162,7 +184,12 @@ async fn setup_apply(
             .status()
             .map_err(|_| "failed")?;
         if status.success() && app.is_file() && path.join("Uninstall-BatteryHub.exe").is_file() {
-            Ok(app)
+            // An untouched wizard must not pin automatic mode or replace a
+            // language changed in the running app while this window was open.
+            let saved = language.as_deref().is_none_or(|tag| {
+                Settings::save_language(&data_dir(), (tag != "system").then_some(tag)).is_ok()
+            });
+            Ok((app, saved))
         } else {
             Err("failed")
         }
@@ -170,9 +197,10 @@ async fn setup_apply(
     .await
     .unwrap_or(Err("failed"));
     state.busy.store(false, Ordering::SeqCst);
-    *state.installed.lock().map_err(|_| "failed")? = Some(result?);
+    let (app, saved) = result?;
+    *state.installed.lock().map_err(|_| "failed")? = Some(app);
     state.code.store(0, Ordering::SeqCst);
-    Ok(())
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -267,18 +295,46 @@ pub(crate) fn run(args: &[String]) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_and_wizard_agree_after_each_installer_selection() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-setup-language-{}-{}",
+            process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        for &(code, _) in localize::builtin_languages() {
+            Settings::save_language(&dir, Some(code)).unwrap();
+            let file = std::fs::read(dir.join("settings.json")).unwrap();
+            let settings: Settings = serde_json::from_slice(&file).unwrap();
+            assert_eq!(language(&settings), code);
+            assert_eq!(
+                localize::supported(
+                    settings.language.as_ref().unwrap(),
+                    localize::builtin_languages()
+                ),
+                Some(code)
+            );
+        }
+        Settings::save_language(&dir, None).unwrap();
+        let file = std::fs::read(dir.join("settings.json")).unwrap();
+        let settings: Settings = serde_json::from_slice(&file).unwrap();
+        assert_eq!(language(&settings), localize::system());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn wizard_covers_all_builtin_languages() {
         let dictionary = include_str!("../../frontend/src/setup-languages.tsv");
         let mut locales = std::collections::BTreeSet::new();
         for line in dictionary.lines() {
             let parts: Vec<_> = line.split('\t').collect();
-            assert_eq!(parts.len(), 23);
+            assert_eq!(parts.len(), 24);
             assert!(parts.iter().all(|x| !x.trim().is_empty()));
             assert!(locales.insert(parts[0]));
         }
         assert_eq!(locales.len(), 26);
-        for (code, _) in &batteryhub::localize::languages()[..26] {
+        for (code, _) in localize::builtin_languages() {
             assert!(locales.contains(code), "missing {code}");
         }
     }

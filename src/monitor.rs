@@ -112,6 +112,19 @@ impl Settings {
     pub fn load_current() -> Self {
         load(&data_dir().join("settings.json")).unwrap_or_default()
     }
+    /// The installer runs after the monitor has stopped. Merge just the
+    /// selected language into the latest file, including unknown settings.
+    pub fn save_language(dir: &Path, language: Option<&str>) -> io::Result<()> {
+        let path = dir.join("settings.json");
+        let mut fields: serde_json::Map<String, serde_json::Value> = load(&path)?;
+        let next = serde_json::json!(language);
+        if fields.get("language").unwrap_or(&serde_json::Value::Null) == &next {
+            return Ok(());
+        }
+        fields.insert("language".into(), next);
+        save(&path, &fields)
+    }
+
     pub fn configure_drivers(&self) {
         {
             crate::hid::ignore(&self.ignored);
@@ -975,6 +988,38 @@ mod tests {
         assert_eq!(m.devices[0].cached_at, Some(now));
         assert_eq!(m.devices[1].percent, -1);
         assert_eq!(m.minimum(), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setup_language_survives_first_launch_and_updates_only_one_field() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-language-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        let path = dir.join("settings.json");
+        Settings::save_language(&dir, None).unwrap();
+        assert!(!path.exists());
+        Settings::save_language(&dir, Some("ja")).unwrap();
+        let app = Monitor::from_dir(dir.clone()).unwrap();
+        assert_eq!(app.settings.language.as_deref(), Some("ja"));
+        assert_eq!(app.settings.interval, Settings::default().interval);
+        let mut expected = serde_json::json!({"language":"ja","interval":42,"devices":{"x":{"alias":"手柄"}},"futureFlag":true});
+        save(&path, &expected).unwrap();
+        for language in [Some("zh-TW"), None] {
+            Settings::save_language(&dir, language).unwrap();
+            expected["language"] = serde_json::json!(language);
+            assert_eq!(load::<serde_json::Value>(&path).unwrap(), expected);
+            let app = Monitor::from_dir(dir.clone()).unwrap();
+            assert_eq!(app.settings.language.as_deref(), language);
+            assert_eq!(app.settings.devices["x"].alias, "手柄");
+        }
+        for damaged in ["{", "[]", "null"] {
+            fs::write(&path, damaged).unwrap();
+            assert!(Settings::save_language(&dir, Some("en")).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

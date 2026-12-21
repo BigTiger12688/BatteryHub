@@ -47,7 +47,9 @@ impl Runtime {
 fn language(settings: &Settings) -> String {
     settings
         .language
-        .clone()
+        .as_deref()
+        .and_then(|tag| batteryhub::localize::supported(tag, batteryhub::localize::languages()))
+        .map(str::to_owned)
         .unwrap_or_else(batteryhub::localize::system)
 }
 fn present(app: &AppHandle) {

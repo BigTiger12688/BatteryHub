@@ -11,7 +11,10 @@
 //! the static Simplified Chinese source. Other missing labels use English.
 
 use std::{collections::BTreeMap, sync::OnceLock};
-use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+use windows::System::UserProfile::GlobalizationPreferences;
+use windows_sys::Win32::Globalization::{
+    GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES,
+};
 
 const DATA: &str = include_str!("lang/labels.tsv");
 // Traditional Chinese terms adapted from OpenCC's Taiwan conversion and
@@ -109,7 +112,7 @@ fn local_packs() -> &'static [Pack] {
     })
 }
 
-pub fn languages() -> &'static [(&'static str, &'static str)] {
+pub fn builtin_languages() -> &'static [(&'static str, &'static str)] {
     static LANGUAGES: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
     LANGUAGES.get_or_init(|| {
         let mut choices = vec![("zh-CN", "简体中文"), ("en", "English")];
@@ -121,6 +124,14 @@ pub fn languages() -> &'static [(&'static str, &'static str)] {
                 .skip(1)
                 .filter_map(|s| s.split_once('=')),
         );
+        choices
+    })
+}
+
+pub fn languages() -> &'static [(&'static str, &'static str)] {
+    static LANGUAGES: OnceLock<Vec<(&str, &str)>> = OnceLock::new();
+    LANGUAGES.get_or_init(|| {
+        let mut choices = builtin_languages().to_vec();
         for pack in local_packs() {
             if !choices
                 .iter()
@@ -133,32 +144,38 @@ pub fn languages() -> &'static [(&'static str, &'static str)] {
     })
 }
 
-fn resolve(locale: &str) -> usize {
-    if let Some(i) = languages()
+// A missing match must stay distinct from an explicit English preference
+// until we have tried the entire Windows language list.
+fn match_index(locale: &str, choices: &[(&str, &str)]) -> Option<usize> {
+    let locale = locale.trim();
+    if let Some(i) = choices
         .iter()
         .position(|(code, _)| code.eq_ignore_ascii_case(locale))
     {
-        return i;
+        return Some(i);
     }
-    let base = locale.split(['-', '_']).next().unwrap_or_default();
-    if base.eq_ignore_ascii_case("zh") {
-        return if is_traditional(locale) {
-            languages()
-                .iter()
-                .position(|(tag, _)| *tag == "zh-TW")
-                .unwrap_or(0)
+    if is_chinese(locale) {
+        let code = if is_traditional(locale) {
+            "zh-TW"
         } else {
-            0
+            "zh-CN"
         };
+        return choices.iter().position(|(tag, _)| *tag == code);
     }
-    languages()
-        .iter()
-        .position(|(code, _)| {
-            code.split('-')
-                .next()
-                .is_some_and(|language| language.eq_ignore_ascii_case(base))
-        })
-        .unwrap_or(1)
+    let base = locale.split(['-', '_']).next()?;
+    choices.iter().position(|(code, _)| {
+        code.split('-')
+            .next()
+            .is_some_and(|language| language.eq_ignore_ascii_case(base))
+    })
+}
+
+fn resolve(locale: &str) -> usize {
+    match_index(locale, languages()).unwrap_or(1)
+}
+
+pub fn supported(locale: &str, choices: &[(&'static str, &str)]) -> Option<&'static str> {
+    match_index(locale, choices).map(|i| choices[i].0)
 }
 
 pub fn is_chinese(locale: &str) -> bool {
@@ -177,15 +194,44 @@ pub fn is_traditional(locale: &str) -> bool {
         })
 }
 
-pub fn system() -> String {
-    let mut name = [0u16; 85];
-    // SAFETY: buffer size in UTF-16 code units, including the terminating NUL.
-    let count = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
-    if count <= 1 {
-        return "en".into();
+fn display_language() -> Option<String> {
+    // SAFETY: the UI LANGID with default sort is an LCID. The buffer size
+    // is in UTF-16 code units, including the final NUL.
+    let id = unsafe { GetUserDefaultUILanguage() };
+    if matches!(id, 0 | 0x1000 | 0x1400) {
+        return None;
     }
-    let tag = String::from_utf16_lossy(&name[..count as usize - 1]);
-    languages()[resolve(&tag)].0.to_owned()
+    let mut name = [0u16; 85];
+    let count = unsafe {
+        LCIDToLocaleName(
+            u32::from(id),
+            name.as_mut_ptr(),
+            name.len() as i32,
+            LOCALE_ALLOW_NEUTRAL_NAMES,
+        )
+    };
+    (count > 1).then(|| String::from_utf16_lossy(&name[..count as usize - 1]))
+}
+
+fn preferred_languages() -> Vec<String> {
+    let Ok(prefs) = GlobalizationPreferences::Languages() else {
+        return vec![];
+    };
+    (0..prefs.Size().unwrap_or_default())
+        .filter_map(|i| prefs.GetAt(i).ok().map(|tag| tag.to_string_lossy()))
+        .collect()
+}
+
+fn system_choice(display: Option<&str>, preferred: impl FnOnce() -> Vec<String>) -> &'static str {
+    let find = |tag: &str| supported(tag, builtin_languages());
+    display
+        .and_then(find)
+        .or_else(|| preferred().iter().find_map(|tag| find(tag)))
+        .unwrap_or("en")
+}
+
+pub fn system() -> String {
+    system_choice(display_language().as_deref(), preferred_languages).to_owned()
 }
 
 pub fn translate<'a>(locale: &str, cn: &'a str, en: &'a str) -> &'a str {
@@ -301,6 +347,47 @@ mod tests {
         assert_eq!(pack.entries["Settings"], "Preferences");
         assert!(Pack::parse("@code = ../custom\n@name = Example\nSettings = ok").is_none());
         assert!(Pack::parse("@code = ja\n@name = 日本語").is_none());
+    }
+
+    #[test]
+    fn display_language_then_preferences_then_english() {
+        for (tag, expected) in [
+            ("en-GB", "en"),
+            ("zh-SG", "zh-CN"),
+            ("zh-Hant-HK", "zh-TW"),
+            ("zh-MO", "zh-TW"),
+            ("pt-PT", "pt-BR"),
+            ("it-CH", "it-IT"),
+            ("de-AT", "de"),
+        ] {
+            assert_eq!(
+                system_choice(Some(tag), || panic!("unnecessary Windows lookup")),
+                expected
+            );
+        }
+        assert_eq!(
+            system_choice(Some("fi-FI"), || vec![
+                "da-DK".into(),
+                "fr-CA".into(),
+                "en-US".into()
+            ]),
+            "fr"
+        );
+        assert_eq!(system_choice(None, || vec!["zh-Hant".into()]), "zh-TW");
+        assert_eq!(system_choice(None, Vec::new), "en");
+        assert_eq!(system_choice(Some("fi-FI"), || vec!["da-DK".into()]), "en");
+        for &(tag, _) in builtin_languages() {
+            assert_eq!(supported(tag, languages()), Some(tag));
+            assert_eq!(system_choice(Some(tag), Vec::new), tag);
+        }
+    }
+
+    #[test]
+    fn windows_ui_language_resolves_to_a_bundled_dictionary() {
+        let locale = system();
+        assert!(builtin_languages().iter().any(|(tag, _)| *tag == locale));
+        let prefs = preferred_languages();
+        assert!(prefs.iter().all(|tag| !tag.is_empty()));
     }
 
     #[test]

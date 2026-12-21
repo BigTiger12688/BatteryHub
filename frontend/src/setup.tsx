@@ -11,7 +11,9 @@ import license from "../../LICENSE?raw"
 
 type Info = {
   languages: [string, string][]
-  locale: string
+  preference: string | null
+  systemLocale: string
+  systemLabels: Record<string, string>
   existing: boolean
   managed: boolean
   remove: boolean
@@ -28,7 +30,9 @@ const rows = Object.fromEntries(strings.trim().split(/\r?\n/).map(line => {
 }))
 
 function Wizard({ info }: { info: Info }) {
-  const [lang, language] = useState(rows[info.locale] ? info.locale : "en")
+  const initial = info.preference ?? "system"
+  const [choice, setChoice] = useState(initial)
+  const lang = choice === "system" ? info.systemLocale : choice
   const [directory, setDirectory] = useState(info.directory)
   const [options, setOptions] = useState({ desktop: info.desktop, menu: info.menu, startup: info.startup, launch: true })
   const [busy, working] = useState(false)
@@ -39,7 +43,7 @@ function Wizard({ info }: { info: Info }) {
   const [legal, showLegal] = useState(false)
   const rtl = ["ar","fa","he"].includes(lang)
   const [install, update, location, change, desktop, menu, startup, open, cancel, installing, complete, finish,
-    remove, keep, invalid, failed, managed, locale, description, erase, warning, eraseAction] = rows[lang]
+    remove, keep, invalid, failed, managed, locale, description, erase, warning, eraseAction, languageFailed] = rows[lang]
   const action = confirm ? eraseAction : info.remove ? remove : done ? finish : info.existing ? update : install
   useEffect(() => {
     document.documentElement.lang = lang
@@ -59,7 +63,11 @@ function Wizard({ info }: { info: Info }) {
       if (done || info.remove) {
         await invoke("setup_finish", { launch: !info.remove && options.launch, purge: info.remove && purge && confirm })
       } else {
-        await invoke("setup_apply", { directory, desktop: options.desktop, menu: options.menu, startup: options.startup })
+        const saved = await invoke<boolean>("setup_apply", {
+          directory, desktop: options.desktop, menu: options.menu, startup: options.startup,
+          language: choice === initial ? null : choice,
+        })
+        if (!saved) warn("language")
         ready(true)
       }
     } catch (e) {
@@ -79,7 +87,8 @@ function Wizard({ info }: { info: Info }) {
     <header data-tauri-drag-region>
       <label className="language-picker">
         <Globe2 size={15} /><bdi>{info.languages.find(([key]) => key === lang)?.[1]}</bdi><ChevronDown size={13} />
-        <select aria-label={locale} value={lang} onChange={e=>language(e.target.value)}>
+        <select aria-label={locale} value={choice} disabled={busy || done} onChange={e=>setChoice(e.target.value)}>
+          <option value="system">{info.systemLabels[lang]} · {info.languages.find(([key]) => key === info.systemLocale)?.[1]}</option>
           {info.languages.map(([key,name])=><option key={key} value={key}>{name}</option>)}
         </select>
       </label>
@@ -134,7 +143,7 @@ function Wizard({ info }: { info: Info }) {
           })}
         </section>}
       </>}
-      {error && <p role="alert">{error === "invalid" ? invalid : failed}</p>}
+      {error && <p role="alert">{error === "language" ? languageFailed : error === "invalid" ? invalid : failed}</p>}
     </main>}
     <footer>
       {legal ? <Button className="ms-auto" onPress={()=>showLegal(false)}>{finish}</Button> : <>
