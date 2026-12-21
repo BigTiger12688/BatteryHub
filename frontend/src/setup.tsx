@@ -1,0 +1,134 @@
+import "./styles.css"
+import "./setup.css"
+import { useEffect, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { Button, Switch } from "@heroui/react"
+import { invoke } from "@tauri-apps/api/core"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { ArrowRight, Check, ChevronDown, Folder, Globe2, Grid2X2, Minus, Monitor, Power, Rocket, X } from "lucide-react"
+import strings from "./setup-languages.tsv?raw"
+import license from "../../LICENSE?raw"
+
+type Info = {
+  languages: [string, string][]
+  locale: string
+  existing: boolean
+  managed: boolean
+  remove: boolean
+  version: string
+  desktop: boolean
+  menu: boolean
+  startup: boolean
+  directory: string
+}
+const rows = Object.fromEntries(strings.trim().split(/\r?\n/).map(line => {
+  const [locale, ...labels] = line.split("\t")
+  return [locale, labels]
+}))
+
+function Wizard({ info }: { info: Info }) {
+  const [lang, language] = useState(rows[info.locale] ? info.locale : "en")
+  const [directory, setDirectory] = useState(info.directory)
+  const [options, setOptions] = useState({ desktop: info.desktop, menu: info.menu, startup: info.startup, launch: true })
+  const [busy, working] = useState(false)
+  const [done, ready] = useState(false)
+  const [error, warn] = useState("")
+  const [legal, showLegal] = useState(false)
+  const rtl = ["ar","fa","he"].includes(lang)
+  const [install, update, location, change, desktop, menu, startup, open, cancel, installing, complete, finish,
+    remove, keep, invalid, failed, managed, locale, description] = rows[lang]
+  const action = info.remove ? remove : done ? finish : info.existing ? update : install
+  useEffect(() => {
+    document.documentElement.lang = lang
+    document.documentElement.dir = rtl ? "rtl" : "ltr"
+    document.title = "BatteryHub · " + action
+  }, [lang, rtl, action])
+  async function apply() {
+    if (busy) return
+    working(true)
+    warn("")
+    try {
+      if (done || info.remove) {
+        await invoke("setup_finish", { launch: !info.remove && options.launch })
+      } else {
+        await invoke("setup_apply", { directory, desktop: options.desktop, menu: options.menu, startup: options.startup })
+        ready(true)
+      }
+    } catch (e) {
+      warn(e === "invalid" ? "invalid" : "failed")
+      if (done) setOptions({ ...options, launch: false })
+    } finally {
+      working(false)
+    }
+  }
+  const entries = [
+    ["desktop", Monitor, desktop],
+    ["menu", Grid2X2, menu],
+    ["startup", Power, startup],
+    ["launch", Rocket, open],
+  ] as const
+  return <div className="installer" dir={rtl ? "rtl" : "ltr"}>
+    <header data-tauri-drag-region>
+      <label className="language-picker">
+        <Globe2 size={15} /><bdi>{info.languages.find(([key]) => key === lang)?.[1]}</bdi><ChevronDown size={13} />
+        <select aria-label={locale} value={lang} onChange={e=>language(e.target.value)}>
+          {info.languages.map(([key,name])=><option key={key} value={key}>{name}</option>)}
+        </select>
+      </label>
+      <div className="grow self-stretch" data-tauri-drag-region />
+      <Button isIconOnly aria-label="−" variant="ghost" onPress={()=>void getCurrentWindow().minimize()}><Minus size={16}/></Button>
+      <Button isIconOnly aria-label={done ? finish : cancel} variant="ghost" isDisabled={busy} onPress={()=>void getCurrentWindow().close()}><X size={17}/></Button>
+    </header>
+    {legal ? <main className="license-text" dir="ltr"><pre>{license}</pre></main> : <main>
+      <div className="product">
+        <img alt="" src="./batteryhub.svg" width="56" height="56" draggable={false} />
+        <div>
+          <div className="wordmark"><h1>BatteryHub</h1><span dir="ltr">v{info.version}</span></div>
+          <p>{description}</p>
+        </div>
+      </div>
+      {done || busy ? <div className="setup-result" role="status">
+        {busy ? <div className="pending" /> : <Check size={32} strokeWidth={2}/>}
+        <h2>{busy ? installing : complete}</h2><bdi dir="ltr">{directory}</bdi>
+      </div> : <>
+        <section className="folder-row">
+          <Folder size={20}/>
+          <div className="min-w-0 grow">
+            <h2>{info.remove ? remove : location}</h2>
+            <bdi dir="ltr" title={directory}>{directory}</bdi>
+          </div>
+          {!info.remove && !info.existing && <Button size="sm" variant="secondary" onPress={async()=>{
+            const path = await invoke<string | null>("setup_folder")
+            if (path) {setDirectory(path);warn("")}
+          }}>{change}</Button>}
+        </section>
+        {info.remove ? <p className="keep">{keep}</p> : <section className="switches">
+          {entries.map(([key, Icon, text])=>{
+            const locked = key === "startup" && info.managed
+            return <Switch key={key} aria-label={text} isDisabled={locked} isSelected={options[key]}
+              onChange={v=>setOptions(prev=>({...prev,[key]:v}))}>
+              <Switch.Content>
+                <Icon size={18} className="shrink-0" />
+                <span className="grow">{text}{locked && <small> · {managed}</small>}</span>
+                <Switch.Control><Switch.Thumb /></Switch.Control>
+              </Switch.Content>
+            </Switch>
+          })}
+        </section>}
+      </>}
+      {error && <p role="alert">{error === "invalid" ? invalid : failed}</p>}
+    </main>}
+    <footer>
+      {legal ? <Button className="ms-auto" onPress={()=>showLegal(false)}>{finish}</Button> : <>
+        <button className="license-link" onClick={()=>showLegal(true)} disabled={busy}>GPL-3.0</button>
+        <div className="grow" />
+        {!done && <Button variant="ghost" isDisabled={busy} onPress={()=>void getCurrentWindow().close()}>{cancel}</Button>}
+        <Button className="primary-action" variant="primary" isDisabled={busy} onPress={()=>void apply()}>
+          {busy ? installing : action}{!info.remove && !done && !busy && <ArrowRight size={16} className={rtl ? "rotate-180" : ""} />}
+        </Button>
+      </>}
+    </footer>
+  </div>
+}
+const root = createRoot(document.getElementById("root")!)
+invoke<Info>("setup_state").then(info=>root.render(<Wizard info={info} />))

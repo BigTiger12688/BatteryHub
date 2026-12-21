@@ -3,6 +3,7 @@
 mod alert_placement;
 mod battery_alerts;
 mod platform;
+pub(crate) mod setup;
 mod updates;
 mod usb_installer;
 use batteryhub::{

@@ -4,5 +4,5 @@ import tailwindcss from "@tailwindcss/vite"
 export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
-  build: { target: "es2022" },
+  build: { target: "es2022", rollupOptions: { input: ["index.html", "setup.html"] } },
 })

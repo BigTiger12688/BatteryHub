@@ -13,7 +13,24 @@ use winreg::{RegKey, RegValue, enums::*, types::FromRegValue};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
-const NAME: &str = "BatteryHubRust";
+const NAME: &str = "BatteryHub";
+fn name_for_run() -> &'static str {
+    let legacy = "BatteryHubRust";
+    if let Ok(run) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN)
+        && run.get_raw_value(NAME).is_err()
+        && run.get_raw_value(legacy).is_ok()
+    {
+        legacy
+    } else {
+        NAME
+    }
+}
+pub(in crate::desktop) fn setup_locked(exe: &str) -> bool {
+    let name = name_for_run();
+    !approved(&RegKey::predef(HKEY_CURRENT_USER), "Run", name).unwrap_or(false)
+        || other_run(exe).unwrap_or(true)
+        || shortcut(exe)
+}
 static STATUS: Mutex<Option<&'static str>> = Mutex::new(None);
 
 fn optional<T>(value: io::Result<T>) -> io::Result<Option<T>> {
@@ -125,6 +142,7 @@ fn command(value: &RegValue) -> Option<String> {
 }
 
 fn other_run(exe: &str) -> io::Result<bool> {
+    let owned = name_for_run();
     for (hive, view, group) in [
         (HKEY_CURRENT_USER, 0, "Run"),
         (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "Run"),
@@ -136,7 +154,7 @@ fn other_run(exe: &str) -> io::Result<bool> {
         };
         for entry in key.enum_values() {
             let (name, value) = entry?;
-            if hive == HKEY_CURRENT_USER && name.eq_ignore_ascii_case(NAME) {
+            if hive == HKEY_CURRENT_USER && name.eq_ignore_ascii_case(owned) {
                 continue;
             }
             if let Some(cmd) = command(&value)
@@ -224,7 +242,7 @@ fn own_value() -> io::Result<Option<RegValue<'static>>> {
     optional(
         RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(RUN)
-            .and_then(|key| key.get_raw_value(NAME)),
+            .and_then(|key| key.get_raw_value(name_for_run())),
     )
 }
 
@@ -233,9 +251,12 @@ fn inspect(exe: &str, value: Option<&RegValue>) -> io::Result<&'static str> {
     let cmd = value
         .map(|v| command(v).ok_or_else(|| io::Error::other("无法识别启动项")))
         .transpose()?;
-    let own = own_status(cmd.as_deref(), exe, approved(&user, "Run", NAME)?, |p| {
-        matches!(p.try_exists(), Ok(false))
-    });
+    let own = own_status(
+        cmd.as_deref(),
+        exe,
+        approved(&user, "Run", name_for_run())?,
+        |p| matches!(p.try_exists(), Ok(false)),
+    );
     if own != "on" && (other_run(exe)? || shortcut(exe)) {
         return Ok("external");
     }
@@ -265,6 +286,7 @@ pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
     refresh_startup();
     let exe = executable()?;
     let old = own_value()?;
+    let name = name_for_run();
     match (inspect(&exe, old.as_ref())?, enabled) {
         ("on", true) | ("off", false) => return Ok(()),
         ("off" | "stale", true) | ("on" | "stale", false) => {}
@@ -275,13 +297,13 @@ pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
         return Err(io::Error::other("程序路径过长，无法设置开机启动"));
     }
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
-    if optional(key.get_raw_value(NAME))? != old {
+    if optional(key.get_raw_value(name))? != old {
         return Err(io::Error::other("启动项已更改，请刷新后重试"));
     }
     if enabled {
-        key.set_value(NAME, &cmd)?
+        key.set_value(name, &cmd)?
     } else {
-        key.delete_value(NAME)?
+        key.delete_value(name)?
     }
     refresh_startup();
     Ok(())

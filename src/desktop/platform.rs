@@ -9,7 +9,7 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
-mod autostart;
+pub(super) mod autostart;
 pub(super) mod elevation;
 pub(super) use autostart::{refresh_startup, set_startup, startup_status};
 const EXIT: u32 = WM_APP + 3;

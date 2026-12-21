@@ -218,6 +218,12 @@ fn profile_lab(args: &[String]) -> Result<(), String> {
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--setup-ui" | "--remove-ui")
+    ) {
+        return ExitCode::from(desktop::setup::run(&args).unwrap_or(12));
+    }
     if args.first().is_some_and(|arg| arg == "profile-lab") {
         console();
         if let Err(error) = profile_lab(&args[1..]) {
