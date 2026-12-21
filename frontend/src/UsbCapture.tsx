@@ -52,9 +52,9 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
         "USBPcap is missing. You only need it to observe battery queries from the vendor app. Regular reads require no extra drivers or administrator rights.",
       )}</p>
       <p id={warning}>{local(
-        "BatteryHub 已内置安装包，无需安装 Wireshark。USBPcap 是第三方内核驱动，安装需管理员权限，可能要重启电脑。USBPcap 项目未声明支持 Windows 11。下一步需再次确认，可取消。安装后仍需单独授权。",
-        "BatteryHub 已內附安裝程式，無需安裝 Wireshark。USBPcap 是第三方核心驅動程式，安裝需系統管理員權限，可能要重新啟動電腦。USBPcap 專案未聲明支援 Windows 11。下一步需再次確認，可取消。安裝後仍需另外授權。",
-        "BatteryHub includes the installer. You don’t need Wireshark. USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. USBPcap does not list Windows 11 as supported. You can confirm or cancel at the next prompt. Capture still requires separate permission.",
+        "已内置 USBPcap 安装包。安装此第三方内核驱动需要管理员权限，可能要重启电脑。USBPcap 项目未声明支持 Windows 11。下一步可取消，安装后抓取仍需单独授权。",
+        "已內附 USBPcap 安裝程式。安裝此第三方核心驅動程式需要系統管理員權限，可能需要重新啟動電腦。USBPcap 專案未聲明支援 Windows 11。下一步可取消，安裝後擷取仍需另行授權。",
+        "The USBPcap installer is included. Installing this third-party kernel driver requires administrator rights and may require a restart. USBPcap does not list Windows 11 as supported. You can confirm or cancel at the next prompt. Capture still requires separate permission.",
       )}</p>
       <Button type="button" size="sm" variant="outline" aria-describedby={warning}
         isDisabled={launching} onPress={() => void install()}>

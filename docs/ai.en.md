@@ -70,7 +70,7 @@ Without a reference level or a reliable protocol, the model should identify the 
 
 If direct reads fail but the vendor app can refresh the level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver or administrator privileges.
 
-Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. You do not need Wireshark. Installation requires administrator privileges and may require a restart. [USBPcap’s official page](https://desowin.org/usbpcap/) does not list Windows 11 support. AI cannot install the driver for you.
+Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. Installation requires administrator privileges and may require a restart. [USBPcap’s official page](https://desowin.org/usbpcap/) does not list Windows 11 support. AI cannot install the driver for you.
 
 USBPcap may see other traffic on the same receiver and cannot identify the sending program. BatteryHub filters events in memory, discards unrelated data and writes no traffic logs.
 

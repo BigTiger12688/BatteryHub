@@ -90,7 +90,7 @@ This option is off by default and requires USBPcap. Ordinary reads and **Capture
 
 No. Select **USBPcap** at the top of **Custom devices** to check driver status before choosing a device. During a task, open **Full reports → Select reports**. **Install USBPcap** appears only if the driver is missing. Select it and confirm again to start the bundled installer. If the driver is installed but inactive, follow the restart instructions. There is no need to reinstall it.
 
-USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. The USBPcap project does not list Windows 11 as supported. You do not need Wireshark.
+USBPcap is a third-party kernel driver. Installation requires administrator rights and may require a restart. The USBPcap project does not list Windows 11 as supported.
 
 The installation prompt grants rights only to the installer. To observe vendor traffic, BatteryHub itself must run as administrator. If USBPcap access fails, right-click the tray icon and choose **Exit BatteryHub**. Right-click BatteryHub.exe or its shortcut and choose **Run as administrator**. Ordinary monitoring needs no administrator rights.
 
