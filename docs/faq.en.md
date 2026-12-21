@@ -80,7 +80,7 @@ Repeated reads can only reflect the current state. Label a capture “Unplugged�
 
 ### The vendor app shows a level but my captures are empty. Which button should I use?
 
-**Capture reports** reads a snapshot. If the receiver needs a command first, open **Full reports → Select reports**, check **Include vendor traffic** and grant access. Open the vendor app, label the idle state and select **Capture vendor traffic** without refreshing. Repeat once. Then capture twice more, refreshing the level in the vendor app once within five seconds of starting each capture. Compare the results under **Vendor traffic**. You and AI share six captures, so leave some for verification.
+Enable **Include vendor traffic** under **Full reports → Select reports** and grant access. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
 
 ### Why is Include vendor traffic missing?
 
@@ -100,7 +100,7 @@ No. USBPcap may see other traffic on the same receiver and cannot identify the s
 
 ### Why is the traffic log empty, or why can’t AI propose a query yet?
 
-Check the receiver used by the vendor app, the selected reports and the timing of the refresh. The app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. If USBPcap access fails, check that the driver is active and BatteryHub is running as administrator.
+Check the receiver used by the vendor app, the selected reports and the polling interval. The app may use cached data or an unsupported transport. Observation covers eligible HID interrupt transfers and `GET_REPORT` or `SET_REPORT` on the chosen receiver. If USBPcap access fails, check that the driver is active and BatteryHub is running as administrator.
 
 While observation is authorized, each new query needs two identical requests, each followed by a matching reply. If there are only replies, the command changes each time or the purpose is unclear, ask the vendor for the protocol. Never guess or try unknown commands.
 

@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import { useEffect, useState } from "react"
 import { Button, Card, Input, Label, ListBox, Select } from "@heroui/react"
 import { KeyRound } from "lucide-react"
@@ -204,9 +205,7 @@ export function AISettings({ demo, changed }: { demo: boolean; changed?: (s: Ser
           {t("清除配置")}
         </Button>
       </div>
-      {(message || demo) && (
-        <p role="status">{demo ? t("演示模式不读写密钥，也不会连接模型。") : message}</p>
-      )}
+      {demo ? <p>{t("演示模式不读写密钥，也不会连接模型。")}</p> : <Feedback message={message} />}
     </Card>
   )
 }

@@ -4,7 +4,7 @@
 
 仅 inspect.live 授权完整厂商报告。先看 live.captures。live.canCapture 为 false 时，查看 source=query 回包，缺少时请用户在桌面核对有依据的查询并试读。单独授权的 live.usb 仍可观察。仅当 live.canCapture 为 true 时用 capture（count 为 1 到 3，reports 限 live.reports 内 inspect.reports 的全局索引）。hex 按 reports 顺序含 ID。重复排噪，按 label 对比各部件充电、断开和电量变化。缺证据时请用户只改变一项状态并标注抓取。勿凭静止值猜协议。capture 不发命令，source=query 表示用户已确认试读的回包。勿在 evidence、输出、日志或文件中复述报告。无授权仅用筛选后的 sample。
 
-仅有 live.usb 时先看 live.usb.traces，再用 usbCapture（durationMs 2000 至 10000，默认 5000，共 6 次）。仅用户可安装 USBPcap 并单独授权，勿代装、提权或直连驱动。普通读取无需另装驱动。按 ms 对比空闲和厂商软件仅刷新电量时的事件，无法识别进程。incoming=false 为主机 output 或 feature，true 为回复，hex 含 ID。每条新查询须有两次完全相同的请求，各自在超时及下一条请求前收到 ID 和前缀匹配的回复。用独立状态变化核实，仅把回复交给 replay。无法排除设置写入、配对、固件或动态命令时停止。不重发命令。
+仅有 live.usb 时先看 live.usb.traces，再用 usbCapture（durationMs 2000 至 30000，默认 15000，共 6 次）。仅用户可安装 USBPcap 并单独授权，勿代装、提权或直连驱动。普通读取无需另装驱动。按 ms 对比空闲、自动轮询或打开设备页的通信。LARK A2 PC 可请用户点击「查询并抓取」。记录中的 localQuery=HEART_GET 表示该轮包含 BatteryHub 发起的查询。AI 不能发起此操作。无法识别进程。incoming=false 为主机 output 或 feature，true 为回复，hex 含 ID。每条新查询须有两次完全相同的请求，各自在超时及下一条请求前收到 ID 和前缀匹配的回复。用独立状态变化核实，仅把回复交给 replay。无法排除设置写入、配对、固件或动态命令时停止。不重发命令。
 
 1. 先用已有的 inspect 数据，按需查 status 和 schema。先看 notes 中的协议依据和脱敏样例，再核对 candidate、evidence 和 tested。已有候选或试读时优先复核，避免重复提交。保留 componentKind、components 名称和顺序，可在同一 HID 接口上组合 1 到 8 个部件。通用 ruleExample 只示范格式。
 2. 有真实百分比参考才用 compare，歧义时查 candidates。每个部件须有可靠协议依据，或至少两次不同参考值唯一匹配。优先原样使用 compare.profile。缺样本时可用一次 sample，不传参考值。它只返回过滤后的百分比候选，diff 只表示变化。单次吻合不够。index 从最新 sample.fields 的 0 开始。index、template 的 offsets 和 compose 仅适用于已确认的百分比字段。

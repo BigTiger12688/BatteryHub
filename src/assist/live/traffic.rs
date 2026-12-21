@@ -50,6 +50,7 @@ impl Usb {
         stop: &Arc<AtomicBool>,
         note: &str,
         events: Result<Vec<Value>>,
+        local_query: bool,
     ) -> Result<Value> {
         if !self.running.as_ref().is_some_and(|s| Arc::ptr_eq(s, stop)) {
             return Err(CANCEL.into());
@@ -57,7 +58,10 @@ impl Usb {
         self.running = None;
         stop.store(true, Ordering::Release);
         let events = events?;
-        let row = json!({"seq":self.used,"label":note,"events":events});
+        let mut row = json!({"seq":self.used,"label":note,"events":events});
+        if local_query {
+            row["localQuery"] = json!("HEART_GET");
+        }
         self.traces.push(row.clone());
         Ok(
             json!({"hardwareRead":true,"usb":{"remaining":WINDOWS-self.used,"running":false,"traces":[row]}}),
@@ -159,12 +163,17 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
         return Err(BAD_ARGS.into());
     }
     let note = label(&args)?;
-    let ms = match args.get("durationMs") {
-        Some(n) => n
-            .as_u64()
-            .filter(|ms| (2000..=10000).contains(ms))
-            .ok_or(BAD_ARGS)? as u32,
-        None => 5000,
+    let local_query = desktop && args["confirmLark"] == true;
+    let ms = if local_query {
+        5000
+    } else {
+        match args.get("durationMs") {
+            Some(n) => n
+                .as_u64()
+                .filter(|ms| (2000..=u64::from(custom::USB_MAX_MS)).contains(ms))
+                .ok_or(BAD_ARGS)? as u32,
+            None => 15_000,
+        }
     };
     let (id, binding, stop) = {
         let mut slot = guard()?;
@@ -179,17 +188,20 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
             return Err(CANCEL.into());
         }
         let live = t.live.as_mut().ok_or(NO_USB)?;
+        if local_query && live.binding.can_capture() {
+            return Err(BAD_ARGS.into());
+        }
         let stop = live.usb.as_mut().ok_or(NO_USB)?.start()?;
         (t.id.clone(), live.binding.clone(), stop)
     };
-    let events = binding.usb_capture(ms, stop.clone());
+    let events = binding.usb_capture(ms, stop.clone(), local_query);
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     if t.id != id {
         return Err(CANCEL.into());
     }
     let usb = t.live.as_mut().and_then(|s| s.usb.as_mut()).ok_or(CANCEL)?;
-    let value = usb.finish(&stop, note, events)?;
+    let value = usb.finish(&stop, note, events, local_query)?;
     if desktop { Ok(t.view()) } else { Ok(value) }
 }
 
@@ -202,14 +214,19 @@ mod tests {
         let handle = usb.start().unwrap();
         assert!(usb.start().is_err());
         assert!(
-            usb.finish(&Arc::new(AtomicBool::new(false)), "", Ok(vec![]))
+            usb.finish(&Arc::new(AtomicBool::new(false)), "", Ok(vec![]), false)
                 .is_err()
         );
-        assert!(usb.finish(&handle, "", Err("failed".into())).is_err());
+        assert!(
+            usb.finish(&handle, "", Err("failed".into()), false)
+                .is_err()
+        );
         assert!(handle.load(Ordering::Acquire));
         for i in 2..=WINDOWS {
             let token = usb.start().unwrap();
-            let result = usb.finish(&token, "battery refresh", Ok(vec![])).unwrap();
+            let result = usb
+                .finish(&token, "battery refresh", Ok(vec![]), false)
+                .unwrap();
             assert_eq!(result["usb"]["traces"][0]["seq"], i);
             assert_eq!(result["usb"]["remaining"], WINDOWS - i);
         }
@@ -250,11 +267,12 @@ mod tests {
     #[test]
     fn no_tool_can_choose_a_bus_or_inject_a_command() {
         assert!(tool_args("usbCapture", &json!({})));
-        for ms in [2000, 5000, 10000] {
+        for ms in [2000, 5000, 15000, 30000] {
             assert!(tool_args("usbCapture", &json!({"durationMs":ms})))
         }
         for bad in [
-            json!({"durationMs":10001}),
+            json!({"durationMs":30001}),
+            json!({"confirmLark":true}),
             json!({"durationMs":0}),
             json!({"durationMs":"2000"}),
             json!({"bus":1}),

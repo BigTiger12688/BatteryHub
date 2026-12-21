@@ -12,7 +12,7 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | What you have | Where to start |
 | --- | --- |
 | An unlisted receiver whose reports you want AI to compare | [Let AI capture device reports](#let-ai-capture-device-reports) |
-| The vendor app can refresh the level, but direct reads fail and no protocol is published | [Observe a vendor battery query](#observe-a-vendor-battery-query) |
+| The vendor app shows a level, but direct reads fail and no protocol is published | [Observe a vendor battery query](#observe-a-vendor-battery-query) |
 | You want to choose your own parts and see sample readings | [Build your own set of parts](#build-your-own-set-of-parts) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
 | Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
@@ -25,7 +25,7 @@ Plug in the receiver and wake the peripheral. BatteryHub first checks Windows ba
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
 
 > [!IMPORTANT]
-> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If it needs a command first, consult the vendor protocol or observe traffic during a battery refresh. This USB workflow excludes Bluetooth-only devices. When an Input snapshot fails, Full reports can briefly wait for an incoming event on a vendor-only interface. Infrequent events may be missed during capture and monitoring.
+> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If it needs a command first, consult the vendor protocol or observe automatic battery polling. This USB workflow excludes Bluetooth-only devices. When an Input snapshot fails, Full reports can briefly wait for an incoming event on a vendor-only interface. Infrequent events may be missed during capture and monitoring.
 
 ## Let AI capture device reports
 
@@ -42,7 +42,7 @@ BatteryHub keeps up to 24 sets of full reports in memory for the current task, w
 
 ## Observe a vendor battery query
 
-**The vendor app shows a level on refresh, but direct reads come up empty?** The receiver may expect a command first. Even without a published protocol, AI can compare idle traffic with a battery refresh to identify a possible request and reply. Skip this step if direct reads work.
+**The vendor app shows a level but a direct read fails?** Some receivers require a query. Compare idle traffic with automatic polling.
 
 **Ordinary battery reads and Capture reports work without USBPcap.** You need the driver only to observe communication between the vendor app and your receiver. Both Built-in AI and My AI client can use this feature.
 
@@ -51,12 +51,12 @@ BatteryHub keeps up to 24 sets of full reports in memory for the current task, w
 1. **Check the driver.** Before starting a task, select **USBPcap** at the top of **Custom devices** to check its status without choosing a device. During a task, use **Full reports → Select reports** in either assistant. If the driver is missing, select **Install USBPcap**, review the prompt, confirm again and follow the installer. If installation has finished but the driver is inactive, follow the restart instructions instead of reinstalling it.
 2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. **Grant separate access.** Stop any comparison with the vendor app window and revoke any existing report grant. In **Auto-detect**, choose **Built-in AI** or **My AI client** and open **Full reports → Select reports**. Choose the replies, check **Include vendor traffic**, verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
-4. **Record an idle baseline.** Open the vendor app’s battery page. Enter “Mouse 68%, idle” in **State label (optional)** and select **Capture vendor traffic**. Leave the device and app alone for five seconds. Repeat to identify background messages.
-5. **Refresh twice.** Change the label to “Mouse 68%, refresh”. Each time you select **Capture vendor traffic**, **switch to the vendor app and refresh the battery level once within five seconds**. Expand **Vendor traffic** to compare computer requests (`OUT`) with device replies (`IN`). If possible, change one condition, such as charging only the mouse. Check that it still uses the same receiver, label the new state and capture again.
-6. **Ask AI to verify the evidence.** Look for requests tied to refreshes and fields that track actual readings. Replay only `IN` replies from the same round offline. While traffic access is active, each fixed query AI proposes needs at least two identical transmissions, each followed by a matching reply. Repetition alone cannot establish safety. If the purpose is unclear, stop and ask the manufacturer.
+4. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
+5. Compare OUT and IN under **Vendor traffic**. Label actual readings, change one state at a time and capture again. A trace with localQuery=HEART_GET includes BatteryHub queries. AI cannot trigger this action.
+6. **Ask AI to verify the evidence.** Look for periodic requests or those tied to opening the device page and fields that track actual readings. Replay only `IN` replies from the same round offline. While traffic access is active, each fixed query AI proposes needs at least two identical transmissions, each followed by a matching reply. Repetition alone cannot establish safety. If the purpose is unclear, stop and ask the manufacturer.
 7. **Test the query.** Observation never resends a command. Check its purpose, receiver, bytes and polling interval before choosing **Review and test**. Compare the result with the vendor app and check again after the battery level changes. Select **Confirm and monitor** only when the readings and states agree. Monitoring will repeat the query periodically.
 
-**Limits and privacy.** You and the selected AI share six traffic captures, separate from the 24 report snapshots. Manual captures last five seconds. AI can request 2–10 seconds. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters in memory, discards unrelated events and writes no trace log files.
+**Limits and privacy.** You and the selected AI share six traffic captures, separate from the 24 report snapshots. AI can listen passively for 2–30 seconds, default 15. USBPcap may see other traffic on the same receiver and cannot identify the sending process. BatteryHub filters in memory, discards unrelated events and writes no trace log files.
 
 Only the authorized recipient receives filtered vendor commands on the target interface (Output or Set Feature) and selected replies (Input or Get Feature). Audio, ordinary keyboard and pointer data and mixed input reports are excluded. Messages may include device identifiers. Built-in AI sends them to your configured provider. An external client may forward them.
 

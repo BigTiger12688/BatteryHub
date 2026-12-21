@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
 import { AISettings } from "./AI"
@@ -473,11 +474,7 @@ function Identification({ snap, change }: GroupProps) {
             value={id && names.has(id) && !duplicate ? id : null}
             disabled={reading || snap.demo}
           />
-          {error && (
-            <p role="alert" className="text-xs text-danger">
-              {t("未能读取设备列表，请重试。")}
-            </p>
-          )}
+          {error && <Feedback message={t("未能读取设备列表，请重试。")} />}
           <form
             className="flex w-full min-w-0 gap-2"
             onSubmit={(e) => {
@@ -698,11 +695,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
         >
           {checkButton("checkLibrary")}
         </Row>
-        {info?.cacheError && (
-          <p className="py-3 text-sm" role="alert">
-            {localizeMessage(info.cacheError)}
-          </p>
-        )}
+        {info?.cacheError && <Feedback message={localizeMessage(info.cacheError)} />}
         {library?.state === "available" && (
           <Row
             title={t("设备库") + " v" + library.version}

@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import larkSample from "../../docs/custom-device.lark-a2.json"
 import combinedSample from "../../docs/custom-device.multi-report.json"
 import { useEffect, useState, useRef, useLayoutEffect } from "react"
@@ -31,7 +32,6 @@ import {
   Headphones,
   Mic,
   FlaskConical,
-  Info,
   Pause,
   Play,
   Plus,
@@ -1539,13 +1539,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             {t("接口重复，请断开相同设备再试。")}
           </p>
         )}
-        {!importing && errorLine}
-        {note && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted">
-            <Info size={15} />
-            {note}
-          </p>
-        )}
+        {!importing && <Feedback message={error || note} />}
         {report && !simulated && step > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-t border-separator pt-4">
             {step > 0 && (

@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react"
-import { Button, Card, Checkbox } from "@heroui/react"
+import { Button, Checkbox, Modal } from "@heroui/react"
+import { ConfirmAction } from "./Feedback"
 import { Usb } from "lucide-react"
 import { action } from "./model"
 import { localizeMessage } from "./i18n"
@@ -12,6 +13,7 @@ export type UsbSession = {
   running: boolean
   traces: {
     seq: number
+    localQuery?: "HEART_GET"
     label: string
     events: { ms: number; kind: "input" | "output" | "feature"; incoming: boolean; hex: string }[]
   }[]
@@ -93,9 +95,36 @@ function driverMessage(status: UsbCapability["reason"]) {
   )
 }
 
+export function UsbSetup() {
+  return (
+    <Modal>
+      <Button size="sm" variant="ghost"><Usb size={15} aria-hidden />USBPcap</Button>
+      <Modal.Backdrop>
+        <Modal.Container scroll="inside">
+          <Modal.Dialog className="max-w-[420px]">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading className="flex items-center gap-3">
+                <span className="grid size-9 place-items-center rounded-xl bg-surface-secondary"><Usb size={19} aria-hidden /></span>
+                USBPcap
+              </Modal.Heading>
+            </Modal.Header>
+            <Modal.Body className="text-sm leading-6 text-muted wrap-anywhere">
+              <UsbStatus />
+            </Modal.Body>
+            <Modal.Footer>
+              <Button slot="close" variant="secondary">{local("关闭", "關閉", "Close")}</Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
+  )
+}
+
 // Mounted only when the user opens the shortcut. This check never creates
 // a device task, grants report access, or starts the installer.
-export function UsbSetup({ id }: { id: string }) {
+function UsbStatus() {
   const [status, setStatus] = useState<DriverStatus>()
   const [error, setError] = useState("")
   async function refresh() {
@@ -105,13 +134,13 @@ export function UsbSetup({ id }: { id: string }) {
     void refresh().catch((e) => setError(localizeMessage(e)))
   }, [])
   return (
-    <Card id={id} className="bh-panel">
+    <>
       {error ? <p role="alert">{error}</p> : status === "missing" ? (
         <UsbInstaller refresh={refresh} />
       ) : <p role="status">{status ? driverMessage(status) : local(
         "正在检查 USBPcap…", "正在檢查 USBPcap…", "Checking USBPcap…",
       )}</p>}
-    </Card>
+    </>
   )
 }
 
@@ -136,9 +165,9 @@ export function UsbConsent({ capability, selected, change, refresh }: {
           </Checkbox>
           <div id={description} className="space-y-1">
             <p>{local(
-              "允许 AI 用 USBPcap 观察厂商软件的电量查询，最多 6 次，每次 2–10 秒。",
-              "允許 AI 用 USBPcap 觀察廠商軟體的電量查詢，最多 6 次，每次 2–10 秒。",
-              "Allow AI to use USBPcap to observe battery queries up to 6 times for 2–10 seconds each.",
+              "允许 AI 用 USBPcap 观察厂商软件的电量查询，最多 6 次，每次 2–30 秒。",
+              "允許 AI 用 USBPcap 觀察廠商軟體的電量查詢，最多 6 次，每次 2–30 秒。",
+              "Allow AI to use USBPcap to observe battery queries up to 6 times for 2–30 seconds each.",
             )}</p>
             <p className={selected ? "text-foreground" : ""}>{local(
               "驱动可能看到此设备的其他通信，无法识别发送进程。BatteryHub 在本机内存中过滤，不将记录写入磁盘。仅向所选 AI 分享此接口的厂商命令和勾选的回包，可能含设备标识。不会自动重发命令。",
@@ -154,31 +183,81 @@ export function UsbConsent({ capability, selected, change, refresh }: {
   )
 }
 
-export function UsbControls({ usb, busy, starting, capture }: {
+export type UsbCaptureMode = "lark" | 15000 | 30000
+
+export function UsbControls({ usb, busy, starting, capture, lark }: {
   usb: UsbSession
   busy: boolean
   starting: boolean
-  capture: () => void
+  lark: boolean
+  capture: (mode: UsbCaptureMode) => void
 }) {
   const running = starting || usb.running
+  const disabled = busy || running || usb.remaining <= 0
+  const queryTitle = local("查询并抓取", "查詢並擷取", "Query and capture")
+  const passiveTitle = local("抓取厂商通信", "擷取廠商通訊", "Capture vendor traffic")
   return (
     <div className="space-y-2 border-t border-separator pt-3">
       <div className="bh-bar">
-        <Button size="sm" variant="secondary" isDisabled={busy || running || usb.remaining <= 0} onPress={capture}>
-          <Usb size={15} />{local("抓取厂商通信", "擷取廠商通訊", "Capture vendor traffic")}
-        </Button>
+        {lark && (
+          <ConfirmAction title={"LARK A2 · " + queryTitle} accept={queryTitle} disabled={disabled}
+            description={local(
+              "BatteryHub 将向此接收器发送两次只读电量查询（HEART_GET），间隔 3 秒。抓取持续 5 秒，占用 1 次。所选 AI 可查看请求和已授权的回包。",
+              "BatteryHub 將向此接收器傳送兩次唯讀電量查詢（HEART_GET），間隔 3 秒。擷取持續 5 秒，占用 1 次。所選 AI 可檢視請求和已授權的回覆。",
+              "BatteryHub will send two read-only battery queries (HEART_GET) three seconds apart. This uses one 5-second capture. Your selected AI can see requests and authorized replies.",
+            )} onConfirm={() => capture("lark")}>
+            <Button size="sm" isDisabled={disabled}><Usb size={15} />{queryTitle}</Button>
+          </ConfirmAction>
+        )}
+        <Modal>
+          <Button size="sm" variant="secondary" isDisabled={disabled}>
+            {!lark && <Usb size={15} />}{passiveTitle}
+          </Button>
+          <Modal.Backdrop>
+            <Modal.Container scroll="inside">
+              <Modal.Dialog className="max-w-md">
+                <Modal.CloseTrigger />
+                <Modal.Header><Modal.Heading>{passiveTitle}</Modal.Heading></Modal.Header>
+                <Modal.Body className="text-sm leading-6 text-muted">
+                  <p>{local(
+                    "保持接收器连接。开始后，打开厂商软件的设备页，或保持页面打开，等待自动上报。",
+                    "保持接收器連線。開始後，開啟廠商軟體的裝置頁，或保持頁面開啟，等待自動回報。",
+                    "Keep the receiver connected. Once capture starts, open the device page in the vendor app or leave it open for automatic updates.",
+                  )}</p>
+                  <p>{local(
+                    "只监听，不发送命令。更新较慢时可选 30 秒。",
+                    "只監聽，不傳送指令。更新較慢時可選 30 秒。",
+                    "No commands will be sent. Choose 30 seconds for slower updates.",
+                  )}</p>
+                </Modal.Body>
+                <Modal.Footer className="flex-wrap">
+                  {([30000, 15000] as const).map((ms) => (
+                    <Button key={ms} variant={ms === 15000 ? "primary" : "tertiary"} slot="close"
+                      isDisabled={disabled} onPress={() => capture(ms)}>
+                      {local("监听", "監聽", "Listen")} {ms / 1000} {local("秒", "秒", "s")}
+                    </Button>
+                  ))}
+                </Modal.Footer>
+              </Modal.Dialog>
+            </Modal.Container>
+          </Modal.Backdrop>
+        </Modal>
         <span className="tabular-nums">{local("剩余次数", "剩餘次數", "Sessions left")} {usb.remaining} / 6</span>
       </div>
-      <div role="status">{running ? (
-        <strong>{local(
-          "正在抓取，请立即在厂商软件中刷新电量。", "正在擷取，請立即在廠商軟體中重新整理電量。",
-          "Capturing now. Refresh the battery level in the vendor app.",
-        )}</strong>
-      ) : usb.remaining > 0 && <p>{local(
-        "先打开厂商软件。点击抓取后，在 5 秒内切回厂商软件刷新电量。AI 也可主动抓取，提交查询前需观察到两次相同命令和对应回包。",
-        "先開啟廠商軟體。點選擷取後，在 5 秒內切回廠商軟體重新整理電量。AI 也可主動擷取，提交查詢前需觀察到兩次相同命令及其回覆。",
-        "Open the vendor app first. After clicking capture, refresh the battery level there within 5 seconds. AI can also start captures. It needs to see the same command twice, each time with a matching reply, before proposing a query.",
-      )}</p>}</div>
+      <p role="status">{running
+        ? local("正在抓取通信…", "正在擷取通訊…", "Capturing traffic…")
+        : usb.remaining === 0
+          ? local("本次授权的抓取次数已用完。", "本次授權的擷取次數已用完。", "No captures left for this grant.")
+          : lark ? local(
+            "LARK A2 需要先收到查询。选择「查询并抓取」即可读取，无需打开厂商软件。",
+            "LARK A2 需要先收到查詢。選擇「查詢並擷取」即可讀取，無需開啟廠商軟體。",
+            "LARK A2 requires a query. Use Query and capture without opening the vendor app.",
+          ) : local(
+            "可监听厂商软件自动查询电量，也可在抓取期间打开设备页。",
+            "可監聽廠商軟體自動查詢電量，也可在擷取期間開啟裝置頁。",
+            "Listen for automatic battery queries or open the device page during capture.",
+          )}
+      </p>
       {!!usb.traces.length && (
         <details>
           <summary>{local("厂商通信记录", "廠商通訊紀錄", "Vendor traffic")} · {usb.traces.length}</summary>
@@ -186,14 +265,13 @@ export function UsbControls({ usb, busy, starting, capture }: {
             {usb.traces.slice().reverse().map((trace) => (
               <details key={trace.seq} className="rounded-lg bg-surface-secondary p-3">
                 <summary className="text-foreground">
-                  #{trace.seq}{trace.label && <> · <bdi>{trace.label}</bdi></>} · {trace.events.length
+                  #{trace.seq}{trace.localQuery && " · BatteryHub HEART_GET"}{trace.label && <> · <bdi>{trace.label}</bdi></>} · {trace.events.length
                     ? trace.events.length + local(" 条消息", " 則訊息", trace.events.length === 1 ? " message" : " messages")
-                    : local(
-                        "没有匹配的报告，请在厂商软件中刷新电量再试。",
-                        "沒有符合的報告，請在廠商軟體中重新整理電量後再試。",
-                        "No matching reports. Try refreshing the battery level in the vendor app during capture.",
-                      )}
+                    : local("无匹配通信", "無符合的通訊", "No matching traffic")}
                 </summary>
+                {!trace.events.length && <p>{lark && !trace.localQuery
+                  ? local("可直接使用「查询并抓取」。", "可直接使用「查詢並擷取」。", "Try Query and capture.")
+                  : local("请检查设备连接和所选报告。", "請檢查裝置連線和所選報告。", "Check the device connection and selected reports.")}</p>}
                 {trace.events.map((event, index) => (
                   <div key={index} dir="ltr" className="mt-2 select-text text-xs leading-5 tabular-nums">
                     <strong className="text-foreground">{event.incoming ? "IN" : "OUT"}</strong>

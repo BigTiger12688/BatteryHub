@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import { Button, Card } from "@heroui/react"
 import {
   ArrowLeft,
@@ -178,11 +179,7 @@ export function ProfileLab({
             }}
           />
         )}
-        {error && (
-          <div role="alert" className="bh-message">
-            {error}
-          </div>
-        )}
+        <Feedback message={error} />
         {result && reading && (
           <>
             <div className="bh-bar lab-steps">

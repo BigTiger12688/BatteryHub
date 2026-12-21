@@ -68,7 +68,7 @@ Without a reference level or a reliable protocol, the model should identify the 
 
 ### When the vendor has no public protocol
 
-If direct reads fail but the vendor app can refresh the level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver.
+If direct reads fail but the vendor app shows a level, both Built-in AI and My AI client can observe vendor traffic using `usbCapture`. This feature requires USBPcap. Ordinary reads and report snapshots need no extra driver.
 
 Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status. During a task, open **Full reports → Select reports** under the chosen assistant. If the driver is missing, select **Install USBPcap** below the report list and confirm again to start the bundled original installer. Installation requires administrator privileges and may require a restart. AI cannot install the driver for you.
 
@@ -76,8 +76,8 @@ USBPcap may see other traffic on the same receiver and cannot identify the sendi
 
 1. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 2. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient, then select **Allow for this task**. Only the selected assistant receives filtered vendor requests and the replies you selected. They may include identifiers.
-3. Open the vendor app, enter “Idle” as the state label, select **Capture vendor traffic** and leave the device alone for five seconds. Repeat once. Label the actual level and do two more captures, refreshing the level once in the vendor app within five seconds of starting each capture. You can then change just the charging state and repeat. Expand **Vendor traffic** to check the results.
-4. Select **Start analysis**. AI can also start captures of 2–10 seconds. You refresh the level in the vendor app. Compare idle and refresh traffic to exclude periodic messages. Check which fields follow actual level and state changes. A single similar reading needs more evidence.
+3. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
+4. AI can listen passively for 2–30 seconds, default 15. A trace with localQuery=HEART_GET includes BatteryHub queries. AI cannot trigger this action. Label the actual reading and vary just one condition, such as connecting the charger. Verify the change.
 
 See [Observe a vendor battery query](custom-devices.en.md#observe-a-vendor-battery-query).
 
@@ -115,7 +115,7 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 | `inspect` | Review the model, parts, report descriptors, notes, candidate and existing readings. When authorized, `live` shows the permitted scope and captures. |
 | `sample` | Return filtered candidate fields only. AI cannot provide its own reference level. |
 | `capture` | Request 1–3 sets of snapshots from the vendor reports you authorized for this recipient. This tool never sends vendor queries. |
-| `usbCapture` | With separate permission, observe the selected USB receiver for 2–10 seconds, default 5. Return filtered requests and replies without resending commands. |
+| `usbCapture` | With separate permission, observe the selected USB receiver for 2–30 seconds, default 15. Return filtered requests and replies without resending commands. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |

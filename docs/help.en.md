@@ -58,7 +58,7 @@ In **Custom devices**, select your unrecognized receiver, choose **Auto-detect**
 
 1. Open **Full reports → Select reports**. Pick 1–8 reports from one vendor HID interface. Check the recipient and select **Allow for this task**.
 2. Enter an observation such as “Mouse 68%, unplugged” in **State label (optional)**. Choose **Capture reports**, then **View captures**. Plug the charger in yourself, check that the same receiver is still in use and label another capture.
-3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If only the vendor app can refresh the level, you can separately allow traffic observation. Review and approve a test before BatteryHub sends a fixed query. Monitoring requires separate confirmation.
+3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If only the vendor app shows a level, you can separately allow traffic observation. Review and approve a test before BatteryHub sends a fixed query. Monitoring requires separate confirmation.
 
 **Who receives the reports?** Only your selected recipient. Built-in AI sends reports to your configured provider. An external client may forward them. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor data can still contain device identifiers.
 
@@ -98,17 +98,17 @@ For offline testing, supply complete data from a single poll, main report first,
 
 ### What if the receiver needs a query first?
 
-Some receivers return a level only after a fixed command. If you have the protocol, ask AI to verify it and prepare a profile with `query`. If only the vendor app can refresh the level, try observing a possible request.
+Some receivers return a level only after a fixed command. If you have the protocol, ask AI to verify it and prepare a profile with `query`. If only the vendor app shows a level, try observing a possible request.
 
 **Do I need a driver?** Ordinary battery reads and **Capture reports** work without extra drivers. Only vendor traffic observation requires USBPcap. Installing this third-party kernel driver requires administrator privileges and may require a restart. AI cannot install the driver, and installation grants no capture access.
 
 1. Before starting a task, select **USBPcap** at the top of **Custom devices** to check driver status without choosing a device. During a task, revoke any existing grant and open **Full reports → Select reports** under **Built-in AI** or **My AI client**. If the driver is missing, select **Install USBPcap**. The bundled installer starts only after you confirm again. You may cancel at the prompt.
 2. BatteryHub requests administrator rights at launch. If USBPcap access fails, exit BatteryHub from the tray, reopen it and accept the Windows prompt.
 3. Once the driver is available, choose the replies and check **Include vendor traffic**, which is off by default. Verify the recipient and select **Allow for this task**. Copy a new prompt for an external client.
-4. Open the vendor app’s battery page. Enter “Idle” as the label and select **Capture vendor traffic**. Leave everything alone for five seconds. Repeat once. Then label the actual level and capture twice more. Within five seconds of starting each capture, switch to the vendor app and refresh the battery level once. You can change just the charging state and capture again.
-5. Expand **Vendor traffic**. Ask AI to compare idle and refresh traffic, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
+4. Choose **Capture vendor traffic** for 15 or 30 seconds. Keep the receiver connected. Open the device page in the vendor app or wait for automatic polling. No refresh button is needed. For a LARK A2 PC receiver, use **Query and capture**. After confirmation BatteryHub sends two read-only battery queries three seconds apart in a five-second window. No vendor app is needed.
+5. Expand **Vendor traffic**. Ask AI to compare idle traffic, polling and state changes, replaying only `IN` replies from the same round offline. With traffic access active, each new query needs two identical `OUT` commands, each with a matching reply. Observation and replay never resend commands.
 
-**You and AI share six traffic captures.** Manual captures last five seconds. AI can request 2–10 seconds. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
+**You and AI share six traffic captures.** AI can listen passively for 2–30 seconds, default 15. USBPcap may see other traffic on the same receiver and cannot identify the sending program.
 
 BatteryHub filters events in memory and writes no trace files. Only filtered vendor commands and the replies you selected go to the authorized recipient. They may include device identifiers. Fixed query bytes stay in the profile. Check them before sharing.
 

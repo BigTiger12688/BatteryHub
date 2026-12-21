@@ -3,7 +3,7 @@ import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Se
 import { ScanLine, ShieldCheck } from "lucide-react"
 import { t } from "./i18n"
 import { local, type Profile, type Report } from "./multiProfile"
-import { UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
+import { UsbConsent, UsbControls, type UsbCaptureMode, type UsbSession, type UsbCapability } from "./UsbCapture"
 
 export type Recipient = "builtin" | "client"
 export type LiveReports = {
@@ -187,7 +187,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
   refresh: () => Promise<void>
   capture: () => void
   usbStarting: boolean
-  captureUsb: () => void
+  captureUsb: (mode: UsbCaptureMode) => void
   test: () => void
 }) {
   const { reportOptions: options = [], live } = device
@@ -271,7 +271,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
                   "AI can capture reports directly. You can also capture a baseline, change one condition, label it and capture again.",
                 )}</p>
           {!!live.captures.length && <History live={live} options={options} />}
-          {live.usb && <UsbControls usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
+          {live.usb && <UsbControls lark={queryOnly} usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
           <p>{local(
             "切换 AI 前请先撤销。撤销清除本机记录，已发送的数据无法收回。",
             "切換 AI 前請先撤銷。撤銷會清除本機紀錄，已傳送的資料無法收回。",

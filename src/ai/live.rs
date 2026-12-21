@@ -9,7 +9,7 @@ pub(super) const GUIDE: &str = "A desktop grant for the built-in assistant is ac
 First examine live.captures. If omittedGroups is present, the history is partial. Prefer the retained baseline and newest groups. If controls are missing and live.canCapture is true, request a small repeat batch with capture, count 2 or 3 within live.remaining, on the relevant authorized reports. This is passive. It cannot send a vendor command. A query group records a previous desktop-reviewed test. Never guess or send commands. Compare repeats to reject noise. Compare labeled changes independently for each part and status. A constant byte or an isolated match proves nothing. If evidence is insufficient, ask for a specific physical change and a new labeled desktop capture, then resume when those observations are available. Do not claim the change happened.\n\
 Build a profile from supported findings. Map the global indices to local profile slots. Validate and replay before propose. For real data replay only the authorized frames from a single capture group or a single observed transaction per example, in profile order. Synthetic and public examples are also permitted. Verify each part against observations. With enough evidence propose once, then test a passive rule once. A vendor query requires desktop review and testing by the user. Distinguish replay, previous test results and a new live reading. Never approve or promise compatibility.";
 
-pub(super) const USB_GUIDE: &str = "A separate live.usb grant permits passive observation only. Inspect existing traces first. If needed and the manufacturer utility is refreshing battery status, use usbCapture while remaining > 0 and running is false. Request 2000–10000 ms, default 5000. Compare an idle baseline with repeated isolated battery refreshes, changing one known level or status at a time. Ask the user to prepare and label these controls if missing. Do not infer process identity, ask for settings changes, or expose trace data in the answer.\n\
+pub(super) const USB_GUIDE: &str = "A separate live.usb grant permits passive observation only. Inspect existing traces first. If needed, observe automatic polling or opening the device page with usbCapture while remaining > 0 and running is false. Request 2000–30000 ms, default 15000. No refresh button required. For LARK A2 PC ask the user to run Query and capture in BatteryHub if needed. localQuery=HEART_GET identifies a window with BatteryHub queries, not evidence of vendor app activity. Compare repeated polling with a baseline, changing one known level or status at a time. Ask the user to prepare and label these controls if missing. Do not infer process identity, ask for settings changes, or expose trace data in the answer.\n\
 Events are chronological within each trace. incoming=false is host output/feature and incoming=true is device input/feature. Hex includes ID, even 00. eventIndices are original zero-based indices if omittedEvents is present. Never pair across missing events or traces. Require at least two occurrences of exactly the same fixed OUT or Feature request, including ID and all padding, each followed by a corresponding selected IN or Feature reply before any other send, within timeoutMs (default 500). Match reply kind, length, ID and a stable nonempty prefix after ID. Timing alone cannot identify a battery command. Reject counters, writes or ambiguous requests. Check changes against independent labeled readings. If uncertain, stop and identify the missing observation.\n\
 Validate offline, then replay only complete received replies in profile order. Compare decoded values to observations. Propose at most one fixed battery query supported by this evidence. Stop there for desktop review and user testing. Never execute a query.";
 
@@ -241,6 +241,8 @@ struct Event {
 
 #[derive(Deserialize)]
 struct Trace {
+    #[serde(default, rename = "localQuery")]
+    local_query: Option<String>,
     seq: u8,
     label: String,
     events: Vec<Event>,
@@ -349,6 +351,9 @@ impl Trace {
 
     fn view(&self, budget: usize, counts: &HashMap<Pair<'_>, usize>) -> Value {
         let mut row = json!({"seq":self.seq,"label":self.label});
+        if self.local_query.as_deref() == Some("HEART_GET") {
+            row["localQuery"] = json!("HEART_GET");
+        }
         let events = &self.events;
         let sizes: Vec<_> = events
             .iter()

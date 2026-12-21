@@ -1,12 +1,12 @@
+import { Feedback } from "./Feedback"
 import "./styles.css"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { Button, Tooltip } from "@heroui/react"
+import { Button, Toast, Tooltip } from "@heroui/react"
 import { MotionConfig, motion } from "motion/react"
 import {
   Moon,
   Sun,
-  CircleAlert,
   Lightbulb,
   ChartNoAxesCombined,
   LayoutGrid,
@@ -269,14 +269,7 @@ function App() {
               </div>
             )}
           </header>
-          {snap.error && (
-            <div
-              className="p-3 mb-4 bg-danger-soft text-danger-soft-foreground rounded-xl text-sm"
-              role="alert"
-            >
-              {localizeMessage(snap.error)}
-            </div>
-          )}
+          {snap.error && <Feedback message={localizeMessage(snap.error)} />}
           <motion.div
             key={page + snap.locale}
             initial={{ opacity: 0, y: 5 }}
@@ -314,20 +307,13 @@ function App() {
           }}
         />
       )}
-      {notice && (
-        <div role="alert" className="message">
-          <CircleAlert size={17} />
-          {localizeMessage(notice)}
-          <button onClick={() => tell("")} aria-label={t("取消")}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
+      {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
   )
 }
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
+    {!hover && !batteryAlert && <Toast.Provider placement="bottom" width="min(420px, calc(100vw - 40px))" maxVisibleToasts={2} />}
     {batteryAlert ? <AlertWindow /> : <App />}
   </MotionConfig>,
 )

@@ -88,7 +88,11 @@ pub(super) fn start(token: String) -> Result<()> {
                         Ok(Err(_)) => break,
                         Ok(Ok(())) => {}
                     }
-                    let _ = timeout(Duration::from_secs(18), serve(&mut server, &token)).await;
+                    let _ = timeout(
+                        Duration::from_millis(u64::from(crate::hid::custom::USB_MAX_MS) + 8000),
+                        serve(&mut server, &token),
+                    )
+                    .await;
                     let _ = server.disconnect();
                 }
             })
@@ -100,28 +104,31 @@ fn request(token: &str, name: &str, args: Value) -> Result<Value> {
     let path = pipe(token)?;
     let value = runtime()?
         .block_on(async {
-            timeout(Duration::from_secs(20), async {
-                let mut retries = 0;
-                let mut conn = loop {
-                    // Prohibit server impersonation by an unrelated local process.
-                    match ClientOptions::new()
-                        .security_qos_flags(0x100000)
-                        .open(&path)
-                    {
-                        Ok(v) => break v,
-                        Err(e) if e.raw_os_error() == Some(231) && retries < 20 => {
-                            retries += 1;
-                            tokio::time::sleep(Duration::from_millis(40)).await
+            timeout(
+                Duration::from_millis(u64::from(crate::hid::custom::USB_MAX_MS) + 10_000),
+                async {
+                    let mut retries = 0;
+                    let mut conn = loop {
+                        // Prohibit server impersonation by an unrelated local process.
+                        match ClientOptions::new()
+                            .security_qos_flags(0x100000)
+                            .open(&path)
+                        {
+                            Ok(v) => break v,
+                            Err(e) if e.raw_os_error() == Some(231) && retries < 20 => {
+                                retries += 1;
+                                tokio::time::sleep(Duration::from_millis(40)).await
+                            }
+                            Err(e) => return Err(e),
                         }
-                        Err(e) => return Err(e),
-                    }
-                };
-                send(&mut conn, json!({"task":token,"name":name,"args":args})).await?;
-                let value = frame(&mut conn, LIMIT).await?;
-                conn.write_u8(1).await?;
-                conn.flush().await?;
-                Ok::<_, io::Error>(value)
-            })
+                    };
+                    send(&mut conn, json!({"task":token,"name":name,"args":args})).await?;
+                    let value = frame(&mut conn, LIMIT).await?;
+                    conn.write_u8(1).await?;
+                    conn.flush().await?;
+                    Ok::<_, io::Error>(value)
+                },
+            )
             .await
         })
         .map_err(|_| "等待 BatteryHub 响应超时")?

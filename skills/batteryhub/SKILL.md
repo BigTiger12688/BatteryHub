@@ -32,14 +32,14 @@ description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Wind
 
 ## 观察厂商电量查询
 
-仅当普通报告不足、厂商软件能刷新电量时，才考虑[观察厂商通信](../../docs/custom-devices.md#观察厂商软件如何查询电量)。普通电量读取和 `capture` 快照无需额外驱动或管理员权限。内置 AI 和外部客户端均通过 `usbCapture` 观察通信。请用户打开「完整报告 → 选择报告」。
+仅当普通报告不足、厂商软件能显示电量时，才考虑[观察厂商通信](../../docs/custom-devices.md#观察厂商软件如何查询电量)。普通电量读取和 `capture` 快照无需额外驱动或管理员权限。内置 AI 和外部客户端均通过 `usbCapture` 观察通信。请用户打开「完整报告 → 选择报告」。
 
 厂商通信抓取仅使用 USBPcap。用户可在任务开始前通过「自定义设备」页顶部的「USBPcap」查看状态，任务中也可在报告列表下查看。若缺少驱动，由用户点「安装 USBPcap」，再次确认后运行内置原版安装程序。安装需要管理员权限，可能需要重启。驱动可用后仍需用户勾选「同时观察厂商通信」、核对接收方并授权。外部客户端需重新复制提示词。不要代装、提权、直接打开 USBPcap 或代替用户确认。
 
 1. 先看 `inspect` 或 `status` 的 `live.usb`。缺少此对象时，不调用 `usbCapture`。有授权时先用已有的 `traces`，检查 `running` 和 `remaining`。桌面和 AI 共用 6 次，独立于 `live.remaining` 的 24 组报告。启动即消耗一次，即使失败或没有匹配消息。进行中请等待，不并行采集或提交。
-2. 请用户打开电量页，先保持空闲，重复记录以排除后台轮询。再由用户在两次独立采集期间分别刷新电量。每轮只改变一个条件，再对照真实读数、充电或在线状态。用户可在桌面填「状态标注（可选）」后点「抓取厂商通信」。AI 调用 `usbCapture` 只传 `{}` 或 `{"durationMs":5000}`，允许 2000 至 10000 毫秒，默认 5000。使用 MCP 时另加 `task`。不要为用户虚构标签、刷新动作或电量。
+2. 点「抓取厂商通信」，选 15 秒或 30 秒。保持接收器连接，打开厂商软件的设备页，或让它自动轮询。无需手动刷新。LARK A2 电脑版可直接点「查询并抓取」。确认后，BatteryHub 在 5 秒内发送两次只读电量查询，间隔 3 秒，无需厂商软件。AI 可被动监听 2 至 30 秒，默认 15 秒。记录中的 localQuery=HEART_GET 表示该轮包含 BatteryHub 发起的查询。AI 不能发起此操作。usbCapture 只传 {} 或 {"durationMs":15000}。MCP 另加 task。不要虚构标注或读数。
 3. 成功返回 `hardwareRead: true` 和 `usb`。本次记录在 `usb.traces[0]`，累计记录在 `live.usb.traces`。每条记录有 `seq`、`label`、`events`。按原顺序看事件的相对毫秒 `ms`、`kind`、`incoming`、`hex`。`false` 表示主机 Output 或 Set Feature，`true` 表示设备 Input 或 Get Feature。两种 Feature 的 `kind` 均为 `feature`。十六进制串包含偏移 0 的报告 ID。看到 `omittedEvents` 时按 `eventIndices` 检查缺口，不跨缺口配对。
-4. 对比空闲和刷新时重复出现的模式，排除周期消息、计数器和偶然吻合。驱动可能看到同一设备的其他通信，无法确定发送进程。只分析所选 USB 地址及接口经过筛选的 HID 中断传输与 `GET_REPORT`、`SET_REPORT`。不要推断某条命令必然来自厂商软件。没有可靠的电量或状态证据时停止，不猜发命令。
+4. 对比空闲和自动轮询时的通信，检查周期查询，排除计数器和偶然吻合。驱动可能看到同一设备的其他通信，无法确定发送进程。只分析所选 USB 地址及接口经过筛选的 HID 中断传输与 `GET_REPORT`、`SET_REPORT`。不要推断某条命令必然来自厂商软件。没有可靠的电量或状态证据时停止，不猜发命令。
 5. 有 `live.usb` 时，`propose` 的每条 `query` 均需至少两对实测证据。同一条 `OUT` 的类型、ID、全部字节和补零必须完全相同。每次都要在同一段记录、下一条 `OUT` 之前和 `timeoutMs` 内收到匹配的授权 `IN`。核对类型、ID、长度及 ID 后的固定 `prefix`。可变电量和状态不写入前缀。重复两次只满足提交条件，不能证明命令用途。不得重放未知控制指令、配置、配对、重置或固件操作。
 6. 先 `validate`，再把每一轮 `incoming: true` 的完整回包按配置顺序送入 `replay`。不要把 `OUT` 放进帧，缺包不跨轮补齐。`evidence` 写清记录编号、对照结果、对应字段和仍需核实的内容。提交后停止，请用户在桌面核对命令并单次试读，复核读数后另行确认监测。通信记录只留在任务内存里，但 `query.bytes` 随配置保存。不要在回复、日志、共享备注或外部搜索中复制原始记录。
 
@@ -164,7 +164,7 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 
 1. 报告索引分两步。`template` 中的 `report` 和 `reportIndices` 是 `inspect.reports` 从 0 开始的序号。`reportIndices` 与 `offsets` 等长，顺序与部件相同，首项等于 `report`。例如 `{"report":2,"reportIndices":[2,0],"kind":"other","components":["键盘","鼠标"],"offsets":[2,3]}`。只在位置已经核实的直接百分比模板中使用。`compare` 和 `compose` 可自动组合同一接口的报告。
 2. 在生成的配置里重新计数。`source` 为报告 0，`source.reports` 列出最多 7 份附加报告，各自包含 `type`、`reportId`、`length` 和必要的 `prefix`、`query`。所有报告必须来自同一授权接口且都有字段引用。多报告使用 `source.batteries`，各部件的 `report` 默认 0。`status`、`online`、`charge`、`full`、`mute` 内的 `report` 默认继承部件，可独立指定。每份报告从 ID 偏移 0 重新计数。
-3. 由厂商协议、可信实现或可复现的刷新对照确认固定电量查询后，才在相应回包上设置 `query`。有 `live.usb` 授权时仍需两对实测证据。`type` 为 `output` 或 `feature`。`bytes` 的 ID 和长度需符合 `inspect.reports` 的 `outputIds`、`outputLength` 或 `featureIds`、`featureLength`，包含补零。回包 `prefix` 非空且不含 ID。`timeoutMs` 默认 500，范围 100 至 1000。相同请求用同一超时，可共用一次发送，按 ID 或不同前缀区分 Input 回包。每轮不同请求的超时合计最多 1400 毫秒。
+3. 由厂商协议、可信实现或可复现的电量变化对照确认固定电量查询后，才在相应回包上设置 `query`。有 `live.usb` 授权时仍需两对实测证据。`type` 为 `output` 或 `feature`。`bytes` 的 ID 和长度需符合 `inspect.reports` 的 `outputIds`、`outputLength` 或 `featureIds`、`featureLength`，包含补零。回包 `prefix` 非空且不含 ID。`timeoutMs` 默认 500，范围 100 至 1000。相同请求用同一超时，可共用一次发送，按 ID 或不同前缀区分 Input 回包。每轮不同请求的超时合计最多 1400 毫秒。
 4. 先 `validate`，再 `replay`。`frames[].hex` 按配置顺序传同一轮完整回包，禁止用历史数据补齐。例如[键鼠配置](../../docs/custom-device.multi-report.json)的第一帧用 `{"hex":["02 A1 4B 21","03 B1 03 02"],"expect":{"percent":33}}`。核对部件、状态、单位和离线情形，确认后再 `propose`。在 `evidence` 说明每条请求的依据和用途。参考[完整回放步骤](../../docs/custom-devices.md#固定查询与多份报告)。
 5. 含查询的草稿提交后停止，提示用户在 BatteryHub 核对并试读。`test` 返回 `requiresConfirmation` 代表待确认，`cached` 为已有读数，两者均为 `hardwareRead: false`。用户操作后用 `status` 查看结果，`audit` 只能核对独立百分比参考。不得代点确认、绕过批准或启用监测。
 

@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AlertDialog, Button, Card, ListBox, Select, Spinner } from "@heroui/react"
@@ -595,9 +596,7 @@ function ClearHistory({ device, changed }: { device: Device; changed: () => void
   }
   return (
     <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-2">
-      <span role="status" className="mr-auto text-sm text-muted">
-        {notice}
-      </span>
+      <Feedback message={notice} />
       <Button variant="ghost" size="sm" onPress={open}>
         <Trash2 size={15} aria-hidden />
         {t("清空记录")}
@@ -766,18 +765,7 @@ export function History({ devices, selected, select }: Props) {
           ))}
         </div>
       </div>
-      {error && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 rounded-xl bg-danger-soft p-3 text-sm text-danger-soft-foreground"
-        >
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          <Button size="sm" variant="ghost" onPress={reload}>
-            <RefreshCw size={14} />
-            {t("重新读取")}
-          </Button>
-        </div>
-      )}
+      <Feedback message={error} />
       {data ? (
         <>
           <Card className="min-w-0 gap-5 p-5">
@@ -802,7 +790,13 @@ export function History({ devices, selected, select }: Props) {
           </div>
         </>
       ) : (
-        !error && (
+        error ? (
+          <div className="flex min-h-64 items-center justify-center">
+            <Button size="sm" variant="ghost" onPress={reload}>
+              <RefreshCw size={14} />{t("重新读取")}
+            </Button>
+          </div>
+        ) : (
           <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted">
             <Spinner size="sm" />
             {t("正在读取电量记录")}

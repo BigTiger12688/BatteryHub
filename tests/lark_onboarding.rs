@@ -271,11 +271,24 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
 }
 
 #[test]
-#[ignore = "Requires USBPcap access on Windows and a separate app refreshing LARK A2 PC at least twice in eight seconds"]
+#[ignore = "Requires USBPcap access on Windows and a separate app refreshing LARK A2 PC at least twice in thirty seconds"]
 fn lark_passive_usb_mcp() {
     let Some(dir) = isolated("lark_passive_usb_mcp") else {
         return;
     };
+    run_usb_capture(dir, false);
+}
+
+#[test]
+#[ignore = "Requires USBPcap and a LARK A2 PC. Confirms two built-in HEART_GET requests without a vendor app."]
+fn lark_desktop_usb_query() {
+    let Some(dir) = isolated("lark_desktop_usb_query") else {
+        return;
+    };
+    run_usb_capture(dir, true);
+}
+
+fn run_usb_capture(dir: PathBuf, local_query: bool) {
     let (state, id) = usb_receiver();
     desktop(
         "grantCapture",
@@ -294,7 +307,23 @@ fn lark_passive_usb_mcp() {
     let tools = opened["tools"].as_array().unwrap();
     assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
     assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
-    let result = mcp(token, "usbCapture", json!({"durationMs":8000}));
+    let result = if local_query {
+        assert!(assist::invoke(token, "usbCapture", json!({"confirmLark":true})).is_err());
+        let view = desktop("usbCapture", json!({"confirmLark":true}));
+        let usb = &view["live"]["usb"];
+        assert_eq!(usb["remaining"], 5);
+        assert_eq!(usb["traces"][0]["localQuery"], "HEART_GET");
+        let inspect = mcp(token, "inspect", json!({}));
+        assert_eq!(inspect["live"]["usb"], *usb);
+        inspect["live"].clone()
+    } else {
+        let started = std::time::Instant::now();
+        let result = mcp(token, "usbCapture", json!({"durationMs":30000}));
+        eprintln!("MCP passive capture duration: {:?}", started.elapsed());
+        assert!(started.elapsed().as_millis() >= 29_900);
+        assert!(result["usb"]["traces"][0].get("localQuery").is_none());
+        result
+    };
     let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
     let last = check_pairs(events);
     let profile = &state["profile"];

@@ -4,7 +4,7 @@
 
 僅 inspect.live 授權完整廠商報告。先看 live.captures。live.canCapture 為 false 時，查看 source=query 回覆，缺少時請使用者在桌面核對有依據的查詢並試讀。另行授權的 live.usb 仍可觀察。僅當 live.canCapture 為 true 時用 capture（count 為 1 到 3，reports 限 live.reports 內 inspect.reports 的全域索引）。hex 依 reports 順序含 ID。重複擷取排除雜訊，依 label 比對各部件充電、斷線和電量變化。缺證據時請使用者只改變一項狀態並標註擷取。勿依靜止值猜測協定。capture 不傳送指令，source=query 表示使用者已確認試讀的回覆。勿在 evidence、輸出、記錄或檔案中複述報告。未授權時只用篩選後的 sample。
 
-僅有 live.usb 時先看 live.usb.traces，再用 usbCapture（durationMs 2000 至 10000，預設 5000，共 6 次）。僅使用者可安裝 USBPcap 並另外授權，勿代裝、提權或直接存取驅動程式。一般讀取無需另裝驅動程式。依 ms 比對閒置和廠商軟體僅重新整理電量時的事件，無法識別傳送程序。incoming=false 為主機 output 或 feature，true 為回覆，hex 含 ID。每條新查詢須有兩次完全相同的請求，各自在逾時及下一條請求前收到 ID 和前綴相符的回覆。用獨立狀態變化核實，僅把回覆交給 replay。無法排除設定寫入、配對、韌體或動態命令時停止。不重送指令。
+僅有 live.usb 時先看 live.usb.traces，再用 usbCapture（durationMs 2000 至 30000，預設 15000，共 6 次）。僅使用者可安裝 USBPcap 並另外授權，勿代裝、提權或直接存取驅動程式。一般讀取無需另裝驅動程式。依 ms 比對閒置、自動輪詢或開啟裝置頁的通訊。LARK A2 PC 可請使用者點選「查詢並擷取」。紀錄中的 localQuery=HEART_GET 表示該輪包含 BatteryHub 發起的查詢。AI 無法發起此操作。無法識別傳送程序。incoming=false 為主機 output 或 feature，true 為回覆，hex 含 ID。每條新查詢須有兩次完全相同的請求，各自在逾時及下一條請求前收到 ID 和前綴相符的回覆。用獨立狀態變化核實，僅把回覆交給 replay。無法排除設定寫入、配對、韌體或動態命令時停止。不重送指令。
 
 1. 先用現有的 inspect 資料，視需要查詢 status 和 schema。先看 notes 中的協定依據和去識別化範例，再核對 candidate、evidence 和 tested。已有候選或試讀時先複核，避免重複提交。保留 componentKind、components 名稱及順序，可在同一個 HID 介面上組合 1 到 8 個部件。通用 ruleExample 只示範格式。
 2. 有真實百分比參考才用 compare，有歧義時查 candidates。每個部件須有可信的協定依據，或至少兩次不同參考值唯一吻合。優先照用 compare.profile。缺樣本時可用一次 sample，不傳參考值。它只傳回篩選過的百分比候選，diff 只表示變化。單次吻合不夠。index 從最新 sample.fields 的 0 開始。index、template 的 offsets 和 compose 只適用於已確認的百分比欄位。

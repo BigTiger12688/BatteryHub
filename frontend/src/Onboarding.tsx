@@ -1,5 +1,6 @@
+import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button, Card, Input, TextArea } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -17,7 +18,6 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Terminal,
-  Usb,
 } from "lucide-react"
 import { call, type Cell } from "./model"
 import { formatReading } from "./reading"
@@ -77,12 +77,9 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   const [scanning, scan] = useState(false)
   const [busy, work] = useState("")
   const [message, tell] = useState("")
-  const [confirm, ask] = useState(false)
   const sequence = useRef(0)
   const loaded = useRef(0)
   const [ready, setReady] = useState(demo)
-  const [showUsb, setShowUsb] = useState(false)
-  const usbPanel = useId()
   const [notesDraft, setNotesDraft] = useState<string>()
   const blocked = !!busy || !ready || demo
   async function sync() {
@@ -90,7 +87,6 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     const next = await task("state")
     if (version === sequence.current) {
       if (!next.active) setNotesDraft(undefined)
-      else setShowUsb(false)
       show(next)
       setReady(true)
     }
@@ -153,7 +149,6 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
     if (busy) return
     work(name)
     tell("")
-    ask(false)
     try {
       await fn()
     } catch (e) {
@@ -218,20 +213,11 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
         />
       </div>
     )
-  const discard = confirm ? (
-    <>
-      <span>{t("删除这次识别记录？")}</span>
-      <Button size="sm" variant="secondary" onPress={() => send("cancel")}>
-        {t("确认删除")}
-      </Button>
-      <Button size="sm" variant="ghost" onPress={() => ask(false)}>
-        {t("保留")}
-      </Button>
-    </>
-  ) : (
-    <Button size="sm" variant="ghost" isDisabled={blocked} onPress={() => ask(true)}>
-      {t("放弃任务")}
-    </Button>
+  const discard = (
+    <ConfirmAction title={t("删除这次识别记录？")} cancel={t("保留")} accept={t("确认删除")}
+      disabled={blocked} onConfirm={() => send("cancel")}>
+      <Button size="sm" variant="ghost" isDisabled={blocked}>{t("放弃任务")}</Button>
+    </ConfirmAction>
   )
   return (
     <div className="bh-stack">
@@ -241,23 +227,13 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
             ? t("核对读数后，再把设备加入监测。")
             : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
         </p>
-        {!demo && !state.active && (
-          <Button size="sm" variant="ghost" aria-expanded={showUsb} aria-controls={showUsb ? usbPanel : undefined}
-            onPress={() => setShowUsb((open) => !open)}>
-            <Usb size={15} aria-hidden />USBPcap
-          </Button>
-        )}
+        {!demo && !state.active && <UsbSetup />}
         <Button size="sm" variant="ghost" onPress={help}>
           <BookOpen size={15} />
           {t("使用帮助")}
         </Button>
       </div>
-      {!demo && !state.active && showUsb && <UsbSetup id={usbPanel} />}
-      {message && (
-        <div role="status" className="bh-message">
-          {message}
-        </div>
-      )}
+      <Feedback message={message} />
       {state.active ? (
         <>
           <Session job={state} busy={busy} send={send} run={run} tell={tell} sync={sync}
@@ -517,11 +493,19 @@ function Session({
       setRevoking(false)
     }
   }
-  function capture(name: "capture" | "usbCapture") {
+  function capture(name: "capture" | "usbCapture", mode?: "lark" | 15000 | 30000) {
     const current = permission.current
     void run(name, async () => {
       try {
-        await task(name, { label: label.trim(), ...(name === "usbCapture" ? { durationMs: 5000 } : {}) })
+        const options = mode === "lark" ? { confirmLark: true } : mode ? { durationMs: mode } : {}
+        const result = await task<Job>(name, { label: label.trim(), ...options })
+        if (mode && permission.current === current) {
+          const events = result.live?.usb?.traces.at(-1)?.events ?? []
+          const replies = events.filter((event) => event.incoming).length
+          tell(events.length
+            ? local("抓取完成", "擷取完成", "Capture complete") + "  ·  OUT " + (events.length - replies) + "  ·  IN " + replies
+            : local("没有匹配的通信。请检查所选报告或重新打开设备页。", "沒有符合的通訊。請檢查所選報告或重新開啟裝置頁。", "No matching traffic. Check the selected reports or reopen the device page."))
+        }
         setLabel("")
       } catch (e) {
         // A revoked capture may finish after the task code has already changed.
@@ -641,10 +625,8 @@ function Session({
             </strong>
           )}
         </div>
-        <p role="status">
-          {job.watching && <>{t("正在比对")} · </>}
-          {localizeMessage(job.log.at(-1) ?? "")}
-        </p>
+        {job.watching && <p role="status">{t("正在比对")}</p>}
+        <Feedback message={localizeMessage(job.log.at(-1) ?? "")} />
         {!!job.tested?.batteries?.length && <PartLevels cells={job.tested.batteries} />}
         {!!job.profile && (
           <>
@@ -688,7 +670,7 @@ function Session({
             </div>
           </>
         )}
-        {job.log.length > 1 && (
+        {job.log.length > 0 && (
           <details>
             <summary>{t("查看识别过程")}</summary>
             {job.log.map((entry, i) => (
@@ -732,7 +714,7 @@ function Session({
           refresh={sync}
           revoke={() => void revoke()}
           capture={() => capture("capture")}
-          captureUsb={() => capture("usbCapture")}
+          captureUsb={(mode) => capture("usbCapture", mode)}
           usbStarting={busy === "usbCapture"}
           test={() => request(false)}
         />

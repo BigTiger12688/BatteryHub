@@ -1087,7 +1087,8 @@ fn usb_tools_cannot_be_granted_by_a_client_status_or_tool_argument() {
     }
     for args in [
         json!({"durationMs":1999}),
-        json!({"durationMs":10001}),
+        json!({"durationMs":30001}),
+        json!({"confirmLark":true}),
         json!({"label":"query"}),
         json!({"reports":[0]}),
     ] {

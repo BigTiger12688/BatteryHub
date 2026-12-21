@@ -5,6 +5,7 @@ use std::sync::Arc;
 mod transport;
 mod wire;
 
+pub(crate) const USB_MAX_MS: u32 = 30_000;
 const NO_SNAPSHOT: &str = "当前报告无法直接读取，请在桌面确认查询后试读。";
 const STALE: &str = "设备接口已变化或存在同型号设备，请重新选择。";
 
@@ -317,9 +318,17 @@ impl CaptureBinding {
         Ok((interface, permits))
     }
 
-    pub(crate) fn usb_capture(&self, ms: u32, cancelled: Arc<AtomicBool>) -> Result<Vec<Value>> {
+    pub(crate) fn usb_capture(
+        &self,
+        ms: u32,
+        cancelled: Arc<AtomicBool>,
+        confirm_lark: bool,
+    ) -> Result<Vec<Value>> {
         use zeroize::Zeroizing;
-        if !(2000..=10000).contains(&ms) {
+        if !(2000..=USB_MAX_MS).contains(&ms)
+            || (confirm_lark
+                && (self.pair != (0x3547, 0x0411) || self.collection != (0xff90, 1) || ms != 5000))
+        {
             return Err("USB 采集参数无效。".into());
         }
         let grant = self.clone();
@@ -341,7 +350,42 @@ impl CaptureBinding {
             if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
                 return Err("USB 采集已取消。".into());
             }
-            let trace = transport::listen(grant.pair.0, grant.pair.1, ms, &cancelled)?;
+            // A desktop confirmation applies only to this receiver, this exact
+            // collection, and the built-in read-only query. Never replay trace bytes.
+            let device = if confirm_lark {
+                if !["input", "output"].into_iter().all(|kind| {
+                    permits.contains(&wire::Permit {
+                        kind,
+                        id: 0x55,
+                        length: 64,
+                    })
+                }) {
+                    return Err(STALE.into());
+                }
+                let info = channel(api, grant.pair, grant.collection)?;
+                Some(info.open_device(api).map_err(|_| STALE)?)
+            } else {
+                None
+            };
+            let mut heartbeat = || {
+                device
+                    .as_ref()
+                    .ok_or(STALE)?
+                    .write(&crate::hid::lark::HEART_GET)
+                    .map(|_| ())
+                    .map_err(|_| STALE.to_owned())
+            };
+            let trace = transport::listen(
+                grant.pair.0,
+                grant.pair.1,
+                ms,
+                &cancelled,
+                if confirm_lark {
+                    Some(&mut heartbeat)
+                } else {
+                    None
+                },
+            )?;
             let data = Zeroizing::new(trace.pcap);
             if cancelled.load(Ordering::Acquire) || Instant::now() >= end {
                 return Err("USB 采集已取消。".into());

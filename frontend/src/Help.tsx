@@ -1,3 +1,4 @@
+import { Feedback } from "./Feedback"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Button, Card, Disclosure, Input, Tooltip } from "@heroui/react"
 import { ArrowUpRight, Check, Copy, Globe, Mail, Search, X } from "lucide-react"
@@ -346,7 +347,7 @@ export function Author() {
                 </Button>
                 <Tooltip.Content>{t("复制邮箱地址")}</Tooltip.Content>
               </Tooltip>
-              <span role="status">{status}</span>
+              <Feedback message={status} />
             </div>
           </div>
         </div>

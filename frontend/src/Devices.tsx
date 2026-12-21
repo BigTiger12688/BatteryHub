@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./Feedback"
 import { useState } from "react"
 import { formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { motion } from "motion/react"
@@ -646,20 +647,15 @@ export function Details({
             </Modal.Body>
             <Modal.Footer>
               {!d.connected && !d.key.startsWith("custom:") && (
-                <Button
-                  variant="danger-soft"
-                  isIconOnly
-                  aria-label={t("移除设备")}
-                  onPress={() => {
-                    if (window.confirm(t("从列表中移除此设备？历史记录会保留。")))
-                      void run(async () => {
-                        await action("forget", { key: d.key })
-                        close()
-                      })
-                  }}
-                >
-                  <Trash2 size={16} />
-                </Button>
+                <ConfirmAction title={t("从列表中移除此设备？历史记录会保留。")} accept={t("移除设备")}
+                  disabled={busy} onConfirm={() => void run(async () => {
+                    await action("forget", { key: d.key })
+                    close()
+                  })}>
+                  <Button variant="danger-soft" isDisabled={busy} isIconOnly aria-label={t("移除设备")}>
+                    <Trash2 size={16} />
+                  </Button>
+                </ConfirmAction>
               )}
               <Button variant="ghost" onPress={history}>
                 <ChartSpline size={16} />
