@@ -58,6 +58,14 @@ const escape = value => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
 export const preview = lang => lang === "zh" ? "docs/social.zh.png" : "docs/social.png"
 export const route = (lang, id) => (lang ? lang + "/" : "") + (id === "index" ? "" : id + ".html")
 
+export function canonical(lang, id) {
+  return id === "index" && lang === "en" ? "" : route(lang, id)
+}
+
+function alternates(base, id) {
+  return ["en", "zh", ""].map(lang => ({ lang: lang || "x-default", url: base + canonical(lang, id) }))
+}
+
 export function entrySummary(id) {
   const [heading, description] = summaries[id].en
   return `<h1>${escape(heading)}</h1><p>${escape(description)}</p>`
@@ -68,7 +76,7 @@ export function metadata(base, repo, id, lang) {
   const home = id === "index"
   const zh = lang === "zh"
   const title = home ? heading : heading + " · BatteryHub"
-  const url = base + route(lang, id)
+  const url = base + canonical(lang, id)
   const image = base + (home ? (zh ? "docs/social-main.zh.png" : "docs/social-main.png") : preview(lang))
   const alt = home
     ? (zh ? "BatteryHub 主界面，查看无线外设电量并自定义添加设备" : "BatteryHub dashboard for wireless batteries and custom device profiles")
@@ -87,7 +95,7 @@ export function metadata(base, repo, id, lang) {
     url, description, image,
     author: { "@type": "Person", name: "BigTiger", url: "https://ibigtiger.com/" },
     ...(home ? {
-      name: "BatteryHub", operatingSystem: "Windows", applicationCategory: "UtilitiesApplication",
+      name: "BatteryHub", alternateName: "BigTiger12688/BatteryHub", operatingSystem: "Windows", applicationCategory: "UtilitiesApplication",
       downloadUrl: repo + "/releases/latest", sameAs: repo, isAccessibleForFree: true,
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
       license: repo + "/blob/main/LICENSE",
@@ -97,7 +105,7 @@ export function metadata(base, repo, id, lang) {
     `<title>${escape(title)}</title>`,
     `<meta name="description" content="${escape(description)}">`,
     `<link rel="canonical" href="${url}">`,
-    ...["en", "zh", ""].map(l => `<link rel="alternate" hreflang="${l || "x-default"}" href="${base + route(l, id)}">`),
+    ...alternates(base, id).map(item => `<link rel="alternate" hreflang="${item.lang}" href="${item.url}">`),
     `<link rel="sitemap" type="application/xml" href="${base}sitemap.xml">`,
     ...Object.entries(tags).map(([key, value]) =>
       `<meta ${key.startsWith("og:") ? "property" : "name"}="${key}" content="${escape(value)}">`),
@@ -106,9 +114,13 @@ export function metadata(base, repo, id, lang) {
 }
 
 export function sitemap(base, docs) {
-  const urls = Array.from(docs, ({lang, id}) => `  <url><loc>${escape(base + route(lang, id))}</loc></url>`)
+  const urls = Array.from(docs, ({lang, id}) => {
+    const links = alternates(base, id).map(item =>
+      `    <xhtml:link rel="alternate" hreflang="${item.lang}" href="${escape(item.url)}"/>`)
+    return [`  <url>`, `    <loc>${escape(base + canonical(lang, id))}</loc>`, ...links, `  </url>`].join("\n")
+  })
   return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
 ${urls.join("\n")}
 </urlset>
 `

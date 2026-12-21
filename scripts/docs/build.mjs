@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { marked } from "marked"
 import Slugger from "github-slugger"
-import { entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
+import { canonical, entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
 import { checkDownloads } from "./check-downloads.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
@@ -117,8 +118,17 @@ function link(doc, href) {
   return repo + (fs.statSync(local).isDirectory() ? "/tree/main/" : "/blob/main/") + local + (anchor ? "#"+anchor : "")
 }
 const meta = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+const verification = process.env.GOOGLE_SITE_VERIFICATION?.trim()
+if (verification && !/^[A-Za-z0-9_-]{16,128}$/.test(verification)) throw Error("Invalid verification tag")
+const verifyTag = verification ? `<meta name="google-site-verification" content="${verification}">` : ""
+const key = process.env.INDEXNOW_KEY?.trim()
+if (key) {
+  if (!/^[A-Za-z0-9-]{8,128}$/.test(key)) throw Error("Invalid IndexNow key")
+  write(key + ".txt", key)
+}
 write("sitemap.xml", sitemap(base, docs.values()))
 for (const [id] of pages) {
+  if (id === "index") continue
   const file = id+".html"
   write(file, `<!doctype html><html lang="en"><head>${meta}${metadata(base, repo, id, "en")}
 <link rel="stylesheet" href="style.css"><script src="language.js" data-page="${file}"></script></head>
@@ -139,9 +149,9 @@ for (const doc of docs.values()) {
   const home = id === "index"
   const guide = zh ? "文档目录" : "All guides"
   const locale = zh ? "zh-Hans" : "en"
-  write(doc.url, `<!doctype html>
+  const page = `<!doctype html>
 <html lang="${locale}">
-<head>${meta}
+<head>${meta}${home ? verifyTag : ""}
 ${metadata(base, repo, id, lang)}
 <link rel="icon" href="../icons/128x128.png">
 <link rel="stylesheet" href="../style.css">
@@ -156,9 +166,27 @@ ${metadata(base, repo, id, lang)}
 <div class="layout ${home?"home":id==="help"?"help":""}">
 ${home?"":`<aside><nav aria-label="${guide}">${nav}</nav></aside>`}
 <main>${id === "help" ? helpContents(doc, content) : content}
-<footer><a href="${repo}/blob/main/${doc.source}">${zh?"在 GitHub 查看":"View on GitHub"} ↗</a><a href="../sitemap.xml">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
-</div></body></html>`)
+<footer><a href="${repo}">BigTiger12688/BatteryHub ↗</a><a href="${repo}/blob/main/${doc.source}">${zh?"查看源文件":"View source"}</a><a href="../sitemap.xml">${zh?"站点地图":"Sitemap"}</a><a href="#top">${zh?"返回顶部":"Back to top"} ↑</a></footer></main>
+</div></body></html>`
+  write(doc.url, page)
+  if (home && !zh) {
+    // Render the full English home at the property root, including when JS is off.
+    const root = page.replace(/\b(href|src)="([^"]+)"/g, (match, attr, path) => {
+      if (/^(?:[a-z]+:|#|\/)/i.test(path) || path === "./") return match
+      return `${attr}="${path.startsWith("../") ? path.slice(3) : "en/" + path}"`
+    }).replace('<script defer src="language.js"', '<script defer data-home="true" src="language.js"')
+    write("index.html", root)
+  }
 }
+const fingerprints = {}
+for (const {lang, id} of docs.values()) {
+  const url = canonical(lang, id)
+  const content = fs.readFileSync(path.join(output, url.endsWith(".html") ? url : url+"index.html"), "utf8")
+  if (!content.includes(`<link rel="canonical" href="${base + url}">`) || !content.includes('BigTiger12688/BatteryHub ↗'))
+    throw Error("Missing canonical or repository link on " + url)
+  fingerprints[base + url] = createHash("sha256").update(content).digest("hex")
+}
+write("page-hashes.json", JSON.stringify(fingerprints))
 for (const name of assets) write(name, fs.readFileSync(name))
 for (const name of ["style.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   build:
+    outputs:
+      changed: ${{ steps.changes.outputs.urls }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +34,13 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: scripts/docs
       - run: node scripts/docs/build.mjs
+        env:
+          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+      - name: Compare public documentation with the previous deployment
+        id: changes
+        continue-on-error: true
+        run: node scripts/docs/indexnow.mjs changes
       - uses: actions/upload-pages-artifact@v4
         with:
           path: target/docs-site
@@ -48,3 +57,20 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
+  notify:
+    needs: [build, deploy]
+    if: github.repository == 'BigTiger12688/BatteryHub' && needs.build.outputs.changed != '' && needs.build.outputs.changed != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Notify IndexNow about changed public pages
+        env:
+          INDEXNOW_KEY: ${{ secrets.INDEXNOW_KEY }}
+          CHANGED_URLS: ${{ needs.build.outputs.changed }}
+        run: node scripts/docs/indexnow.mjs submit

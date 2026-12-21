@@ -1,5 +1,10 @@
 const preference = "batteryhub.docs.language"
 const page = document.currentScript.dataset.page
+if (document.currentScript.dataset.home) {
+  try {
+    if (localStorage.getItem(preference) === "zh") location.replace("zh/" + location.search + location.hash)
+  } catch {}
+}
 if (page) {
   // English is the default for every browser. Only an explicit switch is saved.
   let lang = "en"
