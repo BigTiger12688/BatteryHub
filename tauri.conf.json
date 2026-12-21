@@ -1,6 +1,6 @@
 {
   "productName": "BatteryHub",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "identifier": "com.bigtiger12688.batteryhub",
   "build": {
     "beforeDevCommand": "npm --prefix frontend run dev",
