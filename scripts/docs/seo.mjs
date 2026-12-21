@@ -25,16 +25,16 @@ const summaries = {
     zh: ["如何在 Windows 查看无线设备电量并设置低电提醒", "从连接第一台外设开始，学会查看托盘电量、设置三档提醒、查看充电历史。遇到无法识别的接收器时，按步骤尝试自定义设备。"],
   },
   "custom-devices": {
-    en: ["Add a custom USB HID device or 2.4 GHz receiver", "Try automatic detection, compare readings with the manufacturer's app and verify a battery report before saving a custom device profile in BatteryHub."],
-    zh: ["添加自定义 USB HID 设备与 2.4G 接收器", "没有找到自己的设备型号？尝试自动识别、比对厂商软件读数或导入设备配置，验证 USB HID 报告中的电量后保存规则。"],
+    en: ["Add a custom USB HID device or 2.4 GHz receiver", "Import a profile or let your AI client analyze device traffic and verify a profile with a real reading."],
+    zh: ["添加自定义 USB HID 设备与 2.4G 接收器", "导入社区配置，或授权本机 AI 客户端分析厂商通信、生成配置并实机验证。"],
   },
   faq: {
     en: ["Missing battery readings and other common questions", "Find out why battery levels may be missing, outdated or different over Bluetooth and 2.4 GHz. Troubleshoot duplicate devices, sleep status and alerts."],
     zh: ["无线外设不显示电量怎么办？常见问题与排查", "蓝牙有电量，换成 2.4G 接收器就没有？查看连接模式、设备重复、休眠状态、读数不刷新和低电提醒的排查方法。"],
   },
   ai: {
-    en: ["Configure built-in AI for custom device setup", "Choose an API provider, configure the model and check which device data is shared when asking AI to help identify a USB battery reading."],
-    zh: ["配置内置 AI 辅助识别设备电量", "了解如何选择 API 格式、填写服务地址和模型，以及用内置 AI 辅助识别 USB 设备电量时会发送哪些数据。"],
+    en: ["Set up a device with your AI client", "Authorize a local AI client to observe vendor queries, analyze replies and verify a battery profile."],
+    zh: ["用本机 AI 客户端添加设备", "授权本机 AI 客户端自动监听厂商通信、分析回包、生成并验证电量配置。"],
   },
   skill: {
     en: ["Connect an AI client to BatteryHub with MCP or the CLI", "Use a local AI client to inspect the selected device, check evidence for a battery reading and submit a profile for review in BatteryHub."],

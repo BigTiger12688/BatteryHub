@@ -1,7 +1,6 @@
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
-import { AISettings } from "./AI"
 import { useEffect, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -834,7 +833,6 @@ export function SettingsPage({
       <Monitoring snap={snap} change={change} clear={() => void run("clear")} busy={!!pending} />,
     ],
     ["devices", t("设备识别"), <Identification snap={snap} change={change} />],
-    ["ai", t("AI 服务"), <AISettings demo={snap.demo} />],
     ["updates", t("更新"), <Updates snap={snap} change={change} run={run} pending={pending} />],
     ["about", t("关于"), <About disabled={!!pending || snap.demo} run={run} />],
   ]

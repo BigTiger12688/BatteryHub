@@ -61,7 +61,6 @@ import {
   local,
   multiTitle,
   partName,
-  referenceHint,
   replyPackets,
   scaleNames,
   setScale,
@@ -90,9 +89,7 @@ type Candidate = Endpoint & {
   ambiguous: boolean
 }
 type RecordRow = { id: string; enabled: boolean; profile: Profile }
-type Match = { offset: number; mask: number; report: Report }
-type Sample = { percent: number; matches: Match[]; readable: Report[] }
-type Request = "sample" | "test" | "remove" | "pause" | "enable" | "save"
+type Request = "test" | "remove" | "pause" | "enable" | "save"
 const panel = "min-w-0 gap-4 p-5"
 const caption = "text-xs leading-5 text-muted"
 const columns = "grid min-w-0 grid-cols-1 gap-4 @lg:grid-cols-2"
@@ -137,21 +134,6 @@ function devices(rows: Candidate[]) {
     options: list.flatMap(reports),
   }))
 }
-function decodeRound(
-  requests: Report[],
-  responses: ({ matches: Omit<Match, "report">[] } | null)[],
-  percent: number,
-): Sample {
-  const readable: Report[] = []
-  const matches = responses.flatMap((res, i) => {
-    if (!res) return []
-    const report = requests[i]
-    readable.push(report)
-    return res.matches.map((m) => ({ ...m, report }))
-  })
-  return { percent, matches, readable }
-}
-
 function example(type: Mode): Profile {
   // Use the same fixtures as the downloadable guide so the byte layouts
   // cannot drift from the examples people import.
@@ -233,16 +215,6 @@ function build(report: Report, d: Draft): Profile {
             : {}),
         },
   }
-}
-
-// A single hit can be a coincidental match with an unrelated status byte.
-// Require two distinct reference levels, not two reads of the same level.
-function common(a: Sample, b: Sample): Match[] {
-  if (a.percent === b.percent) return []
-  return a.matches.flatMap((left) => {
-    const right = b.matches.find((m) => m.offset === left.offset && keyOf(m.report) === keyOf(left.report))
-    return right ? [{ ...left, mask: Math.min(left.mask, right.mask) }] : []
-  })
 }
 
 function SelectField({
@@ -362,9 +334,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [note, setNote] = useState("")
-  const [samples, setSamples] = useState<Sample[]>([])
-  const [reference, setReference] = useState("")
-  const [protocol, setProtocol] = useState(!!seed)
   const [simulated, setSimulated] = useState(false)
   const [preview, setPreview] = useState<Reading>()
   const [packet, setPacket] = useState(initialPacket ?? "")
@@ -384,9 +353,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const active = report && !simulated ? channels.find((c) => modelId(c) === modelId(report)) : undefined
   const options = active ? active.options : report ? [report] : []
   const chosen = report && options.find((r) => keyOf(r) === keyOf(report))
-  const [single, setSingle] = useState(false)
-  const tooMany = !single && options.length > 12
-  const requests = samples[0]?.readable ?? (single && chosen ? [chosen] : options)
   const multi = draft.batteries
   const sends = !!draft.plan.query || draft.plan.reports.some((r) => r.query)
   const channel = report && candidates.find((c) => ids(c) === ids(report))
@@ -398,11 +364,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     .filter((c) => !c.ambiguous)
     .flatMap((c) => c.options.map((r) => ({ label: c.name || t("未命名设备"), report: r })))
   const steps = [t("选择设备"), t("识别电量"), t("验证并启用")]
-  const matches = samples.length === 2 ? common(samples[0], samples[1]) : []
-  const allowed = multi ? multi.length > 0 : protocol || matches.length === 1
+  const allowed = !multi || multi.length > 0
   const modes: [string, string][] = deviceKinds().map(([key, label]) => [key, label])
   const titles = {
-    sample: t("确认只读比对？"),
     test: t("从设备读取一次电量？"),
     save: t("保存并暂停自动读取？"),
     remove: t("删除设备配置？"),
@@ -410,7 +374,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     pause: t("暂停电量监测？"),
   }
   const help = {
-    sample: t("仅比对你提供的电量值，不显示原始报告，也不会启动定时读取。"),
     test: t("确认设备无误后，只测试一次。测试成功后仍需手动启用监测。"),
     save: t("修改后的配置将在实机验证通过后才能再次启用。"),
     remove: t("只删除本机的这份配置，此操作无法撤销。"),
@@ -418,7 +381,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     pause: t("保留配置并停止定时读取。重新启用前需要再次测试。"),
   }
   const verbs = {
-    sample: t("确认比对"),
     test: t("确认读取"),
     save: t("保存并暂停"),
     remove: t("确认删除"),
@@ -471,16 +433,9 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
         : undefined,
     }
     change({ batteries: scale || draft.offset ? [setScale(part, scale ?? "percent")] : [] })
-    setProtocol(true)
-    setSamples([])
-    setSingle(true)
-    setReference("")
   }
   function load(p?: Profile, id = "", sample = false) {
     reset()
-    setSamples([])
-    setReference("")
-    setProtocol(!!p)
     setDirty(!id)
     setDraft(fields(p))
     setReport(p?.source)
@@ -497,7 +452,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             : "01 AA 4B 01"
           : "",
     )
-    setSingle(!!p)
     setStep(sample || (!id && (p?.source.batteries || hasQuery(p))) ? 1 : p ? 2 : 0)
   }
   function preset(k: Template) {
@@ -550,7 +504,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     return p
   }
   useEffect(() => {
-    if (step !== 1 || !protocol || !multi) return
+    if (step !== 1 || !multi) return
     let stale = false
     const timer = window.setTimeout(async () => {
       try {
@@ -568,7 +522,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
       stale = true
       window.clearTimeout(timer)
     }
-  }, [report, draft, protocol, step, packet, desktop])
+  }, [report, draft, step, packet, desktop])
 
   async function simulate() {
     const p = profile(true)
@@ -618,46 +572,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     if (sends && (request === "test" || request === "enable") && !reviewed)
       throw Error(t("请先确认设备及读取协议"))
     const consent = reviewed ? { confirmQuery: true, profile: reviewed } : {}
-    if (request === "sample" && report) {
-      const percent = Number(reference)
-      const response = await api<({ matches: Omit<Match, "report">[] } | null)[]>("sample", {
-        reports: requests.map(({ type, vid, pid, usagePage, usage, reportId, length }) => ({
-          type,
-          vid,
-          pid,
-          usagePage,
-          usage,
-          reportId,
-          length,
-        })),
-        percent,
-        confirm: true,
-      })
-      const next = decodeRound(requests, response, percent)
-      if (samples.length && next.readable.length !== requests.length)
-        throw Error(t("部分报告暂时不可读，请唤醒设备并重试。"))
-      const batch = [...samples, next]
-      setSamples(batch)
-      setReference("")
-      if (batch.length === 2) {
-        const hits = common(batch[0], next)
-        if (hits.length === 1) {
-          setReport(hits[0].report)
-          change({
-            batteries: undefined,
-            offset: String(hits[0].offset),
-            mask: hex(hits[0].mask),
-            min: "0",
-            max: "100",
-            prefix: "",
-            charging: false,
-          })
-          setStep(2)
-          setNote(t("已找到匹配的电量数据。请保存并测试，核对实际电量。"))
-        }
-      }
-      return
-    }
     if (request === "save" || request === "test") {
       setVerified(undefined)
       let id = binding
@@ -723,31 +637,14 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <Usb size={16} className="shrink-0 text-accent" aria-hidden />
       <strong className="min-w-0 max-w-full truncate">{draft.name}</strong>
-      {((step === 1 && (protocol || single)) || simulated) && (
+      {((step === 1) || simulated) && (
         <span className="text-xs text-muted">{reportName(report)}</span>
       )}
       {(confirm === "test" || confirm === "enable") && (
         <span className="text-xs text-muted">{modelId(report)}</span>
       )}
-      {confirm === "sample" && (
-        <span className="text-xs text-muted">
-          {modelId(report)} · {requests.length} {t("份只读报告")}
-        </span>
-      )}
     </div>
   )
-  const canSample =
-    /^\d{1,3}$/.test(reference) &&
-    Number(reference) >= 1 &&
-    Number(reference) <= 100 &&
-    Number(reference) !== samples[0]?.percent &&
-    !locked &&
-    !busy &&
-    !simulated &&
-    !!chosen &&
-    !active?.ambiguous &&
-    !current?.enabled
-
   function next() {
     setNote("")
     setError("")
@@ -995,35 +892,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             ) : (
               <>
                 {!multi && (
-                  <div role="group" aria-label={t("识别方式")} className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      isDisabled={busy || locked || !!current?.enabled || sends}
-                      aria-pressed={!protocol}
-                      variant={protocol ? "ghost" : "secondary"}
-                      onPress={() => {
-                        if (!protocol) return
-                        setProtocol(false)
-                        setSingle(false)
-                        reset()
-                        setSamples([])
-                        setReference("")
-                      }}
-                    >
-                      {t("比对读数")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      isDisabled={busy}
-                      aria-pressed={protocol}
-                      variant={protocol ? "secondary" : "ghost"}
-                      onPress={() => {
-                        setProtocol(true)
-                        reset()
-                      }}
-                    >
-                      {t("高级设置")}
-                    </Button>
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       size="sm"
                       variant="secondary"
@@ -1124,7 +993,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   </>
                 ) : (
                   report && (
-                    <details key={String(protocol)} open={protocol || single || tooMany} className="text-sm">
+                    <details open className="text-sm">
                       <summary className="cursor-pointer text-muted">{t("指定报告（可选）")}</summary>
                       <div className="mt-3 space-y-2">
                         <SelectField
@@ -1141,9 +1010,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                               reset()
                               setSampleId(undefined)
                               setReport(option)
-                              setReference("")
-                              setSamples([])
-                              setSingle(true)
                               setDirty(true)
                               setDraft({
                                 ...fields(),
@@ -1155,27 +1021,13 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                             }
                           }}
                         />
-                        {!protocol && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            isDisabled={busy}
-                            onPress={() => {
-                              setSamples([])
-                              setSingle(!single)
-                              reset()
-                            }}
-                          >
-                            {single ? t("恢复自动比对") : t("只比对所选报告")}
-                          </Button>
-                        )}
                       </div>
                     </details>
                   )
                 )}
               </>
             )}
-            {protocol && report && (
+            {report && (
               <ReportPlan
                 report={report}
                 plan={draft.plan}
@@ -1209,82 +1061,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 </Button>
               </div>
             )}
-            {tooMany && !protocol ? (
-              <p className={caption}>{t("报告超过 12 份，请按设备说明指定一份报告，或导入配置。")}</p>
-            ) : !protocol ? (
-              <div className="space-y-4">
-                <p className="text-sm leading-6">
-                  {samples.length === 1 && samples[0].matches.length
-                    ? t("等电量变化后，输入新的百分比，再比对一次。")
-                    : t("输入设备屏幕或厂商软件显示的电量。需要比对两次，第二次请等电量变化后再操作。")}
-                </p>
-                {samples.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-3 text-sm">
-                    {samples.map((sample) => (
-                      <Chip
-                        key={sample.percent}
-                        size="sm"
-                        color={sample.matches.length ? "accent" : "default"}
-                      >
-                        {sample.percent}% · {sample.matches.length} {t("处匹配")}
-                      </Chip>
-                    ))}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={busy}
-                      onPress={() => {
-                        setSamples([])
-                        setReference("")
-                        reset()
-                      }}
-                    >
-                      <RefreshCw size={14} />
-                      {t("重新比对")}
-                    </Button>
-                  </div>
-                )}
-                {samples.length < 2 && samples[0]?.matches.length !== 0 && (
-                  <p className={caption}>{referenceHint()}</p>
-                )}
-                {samples.length < 2 && samples[0]?.matches.length !== 0 && (
-                  <div className="flex flex-wrap items-end gap-3">
-                    <TextField
-                      className="min-w-40 flex-1"
-                      value={reference}
-                      onChange={(v) => {
-                        setReference(v)
-                        setError("")
-                      }}
-                      isDisabled={busy}
-                    >
-                      <Label>{t("当前电量 (%)")}</Label>
-                      <Input
-                        className="border border-separator shadow-none"
-                        inputMode="numeric"
-                        maxLength={3}
-                        placeholder="1 – 100"
-                      />
-                    </TextField>
-                    <Button variant="primary" isDisabled={!canSample} onPress={() => ask("sample")}>
-                      <ScanLine size={15} />
-                      {t("读取并比对")}
-                    </Button>
-                  </div>
-                )}
-                {samples.length === 2 && matches.length === 1 ? (
-                  <p className="rounded-xl bg-success-soft p-3 text-sm text-success-soft-foreground">
-                    {t("已找到匹配的电量数据。请保存并测试，核对实际电量。")}
-                  </p>
-                ) : (
-                  <p className={caption}>
-                    {samples[0]?.matches.length === 0 || samples.length === 2
-                      ? t("没有找到唯一结果。请核对电量再试，或导入同型号配置。")
-                      : t("两次电量必须不同，均为 1 至 100 的整数。只适用于直接上报百分比的设备。")}
-                  </p>
-                )}
-              </div>
-            ) : multi && report ? (
+            {multi && report ? (
               <MultiEditor
                 key={keyOf(report)}
                 parts={multi}
@@ -1706,11 +1483,6 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
             <AlertDialog.Body className="gap-3">
               {deviceInfo}
               <p>{confirm && help[confirm]}</p>
-              {confirm === "sample" && (
-                <strong>
-                  {t("当前电量 (%)")} · {reference}%
-                </strong>
-              )}
               {confirm === "test" && current?.enabled && <p>{help.save}</p>}
               {confirm === "enable" && verified && (
                 <Result kind={draft.kind} r={verified} simulated={false} charging={draft.charging} />

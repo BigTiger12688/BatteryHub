@@ -1,6 +1,8 @@
 //! Offline analysis of already filtered observations. None of these operations
 //! can initiate a hardware read, submit a proposal or mark a test as passed.
-use super::{Reference, Result, Task, custom, field_profile, reports};
+#[cfg(test)]
+use super::Reference;
+use super::{Result, Task, custom, field_profile, reports};
 use serde_json::{Value, json};
 
 const CHANNEL: [&str; 7] = [
@@ -26,12 +28,14 @@ fn channel(r: &Value) -> Value {
     }
     src
 }
+#[cfg(test)]
 fn label(r: &Value) -> &str {
     r["component"].as_str().unwrap_or("")
 }
 
 // Retain the 7-bit interpretation if a flag changed in any sample. Reject
 // duplicate/partial matches instead of guessing which byte is the battery.
+#[cfg(test)]
 fn survivors(refs: &[&Value]) -> Vec<Value> {
     let Some(first) = refs.first().and_then(|r| r["sources"].as_array()) else {
         return vec![];
@@ -54,12 +58,14 @@ fn survivors(refs: &[&Value]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(test)]
 struct Evidence<'a> {
     name: &'a str,
     values: Vec<&'a Value>,
     sources: Vec<Value>,
     truncated: bool,
 }
+#[cfg(test)]
 impl<'a> Evidence<'a> {
     fn group(name: &'a str, refs: &'a [Value]) -> Self {
         let subset: Vec<_> = refs.iter().filter(|r| label(r) == name).collect();
@@ -114,6 +120,7 @@ fn check_names(names: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn selection(data: &Value) -> Result<(String, Vec<String>)> {
     if data.get("component").is_none() && data.get("components").is_none() {
         return Ok((String::new(), vec![]));
@@ -129,6 +136,7 @@ pub(super) fn selection(data: &Value) -> Result<(String, Vec<String>)> {
 }
 
 impl Task {
+    #[cfg(test)]
     pub(super) fn add_reference(&mut self, reference: Reference<'_>, sample: &Value) -> Result<()> {
         let Reference {
             percent,
@@ -166,6 +174,7 @@ impl Task {
         self.log(format!("已比对 {percent}% 的参考读数"));
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn component_references(&self) -> Vec<Value> {
         self.draft
             .references
@@ -174,6 +183,7 @@ impl Task {
             .map(|r| json!({"name":label(r),"percent":r["percent"]}))
             .collect()
     }
+    #[cfg(test)]
     fn evidence_groups(&self) -> Vec<Evidence<'_>> {
         if self.draft.components.is_empty() {
             vec![Evidence::group("", &self.draft.references)]
@@ -253,6 +263,7 @@ impl Task {
         let p = field_profile(&self.draft.target, &src, selected);
         self.validated(&json!({"profile":p}))
     }
+    #[cfg(test)]
     pub(super) fn matched(&self) -> Option<Value> {
         let sources = self
             .evidence_groups()
@@ -263,12 +274,14 @@ impl Task {
             .ok()
     }
     // Desktop progress never needs the report bytes or field positions.
+    #[cfg(test)]
     pub(super) fn reference_progress(&self) -> Vec<Value> {
         self.evidence_groups().into_iter().map(|group| {
             json!({"name":group.name,"state":group.state(),"matches":group.sources.len()})
         }).collect()
     }
 
+    #[cfg(test)]
     pub(super) fn candidates(&self) -> Value {
         let groups = self
             .evidence_groups()
@@ -376,44 +389,7 @@ impl Task {
     pub(super) fn audit(&self) -> Value {
         let profile = &self.draft.profile;
         let test = &self.test;
-        let matching = self.matched();
         let source = &profile["source"];
-        let reference_source = matching.as_ref().map(|p| &p["source"]);
-        let consistent = reference_source.map(|r| {
-            // A field at the same byte in another report is not the
-            // independently verified field. Do not attest query semantics.
-            if !same_report(source, r)
-                || source["reports"] != r["reports"]
-                || source["query"] != r["query"]
-                || source["prefix"] != r["prefix"]
-                || source["prefixMask"] != r["prefixMask"]
-                || source["batteries"].as_array().is_some_and(|cells| {
-                    cells
-                        .iter()
-                        .any(|c| c.get("scale").is_some_and(|s| s != "percent"))
-                })
-            {
-                return false;
-            }
-            let same_level = |a: &Value, b: &Value| {
-                ["offset", "mask", "min", "max"]
-                    .iter()
-                    .all(|k| a[*k] == b[*k])
-                    && a["report"].as_u64().unwrap_or(0) == b["report"].as_u64().unwrap_or(0)
-                    && a["inverted"] != true
-                    && a.get("encoding").is_none_or(|v| v == "u8")
-            };
-            if let Some(keys) = r["batteries"].as_array() {
-                source["batteries"].as_array().is_some_and(|v| {
-                    v.len() == keys.len()
-                        && keys
-                            .iter()
-                            .all(|k| v.iter().any(|c| c["name"] == k["name"] && same_level(c, k)))
-                })
-            } else {
-                same_level(source, r)
-            }
-        });
         let parts = test["batteries"].as_array().into_iter().flatten().map(|c| {
             let scale = source["batteries"].as_array()
                 .and_then(|v| v.iter().find(|b| b["name"] == c["name"]))
@@ -423,7 +399,7 @@ impl Task {
             json!({"name": c["name"], "online": c["online"], "scale": scale, "status":c["status"],
                 "hasReading": valid, "hasExactPercent": valid && scale == "percent" && !has_label(c)})
         }).collect::<Vec<_>>();
-        json!({"proposed":!profile.is_null(),"tested":!test.is_null(),"levelFieldsMatchReferences":consistent,"parts":parts,
+        json!({"proposed":!profile.is_null(),"tested":!test.is_null(),"parts":parts,
             "requiresUserConfirmation":true,"flagsVerified":false})
     }
     pub(super) fn replay(&self, args: &Value) -> Result<Value> {
@@ -912,10 +888,7 @@ mod tests {
         let profile = t.matched().unwrap();
         assert_eq!(profile["kind"], "microphone");
         assert_eq!(t.view()["componentKind"], "microphone");
-        assert_eq!(
-            t.view()["componentReferences"].as_array().unwrap().len(),
-            16
-        );
+        assert_eq!(t.component_references().len(), 16);
         let a = json!({"report":0,"components":names,"offsets":offsets});
         assert_eq!(t.template(&a).unwrap()["profile"], profile);
         let b = json!({"components":names.iter().enumerate().map(|(i,n)|json!({"name":n,"index":i})).collect::<Vec<_>>()});
@@ -959,8 +932,8 @@ mod tests {
         reference(&mut t, &names, 1, 67, &[1]);
         assert!(t.matched().is_none());
         assert!(t.validated(&json!({"index":0})).is_err());
-        assert_eq!(t.view()["references"], json!([]));
-        assert_eq!(t.view()["componentReferences"].as_array().unwrap().len(), 4);
+        assert!(t.view().get("references").is_none());
+        assert_eq!(t.component_references().len(), 4);
         assert_eq!(t.candidates()["groups"][2]["state"], "missing");
         reference(&mut t, &names, 2, 99, &[2]);
         reference(&mut t, &names, 2, 99, &[2]);
@@ -975,7 +948,8 @@ mod tests {
         assert!(t.validated(&json!({"profile":combined})).is_ok());
         t.propose(&json!({"profile":combined,"evidence":"separate readings"}))
             .unwrap();
-        assert_eq!(t.audit()["levelFieldsMatchReferences"], true);
+        assert_eq!(t.draft.profile, t.matched().unwrap());
+        assert_eq!(t.audit()["proposed"], true);
         assert_eq!(t.audit()["tested"], false);
         t.test = json!({"percent":20,"batteries":[{"name":"Left","percent":20},{"name":"Right","percent":50},{"name":"Case","percent":100}]});
         let mut confirmation =
@@ -989,10 +963,11 @@ mod tests {
         confirmation["batteries"] = Value::Null;
         assert!(!t.confirmed(&confirmation));
         t.draft.profile["source"]["batteries"][0]["inverted"] = json!(true);
-        assert_eq!(t.audit()["levelFieldsMatchReferences"], false);
+        assert_ne!(t.draft.profile, t.matched().unwrap());
+        assert_eq!(t.audit()["requiresUserConfirmation"], true);
         reference(&mut t, &["TX1".into(), "TX2".into()], 0, 82, &[0]);
         assert_eq!(
-            t.view()["componentReferences"],
+            json!(t.component_references()),
             json!([{"name":"TX1","percent":82}])
         );
         assert!(t.matched().is_none());
@@ -1076,9 +1051,11 @@ mod tests {
         assert_eq!(t.candidates()["combinable"], true);
         t.propose(&json!({"profile":profile,"evidence":"three distinct report fields"}))
             .unwrap();
-        assert_eq!(t.audit()["levelFieldsMatchReferences"], true);
+        assert_eq!(t.draft.profile, t.matched().unwrap());
+        assert_eq!(t.audit()["proposed"], true);
         t.draft.profile["source"]["batteries"][2]["report"] = json!(0);
-        assert_eq!(t.audit()["levelFieldsMatchReferences"], false);
+        assert_ne!(t.draft.profile, t.matched().unwrap());
+        assert_eq!(t.audit()["requiresUserConfirmation"], true);
         let frames = json!([
             {"hex":["02 AA 18 00 00 00 00 00","01 AA 25 00 3C 00 00 00"],"expect":{"percent":24,"batteries":[
                 {"name":"Keyboard","percent":24},{"name":"Mouse","percent":37},{"name":"Spare","percent":60}]}},
@@ -1229,7 +1206,7 @@ mod tests {
         )
         .unwrap();
         let audit = t.audit();
-        assert_eq!(audit["levelFieldsMatchReferences"], false);
+        assert_eq!(audit["tested"], true);
         assert_eq!(audit["parts"][0]["hasExactPercent"], false);
         assert_eq!(audit["parts"][0]["hasReading"], true);
         assert_eq!(audit["parts"][0]["scale"], "estimate");

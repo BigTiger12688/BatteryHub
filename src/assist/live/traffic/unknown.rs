@@ -25,7 +25,6 @@ fn device() -> (Task, impl Fn(&mut Task, u8, bool, bool)) {
     task.live = Some(Live {
         binding: custom::CaptureBinding::offline_fixture(),
         selected: vec![0],
-        endpoint: None,
         captures: vec![],
         usb: Some(Usb::default()),
     });
@@ -89,6 +88,45 @@ fn infer(public: &Value) -> Value {
     src["batteries"] = json!([{"name":"Pack","offset":level["offset"],"mask":level["mask"],"min":0,
         "max":level["max"],"charge":flag}]);
     json!({"name":"Unlisted","kind":"other","intervalSec":30,"source":src})
+}
+
+#[test]
+fn local_observations_are_private_until_exact_desktop_handoff() {
+    {
+        let (mut task, capture) = device();
+        capture(&mut task, 74, false, false);
+        task.local_usb = task.live.take();
+        assert!(task.observation(false).is_none());
+        assert!(task.authorize_sink().is_err());
+        assert!(!task.has_usb());
+        for view in [
+            task.inspect(),
+            task.view(),
+            dispatch_tool(&mut task, "status", json!({})).unwrap(),
+        ] {
+            assert!(view.get("live").is_none() && view.get("localUsb").is_none());
+        }
+        let display = task.desktop_view();
+        let usb = &display["localUsb"]["usb"];
+        assert_eq!(usb["remaining"], 5);
+        assert_eq!(usb["analysis"]["latest"]["status"], "paired");
+        let mut grant = json!({"confirm":true,"recipient":"client","reports":[0],"usb":true,"shareLocal":true,"sequences":[]});
+        assert!(task.grant_capture(&grant).is_err());
+        grant["sequences"] = json!([1]);
+        let old = task.id.clone();
+        grant["reports"] = json!([1]);
+        assert!(task.grant_capture(&grant).is_err());
+        grant["reports"] = json!([0]);
+        grant["recipient"] = json!("builtin");
+        assert!(task.grant_capture(&grant).is_err());
+        grant["recipient"] = json!("client");
+        task.grant_capture(&grant).unwrap();
+        assert_ne!(old, task.id);
+        assert!(task.authorize_sink().is_ok());
+        assert_eq!(&task.inspect()["live"]["usb"], usb);
+        task.revoke_capture().unwrap();
+        assert!(task.local_usb.is_none() && task.live.is_none());
+    }
 }
 
 #[test]

@@ -166,14 +166,6 @@ fn definitions() -> Value {
     );
     for (name, description) in [
         (
-            "compare",
-            "Combine independent desktop references. Require two distinct levels with a unique match per component. Reports can differ within one collection.",
-        ),
-        (
-            "candidates",
-            "List surviving field positions by component and identify missing, ambiguous or incomplete evidence.",
-        ),
-        (
             "diff",
             "Compare the last two filtered observations by descriptor and offset, ignoring candidate order. No new hardware read.",
         ),
@@ -187,7 +179,7 @@ fn definitions() -> Value {
         ),
         (
             "audit",
-            "Check percent fields against independent percentage references and identify which parts have test readings. Cannot verify non-percent scales or flags.",
+            "List parts with test readings, exact levels or estimates. Cannot verify protocol semantics or flags.",
         ),
         (
             "status",

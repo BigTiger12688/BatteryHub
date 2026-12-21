@@ -53,29 +53,14 @@ The installed and portable versions share `%LOCALAPPDATA%\BatteryHub-Rust\`. You
 | `settings.json`, `known.json`, `history.json` | Monitoring preferences, known devices and battery history |
 | `status.json` | A snapshot for local status bars, removed when the desktop monitor exits normally |
 | `profiles.json`, `pending-device.json` | Custom device rules and a device setup draft you can resume within seven days |
-| `ai.json` | Service URL, model name and an API key protected by Windows DPAPI for the current user |
 | `checks.json`, `updates\` | Update check records, predownloaded app updates and the device library cache |
 | `lang\` | [Local language packs](../src/lang/README.en.md) |
 
-Built-in help works offline. Checking for updates, opening online documentation or opening an issue draft connects to GitHub. Keep your data directory, API keys and prompts containing temporary authorization tokens private.
+### My AI client
 
-### AI APIs
+Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
 
-> [!TIP]
-> Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
-
-In **Settings → AI service**, enter the provider’s base URL and the ID of a model that supports tool calls. BatteryHub appends the request path for the [selected API format](../src/ai/settings.rs).
-
-| Format | Default base URL | Appended path |
-| --- | --- | --- |
-| OpenAI Chat Completions | `https://api.openai.com/v1` | `/chat/completions` |
-| OpenAI Responses | `https://api.openai.com/v1` | `/responses` |
-| Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
-| Gemini generateContent | Use the default Gemini URL in Settings | `/models/{model ID}:generateContent` |
-
-Your provider may charge for connection tests and analysis. Analysis sends the selected device’s interface details, candidate battery readings, notes and relevant tool results to the configured service. Full reports are off by default. Only the assistant you authorize receives the selected vendor HID reports. These may contain identifiers. Built-in AI sends them to your provider, and an external client may forward them. BatteryHub keeps captures in memory and excludes them from paused drafts. See [Built-in AI setup and data sharing](ai.en.md).
-
-To use your own AI client, get a temporary task from **Custom devices → My AI client**. Run `.\BatteryHub.exe assist help` to see the local commands. MCP clients use `BatteryHub.exe mcp --stdio`. Grant access only to trusted clients and confirm the final step in the desktop app to start monitoring. See the [client skill](../skills/batteryhub/SKILL.en.md).
+The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
 
 ## Building from source
 

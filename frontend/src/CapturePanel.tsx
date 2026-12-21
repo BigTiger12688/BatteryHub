@@ -6,9 +6,8 @@ import { hasQuery } from "./ReportPlan"
 import { local, type Profile, type Report } from "./multiProfile"
 import { FieldEvidence, LabelHelp, type ReportEvidence, UsbConsent, UsbControls, type UsbSession, type UsbCapability } from "./UsbCapture"
 
-export type Recipient = "builtin" | "client"
 export type LiveReports = {
-  recipient: Recipient
+  recipient: "client"
   reports: number[]
   canCapture: boolean
   remaining: number
@@ -21,7 +20,7 @@ type Device = {
   vid: number
   pid: number
   canSample?: boolean
-  reportOptions?: Report[]
+  reportOptions?: (Report & { outputIds?: number[]; featureIds?: number[] })[]
   profile: Profile | null
   live?: LiveReports | null
   usb?: UsbCapability
@@ -31,7 +30,6 @@ const hex = (n: number, width = 4) => n.toString(16).toUpperCase().padStart(widt
 const collection = (r: Report) => hex(r.usagePage) + ":" + hex(r.usage)
 const reportName = (r: Report) => (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId, 2) + " · " + r.length + " B"
 const heading = () => local("完整报告", "完整報告", "Full reports")
-const recipientName = (v: Recipient) => v === "builtin" ? t("内置 AI") : t("我的 AI 客户端")
 const selectTitle = () => local("选择报告", "選擇報告", "Select reports")
 export const tokenChanged = () => local(
   "任务码已更新。使用本机 AI 客户端时，请重新复制提示词。",
@@ -51,17 +49,15 @@ export function sharesQuery(device: Device) {
   })
 }
 
-export function queryDisclosure(recipient: Recipient, label: string) {
-  const notice = recipient === "client"
-    ? local("已授权的完整回包将提供给本机 AI 客户端。", "已授權的完整回覆將提供給本機 AI 用戶端。", "Your local AI client can access the selected replies.")
-    : local("内置 AI 分析时会把已授权的完整回包发送给所配置的 API。", "內建 AI 分析時會把已授權的完整回覆傳給指定的 API。", "Built-in AI analysis sends the selected replies to your configured API.")
+export function queryDisclosure(label: string) {
+  const notice = local("已授权的完整回包将提供给本机 AI 客户端。", "已授權的完整回覆將提供給本機 AI 用戶端。", "Your local AI client can access the selected replies.")
   return label ? notice + " · " + label : notice
 }
 
-function Consent({ device, recipient, api, close, grant, refresh }: {
+export function Consent({ device, localOnly, handoff, close, grant, refresh }: {
   device: Device
-  recipient: Recipient
-  api?: string
+  localOnly?: boolean
+  handoff?: boolean
   close: () => void
   refresh: () => Promise<void>
   grant: (ids: number[], usb: boolean) => void
@@ -69,14 +65,19 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
   const reports = device.reportOptions ?? []
   const interfaces = [...new Set(reports.map(collection))]
   const preferred = device.profile && collection(device.profile.source)
-  const initial = preferred && interfaces.includes(preferred) ? preferred : interfaces[0]
+  // Prefer a collection that can carry requests as well as replies. This
+  // suggests an authorization scope, not a battery field or query command.
+  const duplex = reports.find(r => r.outputIds?.length && r.type === "input")
+    ?? reports.find(r => r.featureIds?.length || r.outputIds?.length)
+  const initial = preferred && interfaces.includes(preferred) ? preferred
+    : (handoff || localOnly) && duplex ? collection(duplex) : interfaces[0]
   const choices = (id: string) => reports.flatMap((r, i) => collection(r) === id ? [String(i)] : [])
   const [selected, setSelected] = useState(initial)
   const [ids, setIds] = useState(() => choices(initial).slice(0, 8))
   const [observe, setObserve] = useState(false)
   const ready = device.usb?.available === true && device.usb.reason === "ready"
-  const usb = observe && ready
-  const requiresUsb = device.canSample === false && !hasQuery(device.profile)
+  const usb = (localOnly || handoff || observe) && ready
+  const requiresUsb = localOnly || handoff || (device.canSample === false && !hasQuery(device.profile))
   useEffect(() => {
     if (!ready) setObserve(false)
   }, [ready])
@@ -86,22 +87,24 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
       <Modal.Container>
         <Modal.Dialog className="sm:max-w-[540px]">
           <Modal.Header>
-            <Modal.Heading>{selectTitle()}</Modal.Heading>
+            <Modal.Heading>{handoff ? local("授权本机 AI 客户端","授權本機 AI 用戶端","Allow local AI client") : selectTitle()}</Modal.Heading>
           </Modal.Header>
           <Modal.Body className="min-w-0 space-y-3 overflow-y-auto text-sm leading-6 [overflow-wrap:anywhere]">
             <div className="space-y-1">
               <strong><bdi>{device.name}</bdi></strong> · <code>{hex(device.vid)}:{hex(device.pid)}</code>
-              <div className="text-xs text-muted">{recipientName(recipient)}{recipient === "builtin" && api && <> · <bdi>{api}</bdi></>}</div>
+              <div className="text-xs text-muted">{localOnly ? "USBPcap" : t("我的 AI 客户端")}</div>
             </div>
-            <p>{recipient === "builtin" ? local(
-              "报告可能包含设备标识。分析时会把完整报告和标注发给此 API。",
-              "報告可能包含裝置識別碼。分析時會將完整報告與標註傳給此 API。",
-              "Full reports can include device identifiers. Analysis sends selected reports and labels to the API above.",
+            <p>{localOnly ? local(
+              "仅在本机内存中记录所选接口的请求和回复，可能包含设备标识。监听不会发送命令，另行授权前 AI 客户端无法读取记录。",
+              "只在本機記憶體記錄所選介面的請求與回覆，可能包含裝置識別碼。監聽不會傳送命令，另行授權前 AI 用戶端無法讀取紀錄。",
+              "Requests and replies may include device identifiers. Listening sends no commands. Records stay in memory and are unavailable to AI clients until you grant access.",
             ) : local(
               "完整报告可能包含设备标识。本机 AI 客户端可以读取报告和标注，也可能转发给模型服务商。",
               "完整報告可能包含裝置識別碼。本機 AI 用戶端可以讀取報告和標註，也可能轉傳給模型服務商。",
               "Full reports can include device identifiers. Your local AI client can read reports and labels and may forward them to its model provider.",
             )}</p>
+            <details open={!handoff || !ids.length} className="space-y-3">
+              <summary className="cursor-pointer">{local("授权范围","授權範圍","Scope")} · <bdi>{selected}</bdi> · {ids.length} {local("份报告","份報告","reports")}</summary>
             {interfaces.length > 1 ? (
               <Select value={selected} onChange={(key) => {
                 if (typeof key !== "string" || key === selected) return
@@ -133,13 +136,23 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
                 ))}
               </div>
             </CheckboxGroup>
-            {requiresUsb && <p role="status" className="font-medium">{local(
+            </details>
+            {!localOnly && !handoff && requiresUsb && <p role="status" className="font-medium">{local(
               "此接口不能直接采样。需要勾选下方的厂商通信，才能采集查询和回复。",
               "此介面不能直接取樣。請勾選下方的廠商通訊，才能擷取查詢和回覆。",
               "Direct sampling is unavailable. Enable vendor traffic below to capture requests and replies."
             )}</p>}
-            {device.usb && <UsbConsent capability={device.usb} selected={usb} change={setObserve} refresh={refresh} />}
-            <p className="text-xs leading-5 text-muted">{local(
+            {device.usb && !((localOnly || handoff) && ready) && <UsbConsent capability={device.usb} selected={usb} change={setObserve} refresh={refresh} />}
+            {handoff && ready && <p>{local(
+              "允许客户端用 USBPcap 监听此接口的厂商命令和所选回包，最多 6 次，每次最多 60 秒。可能包含设备标识。监听不会发送命令。",
+              "允許用戶端用 USBPcap 監聽此介面的廠商命令與選定回覆，最多 6 次，每次最多 60 秒。可能包含裝置識別碼。監聽不會傳送命令。",
+              "Allow the client to observe vendor commands and selected replies on this interface via USBPcap up to six times for 60 seconds each. Records may contain device IDs. Listening sends no commands."
+            )}</p>}
+            <p className="text-xs leading-5 text-muted">{localOnly ? local(
+              "每次最多监听 60 秒。暂停、结束、清除或任务到期后删除记录。",
+              "每次最多監聽 60 秒。暫停、結束、清除或工作到期後刪除紀錄。",
+              "Listen for up to 60 seconds. Records are cleared on pause, completion, removal or expiry."
+            ) : local(
               "允许 AI 主动抓取完整报告，普通采样最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
               "允許 AI 主動擷取完整報告，一般取樣最多 24 組。工作開始 30 分鐘後、暫停、結束或撤銷時失效。廠商查詢仍須逐次確認。",
               "AI can capture up to 24 sets of full reports. Access expires 30 minutes after task creation or sooner if paused, ended or revoked. Each vendor query needs separate approval.",
@@ -147,8 +160,8 @@ function Consent({ device, recipient, api, close, grant, refresh }: {
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
             <Button autoFocus variant="tertiary" onPress={close}>{t("取消")}</Button>
-            <Button isDisabled={!ids.length || ids.length > 8 || (requiresUsb && !usb)} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number), usb)}>
-              {local("授权本次任务", "授權本次工作", "Allow for this task")}
+            <Button className="h-auto max-w-full whitespace-normal py-2 text-center" isDisabled={!ids.length || ids.length > 8 || (requiresUsb && !usb)} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number), usb)}>
+              {handoff ? t("授权并复制提示词") : localOnly ? local("同意并开始监听","同意並開始監聽","Allow and start listening") : local("授权本次任务", "授權本次工作", "Allow for this task")}
             </Button>
           </Modal.Footer>
         </Modal.Dialog>
@@ -183,16 +196,14 @@ function History({ live, options }: { live: LiveReports; options: Report[] }) {
   )
 }
 
-export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, refresh, capture, usbStarting, captureUsb, stopUsb, test }: {
+export function CapturePanel({ device, busy, revoking, queryOnly, label, setLabel, grant, revoke, refresh, capture, usbStarting, captureUsb, stopUsb, test }: {
   device: Device
-  recipient: Recipient
-  api?: string
   busy: boolean
   revoking: boolean
   queryOnly: boolean
   label: string
   setLabel: (text: string) => void
-  grant: (reports: number[], usb: boolean, api?: string) => void
+  grant: (reports: number[], usb: boolean) => void
   revoke: () => void
   refresh: () => Promise<void>
   capture: () => void
@@ -202,7 +213,7 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
   test: () => void
 }) {
   const { reportOptions: options = [], live } = device
-  const [review, setReview] = useState<{ api?: string }>()
+  const [review, setReview] = useState(false)
   const query = sharesQuery(device)
   if (!live && !options.length) return null
   return (
@@ -211,15 +222,15 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
         <ShieldCheck size={17} aria-hidden />
         <div className="mr-auto">
           <strong>{heading()}</strong>{" · "}
-          {live ? recipientName(live.recipient) : queryOnly ? local("厂商通信","廠商通訊","Vendor traffic") : local("可选", "選用", "Optional")}
+          {live ? t("我的 AI 客户端") : queryOnly ? local("厂商通信","廠商通訊","Vendor traffic") : local("可选", "選用", "Optional")}
         </div>
         {live ? (
           <Button size="sm" variant="outline" isDisabled={revoking} onPress={revoke}>
             {local("撤销授权", "撤銷授權", "Revoke access")}
           </Button>
         ) : (
-          <Button size="sm" variant="secondary" isDisabled={busy || (recipient === "builtin" && !api)}
-            onPress={() => setReview({ api })}>
+          <Button size="sm" variant="secondary" isDisabled={busy}
+            onPress={() => setReview(true)}>
             {selectTitle()}
           </Button>
         )}
@@ -240,8 +251,6 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
           " 如需观察厂商软件的电量查询，可在「选择报告」中手动安装 USBPcap。",
           " 如需觀察廠商軟體的電量查詢，可在「選擇報告」中手動安裝 USBPcap。",
           " To observe vendor battery queries, open Select reports and install USBPcap manually.",
-        )}{recipient === "builtin" && !api && local(
-          " 请先配置内置 AI。", " 請先設定內建 AI。", " Configure built-in AI first.",
         )}</p>
       ) : (
         <>
@@ -301,16 +310,16 @@ export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly
           {!!live.captures.length && <History live={live} options={options} />}
           {live.usb && <UsbControls label={label} setLabel={setLabel} stop={stopUsb} usb={live.usb} busy={busy} starting={usbStarting} capture={captureUsb} />}
           <p>{local(
-            "切换 AI 前请先撤销。撤销清除本机记录，已发送的数据无法收回。",
-            "切換 AI 前請先撤銷。撤銷會清除本機紀錄，已傳送的資料無法收回。",
-            "Revoke before switching AI. Revocation clears local captures. Data already shared cannot be recalled.",
+            "撤销清除本机记录，已发送的数据无法收回。",
+            "撤銷會清除本機紀錄，已傳送的資料無法收回。",
+            "Revocation clears local captures. Data already shared cannot be recalled.",
           )}</p>
         </>
       )}
-      {!live && review && <Consent device={device} recipient={recipient} api={review.api} refresh={refresh}
-        close={() => setReview(undefined)} grant={(ids, usb) => {
-          setReview(undefined)
-          grant(ids, usb, review.api)
+      {!live && review && <Consent device={device} refresh={refresh}
+        close={() => setReview(false)} grant={(ids, usb) => {
+          setReview(false)
+          grant(ids, usb)
         }} />}
     </Card>
   )

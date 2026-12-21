@@ -1,5 +1,5 @@
 //! A local named pipe exists only for a user-created external session.
-//! Only the desktop process owns hardware. No TCP listener or API key here.
+//! Only the desktop process owns hardware. No TCP listener here.
 use super::{Result, external_alive, invoke, recognition_guide, tools};
 mod local_pipe;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|usbCapture|cycleLab|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|usbCapture|cycleLab|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -289,9 +289,12 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 17);
+        assert_eq!(exposed.len(), 15);
         for tool in exposed {
-            assert_ne!(tool["name"], "approve");
+            assert!(!matches!(
+                tool["name"].as_str(),
+                Some("approve" | "compare" | "candidates" | "grantCapture" | "listenLocal")
+            ));
             assert!(
                 tool["inputSchema"]["required"]
                     .as_array()
@@ -420,6 +423,43 @@ mod tests {
         assert!(request(&id, "sample", json!({"percent":80})).is_err());
         let answer=dispatch(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{"task":id}}})).unwrap();
         assert_eq!(answer["result"]["isError"], false);
+        // Only the USB transport is synthetic. Exercise the actual task pipe,
+        // background observation and token revocation used by local clients.
+        assert!(request(&id, "usbCapture", json!({"action":"start"})).is_err());
+        {
+            let mut slot = super::super::guard().unwrap();
+            let task = slot.as_mut().unwrap();
+            task.live = Some(super::super::live::Live::offline_usb());
+        }
+        let started = request(&id, "usbCapture", json!({"action":"start"})).unwrap();
+        assert_eq!(started["usb"]["running"], true);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let status = request(&id, "usbCapture", json!({"action":"status"})).unwrap();
+            if status["usb"]["running"] == false {
+                assert_eq!(status["usb"]["analysis"]["latest"]["status"], "paired");
+                assert_eq!(status["usb"]["remaining"], 5);
+                assert_eq!(
+                    status["usb"]["traces"][0]["events"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    6
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let observed = request(&id, "inspect", json!({})).unwrap();
+        assert_eq!(observed["live"]["usb"]["analysis"]["latest"]["pairs"], 3);
+        super::super::guard()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .revoke_capture()
+            .unwrap();
+        assert!(request(&id, "usbCapture", json!({"action":"status"})).is_err());
         *super::super::guard().unwrap() = None;
         assert!(request(&id, "status", json!({})).is_err());
     }

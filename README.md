@@ -32,7 +32,7 @@
 
 ## 🌟 Highlights
 
-- 🧩 **[Add custom devices](docs/custom-devices.en.md)** — Import a community profile or compare readings with the vendor app. Combine up to eight reports on one USB HID interface, including replies to documented vendor queries. AI can draft and replay the profile. You approve the live test and polling separately.
+- 🧩 **[Add custom devices](docs/custom-devices.en.md)**　Import community profiles or let your AI client capture vendor traffic, analyze reports and draft a profile. Track up to eight batteries per receiver.
 - 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
@@ -92,7 +92,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part.
 
-**Unlisted device?** Select the receiver, open **Auto-detect**, then choose **Built-in AI** or **My AI client**. Sampling returns candidate readings by default. You can also [let AI capture selected vendor reports](docs/custom-devices.en.md#let-ai-capture-device-reports) to compare changes when you plug in a charger, build a profile and replay the data. Verify the readings on your device before enabling monitoring.
+**Unlisted device?** Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
 
 Arrange **one to eight parts** in any order, even when battery levels and charging flags arrive in separate reports. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 
@@ -103,10 +103,9 @@ Open **Custom devices**, plug in your receiver, select it and start **Auto-detec
 
 | What you have | Where to start | Next step |
 | --- | --- | --- |
-| A reading on a screen or in the manufacturer's app | [Compare readings](docs/custom-devices.en.md#compare-individual-parts) | Add only the parts you can check. Compare two different readings for each one. |
+| Vendor utility shows a reading | [Listen to vendor traffic](docs/custom-devices.en.md#observe-a-vendor-battery-query) | Inspect requests and replies locally before granting client access. |
 | Documented battery fields | [Advanced](docs/custom-devices.en.md#choose-parts-for-a-real-device) | Choose the parts, set their offsets and flags, then test a live reading. |
 | A shared profile | [Import a profile](docs/custom-devices.en.md#import-one-profile) | Import the JSON, confirm the model and test the reading. |
-| An API key | [Built-in AI](docs/ai.en.md) | Choose OpenAI Chat Completions, Responses, Anthropic Messages or Gemini. |
 | An AI client with access to your computer | [My AI client](docs/help.en.md#my-ai-client) | Copy the prompt and let the client use the local CLI or MCP tools. |
 
 ### Build your own · Keyboard and mouse / Four microphones

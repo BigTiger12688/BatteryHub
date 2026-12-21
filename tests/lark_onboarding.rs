@@ -3,7 +3,7 @@
 //! utility refreshing the selected receiver's battery status.
 use batteryhub::{assist, hid, monitor};
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, path::PathBuf};
 #[path = "support/device_task.rs"]
 mod device_task;
 use device_task::{desktop, isolated, mcp};
@@ -320,61 +320,4 @@ fn check_pairs(events: &[Value]) -> &str {
     );
     assert!(matched >= 2);
     last.unwrap()
-}
-
-#[path = "support/loopback.rs"]
-mod loopback;
-
-#[test]
-#[ignore = "Requires USBPcap and separate LARK A2 PC polling. Uses only a local mock model."]
-fn lark_builtin_usb() {
-    use loopback::{call, ok, read_request};
-    let Some(dir) = isolated("lark_builtin_usb") else {
-        return;
-    };
-    let (_, id) = usb_receiver();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let saved =
-        batteryhub::ai::command("save", json!({"baseUrl":url,"model":"local-test"})).unwrap();
-    assert_eq!(saved["baseUrl"], url);
-    assert_eq!(saved["hasKey"], false);
-    desktop(
-        "grantCapture",
-        json!({"confirm":true,"recipient":"builtin","reports":[id],"usb":true,"baseUrl":url}),
-    );
-    assert!(assist::command("external", json!({}), "en").is_err());
-    let model = std::thread::spawn(move || {
-        for turn in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
-            let (headers, body) = read_request(&mut stream);
-            assert!(!headers.contains("authorization:"));
-            let message = if turn == 0 {
-                let tools = body["tools"].as_array().unwrap();
-                assert!(tools.iter().any(|t| t["function"]["name"] == "usbCapture"));
-                assert!(!tools.iter().any(|t| t["function"]["name"] == "capture"));
-                json!({"role":"assistant","tool_calls":[call("usbCapture",json!({"durationMs":8000}))]})
-            } else {
-                let result = body["messages"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|m| m["tool_call_id"] == "call-usbCapture")
-                    .unwrap();
-                let result: Value =
-                    serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
-                assert_eq!(result["hardwareRead"], true);
-                check_pairs(result["usb"]["traces"][0]["events"].as_array().unwrap());
-                json!({"role":"assistant","content":"Local observation complete."})
-            };
-            stream.write_all(ok(message).as_bytes()).unwrap();
-        }
-    });
-    let view = desktop("ai", json!({}));
-    model.join().unwrap();
-    assert!(view["tested"].is_null());
-    desktop("revokeCapture", json!({}));
-    desktop("cancel", json!({}));
-    assert!(!monitor::data_dir().join("profiles.json").exists());
-    fs::write(dir.join("passed"), b"ok").unwrap();
 }

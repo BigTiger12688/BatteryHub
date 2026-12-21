@@ -368,10 +368,7 @@ async fn assistant(
     background(move || {
         let rt = app.state::<Runtime>();
         if rt.guard().demo {
-            return Err("演示模式不会使用设备、密钥或模型。".into());
-        }
-        if scope == "model" {
-            return batteryhub::ai::command(&action, data);
+            return Err("演示模式不会访问设备。".into());
         }
         if scope != "task" {
             return Err("未知助手操作".into());
@@ -617,9 +614,6 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
                     tray_action(win.app_handle(), "pin");
                 }
-                if win.label() == "main" {
-                    batteryhub::ai::cancel();
-                }
                 let _ = win.hide();
             }
         })
@@ -627,7 +621,6 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         .map_err(io::Error::other)?
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                batteryhub::ai::cancel();
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
                 rt.guard().close();

@@ -286,7 +286,7 @@ fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value>
             "builtin" | "standard" => MANAGED,
             "personal" => "设备正在使用个人规则",
             "ambiguous" => AMBIGUOUS,
-            _ => "未匹配已验证的官方规则，可尝试只读比对",
+            _ => "未找到已验证的规则，可授权本机 AI 客户端分析",
         };
         return Ok(json!({"matched":false,"reason":reason}));
     };

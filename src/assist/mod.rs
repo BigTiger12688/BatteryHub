@@ -3,9 +3,7 @@ mod bridge;
 #[cfg(test)]
 pub(crate) mod cycle_client;
 mod live;
-pub(crate) use live::{check_capture_label, check_destination};
 mod practice;
-mod reference;
 mod tools;
 pub(crate) mod usb_analysis;
 mod workbench;
@@ -44,6 +42,7 @@ static SESSION: Mutex<Option<Task>> = Mutex::new(None);
 struct Draft {
     target: Value,
     sample: Value,
+    #[cfg(test)]
     references: Vec<Value>,
     components: Vec<String>,
     component_kind: Option<String>,
@@ -53,6 +52,7 @@ struct Draft {
     updated: i64,
 }
 #[derive(Clone, Copy)]
+#[cfg(test)]
 struct Reference<'a> {
     percent: u64,
     component: &'a str,
@@ -63,6 +63,8 @@ struct Task {
     // Deliberately outside Draft: no serialized field can turn a saved real task into a practice task.
     practice: Option<practice::Practice>,
     live: Option<live::Live>,
+    // Not serialized, included in inspect/status, or visible via the AI pipe.
+    local_usb: Option<live::Live>,
     cycle_lab: Option<live::CycleLab>,
     id: String,
     created: Instant,
@@ -73,8 +75,6 @@ struct Task {
     external: bool,
     guide: &'static str,
     remaining: u8,
-    reply: String,
-    watching: Option<reference::Window>,
 }
 fn timestamp() -> i64 {
     chrono::Utc::now().timestamp()
@@ -220,6 +220,7 @@ impl Task {
         Ok(Self {
             practice: None,
             live: None,
+            local_usb: None,
             cycle_lab: None,
             id: id()?,
             created: Instant::now(),
@@ -230,8 +231,6 @@ impl Task {
             external: false,
             guide: recognition_guide("en"),
             remaining: 24,
-            reply: String::new(),
-            watching: None,
         })
     }
     fn set_notes(&mut self, data: &Value) -> Result<()> {
@@ -315,12 +314,11 @@ impl Task {
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),"canSample":self.draft.target["canSample"] != false, "suggestedSource":self.suggested_source(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
-            "references":self.draft.references.iter().filter(|r|r["component"].as_str().unwrap_or("").is_empty()).map(|r|&r["percent"]).collect::<Vec<_>>(),
-            "referenceProgress":self.reference_progress(),"componentReferences":self.component_references(),"components":self.draft.components,"componentKind":self.draft.component_kind,
+            "components":self.draft.components,"componentKind":self.draft.component_kind,
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
             "requiresConfirmation":has_query(&self.draft.profile) && self.test.is_null(),
-            "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
-            "watching":self.watching.is_some()})))
+            "evidence":self.draft.evidence,"log":self.log,"external":self.external
+})))
     }
     fn lab_only(&self) -> bool {
         self.practice.is_none()
@@ -352,27 +350,21 @@ impl Task {
         d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
         self.with_live(self.with_exercise(d))
     }
-    fn sample(&mut self, reference: Option<Reference<'_>>) -> Result<Value> {
+    fn sample(&mut self) -> Result<Value> {
         if self.draft.target["canSample"] == false {
             return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
         }
-        let mut request = self.request();
-        if let Some(r) = reference {
-            request["percent"] = json!(r.percent);
-        }
+        let request = self.request();
         let sample = custom::command("observe", request)?;
         let fields = sample["fields"].as_array().ok_or("没有可比对的报告")?;
-        if let Some(r) = reference {
-            self.add_reference(r, &sample)?;
-        } else {
-            self.log(format!(
-                "本机找到 {} 个候选字段，尚未确认电量",
-                fields.len()
-            ));
-        }
+        self.log(format!(
+            "本机找到 {} 个候选字段，尚未确认电量",
+            fields.len()
+        ));
         self.previous = std::mem::replace(&mut self.draft.sample, sample.clone());
         Ok(sample)
     }
+    #[cfg(test)]
     fn compare(&self) -> Value {
         let refs = &self.draft.references;
         json!({"referenceCount":refs.len(),"components":self.draft.components,"profile":self.matched()})
@@ -441,7 +433,6 @@ impl Task {
         self.test = Value::Null;
         if let Some(p) = &mut self.practice {
             p.exercise = Value::Null;
-            self.reply.clear();
         } else {
             self.log("已校验候选规则，等待实机试读");
         }
@@ -522,27 +513,14 @@ pub(super) fn external_alive(token: &str) -> bool {
 }
 pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if name == "usbCapture" {
-        return live::usb_capture(Some((token, false)), args);
+        return live::usb_capture(Some(token), args);
     }
     let mut slot = guard()?;
     let t = active(&mut slot)?;
     if t.id != token {
         return Err("任务编号无效".into());
     }
-    t.authorize_sink(false)?;
-    dispatch_tool(t, name, args)
-}
-
-pub(crate) fn invoke_builtin(token: &str, name: &str, args: Value) -> Result<Value> {
-    if name == "usbCapture" {
-        return live::usb_capture(Some((token, true)), args);
-    }
-    let mut slot = guard()?;
-    let t = active(&mut slot)?;
-    if t.id != token {
-        return Err("任务编号无效".into());
-    }
-    t.authorize_sink(true)?;
+    t.authorize_sink()?;
     dispatch_tool(t, name, args)
 }
 
@@ -626,8 +604,6 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
             hide_ranking_values(&mut status["tested"]);
             return Ok(status);
         }
-        "compare" => return Ok(t.compare()),
-        "candidates" => return Ok(t.candidates()),
         "diff" => return Ok(t.diff()),
         "audit" => return Ok(t.audit()),
         "schema" if t.practice.is_some() => return Ok(practice::schema(t.guide)),
@@ -652,7 +628,7 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
             }
             t.check_device()?;
             if name == "sample" {
-                t.sample(None)
+                t.sample()
             } else {
                 t.read(false, &Value::Null).map(|mut reading| {
                     hide_ranking_values(&mut reading);
@@ -669,62 +645,6 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
     result
 }
 
-impl Task {
-    fn compare_reference(
-        &mut self,
-        pct: u64,
-        component: &str,
-        components: &[String],
-        kind: Option<&str>,
-    ) -> Result<()> {
-        if !(1..=100).contains(&pct) {
-            return Err("参考电量需在 1 到 100 之间".into());
-        }
-        // A failed comparison must never leave the last reading approvable.
-        self.test = Value::Null;
-        self.check_device()?;
-        self.sample(Some(Reference {
-            percent: pct,
-            component,
-            components,
-            kind,
-        }))?;
-        if !components.is_empty() {
-            self.watching = None;
-        }
-        self.draft.profile = Value::Null;
-        self.draft.evidence.clear();
-        if let Some(p) = self.matched() {
-            self.watching = None;
-            let evidence = if components.is_empty() {
-                "同一设备多次参考电量变化，仅此字段匹配"
-            } else {
-                "每个部件至少两次不同参考电量，在同一接口中分别找到唯一字段"
-            };
-            self.propose(&json!({"profile":p,"evidence":evidence}))?;
-            // Preserve all successful per-part comparisons even if the final
-            // verification cannot contact the receiver. Test state is never saved.
-            self.save()?;
-            let reading = self.read(false, &Value::Null)?;
-            let matches = if components.is_empty() {
-                reading["percent"] == pct
-            } else {
-                reading["batteries"].as_array().is_some_and(|v| {
-                    v.iter().any(|p| {
-                        p["name"] == component && p["online"] == true && p["percent"] == pct
-                    })
-                })
-            };
-            if !matches {
-                self.test = Value::Null;
-                return Err("复核值与参考值不一致，请检查所选设备。".into());
-            }
-        } else {
-            self.log("暂时不能确定唯一字段，等待电量发生变化。");
-        }
-        Ok(())
-    }
-}
 fn open_command(exe: &str, token: &str) -> String {
     let quoted = exe.replace('\'', "''");
     format!("& '{quoted}' assist open {token} --json | Out-String")
@@ -734,21 +654,21 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先依指南用 usbCapture 觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，多條查詢核對 cycles、動態參數 dependencies、工作階段和分支 flows 和重播的 incompleteReasons，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures 和 live.analysis。依實際單位比對百分比、格數、狀態或電壓，不猜測未觀察的欄位。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並優先用 replay 的 observed 模式核對本次擷取，保留新讀數獨立驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若有 live.usb，先查現有紀錄，缺少時自行用 usbCapture（action=start 啟動、status 等待結束），不要讓使用者手動擷取。依指南觀察廠商軟體自動輪詢或開啟裝置頁時的通訊，無需手動重新整理。先看 live.usb.analysis，多條查詢核對 cycles、動態參數 dependencies、工作階段和分支 flows 和重播的 incompleteReasons，依 next 建議選擇對照操作，證據不足時不要猜測。若 inspect.live 存在，先看 live.captures 和 live.analysis。依實際單位比對百分比、格數、狀態或電壓，不猜測未觀察的欄位。僅在 live.canCapture 為 true 時用 capture 重複讀取。否則查看已確認的查詢回覆，缺少時請我在桌面核對並試讀。比對狀態變化，產生設定並優先用 replay 的 observed 模式核對本次擷取，保留新讀數獨立驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先按指南用 usbCapture 观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，多条查询核对 cycles、动态参数 dependencies、会话和分支 flows 和回放的 incompleteReasons，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures 和 live.analysis。按实际单位对照百分比、格数、状态或电压，不猜测未观察的字段。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并优先用 replay 的 observed 模式核对本次采集，保留新读数独立验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若有 live.usb，先查现有记录，缺少时自行用 usbCapture（action=start 启动、status 等待结束），不要让用户手动抓包。按指南观察厂商软件自动轮询或打开设备页时的通信，无需手动刷新。先看 live.usb.analysis，多条查询核对 cycles、动态参数 dependencies、会话和分支 flows 和回放的 incompleteReasons，按 next 建议选择对照操作，证据不足时不要猜测。若 inspect.live 存在，先看 live.captures 和 live.analysis。按实际单位对照百分比、格数、状态或电压，不猜测未观察的字段。仅在 live.canCapture 为 true 时用 capture 重复读取。否则查看已确认的查询回包，缺少时请我在桌面核对并试读。对比状态变化，生成配置并优先用 replay 的 observed 模式核对本次采集，保留新读数独立验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb use usbCapture to observe automatic polling or opening the device page. No refresh button is needed. For multiple queries check live.usb.analysis.cycles, dependencies, flows and replay incompleteReasons. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures and live.analysis. Compare percentages, bars, states or voltage in their observed units. Leave unverified fields out. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and prefer replay observed mode for this session. Hold out a new reading for independent verification. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. With live.usb review existing traces and run usbCapture yourself if needed (action=start then status until complete). Do not ask me to perform capture. Observe automatic polling or opening the device page. No refresh button is needed. For multiple queries check live.usb.analysis.cycles, dependencies, flows and replay incompleteReasons. Use live.usb.analysis and its next step to request independent controls. Do not guess missing fields. When inspect.live is present, review live.captures and live.analysis. Compare percentages, bars, states or voltage in their observed units. Leave unverified fields out. Use capture for repeat reads only when live.canCapture is true. Otherwise check the replies from reviewed queries and ask me to review and test in the app if missing. Compare state changes, draft a profile and prefer replay observed mode for this session. Hold out a new reading for independent verification. Combine reports on one collection if needed. Only propose a documented or corroborated battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
 
 fn external(t: &mut Task, locale: &str) -> Result<Value> {
-    t.authorize_sink(false)?;
+    t.authorize_sink()?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if !t.external {
         bridge::start(t.id.clone())?;
@@ -830,7 +750,7 @@ fn start(d: Value, resume: bool) -> Result<Value> {
         if task.draft.target["canSample"] == false {
             task.log("此接口不支持直接采样，请授权观察厂商通信。");
         } else {
-            match task.sample(None) {
+            match task.sample() {
                 Ok(sample)
                     if sample["truncated"] != true
                         && sample["fields"].as_array().is_some_and(|v| v.len() == 1) =>
@@ -877,12 +797,11 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
                 .is_some_and(|task| task.created.elapsed() >= TTL)
             {
                 *slot = None;
-                crate::ai::cancel();
             }
             return Ok(match slot.as_mut() {
                 Some(t) if t.created.elapsed() < TTL => {
                     t.localize(locale);
-                    t.view()
+                    t.desktop_view()
                 }
                 _ => json!({"active":false,"pending":load().map(|d|d.target["name"].clone())}),
             });
@@ -896,7 +815,6 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             if practicing && action == "pause" {
                 return Err(practice::ISOLATED.into());
             }
-            crate::ai::cancel();
             if practicing {
                 *slot = None;
                 return Ok(Value::Null);
@@ -914,33 +832,6 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             *slot = None;
             return Ok(Value::Null);
         }
-        "ai" => {
-            let (token, context) = {
-                let mut slot = guard()?;
-                let t = active(&mut slot)?;
-                t.localize(locale);
-                t.authorize_sink(true)?;
-                t.reply.clear();
-                t.log("正在调用已配置的模型");
-                (t.id.clone(), t.inspect())
-            };
-            let mut context = context;
-            context["language"] = json!(locale);
-            let reply = crate::ai::run(&token, context);
-            let mut slot = guard()?;
-            let t = active(&mut slot)?;
-            if t.id != token {
-                return Err("任务已切换".into());
-            }
-            t.reply = match reply {
-                Ok(v) => v,
-                Err(e) => {
-                    t.log(e.clone());
-                    return Err(e);
-                }
-            };
-            return Ok(t.view());
-        }
         _ => {}
     }
     let mut slot = guard()?;
@@ -956,6 +847,14 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
         return Ok(t.view());
     }
     match action {
+        "listenLocal" => {
+            t.grant_local(&data)?;
+            drop(slot);
+            return live::usb_capture(
+                None,
+                json!({"action":"start","label":data.get("label").cloned().unwrap_or(json!(""))}),
+            );
+        }
         "grantCapture" => {
             t.grant_capture(&data)?;
             return Ok(t.view());
@@ -969,7 +868,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             return Ok(t.view());
         }
         "external" => {
-            t.authorize_sink(false)?;
+            t.authorize_sink()?;
             if data.get("text").is_some() {
                 t.set_notes(&data)?;
                 t.save()?;
@@ -978,30 +877,6 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
         }
         "notes" => t.set_notes(&data)?,
 
-        "reference" => {
-            let (component, components) = workbench::selection(&data)?;
-            t.compare_reference(
-                data["percent"].as_u64().ok_or("请输入参考电量")?,
-                &component,
-                &components,
-                tools::part_kind(&data)?,
-            )?;
-        }
-        "watch" => {
-            if t.draft.target["canSample"] == false {
-                return Err("此接口不支持直接采样，请授权观察厂商通信。".into());
-            }
-            if t.live.is_some() {
-                return Err("请先撤销当前完整报告授权。".into());
-            }
-            let token = t.id.clone();
-            drop(slot);
-            return reference::begin(token, tools::part_kind(&data)?.map(str::to_owned));
-        }
-        "unwatch" => {
-            t.watching = None;
-            t.log("已停止窗口比对");
-        }
         "retry" => {
             if !t.allows_query(&data) {
                 return Err("请在桌面核对并确认当前厂商查询指令".into());
@@ -1081,7 +956,6 @@ mod matching_tests {
             );
             for term in [
                 "sample",
-                "compare",
                 "validate",
                 "propose",
                 "evidence",
@@ -1090,7 +964,6 @@ mod matching_tests {
                 "diff",
                 "template",
                 "compose",
-                "candidates",
                 "audit",
                 "replay",
                 "components",

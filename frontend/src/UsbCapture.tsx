@@ -140,9 +140,9 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
 
 function driverMessage(status: UsbCapability["reason"]) {
   if (status === "ready") return local(
-    "USBPcap 已就绪。可在 AI 的「完整报告 → 选择报告」中单独授权观察厂商通信。",
-    "USBPcap 已就緒。可在 AI 的「完整報告 → 選擇報告」中另外授權觀察廠商通訊。",
-    "USBPcap is ready. To allow vendor traffic capture, open Full reports → Select reports in your AI task.",
+    "USBPcap 已就绪。选择设备后，可授权 AI 客户端自动监听厂商通信。",
+    "USBPcap 已就緒。選取裝置後，可授權 AI 用戶端自動監聽廠商通訊。",
+    "USBPcap is ready. Select a device to allow your AI client to observe vendor traffic.",
   )
   if (status === "inactive") return local(
     "USBPcap 已安装，但驱动尚未生效。请按安装向导的提示重启电脑，无需重复安装。普通读取不受影响。",
@@ -283,16 +283,17 @@ function TrafficCounts({ data }: { data?: Counts }) {
   </dl>
 }
 
-export function UsbControls({ usb, busy, starting, capture, stop, label, setLabel }: {
+export function UsbControls({ usb, initiallyOpen = false, busy, starting, capture, stop, label, setLabel }: {
   label: string
   setLabel: (label: string) => void
   usb: UsbSession
+  initiallyOpen?: boolean
   busy: boolean
   starting: boolean
   capture: () => void
   stop: () => void
 }) {
-  const [open, show] = useState(false)
+  const [open, show] = useState(initiallyOpen)
   const [baseline, setBaseline] = useState(0)
   const running = starting || usb.running
   const finished = !running && (usb.traces.length > baseline || !!usb.error)
@@ -322,7 +323,7 @@ export function UsbControls({ usb, busy, starting, capture, stop, label, setLabe
         <span className="tabular-nums">{local("剩余次数", "剩餘次數", "Sessions left")} {usb.remaining} / 6</span>
         {running && <Button size="sm" variant="ghost" onPress={stop} isDisabled={starting}>{end}</Button>}
       </div>
-      {!running && result?.latest ? <p role="status">#{result.latest.seq} · {captureHint(result.latest.status)}</p>
+      {!running && usb.error ? <p role="alert">{localizeMessage(usb.error)}</p> : !running && result?.latest ? <p role="status">#{result.latest.seq} · {captureHint(result.latest.status)}</p>
         : <p>{local("先开始监听，再在厂商软件或网页中连接设备、查看电量。", "先開始監聽，再於廠商軟體或網頁連接裝置、查看電量。", "Start listening before connecting in the vendor app or website and checking the battery.")}</p>}
       <Modal.Backdrop isOpen={open} onOpenChange={show}>
         <Modal.Container scroll="inside">

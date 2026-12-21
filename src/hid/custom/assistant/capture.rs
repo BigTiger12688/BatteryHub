@@ -401,6 +401,13 @@ impl CaptureBinding {
         if !(2000..=USB_MAX_MS).contains(&ms) {
             return Err("USB 采集参数无效。".into());
         }
+        #[cfg(test)]
+        if self.pair == (0, 0) && self.target.is_null() {
+            return Ok((0..3).flat_map(|j| [
+                json!({"ms":j*300,"incoming":false,"kind":"output","hex":"0A 32 00"}),
+                json!({"ms":j*300+5,"incoming":true,"kind":"input","hex":"01 32 4B 00 00 00 00 00"})
+            ]).collect());
+        }
         let grant = self.clone();
         let budget = Duration::from_millis(ms as u64 + 4500);
         let end = Instant::now() + budget;

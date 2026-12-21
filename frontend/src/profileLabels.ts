@@ -3,9 +3,6 @@ export const profileLabels: Record<string, string> = {
     "Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.",
   自动识别电量: "Detect battery level",
   "请选择同一设备的 1 至 12 份不同报告": "Choose 1 to 12 distinct reports on a single device.",
-  "确认只读比对？": "Compare battery levels now?",
-  "部分报告暂时不可读，请唤醒设备并重试。":
-    "Some reports are temporarily unavailable. Wake the device and retry.",
   "已找到匹配的电量数据。请保存并测试，核对实际电量。":
     "Battery data found. Save and test to check the actual level.",
   份只读报告: "read-only reports",
@@ -14,22 +11,9 @@ export const profileLabels: Record<string, string> = {
     "USB devices are detected when this page opens. Use Find devices after plugging in a receiver.",
   高级设置: "Advanced",
   "指定报告（可选）": "Choose a specific report (optional)",
-  恢复自动比对: "Compare automatically",
-  只比对所选报告: "Compare only this report",
-  "报告超过 12 份，请按设备说明指定一份报告，或导入配置。":
-    "More than 12 reports. Choose one using the device documentation or import a profile.",
-  "等电量变化后，输入新的百分比，再比对一次。":
-    "Wait for the battery level to change, then compare the new percentage.",
-  "输入设备屏幕或厂商软件显示的电量。需要比对两次，第二次请等电量变化后再操作。":
-    "Enter the percentage on the device or its app. Compare again after the battery level changes.",
-  "没有找到唯一结果。请核对电量再试，或导入同型号配置。":
-    "No unique result. Check the level or import a profile for the same model.",
   添加设备: "Add device",
-  请确认本次只读比对: "Confirm this one-time read first.",
-  "请填写设备当前显示的 1 至 100 的整数电量": "Enter a whole number from 1 to 100 shown on your device.",
   "无法识别报告信息，请重新查找并选择设备": "Unknown report. Scan and choose the device again.",
   "设备已被忽略，请先在设置中恢复读取": "This device is ignored. Restore it in Settings first.",
-  "正在监测该设备，请先停用原配置再比对": "Pause monitoring for the existing profile before comparing.",
   "返回的报告 ID 不匹配，请重新选择报告": "Report ID mismatch. Choose the report again.",
   "未找到对应的 USB 接口，请重新连接并查找设备":
     "USB interface not found. Reconnect the device and scan again.",
@@ -61,14 +45,11 @@ export const profileLabels: Record<string, string> = {
   音箱: "Speaker",
   手机: "Phone",
   其他: "Other",
-  "读取这份报告并比对？": "Read this report and compare the level?",
   "从设备读取一次电量？": "Read this device once?",
   "保存并暂停自动读取？": "Save and pause automatic reads?",
   "删除设备配置？": "Delete this profile?",
   "确认启用电量监测？": "Enable battery monitoring?",
   "暂停电量监测？": "Pause battery monitoring?",
-  "仅比对你提供的电量值，不显示原始报告，也不会启动定时读取。":
-    "Only the supplied level is checked. Raw data stays private and scheduled reads remain off.",
   "确认设备无误后，只测试一次。测试成功后仍需手动启用监测。":
     "Check the selected device before the single test read. Monitoring stays paused until you enable it.",
   "修改后的配置将在实机验证通过后才能再次启用。":
@@ -78,7 +59,6 @@ export const profileLabels: Record<string, string> = {
     "Check the reading first. BatteryHub will use the chosen interval.",
   "保留配置并停止定时读取。重新启用前需要再次测试。":
     "Keep the profile and stop automatic reads. Test it again before enabling.",
-  确认比对: "Compare now",
   确认读取: "Read once",
   保存并暂停: "Save and pause",
   确认删除: "Delete",
@@ -145,20 +125,6 @@ export const profileLabels: Record<string, string> = {
     "Samples only simulate decoding and never access USB or save a profile.",
   返回设备列表: "Back to devices",
   识别方式: "Detection method",
-  比对读数: "Compare readings",
-  已有协议: "Use a known layout",
-  "查看厂商软件或设备屏幕上的实际电量，填写后比对一次。等电量变化后再比对一次。":
-    "Enter the battery percentage shown on the device or in its companion app. Compare again when the level changes.",
-  处匹配: "matches",
-  重新比对: "Start over",
-  "当前电量 (%)": "Current level (%)",
-  读取并比对: "Read and compare",
-  "两次比对命中同一处数据，已填入推荐电量位置。请实测核对。":
-    "Both readings identified the same field. Test the suggested position against your device.",
-  "未能唯一确定电量位置。请更换报告，或按已知协议填写规则。":
-    "No unique match. Try another report or use the documented layout.",
-  "两次电量必须不同，均为 1 至 100 的整数。只适用于直接上报百分比的设备。":
-    "Use two different whole numbers from 1 to 100. This works only for devices reporting percentages directly.",
   "模拟报告（可选）": "Test packet (optional)",
   模拟解析: "Simulate",
   "填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。":

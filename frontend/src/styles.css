@@ -290,7 +290,7 @@
     line-height: 1.4;
     padding-block: 6px;
   }
-  :is(.settings-page, .device-dialog, .bh-methods, .history-page) {
+  :is(.settings-page, .device-dialog, .history-page) {
     overflow-wrap: anywhere;
   }
   .icon-tool.button {
@@ -1150,15 +1150,7 @@
  .bh-rows>.bh-bar:last-child {padding-bottom:0}
  .bh-percent {font-size:28px; font-variant-numeric:tabular-nums}
  .bh-percent small {font-size:12px}
- .bh-methods {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
- .bh-methods svg {flex:none}
- .bh-methods .button {width:100%;padding:17px 16px;height:auto;justify-content:start;text-align:left;white-space:normal;gap:12px;border-radius:14px;background:var(--surface);border:1px solid transparent}
- .bh-methods .button:hover {border-color:var(--border)}
- .bh-methods .button[aria-pressed=true] {border-color:var(--foreground)}
- .bh-methods small {display:block;font-weight:400;font-size:12px;line-height:1.5;color:var(--muted);margin-top:4px}
- .ai-form label {display:grid;gap:6px;font-weight:500}
- .ai-form input {width:100%;font-weight:400}
- .settings-page.ai:not([hidden]),.settings-page.about:not([hidden]) {grid-template-columns:minmax(0,1fr)}
+ .settings-page.about:not([hidden]) {grid-template-columns:minmax(0,1fr)}
  .bh-search {position:relative;flex:1;min-width:154px;display:flex;align-items:center}
  .bh-search>svg {position:absolute;left:13px;color:var(--muted);z-index:1}
  .bh-search button {position:absolute;right:12px;cursor:pointer}
@@ -1203,8 +1195,6 @@
   .bh-reader {grid-template-columns:1fr}
   .bh-reader nav {position:static;display:flex;flex-wrap:wrap;gap:4px}
   .bh-reader nav button {font-size:13px;padding:7px 9px}
-  .bh-methods {grid-template-columns:1fr}
-  .bh-methods .button {flex-direction:row;align-items:center}
   .settings-page.updates:not([hidden]) {grid-template-columns:1fr}
  }
 }

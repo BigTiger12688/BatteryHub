@@ -82,6 +82,14 @@ impl Usb {
 }
 
 impl Task {
+    fn observation(&mut self, desktop: bool) -> Option<&mut Live> {
+        if desktop && self.local_usb.is_some() {
+            self.local_usb.as_mut()
+        } else {
+            self.live.as_mut()
+        }
+    }
+
     pub(in crate::assist) fn has_usb(&self) -> bool {
         self.live.as_ref().is_some_and(|s| s.usb.is_some())
     }
@@ -153,7 +161,7 @@ impl Task {
     }
 }
 
-pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) -> Result<Value> {
+pub(in crate::assist) fn usb_capture(auth: Option<&str>, args: Value) -> Result<Value> {
     let desktop = auth.is_none();
     if !desktop && (args.to_string().len() > MAX_TOOL_ARGS || !tool_args("usbCapture", &args)) {
         return Err(BAD_ARGS.into());
@@ -178,13 +186,15 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
     let (id, binding, stop, progress, started) = {
         let mut slot = guard()?;
         let t = active(&mut slot)?;
-        if let Some((token, builtin)) = auth {
+        if let Some(token) = auth {
             if t.id != token || t.lab_only() {
                 return Err(DENIED.into());
             }
-            t.authorize_sink(builtin)?;
+            t.authorize_sink()?;
         }
-        let live = t.live.as_mut().ok_or(NO_USB)?;
+        let elapsed = t.created.elapsed();
+        let id = t.id.clone();
+        let live = t.observation(desktop).ok_or(NO_USB)?;
         let usb = live.usb.as_mut().ok_or(NO_USB)?;
         if matches!(action, "status" | "stop" | "analyze") {
             if action == "stop"
@@ -194,20 +204,14 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
             }
             return Ok(json!({"hardwareRead":false,"usb":usb.view()}));
         }
-        if t.created.elapsed() + Duration::from_millis(ms as u64 + 4500) >= TTL {
+        if elapsed + Duration::from_millis(ms as u64 + 4500) >= TTL {
             return Err(CANCEL.into());
         }
         let stop = usb.start()?;
         let progress = Arc::new(custom::UsbProgress::new(args.get("durationMs").is_none()));
         usb.progress = Some(progress.clone());
         usb.error = None;
-        (
-            t.id.clone(),
-            live.binding.clone(),
-            stop,
-            progress,
-            usb.view(),
-        )
+        (id, live.binding.clone(), stop, progress, usb.view())
     };
     let token = id.clone();
     let observe = move || {
@@ -217,9 +221,16 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
         if t.id != id {
             return Err(CANCEL.into());
         }
-        let usb = t.live.as_mut().and_then(|s| s.usb.as_mut()).ok_or(CANCEL)?;
+        let usb = t
+            .observation(desktop)
+            .and_then(|s| s.usb.as_mut())
+            .ok_or(CANCEL)?;
         let value = usb.finish(&stop, &note, events)?;
-        if desktop { Ok(t.view()) } else { Ok(value) }
+        if desktop {
+            Ok(t.desktop_view())
+        } else {
+            Ok(value)
+        }
     };
     if action == "start" {
         if std::thread::Builder::new()
@@ -232,7 +243,7 @@ pub(in crate::assist) fn usb_capture(auth: Option<(&str, bool)>, args: Value) ->
             let mut slot = guard()?;
             let t = active(&mut slot)?;
             if t.id == token
-                && let Some(usb) = t.live.as_mut().and_then(|s| s.usb.as_mut())
+                && let Some(usb) = t.observation(desktop).and_then(|s| s.usb.as_mut())
             {
                 usb.running = None;
                 usb.progress = None;

@@ -53,29 +53,14 @@ AirPods 广播提供近似分档，AAP 模式需要兼容桥。使用可选的 H
 | `settings.json`、`known.json`、`history.json` | 监控偏好、已知设备、电量历史 |
 | `status.json` | 桌面监控提供给本地状态栏的快照，正常退出时移除 |
 | `profiles.json`、`pending-device.json` | 自定义设备规则、可在 7 天内恢复的接入草稿 |
-| `ai.json` | 服务地址、模型名和由 Windows DPAPI 按当前用户保护的密钥 |
 | `checks.json`、`updates\` | 更新检查记录、软件预下载和设备库缓存 |
 | `lang\` | [本地翻译包](../src/lang/README.md) |
 
-内置帮助可离线阅读。更新检查、打开在线文档或反馈草稿会访问 GitHub。请勿公开整个数据目录、API 密钥或含临时授权的提示词。
+### 我的 AI 客户端
 
-### AI 接口
+选中接收器，点「自动识别 → 授权 AI 监听并复制提示词」。核对设备和报告范围，点「授权并复制提示词」，粘贴到能在本机运行命令的 AI 客户端。保持 BatteryHub 打开。
 
-> [!TIP]
-> 自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成
-
-「设置 → AI 服务」中填写服务商的基础地址和支持工具调用的模型 ID。程序按[所选格式](../src/ai/settings.rs)补齐请求路径。
-
-| 格式 | 默认基础地址 | 自动追加 |
-| --- | --- | --- |
-| OpenAI Chat Completions | `https://api.openai.com/v1` | `/chat/completions` |
-| OpenAI Responses | `https://api.openai.com/v1` | `/responses` |
-| Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
-| Gemini generateContent | 使用设置中的 Gemini 默认地址 | `/models/{模型 ID}:generateContent` |
-
-测试连接和分析可能产生费用。分析会将所选设备的接口信息、候选电量、备注及相关工具结果发送至指定服务。「完整报告」默认关闭。授权后，仅所选助手能获取指定的厂商 HID 报告。报告可能含设备标识，内置 AI 会把报告发送给所选服务商，外部客户端也可能转发。BatteryHub 将采集记录保存在任务内存中，暂停时不写入草稿。详见[内置 AI 配置与数据范围](ai.md)。
-
-使用自己的 AI 客户端时，从「自定义设备 → 我的 AI 客户端」获取临时任务。运行 `.\BatteryHub.exe assist help` 查看本机命令，MCP 客户端使用 `BatteryHub.exe mcp --stdio`。只向可信客户端提供授权，最终在桌面端确认加入监测。详见[客户端 Skill](../skills/batteryhub/SKILL.md)。
+客户端可读取已授权的报告、通信记录和标注，继续采集，也可能转发给模型服务商。授权在任务创建 30 分钟后失效。暂停、结束或撤销可提前停止访问，已发出的数据无法收回。
 
 ## 从源码构建
 

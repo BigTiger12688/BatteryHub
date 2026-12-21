@@ -14,13 +14,11 @@ const EXHAUSTED: &str = "本次完整报告采样次数已用完。";
 const LABEL: &str = "采样说明最多 80 个字符，不能换行。";
 const LABEL_PATH: &str = "请从状态标注中移除设备路径、反斜杠和 HID#。";
 const REVOKE: &str = "请先撤销当前完整报告授权。";
-const ENDPOINT: &str = "AI 服务地址已变更，请撤销后重新授权。";
 const LIMIT: usize = 24;
 
 pub(super) struct Live {
     binding: custom::CaptureBinding,
     selected: Vec<usize>,
-    endpoint: Option<String>,
     captures: Vec<Value>,
     usb: Option<traffic::Usb>,
 }
@@ -83,8 +81,18 @@ fn label(data: &Value) -> Result<&str> {
 }
 
 impl Live {
+    #[cfg(test)]
+    pub(super) fn offline_usb() -> Self {
+        Self {
+            binding: custom::CaptureBinding::offline_fixture(),
+            selected: vec![0],
+            captures: vec![],
+            usb: Some(traffic::Usb::default()),
+        }
+    }
+
     fn view(&self) -> Value {
-        let mut value = json!({"canCapture":self.binding.can_capture(), "recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
+        let mut value = json!({"canCapture":self.binding.can_capture(), "recipient":"client",
             "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures,"analysis":super::usb_analysis::snapshots(&self.captures)});
         if let Some(usb) = &self.usb {
             value["usb"] = usb.view();
@@ -188,11 +196,60 @@ impl Task {
 
     fn rotate_access(&mut self) -> Result<()> {
         let fresh = id()?;
-        crate::ai::cancel();
         self.external = false;
         self.id = fresh;
         self.live = None;
-        self.reply.clear();
+        Ok(())
+    }
+
+    pub(super) fn desktop_view(&self) -> Value {
+        let mut out = self.view();
+        if let Some(local) = &self.local_usb {
+            out["localUsb"] =
+                json!({"reports":local.selected,"usb":local.usb.as_ref().map(traffic::Usb::view)});
+        }
+        out
+    }
+
+    pub(super) fn grant_local(&mut self, data: &Value) -> Result<()> {
+        if self.live.is_some()
+            || self.local_usb.is_some()
+            || self.practice.is_some()
+            || self.lab_only()
+            || data["confirm"] != true
+        {
+            return Err(DENIED.into());
+        }
+        label(data)?;
+        let selected = selection(&data["reports"])?;
+        validate_selection(&self.draft.target, &selected)?;
+        let binding = custom::CaptureBinding::bind(self.draft.target.clone(), selected.clone())?;
+        self.rotate_access()?;
+        self.local_usb = Some(Live {
+            binding,
+            selected,
+            captures: vec![],
+            usb: Some(traffic::Usb::default()),
+        });
+        Ok(())
+    }
+
+    fn share_local(&mut self, data: &Value) -> Result<()> {
+        let local = self.local_usb.as_ref().ok_or(DENIED)?;
+        let usb = local.usb.as_ref().ok_or(DENIED)?;
+        if data["confirm"] != true
+            || data["usb"] != true
+            || data["shareLocal"] != true
+            || data["reports"] != json!(local.selected)
+            || usb.running.is_some()
+            || data["sequences"] != json!(usb.traces.iter().map(|t| &t["seq"]).collect::<Vec<_>>())
+        {
+            return Err(DENIED.into());
+        }
+        // Keep the exact binding, original observations, and remaining quota.
+        self.rotate_access()?;
+        let live = self.local_usb.take().ok_or(DENIED)?;
+        self.live = Some(live);
         Ok(())
     }
 
@@ -200,26 +257,15 @@ impl Task {
         if self.live.is_some() {
             return Err(REVOKE.into());
         }
-        if self.watching.is_some() {
-            return Err("请先停止窗口比对。".into());
-        }
         if data["confirm"] != true || self.practice.is_some() {
             return Err(DENIED.into());
         }
-        let endpoint = match data["recipient"].as_str() {
-            Some("client") => None,
-            Some("builtin") => {
-                let address = data["baseUrl"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .ok_or(ENDPOINT)?;
-                if crate::ai::command("get", json!({}))?["baseUrl"] != address {
-                    return Err(ENDPOINT.into());
-                }
-                Some(address.to_owned())
-            }
-            _ => return Err(DENIED.into()),
-        };
+        if data["recipient"] != "client" || data.get("baseUrl").is_some() {
+            return Err(DENIED.into());
+        }
+        if self.local_usb.is_some() || data.get("shareLocal").is_some() {
+            return self.share_local(data);
+        }
         let usb = match data.get("usb") {
             None | Some(Value::Bool(false)) => None,
             Some(Value::Bool(true)) => match custom::usb_status() {
@@ -239,7 +285,6 @@ impl Task {
         self.live = Some(Live {
             binding,
             selected,
-            endpoint,
             captures: vec![],
             usb,
         });
@@ -247,18 +292,15 @@ impl Task {
     }
 
     pub(super) fn revoke_capture(&mut self) -> Result<()> {
-        if self.live.is_some() {
+        if self.live.is_some() || self.local_usb.is_some() {
             self.rotate_access()?;
+            self.local_usb = None;
         }
         Ok(())
     }
 
-    pub(super) fn authorize_sink(&self, builtin: bool) -> Result<()> {
-        if self
-            .live
-            .as_ref()
-            .is_some_and(|v| v.endpoint.is_some() != builtin)
-        {
+    pub(super) fn authorize_sink(&self) -> Result<()> {
+        if self.local_usb.is_some() {
             return Err(REVOKE.into());
         }
         Ok(())
@@ -308,24 +350,6 @@ impl Task {
         }
         trial
     }
-}
-
-// Re-check after resolving the saved credentials and marking the job active.
-// Subsequent settings edits are blocked by the running job.
-pub(crate) fn check_destination(token: &str, address: &str) -> Result<()> {
-    let mut slot = guard()?;
-    let t = active(&mut slot)?;
-    if t.id != token {
-        return Err(DENIED.into());
-    }
-    t.authorize_sink(true)?;
-    if t.live
-        .as_ref()
-        .is_some_and(|live| live.endpoint.as_deref() != Some(address))
-    {
-        return Err(ENDPOINT.into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

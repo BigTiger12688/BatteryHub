@@ -1,6 +1,4 @@
-//! Custom USB battery profiles. Discovery reads descriptors only. A sample
-//! compares selected vendor-defined reports against a known battery percentage
-//! in memory. Complete vendor reports require a separate scoped capture binding.
+//! Custom USB profiles. Discovery reads descriptors only. Complete vendor reports require a scoped capture binding.
 use super::profile_policy;
 use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
 use serde::{Deserialize, Serialize};
@@ -725,19 +723,6 @@ fn list_candidates(api: &HidApi) -> Value {
     Value::Array(out)
 }
 
-fn read_report(
-    api: &HidApi,
-    layout: &Layout,
-    input: bool,
-    permission: impl FnOnce() -> bool,
-) -> Result<Vec<u8>> {
-    let (c, desc) = open_report(api, layout)?;
-    if !permission() || blocked(c) {
-        return Err("设备已被忽略或配置已变更".into());
-    }
-    desc.read(layout, input)
-}
-
 fn open_report<'a>(api: &'a HidApi, layout: &Layout) -> Result<(&'a DeviceInfo, Descriptor)> {
     layout.validate()?;
     if super::ignored(layout.vid, layout.pid) {
@@ -804,164 +789,6 @@ pub(super) fn override_for(driver: &profile_policy::SharedInput) -> Option<PollO
     })
     .ok()??;
     Some(PollOverride(profile))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Sample {
-    #[serde(rename = "type")]
-    mode: SampleMode,
-    vid: u16,
-    pid: u16,
-    usage_page: u16,
-    usage: u16,
-    report_id: u8,
-    length: u16,
-    percent: u8,
-    confirm: bool,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SampleMode {
-    Feature,
-    Input,
-}
-
-impl Sample {
-    fn parse(data: Value) -> Result<Self> {
-        if data["confirm"] != true {
-            return Err("请确认本次只读比对".into());
-        }
-        if !data["percent"]
-            .as_u64()
-            .is_some_and(|n| (1..=100).contains(&n))
-        {
-            return Err("请填写设备当前显示的 1 至 100 的整数电量".into());
-        }
-        let sample: Self =
-            serde_json::from_value(data).map_err(|_| "无法识别报告信息，请重新查找并选择设备")?;
-        sample.layout().validate()?;
-        Ok(sample)
-    }
-
-    fn layout(&self) -> Layout {
-        Layout {
-            vid: self.vid,
-            pid: self.pid,
-            usage_page: self.usage_page,
-            usage: self.usage,
-            report_id: self.report_id,
-            length: self.length,
-            prefix: vec![],
-            prefix_mask: vec![],
-            query: None,
-            reports: vec![],
-            offset: Some(1),
-            mask: Some(0xff),
-            min: Some(0),
-            max: Some(100),
-            charge: None,
-            connection: None,
-            batteries: None,
-        }
-    }
-
-    /// A sample never returns the underlying bytes. Report ID is always
-    /// excluded, and positions with non-matching values remain undisclosed.
-    fn compare(&self, r: &[u8]) -> Result<Value> {
-        if !self.confirm || !(1..=100).contains(&self.percent) {
-            return Err("请确认本次只读比对".into());
-        }
-        if r.len() != usize::from(self.length) || r.first() != Some(&self.report_id) {
-            return Err("报告长度、报告 ID 或固定前缀不匹配".into());
-        }
-        let matches: Vec<_> = r
-            .iter()
-            .copied()
-            .enumerate()
-            .skip(1)
-            .filter_map(|(offset, b)| {
-                let mask = if b == self.percent {
-                    255
-                } else if b & 0x7f == self.percent {
-                    127
-                } else {
-                    return None;
-                };
-                Some(json!({"offset":offset,"mask":mask}))
-            })
-            .collect();
-        Ok(json!({"percent":self.percent,"matches":matches}))
-    }
-
-    fn run(self, api: &HidApi, deadline: Instant) -> Result<Value> {
-        let pair = (self.vid, self.pid);
-        // The caller opts into one comparison. This does not verify any
-        // stored rule or give the application permission to start polling.
-        if !self.confirm {
-            return Err("请确认本次只读比对".into());
-        }
-        if with_state(|s| {
-            Ok(s.records
-                .iter()
-                .any(|r| r.enabled && r.profile.ids() == pair))
-        })? {
-            return Err("正在监测该设备，请先停用原配置再比对".into());
-        }
-        let bytes = read_report(
-            api,
-            &self.layout(),
-            matches!(self.mode, SampleMode::Input),
-            || Instant::now() < deadline,
-        )?;
-        self.compare(&bytes)
-    }
-}
-
-// One consent covers only the listed vendor reports on one product. Validate
-// the entire request before any read and recheck the live descriptor per ID.
-fn sample_batch(data: Value) -> Result<Vec<Sample>> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Batch {
-        reports: Vec<Value>,
-        percent: u8,
-        confirm: bool,
-    }
-    let batch: Batch =
-        serde_json::from_value(data).map_err(|_| "无法识别报告信息，请重新查找并选择设备")?;
-    if !(1..=12).contains(&batch.reports.len()) {
-        return Err("请选择同一设备的 1 至 12 份不同报告".into());
-    }
-    let mut product = None;
-    let mut ids = BTreeSet::new();
-    batch
-        .reports
-        .into_iter()
-        .map(|mut data| {
-            let obj = data
-                .as_object_mut()
-                .ok_or("无法识别报告信息，请重新查找并选择设备")?;
-            if obj.insert("percent".into(), json!(batch.percent)).is_some()
-                || obj.insert("confirm".into(), json!(batch.confirm)).is_some()
-            {
-                return Err("无法识别报告信息，请重新查找并选择设备".into());
-            }
-            let sample = Sample::parse(data)?;
-            let pair = (sample.vid, sample.pid);
-            if *product.get_or_insert(pair) != pair
-                || !ids.insert((
-                    sample.usage_page,
-                    sample.usage,
-                    matches!(sample.mode, SampleMode::Input),
-                    sample.report_id,
-                ))
-            {
-                return Err("请选择同一设备的 1 至 12 份不同报告".into());
-            }
-            Ok(sample)
-        })
-        .collect()
 }
 
 // The desktop's ordinary experimental scanner checks configured() before
@@ -1105,33 +932,6 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         }
         "list" => with_state(|s| Ok(json!(s.records))),
         "candidates" => bounded(|api| Ok(list_candidates(api))),
-        "sample" => {
-            let requests = sample_batch(data)?;
-            let deadline = Instant::now() + Duration::from_millis(1600);
-            bounded(move |api| {
-                // sample_batch validated a nonempty list for one model. Keep
-                // experimental polling away until the entire batch is done.
-                let _guard = Sampling::start((requests[0].vid, requests[0].pid))?;
-                let mut results = Vec::with_capacity(requests.len());
-                for sample in requests {
-                    if Instant::now() >= deadline {
-                        return Err("设备读取超时".into());
-                    }
-                    match sample.run(api, deadline) {
-                        Ok(item) => results.push(item),
-                        // A device may declare a report it does not implement.
-                        Err(e) if e == "设备不支持读取所选报告或正在被占用" => {
-                            results.push(Value::Null)
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-                if results.iter().all(Value::is_null) {
-                    return Err("设备不支持读取所选报告或正在被占用".into());
-                }
-                Ok(Value::Array(results))
-            })
-        }
         "read" => {
             if data["confirm"] != true {
                 return Err("请先确认设备及读取协议".into());
@@ -1343,60 +1143,6 @@ mod tests {
         assert!(command("preview", json!({"json":INPUT,"packet":"03 88"})).is_err());
     }
 
-    fn request() -> Value {
-        json!({"type":"feature","vid":4660,"pid":43981,"usagePage":65280,"usage":1,
-            "reportId":75,"length":5,"percent":75,"confirm":true})
-    }
-
-    #[test]
-    fn opt_in_sample_only_exposes_matching_positions_never_report_id_or_other_data() {
-        let sample = Sample::parse(request()).unwrap();
-        let first = sample.compare(&[75, 0, 75, 203, 51]).unwrap();
-        assert_eq!(
-            first,
-            json!({"percent":75,"matches":[{"offset":2,"mask":255},{"offset":3,"mask":127}]})
-        );
-        assert_eq!(
-            sample.compare(&[75, 0, 0, 0, 51]).unwrap(),
-            json!({"percent":75,"matches":[]})
-        );
-        let mut next = request();
-        next["percent"] = json!(71);
-        let sample = Sample::parse(next).unwrap();
-        assert_eq!(
-            sample.compare(&[75, 0, 71, 203, 51]).unwrap(),
-            json!({"percent":71,"matches":[{"offset":2,"mask":255}]})
-        );
-        assert!(sample.compare(&[75, 0, 71, 203]).is_err());
-        assert!(sample.compare(&[77, 0, 71, 203, 51]).is_err());
-    }
-
-    #[test]
-    fn invalid_sample_requests_rejected_before_enumeration() {
-        for (key, value) in [
-            ("confirm", json!(false)),
-            ("percent", json!(0)),
-            ("percent", json!(101)),
-            ("percent", json!(45.5)),
-            ("type", json!("output")),
-            ("usagePage", json!(1)),
-            ("length", json!(257)),
-            ("request", json!([85, 170])),
-            ("path", json!("invalid")),
-            ("usage", json!(0)),
-        ] {
-            let mut data = request();
-            data[key] = value;
-            assert!(Sample::parse(data).is_err(), "{key}");
-        }
-        for pid in [0x0411, 0x0412] {
-            let mut data = request();
-            data["vid"] = json!(0x3547);
-            data["pid"] = json!(pid);
-            assert!(Sample::parse(data).is_err());
-        }
-    }
-
     #[test]
     fn mixed_vendor_and_standard_input_usages_are_never_sampled() {
         assert_eq!(
@@ -1425,31 +1171,5 @@ mod tests {
         let raw = json!([enabled]).to_string();
         assert_eq!(decode_store(raw.as_bytes()).unwrap().records, vec![enabled]);
         assert!(decode_store(b"[{}]").is_err());
-    }
-
-    #[test]
-    fn batch_requires_unique_reports_one_product_and_explicit_consent() {
-        let mut a = request();
-        a.as_object_mut().unwrap().remove("percent");
-        a.as_object_mut().unwrap().remove("confirm");
-        let mut b = a.clone();
-        b["type"] = json!("input");
-        let batch = |reports: Value| json!({"reports":reports,"percent":75,"confirm":true});
-        let valid = batch(json!([a, b]));
-        assert_eq!(sample_batch(valid.clone()).unwrap().len(), 2);
-        assert!(sample_batch(batch(json!([a, a]))).is_err());
-        assert!(sample_batch(batch(json!([]))).is_err());
-        let mut missing = valid.clone();
-        missing["confirm"] = json!(false);
-        assert!(sample_batch(missing).is_err());
-        let mut mixed = valid;
-        mixed["reports"][1]["pid"] = json!(43982);
-        assert!(sample_batch(mixed).is_err());
-        let mut reports = Vec::new();
-        for id in 0..=12 {
-            a["reportId"] = json!(id);
-            reports.push(a.clone());
-        }
-        assert!(sample_batch(batch(json!(reports))).is_err());
     }
 }

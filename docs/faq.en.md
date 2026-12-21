@@ -24,7 +24,7 @@ Asleep means no active reading is available, sometimes because the peripheral is
 
 ### Is 0% different from no reading?
 
-A reported zero is shown as 0%. Missing data is shown as a state or a previous reading. A slash in the tray battery means no current level is available. Manual comparison accepts 1 through 100 to avoid matching common zero padding in reports.
+A reported zero is shown as 0%. Missing data is shown as a state or a previous reading. A slash in the tray battery means no current level is available.
 
 ### Why does the level jump from 100% to 80%?
 
@@ -66,13 +66,13 @@ Yes. Windows battery data, built-in drivers and personal rules still work. The c
 
 Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-In Custom devices, select your receiver and choose Auto-detect. BatteryHub will try to read reports from the device. If the battery field is still unclear, choose Built-in AI or My AI client to help identify it. Verify the test reading against the actual battery level before enabling monitoring.
+Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
 
 ### Can AI capture reports? Will it record keystrokes?
 
-Yes, AI can capture selected vendor Input or Feature reports. Choose an assistant under **Auto-detect**, open **Full reports → Select reports**, check the recipient and reports, then choose **Allow for this task**. Default sampling returns candidate fields only. Ordinary keystrokes, pointer input and mixed input reports are excluded. Vendor reports may still contain device identifiers.
+Yes. The client can access authorized vendor reports and filtered traffic. Ordinary keyboard, mouse and mixed input reports are excluded. Vendor data may still include device identifiers.
 
-Built-in AI sends reports to your configured provider. An external client may forward them. Access applies to one recipient per grant. BatteryHub holds up to 24 sets in memory for a task lasting at most 30 minutes. Copy a fresh prompt for an external client after granting or revoking access.
+The client can read authorized reports, traces and labels, collect further samples and forward them to its model provider. Access expires 30 minutes after task creation. Pause, end or revoke to stop access sooner. Data already sent cannot be recalled.
 
 ### Why does every capture show the same level?
 
@@ -80,11 +80,13 @@ Repeated reads can only reflect the current state. Label a capture “Unplugged�
 
 ### The vendor app shows a level but my captures are empty. Which button should I use?
 
-Enable **Include vendor traffic** under **Full reports → Select reports** and grant access. Open **Traffic analysis** and select **Start listening**. Keep the receiver connected and open the device page in the vendor app. Capture stops after repeated traffic or 60 seconds. Run it in the background or select **Stop and analyze** to keep the data so far.
+Select your receiver and choose **Auto-detect → Allow AI capture and copy prompt**. Review the device and report scope. Select **Allow and copy prompt** and paste it into a client that can run local commands. Keep BatteryHub open.
+
+Let the client start capture, analyze traffic, draft a profile and replay it. No manual capture or percentage entry is required. If asked, open the vendor battery page or change one charging state. Review queries and verify a fresh test read in BatteryHub before enabling monitoring.
 
 ### Why is Include vendor traffic missing?
 
-This option is off by default and requires USBPcap. Ordinary reads and **Capture reports** need no extra driver or administrator privileges. Stop any comparison with the vendor app window and revoke any earlier grant. Under **Built-in AI** or **My AI client**, open **Full reports → Select reports**. Bluetooth-only devices, audio streams and ambiguous vendor HID interfaces are ineligible.
+The AI capture shortcut includes this permission. For custom access, open Report access and recordings → Select reports. Check that USBPcap is available.
 
 ### Can AI install USBPcap? How do I install it myself?
 
@@ -111,18 +113,6 @@ Check for ignored models and active personal rules. A disabled rule for the same
 ### Which receiver should I choose if the names match?
 
 Leave the intended receiver connected, unplug other identical receivers and rescan. Compare the two hexadecimal IDs. If duplicate interfaces remain, stop adding the rule. Avoid guessing between candidates. Recheck the readings after reconnecting the second device.
-
-### Why can comparison fail even though the vendor app shows a percentage?
-
-Open the battery page for one device. Start comparison, switch to that window within five seconds and keep it visible. Multiple percentages, images or unlabeled numbers may not be readable. Use the manual reference option to enter the current whole-number percentage.
-
-### Can I enter 99% when the device is still at 100%?
-
-Use only the level shown at the moment of sampling. Compare once at 100%, pause and resume when the device actually changes. If several fields still match both readings, wait for another real change.
-
-### Can the reference come from a phone app or a device screen?
-
-Yes, if it is the exact percentage for the same device and battery at the same time. Check the phone is connected to the right peripheral. Comparison cannot work if that connection disconnects the receiver. For earbuds, distinguish the left, right and case batteries.
 
 ### Why is confirmation required after a successful test?
 
@@ -151,26 +141,6 @@ The native driver monitors the LARK A2 PC receiver. Custom device sessions do no
 ### Why is a personal rule still active after a library update?
 
 Personal rules take priority. Pausing one allows Auto-detect to run again but still reserves the model against library use. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in advanced management, refresh and verify the reading.
-
-### Can I add a device without an API key?
-
-Yes. Detection, comparison, import and testing work locally. If you already have an AI client with local command access, use the external client option. The client may have its own account, billing and network requirements.
-
-### How can I give both AI assistants the same protocol details?
-
-Paste redacted protocol excerpts, sample replies and corresponding readings into the current task’s device notes. Share only material you have permission to provide, up to 12,000 characters. BatteryHub saves the notes to the local task when you start analysis or copy the prompt. Built-in AI sends them to your provider. An external client can retrieve them with `inspect`. If a test has already run, review its results before repeating a query.
-
-### Why does the AI connection test pass but analysis fail?
-
-The test sends a short message. Analysis also requires a tool-capable model and a service that accepts tool schemas. Check the selected API format, tool support, quota and rate limits. Shorten long notes. Never put an API key in the notes.
-
-### What should I do about AI errors 401, 403 or 429?
-
-For 401, check the API address and key. Remove extra spaces or a Bearer prefix. For 403, check whether your account can use the selected model. For 429, check the provider's rate limits and quota. Wait before retrying. Repeated tests may incur charges.
-
-### Why do I need to enter the key again after changing the API address?
-
-Saved credentials are bound to the service address to avoid sending them elsewhere. Verify the domain, port and path before entering a key for that service. Configure credentials again after changing PCs or Windows accounts.
 
 ### Why does the Japanese interface copy an English prompt?
 
@@ -202,7 +172,7 @@ Closing the main window leaves BatteryHub running in the tray. To stop monitorin
 
 ### What works offline and what needs a network connection?
 
-Monitoring, history, installed rules, window comparison and Help work offline. Automatic checks contact GitHub. Disable app and library checks separately under Settings → Updates. External links and remote models need a network. External AI clients use their own settings.
+Monitoring, history, installed rules and help work offline. Update checks and online documentation access GitHub. Your AI client follows its own network settings.
 
 ### Why are there GitHub build files but no available release?
 
@@ -231,7 +201,3 @@ The app has no verified command to disconnect one device on these receivers. Dis
 ### Why is the startup switch missing after I disabled startup in Windows?
 
 Return to BatteryHub and open Settings → General. Select Startup apps to change the Windows setting. If another entry already starts this copy, BatteryHub avoids adding a duplicate. If you moved a portable copy and the old path is missing, switch startup on to repair it. Check indirect launches such as scripts and scheduled tasks in their respective tools.
-
-### Which API format should I choose?
-
-Check the endpoint in the provider’s documentation. Choose OpenAI Chat Completions for /chat/completions, OpenAI Responses for /responses, Anthropic Messages for /messages and Gemini for :generateContent. Verify the URL and model after switching, enter the matching key, test the connection and save.
