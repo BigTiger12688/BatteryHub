@@ -154,7 +154,7 @@ fn definitions() -> Value {
         ),
         (
             "test",
-            "For practice, score synthetic cases only. For hardware, test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
+            "Test a passive rule once. For any query, return requiresConfirmation or a cached result without hardware I/O. Preserve level units. Cannot enable.",
         ),
         (
             "audit",
@@ -162,7 +162,7 @@ fn definitions() -> Value {
         ),
         (
             "status",
-            "Get task progress and prior readings, or synthetic exercise results in practice.",
+            "Get task progress, prior readings and any authorized captures.",
         ),
     ] {
         add(name, description, json!({}), &[]);
@@ -199,13 +199,20 @@ fn definitions() -> Value {
     let hex = json!({"type":"string","maxLength":1024});
     add(
         "replay",
-        "Offline only. Decode up to eight public or synthetic examples. For each frame supply one hex string or an ordered array of all replies, starting at report 0. No commands are sent. Never supply private reports.",
+        "Offline only. Decode up to eight authorized captures, public or synthetic examples. For each frame supply one hex string or an ordered array of all replies, starting at report 0. No commands are sent. Do not supply unrelated private reports.",
         json!({
             "profile":profile,
             "frames":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["hex"],
                 "properties":{"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]},"expect":expected}}}
         }),
         &["profile", "frames"],
+    );
+    add(
+        "capture",
+        "Only when inspect.live is present. Read complete authorized vendor reports with no writes. reports refers to global inspect.reports indices in desired order. Defaults to all selected reports and one group. Each capture.hex contains IDs. No approval, label or device commands.",
+        json!({"reports":{"type":"array","items":index,"minItems":1,"maxItems":8,"uniqueItems":true},
+            "count":{"type":"integer","minimum":1,"maximum":3}}),
+        &[],
     );
     let mut choice = json!({"profile":profile,"index":index});
     add(
@@ -231,7 +238,10 @@ pub fn tools() -> Value {
 
 // Static MCP discovery lists both uses of sample. Once the session is known,
 // CLI and provider clients receive only the arguments authorized for the task.
-pub(crate) fn scope_task_tools(tools: &mut Vec<Value>, practice: bool) {
+pub(crate) fn scope_task_tools(tools: &mut Vec<Value>, practice: bool, allow_capture: bool) {
+    if !allow_capture {
+        tools.retain(|tool| tool["function"]["name"] != "capture");
+    }
     if practice {
         super::practice::scope_practice_tools(tools);
     } else if let Some(tool) = tools.iter_mut().find(|t| t["function"]["name"] == "sample") {
@@ -302,6 +312,18 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
         return false;
     }
     match name {
+        "capture" => {
+            map.get("count")
+                .is_none_or(|v| matches!(v.as_u64(), Some(1..=3)))
+                && map.get("reports").is_none_or(|v| {
+                    v.as_array().is_some_and(|ids| {
+                        (1..=8).contains(&ids.len())
+                            && ids.iter().enumerate().all(|(i, n)| {
+                                matches!(n.as_u64(), Some(0..=255)) && !ids[..i].contains(n)
+                            })
+                    })
+                })
+        }
         "sample" => map
             .get("actions")
             .is_none_or(super::practice::valid_actions),

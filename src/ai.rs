@@ -146,6 +146,9 @@ pub fn run(token: &str, context: Value) -> Result<String> {
     }
     let active = Active::begin()?;
     let creds = Stored::load(&settings::path())?.resolve(Value::Null)?;
+    if context.get("live").is_some() {
+        crate::assist::check_destination(token, &creds.base_url)?;
+    }
     let result = provider::execute(&active.0, &creds, Some((token, context)))?;
     active.0.check()?;
     Ok(result)

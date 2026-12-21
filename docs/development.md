@@ -73,7 +73,7 @@ AirPods 广播提供近似分档，AAP 模式需要兼容桥。使用可选的 H
 | Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
 | Gemini generateContent | 使用设置中的 Gemini 默认地址 | `/models/{模型 ID}:generateContent` |
 
-测试连接和分析可能产生费用。分析会将所选设备的接口信息、候选电量、备注及相关工具结果发送至指定服务。详见[内置 AI 配置与数据范围](ai.md)。
+测试连接和分析可能产生费用。分析会将所选设备的接口信息、候选电量、备注及相关工具结果发送至指定服务。「完整报告」默认关闭。授权后，仅所选助手能获取指定的厂商 HID 报告。报告可能含设备标识，内置 AI 会把报告发送给所选服务商，外部客户端也可能转发。BatteryHub 将采集记录保存在任务内存中，暂停时不写入草稿。详见[内置 AI 配置与数据范围](ai.md)。
 
 使用自己的 AI 客户端时，从「自定义设备 → 我的 AI 客户端」获取临时任务。运行 `.\BatteryHub.exe assist help` 查看本机命令，MCP 客户端使用 `BatteryHub.exe mcp --stdio`。只向可信客户端提供授权，最终在桌面端确认加入监测。详见[客户端 Skill](../skills/batteryhub/SKILL.md)。
 

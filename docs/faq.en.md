@@ -68,11 +68,15 @@ Setting up a custom device can be complex and requires capturing data exchanged 
 
 In Custom devices, select your receiver and choose Auto-detect. BatteryHub will try to read reports from the device. If the battery field is still unclear, choose Built-in AI or My AI client to help identify it. Verify the test reading against the actual battery level before enabling monitoring.
 
-### Can I try AI detection without a spare device?
+### Can AI capture reports? Will it record keystrokes?
 
-Yes. Go to **Custom devices → Unknown device challenge** and choose **Built-in AI** or **My AI client**. Each run generates a random virtual keyboard and mouse. AI compares captured reports to infer levels and states. BatteryHub tests the profile against six hidden cases. Retry a failed analysis or exit and return for a new challenge.
+Yes, AI can capture selected vendor Input or Feature reports. Choose an assistant under **Auto-detect**, open **Full reports → Select reports**, check the recipient and reports, then choose **Allow for this task**. Default sampling returns candidate fields only. Ordinary keystrokes, pointer input and mixed input reports are excluded. Vendor reports may still contain device identifiers.
 
-The challenge uses synthetic data only. It cannot access real hardware or enable monitoring. Live sampling never gives AI complete reports. Passing the challenge cannot establish compatibility with your own device. Built-in analysis may incur provider fees.
+Built-in AI sends reports to your configured provider. An external client may forward them. Access applies to one recipient per grant. BatteryHub holds up to 24 sets in memory for a task lasting at most 30 minutes. Copy a fresh prompt for an external client after granting or revoking access.
+
+### Why does every capture show the same level?
+
+Repeated reads can only reflect the current state. Label a capture “Unplugged”, connect the charger yourself, check that the same receiver is still reporting, then take another capture labeled “Charging”. Wait for an actual level change to isolate the battery field. If a vendor query is necessary, verify the protocol before approving a test. Never guess a command.
 
 ### Why is my receiver missing from automatic detection?
 

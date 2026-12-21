@@ -73,7 +73,7 @@ In **Settings → AI service**, enter the provider’s base URL and the ID of a 
 | Anthropic Messages | `https://api.anthropic.com/v1` | `/messages` |
 | Gemini generateContent | Use the default Gemini URL in Settings | `/models/{model ID}:generateContent` |
 
-Your provider may charge for connection tests and analysis. Analysis sends the selected device’s interface details, candidate battery readings, notes and relevant tool results to the configured service. See [Built-in AI setup and data sharing](ai.en.md).
+Your provider may charge for connection tests and analysis. Analysis sends the selected device’s interface details, candidate battery readings, notes and relevant tool results to the configured service. Full reports are off by default. Only the assistant you authorize receives the selected vendor HID reports. These may contain identifiers. Built-in AI sends them to your provider, and an external client may forward them. BatteryHub keeps captures in memory and excludes them from paused drafts. See [Built-in AI setup and data sharing](ai.en.md).
 
 To use your own AI client, get a temporary task from **Custom devices → My AI client**. Run `.\BatteryHub.exe assist help` to see the local commands. MCP clients use `BatteryHub.exe mcp --stdio`. Grant access only to trusted clients and confirm the final step in the desktop app to start monitoring. See the [client skill](../skills/batteryhub/SKILL.en.md).
 

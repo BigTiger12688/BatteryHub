@@ -1,0 +1,266 @@
+import { useState } from "react"
+import { Button, Card, Checkbox, CheckboxGroup, Input, Label, ListBox, Modal, Select, TextField } from "@heroui/react"
+import { ScanLine, ShieldCheck } from "lucide-react"
+import { t } from "./i18n"
+import { local, type Profile, type Report } from "./multiProfile"
+
+export type Recipient = "builtin" | "client"
+export type LiveReports = {
+  recipient: Recipient
+  reports: number[]
+  remaining: number
+  captures: { seq: number; reports: number[]; hex: string[]; label: string; source: "read" | "query" }[]
+}
+type Device = {
+  name: string
+  vid: number
+  pid: number
+  reportOptions?: Report[]
+  profile: Profile | null
+  live?: LiveReports | null
+}
+
+const hex = (n: number, width = 4) => n.toString(16).toUpperCase().padStart(width, "0")
+const collection = (r: Report) => hex(r.usagePage) + ":" + hex(r.usage)
+const reportName = (r: Report) => (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId, 2) + " · " + r.length + " B"
+const heading = () => local("完整报告", "完整報告", "Full reports")
+const recipientName = (v: Recipient) => v === "builtin" ? t("内置 AI") : t("我的 AI 客户端")
+const selectTitle = () => local("选择报告", "選擇報告", "Select reports")
+export const tokenChanged = () => local(
+  "任务码已更新。使用本机 AI 客户端时，请重新复制提示词。",
+  "工作碼已更新。使用本機 AI 用戶端時，請重新複製提示詞。",
+  "The task code changed. Copy the prompt again for your local AI client.",
+)
+
+export function sharesQuery(device: Device) {
+  const { live, profile, reportOptions = [] } = device
+  if (!live || !profile) return false
+  const source = profile.source
+  const replies = [source, ...(source.reports ?? [])]
+  return replies.some((r) => !!r.query) && live.reports.some((index) => {
+    const option = reportOptions[index]
+    return option && collection(option) === collection(source) &&
+      replies.some((r) => r.type === option.type && r.reportId === option.reportId && r.length === option.length)
+  })
+}
+
+export function queryDisclosure(recipient: Recipient, label: string) {
+  const notice = recipient === "client"
+    ? local("已授权的完整回包将提供给本机 AI 客户端。", "已授權的完整回覆將提供給本機 AI 用戶端。", "Your local AI client can access the selected replies.")
+    : local("内置 AI 分析时会把已授权的完整回包发送给所配置的 API。", "內建 AI 分析時會把已授權的完整回覆傳給指定的 API。", "Built-in AI analysis sends the selected replies to your configured API.")
+  return label ? notice + " · " + label : notice
+}
+
+function Consent({ device, recipient, api, close, grant }: {
+  device: Device
+  recipient: Recipient
+  api?: string
+  close: () => void
+  grant: (ids: number[]) => void
+}) {
+  const reports = device.reportOptions ?? []
+  const interfaces = [...new Set(reports.map(collection))]
+  const preferred = device.profile && collection(device.profile.source)
+  const initial = preferred && interfaces.includes(preferred) ? preferred : interfaces[0]
+  const choices = (id: string) => reports.flatMap((r, i) => collection(r) === id ? [String(i)] : [])
+  const [selected, setSelected] = useState(initial)
+  const [ids, setIds] = useState(() => choices(initial).slice(0, 8))
+  const options = choices(selected)
+  return (
+    <Modal.Backdrop isOpen onOpenChange={(open) => { if (!open) close() }}>
+      <Modal.Container>
+        <Modal.Dialog className="sm:max-w-[540px]">
+          <Modal.Header>
+            <Modal.Heading>{selectTitle()}</Modal.Heading>
+          </Modal.Header>
+          <Modal.Body className="min-w-0 space-y-3 text-sm leading-6 [overflow-wrap:anywhere]">
+            <div className="space-y-1">
+              <strong><bdi>{device.name}</bdi></strong> · <code>{hex(device.vid)}:{hex(device.pid)}</code>
+              <div className="text-xs text-muted">{recipientName(recipient)}{recipient === "builtin" && api && <> · <bdi>{api}</bdi></>}</div>
+            </div>
+            <p>{recipient === "builtin" ? local(
+              "报告可能包含设备标识。分析时会把完整报告和标注发给此 API。",
+              "報告可能包含裝置識別碼。分析時會將完整報告與標註傳給此 API。",
+              "Full reports can include device identifiers. Analysis sends selected reports and labels to the API above.",
+            ) : local(
+              "完整报告可能包含设备标识。本机 AI 客户端可以读取报告和标注，也可能转发给模型服务商。",
+              "完整報告可能包含裝置識別碼。本機 AI 用戶端可以讀取報告和標註，也可能轉傳給模型服務商。",
+              "Full reports can include device identifiers. Your local AI client can read reports and labels and may forward them to its model provider.",
+            )}</p>
+            {interfaces.length > 1 ? (
+              <Select value={selected} onChange={(key) => {
+                if (typeof key !== "string" || key === selected) return
+                setSelected(key)
+                setIds(choices(key).slice(0, 8))
+              }}>
+                <Label>{local("设备接口", "裝置介面", "Device interface")}</Label>
+                <Select.Trigger className="border border-separator shadow-none">
+                  <Select.Value /><Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover><ListBox>
+                  {interfaces.map((key) => (
+                    <ListBox.Item key={key} id={key} textValue={key}>{key}<ListBox.ItemIndicator /></ListBox.Item>
+                  ))}
+                </ListBox></Select.Popover>
+              </Select>
+            ) : <span className="text-xs text-muted">Usage Page / Usage · {selected}</span>}
+            <CheckboxGroup value={ids} onChange={setIds}>
+              <Label>{local("同一接口最多 8 份", "同一介面最多 8 份", "Up to 8 reports on one interface")} · {ids.length} / {options.length}</Label>
+              <div className="grid max-h-44 gap-2 overflow-auto p-1 sm:grid-cols-2">
+                {options.map((id) => (
+                  <Checkbox key={id} value={id} isDisabled={ids.length >= 8 && !ids.includes(id)}>
+                    <Checkbox.Content>
+                      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                      <span className="text-xs tabular-nums">{reportName(reports[Number(id)])}</span>
+                    </Checkbox.Content>
+                  </Checkbox>
+                ))}
+              </div>
+            </CheckboxGroup>
+            <p className="text-xs leading-5 text-muted">{local(
+              "允许 AI 主动抓取，合计最多 24 组。任务开始 30 分钟后、暂停、结束或撤销时失效。厂商查询仍须逐次确认。",
+              "允許 AI 主動擷取，合計最多 24 組。工作開始 30 分鐘後、暫停、結束或撤銷時失效。廠商查詢仍須逐次確認。",
+              "AI can capture up to 24 sets. Access expires 30 minutes after task creation or sooner if paused, ended or revoked. Each vendor query needs separate approval.",
+            )}</p>
+          </Modal.Body>
+          <Modal.Footer className="flex-wrap">
+            <Button autoFocus variant="tertiary" onPress={close}>{t("取消")}</Button>
+            <Button isDisabled={!ids.length || ids.length > 8} onPress={() => grant(options.filter((id) => ids.includes(id)).map(Number))}>
+              {local("授权本次任务", "授權本次工作", "Allow for this task")}
+            </Button>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  )
+}
+
+function History({ live, options }: { live: LiveReports; options: Report[] }) {
+  return (
+    <details>
+      <summary>{local("查看记录", "查看紀錄", "View captures")} · {live.captures.length}</summary>
+      <div className="mt-2 max-h-72 space-y-2 overflow-auto">
+        {live.captures.slice().reverse().map((item) => (
+          <details key={item.seq} className="rounded-lg bg-surface-secondary p-3">
+            <summary className="text-foreground">
+              #{item.seq} · {item.source === "query"
+                ? local("查询回包", "查詢回覆", "Query reply")
+                : local("直接读取", "直接讀取", "Direct read")}
+              {item.label && <> · <bdi>{item.label}</bdi></>}
+            </summary>
+            {item.reports.map((index, i) => (
+              <div key={i} className="mt-2 select-text text-xs leading-5">
+                <span>{options[index] ? reportName(options[index]) : "#" + index}</span>
+                <code dir="ltr" className="block text-foreground">{item.hex[i]}</code>
+              </div>
+            ))}
+          </details>
+        ))}
+      </div>
+    </details>
+  )
+}
+
+export function CapturePanel({ device, recipient, api, busy, revoking, queryOnly, label, setLabel, grant, revoke, capture, test }: {
+  device: Device
+  recipient: Recipient
+  api?: string
+  busy: boolean
+  revoking: boolean
+  queryOnly: boolean
+  label: string
+  setLabel: (text: string) => void
+  grant: (reports: number[], api?: string) => void
+  revoke: () => void
+  capture: () => void
+  test: () => void
+}) {
+  const { reportOptions: options = [], live } = device
+  const [review, setReview] = useState<{ api?: string }>()
+  const query = sharesQuery(device)
+  if (!live && !options.length) return null
+  return (
+    <Card className="bh-panel">
+      <div className="bh-bar">
+        <ShieldCheck size={17} aria-hidden />
+        <div className="mr-auto">
+          <strong>{heading()}</strong>{" · "}
+          {live ? recipientName(live.recipient) : local("可选", "選用", "Optional")}
+        </div>
+        {live ? (
+          <Button size="sm" variant="outline" isDisabled={revoking} onPress={revoke}>
+            {local("撤销授权", "撤銷授權", "Revoke access")}
+          </Button>
+        ) : (
+          <Button size="sm" variant="secondary" isDisabled={busy || (recipient === "builtin" && !api)}
+            onPress={() => setReview({ api })}>
+            {selectTitle()}
+          </Button>
+        )}
+      </div>
+      {!live ? (
+        <p>{local(
+          "默认只分享候选读数。AI 无法判断电量或充电状态时，可授权它读取所选报告的全部字节。",
+          "預設只分享候選讀數。AI 無法判斷電量或充電狀態時，可授權它讀取所選報告的全部位元組。",
+          "Only candidate readings are shared by default. If AI cannot identify battery levels or charging status, you can allow it to read the selected reports in full.",
+        )}{recipient === "builtin" && !api && local(
+          " 请先配置内置 AI。", " 請先設定內建 AI。", " Configure built-in AI first.",
+        )}</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+            {options[live.reports[0]] && <code>{collection(options[live.reports[0]])}</code>}
+            {live.reports.map((index) => options[index] && <span key={index}>{reportName(options[index])}</span>)}
+            <strong role="status" className="ml-auto tabular-nums text-foreground">
+              {local("剩余组数", "剩餘組數", "Captures left")} {live.remaining} / 24
+            </strong>
+          </div>
+          {live.remaining > 0 && (
+            <div className="flex flex-wrap items-end gap-2">
+              <TextField className="min-w-44 flex-1" value={label} onChange={setLabel} isDisabled={busy}>
+                <Label>{local("状态标注（可选）", "狀態標註（選填）", "State label (optional)")}</Label>
+                <Input className="border border-separator shadow-none" maxLength={80} placeholder={local(
+                  "例如，刚插上充电线", "例如，剛接上充電線", "e.g. Just plugged in the charger",
+                )} />
+              </TextField>
+              {!queryOnly && (
+                <Button size="sm" variant="secondary" isDisabled={busy} onPress={capture}>
+                  <ScanLine size={15} />{local("抓取一组", "擷取一組", "Capture reports")}
+                </Button>
+              )}
+              {query && (
+                <Button size="sm" variant="secondary" isDisabled={busy} onPress={test}>
+                  {local("核对查询并试读", "核對查詢並試讀", "Review and test")}
+                </Button>
+              )}
+            </div>
+          )}
+          <p>{live.remaining <= 0
+            ? t("本次完整报告采样次数已用完。")
+            : queryOnly
+              ? local(
+                  "此接收器需要厂商查询。每次核对并确认试读后，才会记录所选回包。",
+                  "此接收器需要廠商查詢。每次核對並確認試讀後，才會記錄所選回覆。",
+                  "This receiver requires a vendor query. Review and approve each test to record its reply.",
+                )
+              : local(
+                  "可让 AI 直接抓取。也可先抓一组，再改变一个状态并标注后重抓，让 AI 对比。",
+                  "可讓 AI 直接擷取。也可先擷取一組，改變一個狀態並標註後再擷取，讓 AI 比對。",
+                  "AI can capture reports directly. You can also capture a baseline, change one condition, label it and capture again.",
+                )}</p>
+          {!!live.captures.length && <History live={live} options={options} />}
+          <p>{local(
+            "切换 AI 前请先撤销。撤销清除本机记录，已发送的数据无法收回。",
+            "切換 AI 前請先撤銷。撤銷會清除本機紀錄，已傳送的資料無法收回。",
+            "Revoke before switching AI. Revocation clears local captures. Data already shared cannot be recalled.",
+          )}</p>
+        </>
+      )}
+      {!live && review && <Consent device={device} recipient={recipient} api={review.api}
+        close={() => setReview(undefined)} grant={(ids) => {
+          setReview(undefined)
+          grant(ids, review.api)
+        }} />}
+    </Card>
+  )
+}

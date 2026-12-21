@@ -2,27 +2,28 @@
 
 <p align="center"><a href="SKILL.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/skill.html">🌐 Online docs</a></p>
 
-**BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, start a challenge or authorize a device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each hardware task covers one device for up to 30 minutes. Only you can enable monitoring.
+**BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, select a device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each hardware task covers one device for up to 30 minutes. Only you can enable monitoring.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-## Unknown device challenge
+## Full report capture
 
-In **Custom devices → Unknown device challenge**, choose **Built-in AI** or copy the prompt from **My AI client**. Pause any active hardware task first. Each run generates a random virtual keyboard and mouse. Built-in analysis calls the configured model API. Provider fees may apply.
+Under **Custom devices → Choose device → Auto-detect**, choose **Built-in AI** or **My AI client**. Ordinary `sample` always returns filtered candidates. If full bytes are necessary, explain which reports you need, why and who receives them. The user reviews 1–8 vendor reports on the same interface under **Full reports → Select reports** and chooses **Allow for this task**. Never click through consent or open HID directly.
 
-**Check `inspect.practice` first.** Use the experimental actions below only when it is `true`. During a challenge, use only BatteryHub tools. Never read source code or files or access hardware. On real hardware, `sample` rejects `actions` and never returns complete reports.
+**Check the recipient.** Access is limited to the selected assistant, `builtin` or `client`. Built-in AI sends authorized data to the configured provider. An external client may also forward it. Ordinary key and pointer input and mixed reports are excluded. Vendor reports may still contain identifiers. Keep complete reports out of replies, searches, files and shared notes. Granting or revoking access changes the task code. External clients need a fresh copy of the prompt.
 
-1. Read the two report descriptors from `inspect.reports`. Preserve device and interface IDs, types, report IDs, lengths and part names. Infer the protocol, levels and field positions from this run. Do not reuse offsets from an import example or a previous challenge.
-2. Call `sample` to capture reports. A batch accepts up to 16 actions, with a total of 64 per challenge. Repeats are allowed. Cover all seven actions before proposing a profile. Use the arguments below and include the current `task` for MCP.
+1. Call `inspect` or `status` and review `live`. Check `recipient`, `reports`, `remaining` and existing `captures`. Each entry in `reports` is a global zero-based index into `inspect.reports`. Keep it separate from a report ID, a profile’s `report` and indices in `sample.fields`. Without the appropriate grant, use filtered candidates or let the user decide whether to grant access. A task lasts at most 30 minutes and holds up to 24 sets in memory only.
+2. Call `capture` with `{}` to read every authorized report once. Optionally supply `reports` to select a subset on the same interface. Set `count` to 1–3 without exceeding `remaining`. This example assumes indices 1 and 3 are authorized. Include the current `task` for MCP.
 
 ```json
-{"actions":["observe","observe","observe","keyboardDrain","mouseDrain","keyboardOffline","mouseOffline","keyboardCharge","mouseCharge"]}
+{"reports":[1,3],"count":2}
 ```
 
-3. Group results by `captures[].action`. Each `hex` array contains two complete hex strings in `inspect.reports` order. Byte 0 is each report’s ID. Every experiment starts independently from the same baseline. Repeat `observe` to filter noise. Compare keyboard and mouse drain, offline and charging experiments separately. Look for reproducible bit changes and discard stale levels for disconnected parts.
-4. Build a two-report profile without `query`. Consult `schema` as needed. Check fields and ranges with `validate`, then `replay` representative captures from each action, up to eight frames per call. If profile order differs from capture order, reorder the replies in `frames[].hex` to match the profile. Submit with `propose`, citing each offset and mask’s experimental basis in `evidence`.
-5. Call `test` to check six hidden cases and review results with `status`. Verify `hardwareRead: false`, `exercise.passed` and each `exercise.cases[].matched`. Retry the analysis if needed. Reopening the challenge generates a fresh device, so discard prior captures. Report virtual results only. Never save a personal profile, enable monitoring or claim real device compatibility.
+3. Success returns `captures`, `remaining` and `hardwareRead: true`. Each set contains `seq`, `reports`, `hex`, `label` and `source`. Each `hex[i]` represents that set’s `reports[i]` and includes the report ID at byte 0. `source: "read"` indicates a direct Input or Feature snapshot. Compare two captures of the same state to identify noise before checking changes in physical state.
+4. AI cannot change physical conditions. Ask the user to change one condition, describe the observation in **State label (optional)** and choose **Capture reports**. Review the new records through `status`. Distinguish a live 0% reading from stale offline values, charging and unknown states. Labels provide context only. Never substitute repeated reads or labels for independent percentage evidence.
+5. Draft a profile matching the descriptors and run `validate`. Reorder complete replies from a single set into profile order for `replay.frames[].hex`. Supply up to eight frames per call. If a report is missing, recapture the set instead of borrowing older data. Verify names, units and states, then `propose` with supporting `evidence` and omit raw bytes from that explanation. Use `test` once for a direct read.
+6. `capture` does not send custom commands. Use `query` only for a documented battery request. Never guess or probe commands. Have the user review and approve a test in BatteryHub. Authorized replies appear in `live.captures` with `source: "query"`. Review them via `status`. Monitoring requires separate confirmation.
 
 ## Offline replay examples
 
@@ -109,26 +110,27 @@ The CLI syntax is `assist TOOL TASK [--stdin] --json`. Omit `--stdin` when there
 
 | Tool | Parameters besides the MCP `task` field | How to use the result |
 | --- | --- | --- |
-| `inspect` | `{}` | Read `guide`. If `practice` is true, follow only the challenge workflow above. For hardware, check `notes`, `candidate`, `evidence` and `tested` first. Verify the model, VID/PID, `reports` IDs and lengths, kind, parts and samples. Examples or notes alone cannot establish the battery field. |
-| `status` | `{}` | Check the reference readings, `profile`, `evidence`, `tested` and the number of calls remaining. Stop if the selected device or interface changes or the allowance runs out. |
+| `inspect` | `{}` | Read `guide`. Check `live`, `notes`, `candidate`, `evidence` and `tested` first. Verify the device, report descriptors, kind and parts. |
+| `status` | `{}` | Check `live` permissions and captures, reference readings, `profile`, `evidence`, `tested` and the number of calls remaining. Stop if the selected device or interface changes or the allowance runs out. |
 | `compare` | `{}` | Check whether distinct reference levels identify a unique `profile`. Prefer that profile as returned, preserving the mask derived from the combined comparisons. |
-| `sample` | `{}` | Only the challenge accepts `actions`. For hardware, request one restricted read if a sample is missing. Use only the latest `fields`. Indices start at 0. Never include `percent`. A new sample may change the candidate order. |
+| `sample` | `{}` | Request one filtered sample if needed. Use only the latest `fields`. Indices start at 0. Never include `percent`. A new sample may change the candidate order. |
+| `capture` | `{}` or `{"reports":[1,3],"count":2}` | After permission for the current recipient, read 1–3 sets within `live.reports`. See [Full report capture](#full-report-capture). |
 | `schema` | `{}` | Check the supported fields, units, masks, code tables and limits. Includes the current task guide. |
 | `candidates` | `{}` | Review each component's surviving positions and why the evidence may be insufficient. `combinable` requires every field to fit one interface. |
 | `diff` | `{}` | Compare the last two filtered observations by report and offset. A null `before` means no earlier match. |
 | `template` | `{"report":0,"kind":"keyboard","offsets":[2]}` | Use the zero-based `inspect.reports` index and documented percentage offsets. This keyboard has one battery. For named parts, list offsets in the same order as the names. Add `reportIndices` for multiple reports. |
 | `compose` | `{"kind":"other","components":[{"name":"Keyboard","index":1},{"name":"Mouse","index":0}]}` | Map independently identified parts across reports on one interface. Each index refers to the latest `sample.fields` list. A field index can differ from its byte offset. |
-| `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | Run up to eight public or synthetic frames against a profile for the authorized device. For multiple reports, `hex` is an array of complete replies. Check each `decoded` result and optional `matches`. No read, submission or approval occurs. |
+| `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | Run up to eight authorized, public or synthetic frames against a profile for the authorized device. For multiple reports, `hex` is an array of complete replies. Check each `decoded` result and optional `matches`. No read, submission or approval occurs. |
 | `audit` | `{}` | Review any existing test before replacing a proposal. Audit checks percentage fields against references and identifies parts with readings. Verify other units and flags separately. |
 | `validate` | `{"index":i}` or `{"profile":p}` | Check the format and device scope of a candidate or complete rule. Use an integer for `i` and an object for `p`. Passing validation establishes only that the rule can be parsed. |
 | `propose` | Same as `validate`, plus `evidence` | Give a specific protocol source or describe the independent cross-check in 4–800 characters. Submission updates the local draft and clears the previous test result. Submit only a verified rule. |
-| `test` | `{}` | The challenge checks six hidden cases. For hardware, try one direct read. With `query`, this returns pending confirmation or a prior result without transmitting. Check `status` and `audit` afterwards. |
+| `test` | `{}` | Try one direct read. With `query`, this returns pending confirmation or a prior result without transmitting. Check `status` and `audit` afterwards. |
 
 **How to judge whether the evidence is sufficient**
 
 1. Start with `inspect`, `status` and `schema`. If `tested` is available, review it with `audit` and independent evidence. Preserve verified results and avoid redundant proposals and tests. For real percentages, check `candidates` and `compare`. Use a verified protocol or a unique match at two different independent readings for each part. Keep the combined mask. A number between 0 and 100, a change reported by `diff` or a successful first read is insufficient. Stop if evidence is missing.
 2. If you need to verify a public protocol, use only the necessary public model name, VID/PID and interface details to look up manufacturer documentation or a verifiable implementation for that device. Never upload local paths, task IDs, serial numbers, private notes, report contents or screenshots. Check the exact firmware, interface type, report ID, length and field definitions. Record your sources and any uncertainties. If the protocol requires an unknown command, a settings change, a dynamic handshake or an unsupported encoding, stop and explain the limitation.
-3. Use `index`, `template` offsets or `compose` only for verified percentage fields. For other readings, supply a full `profile` using the authorized report’s `type`, `vid`, `pid`, `usagePage`, `usage`, `reportId` and `length`. Omit `release`. Run `validate`, then `replay` with public or synthetic examples. Check `expect.level` and `expect.batteries[].status` when applicable. With sufficient evidence, submit one `profile` or `index` plus `evidence`. Never include executable code. Limit queries to documented battery or status requests.
+3. Use `index`, `template` offsets or `compose` only for verified percentage fields. For other readings, supply a full `profile` using the authorized report’s `type`, `vid`, `pid`, `usagePage`, `usage`, `reportId` and `length`. Omit `release`. Run `validate`, then `replay` with authorized captures, public examples or synthetic samples. Check `expect.level` and `expect.batteries[].status` when applicable. With sufficient evidence, submit one `profile` or `index` plus `evidence`. Never include executable code. Limit queries to documented battery or status requests.
 4. In your reply, distinguish between a **candidate**, a rule that **passed validation**, a rule that **returned a test reading** and a rule the user **enabled**. Report the measured values, supporting evidence and items that still need checking. Ask the user to compare the reading with the manufacturer's app or the device display and check again after the battery level changes. If the rule includes charging status, verify that it changes when the charging cable is connected and disconnected. Only the user should select **Confirm and monitor** in BatteryHub, and only when the result is correct. If you cannot confirm the result, explain the smallest next step needed to resolve the uncertainty.
 
 

@@ -1,6 +1,6 @@
 //! Custom USB battery profiles. Discovery reads descriptors only. A sample
 //! compares selected vendor-defined reports against a known battery percentage
-//! in memory. Never stream events or return raw reports to the webview.
+//! in memory. Complete vendor reports require a separate scoped capture binding.
 use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use std::{
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
+pub(crate) use assistant::capture::{CaptureBinding, captured_test};
 mod catalog;
 mod lab;
 mod layout;
@@ -577,10 +578,18 @@ impl Descriptor {
     }
 
     fn read(&self, layout: &Layout, input: bool) -> Result<Vec<u8>> {
-        self.read_id(layout.report_id, layout.length, input)
+        self.read_id(layout.report_id, layout.length, input, || {
+            Err("设备不支持读取所选报告或正在被占用".into())
+        })
     }
 
-    fn read_id(&self, report_id: u8, length: u16, input: bool) -> Result<Vec<u8>> {
+    fn read_id(
+        &self,
+        report_id: u8,
+        length: u16,
+        input: bool,
+        unavailable: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         let read = if input {
             HidD_GetInputReport
         } else {
@@ -605,7 +614,7 @@ impl Descriptor {
                 u32::from(len),
             )
         } {
-            return Err("设备不支持读取所选报告或正在被占用".into());
+            return unavailable();
         }
         if r.first() != Some(&report_id) {
             return Err("返回的报告 ID 不匹配，请重新选择报告".into());

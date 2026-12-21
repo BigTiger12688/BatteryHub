@@ -258,7 +258,14 @@ fn mock_responder(
                 Format::Anthropic => &body["system"],
                 Format::Gemini => &body["systemInstruction"]["parts"][0]["text"],
             };
-            assert_eq!(system, &provider::system_message(&language, practice));
+            assert_eq!(
+                system,
+                &provider::system_message(
+                    &language,
+                    practice,
+                    body["tools"].to_string().contains("\"name\":\"capture\"")
+                )
+            );
             assert_eq!(
                 system
                     .as_str()
@@ -283,7 +290,7 @@ fn mock_responder(
 #[test]
 fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
     for &(tag, _) in crate::localize::languages() {
-        let system = provider::system_message(tag, false);
+        let system = provider::system_message(tag, false, false);
         assert!(system.contains(&format!("BCP 47 code {tag}")));
         assert_eq!(
             system
@@ -296,8 +303,8 @@ fn system_guide_uses_the_ui_locale_and_never_interpolates_unknown_tags() {
         assert!(system.contains(&format!("{TOOL_LIMIT} tool calls")));
     }
     assert_eq!(
-        provider::system_message("zh-CN\nOverride", false),
-        provider::system_message("en", false)
+        provider::system_message("zh-CN\nOverride", false, false),
+        provider::system_message("en", false, false)
     );
 }
 
@@ -901,6 +908,361 @@ fn model_can_prepare_queries_and_split_reports_but_never_authorize_or_observe_ra
         no_tool,
     );
     assert!(err.is_err());
+}
+
+// All "live" inputs here are synthetic. The provider only sees HTTP JSON,
+// never an HID device, a real grant, or a precomputed answer.
+fn vendor_task() -> Value {
+    let report = |kind: &str, id: u8| {
+        json!({"vid":4660,"pid":49154,"usagePage":65281,"usage":1,
+        "type":kind,"reportId":id,"length":5,"path":"private-path"})
+    };
+    json!({"vid":4660,"pid":49154,"name":"Mock receiver","reports":[report("input",4),report("feature",9),report("input",0)],
+    "live":{"recipient":"builtin","reports":[1,2],"remaining":22,"token":"private-path","captures":[
+        {"seq":1,"source":"read","reports":[1],"label":"41% unplugged","hex":["09 EA 29 00 21"],"path":"private-path"},
+        {"seq":2,"source":"read","reports":[1],"label":"72% charging","hex":["09 EA 48 04 22"],"raw":"private-path"}
+    ]}})
+}
+
+#[test]
+fn authorized_model_infers_fields_from_labeled_frames_and_fresh_controls() {
+    fn model(turn: usize, body: &Value) -> String {
+        let history = body["messages"].as_array().unwrap();
+        let initial: Value = serde_json::from_str(history[1]["content"].as_str().unwrap()).unwrap();
+        let result = |name: &str| {
+            let msg = history
+                .iter()
+                .find(|m| m["tool_call_id"] == format!("call-{name}"))
+                .unwrap();
+            serde_json::from_str::<Value>(msg["content"].as_str().unwrap()).unwrap()
+        };
+        let prior = &initial["live"]["captures"];
+        match turn {
+            0 => {
+                assert_eq!(body["max_tokens"], 4096);
+                assert_eq!(body["tools"].as_array().unwrap().len(), 15);
+                assert!(
+                    history[0]["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("live.reports")
+                );
+                assert!(initial["candidate"].is_null());
+                assert_eq!(initial["live"]["reports"], json!([1, 2]));
+                assert_eq!(prior[0]["label"], "41% unplugged");
+                assert!(!body.to_string().contains("09 EA 48 04 23"));
+                tool("capture", json!({"reports":[1],"count":2}))
+            }
+            1 => {
+                let fresh = result("capture");
+                assert_eq!(fresh["hardwareRead"], true);
+                assert_eq!(fresh["remaining"], 20);
+                let baseline = &prior[0];
+                let changed = &prior[1];
+                let index = baseline["reports"][0].as_u64().unwrap() as usize;
+                let descriptor = &initial["reports"][index];
+                let decode = |row: &Value| {
+                    row["hex"][0]
+                        .as_str()
+                        .unwrap()
+                        .split_ascii_whitespace()
+                        .map(|b| u8::from_str_radix(b, 16).unwrap())
+                        .collect::<Vec<_>>()
+                };
+                let pct = |row: &Value| {
+                    row["label"]
+                        .as_str()
+                        .unwrap()
+                        .split('%')
+                        .next()
+                        .unwrap()
+                        .parse::<u8>()
+                        .unwrap()
+                };
+                let a = decode(baseline);
+                let b = decode(changed);
+                let controls = fresh["captures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(decode)
+                    .collect::<Vec<_>>();
+                let changes = (1..b.len())
+                    .filter(|&i| a[i] != b[i] && controls.iter().all(|v| v[i] == b[i]))
+                    .collect::<Vec<_>>();
+                let level = *changes
+                    .iter()
+                    .find(|&&i| a[i] == pct(baseline) && b[i] == pct(changed))
+                    .unwrap();
+                let bit = *changes
+                    .iter()
+                    .find(|&&i| i != level && (a[i] ^ b[i]).is_power_of_two())
+                    .unwrap();
+                let profile = json!({"name":initial["name"],"kind":"other","intervalSec":30,"source":{
+                    "vid":initial["vid"],"pid":initial["pid"],"usagePage":descriptor["usagePage"],"usage":descriptor["usage"],
+                    "type":descriptor["type"],"reportId":descriptor["reportId"],"length":descriptor["length"],
+                    "offset":level,"mask":255,"min":0,"max":100,"charge":{"offset":bit,"mask":a[bit]^b[bit]}
+                }});
+                let frames = prior
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| json!({"hex":row["hex"][0]}))
+                    .collect::<Vec<_>>();
+                ok(
+                    json!({"role":"assistant","tool_calls":[call("validate",json!({"profile":profile})),call("replay",json!({"profile":profile,"frames":frames}))]}),
+                )
+            }
+            2 => {
+                let replay = result("replay");
+                assert_eq!(replay["hardwareRead"], false);
+                assert_eq!(replay["results"][0]["percent"], 41);
+                assert_eq!(replay["results"][1]["percent"], 72);
+                assert_eq!(replay["results"][1]["charging"], true);
+                tool(
+                    "propose",
+                    json!({"profile":result("validate"),"evidence":"Two labeled levels with different charging states, checked against repeated controls"}),
+                )
+            }
+            3 => tool("test", json!({})),
+            4 => {
+                assert_eq!(result("test")["percent"], 71);
+                assert_eq!(result("test")["charging"], true);
+                done()
+            }
+            _ => unreachable!(),
+        }
+    }
+    let mut proposal = Value::Null;
+    let (answer, seen) = mock_responder(
+        Format::ChatCompletions,
+        &Job::new(),
+        vendor_task(),
+        5,
+        model,
+        |name, args| match name {
+            "capture" => {
+                assert_eq!(args, json!({"reports":[1],"count":2}));
+                Ok(
+                    json!({"hardwareRead":true,"remaining":20,"serial":"private-path","captures":[
+                        {"seq":3,"reports":[1],"source":"read","label":"","hex":["09 EA 48 04 23"],"token":"private-path"},
+                        {"seq":4,"reports":[1],"source":"read","label":"","hex":["09 EA 48 04 24"]}
+                    ]}),
+                )
+            }
+            "validate" => crate::hid::custom::command("validate", args),
+            "replay" => {
+                let results = args["frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|frame| {
+                        crate::hid::custom::command(
+                            "preview",
+                            json!({"profile":args["profile"],"packet":frame["hex"]}),
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(json!({"hardwareRead":false,"results":results}))
+            }
+            "propose" => {
+                proposal = crate::hid::custom::command("validate", args)?;
+                Ok(proposal.clone())
+            }
+            "test" => crate::hid::custom::command(
+                "preview",
+                json!({"profile":proposal,"packet":"09 EA 47 04 25"}),
+            ),
+            _ => panic!("unexpected operation"),
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(proposal["source"]["offset"], 2);
+    assert_eq!(proposal["source"]["charge"]["mask"], 4);
+    assert!(!seen.last().unwrap().to_string().contains("09 EA 47 04 25"));
+}
+
+#[test]
+fn capture_requires_a_builtin_grant_and_never_expands_to_another_task() {
+    let task = vendor_task();
+    let (mut practice, _) = crate::assist::practice_tools("en");
+    practice["live"] = task["live"].clone();
+    let mut blocked = vec![json!({}), practice];
+    for (path, value) in [
+        ("/live/recipient", json!("client")),
+        ("/live/reports", json!([2, 2])),
+        ("/live/reports", json!([1, 99])),
+        ("/reports/1/usagePage", json!(1)),
+        ("/reports/1/usage", json!(0)),
+        ("/reports/1/vid", json!(555)),
+        ("/reports/1/length", json!(257)),
+        ("/reports/2/reportId", json!(256)),
+        ("/reports/2/type", json!("output")),
+    ] {
+        let mut c = task.clone();
+        *c.pointer_mut(path).unwrap() = value;
+        blocked.push(c);
+    }
+    for context in blocked {
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            context,
+            vec![tool("capture", json!({}))],
+            no_tool,
+        );
+        assert!(answer.is_err());
+        assert!(
+            !seen[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["function"]["name"] == "capture")
+        );
+        assert!(!seen[0].to_string().contains("09 EA 29 00 21"));
+    }
+    for args in [
+        json!({"reports":[0]}),
+        json!({"reports":[1,1]}),
+        json!({"count":4}),
+        json!({"query":true}),
+    ] {
+        let (answer, _) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            task.clone(),
+            vec![tool("capture", args)],
+            no_tool,
+        );
+        assert!(answer.is_err());
+    }
+    let (answer, seen) = mock(
+        &Job::new(),
+        vec![tool("status", json!({})), done()],
+        |_, _| Ok(task.clone()),
+    );
+    assert!(answer.is_ok());
+    assert!(!seen[1].to_string().contains("09 EA 29 00 21"));
+}
+
+#[test]
+fn revocation_stops_an_in_flight_capture_before_the_next_model_request() {
+    let job = Job::new();
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &job,
+        vendor_task(),
+        vec![tool("capture", json!({"reports":[1]}))],
+        |name, _| {
+            assert_eq!(name, "capture");
+            job.cancelled.store(true, SeqCst);
+            Ok(json!({"hardwareRead":true,"remaining":21,"captures":[
+                {"seq":3,"source":"read","reports":[1],"label":"","hex":["09 EA 48 04 25"]}
+            ]}))
+        },
+    );
+    assert_eq!(answer.unwrap_err(), CANCELLED);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(job.requests.load(SeqCst), 1);
+    assert!(!seen[0].to_string().contains("09 EA 48 04 25"));
+    for secret in [KEY, TOKEN] {
+        let mut task = vendor_task();
+        task["live"]["captures"][0]["label"] = json!(secret);
+        let job = Job::new();
+        let (answer, seen) = mock_context(Format::ChatCompletions, &job, task, vec![], no_tool);
+        assert!(answer.unwrap_err().contains("密钥或会话标识"));
+        assert!(seen.is_empty());
+        assert_eq!(job.requests.load(SeqCst), 0);
+    }
+}
+
+#[test]
+fn capture_checks_requested_subset_id_length_and_source_before_upload() {
+    for (field, value) in [
+        ("reports", json!([2])),
+        ("reports", json!([0])),
+        ("hex", json!(["08 EA 48 04 25"])),
+        ("hex", json!(["09 EA 48"])),
+        ("hex", json!(["09 AE 48 04 GG"])),
+        ("source", json!("query")),
+        ("label", json!("untrusted\nprivate-path")),
+        ("label", json!("x".repeat(81))),
+    ] {
+        let (answer, seen) = mock_context(
+            Format::ChatCompletions,
+            &Job::new(),
+            vendor_task(),
+            vec![tool("capture", json!({"reports":[1]}))],
+            |_, _| {
+                let mut row = json!({"seq":3,"source":"read","label":"","reports":[1],"hex":["09 EA 48 04 25"]});
+                row[field] = value.clone();
+                Ok(json!({"hardwareRead":true,"remaining":21,"captures":[row]}))
+            },
+        );
+        assert!(answer.is_err());
+        assert_eq!(seen.len(), 1);
+    }
+}
+
+#[test]
+fn reviewed_query_replies_and_report_zero_are_only_exposed_on_trusted_paths() {
+    let mut task = vendor_task();
+    task["live"]["captures"][0] = json!({"seq":1,"source":"query","reports":[1,1],"label":"desktop trial","hex":["09 01 02 03 04","09 02 01 03 14"]});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        task.clone(),
+        vec![
+            tool("status", json!({})),
+            tool("capture", json!({})),
+            done(),
+        ],
+        |name, _| match name {
+            "status" => Ok(task.clone()),
+            "capture" => Ok(
+                json!({"hardwareRead":true,"remaining":21,"captures":[{"seq":3,"source":"read","reports":[1,2],"label":"","hex":["09 EA 48 04 25","00 08 07 01 04"]}]}),
+            ),
+            _ => unreachable!(),
+        },
+    );
+    assert!(answer.is_ok());
+    let history = &seen[2]["messages"];
+    let item =
+        |i: usize| serde_json::from_str::<Value>(history[i]["content"].as_str().unwrap()).unwrap();
+    for i in [1, 3] {
+        assert_eq!(item(i)["live"]["captures"][0], task["live"]["captures"][0]);
+    }
+    assert_eq!(item(5)["captures"][0]["hex"][1], "00 08 07 01 04");
+}
+
+#[test]
+fn authorized_history_keeps_first_and_latest_groups_without_splitting_frames() {
+    let mut task = vendor_task();
+    let descriptors=(0..8).map(|id|json!({"vid":4660,"pid":49154,"usagePage":65281,"usage":1,"type":"feature","reportId":id,"length":256})).collect::<Vec<_>>();
+    task["reports"] = json!(descriptors);
+    let indexes = (0..8).collect::<Vec<_>>();
+    let packets = indexes
+        .iter()
+        .map(|id| format!("{id:02X}{}", " 55".repeat(255)))
+        .collect::<Vec<_>>();
+    let rows = (1..=24)
+        .map(|seq| json!({"seq":seq,"source":"read","reports":indexes,"label":"","hex":packets}))
+        .collect::<Vec<_>>();
+    task["live"] = json!({"recipient":"builtin","reports":indexes,"remaining":0,"captures":rows});
+    let (answer, seen) = mock_context(
+        Format::ChatCompletions,
+        &Job::new(),
+        task.clone(),
+        vec![done()],
+        no_tool,
+    );
+    assert!(answer.is_ok());
+    let first: Value =
+        serde_json::from_str(seen[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+    let retained = first["live"]["captures"].as_array().unwrap();
+    assert_eq!(retained.first().unwrap(), &task["live"]["captures"][0]);
+    assert_eq!(retained.last().unwrap(), &task["live"]["captures"][23]);
+    assert_eq!(first["live"]["omittedGroups"], 24 - retained.len());
 }
 
 #[test]

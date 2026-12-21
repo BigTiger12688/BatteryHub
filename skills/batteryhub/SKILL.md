@@ -1,33 +1,34 @@
 ---
 name: batteryhub
-description: 在 Windows 上通过 BatteryHub 用户授权的本机 MCP 或 assist CLI，识别当前 USB 外设的电量字段、组合多份 HID 报告、验证规则并拟定厂商电量查询，含查询的试读需由用户在桌面端确认。也适用于 BatteryHub 未知设备挑战，只能对虚拟设备做实验。
+description: 通过 BatteryHub 本机 MCP 或 assist CLI 为用户选中的 Windows 无线外设适配电量。默认查看候选字段。经用户授权后，可抓取指定厂商 HID 报告并回放验证。查询命令与启用监测均由用户确认。
 ---
 
 # BatteryHub 设备适配
 
 <p align="center"><strong>简体中文</strong> · <a href="SKILL.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/skill.html">🌐 在线文档</a></p>
 
-**设备接入指南已内置。** 每轮调用内置 AI 时，BatteryHub 都会自动附上指南。使用自己的桌面 AI 客户端时，只需在 BatteryHub 中进入挑战或授权目标设备，再复制任务提示词，无需另传文档或安装 Skill。真机授权每次仅限一款设备，最长 30 分钟。最终由你确认启用。
+**设备接入指南已内置。** 每轮调用内置 AI 时，BatteryHub 都会自动附上指南。使用自己的桌面 AI 客户端时，只需在 BatteryHub 中选择目标设备，再复制任务提示词，无需另传文档或安装 Skill。真机授权每次仅限一款设备，最长 30 分钟。最终由你确认启用。
 
 > [!TIP]
 > 自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成
 
-## 未知设备挑战
+## 完整报告抓取
 
-在 **自定义设备 → 未知设备挑战** 选择「内置 AI」，或在「我的 AI 客户端」复制提示词。先暂停进行中的真机任务。每次进入都会随机生成一套虚拟键鼠。内置分析会调用用户配置的模型 API，服务商可能收费。
+在 **自定义设备 → 选择设备 → 自动识别** 中选「内置 AI」或「我的 AI 客户端」。普通 `sample` 始终只返回筛选后的候选字段。只有确实需要完整字节时，说明要检查哪些报告、为什么需要，以及谁会收到数据。由用户在「完整报告 → 选择报告」核对同一接口的 1 到 8 份厂商报告，点「授权本次任务」。禁止代点确认或直接访问 HID。
 
-**先检查 `inspect.practice`。** 只有为 `true` 时才能使用下面的实验动作。挑战仅使用 BatteryHub 工具，禁止读取源码、文件或访问真实硬件。真机 `sample` 不接受 `actions`，也不返回完整报告。
+**核对接收方。** 完整报告只开放给本次选定的内置 AI（`builtin`）或外部客户端（`client`）。内置 AI 会把已授权的数据交给用户配置的模型服务，外部客户端也可能转发。普通按键、鼠标指针和混合输入报告不开放，厂商数据仍可能包含标识。不得在回复、搜索、文件或共享备注中复述完整数据。授权和「撤销授权」都会更换任务码。外部客户端须使用重新复制的提示词。
 
-1. 从 `inspect.reports` 读取两个报告的描述符，保留设备和接口标识、类型、报告 ID、长度和部件名。协议、电量和字段位置都需要从本次采样推断。不要套用导入示例或上一次挑战的偏移。
-2. 调用 `sample` 主动采样。每批最多 16 个动作，每次挑战累计最多 64 个，允许重复。提交前必须覆盖全部 7 种动作。以下是一次调用的参数，使用 MCP 时另加本次 `task`。
+1. 调用 `inspect` 或 `status` 查看 `live`。核对 `recipient`、`reports`、`remaining` 和已有的 `captures`。`reports` 的值是 `inspect.reports` 的全局零起始索引，区别于报告 ID、配置中的 `report` 和 `sample.fields` 索引。若无适用授权，继续用候选字段或请用户决定是否授权。每个任务最长 30 分钟，完整记录只保留在内存，最多 24 组。
+2. `capture` 默认使用 `{}` 一次抓取全部已授权报告。可用 `reports` 选择同一接口中已获授权的子集，`count` 取 1 至 3，不能超过 `remaining`。下例假设已授权索引 1、3。使用 MCP 时另加当前 `task`。
 
 ```json
-{"actions":["observe","observe","observe","keyboardDrain","mouseDrain","keyboardOffline","mouseOffline","keyboardCharge","mouseCharge"]}
+{"reports":[1,3],"count":2}
 ```
 
-3. 按 `captures[].action` 对照结果。每项的 `hex` 包含两个完整的十六进制字符串，顺序与 `inspect.reports` 一致，偏移 0 是各自的报告 ID。每个动作都从同一个基准状态独立开始。重复 `observe` 排除无关噪声，分别比较键盘和鼠标的耗电、离线和充电实验。关注稳定变化的位，避免把离线残值当成有效电量。
-4. 依据结果建立不含 `query` 的双报告配置，按需查看 `schema`。用 `validate` 检查字段和范围，再用 `replay` 回放各类实验的代表帧，每批最多 8 帧。若配置中的报告顺序不同，按配置顺序排列 `frames[].hex`。用 `propose` 提交并在 `evidence` 说明各项实验支持的偏移与掩码。
-5. 调用 `test` 验收 6 个隐藏场景，通过 `status` 复核结果。检查 `hardwareRead: false`、`exercise.passed` 和各项 `exercise.cases[].matched`。未通过时可重新分析。退出再进入会换题，旧数据不可沿用。只报告虚拟设备的结果，不保存个人配置，不启用监测，不推断真机兼容性。
+3. 成功返回 `captures`、`remaining` 和 `hardwareRead: true`。每组有 `seq`、`reports`、`hex`、`label`、`source`。`hex[i]` 对应这一组的 `reports[i]`，包含偏移 0 处的报告 ID。`source: "read"` 表示直接读取 Input 或 Feature 快照。先比较同一状态下的两组以排除噪声，再查找随真实状态变化的位。
+4. AI 无法改变设备物理状态。需要对照时，让用户一次改变一个条件，在「状态标注（可选）」描述实际观察，再点「抓取一组」。用 `status` 查看新记录。区分在线 0%、离线残值、充电和未知状态。标注是上下文，不能代替独立的百分比证据。不要用连续读取冒充状态变化。
+5. 对照描述符生成配置，用 `validate` 校验。按配置中的报告顺序重排同一组的完整回包，放进 `replay.frames[].hex`。每批最多 8 帧，缺少报告时重新采集，不跨组补齐。核对部件名、电量单位和状态后用 `propose` 提交，`evidence` 写明依据，省略原始字节。直接读取规则可调用 `test` 一次。
+6. `capture` 不发送自定义命令。仅对有依据的固定电量查询写入 `query`，不得猜测或试发。请用户在桌面端核对并确认试读。已授权的响应会以 `source: "query"` 出现在 `live.captures`，用 `status` 复核。启用监测另需确认。
 
 ## 离线回放示例
 
@@ -114,26 +115,27 @@ CLI 的工具调用形式为 `assist 工具名 任务编号 [--stdin] --json`。
 
 | 工具 | 除 MCP 的 `task` 外的参数 | 如何使用结果 |
 | --- | --- | --- |
-| `inspect` | `{}` | 阅读 `guide`。`practice` 为真时只按上方挑战流程执行。真机先核对 `notes`、`candidate`、`evidence`、`tested`，再对照型号、VID/PID、`reports` 的 ID 和长度、类型、部件、样本。示例和备注不能单独证明电量位置。 |
-| `status` | `{}` | 查看参考读数、`profile`、`evidence`、`tested` 和剩余次数。切换设备、接口发生变化或额度耗尽就停止。 |
+| `inspect` | `{}` | 阅读 `guide`，先核对 `live`、`notes`、`candidate`、`evidence`、`tested`，再检查设备、报告描述、类型和部件。 |
+| `status` | `{}` | 查看 `live` 抓取范围与记录、参考读数、`profile`、`evidence`、`tested` 和剩余次数。切换设备、接口发生变化或额度耗尽就停止。 |
 | `compare` | `{}` | 检查不同参考电量下是否得到唯一 `profile`。优先原样使用它，保留对照合并后的掩码。 |
-| `sample` | `{}` | 仅挑战可传 `actions`。真机缺少样本时请求一次受限读取。只看最新 `fields`，序号从 0 开始。不得附带 `percent`。新采样可能改变候选顺序。 |
+| `sample` | `{}` | 缺少样本时请求一次受限读取。只返回筛选后的 `fields`，序号从 0 开始。不得附带 `percent`。新采样可能改变候选顺序。 |
+| `capture` | `{}` 或 `{"reports":[1,3],"count":2}` | 仅在当前接收方获得授权后，按 `live.reports` 的范围读取 1 到 3 组指定报告。详见[完整报告抓取](#完整报告抓取)。 |
 | `schema` | `{}` | 查看规则字段、单位、掩码、状态映射和限制，附带当前任务的指南。 |
 | `candidates` | `{}` | 分部件查看还可能匹配的位置、缺少的证据。所有部件在同一接口内可合并时 `combinable` 为真。 |
 | `diff` | `{}` | 按报告和偏移比较最近两次过滤后的候选字段。`before` 为空表示没有对应的前一次读数。 |
 | `template` | `{"report":0,"kind":"keyboard","offsets":[2]}` | 使用 `inspect.reports` 从 0 开始的序号和实际协议定义的百分比位置。此例是只有一个电量的键盘。添加部件时，名称和偏移按顺序一一对应。跨报告时加 `reportIndices`。 |
 | `compose` | `{"kind":"other","components":[{"name":"键盘","index":1},{"name":"鼠标","index":0}]}` | 根据最近一次 `sample.fields` 的序号组合已核实的部件。支持同一接口的多份报告，序号和实际字节位置是两个概念。 |
-| `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | 仅针对已授权设备的规则，离线演算最多 8 帧公开或合成样例。多报告的 `hex` 是完整回包数组。逐条检查 `decoded` 和可选的 `matches`。不会读取设备、提交或确认。 |
+| `replay` | `{"profile":p,"frames":[{"hex":"01 AA 54 26 47 07 02 00","expect":{"percent":38,"batteries":[{"name":"Right","charging":true}]}}]}` | 仅针对已授权设备的规则，离线演算最多 8 帧已授权、公开或合成数据。多报告的 `hex` 是完整回包数组。逐条检查 `decoded` 和可选的 `matches`。不会读取设备、提交或确认。 |
 | `audit` | `{}` | 替换候选前先复核已有试读。可核对百分比字段与参考值，查看哪些部件有读数。其他单位和状态位需另行验证。 |
 | `validate` | `{"index":i}` 或 `{"profile":p}` | 校验候选或完整规则的格式及设备范围。`i` 是整数，`p` 是对象。校验通过仅说明规则可解析。 |
 | `propose` | 与 `validate` 相同，另加 `evidence` | 以 4 至 800 字的文字给出具体协议出处或交叉核对依据。提交会更新本机草稿并清空先前试读。只提交已核实的规则。 |
-| `test` | `{}` | 挑战仅验收 6 个隐藏场景。真机直接读取规则试读一次。含 `query` 则只返回等待确认或已有结果，不会发命令。之后用 `status` 和 `audit` 复核。 |
+| `test` | `{}` | 直接读取规则试读一次。含 `query` 则只返回等待确认或已有结果，不会发命令。之后用 `status` 和 `audit` 复核。 |
 
 **如何判断证据够不够**
 
 1. 先看 `inspect`、`status` 和 `schema`。若已有 `tested`，用 `audit` 和独立依据复核，保留通过验证的结果，避免重复提交或试读。有真实百分比时用 `candidates` 和 `compare`。需有可靠协议，或每个部件至少两个不同的独立参考读数唯一匹配。保留合并后的掩码。数值在 0 到 100 之间、`diff` 发现变化或首次试读成功，都不能单独证明它是电量。缺少证据就停止。
 2. 如需核实公开协议，仅用必要的公开型号、VID/PID 和接口信息查阅厂商资料或可核查的对应实现，不上传本地路径、任务编号、序列号、私有备注、报告内容或截图。对照具体固件、接口类型、报告 ID、长度和字段定义，记录来源和不确定之处。遇到用途不明的命令、写入设置、动态握手或不支持的编码时停止并说明限制。
-3. 仅对已证实的百分比字段使用 `index`、`template` 的偏移或 `compose`。其他读数须提交完整 `profile`，保留授权报告的 `type`、`vid`、`pid`、`usagePage`、`usage`、`reportId` 和 `length`，省略 `release`。先 `validate`，再用 `replay` 试算公开或合成样例，按需核对 `expect.level` 和 `expect.batteries[].status`。有依据后只提交 `profile` 或 `index` 之一并附 `evidence`。不得包含可执行代码。查询仅限有依据的电量或状态请求。
+3. 仅对已证实的百分比字段使用 `index`、`template` 的偏移或 `compose`。其他读数须提交完整 `profile`，保留授权报告的 `type`、`vid`、`pid`、`usagePage`、`usage`、`reportId` 和 `length`，省略 `release`。先 `validate`，再用 `replay` 试算已授权的记录、公开或合成样例，按需核对 `expect.level` 和 `expect.batteries[].status`。有依据后只提交 `profile` 或 `index` 之一并附 `evidence`。不得包含可执行代码。查询仅限有依据的电量或状态请求。
 4. 回复中区分“候选”“校验通过”“已试读”与“已启用”。列出实测值、证据和仍需核对的项目。提醒用户对照厂商软件或设备屏幕，并在电量变化后复核。若包含充电状态，再核对插拔充电线时的变化。仅在结果正确时由用户在 BatteryHub 点击 **确认并加入监测**。无法确认时说明最小下一步。
 
 

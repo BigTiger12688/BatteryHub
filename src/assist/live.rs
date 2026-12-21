@@ -1,0 +1,327 @@
+//! An opt-in desktop capability. Neither the grant nor the reports are part
+//! of the persisted Draft. Each sink is authorized separately.
+use super::*;
+
+const SELECT: &str = "请选择同一接口的 1 到 8 份报告。";
+const DENIED: &str = "请先在桌面授权所选报告。";
+const SCOPE: &str = "只能采集本次已授权的报告。";
+const EXHAUSTED: &str = "本次完整报告采样次数已用完。";
+const LABEL: &str = "采样说明最多 80 个字符，不能换行。";
+const REVOKE: &str = "请先撤销当前完整报告授权。";
+const ENDPOINT: &str = "AI 服务地址已变更，请撤销后重新授权。";
+const LIMIT: usize = 24;
+
+pub(super) struct Live {
+    binding: custom::CaptureBinding,
+    selected: Vec<usize>,
+    endpoint: Option<String>,
+    captures: Vec<Value>,
+}
+
+fn selection(data: &Value) -> Result<Vec<usize>> {
+    let indexes: Vec<usize> = serde_json::from_value(data.clone()).map_err(|_| SELECT)?;
+    if !(1..=8).contains(&indexes.len())
+        || indexes
+            .iter()
+            .enumerate()
+            .any(|(i, n)| *n > 255 || indexes[..i].contains(n))
+    {
+        return Err(SELECT.into());
+    }
+    Ok(indexes)
+}
+
+fn validate_selection(target: &Value, indexes: &[usize]) -> Result<()> {
+    let mut collection = None;
+    for &index in indexes {
+        let r = reports(target).get(index).ok_or(SELECT)?;
+        let pair = (
+            r["usagePage"].as_u64().ok_or(SELECT)?,
+            r["usage"].as_u64().ok_or(SELECT)?,
+        );
+        if !(0xff00..=0xffff).contains(&pair.0)
+            || !(1..=0xffff).contains(&pair.1)
+            || !matches!(r["type"].as_str(), Some("input" | "feature"))
+            || !matches!(r["length"].as_u64(), Some(2..=256))
+            || !matches!(r["reportId"].as_u64(), Some(0..=255))
+            || r["vid"] != target["vid"]
+            || r["pid"] != target["pid"]
+            || collection.replace(pair).is_some_and(|v| v != pair)
+        {
+            return Err(SELECT.into());
+        }
+    }
+    Ok(())
+}
+
+fn label(data: &Value) -> Result<&str> {
+    let value = match data.get("label") {
+        None => "",
+        Some(value) => value.as_str().ok_or(LABEL)?,
+    };
+    if value.chars().count() > 80 || value.chars().any(char::is_control) {
+        return Err(LABEL.into());
+    }
+    Ok(value.trim())
+}
+
+impl Live {
+    fn view(&self) -> Value {
+        json!({"recipient":if self.endpoint.is_some() {"builtin"} else {"client"},
+            "reports":self.selected,"remaining":LIMIT-self.captures.len(),"captures":self.captures})
+    }
+
+    fn requested(&self, data: &Value) -> Result<(Vec<usize>, usize)> {
+        let indexes = match data.get("reports") {
+            Some(v) => selection(v)?,
+            None => self.selected.clone(),
+        };
+        if indexes.iter().any(|index| !self.selected.contains(index)) {
+            return Err(SCOPE.into());
+        }
+        let count = match data.get("count") {
+            Some(v) => v.as_u64().filter(|n| (1..=3).contains(n)).ok_or(SCOPE)? as usize,
+            None => 1,
+        };
+        if count + self.captures.len() > LIMIT {
+            return Err(EXHAUSTED.into());
+        }
+        Ok((indexes, count))
+    }
+
+    fn append(
+        &mut self,
+        target: &Value,
+        indexes: &[usize],
+        frames: &[Vec<u8>],
+        note: &str,
+        source: &str,
+    ) -> Result<()> {
+        if self.captures.len() >= LIMIT {
+            return Err(EXHAUSTED.into());
+        }
+        if indexes.len() != frames.len() || !(1..=8).contains(&indexes.len()) {
+            return Err(SCOPE.into());
+        }
+        let mut hex = vec![];
+        for (&index, bytes) in indexes.iter().zip(frames) {
+            let r = reports(target).get(index).ok_or(SCOPE)?;
+            if !self.selected.contains(&index)
+                || r["length"] != bytes.len()
+                || bytes.first().is_none_or(|id| r["reportId"] != *id)
+            {
+                return Err(SCOPE.into());
+            }
+            hex.push(
+                bytes
+                    .iter()
+                    .map(|b| format!("{b:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+        self.captures
+            .push(json!({"seq":self.captures.len()+1,"reports":indexes,
+            "hex":hex,"label":note,"source":source}));
+        Ok(())
+    }
+
+    // Match replies by collection, report type, ID and size, not by position in
+    // the submitted profile. Unselected replies stay private to the decoder.
+    fn query_slots(&self, target: &Value, profile: &Value) -> Vec<(usize, usize)> {
+        let src = &profile["source"];
+        profile_reports(src)
+            .enumerate()
+            .filter_map(|(slot, part)| {
+                self.selected
+                    .iter()
+                    .copied()
+                    .find(|&i| {
+                        let r = &target["reports"][i];
+                        ["usagePage", "usage", "vid", "pid"]
+                            .iter()
+                            .all(|k| r[k] == src[k])
+                            && ["reportId", "length", "type"]
+                                .iter()
+                                .all(|k| r[k] == part[k])
+                    })
+                    .map(|index| (slot, index))
+            })
+            .collect()
+    }
+}
+
+impl Task {
+    pub(super) fn with_live(&self, mut value: Value) -> Value {
+        if let Some(live) = &self.live {
+            value["live"] = live.view();
+        }
+        value
+    }
+
+    fn rotate_access(&mut self) -> Result<()> {
+        let fresh = id()?;
+        crate::ai::cancel();
+        self.external = false;
+        self.id = fresh;
+        self.live = None;
+        self.reply.clear();
+        Ok(())
+    }
+
+    pub(super) fn grant_capture(&mut self, data: &Value) -> Result<()> {
+        if self.live.is_some() {
+            return Err(REVOKE.into());
+        }
+        if self.watching.is_some() {
+            return Err("请先停止窗口比对。".into());
+        }
+        if data["confirm"] != true || self.practice.is_some() {
+            return Err(DENIED.into());
+        }
+        let endpoint = match data["recipient"].as_str() {
+            Some("client") => None,
+            Some("builtin") => {
+                let address = data["baseUrl"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .ok_or(ENDPOINT)?;
+                if crate::ai::command("get", json!({}))?["baseUrl"] != address {
+                    return Err(ENDPOINT.into());
+                }
+                Some(address.to_owned())
+            }
+            _ => return Err(DENIED.into()),
+        };
+        let selected = selection(&data["reports"])?;
+        validate_selection(&self.draft.target, &selected)?;
+        let binding = custom::CaptureBinding::bind(self.draft.target.clone(), selected.clone())?;
+        self.rotate_access()?;
+        self.live = Some(Live {
+            binding,
+            selected,
+            endpoint,
+            captures: vec![],
+        });
+        Ok(())
+    }
+
+    pub(super) fn revoke_capture(&mut self) -> Result<()> {
+        if self.live.is_some() {
+            self.rotate_access()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn authorize_sink(&self, builtin: bool) -> Result<()> {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|v| v.endpoint.is_some() != builtin)
+        {
+            return Err(REVOKE.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn capture(&mut self, data: &Value) -> Result<Value> {
+        let note = label(data)?;
+        let live = self.live.as_mut().ok_or(DENIED)?;
+        let (indexes, count) = live.requested(data)?;
+        let packets = live.binding.snapshots(indexes.clone(), count)?;
+        if self.created.elapsed() >= TTL {
+            return Err(DENIED.into());
+        }
+        let start = live.captures.len();
+        for frames in packets {
+            live.append(&self.draft.target, &indexes, &frames, note, "read")?;
+        }
+        Ok(
+            json!({"hardwareRead":true,"remaining":LIMIT-live.captures.len(),
+            "captures":&live.captures[start..]}),
+        )
+    }
+
+    pub(super) fn test_query(&mut self, data: Value, desktop: &Value) -> Result<Value> {
+        let Some(live) = self.live.as_mut() else {
+            return custom::command("test", data);
+        };
+        let mapping = live.query_slots(&self.draft.target, &self.draft.profile);
+        if mapping.is_empty() || live.captures.len() == LIMIT {
+            return custom::command("test", data);
+        }
+        let note = label(desktop)?;
+        let mut replies = vec![];
+        let trial = custom::captured_test(&live.binding, &data, &mut replies);
+        if !replies.is_empty() && self.created.elapsed() < TTL {
+            let (indexes, frames): (Vec<_>, Vec<_>) = mapping
+                .into_iter()
+                .map(|(slot, index)| (index, std::mem::take(&mut replies[slot])))
+                .unzip();
+            live.append(&self.draft.target, &indexes, &frames, note, "query")?;
+        }
+        trial
+    }
+}
+
+// Re-check after resolving the saved credentials and marking the job active.
+// Subsequent settings edits are blocked by the running job.
+pub(crate) fn check_destination(token: &str, address: &str) -> Result<()> {
+    let mut slot = guard()?;
+    let t = active(&mut slot)?;
+    if t.id != token {
+        return Err(DENIED.into());
+    }
+    t.authorize_sink(true)?;
+    if t.live
+        .as_ref()
+        .is_some_and(|live| live.endpoint.as_deref() != Some(address))
+    {
+        return Err(ENDPOINT.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grants_only_cover_one_vendor_collection() {
+        let report = json!({"vid":1, "pid":2, "type":"input", "reportId":5, "length":64,
+            "usagePage":0xff90, "usage":1});
+        let mut target = json!({"vid":1,"pid":2,"reports":[report,report]});
+        target["reports"][1]["type"] = json!("feature");
+        assert!(validate_selection(&target, &[0, 1]).is_ok());
+        assert!(validate_selection(&target, &[0, 2]).is_err());
+        for (key, value) in [
+            ("usagePage", json!(1)),
+            ("usagePage", json!(0xff91)),
+            ("usage", json!(2)),
+            ("type", json!("output")),
+            ("reportId", json!(256)),
+            ("pid", json!(4)),
+            ("length", json!(257)),
+        ] {
+            let mut other = target.clone();
+            other["reports"][1][key] = value;
+            assert!(validate_selection(&other, &[0, 1]).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn reject_duplicate_or_unbounded_capture_parameters() {
+        for invalid in [
+            json!([]),
+            json!([1, 1]),
+            json!([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+            json!([256]),
+            json!([-1]),
+        ] {
+            assert!(selection(&invalid).is_err());
+        }
+        assert!(label(&json!({"label":"bad\nlabel"})).is_err());
+        assert!(label(&json!({"label":"字".repeat(81)})).is_err());
+        assert_eq!(label(&json!({"label":"  已接电  "})).unwrap(), "已接电");
+    }
+}

@@ -129,6 +129,7 @@ fn initialize_and_list_match_local_tool_contract() {
         BTreeSet::from([
             "inspect",
             "sample",
+            "capture",
             "compare",
             "validate",
             "propose",

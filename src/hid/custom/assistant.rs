@@ -1,7 +1,8 @@
 //! All application, CLI and assistant paths share one constrained data model.
 //! A report description, a comparison and an approval are distinct operations.
-//! No HID handles, paths, serials, raw input buffers or write primitive leave
-//! this module. Device names are untrusted display metadata.
+//! No HID handles, paths or write primitive are exposed to clients. A separate
+//! grant is required to share complete, selected vendor reports.
+pub(crate) mod capture;
 use super::*;
 
 const MAX_READS: usize = 12;
@@ -478,12 +479,14 @@ impl Tested {
     }
 }
 
-fn trial(
-    api: &HidApi,
+struct Trial {
     profile: Profile,
-    old: Option<&Tested>,
-    deadline: Instant,
-) -> Result<(Tested, Device)> {
+    path: Vec<u8>,
+    release: u16,
+    frames: Vec<Vec<u8>>,
+}
+
+fn trial(api: &HidApi, profile: Profile, old: Option<&Tested>, deadline: Instant) -> Result<Trial> {
     let inventory = Inventory::find(api, profile.ids())?;
     inventory.require_available()?;
     let l = profile.layout();
@@ -504,18 +507,13 @@ fn trial(
     {
         return Err(CHANGED.into());
     }
-    let reading = profile.collect("test", api, c, &d, deadline, || true)?;
-    require_reading(&reading)?;
-    Ok((
-        Tested {
-            profile,
-            batteries: reading.batteries.clone(),
-            path: path.to_vec(),
-            release: d.release,
-            when: Instant::now(),
-        },
-        reading,
-    ))
+    let frames = profile.collect_frames("test", api, c, &d, deadline, || true)?;
+    Ok(Trial {
+        profile,
+        path: path.to_vec(),
+        release: d.release,
+        frames,
+    })
 }
 
 impl State {
@@ -572,7 +570,13 @@ impl State {
     }
 }
 
-fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result<Value> {
+fn test(
+    data: &Value,
+    pair: Product,
+    approve: bool,
+    deadline: Instant,
+    capture: Option<(&capture::CaptureBinding, &mut Vec<Vec<u8>>)>,
+) -> Result<Value> {
     let p = proposal(data, pair)?;
     p.require_query_consent(data)?;
     let old = with_state(|s| {
@@ -593,13 +597,29 @@ fn test(data: &Value, pair: Product, approve: bool, deadline: Instant) -> Result
     let prior = old.clone();
     // Perform no persistent operation inside a worker that could outlive its
     // caller on timeout. Commit only a successful fresh read, on this thread.
-    let (tested, d) = bounded(move |api| {
+    let trial = bounded(move |api| {
         let _guard = Sampling::start(pair)?;
         trial(api, p, prior.as_ref(), deadline)
     })?;
     if Instant::now() >= deadline {
         return Err("设备读取超时".into());
     }
+    // Deliver only the replies of the already confirmed transaction. A failed
+    // battery hypothesis can still be investigated without repeating a write.
+    let reading = trial.profile.decode_set("test", &trial.frames);
+    if let Some((grant, output)) = capture {
+        grant.check_trial(&trial)?;
+        *output = trial.frames;
+    }
+    let d = reading?;
+    require_reading(&d)?;
+    let tested = Tested {
+        profile: trial.profile,
+        batteries: d.batteries.clone(),
+        path: trial.path,
+        release: trial.release,
+        when: Instant::now(),
+    };
     if let Some(stored) = old {
         let result = with_state(|s| s.approve(&stored, &d, persist))?;
         super::super::notify_change();
@@ -619,7 +639,7 @@ pub(super) fn command(action: &str, data: Value) -> Result<Value> {
     let pair = target(&data)?;
     let deadline = Instant::now() + Duration::from_millis(1650);
     if matches!(action, "test" | "approve") {
-        return test(&data, pair, action == "approve", deadline);
+        return test(&data, pair, action == "approve", deadline, None);
     }
     let reference = match data.get("percent") {
         None | Some(Value::Null) => None,

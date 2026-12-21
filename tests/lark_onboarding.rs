@@ -98,6 +98,36 @@ fn lark_desktop_and_mcp() {
     assert_eq!(resumed["notes"], notes);
     assert!(resumed["tested"].is_null());
     let notes = format!("{notes}end of local sample");
+    let before = desktop("external", json!({"text":notes}));
+    let old = before["prompt"]
+        .as_str()
+        .unwrap()
+        .split("task=")
+        .nth(1)
+        .unwrap()
+        .get(..48)
+        .unwrap();
+    assert!(assist::invoke(old, "capture", json!({})).is_err());
+    assert!(assist::invoke(old, "grantCapture", json!({"confirm":true})).is_err());
+    let report_idx = resumed["reportOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|r| {
+            r["type"] == "input"
+                && r["usagePage"] == 0xff90
+                && r["usage"] == 1
+                && r["length"] == 64
+                && r["reportId"] == 0x55
+        })
+        .unwrap();
+    let granted = desktop(
+        "grantCapture",
+        json!({"confirm":true,"recipient":"client","reports":[report_idx]}),
+    );
+    assert_eq!(granted["live"]["remaining"], 24);
+    assert!(assist::invoke(old, "inspect", json!({})).is_err());
+    assert!(assist::command("ai", json!({}), "zh-CN").is_err());
     let external = desktop("external", json!({"text":notes}));
     let token = external["prompt"]
         .as_str()
@@ -108,7 +138,13 @@ fn lark_desktop_and_mcp() {
         .get(..48)
         .unwrap();
     let inspect = mcp(token, "inspect", json!({}));
+    assert_ne!(token, old);
+    assert_eq!(inspect["live"]["captures"], json!([]));
     assert_eq!(inspect["candidate"], profile);
+    assert_eq!(
+        assist::invoke(token, "capture", json!({"reports":[report_idx],"count":1})).unwrap_err(),
+        "当前报告无法直接读取，请在桌面确认查询后试读。"
+    );
     assert_eq!(inspect["notes"], notes);
     // Use a distinct transmitter label to distinguish the custom rule from
     // the default driver when the shared scheduler delivers the next reading.
@@ -141,7 +177,32 @@ fn lark_desktop_and_mcp() {
     assert!(assist::command("retry", json!({"profile":profile}), "zh-CN").is_err());
     assert!(!store.join("profiles.json").exists());
 
-    let trial = desktop("retry", json!({"profile":profile,"confirmQuery":true}));
+    let trial = desktop(
+        "retry",
+        json!({"profile":profile,"confirmQuery":true,"label":"TX status"}),
+    );
+    let status = mcp(token, "status", json!({}));
+    let captured = &status["live"]["captures"][0];
+    assert_eq!(captured["label"], "TX status");
+    assert_eq!(captured["reports"], json!([report_idx]));
+    assert_eq!(captured["source"], "query");
+    let bytes = captured["hex"][0].as_str().unwrap();
+    assert!(bytes.starts_with("55 BB DD 10 "));
+    assert_eq!(bytes.split_whitespace().count(), 64);
+    let pending_file = fs::read_to_string(store.join("pending-device.json")).unwrap();
+    assert!(!pending_file.contains(bytes) && !pending_file.contains("TX status"));
+    let decoded = mcp(
+        token,
+        "replay",
+        json!({"profile":profile,"frames":[{"hex":bytes}]}),
+    );
+    assert_eq!(
+        decoded["results"][0]["batteries"],
+        trial["tested"]["batteries"]
+    );
+    eprintln!(
+        "Confirmed HEART_GET -> 64 bytes via authorized MCP -> offline replay matched both parts."
+    );
     let read = &trial["tested"];
     assert_eq!(read["batteries"].as_array().unwrap().len(), 2);
     eprintln!("Isolated trial TX1/TX2: {}", read["batteries"]);
@@ -156,6 +217,9 @@ fn lark_desktop_and_mcp() {
     assert_eq!(mcp(token, "inspect", json!({}))["tested"], *read);
     assert!(!store.join("profiles.json").exists());
 
+    let revoked = desktop("revokeCapture", json!({}));
+    assert!(revoked.get("live").is_none());
+    assert!(assist::invoke(token, "inspect", json!({})).is_err());
     let mut review = json!({"confirm":true,"profile":profile,"percent":read["percent"],"batteries":read["batteries"]});
     assert!(assist::command("approve", review.clone(), "zh-CN").is_err());
     std::thread::sleep(hid::LARK_INTERVAL);

@@ -5,11 +5,11 @@
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
-No device handy? Open **Custom devices → [Unknown device challenge](custom-devices.en.md#unknown-device-challenge)** and choose **Built-in AI** or **My AI client**. Each run generates a random virtual keyboard and mouse. AI captures reports, compares changes during battery drain, disconnection and charging, then submits a profile. BatteryHub checks six hidden cases. The challenge uses synthetic data only and cannot access hardware or enable monitoring.
+Select an unrecognized receiver in **Custom devices → Choose device**, then choose **Auto-detect → Built-in AI**. If you have a local client with tool access, choose **My AI client** instead. When BatteryHub already shows the correct readings, verify them and enable monitoring.
 
-For a real device, go to **Custom devices → Choose device → Auto-detect** and select your device. If BatteryHub already shows the correct battery level, verify the reading and add the device to monitoring. AI can help if several fields look like the battery level, you want to turn a known protocol into a rule, or you need to find out what evidence is missing.
+**Sampling returns filtered candidate fields by default.** If several numbers look like battery levels or state flags arrive separately, you can [allow AI to read selected full reports](custom-devices.en.md#let-ai-capture-device-reports). AI can request multiple Input or Feature snapshots, compare changes, draft a profile, replay the data and test a reading.
 
-> **Check costs and privacy first.** Built-in AI uses the model provider you choose. Testing the connection sends one short request. An analysis may send several requests. Your provider may charge for these requests. Saving settings does not contact the provider. During analysis, the service receives a description of the selected device, possible battery readings, your notes and relevant tool results. Choose a provider you trust and leave personal information, keys and verification codes out of your notes.
+> **Check costs and privacy first.** Built-in AI uses the model provider you choose. Testing the connection sends one short request. An analysis may send several requests. Your provider may charge for these requests. Saving settings does not contact the provider. During analysis, the service receives a description of the selected device, possible battery readings, your notes and relevant tool results. Allowing full reports for Built-in AI may also send vendor data containing device identifiers. Choose a provider you trust and leave personal information, keys and verification codes out of your notes.
 
 ## First-time setup
 
@@ -60,6 +60,12 @@ Suppose BatteryHub does not recognize your wireless mouse. The numbers below ill
 
 Without a reference level or a reliable protocol, the model should identify the missing evidence. A profile can include a fixed vendor battery request. Dynamic handshakes, settings changes and firmware operations are outside this workflow. See [Fixed queries and multiple reports](custom-devices.en.md#fixed-queries-and-multiple-reports).
 
+### How to collect readings for comparison
+
+1. Under your chosen assistant, open **Full reports → Select reports**. Pick the necessary vendor reports on one interface, check the recipient and choose **Allow for this task**. Ordinary keyboard and pointer input and mixed input reports are excluded.
+2. Leave the device unchanged and collect two sets to identify noise. Then change one condition yourself, such as plugging in just the mouse. Fill in **State label (optional)** and select **Capture reports**. Open **View captures** and check that the receiver stayed the same.
+3. Ask AI to compare the reports and explain its evidence. A charging bit may change immediately, while the percentage can take time. If unsure, wait for a real change in battery level and check again. AI can read only the state the device reports at that moment.
+
 ## Check just the parts you use
 
 In **Custom devices → Auto-detect → Compare readings**, choose the device type. Mice, keyboards, headsets, gamepads, microphones, speakers, phones and other devices can all use a single level or 1–8 individually named parts. The type sets the device category in the app. Reading the battery still requires an accessible report containing the level.
@@ -77,13 +83,13 @@ Select one part, enter its actual percentage and compare. Repeat when the level 
 
 Reordering keeps the readings for parts with unchanged names. A renamed part, or one that you remove and later add back, needs fresh readings. The next successful comparison saves your selection. Each part needs one unambiguous match across directly readable reports on the same interface. If two parts show the same level, try using one by itself and compare again once their levels differ. Names and display order cannot tell you the byte positions.
 
-AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. See [challenge sampling](../skills/batteryhub/SKILL.en.md#unknown-device-challenge) for how AI filters noise and compares fields.
+AI can show which part still needs another reading. If you have a public protocol description, include the report ID, offset and bit definitions in your notes. The model can check an example offline before requesting a test read. Confirm the identities of the individual parts, their connection states and the lowest online level. Look at another part even if the displayed minimum has stayed the same. For report ordering and replay, see [Full report capture](../skills/batteryhub/SKILL.en.md#full-report-capture).
 
 ### How to work with a receiver that needs a query
 
 1. Supply protocol details for the exact firmware. Include request type, complete bytes, reply type, ID, length, prefix, timeout, battery and state fields for each part. Keep keys and private captures out of the notes.
-2. AI can put fixed requests in `query` and additional replies in `source.reports`. For example, use `charge.report` 1 when the main report holds the level and the next one indicates charging. Replay complete public or synthetic replies offline. Check one part offline, an online 0% reading and charging.
-3. **AI cannot send a query on your behalf.** Review the source, bytes, receiver and interval in BatteryHub before approving a test. Use only known battery or status queries. Enabling monitoring repeats the request. AI can review the resulting readings.
+2. AI can put fixed requests in `query` and additional replies in `source.reports`. For example, use `charge.report` 1 when the main report holds the level and the next one indicates charging. Replay authorized captures, public replies or synthetic samples offline. Check one part offline, an online 0% reading and charging.
+3. **AI cannot send a query on your behalf.** Review the source, bytes, receiver and interval in BatteryHub before approving a test. Use only known battery or status queries. Enabling monitoring repeats the request. AI can review the resulting readings. The recipient can access the raw reply only after you allow the relevant reports and approve a test of the reviewed query.
 
 For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GET` rule ready to test when the `3547:0411` HID descriptor matches. AI need not reconstruct the command. Preparing the candidate sends no extra query. Approve the one-time test and monitoring separately.
 
@@ -91,33 +97,35 @@ For the [LARK A2 PC receiver](lark-a2.en.md), **Auto-detect** offers a `HEART_GE
 
 | Tool | Permitted action |
 | --- | --- |
-| `inspect` | Check the device model, type, parts, report descriptors, notes and prior results. In a challenge, AI starts with the virtual device descriptor and must capture reports to locate battery fields. |
-| `sample` | The challenge accepts `actions` to simulate changes and capture complete virtual reports in batches. Hardware rejects `actions` and returns filtered candidate fields only. AI cannot supply its own reference reading. |
+| `inspect` | Review the model, parts, report descriptors, notes, candidate and existing readings. When authorized, `live` shows the permitted scope and captures. |
+| `sample` | Return filtered candidate fields only. AI cannot provide its own reference level. |
+| `capture` | Request 1–3 sets of snapshots from the vendor reports you authorized for this recipient. This tool never sends vendor queries. |
 | `compare` | Compare samples against the user’s independent readings. If multiple fields still match at different battery levels, the tool cannot identify a unique rule. |
 | `schema` | Check the profile format, 8-bit and 16-bit levels, masks and optional per-part states. |
 | `candidates` | Identify which parts still need evidence, have multiple matching fields or were only partially sampled. |
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
 | `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. |
 | `compose` | Pair names with independently identified candidate positions across reports on the same interface and combine them into one profile. |
-| `replay` | Check up to eight frames offline. Use one string in each `hex` or an array of complete replies in profile order. No device I/O occurs. |
+| `replay` | Check up to eight authorized or simulated frames offline. Use one string in each `hex` or an array of complete replies in profile order. No device I/O occurs. |
 | `audit` | Compare the proposed fields against independent percentage references and identify missing evidence. This cannot verify command semantics or other units. |
 | `validate` | Check that a complete rule or candidate index meets the format requirements and applies to the selected device. Candidate numbering starts at 0. |
 | `propose` | Submit one proposed rule with supporting evidence. It still needs local verification. |
-| `test` | Challenges test six hidden cases locally. For a real device, try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
-| `status` | Check progress and test results for this task. |
+| `test` | Try one direct read. With `query`, this returns a pending confirmation (`requiresConfirmation`) or a prior result (`cached`), both with `hardwareRead: false`. |
+| `status` | Review progress, test results and authorized captures. |
 
 Only the desktop user can approve a query and enable monitoring. These tools cannot run arbitrary scripts, read or write files, update firmware, independently send commands to devices or enable rules automatically. AI can miscalculate, misunderstand a device description or invent evidence. Rely on the actual results displayed locally and your independent readings.
 
 The copied prompt follows the current display language. Simplified and Traditional Chinese each have their own prompts. All other languages use English. Copy the prompt again after changing languages. This does not change when the current task expires.
 
-If you already use an MCP-compatible client, select **My AI client** and use **Copy prompt** and **Copy MCP config**. Both assistants share the same device notes. Copying the prompt saves them to the local task. Your client can retrieve `notes` through `inspect`. Your external client handles model selection, requests and billing. Share the current task configuration only with a trusted client and keep it private. The network and usage limits below apply to **Built-in AI**.
+If you already use an MCP-compatible client, select **My AI client** and use **Copy prompt** and **Copy MCP config**. Both assistants share the same device notes. Copying the prompt saves them to the local task. Your client can retrieve `notes` through `inspect`. Only the authorized recipient gets full reports. Granting or revoking access changes the task code, so copy a fresh prompt. Clients may forward reports to their providers. Check the client’s data handling before sharing. Your external client handles model selection, requests and billing. Share the current task configuration only with a trusted client and keep it private. The network and usage limits below apply to **Built-in AI**.
 
 ## Data, costs and cancellation
 
-- **What gets sent.** The provider receives the selected device’s name, vendor and product IDs, report descriptions, candidate fields and percentages, rules including proposed query bytes, comparison results, notes and any necessary test results. Each request includes the conversation context needed for this analysis. BatteryHub does not automatically attach device paths, serial number fields, complete raw input reports and local task credentials. Device names and notes are sent as text. Remove serial numbers, keys, personal data and unrelated input from anything you paste.
+- **What gets sent.** Analysis includes the device name, vendor and product IDs, report descriptors, candidate fields, rules, notes, comparisons and test results. With your permission, Built-in AI can also send selected full reports and labels to the configured provider. Vendor data may include device identifiers. Keep serial numbers, secrets and full reports out of shared notes.
+- **How long access lasts.** A task lasts at most 30 minutes from creation. BatteryHub holds up to 24 sets of full reports in memory only. Choose **Revoke access** to stop further sharing. Revocation cannot recall data a provider or external client already received.
 - **API key.** BatteryHub sends the key only to the configured endpoint in the authentication header for the selected format. Remote endpoints require HTTPS. HTTP is allowed only on the local loopback interface. The client does not follow redirects, retry automatically or use the system proxy. Never give a provider’s key to a gateway or local program you do not trust.
 - **Local storage.** BatteryHub saves settings in `%LOCALAPPDATA%\BatteryHub-Rust\ai.json`. The URL and model name are readable. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) protects the key for the current Windows user. BatteryHub also binds the key to the API format and full service URL. You may need to enter it again after changing Windows accounts or computers. Keep your Windows account secure. **Clear settings** removes local AI settings. It leaves the provider’s key and request history intact and keeps devices you have added.
-- **Usage limits.** Each analysis allows up to six model requests and ten local tool calls, including at most one sample, one successful proposal and one test reading. Request bodies are limited to 128 KiB. The output limit is 32 tokens for a connection test and 1,200 per ordinary analysis request. It rises to 4,096 tokens when notes exceed 2,000 characters or there is clear evidence of a vendor query or multiple reports. BatteryHub stops making requests once the provider reports 32,000 tokens in total. Providers may charge for input. The last request can exceed the threshold, and some providers omit usage data. Check the provider’s bill even if the counter shows zero.
+- **Usage limits.** Each analysis allows up to six model requests and ten local tool calls, including at most one ordinary `sample`, one successful proposal and one test reading. A grant permits multiple `capture` calls. Request bodies are limited to 128 KiB. The output limit is 32 tokens for a connection test and 1,200 per ordinary analysis request. Before the model submits a profile, the limit rises to 4,096 tokens if you grant built-in AI access to full reports, notes exceed 2,000 characters or there is clear evidence of a vendor query or multiple reports. BatteryHub stops making requests once the provider reports 32,000 tokens in total. Providers may charge for input. The last request can exceed the threshold, and some providers omit usage data. Check the provider’s bill even if the counter shows zero.
 - **Cancellation.** Stopping an analysis ends the wait and prevents further calls. Requests that have already reached the provider may still incur charges. A local read in progress may take a moment to finish. The connection timeout is 8 seconds, each request can take up to 45 seconds and the entire analysis lasts up to about 3 minutes. Starting again creates a new task.
 
 ## Troubleshooting

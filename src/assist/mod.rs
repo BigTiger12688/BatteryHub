@@ -1,5 +1,7 @@
 //! One local, user-scoped onboarding job. Neither transport can approve a rule.
 mod bridge;
+mod live;
+pub(crate) use live::check_destination;
 mod practice;
 mod reference;
 mod tools;
@@ -59,6 +61,7 @@ struct Reference<'a> {
 struct Task {
     // Deliberately outside Draft: no serialized field can turn a saved real task into a practice task.
     practice: Option<practice::Practice>,
+    live: Option<live::Live>,
     id: String,
     created: Instant,
     draft: Draft,
@@ -231,6 +234,7 @@ impl Task {
     fn new(draft: Draft) -> Result<Self> {
         Ok(Self {
             practice: None,
+            live: None,
             id: id()?,
             created: Instant::now(),
             draft,
@@ -294,7 +298,7 @@ impl Task {
         Ok(())
     }
     fn view(&self) -> Value {
-        self.with_exercise(json!({"active":self.created.elapsed()<TTL,"remaining":self.remaining,
+        self.with_live(self.with_exercise(json!({"reportOptions":reports(&self.draft.target), "active":self.created.elapsed()<TTL,"remaining":self.remaining,
             "name":self.draft.target["name"],"vid":self.draft.target["vid"],"pid":self.draft.target["pid"],
             "reports":reports(&self.draft.target).len(),
             "samples":self.draft.sample["fields"].as_array().map_or(0,Vec::len),
@@ -303,7 +307,7 @@ impl Task {
             "notes":self.draft.notes,"tested":self.test,"profile":self.draft.profile,
             "requiresConfirmation":has_query(&self.draft.profile) && self.test.is_null(),
             "evidence":self.draft.evidence,"log":self.log,"external":self.external,"answer":self.reply,
-            "watching":self.watching.is_some()}))
+            "watching":self.watching.is_some()})))
     }
     fn inspect(&self) -> Value {
         let mut d = self.draft.target.clone();
@@ -323,7 +327,7 @@ impl Task {
         d["tested"] = self.test.clone();
         hide_ranking_values(&mut d["tested"]);
         d["requiresConfirmation"] = json!(has_query(&self.draft.profile) && self.test.is_null());
-        self.with_exercise(d)
+        self.with_live(self.with_exercise(d))
     }
     fn sample(&mut self, reference: Option<Reference<'_>>) -> Result<Value> {
         let mut request = self.request();
@@ -477,7 +481,13 @@ impl Task {
         }
         d["confirm"] = json!(approve);
         self.test = Value::Null;
-        let value = custom::command(if approve { "approve" } else { "test" }, d)?;
+        let value = if approve {
+            custom::command("approve", d)?
+        } else if has_query(&self.draft.profile) {
+            self.test_query(d, desktop)?
+        } else {
+            custom::command("test", d)?
+        };
         self.test = value.clone();
         self.log("已收到有效回复，请核对实际电量");
         Ok(value)
@@ -504,6 +514,17 @@ pub fn invoke(token: &str, name: &str, args: Value) -> Result<Value> {
     if t.id != token {
         return Err("任务编号无效".into());
     }
+    t.authorize_sink(false)?;
+    dispatch_tool(t, name, args)
+}
+
+pub(crate) fn invoke_builtin(token: &str, name: &str, args: Value) -> Result<Value> {
+    let mut slot = guard()?;
+    let t = active(&mut slot)?;
+    if t.id != token {
+        return Err("任务编号无效".into());
+    }
+    t.authorize_sink(true)?;
     dispatch_tool(t, name, args)
 }
 
@@ -537,13 +558,15 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         "open" => {
             let mut list = tools();
             if let Some(all) = list.as_array_mut() {
-                scope_task_tools(all, t.practice.is_some());
+                scope_task_tools(all, t.practice.is_some(), t.live.is_some());
             }
             return Ok(json!({"device":t.inspect(),"tools":list}));
         }
         "inspect" => return Ok(t.inspect()),
+        "capture" => return t.capture(&args),
         "status" => {
             let mut status = t.view();
+            status.as_object_mut().unwrap().remove("reportOptions");
             hide_ranking_values(&mut status["tested"]);
             return Ok(status);
         }
@@ -655,20 +678,21 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，先檢查 notes、candidate、evidence 和 tested。若 inspect.live 存在，先看 live.captures，主動呼叫 capture 重複擷取已授權的完整報告，比對狀態變化，產生設定並用 replay 驗證。可組合同一介面的多份報告。廠商 query 只可依據已確認的查詢協定提交，由我在 BatteryHub 中核對並試讀，請勿自行傳送。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼自建立起 30 分鐘有效，僅限本機使用。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，先核对 notes、candidate、evidence 和 tested。若 inspect.live 存在，先看 live.captures，主动调用 capture 重复抓取已授权的完整报告，对比状态变化，生成配置并用 replay 验证。可组合同一接口的多份报告。厂商 query 只可依据已确认的查询协议提交，由我在 BatteryHub 中核对并试读，请勿自行发送。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码自创建起 30 分钟有效，仅限本机使用。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence and tested first. When inspect.live is present, review live.captures, use capture to gather repeated authorized reports, compare state changes, draft a profile and verify with replay. Combine reports on one collection if needed. Only propose a documented battery query. Leave its review and test to me in BatteryHub. Never send it yourself. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. The task is local and expires 30 minutes after creation. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
 
 fn external(t: &mut Task, locale: &str) -> Result<Value> {
+    t.authorize_sink(false)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     if !t.external {
         bridge::start(t.id.clone())?;
@@ -773,6 +797,13 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
         "start" | "resume" => return start(data, action == "resume"),
         "state" => {
             let mut slot = guard()?;
+            if slot
+                .as_ref()
+                .is_some_and(|task| task.created.elapsed() >= TTL)
+            {
+                *slot = None;
+                crate::ai::cancel();
+            }
             return Ok(match slot.as_mut() {
                 Some(t) if t.created.elapsed() < TTL => {
                     t.localize(locale);
@@ -813,6 +844,7 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
                 let mut slot = guard()?;
                 let t = active(&mut slot)?;
                 t.localize(locale);
+                t.authorize_sink(true)?;
                 t.reply.clear();
                 t.log("正在调用已配置的模型");
                 (t.id.clone(), t.inspect())
@@ -849,7 +881,20 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
         return Ok(t.view());
     }
     match action {
+        "grantCapture" => {
+            t.grant_capture(&data)?;
+            return Ok(t.view());
+        }
+        "revokeCapture" => {
+            t.revoke_capture()?;
+            return Ok(t.view());
+        }
+        "capture" => {
+            t.capture(&json!({"label":data.get("label").cloned().unwrap_or(json!(""))}))?;
+            return Ok(t.view());
+        }
         "external" => {
+            t.authorize_sink(false)?;
             if data.get("text").is_some() {
                 t.set_notes(&data)?;
                 t.save()?;
@@ -868,6 +913,9 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             )?;
         }
         "watch" => {
+            if t.live.is_some() {
+                return Err("请先撤销当前完整报告授权。".into());
+            }
             let token = t.id.clone();
             drop(slot);
             return reference::begin(token, tools::part_kind(&data)?.map(str::to_owned));
@@ -932,6 +980,8 @@ mod matching_tests {
                 )
             );
             for term in [
+                "inspect.live",
+                "capture",
                 "notes",
                 "tested",
                 "evidence",

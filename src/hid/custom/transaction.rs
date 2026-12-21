@@ -239,6 +239,7 @@ struct Usb<'a> {
     info: &'a DeviceInfo,
     desc: &'a Descriptor,
     device: Option<hidapi::HidDevice>,
+    deadline: Instant,
 }
 
 impl Transport for Usb<'_> {
@@ -258,8 +259,15 @@ impl Transport for Usb<'_> {
             }
             Ok(bytes)
         } else {
-            self.desc
-                .read_id(r.id, r.length, r.mode == ReportMode::Input)
+            super::assistant::capture::read_passive(
+                self.api,
+                self.info,
+                self.desc,
+                r.id,
+                r.length,
+                r.mode == ReportMode::Input,
+                self.deadline,
+            )
         }
     }
     fn prepare(&mut self) -> Result<()> {
@@ -328,6 +336,19 @@ impl Profile {
         deadline: Instant,
         permission: impl Fn() -> bool,
     ) -> Result<Device> {
+        let frames = self.collect_frames(id, api, info, desc, deadline, permission)?;
+        self.decode_set(id, &frames)
+    }
+
+    pub(super) fn collect_frames(
+        &self,
+        id: &str,
+        api: &HidApi,
+        info: &DeviceInfo,
+        desc: &Descriptor,
+        deadline: Instant,
+        permission: impl Fn() -> bool,
+    ) -> Result<Vec<Vec<u8>>> {
         let _lark_guard = if self.layout().is_lark_query() {
             Some(
                 super::super::lark::TRANSACTION
@@ -344,12 +365,14 @@ impl Profile {
             info,
             desc,
             device: None,
+            deadline,
         };
-        self.run_plan(id, &caps, &mut transport, deadline, || {
+        self.read_plan(&caps, &mut transport, deadline, || {
             !blocked(info) && info.release_number() == desc.release && permission()
         })
     }
 
+    #[cfg(test)]
     fn run_plan(
         &self,
         id: &str,
@@ -358,6 +381,17 @@ impl Profile {
         deadline: Instant,
         allowed: impl Fn() -> bool,
     ) -> Result<Device> {
+        let frames = self.read_plan(caps, io, deadline, allowed)?;
+        self.decode_set(id, &frames)
+    }
+
+    fn read_plan(
+        &self,
+        caps: &Capabilities,
+        io: &mut impl Transport,
+        deadline: Instant,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Vec<Vec<u8>>> {
         self.validate()?;
         let plan = self.plan();
         // Authorize the complete plan before the first hardware operation.
@@ -428,7 +462,7 @@ impl Profile {
             guard(end)?;
         }
         guard(deadline)?;
-        self.decode_set(id, &frames)
+        Ok(frames)
     }
 }
 

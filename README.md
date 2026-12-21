@@ -91,7 +91,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **One battery in a keyboard, or a keyboard and mouse on one receiver?** Open **Custom devices → Build your own**. Under **Device type**, choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker, Phone or the default, Other. Select **Add battery** or enter a name for each part.
 
-**Can AI find the charging bit without a protocol guide?** Try the [Unknown device challenge](docs/custom-devices.en.md#unknown-device-challenge). Each run generates a new virtual keyboard and mouse. Let built-in AI or your own client capture reports, compare changes and write a profile. **Six hidden cases** put it to the test without touching real hardware.
+**Unlisted device?** Select the receiver, open **Auto-detect**, then choose **Built-in AI** or **My AI client**. Sampling returns candidate readings by default. You can also [let AI capture selected vendor reports](docs/custom-devices.en.md#let-ai-capture-device-reports) to compare changes when you plug in a charger, build a profile and replay the data. Verify the readings on your device before enabling monitoring.
 
 Arrange **one to eight parts** in any order, even when battery levels and charging flags arrive in separate reports. Each part can have its own battery level and flags for connection, charging, full charge and mute. The tray shows the lowest valid reading among online parts.
 

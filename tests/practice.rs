@@ -244,7 +244,7 @@ fn practice_isolated_across_cli_mcp_and_desktop() {
         let handoff = assist::command("external", json!({}), language).unwrap();
         assert!(handoff["prompt"].as_str().unwrap().contains(phrase));
         let seen = mcp(token, "inspect", json!({}));
-        assert!(seen["guide"].as_str().unwrap().contains(phrase));
+        assert!(seen["guide"].as_str().unwrap().contains("capture"));
         assert_eq!(seen["captures"], *captures);
         assert_eq!(seen["exercise"], *exercise);
     }

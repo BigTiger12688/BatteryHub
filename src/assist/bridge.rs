@@ -16,7 +16,7 @@ use tokio::{
 };
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 const LIMIT: usize = 256 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|capture|compare|candidates|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -137,7 +137,9 @@ fn request(token: &str, name: &str, args: Value) -> Result<Value> {
 
 fn mcp_tools() -> Value {
     let mut exposed = Vec::new();
-    for tool in tools().as_array().unwrap() {
+    let mut list = tools();
+    super::scope_task_tools(list.as_array_mut().unwrap(), false, true);
+    for tool in list.as_array().unwrap() {
         let f = &tool["function"];
         let mut schema = f["parameters"].clone();
         schema["properties"]["task"] = json!({"type":"string","description":"Temporary task from the BatteryHub desktop prompt","pattern":"^[0-9a-f]{48}$"});
@@ -283,7 +285,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 14);
+        assert_eq!(exposed.len(), 15);
         for tool in exposed {
             assert_ne!(tool["name"], "approve");
             assert!(

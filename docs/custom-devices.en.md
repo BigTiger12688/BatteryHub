@@ -4,14 +4,14 @@
 
 If the **Dashboard** already shows the right battery level, you can skip this guide. **Custom devices** is for USB peripherals and 2.4 GHz receivers that BatteryHub has yet to recognize. Many of these devices exchange information with Windows using HID (Human Interface Device). Each message from the device is called a *report*. Some reports include a battery reading.
 
-No receiver handy? Start with [Unknown device challenge](#unknown-device-challenge). For a real device, plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
+Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
 | What you have | Where to start |
 | --- | --- |
-| You want to see how AI identifies a battery field without hardware | [Unknown device challenge](#unknown-device-challenge) |
+| An unlisted receiver whose reports you want AI to compare | [Let AI capture device reports](#let-ai-capture-device-reports) |
 | You want to choose your own parts and see sample readings | [Build your own set of parts](#build-your-own-set-of-parts) |
 | Separate percentages for each part in the manufacturer's app | [Compare individual parts](#compare-individual-parts) |
 | Known battery offsets and flags | [Choose parts for a real device](#choose-parts-for-a-real-device) |
@@ -24,21 +24,22 @@ No receiver handy? Start with [Unknown device challenge](#unknown-device-challen
 | A battery gauge with a few bars, without an exact percentage or documentation | [Ask the manufacturer about the report format](#ask-the-manufacturer-about-the-report-format) |
 
 > [!IMPORTANT]
-> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If the receiver needs a command first, check the manufacturer’s battery protocol. This workflow cannot handle Bluetooth-only devices or unsolicited events alone.
+> **Find devices** lists interfaces. Finding one does not guarantee a battery reading. Direct comparison needs a USB HID device that returns a current reading. If the receiver needs a command first, check the manufacturer’s battery protocol. This USB workflow excludes Bluetooth-only devices. When an Input snapshot fails, Full reports can briefly wait for an incoming event on a vendor-only interface. Infrequent events may be missed during capture and monitoring.
+
+## Let AI capture device reports
+
+Find the receiver under **Custom devices → Choose device**. Select **Auto-detect**, then **Built-in AI** or **My AI client**. **Sampling returns filtered candidate fields by default.** If several values look like a battery percentage or you need charging and connection flags, you can let your chosen assistant read selected reports in full.
+
+> **Check the recipient before granting access.** Built-in AI sends authorized reports to your configured model provider, which may charge for the request. An external client may forward them to its own provider. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor reports can still contain device identifiers. Select only what you need.
+
+1. **Choose reports.** Open **Full reports → Select reports**. Pick 1–8 vendor HID reports on one interface. Check the device, recipient and report IDs, then choose **Allow for this task**. Only the selected recipient gets full reports. Granting access changes the task code, so copy a fresh prompt for an external client.
+2. **Label an observation.** If the manufacturer’s app shows your mouse at 68% and unplugged, enter “Mouse 68%, unplugged” in **State label (optional)**. Select **Capture reports**, then **View captures**. A label takes one line of up to 80 characters and leaves the reading unchanged.
+3. **Change one condition.** Plug in the charger yourself. Check that the same wireless receiver is still reporting, then label and capture another set. You can also wait for a real change in battery level. AI can request multiple Input or Feature snapshots and compare bits. You handle physical changes such as plugging in cables, waking a device or switching it off.
+4. **Check the result.** Ask AI to replay the captured reports with its proposed profile, then test the device. If a vendor request is needed, use only a documented battery query. Allowing full reports does not send a command. Review the bytes and approve the test before AI receives any authorized reply. Never guess a command. Verify each part’s reading and state before separately enabling monitoring.
+
+BatteryHub keeps up to 24 sets of full reports in memory for the current task, which lasts at most 30 minutes. **Revoke access** stops sharing and changes the task code. Revoke access and grant it again if you switch assistants or change the built-in AI service URL. Copy a fresh prompt to continue with an external client. Revocation cannot recall data already sent to a provider or client.
 
 ## Test without hardware
-
-### Unknown device challenge
-
-Which bit changes when the mouse starts charging? Open **Custom devices → Unknown device challenge** and let AI find out. Each run generates a random virtual keyboard and mouse. AI can inspect the receiver’s descriptor. The protocol, field positions and battery levels are unknown at the start. Pause any active hardware task first.
-
-1. Start **Built-in AI** analysis, or use **My AI client** to copy the prompt to a trusted local client. Built-in analysis calls your configured model API. Your provider may charge you.
-2. AI repeats observations to identify bytes that change even when the devices stay idle. It then simulates draining, disconnecting and charging the keyboard and mouse separately. Each experiment starts from the same baseline. Open **View captures** to see which bits change only when the mouse charges.
-3. AI uses the differences to write and submit a profile. Open **View profile** to inspect the fields, then **Check profile** to see the results for **six hidden cases**. Ask AI to analyze again if a case fails. Choose **Exit challenge** and reopen it for a new device.
-
-The challenge runs in memory. You cannot pause it, save a personal rule or enable monitoring. You can resume a paused hardware task after leaving the challenge.
-
-**Only the virtual receiver supplies complete reports to AI.** The challenge never reads or writes real hardware. Live sampling returns filtered candidate fields only. A passing profile works for this virtual receiver. A real device still needs a separate test.
 
 ### Build your own set of parts
 
@@ -131,7 +132,7 @@ For devices without a known rule, the local assistant checks the value ranges in
 
 **BatteryHub includes the setup guide.** Each built-in AI request includes it automatically. For a desktop client, authorize the device in BatteryHub and copy the task prompt. You don’t need to attach this page or install a separate Skill. Each task covers one device for up to 30 minutes. Only you can enable monitoring.
 
-During **Auto-detect**, **Built-in AI and My AI client share the current task’s device notes**, up to 12,000 characters. Include only protocol excerpts and sample replies you have permission to share. Label the firmware version, known level and charging state. Remove serial numbers, keys, personal data and unrelated input. Percentages in notes cannot replace independent comparisons.
+During **Auto-detect**, **Built-in AI and My AI client share the current task’s device notes**, up to 12,000 characters. Full reports require separate access. **Keep private raw reports out of these shared notes.** Include only protocol excerpts and sample replies you have permission to share. Label the firmware version, known level and charging state. Remove serial numbers, keys, personal data and unrelated input. Percentages in notes cannot replace independent comparisons.
 
 - With **built-in AI**, configure the service URL, model and API key on this PC, then start the analysis from the device task. The service may receive the product name, interface IDs, candidate readings, notes and rules. Use a trusted service and keep secrets and personal information out of your notes. See [Set up built-in AI](ai.en.md).
 - With **My AI client**, copy the generated prompt into a trusted desktop client that can run local commands. An MCP client can use the generated configuration. Alternatively, the client can follow the prompt to run BatteryHub's command-line tools. A regular web chat cannot access these tools directly. Keep the prompt private because it contains a temporary authorization.
@@ -173,7 +174,7 @@ Without a query, Input reads only the selected vendor-defined report. BatteryHub
 
 ### Keyboard and mouse on one receiver
 
-Download the [multi-report keyboard and mouse profile](custom-device.multi-report.json) and import it to inspect its fields. Place the JSON file beside `BatteryHub.exe` to run the offline example below. Its fictional IDs are independent of the randomly generated challenge.
+Download the [multi-report keyboard and mouse profile](custom-device.multi-report.json) and import it to inspect its fields. Place the JSON file beside `BatteryHub.exe` to run the offline example below. Its fictional IDs are for offline use only.
 
 ```powershell
 $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -246,7 +247,7 @@ If the manufacturer's app locks the device, note its latest reading, close the a
 
 ### How BatteryHub finds a match
 
-These numbers are fictional. BatteryHub compares bytes locally and sends only possible positions and decoding options to the interface. It does not display the complete report from a real device.
+These numbers are fictional. Ordinary comparison filters locally and shows only possible positions and decoding options. Sharing full reports requires separate permission.
 
 | Sample | Known level | Byte 0 | Byte 1 | Byte 2 | Byte 3 |
 | --- | --- | --- | --- | --- | --- |
@@ -444,6 +445,6 @@ Some specifications describe only the payload and list the report ID separately.
 
 BatteryHub stores up to 64 personal rules in `%LOCALAPPDATA%\BatteryHub-Rust\profiles.json`. Use **Import profile** for downloaded files. Never overwrite the local file with a download. Before sharing a single profile, check its custom name for personal information.
 
-You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields, reference percentages and notes. Keep the full data directory private.
+You can save an unfinished task locally. Check the device again when resuming. A draft may include the model, candidate fields, reference percentages and notes. Keep the full data directory private. Full reports are excluded from paused task data.
 
-Profiles cannot run scripts. Importing and offline replay send no requests. Review a query in the desktop app before a live test. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Discovery and comparison keep hardware paths, serial numbers and raw reports from real devices out of the interface.
+Profiles cannot run scripts. Importing and offline replay send no requests. Review a query in the desktop app before a live test. Saved rules block experimental probing for the same device, even while disabled. Deleting all matching rules removes that protection. Only the authorized recipient can access the selected replies through **Full reports**.

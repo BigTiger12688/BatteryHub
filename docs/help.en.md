@@ -52,13 +52,19 @@ Battery life estimates need a continuous set of readings while the battery drain
 
 Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
+### How can AI capture device reports?
+
+In **Custom devices**, select your unrecognized receiver, choose **Auto-detect**, then **Built-in AI** or **My AI client**. Sampling returns only candidate fields by default. If the level or charging state remains unclear, you can grant access to selected reports.
+
+1. Open **Full reports → Select reports**. Pick 1–8 reports from one vendor HID interface. Check the recipient and select **Allow for this task**.
+2. Enter an observation such as “Mouse 68%, unplugged” in **State label (optional)**. Choose **Capture reports**, then **View captures**. Plug the charger in yourself, check that the same receiver is still in use and label another capture.
+3. AI can request several Input or Feature snapshots, compare changes, build a profile and replay the data. If the device needs a known vendor query, review and approve a live test before AI receives an authorized reply. Never try an unknown command. Enabling monitoring requires separate confirmation.
+
+**Who receives the reports?** Only your selected recipient. Built-in AI sends reports to your configured provider. An external client may forward them. Ordinary keyboard and pointer input and reports mixed with those inputs are excluded. Vendor data can still contain device identifiers.
+
+A task lasts up to 30 minutes. BatteryHub keeps up to 24 sets of full reports in memory only. Choose **Revoke access** to stop future sharing. Granting or revoking access changes the task code. Copy a new prompt for your external client. Revocation cannot recall data already sent.
+
 ### Try setup without a receiver
-
-Open **Custom devices → Unknown device challenge**. Pause any active hardware task first. Each run generates a random virtual keyboard and mouse. AI must locate each device’s battery level, connection state and charging flags.
-
-Start **Built-in AI** analysis or use **My AI client** to copy the prompt to a trusted local client. AI repeats observations to filter noise, then simulates draining, disconnecting and charging each part independently. Every experiment starts from the same baseline. Open **View captures** to compare the changes. Built-in analysis calls your configured model API and may incur fees.
-
-After AI submits a profile, choose **Check profile** to see results for six hidden cases. Ask AI to analyze again if needed. Choose **Exit challenge** and reopen it for new devices. The challenge never accesses real hardware, saves a profile or enables monitoring. Only virtual reports are shared in full with AI. Real devices need separate tests.
 
 To pick your own parts, open **Custom devices → Build your own**, or choose **Build your own** under **Try sample devices**. **Device type** defaults to **Other**. You can also choose Mouse, Keyboard, Headset, Controller, Microphone, Speaker or Phone.
 
@@ -122,11 +128,11 @@ If your device works but the Dashboard shows no battery level, BatteryHub can tr
 
 Built-in AI and My AI client share up to 12,000 characters of device notes for this task. Include protocol excerpts and sample replies you have permission to share, labeling the known levels, connection and charging states. Remove serial numbers, personal data, keys and unrelated input first.
 
-Start analysis and Copy prompt both save the notes to the local task. The former sends them to your model provider. The latter lets the external client fetch the notes with `inspect`. Ask AI to review any existing test results first.
+Start analysis and Copy prompt both save the notes to the local task. The former sends them to your model provider. The latter lets the external client fetch the notes with `inspect`. Ask AI to review any existing test results first. Full reports require separate permission. Keep them out of shared notes.
 
 ### Can I pause while the battery level changes?
 
-Select Pause task. When you reconnect the same device, select Resume. BatteryHub can restore the most recent progress for seven days after you save it. It checks the device when you resume, and you’ll need a fresh test before enabling monitoring. To work on another device, finish or discard the pending task first. Discard task deletes its progress after you confirm.
+Select Pause task. When you reconnect the same device, select Resume. BatteryHub can restore the most recent progress for seven days after you save it. It checks the device when you resume, and you’ll need a fresh test before enabling monitoring. To work on another device, finish or discard the pending task first. Discard task deletes its progress after you confirm. Pausing does not save full reports.
 
 ### What if I already have a profile?
 

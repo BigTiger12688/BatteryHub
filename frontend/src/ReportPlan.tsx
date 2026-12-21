@@ -308,7 +308,7 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
   )
 }
 
-export function ConfirmTaskQuery({ profile, enable, busy, cancel, proceed, save, retest }: {
+export function ConfirmTaskQuery({ profile, enable, busy, cancel, proceed, save, retest, disclosure }: {
   profile: Profile
   enable: boolean
   busy: boolean
@@ -316,6 +316,7 @@ export function ConfirmTaskQuery({ profile, enable, busy, cancel, proceed, save,
   proceed: () => void
   save?: boolean
   retest?: boolean
+  disclosure?: string
 }) {
   return (
     <AlertDialog.Backdrop isOpen onOpenChange={(v) => { if (!v) cancel() }}>
@@ -331,6 +332,7 @@ export function ConfirmTaskQuery({ profile, enable, busy, cancel, proceed, save,
               "會先儲存為停用設定，原有監測也會暫停。",
               "Saving first pauses any existing monitoring for this profile.",
             )}</p>}
+            {disclosure && <p className="mb-2 text-sm font-medium [overflow-wrap:anywhere]">{disclosure}</p>}
             <QueryReview profile={profile} enable={enable} retest={retest} />
           </AlertDialog.Body>
           <AlertDialog.Footer className="flex-wrap">
