@@ -99,7 +99,35 @@ pub fn request_support(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-const SUPPORT: &str = "https://github.com/BigTiger12688/BatteryHub/issues/new?title=Device%20support&body=Model%3A%20%0AConnection%3A%20%0AVID%2FPID%3A%20%0ABatteryHub%20version%3A%20";
+const SUPPORT: &str =
+    "https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml";
+pub(super) const REQUESTS: &str =
+    "https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request";
+
+fn request_url(model: &str, connection: &str, info: &str) -> io::Result<reqwest::Url> {
+    let model = model.trim();
+    if model.is_empty()
+        || model.encode_utf16().count() > 64
+        || model.chars().any(char::is_control)
+        || !matches!(connection, "Bluetooth" | "USB HID" | "2.4 GHz" | "Other")
+        || info.len() > 1024
+        || info.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err(io::Error::other("无效的设备信息"));
+    }
+    let mut url = reqwest::Url::parse(SUPPORT).expect("constant issue template URL");
+    url.query_pairs_mut()
+        .append_pair("title", &format!("[Device] {model} · {connection}"))
+        .append_pair("model", model)
+        .append_pair("connection", connection)
+        .append_pair("info", info);
+    Ok(url)
+}
+
+pub(super) fn open_request(model: &str, connection: &str, info: &str) -> io::Result<()> {
+    open_page(request_url(model, connection, info)?.as_str())
+}
+
 const TUTORIAL: &str =
     "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md";
 
@@ -143,6 +171,8 @@ pub(super) fn help_reference(topic: &str) -> io::Result<()> {
         "https://docs.qmk.fm/newbs_building_firmware" => {
             "https://docs.qmk.fm/newbs_building_firmware"
         }
+        SUPPORT => SUPPORT,
+        REQUESTS => REQUESTS,
         "https://github.com/BigTiger12688/BatteryHub/issues" => {
             "https://github.com/BigTiger12688/BatteryHub/issues"
         }
@@ -165,8 +195,8 @@ pub(super) fn open_startup_settings() -> io::Result<()> {
     open_page("ms-settings:startupapps")
 }
 
-// Only fixed settings, page and contact URIs reach ShellExecuteW.
-fn open_page(url: &'static str) -> io::Result<()> {
+// Only fixed destinations and encoded issue fields reach ShellExecuteW.
+pub(super) fn open_page(url: &str) -> io::Result<()> {
     // SAFETY: both NUL-terminated strings live through ShellExecuteW.
     let status = unsafe {
         ShellExecuteW(
@@ -290,4 +320,29 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
         }
         DestroyWindow(window);
     });
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    #[test]
+    fn only_predefined_fields_and_destination_can_reach_the_browser() {
+        let name = "耳机 Pro+ #A &labels=bug? @Office";
+        let report = "VID:PID 1234:ABCD\nif1 FF00:0001 64/64/0";
+        let url = request_url(name, "2.4 GHz", report).unwrap();
+        assert_eq!(url.host_str(), Some("github.com"));
+        assert_eq!(url.path(), "/BigTiger12688/BatteryHub/issues/new");
+        let fields = url
+            .query_pairs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields["template"], "device-request.yml");
+        assert_eq!(fields["model"], name);
+        assert_eq!(fields["info"], report);
+        assert_eq!(fields["connection"], "2.4 GHz");
+        assert!(url.fragment().is_none());
+        assert!(request_url(" ", "Bluetooth", "").is_err());
+        assert!(request_url("X", "https://example.com/", "").is_err());
+        assert!(request_url("X\nY", "Bluetooth", "").is_err());
+    }
 }

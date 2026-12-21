@@ -1,6 +1,15 @@
 // English values reuse src/lang/labels.tsv keys whenever their meanings match.
 // Keep keys identical to the Chinese strings in the corresponding views.
 export const extra: Record<string, string> = {
+  申请设备支持: "Request device support",
+  "手动填写型号": "Enter model manually",
+  "品牌和型号": "Brand and model",
+  "连接方式": "Connection",
+  "查看已有申请": "View requests",
+  "复制信息": "Copy info",
+  "已复制": "Copied",
+  "打开 GitHub 草稿": "Open GitHub draft",
+  "请移除名称中的个人信息。打开草稿会将以上内容传给 GitHub，提交后公开。": "Remove personal details from the name. Opening the draft sends these fields to GitHub. They become public when you submit.",
   鼠标: "Mouse",
   键盘: "Keyboard",
   耳机: "Headset",

@@ -5,7 +5,8 @@
 <p align="center">
   <a href="https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell"><strong>🧩 配置分享中心</strong></a> ·
   <a href="https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell">分享我的配置</a> ·
-  <a href="docs/custom-devices.md">自定义设备教程</a>
+  <a href="docs/custom-devices.md">自定义设备教程</a> ·
+  <a href="https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml"><strong>➕ 申请设备支持</strong></a>
 </p>
 
 <p align="center">
@@ -149,7 +150,7 @@
 | 🌐 语言 | [繁體中文](docs/help.zh-TW.md) · [English](docs/help.en.md) · [本地语言包](src/lang/README.md) |
 | 🧰 设备接入 | [自定义设备教程](docs/custom-devices.md) · [Feature 示例](docs/custom-device.example.json) · [Input 示例](docs/custom-device.input.json) · [客户端 Skill](skills/batteryhub/SKILL.md) |
 | 🛠️ 开发与维护 | [构建、命令行与诊断](docs/development.md) · [本地数据与隐私](docs/development.md#本地数据与隐私) · [软件和设备库更新](docs/update.md) |
-| 💬 反馈 | [提交问题或申请适配](https://github.com/BigTiger12688/BatteryHub/issues) · [作者 BigTiger](https://ibigtiger.com/) |
+| 💬 反馈 | [查看设备申请](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [提交问题](https://github.com/BigTiger12688/BatteryHub/issues) · [作者 BigTiger](https://ibigtiger.com/) |
 
 ## 🙏 致谢与许可
 

@@ -102,7 +102,7 @@ function Toggle({
   )
 }
 
-function Choice({
+export function Choice({
   label,
   options,
   value,
@@ -766,13 +766,13 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
             {t("查看报告")}
           </Button>
         </Row>
-        <Row
-          title={t("设备适配与问题反馈")}
-          hint={t("可先查看本地报告，再决定是否前往 GitHub 填写反馈。")}
-        >
+        <Row title={t("申请设备支持")}>
           <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => run("support")}>
             <CircleHelp size={15} aria-hidden />
-            {t("获取支持")}
+            {t("选择设备")}
+          </Button>
+          <Button size="sm" variant="ghost" isDisabled={disabled} onPress={() => run("requestList")}>
+            {t("查看已有申请")}
           </Button>
         </Row>
         <Row title={t("GitHub 发布页")}>

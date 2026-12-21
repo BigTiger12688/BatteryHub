@@ -97,7 +97,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             }
             present(app);
         }
-        "open" | "settings" | "history" => reveal(app, action),
+        "open" | "settings" | "history" | "support" => reveal(app, action),
         _ => {}
     }
 }
@@ -421,7 +421,9 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
     let key = data["key"].as_str();
     let demo = rt.guard().demo;
     match name.as_str() {
-        "refresh" | "exit" | "pin" | "open" | "settings" | "history" => tray_action(&app, &name),
+        "refresh" | "exit" | "pin" | "open" | "settings" | "history" | "support" => {
+            tray_action(&app, &name)
+        }
         "previewAlert" => battery_alerts::preview(&app, &data)?,
         "author" => platform::author().map_err(|e| e.to_string())?,
         "authorSite" => platform::author_site().map_err(|e| e.to_string())?,
@@ -443,7 +445,15 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             }
             present(&app);
         }
-        "ids" if demo => return Ok(json!([])),
+        "requestList" => platform::open_page(platform::REQUESTS).map_err(|e| e.to_string())?,
+        "requestDevices" if !demo => return Ok(json!(batteryhub::hid::support_candidates())),
+        "requestDevices" | "ids" if demo => return Ok(json!([])),
+        "requestDraft" => platform::open_request(
+            data["model"].as_str().unwrap_or_default(),
+            data["connection"].as_str().unwrap_or_default(),
+            data["info"].as_str().unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())?,
         _ if demo => return Err("此操作需要退出演示模式".into()),
         "startup" => {
             let enabled = data["enabled"].as_bool().ok_or("Invalid startup state")?;
@@ -472,15 +482,10 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
                 .collect::<Vec<_>>();
             return Ok(json!(items));
         }
-        "report" | "support" => {
+        "report" => {
             let path = std::env::temp_dir().join("BatteryHub-Rust-dump.txt");
             std::fs::write(&path, batteryhub::diagnostics()).map_err(|e| e.to_string())?;
-            if name == "report" {
-                platform::open_report(&path)
-            } else {
-                platform::request_support(&path)
-            }
-            .map_err(|e| e.to_string())?;
+            platform::open_report(&path).map_err(|e| e.to_string())?;
         }
         "folder" => {
             let root = std::env::var_os("SystemRoot").ok_or("Windows 目录不可用")?;

@@ -604,11 +604,11 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
 }
 
 struct TrayItems {
-    handles: [MenuItem<tauri::Wry>; 5],
+    handles: [MenuItem<tauri::Wry>; 6],
     demo: bool,
 }
 
-fn menu_labels(locale: &str, pinned: bool) -> [&'static str; 5] {
+fn menu_labels(locale: &str, pinned: bool) -> [&'static str; 6] {
     [
         translate(locale, "打开 BatteryHub", "Open BatteryHub"),
         translate(locale, "立即刷新", "Refresh now"),
@@ -618,6 +618,7 @@ fn menu_labels(locale: &str, pinned: bool) -> [&'static str; 5] {
         } else {
             translate(locale, "固定浮窗", "Pin device list")
         },
+        translate(locale, "申请设备支持", "Request device support"),
         translate(locale, "退出 BatteryHub", "Exit BatteryHub"),
     ]
 }
@@ -697,15 +698,19 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
     if app.tray_by_id(ID).is_some() {
         return Ok(());
     }
-    let [open, refresh, settings, pin, exit] = menu_labels(locale, false);
+    let [open, refresh, settings, pin, support, exit] = menu_labels(locale, false);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let open = item("tray.open", open)?;
     let refresh = item("tray.refresh", refresh)?;
     let settings = item("tray.settings", settings)?;
     let pin = item("tray.pin", pin)?;
+    let support = item("tray.support", support)?;
     let exit = item("tray.exit", exit)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &refresh, &settings, &pin, &sep, &exit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &refresh, &settings, &pin, &support, &sep, &exit],
+    )?;
     TrayIconBuilder::with_id(ID)
         .icon(Meter::from_level(None, DEFAULT_LEVELS).image())
         .menu(&menu)
@@ -713,7 +718,10 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         .show_menu_on_right_click(false)
         .on_menu_event(|app, event| {
             if let Some(action) = event.id().as_ref().strip_prefix("tray.")
-                && matches!(action, "open" | "refresh" | "settings" | "pin" | "exit")
+                && matches!(
+                    action,
+                    "open" | "refresh" | "settings" | "pin" | "support" | "exit"
+                )
             {
                 if action == "exit" {
                     let mut panel = PANEL.get();
@@ -729,7 +737,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         .on_tray_icon_event(on_tray)
         .build(app)?;
     app.manage(TrayItems {
-        handles: [open, refresh, settings, pin, exit],
+        handles: [open, refresh, settings, pin, support, exit],
         demo,
     });
     TRAY_LANGUAGE.set(locale.to_owned());
@@ -882,6 +890,7 @@ mod tests {
                 "立即刷新",
                 "设置",
                 "固定浮窗",
+                "申请设备支持",
                 "退出 BatteryHub"
             ]
         );
@@ -892,6 +901,7 @@ mod tests {
                 "Refresh now",
                 "Settings",
                 "Pin device list",
+                "Request device support",
                 "Exit BatteryHub"
             ]
         );

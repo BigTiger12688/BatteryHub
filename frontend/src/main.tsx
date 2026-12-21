@@ -29,6 +29,7 @@ import { type Settings, type Snapshot, call, action } from "./model"
 import { t, prepare, localizeMessage } from "./i18n"
 import { Overview, Hover, Details } from "./Devices"
 import { History } from "./History"
+import { DeviceRequest } from "./DeviceRequest"
 import { Onboarding } from "./Onboarding"
 import { Help, Author } from "./Help"
 import { SettingsPage } from "./Settings"
@@ -113,7 +114,13 @@ function App() {
   const [notice, tell] = useState("")
   const [busy, setBusy] = useState(false)
   const pane = useRef<HTMLDivElement>(null)
+  const [request, setRequest] = useState<string>()
   function route(to: string) {
+    if (to === "support") {
+      setRequest("")
+      return
+    }
+    setRequest(undefined)
     const key = to.startsWith("device:") ? to.slice(7) : ""
     setInspect(key)
     show(pages.find((p) => p[0] === to)?.[0] ?? "overview")
@@ -279,7 +286,7 @@ function App() {
             {page === "overview" && <Overview snap={snap} inspect={setInspect} />}
             {page === "profiles" && (
               <>
-                <Onboarding demo={snap.demo} help={() => route("help")} />
+                <Onboarding demo={snap.demo} help={() => route("help")} request={setRequest} />
                 <p role="note" className="mt-4 flex items-start gap-2 text-[13px] leading-6 text-muted">
                   <Lightbulb size={16} className="mt-1 shrink-0" aria-hidden />
                   <span className="min-w-0 wrap-anywhere">
@@ -295,7 +302,8 @@ function App() {
           </motion.div>
         </div>
       </main>
-      {chosen && (
+      {request !== undefined && <DeviceRequest version={snap.version} preferred={request} close={() => setRequest(undefined)} />}
+      {chosen && request === undefined && (
         <Details
           key={chosen.key}
           snap={snap}

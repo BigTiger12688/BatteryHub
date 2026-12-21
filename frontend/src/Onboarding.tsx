@@ -1,11 +1,12 @@
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
 import { useEffect, useRef, useState } from "react"
-import { Button, Card, Input, TextArea } from "@heroui/react"
+import { Button, Card, Input, TextArea, Tooltip } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
   ArrowLeft,
   BookOpen,
+  MessageSquarePlus,
   Bot,
   Cable,
   Check,
@@ -62,7 +63,7 @@ const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles",
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: Device) => hex(d.vid) + ":" + hex(d.pid)
 
-export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) {
+export function Onboarding({ demo, help, request }: { demo: boolean; help: () => void; request: (ids: string) => void }) {
   const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
   const [draft, setDraft] = useState<{ profile: unknown; packet: string }>()
   const [selection, setSelection] = useState<LabSelection>()
@@ -222,12 +223,16 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
   return (
     <div className="bh-stack">
       <div className="bh-bar">
-        <p className="mr-auto">
+        <p className="mr-auto min-w-0 flex-1 basis-52">
           {state.active
             ? t("核对读数后，再把设备加入监测。")
             : t("已支持的设备会自动出现在总览中。这里用于接入新设备。")}
         </p>
         {!demo && !state.active && <UsbSetup />}
+        <Button size="sm" variant="secondary" onPress={() => request(state.active ? id(state) : "")}>
+          <MessageSquarePlus size={15} />
+          {t("申请设备支持")}
+        </Button>
         <Button size="sm" variant="ghost" onPress={help}>
           <BookOpen size={15} />
           {t("使用帮助")}
@@ -324,6 +329,13 @@ export function Onboarding({ demo, help }: { demo: boolean; help: () => void }) 
                         {d.ambiguous && <> · {t("请先拔掉另一个同型号接收器")}</>}
                       </p>
                     </div>
+                    <Tooltip delay={400}>
+                      <Button size="sm" variant="ghost" isIconOnly aria-label={t("申请设备支持") + " · " + d.name}
+                        onPress={() => request(id(d))}>
+                        <MessageSquarePlus size={16} />
+                      </Button>
+                      <Tooltip.Content>{t("申请设备支持")}</Tooltip.Content>
+                    </Tooltip>
                     <Button
                       size="sm"
                       isDisabled={blocked || !!state.pending || d.ambiguous}

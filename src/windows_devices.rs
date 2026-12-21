@@ -27,6 +27,15 @@ use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUnini
 
 pub(crate) use generic::hid_lengths;
 
+/// Local chooser only. Do not forward PnP paths, addresses or container IDs.
+pub(crate) fn bluetooth_request_names() -> Vec<String> {
+    bluetooth::enumerate(&mut bluetooth::Receivers::default())
+        .into_values()
+        .map(|g| g.name)
+        .filter(|name| !name.trim().is_empty())
+        .collect()
+}
+
 pub fn scan() -> Vec<Device> {
     poll(false).0
 }

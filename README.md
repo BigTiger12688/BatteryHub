@@ -5,7 +5,8 @@
 <p align="center">
   <a href="https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell"><strong>🧩 Community profiles</strong></a> ·
   <a href="https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell">Share a profile</a> ·
-  <a href="docs/custom-devices.en.md">Custom device guide</a>
+  <a href="docs/custom-devices.en.md">Custom device guide</a> ·
+  <a href="https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml"><strong>➕ Request device support</strong></a>
 </p>
 
 <p align="center">
@@ -149,7 +150,7 @@ In Settings → Low battery alert, choose a threshold or Fully charged, then cli
 | 🌐 Languages | [简体中文](docs/help.md) · [繁體中文](docs/help.zh-TW.md) · [Language packs](src/lang/README.en.md) |
 | 🧰 Device profiles | [Custom devices](docs/custom-devices.en.md) · [Feature example](docs/custom-device.example.json) · [Input example](docs/custom-device.input.json) · [Client skill](skills/batteryhub/SKILL.en.md) |
 | 🛠️ Development | [Build, CLI and diagnostics](docs/development.en.md) · [Local data and privacy](docs/development.en.md#local-data-and-privacy) · [Updates](docs/update.en.md) |
-| 💬 Feedback | [Report a problem or request a device](https://github.com/BigTiger12688/BatteryHub/issues) · [BigTiger](https://ibigtiger.com/) |
+| 💬 Feedback | [Device requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [Report a problem](https://github.com/BigTiger12688/BatteryHub/issues) · [BigTiger](https://ibigtiger.com/) |
 
 ## 🙏 Credits and license
 

@@ -334,6 +334,9 @@ export function Overview({ snap, inspect }: { snap: Snapshot; inspect: (key: str
           <p className="text-muted text-sm">
             {filter === "all" && !query ? t("唤醒设备，检查连接后刷新。") : t("试试其他筛选条件。")}
           </p>
+          {!snap.polling && filter === "all" && !query && (
+            <Button variant="secondary" onPress={() => void action("support")}>{t("申请设备支持")}</Button>
+          )}
           {(filter !== "all" || query) && (
             <Button
               variant="secondary"
