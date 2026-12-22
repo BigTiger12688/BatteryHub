@@ -1,17 +1,41 @@
 # BatteryHub · Downloads / 下载统计
 
-| Channel / 渠道 | Installer / 安装包 | Portable / 便携版 | Total / 合计 |
-| --- | ---: | ---: | ---: |
-| GitHub Releases | 141 | 134 | 275 |
-| Cloudflare R2 | 6 | 3 | 9 |
-| **Total / 总计** | 147 | 137 | 284 |
+**239 downloads / 次下载**　 · 　6 releases / 个正式版　 · 　2026-12-22 UTC
 
-UTC · 2026-12-22 · [Releases](https://github.com/BigTiger12688/BatteryHub/releases) · [Workflow](https://github.com/BigTiger12688/BatteryHub/actions/workflows/download-stats.yml)
+![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
-只统计正式版 Windows 安装包和便携版。GitHub 使用发行附件下载计数，R2 从 2026-12-22 起统计更新域名上的 GET 200 请求（包含缓存命中）。不含校验、签名、设备库、源码或 R2 分段响应。
+## Releases / 各版本下载量
 
-数字可能包含自动更新、重复下载及发布验证请求。Cloudflare 统计可能采样，分段下载可能漏计。下载次数无法代表独立用户或完成安装的人数。
+| Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 5 | 2 | 5 | 2 | 7 |
+| [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 143 | 1 | 72 | 72 | 144 |
+| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 63 | 0 | 21 | 42 | 63 |
+| [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 8 | 0 | 5 | 3 | 8 |
+| [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
+| [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 8 | 0 | 4 | 4 | 8 |
+| **Total / 合计** | **236** | **3** | **113** | **126** | **239** |
 
-Stable Windows packages only. GitHub uses release asset counts. R2 counts GET 200 responses on the update domain since 2026-12-22 UTC, including cache hits. Checksums, signatures, device libraries, source archives and R2 range responses are excluded.
+## Daily activity / 每日下载量
 
-Updates, retries and release verification may count. Cloudflare may sample requests and range downloads may be missed. Counts do not measure unique users or completed installations.
+[Daily CSV / 每日分版本明细](daily.csv) · [JSON](counts.json) · [Refresh history / 更新记录](https://github.com/BigTiger12688/BatteryHub/actions/workflows/download-stats.yml)
+
+| Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-22 * | 148 | 3 | 77 | 74 | 151 |
+
+GitHub reports cumulative asset counts. Daily changes use the UTC date observed. * indicates partial coverage. The current day is still in progress.
+
+GitHub 按 UTC 采集日记录附件累计值的变化，跨日时可能有偏差。星号表示部分数据，今日仍在更新。
+
+**88 earlier GitHub downloads / 早期 GitHub 下载** · Included in release totals only. 首次统计前无法确定日期的下载只计入版本合计。
+
+## Exclusions / 已排除的自动验证
+
+| Source / 来源 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Workflow checks / 验证记录](checks.json) | 39 | 6 | 34 | 11 | 45 |
+
+Only stable Windows installers and portable ZIPs count. Verified publishing, mirror and Store checks are deducted by file. Cloudflare R2 uses GET 200 responses since 2026-12-22 UTC. Sampling, retries and range requests can affect totals.
+
+仅统计正式版安装包和便携版。按工作流记录扣除发布同步、镜像回读和商店部署验证。R2 从 2026-12-22 UTC 起统计 GET 200，采样、重试及分段下载可能造成偏差。手动下载和自动更新可能计入，次数不等于独立用户数。
