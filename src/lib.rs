@@ -89,6 +89,9 @@ pub struct Device {
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
     pub replayed: bool,
+    /// Physical HID product, independent of the logical model or slot ID.
+    #[serde(skip)]
+    pub input_id: Option<(u16, u16)>,
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
@@ -115,6 +118,7 @@ impl Default for Device {
             asleep: false,
             cached_at: None,
             replayed: false,
+            input_id: None,
             connected: true,
             millivolts: 0,
             grace_sec: 0,
@@ -125,6 +129,7 @@ impl Default for Device {
     }
 }
 pub mod account;
+pub mod activity;
 pub mod alerts;
 pub mod assist;
 pub mod hid;
@@ -135,6 +140,12 @@ pub mod windows_devices;
 pub mod monitor;
 
 impl Device {
+    pub(crate) fn with_product(mut self, id: (u16, u16)) -> Self {
+        if matches!(self.kind.as_str(), "mouse" | "keyboard") {
+            self.input_id = Some(id);
+        }
+        self
+    }
     /// The public JSON feed must never advertise an ordinal rank as a real percentage.
     /// Internal snapshots and persisted device records keep it for sorting and the tray.
     pub fn external_reading(&self) -> serde_json::Value {

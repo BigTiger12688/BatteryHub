@@ -81,13 +81,14 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
         }
         paths.insert(c.path().to_string_lossy().to_ascii_lowercase(), id);
     }
-    if !paths.values().all(|v| skip.contains(v))
-        && let Some(nodes) = Devices::present(Some(&GUID_DEVINTERFACE_HID))
-    {
+    let mut inputs = crate::activity::Inventory::default();
+    if let Some(nodes) = Devices::present(Some(&GUID_DEVINTERFACE_HID)) {
         let mut groups: BTreeMap<String, Vec<Product>> = BTreeMap::new();
         for (path, node) in nodes.interfaces(GUID_DEVINTERFACE_HID) {
-            if let Some(id) = paths.get(&path.to_ascii_lowercase()) {
-                let group = node.container(&path);
+            let id = paths.get(&path.to_ascii_lowercase());
+            let group = node.container(&path);
+            inputs.add(&path, &group, id.copied());
+            if let Some(id) = id {
                 // The all-zero root computer is shared by unrelated peripherals.
                 if group != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}" {
                     groups.entry(group).or_default().push(*id);
@@ -100,6 +101,7 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
             }
         }
     }
+    inputs.install();
     skip
 }
 pub(super) fn inventory(api: &HidApi) -> BTreeSet<Product> {

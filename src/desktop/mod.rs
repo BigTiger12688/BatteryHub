@@ -151,9 +151,15 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut wake = batteryhub::idle::WakeScan::default();
         let mut watch_input = false;
         while !rt.stopped.load(Ordering::Acquire) {
-            if watch_input && wake.resumed() {
-                // Give the radio time to settle. The ordinary drivers, not
-                // the input event, decide whether any device is now online.
+            let recovered = feed == Feed::Standard
+                && batteryhub::activity::changed()
+                && rt.guard().reconcile_activity();
+            if recovered {
+                present(&app);
+            }
+            if watch_input && (wake.resumed() || recovered) {
+                // Global idle/resume is only a retry hint. Per-device activity
+                // can restore a link even when the PC was never idle.
                 next = next.min(Instant::now() + Duration::from_millis(400));
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
@@ -199,6 +205,8 @@ fn poller(app: AppHandle, feed: Feed) {
                     watch_input = m.needs_wake_scan();
                     let seconds = if m.needs_confirmation(feed) {
                         2
+                    } else if m.needs_link_retry() {
+                        m.settings.interval.min(15)
                     } else {
                         m.settings.interval
                     };
@@ -568,6 +576,13 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
     Ok(Value::Null)
 }
 
+// Tao otherwise registers its own foreground-only Raw Input target.
+// WebView2 still gets normal keyboard and mouse messages. Only our control
+// window needs device-level notifications (including while minimized).
+fn desktop_builder() -> tauri::Builder<tauri::Wry> {
+    tauri::Builder::default().device_event_filter(tauri::DeviceEventFilter::Always)
+}
+
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     let elevate = !demo && platform::elevation::should_relaunch(tray)?;
     if platform::active(demo, tray, launch_history) {
@@ -590,7 +605,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         idle: Mutex::default(),
         launch_history,
     };
-    tauri::Builder::default()
+    desktop_builder()
         .manage(rt)
         .invoke_handler(tauri::generate_handler![
             snapshot,

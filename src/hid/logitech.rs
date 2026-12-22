@@ -553,7 +553,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 }
             }
             super::voltage_charge::apply(&mut d, pid);
-            if tx.send(d).is_err() {
+            if tx.send(d.with_product((0x046D, pid))).is_err() {
                 return;
             }
         }

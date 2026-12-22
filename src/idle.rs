@@ -117,7 +117,7 @@ impl Watcher {
     }
 }
 
-fn container(key: &str) -> Option<String> {
+pub(crate) fn container(key: &str) -> Option<String> {
     let id = key.strip_prefix("bt:{")?.strip_suffix('}')?;
     if id.len() != 36
         || !id.bytes().enumerate().all(|(i, b)| {

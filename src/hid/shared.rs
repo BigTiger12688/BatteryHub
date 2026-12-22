@@ -242,12 +242,16 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             };
             let name = slot_name(v, p, kind, &product(c, ""), model, tries > 0);
             if tx
-                .send(level.device(
-                    format!("rongyuan:{v:04X}:{p:04X}:{kind}:{path}"),
-                    &name,
-                    kind,
-                    false,
-                ))
+                .send(
+                    level
+                        .device(
+                            format!("rongyuan:{v:04X}:{p:04X}:{kind}:{path}"),
+                            &name,
+                            kind,
+                            false,
+                        )
+                        .with_product((v, p)),
+                )
                 .is_err()
             {
                 return;

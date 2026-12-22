@@ -319,6 +319,9 @@ pub struct Monitor {
     // never count as confirmation that a previously active device went away.
     checking: [BTreeMap<String, i64>; 3],
     observed_inputs: HashSet<String>,
+    // Fast retries are only warranted after conflicting activity and link
+    // reports, not for every keyboard that sends battery levels infrequently.
+    link_retries: HashSet<String>,
     catalog_dirty: bool,
     alerts: Alerts,
     dirty: bool,
@@ -525,6 +528,12 @@ impl Monitor {
                 .retain(|key, _| Feed::of(key) != feed || retain.iter().any(|d| d.key == *key));
         }
         self.devices = retain;
+        if feed == Feed::Standard {
+            self.link_retries.retain(|key| replayed.contains(key));
+        }
+        if matches!(feed, Feed::Standard | Feed::Custom) {
+            self.apply_activity(&crate::activity::active(&self.devices));
+        }
         self.sort();
         let changed = before != self.devices;
         if !changed
@@ -591,6 +600,45 @@ impl Monitor {
         alerts
     }
 
+    // An input confirms a link only. A previously cached percentage must
+    // never contribute to history, alerts or the tray minimum as a result.
+    fn apply_activity(&mut self, active: &HashSet<String>) -> bool {
+        let mut changed = false;
+        for d in &mut self.devices {
+            if !active.contains(&d.key) || d.live() {
+                continue;
+            }
+            if d.connected && !d.asleep {
+                continue;
+            }
+            if Feed::of(&d.key) == Feed::Standard {
+                self.link_retries.insert(d.key.clone());
+            }
+            d.connected = true;
+            d.asleep = false;
+            d.detail.clear();
+            d.charging = false;
+            d.millivolts = 0;
+            d.batteries.clear();
+            if d.cached_at.is_none() {
+                d.percent = -1;
+                d.level.clear();
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn reconcile_activity(&mut self) -> bool {
+        if self.demo || !self.apply_activity(&crate::activity::active(&self.devices)) {
+            return false;
+        }
+        self.sort();
+        self.catalog_dirty = true;
+        self.persist(false);
+        true
+    }
+
     pub fn needs_confirmation(&self, feed: Feed) -> bool {
         !self.checking[feed as usize].is_empty()
     }
@@ -600,6 +648,10 @@ impl Monitor {
     pub fn needs_wake_scan(&self) -> bool {
         self.visible()
             .any(|d| !d.live() && self.observed_inputs.contains(&d.key))
+    }
+
+    pub fn needs_link_retry(&self) -> bool {
+        self.visible().any(|d| self.link_retries.contains(&d.key))
     }
 
     pub fn minimum(&self) -> Option<i32> {
@@ -743,6 +795,59 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_confirms_only_the_link_until_a_fresh_report() {
+        let mut m = Monitor::default();
+        let mut mouse = Device {
+            key: "mouse".into(),
+            kind: "mouse".into(),
+            percent: 5,
+            charging: true,
+            millivolts: 3600,
+            ..Default::default()
+        };
+        m.accept(vec![mouse.clone()], 100);
+        mouse.connected = false;
+        m.accept(vec![mouse.clone()], 160);
+        m.accept(vec![mouse.clone()], 162);
+        assert!(!m.devices[0].connected);
+        let keys = HashSet::from([mouse.key.clone()]);
+        assert!(m.apply_activity(&keys));
+        assert!(m.needs_link_retry());
+        assert!(!m.apply_activity(&keys));
+        assert_eq!(m.minimum(), None);
+        let d = &m.devices[0];
+        assert!(d.connected && !d.charging && !d.live() && !d.asleep);
+        assert_eq!((d.percent, d.cached_at, d.millivolts), (5, Some(100), 0));
+        m.accept(vec![mouse.clone()], 180);
+        m.accept(vec![mouse.clone()], 182);
+        assert!(!m.devices[0].connected);
+        mouse.connected = true;
+        mouse.percent = 61;
+        m.accept(vec![mouse], 190);
+        assert_eq!(m.minimum(), Some(61));
+        assert!(!m.needs_link_retry());
+        assert!(!m.apply_activity(&keys));
+    }
+
+    #[test]
+    fn input_does_not_create_a_reading_on_a_cold_start() {
+        let mut m = Monitor::default();
+        m.accept(
+            vec![Device {
+                key: "kbd".into(),
+                kind: "keyboard".into(),
+                connected: false,
+                percent: 0,
+                ..Default::default()
+            }],
+            100,
+        );
+        assert!(m.apply_activity(&HashSet::from(["kbd".into()])));
+        assert_eq!(m.minimum(), None);
+        assert_eq!(m.devices[0].percent, -1);
+    }
 
     #[test]
     fn link_confirmation_is_per_device_and_does_not_confuse_input_with_recovery() {

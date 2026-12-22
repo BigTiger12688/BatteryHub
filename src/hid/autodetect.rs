@@ -280,7 +280,10 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         }
         if !log.due(id, f) {
             if let Some(d) = log.last.get(&id) {
-                let _ = tx.send(d.clone());
+                let _ = tx.send(Device {
+                    replayed: true,
+                    ..d.clone()
+                });
             }
             continue;
         }
@@ -319,6 +322,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             kind,
             false,
         );
+        device = device.with_product(id);
         device.detail = format!("Auto-detected ({f})");
         if f == "evision" {
             log.last.insert(id, device.clone());

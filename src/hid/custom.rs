@@ -196,6 +196,7 @@ impl Profile {
         let mut device = Device {
             key: format!("custom:{id}"),
             kind: self.kind.clone(),
+            input_id: Some(self.ids()),
             icon: self.icon,
             name: self.name.trim().into(),
             via: self.via().into(),
@@ -404,6 +405,7 @@ impl Record {
             key: format!("custom:{}", self.id),
             name: self.profile.name.trim().into(),
             kind: self.profile.kind.clone(),
+            input_id: Some(self.profile.ids()),
             icon: self.profile.icon,
             via: self.profile.via().into(),
             batteries: self.profile.layout().offline_batteries(),

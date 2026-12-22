@@ -93,7 +93,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             seen.insert(id);
             safety::detected(vid, pid);
             s.key = format!("ajazz:{vid:04X}:{pid:04X}");
-            if tx.send(s).is_err() {
+            if tx.send(s.with_product((vid, pid))).is_err() {
                 return;
             }
         }

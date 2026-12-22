@@ -723,6 +723,7 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
         let Some((s, compx)) = family_device(api, id, &mut all) else {
             continue;
         };
+        let s = s.with_product(id);
         if !compx {
             let _ = tx.send(s);
         } else if !s.connected {
@@ -800,7 +801,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     if m.protocol == Vaxee {
         device.grace_sec = 1800;
         if let Ok(mut last) = VAXEE.lock() {
-            last.insert(pid, device.clone());
+            last.insert(pid, device.clone().with_product((info.vendor_id(), pid)));
         }
     }
     if m.protocol == BitMouse && pid == 0x124C {

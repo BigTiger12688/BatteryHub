@@ -287,6 +287,144 @@ unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
     unsafe { DefWindowProcW(hwnd, msg, w, l) }
 }
 
+// Raw Input registrations are process-wide. Leave any existing owner alone.
+fn register_activity(window: HWND) {
+    use windows_sys::Win32::UI::Input::*;
+    let size = size_of::<RAWINPUTDEVICE>() as u32;
+    let mut slots = [RAWINPUTDEVICE::default(); 32];
+    let mut count = slots.len() as u32;
+    // SAFETY: slots and registration live for the calls. window is the
+    // control window on this thread and remains valid until the pump ends.
+    unsafe {
+        let n = GetRegisteredRawInputDevices(slots.as_mut_ptr(), &mut count, size);
+        let Some(existing) = slots.get(..n as usize) else {
+            return;
+        };
+        for usage in [2, 6] {
+            if existing
+                .iter()
+                .any(|r| r.usUsagePage == 1 && (r.usUsage == 0 || r.usUsage == usage))
+            {
+                continue;
+            }
+            let registration = RAWINPUTDEVICE {
+                usUsagePage: 1,
+                usUsage: usage,
+                dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
+                hwndTarget: window,
+            };
+            RegisterRawInputDevices(&registration, 1, size);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a physical mouse and recent mouse movement"]
+fn physical_mouse_activity_restores_only_a_cached_link() {
+    let _app = super::desktop_builder()
+        .any_thread()
+        .build(tauri::generate_context!())
+        .unwrap();
+    let mut m = Monitor::default();
+    let devices = batteryhub::scan_slow();
+    let mut mouse = devices
+        .into_iter()
+        .find(|d| d.kind == "mouse" && d.input_id.is_some())
+        .expect("connect a supported HID mouse");
+    eprintln!(
+        "Mouse {} connected={} live={} percent={}",
+        mouse.name,
+        mouse.connected,
+        mouse.live(),
+        mouse.percent
+    );
+    let last = mouse.live().then_some(mouse.percent);
+    m.accept(vec![mouse.clone()], 100);
+    mouse.connected = false;
+    m.accept(vec![mouse.clone()], 160);
+    m.accept(vec![mouse.clone()], 162);
+    assert!(!m.devices[0].connected);
+    let mut sources = batteryhub::activity::Sources::default();
+    // SAFETY: use a local, invisible static window for this test's input pump.
+    unsafe {
+        let w = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!w.is_null());
+        register_activity(w);
+        let mut msg = MSG::default();
+        let end = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < end && !m.devices[0].connected {
+            while PeekMessageW(&mut msg, w, 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_INPUT {
+                    sources.observe(msg.lParam);
+                }
+                DispatchMessageW(&msg);
+            }
+            if batteryhub::activity::changed() {
+                m.reconcile_activity();
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            m.devices[0].connected,
+            "no physical mouse input during the test"
+        );
+        // Repeat explicit negative reports during real input. Do not send
+        // any simulated input or interfere with the physical receiver.
+        let mut rounds = 0;
+        let mut elapsed = 163;
+        let end = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < end && rounds < 20 {
+            while PeekMessageW(&mut msg, w, 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_INPUT {
+                    sources.observe(msg.lParam);
+                }
+                DispatchMessageW(&msg);
+            }
+            if batteryhub::activity::changed() {
+                let mut probe = Monitor::default();
+                probe.accept(vec![mouse.clone()], 100);
+                if probe.devices[0].connected {
+                    for _ in 0..2 {
+                        elapsed += 3;
+                        assert!(m.accept(vec![mouse.clone()], elapsed).is_empty());
+                        assert!(
+                            m.devices[0].connected && !m.devices[0].asleep && !m.devices[0].live()
+                        );
+                        assert_eq!(m.minimum(), None);
+                    }
+                    rounds += 1;
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        eprintln!(
+            "Matched activity rounds={rounds}, simulated negative reports={}",
+            rounds * 2
+        );
+        DestroyWindow(w);
+        assert_eq!(rounds, 20);
+    }
+    let d = &m.devices[0];
+    assert!(d.connected && !d.live() && !d.charging);
+    if let Some(level) = last {
+        assert_eq!((d.percent, d.cached_at), (level, Some(100)));
+    }
+    assert_eq!(m.minimum(), None);
+}
+
 pub(super) fn listen(app: AppHandle, demo: bool) {
     thread::spawn(move || unsafe {
         let name = wide(class(demo));
@@ -324,8 +462,19 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                 ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, null_mut());
             }
         }
+        let mut sources = batteryhub::activity::Sources::default();
+        if !demo {
+            register_activity(window);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if !demo && msg.hwnd == window {
+                match msg.message {
+                    WM_INPUT => sources.observe(msg.lParam),
+                    WM_INPUT_DEVICE_CHANGE => sources.remove(msg.lParam as usize),
+                    _ => {}
+                }
+            }
             match msg.message {
                 EXIT => {
                     tray_action(&app, "exit");

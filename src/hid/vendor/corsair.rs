@@ -185,7 +185,10 @@ pub(in crate::hid) fn poll_receivers(api: &HidApi, tx: &Sender<Device>) {
             }
             if let Some(device) = bragi.read(target, info) {
                 seen.insert(pid);
-                if tx.send(device).is_err() {
+                if tx
+                    .send(device.with_product((info.vendor_id(), pid)))
+                    .is_err()
+                {
                     return;
                 }
             }

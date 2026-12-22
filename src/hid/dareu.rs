@@ -150,7 +150,7 @@ pub(super) fn poll(api: &HidApi, tx: &mpsc::Sender<Device>) {
         };
         if pid == 0x22 {
             if let Some(d) = f.a84() {
-                let _ = tx.send(d);
+                let _ = tx.send(d.with_product((info.vendor_id(), info.product_id())));
             }
             continue;
         }
@@ -172,7 +172,10 @@ pub(super) fn poll(api: &HidApi, tx: &mpsc::Sender<Device>) {
                 && let Some(d) = device(pid, product, slot, &r)
             {
                 wired |= pid == 0x46;
-                if tx.send(d).is_err() {
+                if tx
+                    .send(d.with_product((info.vendor_id(), info.product_id())))
+                    .is_err()
+                {
                     return;
                 }
             }

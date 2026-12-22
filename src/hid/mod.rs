@@ -254,7 +254,9 @@ fn poll(tx: mpsc::Sender<Device>) {
         if !blocked(info)
             && (matched(info.vendor_id(), info.product_id()) || keychron::candidate(info))
             && let Some(device) = single(&api, info)
-            && tx.send(device).is_err()
+            && tx
+                .send(device.with_product((info.vendor_id(), info.product_id())))
+                .is_err()
         {
             return;
         }
@@ -270,7 +272,9 @@ fn poll(tx: mpsc::Sender<Device>) {
         if !blocked(info)
             && rapoo::matched(info.vendor_id(), info.product_id())
             && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
-            && tx.send(d).is_err()
+            && tx
+                .send(d.with_product((info.vendor_id(), info.product_id())))
+                .is_err()
         {
             return;
         }

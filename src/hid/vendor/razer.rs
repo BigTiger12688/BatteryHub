@@ -239,7 +239,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                         ),
                     });
                 if let Some(s) = child(&d, tid, target, active, name)
-                    && tx.send(s).is_err()
+                    && tx.send(s.with_product((info.vendor_id(), pid))).is_err()
                 {
                     return;
                 }
@@ -248,7 +248,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         }
         if let Some(s) = peripheral(&d, info) {
             seen.insert(pid);
-            if tx.send(s).is_err() {
+            if tx.send(s.with_product((info.vendor_id(), pid))).is_err() {
                 return;
             }
             if keyboard_tid(pid) == Some(0x9f) && !other_mouse {
@@ -258,7 +258,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                     };
                     if m.connected {
                         m.key.push_str(&format!(":{tid:02x}"));
-                        if tx.send(m).is_err() {
+                        if tx.send(m.with_product((info.vendor_id(), pid))).is_err() {
                             return;
                         }
                     }
