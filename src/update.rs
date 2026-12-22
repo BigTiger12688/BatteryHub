@@ -728,6 +728,33 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
+    // An opt-in end-to-end check for maintainers. It never writes an
+    // installer to disk or invokes setup, even for a newer release.
+    #[test]
+    #[ignore = "Downloads the public signed installer into memory over WinHTTP"]
+    fn live_signed_download() {
+        let public = key().unwrap();
+        let check = |source: Source| {
+            let index = source.index(false).unwrap().expect("missing app index");
+            let release = from_index(&index, false, &public).expect("invalid app index");
+            let name = installer(&release.version).unwrap();
+            let proof = release.proof.unwrap();
+            let digest = proof.digest(&public, &name).unwrap();
+            let (host, path, redirect) = source.endpoint("software", &release.tag, &name);
+            let mut bytes = get(host, &path, proof.size, redirect).unwrap().unwrap();
+            assert!(valid_setup(&bytes, proof.size, &digest));
+            bytes.truncate(bytes.len() / 2);
+            assert!(transfer(host, &path, proof.size, redirect, &mut bytes).unwrap());
+            assert!(valid_setup(&bytes, proof.size, &digest));
+            println!("{host}: {} ({} bytes)", release.tag, proof.size);
+            (release.tag, digest)
+        };
+        let github = check(Source::GitHub);
+        if std::env::var("BATTERYHUB_TEST_R2").as_deref() == Ok("1") {
+            assert_eq!(check(Source::R2), github);
+        }
+    }
+
     #[test]
     fn static_index_binds_versions_to_signed_file_names() {
         let signer = SigningKey::from_bytes(&[13; 32]);

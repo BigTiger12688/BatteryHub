@@ -86,3 +86,5 @@ cargo test --locked --lib -- hid::custom::catalog:: update::
 2. 在 R2 概览中[创建 API 令牌](https://developers.cloudflare.com/r2/api/tokens/)，权限为「对象读和写」，仅授权该桶。将 S3 的 Access Key ID 和 Secret Access Key 分别保存到 GitHub 仓库的 Actions Secrets `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。将 Cloudflare 账户 ID 保存到 Actions 变量 `R2_ACCOUNT_ID`。如另取桶名，增加变量 `R2_BUCKET_NAME`。签名私钥始终保留在本地。
 3. 在主仓库发布已经签名的 GitHub Release 时，[同步工作流](../.github/workflows/sync-updates.yml)会验证附件、更新 GitHub 静态清单，再上传到 R2。各文件从自定义域名回读并通过校验后，才替换对应的 R2 清单。设备库使用 `device-library-v{序号}` 标签，发布时标记为非正式版本，避免占用软件的最新发布入口。
 4. 首次配置或重试时，在 Actions 中选择同步工作流，点击 Run workflow，分支选 `main`。标签留空同步最新正式软件，设备库需填已发布的完整标签。若其他工作流用 `GITHUB_TOKEN` 发布，请从主分支工作流显式调用本工作流，传入 `tag` 及对应 Secrets。
+
+在 Windows 上运行 `cargo test --locked --lib update::tests::live_signed_download -- --ignored --nocapture` 可实测 GitHub 清单、签名、安装包下载及中断恢复。R2 配好后，在同一个 PowerShell 窗口先执行 `$env:BATTERYHUB_TEST_R2 = '1'` 即可同时核对两个渠道。测试仅在内存中校验文件。

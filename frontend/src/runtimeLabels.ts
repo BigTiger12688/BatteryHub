@@ -208,6 +208,8 @@ export const runtimeLabels: Record<string, string> = {
   "拒绝非 GitHub 发布资源的重定向。": "Blocked a redirect outside GitHub release assets.",
   "GitHub 返回 HTTP {status}。": "GitHub returned HTTP {status}.",
   "更新下载超时。": "The update download timed out.",
+  "下载范围无效。": "The server returned an invalid download range.",
+  "同一版本的更新文件不一致。": "The same app version has conflicting update files.",
   "下载内容超过允许的大小。": "The download exceeds the size limit.",
 
   "设备库缺少版本号。": "The device library version is missing.",
