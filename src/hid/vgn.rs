@@ -162,11 +162,96 @@ pub(super) fn valid_da_reply(r: &[u8], command: u8) -> bool {
     r.len() >= 17 && r.starts_with(&[8, command, 0]) && sum(&r[..17]) == 0x55
 }
 
-pub(super) fn online(r: &[u8]) -> Option<bool> {
+fn online(r: &[u8]) -> Option<bool> {
     if !valid_da_reply(r, 3) || r[5] == 0 || r[6] > 1 {
         return None;
     }
     Some(r[6] != 0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DaLink {
+    Online,
+    Offline,
+    NoReply,
+    Unconfirmed,
+}
+
+impl DaLink {
+    // Some receivers never implement the optional link command. Once a
+    // negative reply arrives, don't trust a potentially cached battery.
+    pub(super) fn allows_battery(self) -> bool {
+        matches!(self, Self::Online | Self::NoReply)
+    }
+}
+
+fn confirm_link(mut probe: impl FnMut(u64) -> Option<bool>) -> DaLink {
+    match probe(0) {
+        Some(true) => return DaLink::Online,
+        None => return DaLink::NoReply,
+        Some(false) => {}
+    }
+    // The first status after waking can still describe the sleeping radio.
+    // Recheck within this poll instead of waiting for the next minute.
+    let mut confirmed = false;
+    for delay in [120, 320] {
+        match probe(delay) {
+            Some(true) => return DaLink::Online,
+            Some(false) => confirmed = true,
+            None => {}
+        }
+    }
+    if confirmed {
+        DaLink::Offline
+    } else {
+        DaLink::Unconfirmed
+    }
+}
+
+pub(super) fn da_link(d: &HidDevice, timeout_ms: u64) -> DaLink {
+    confirm_link(|delay| {
+        if delay > 0 {
+            thread::sleep(Duration::from_millis(delay));
+        }
+        let timeout = if delay == 0 {
+            timeout_ms
+        } else {
+            timeout_ms.min(250)
+        };
+        query(d, &da_request(3), timeout, online)
+    })
+}
+
+fn da_receiver(
+    key: String,
+    name: &str,
+    link: DaLink,
+    battery: impl FnOnce() -> Option<Reading>,
+) -> Option<Device> {
+    if link.allows_battery() {
+        if let Some(reading) = battery() {
+            return Some(reading.device(key, name, "mouse", false));
+        }
+        if link == DaLink::NoReply {
+            return None;
+        }
+    }
+    // A positive link with a missed level is still connected. Let the
+    // monitor attach a timestamped last reading without recording it again.
+    Some(Device {
+        key,
+        name: name.into(),
+        kind: "mouse".into(),
+        via: super::WIRELESS.into(),
+        connected: link != DaLink::Offline,
+        asleep: link == DaLink::Unconfirmed,
+        detail: if link == DaLink::Offline {
+            "接收器在线，未连接到鼠标。设备可能已休眠。".into()
+        } else {
+            String::new()
+        },
+        ..Device::default()
+    })
 }
 
 impl Family {
@@ -323,24 +408,18 @@ impl Model {
                 format!("{f:?}").to_ascii_lowercase()
             }
         );
-        // The FF02 mouse receiver explicitly reports the wireless link
-        // before the level. A missing reply alone is not a disconnect.
-        if self.receiver && f == Da && query(d, &da_request(3), 350, online) == Some(false) {
-            return Some(Device {
-                key,
-                name: display_name.into(),
-                kind: "mouse".into(),
-                via: super::WIRELESS.into(),
-                connected: false,
-                detail: "接收器在线，未连接到鼠标。设备可能已休眠。".into(),
-                ..Device::default()
-            });
+        let battery = || {
+            if matches!(f, Rongyuan | BeiyingFeature(_)) {
+                self.feature(d, &req, super::lengths(info)?.2)
+            } else {
+                query(d, &req, 1000, |r| f.decode(r))
+                    .or_else(|| query(d, &req, 900, |r| f.decode(r)))
+            }
+        };
+        if self.receiver && f == Da {
+            return da_receiver(key, display_name, da_link(d, 350), battery);
         }
-        let reading = if matches!(f, Rongyuan | BeiyingFeature(_)) {
-            self.feature(d, &req, super::lengths(info)?.2)
-        } else {
-            query(d, &req, 1000, |r| f.decode(r)).or_else(|| query(d, &req, 900, |r| f.decode(r)))
-        }?;
+        let reading = battery()?;
         let kind = match f {
             Tjx | Weisheng | Beiying | BeiyingFeature(_) | Rongyuan | ByKeyboard => "keyboard",
             _ => "mouse",
@@ -361,6 +440,108 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn da_link_rechecks_only_negative_reports_and_never_counts_timeouts() {
+        let up = Some(true);
+        let down = Some(false);
+        for (replies, expected) in [
+            (vec![up], DaLink::Online),
+            (vec![None], DaLink::NoReply),
+            (vec![down, up], DaLink::Online),
+            (vec![down, down, up], DaLink::Online),
+            (vec![down, None, up], DaLink::Online),
+            (vec![down, None, None], DaLink::Unconfirmed),
+            (vec![down, None, down], DaLink::Offline),
+            (vec![down, down, down], DaLink::Offline),
+        ] {
+            let mut script = replies.into_iter();
+            let mut elapsed = 0;
+            let actual = confirm_link(|delay| {
+                elapsed += delay;
+                script.next().expect("unexpected extra status request")
+            });
+            assert_eq!(actual, expected);
+            assert_eq!(script.len(), 0);
+            assert!(elapsed < 500);
+        }
+    }
+
+    #[test]
+    fn da_false_offline_recovers_in_one_poll_and_cached_levels_are_not_live() {
+        let key = "vgn:test:da";
+        let read = |link, pct: Option<u8>| {
+            da_receiver(key.into(), "Mouse", link, || {
+                assert!(link.allows_battery());
+                pct.and_then(|p| Reading::new(p, false))
+            })
+        };
+        let mut monitor = crate::monitor::Monitor::default();
+        let mut replies = [false, true].into_iter();
+        let recovered = confirm_link(|_| replies.next());
+        let now = 1_760_000_000;
+        monitor.accept(vec![read(recovered, Some(55)).unwrap()], now);
+        assert!(monitor.devices[0].live());
+        assert_eq!(monitor.tray_reading().0, Some(55));
+        for (i, link) in [DaLink::Online, DaLink::Unconfirmed, DaLink::Offline]
+            .into_iter()
+            .enumerate()
+        {
+            let t = now + (i as i64 + 1) * 60;
+            assert!(
+                monitor
+                    .accept(vec![read(link, None).unwrap()], t)
+                    .is_empty()
+            );
+            let row = &monitor.devices[0];
+            assert_eq!(row.connected, link != DaLink::Offline);
+            assert!(!row.asleep);
+            assert_eq!(
+                monitor.needs_confirmation(crate::monitor::Feed::Standard),
+                link == DaLink::Unconfirmed
+            );
+            assert_eq!(row.percent, 55);
+            assert_eq!(row.cached_at, Some(now));
+            assert!(!row.live());
+            assert_eq!(monitor.tray_reading().0, None);
+            assert_eq!(monitor.history.summary(row, t, 1).count, 1);
+        }
+        assert!(read(DaLink::NoReply, None).is_none());
+        assert!(read(DaLink::NoReply, Some(0)).unwrap().live());
+        monitor.accept(vec![read(DaLink::Online, Some(54)).unwrap()], now + 240);
+        assert_eq!(monitor.tray_reading().0, Some(54));
+    }
+
+    #[test]
+    #[ignore = "Requires an active, supported DA mouse and its USB receiver"]
+    fn attached_da_receiver() {
+        let api = super::super::HidApi::new().unwrap();
+        for info in api.device_list() {
+            let Some(m) = model(info.vendor_id(), info.product_id()) else {
+                continue;
+            };
+            if !m.receiver
+                || m.family != Da
+                || m.family.usage() != (info.usage_page(), info.usage())
+                || super::super::blocked(info)
+            {
+                continue;
+            }
+            let row = super::super::single(&api, info).expect("no receiver response");
+            println!(
+                "{} connected={} live={} percent={} mV={}",
+                row.name,
+                row.connected,
+                row.live(),
+                row.percent,
+                row.millivolts
+            );
+            assert!(row.live());
+            return;
+        }
+        panic!("no supported DA receiver found");
+    }
+
     #[test]
     fn f2_master_plus_sleeping_receiver() {
         let mut r = [8, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49];

@@ -320,12 +320,18 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
         Entry::Occupied(mut slot) => {
             let previous = slot.get_mut();
             let mut incoming = device;
-            if incoming.via == CABLE {
+            // A second collection can still have a live reading even when
+            // the first reported a sleeping or disconnected radio.
+            if incoming.connected
+                && (!previous.connected
+                    || incoming.via == CABLE
+                    || (previous.via != CABLE && !previous.live() && incoming.live()))
+            {
                 std::mem::swap(previous, &mut incoming);
             }
             // Some cables only report charging. The other endpoint still
             // carries the percentage for this same physical device.
-            if previous.percent < 0 && incoming.percent >= 0 {
+            if previous.percent < 0 && incoming.live() {
                 previous.percent = incoming.percent;
                 previous.level = incoming.level;
             }
@@ -361,6 +367,37 @@ pub fn dump() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_collection_wins_over_offline_or_stale_in_both_orders() {
+        let active = Device {
+            key: "mouse".into(),
+            via: WIRELESS.into(),
+            percent: 55,
+            ..Device::default()
+        };
+        for mut stale in [
+            Device {
+                connected: false,
+                ..Device::default()
+            },
+            Device {
+                asleep: true,
+                percent: 12,
+                ..Device::default()
+            },
+        ] {
+            stale.key = active.key.clone();
+            stale.via = WIRELESS.into();
+            for pair in [[active.clone(), stale.clone()], [stale, active.clone()]] {
+                let mut devices = BTreeMap::new();
+                for d in pair {
+                    combine(&mut devices, d);
+                }
+                assert_eq!(devices["mouse"], active);
+            }
+        }
+    }
 
     #[test]
     fn cable_plus_receiver_in_any_order() {

@@ -488,6 +488,37 @@ fn input_stamp() -> Option<u32> {
     Some(info.dwTime)
 }
 
+/// Session activity can request a scan, never prove which peripheral woke up.
+/// Don't keep rescheduling during continuous typing or pointer movement.
+#[derive(Default)]
+pub struct WakeScan {
+    last: Option<u32>,
+    last_scan: Option<Instant>,
+}
+
+impl WakeScan {
+    pub fn resumed(&mut self) -> bool {
+        self.observe(input_stamp(), Instant::now())
+    }
+
+    fn observe(&mut self, stamp: Option<u32>, now: Instant) -> bool {
+        let previous = std::mem::replace(&mut self.last, stamp);
+        let (Some(last), Some(current)) = (previous, stamp) else {
+            return false;
+        };
+        let gap = current.wrapping_sub(last);
+        if !(3_000..=i32::MAX as u32).contains(&gap)
+            || self
+                .last_scan
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(15))
+        {
+            return false;
+        }
+        self.last_scan = Some(now);
+        true
+    }
+}
+
 fn input_device(id: &str) -> Option<bool> {
     let mut matched = false;
     let list = Devices::present(Some(&GUID_DEVINTERFACE_HID))?;
@@ -636,6 +667,22 @@ fn disconnect(address: u64, cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_scan_only_triggers_on_resume_and_coalesces_activity() {
+        let mut watch = WakeScan::default();
+        let t = Instant::now();
+        assert!(!watch.observe(Some(1), t));
+        assert!(!watch.observe(Some(1), t));
+        assert!(!watch.observe(Some(999), t));
+        assert!(watch.observe(Some(4_800), t));
+        assert!(!watch.observe(Some(4_801), t));
+        assert!(!watch.observe(Some(9_000), t + Duration::from_secs(5)));
+        assert!(watch.observe(Some(22_000), t + Duration::from_secs(17)));
+        assert!(!watch.observe(None, t + Duration::from_secs(40)));
+        assert!(!watch.observe(Some(u32::MAX - 500), t + Duration::from_secs(41)));
+        assert!(watch.observe(Some(4_000), t + Duration::from_secs(46)));
+    }
 
     #[test]
     fn accepts_only_bluetooth_controller_containers_and_bluetooth_hid() {

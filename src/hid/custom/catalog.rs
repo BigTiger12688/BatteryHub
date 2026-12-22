@@ -261,7 +261,7 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
     }
 }
 
-pub(super) fn visible() -> Vec<Device> {
+pub(super) fn visible(started: Instant) -> Vec<Device> {
     let Ok(owned) = personal() else {
         return Vec::new();
     };
@@ -276,7 +276,11 @@ pub(super) fn visible() -> Vec<Device> {
                     && !owned.contains(&pair)
                     && !super::super::ignored(pair.0, pair.1)
                     && at.elapsed().as_secs() < u64::from(r.profile.interval_sec))
-                .then(|| device.clone())
+                .then(|| {
+                    let mut row = device.clone();
+                    row.replayed = *at != started;
+                    row
+                })
             })
             .collect())
     })

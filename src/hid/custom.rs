@@ -1034,14 +1034,16 @@ pub fn poll() -> Vec<Device> {
                     && let Some((t, d)) = s.cache.get(&r.id)
                     && t.elapsed().as_secs() < u64::from(r.profile.interval_sec)
                 {
-                    return d.clone();
+                    let mut row = d.clone();
+                    row.replayed = *t != started;
+                    return row;
                 }
                 r.offline()
             })
             .collect())
     })
     .unwrap_or_default();
-    rows.extend(catalog::visible());
+    rows.extend(catalog::visible(started));
     rows
 }
 

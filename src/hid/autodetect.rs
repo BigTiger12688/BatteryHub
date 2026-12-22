@@ -99,7 +99,7 @@ fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
     match family {
         "compx" => {
             let d = open()?;
-            if query(&d, &vgn::da_request(3), 400, vgn::online) == Some(false) {
+            if !vgn::da_link(&d, 400).allows_battery() {
                 return None;
             }
             query(&d, &vgn::da_request(4), 500, mice::compx_battery)

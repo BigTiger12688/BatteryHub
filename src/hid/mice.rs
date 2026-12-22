@@ -544,10 +544,11 @@ fn core_status(d: &HidDevice, proto: Core, len: u16, vid: u16, wired: bool) -> O
 }
 
 fn compx_status(d: &HidDevice) -> Option<Device> {
-    let online = query(d, &vgn::da_request(3), 500, vgn::online);
-    if online == Some(false) {
+    let link = vgn::da_link(d, 500);
+    if !link.allows_battery() {
         return Some(Device {
-            connected: false,
+            connected: link != vgn::DaLink::Offline,
+            asleep: link == vgn::DaLink::Unconfirmed,
             ..Device::default()
         });
     }
@@ -559,12 +560,7 @@ fn compx_status(d: &HidDevice) -> Option<Device> {
             ..Device::default()
         })
     });
-    battery.or_else(|| {
-        online.map(|_| Device {
-            asleep: true,
-            ..Device::default()
-        })
-    })
+    battery.or_else(|| (link == vgn::DaLink::Online).then(Device::default))
 }
 
 type Collection<'a> = (&'a DeviceInfo, (u16, u16, u16));
@@ -761,7 +757,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let value = match (m.protocol, usage) {
         (Compx, (0xFF02, 2)) if input >= 17 && output >= 17 => {
             let d = open()?;
-            if !m.wired && query(&d, &vgn::da_request(3), 500, vgn::online) == Some(false) {
+            if !m.wired && !vgn::da_link(&d, 500).allows_battery() {
                 return None;
             }
             query(&d, &vgn::da_request(4), 500, compx_battery)?

@@ -674,7 +674,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
         (Zenith | Chimera, (0xFF02, 2)) if (i, o) == (17, 17) && (vid == 0x3554 || iface == 1) => {
             let d = open()?;
-            if vid == 0x3554 && !query(&d, &vgn::da_request(3), 800, vgn::online)? {
+            if vid == 0x3554 && vgn::da_link(&d, 800) != vgn::DaLink::Online {
                 return None;
             }
             query(&d, &vgn::da_request(4), 800, |r| {

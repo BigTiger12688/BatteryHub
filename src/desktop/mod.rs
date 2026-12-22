@@ -148,7 +148,14 @@ fn poller(app: AppHandle, feed: Feed) {
         let rt = app.state::<Runtime>();
         let mut next = Instant::now();
         let mut revision = 0;
+        let mut wake = batteryhub::idle::WakeScan::default();
+        let mut watch_input = false;
         while !rt.stopped.load(Ordering::Acquire) {
+            if watch_input && wake.resumed() {
+                // Give the radio time to settle. The ordinary drivers, not
+                // the input event, decide whether any device is now online.
+                next = next.min(Instant::now() + Duration::from_millis(400));
+            }
             let tick = rt.refresh.load(Ordering::Relaxed);
             if tick == revision
                 && Instant::now() < next
@@ -160,6 +167,10 @@ fn poller(app: AppHandle, feed: Feed) {
             revision = tick;
             let start = Instant::now();
             if feed == Feed::Standard {
+                if !watch_input {
+                    wake = batteryhub::idle::WakeScan::default();
+                    wake.resumed();
+                }
                 rt.polling.store(true, Ordering::Relaxed);
                 let _ = app.emit("changed", ());
             }
@@ -184,7 +195,14 @@ fn poller(app: AppHandle, feed: Feed) {
             }
             next = match feed {
                 Feed::Standard => {
-                    Instant::now() + Duration::from_secs(rt.guard().settings.interval)
+                    let m = rt.guard();
+                    watch_input = m.needs_wake_scan();
+                    let seconds = if m.needs_confirmation(feed) {
+                        2
+                    } else {
+                        m.settings.interval
+                    };
+                    Instant::now() + Duration::from_secs(seconds)
                 }
                 Feed::Lark => start + batteryhub::hid::receiver_interval(),
                 Feed::Custom => batteryhub::hid::custom::next_due(start + Duration::from_secs(3)),

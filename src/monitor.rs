@@ -181,10 +181,10 @@ fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
 pub struct Cache(BTreeMap<String, (i64, Device)>);
 
 pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut seen = BTreeMap::<String, usize>::new();
+    let mut out = Vec::<Device>::new();
     for mut d in devices {
-        if d.key.is_empty() || !seen.insert(d.key.clone()) {
+        if d.key.is_empty() {
             continue;
         }
         if !(0..=100).contains(&d.percent) {
@@ -193,7 +193,15 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
         if d.name.trim().is_empty() {
             d.name = d.kind.clone()
         }
-        out.push(d);
+        if let Some(&i) = seen.get(&d.key) {
+            let rank = |row: &Device| (row.live(), row.connected, !row.asleep);
+            if rank(&d) > rank(&out[i]) {
+                out[i] = d;
+            }
+        } else {
+            seen.insert(d.key.clone(), out.len());
+            out.push(d);
+        }
     }
     out
 }
@@ -288,6 +296,10 @@ pub struct Monitor {
     pub error: Option<String>,
     dir: Option<PathBuf>,
     cache: [Cache; 3],
+    // Per poller and device. A different poller or a cached response must
+    // never count as confirmation that a previously active device went away.
+    checking: [BTreeMap<String, i64>; 3],
+    observed_inputs: HashSet<String>,
     catalog_dirty: bool,
     alerts: Alerts,
     dirty: bool,
@@ -400,20 +412,71 @@ impl Monitor {
 
     /// Each poller owns its own cache and history clock. A microphone heartbeat
     /// must never renew the grace period of a sleeping keyboard or gamepad.
-    pub fn receive(&mut self, feed: Feed, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
+    pub fn receive(
+        &mut self,
+        feed: Feed,
+        mut input: Vec<Device>,
+        now: i64,
+    ) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
+        }
+        let mut replayed = HashSet::new();
+        input.retain_mut(|d| {
+            if std::mem::take(&mut d.replayed) && self.devices.iter().any(|old| old.key == d.key) {
+                replayed.insert(d.key.clone());
+                return false;
+            }
+            true
+        });
+        if feed == Feed::Standard {
+            self.observed_inputs.extend(
+                input
+                    .iter()
+                    .filter(|d| matches!(d.kind.as_str(), "keyboard" | "mouse"))
+                    .map(|d| d.key.clone()),
+            );
         }
         let mut incoming = self.cache[feed as usize].update(input, now);
         let before = self.devices.clone();
         let mut retain = vec![];
+        let checking = &mut self.checking[feed as usize];
+        incoming.retain(|d| !replayed.contains(&d.key));
         for old in self.devices.drain(..) {
-            if Feed::of(&old.key) != feed {
+            if Feed::of(&old.key) != feed || replayed.contains(&old.key) {
                 retain.push(old);
                 continue;
             }
-            if !incoming.iter().any(|d| d.key == old.key) && feed != Feed::Custom {
-                incoming.push(disconnect(old));
+            let prior = checking.remove(&old.key);
+            let current = if let Some(row) = incoming.iter_mut().find(|d| d.key == old.key) {
+                row
+            } else if feed == Feed::Custom {
+                // Removed and disabled profiles should disappear immediately.
+                continue;
+            } else {
+                incoming.push(disconnect(old.clone()));
+                incoming.last_mut().unwrap()
+            };
+            if old.connected
+                && !old.asleep
+                && (!current.connected || current.asleep)
+                && prior.is_none_or(|since| now >= since && now - since < 2)
+            {
+                // Suppress a single transition, never manufacture a fresh
+                // level. Drop stale charging, component and driver messages.
+                checking.insert(old.key.clone(), prior.unwrap_or(now));
+                let mut pending = disconnect(old);
+                pending.connected = true;
+                pending.detail.clear();
+                pending.millivolts = 0;
+                pending.percent = -1;
+                pending.level.clear();
+                if let Some(last) = self.last.get(&pending.key)
+                    && last.time.is_some()
+                {
+                    last.restore(&mut pending);
+                }
+                *current = pending;
             }
         }
         for d in incoming {
@@ -459,7 +522,11 @@ impl Monitor {
         }
         self.catalog_dirty |= changed;
         let mut alerts = vec![];
-        for d in self.devices.iter().filter(|d| Feed::of(&d.key) == feed) {
+        for d in self
+            .devices
+            .iter()
+            .filter(|d| Feed::of(&d.key) == feed && !replayed.contains(&d.key))
+        {
             let p = self.settings.pref(&d.key);
             let levels = self.settings.display_levels(&d.key);
             let low_alerts = self.settings.low_alerts && p.levels != Some([0; 3]);
@@ -505,6 +572,17 @@ impl Monitor {
         alerts
     }
 
+    pub fn needs_confirmation(&self, feed: Feed) -> bool {
+        !self.checking[feed as usize].is_empty()
+    }
+
+    /// Stored offline devices from previous sessions shouldn't cause extra
+    /// scans. Only watch inputs seen by the standard poller this session.
+    pub fn needs_wake_scan(&self) -> bool {
+        self.visible()
+            .any(|d| !d.live() && self.observed_inputs.contains(&d.key))
+    }
+
     pub fn minimum(&self) -> Option<i32> {
         self.visible().filter(|d| d.live()).map(|d| d.percent).min()
     }
@@ -545,6 +623,7 @@ impl Monitor {
         }
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
+        self.observed_inputs.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
         true
@@ -555,6 +634,7 @@ impl Monitor {
                 (
                     !d.connected,
                     d.asleep,
+                    self.checking[Feed::of(&d.key) as usize].contains_key(&d.key),
                     self.settings.devices.get(&d.key).map_or(0, |p| p.order),
                 )
             };
@@ -644,6 +724,107 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_confirmation_is_per_device_and_does_not_confuse_input_with_recovery() {
+        let mut m = Monitor::default();
+        let now = 1_760_000_000;
+        let active = |kind: &str| Device {
+            kind: kind.into(),
+            key: kind.into(),
+            percent: 55,
+            charging: true,
+            ..Device::default()
+        };
+        let offline = |kind: &str| Device {
+            connected: false,
+            detail: "disconnected".into(),
+            ..active(kind)
+        };
+        m.devices.push(offline("keyboard"));
+        assert!(!m.needs_wake_scan());
+        m.accept(
+            vec![active("mouse"), active("keyboard"), active("headset")],
+            now,
+        );
+        assert!(!m.needs_wake_scan());
+        // A missing mouse, an explicit keyboard disconnect and an asleep headset.
+        m.accept(
+            vec![
+                offline("keyboard"),
+                Device {
+                    asleep: true,
+                    ..active("headset")
+                },
+            ],
+            now + 60,
+        );
+        assert!(m.needs_confirmation(Feed::Standard) && m.needs_wake_scan());
+        assert!(m.devices.iter().all(|d| d.connected
+            && !d.asleep
+            && !d.live()
+            && !d.charging
+            && d.detail.is_empty()
+            && d.cached_at == Some(now)));
+        assert_eq!(m.minimum(), None);
+        m.receive(Feed::Custom, vec![], now + 61);
+        m.accept(
+            vec![offline("mouse"), offline("keyboard"), offline("headset")],
+            now + 61,
+        );
+        assert!(m.devices.iter().all(|d| d.connected));
+        m.accept(
+            vec![offline("mouse"), active("keyboard"), active("headset")],
+            now + 63,
+        );
+        assert!(!m.needs_confirmation(Feed::Standard));
+        assert!(m.needs_wake_scan());
+        let mouse = m.devices.iter().find(|d| d.key == "mouse").unwrap();
+        assert!(!mouse.connected && !mouse.live());
+        assert_eq!(mouse.cached_at, Some(now));
+        assert_eq!(mouse.detail, "disconnected");
+        // A later live collection supersedes an offline one in the same scan.
+        m.accept(
+            vec![
+                offline("mouse"),
+                active("mouse"),
+                active("keyboard"),
+                active("headset"),
+            ],
+            now + 64,
+        );
+        assert!(!m.needs_wake_scan());
+        assert!(m.devices.iter().all(Device::live));
+    }
+
+    #[test]
+    fn custom_cache_replays_neither_confirm_loss_nor_refresh_history() {
+        let mut m = Monitor::default();
+        let now = 1_760_000_000;
+        let row = |connected, replayed| Device {
+            key: "custom:test".into(),
+            kind: "mouse".into(),
+            percent: 46,
+            connected,
+            replayed,
+            ..Device::default()
+        };
+        let poll = |m: &mut Monitor, d, delta| m.receive(Feed::Custom, vec![d], now + delta);
+        poll(&mut m, row(true, false), 0);
+        poll(&mut m, row(true, true), 70);
+        poll(&mut m, row(false, false), 120);
+        poll(&mut m, row(false, true), 190);
+        assert!(m.needs_confirmation(Feed::Custom));
+        assert!(!m.needs_wake_scan());
+        assert_eq!(m.devices[0].cached_at, Some(now));
+        assert_eq!(m.history.summary(&m.devices[0], now + 190, 1).count, 1);
+        poll(&mut m, row(false, false), 240);
+        assert!(!m.devices[0].connected);
+        poll(&mut m, row(true, false), 300);
+        poll(&mut m, row(false, false), 360);
+        m.receive(Feed::Custom, vec![], now + 361);
+        assert!(m.devices.is_empty() && !m.needs_confirmation(Feed::Custom));
+    }
 
     #[test]
     fn independent_feeds_keep_offline_rows_out_of_the_minimum() {
@@ -865,9 +1046,10 @@ mod tests {
             }],
             now + 1920,
         );
-        assert!(m.devices[0].asleep && !m.devices[0].live());
+        assert!(m.needs_confirmation(Feed::Standard));
+        assert!(!m.devices[0].asleep && !m.devices[0].live());
         m.accept(vec![], now + 1980);
-        assert!(m.devices[0].asleep);
+        assert!(m.devices[0].asleep && !m.needs_confirmation(Feed::Standard));
         m.accept(vec![row(-1)], now + 2040);
         assert!(!m.devices[0].asleep && !m.devices[0].live());
         assert_eq!(m.devices[0].cached_at, Some(now + 1860));
@@ -938,7 +1120,9 @@ mod tests {
                 assert_eq!(off.percent, 94);
                 assert_eq!(off.level, level);
                 assert_eq!(off.cached_at, Some(now + 1));
-                assert!(!off.live() && !off.connected && !off.charging);
+                assert!(!off.live() && !off.charging);
+                assert_eq!(off.connected, delta == 4);
+                assert_eq!(m.needs_confirmation(feed), delta == 4);
                 assert_eq!(m.minimum(), None);
                 assert_eq!(m.status()["devices"][0]["low"], false);
             }
@@ -946,6 +1130,7 @@ mod tests {
             assert_eq!(m.minimum(), Some(0));
             m.receive(feed, vec![row(false, -1)], now + 660);
             assert_eq!(m.devices[0].percent, 0);
+            m.receive(feed, vec![row(false, -1)], now + 663);
             assert!(m.forget(key));
             m.receive(feed, vec![row(false, -1)], now + 670);
             assert_eq!(m.devices[0].percent, -1);

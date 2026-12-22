@@ -58,7 +58,7 @@ impl Job {
             }
             (Self::Cyclone(dongle), Key::Cyclone(id, addr)) => {
                 let (percent, charging) = gatt::gamesir(addr)?;
-                Some(Reading::Whole(Device {
+                Some(Reading::Whole(Box::new(Device {
                     key: format!("bt:{id}"),
                     name: "GameSir Cyclone Pro".into(),
                     kind: "gamepad".into(),
@@ -72,9 +72,9 @@ impl Job {
                     percent,
                     charging,
                     ..Device::default()
-                }))
+                })))
             }
-            (Self::Armor, Key::Armor) => Some(Reading::Whole(Device {
+            (Self::Armor, Key::Armor) => Some(Reading::Whole(Box::new(Device {
                 key: "armorx".into(),
                 name: "Armor X Pro".into(),
                 kind: "gamepad".into(),
@@ -82,10 +82,10 @@ impl Job {
                 percent: gatt::armor()?.into(),
                 grace_sec: 1800,
                 ..Device::default()
-            })),
-            (Self::Serial(path), Key::Serial(pid)) => {
-                atk_serial::read(pid, &path).map(Reading::Whole)
-            }
+            }))),
+            (Self::Serial(path), Key::Serial(pid)) => atk_serial::read(pid, &path)
+                .map(Box::new)
+                .map(Reading::Whole),
             _ => None,
         }
     }
@@ -125,7 +125,7 @@ impl Policy {
 
 enum Reading {
     Split(Parts),
-    Whole(Device),
+    Whole(Box<Device>),
 }
 #[derive(Default)]
 struct Trend {
@@ -230,7 +230,7 @@ impl Slot {
                 if let Key::Cyclone(id, _) = key {
                     groups.remove(id);
                 }
-                devices.push(d.clone())
+                devices.push(d.as_ref().clone())
             }
         }
     }
