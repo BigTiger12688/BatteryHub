@@ -6,17 +6,19 @@ BatteryHub updates the app and the device library independently. Installing an a
 
 | Setting | What happens when enabled |
 | --- | --- |
-| Check for app updates automatically | BatteryHub checks GitHub at the interval you set and alerts you when a new version is available. |
+| App updates → Check periodically | Check for app updates while BatteryHub is running and notify you when a new version is available. |
 | Download installers automatically | BatteryHub downloads installers in advance only after verifying the signature. You still decide when to launch the installer. |
 | All public releases | Checks every public release channel. Some releases may be unstable. Switching back to Stable never downgrades the app. |
-| Check the library automatically | BatteryHub needs only the signed manifest to check the latest version number and rule count. |
+| Device library updates → Check periodically | Check the library version and rule count independently at the same interval. |
 | Download and enable automatically | When an automatic check finds a new library, BatteryHub downloads, verifies and enables it. You can update manually when this setting is off. |
 
-Update checks send HTTPS requests only to fixed GitHub addresses. They omit your device list, battery history, serial numbers and GitHub credentials. BatteryHub reports network errors and rate limits separately from “Up to date.” There may be no public releases during development. Unpublished drafts never appear in the update list.
+BatteryHub checks both the app and the device library once at every launch. Reopening the window from the tray does not repeat the check. The two periodic switches control subsequent checks and share an interval of 1 to 168 hours, with a default of 24 hours. Launch checks, manual checks and download preferences remain in effect when periodic checks are off.
+
+BatteryHub requests static indexes from Cloudflare R2 (`update.tiger007.com`) and GitHub in parallel over HTTPS. It picks the newest verified version received within the response window. Either source can work alone. Conflicting valid entries for the same version stop the update. Requests omit device lists, battery history, serial numbers and GitHub credentials.
 
 ## App updates
 
-The stable channel checks the [latest stable release](https://github.com/BigTiger12688/BatteryHub/releases/latest). All public releases selects the highest eligible version from the 30 most recent releases. The updater checks the tag against the release channel and only installs newer versions. See the [version checks](../src/update.rs) for tag formats.
+The app index lives at `/software/latest.json` and on the GitHub `update-feed` branch at `software/latest.json`. Stable is the default. All public releases also accepts newer versions from other public channels. BatteryHub checks signatures, file names and [version ordering](../src/update.rs). It falls back to the GitHub Releases API if neither static index is usable. Drafts are excluded.
 
 If GitHub returns 404 for the stable release query, BatteryHub reports that no release was found. It will neither launch nor automatically download an installer if the public key is missing or invalid, the signature is invalid, a required asset is missing or the architecture does not match. You can check the [GitHub releases page](https://github.com/BigTiger12688/BatteryHub/releases) manually.
 
@@ -30,11 +32,11 @@ Each app update requires three files under the same tag. For x64, replace `{vers
 
 Each release also includes a portable ZIP and its SHA-256 checksum. Release preparation verifies the archive name and checksum. Automatic updates use the installer with its signed checksum.
 
-BatteryHub builds the download URL from the fixed repository name, version and architecture. It allows one redirect to a GitHub release asset host. The installer must pass checks for the filename, file length, file header and signed digest. BatteryHub caches the downloaded installer at `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`. At installation time, it verifies the installer again, then locks and rechecks the staged file before launching Windows Setup. If the cache is damaged, BatteryHub downloads the installer again. If the app closes during installation, the staging directory may remain until you remove it. The update signature is specific to BatteryHub. Windows Authenticode code signing is a separate process.
+Installer downloads start on R2 and fall back to GitHub Releases. Within a download attempt, interrupted transfers can resume on the other host or restart if that host does not support ranges. The installer must pass checks for the filename, file length, file header and signed digest. BatteryHub caches the downloaded installer at `%LOCALAPPDATA%\BatteryHub-Rust\updates\setup.cache`. At installation time, it verifies the installer again, then locks and rechecks the staged file before launching Windows Setup. If the cache is damaged, BatteryHub downloads the installer again. If the app closes during installation, the staging directory may remain until you remove it. The update signature is specific to BatteryHub. Windows Authenticode code signing is a separate process.
 
 ## Device library updates
 
-BatteryHub reads the following files from the root of the dedicated `device-library` branch in `BigTiger12688/BatteryHub` via `raw.githubusercontent.com`. The app and the library have separate version numbers. A new installation loads the bundled library first, then checks for verified updates stored locally.
+The library index at `/device-library/latest.json` and its GitHub copy on the `device-library` branch carry the original manifest and signature together. BatteryHub retrieves the matching rules from R2 and falls back to GitHub on failure. The branch also retains these files at its root for existing clients.
 
 | File | Contents |
 | --- | --- |
@@ -79,3 +81,10 @@ The [Prepare signed update](../.github/workflows/prepare-update.yml) workflow ru
 3. Trigger the workflow again for the same product and supply the original run ID and signature. Select `verify` to check the original artifact and produce a verified artifact. Only an explicit `draft` action creates an unpublished release draft after verification succeeds. BatteryHub cannot detect drafts. A library draft also leaves the separate library branch unchanged.
 
 Run the offline unit tests with `cargo test --locked --lib update::`. They use fixed test identities and temporary directories to check version ordering, signatures and digests, cache corruption and version rollback. They never launch an installer.
+
+## Automatic synchronization for maintainers
+
+1. Create a Standard R2 bucket named `batteryhub` in the Cloudflare account managing `tiger007.com`. Under Settings → Custom Domains, [connect](https://developers.cloudflare.com/r2/buckets/public-buckets/) `update.tiger007.com`. Allow public reads without browser challenges. If you cache everything, bypass both `latest.json` paths.
+2. In R2 Overview, [create a token](https://developers.cloudflare.com/r2/api/tokens/) with Object Read & Write scoped to this bucket. Store the S3 access key ID and secret access key in GitHub Actions secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Set repository variable `R2_ACCOUNT_ID` to the Cloudflare account ID. Set `R2_BUCKET_NAME` only for a different bucket name. Keep signing keys offline.
+3. Publishing a signed GitHub release in the upstream repository runs the [sync workflow](../.github/workflows/sync-updates.yml). It validates the assets, updates the static GitHub index, uploads files to R2 and verifies public downloads before replacing the R2 index. Publish libraries as prereleases tagged `device-library-v{number}` to keep the latest stable release link pointing to the app.
+4. To initialize or retry, select Run workflow on `main`. Leave the tag empty for the latest stable app or enter a published library tag. When publishing through another workflow using `GITHUB_TOKEN`, call the sync workflow explicitly from the main branch with the tag and required secrets.

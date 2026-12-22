@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, digest, merge, prepare, publicKey, publishMirror } from './update-index.mjs'
+
+const repo = 'BigTiger12688/BatteryHub'
+const origin = 'https://update.tiger007.com/'
+const env = process.env
+const mode = process.argv[2]
+assert(['verify','github','r2'].includes(mode))
+if (mode !== 'verify') {
+  assert.equal(env.GITHUB_ACTIONS,'true')
+  assert.equal(env.GITHUB_REPOSITORY,repo)
+}
+const tmp = mkdtempSync(join(tmpdir(),'batteryhub-sync-'))
+const run = (program,args,options={}) => execFileSync(program,args,{
+  encoding:'utf8',maxBuffer:8*1024*1024,stdio:['pipe','pipe','pipe'],...options
+})
+function api(path, body, method='POST') {
+  const args = ['api','repos/' + repo + '/' + path]
+  if (body) args.push('--method',method,'--input','-')
+  return JSON.parse(run('gh',args,{input:body && JSON.stringify(body)}))
+}
+
+function github(spec,contents,entry,key) {
+  const ref = 'heads/' + spec.branch
+  const head = api('git/matching-refs/' + ref).find(r => r.ref === 'refs/' + ref)?.object.sha
+  const base = head && api('git/commits/' + head).tree.sha
+  const paths = new Map()
+  if (base) {
+    const tree = api('git/trees/' + base + '?recursive=1')
+    assert(!tree.truncated)
+    for (const file of tree.tree) paths.set(file.path,file.sha)
+  }
+  function blob(path) {
+    const file = api('git/blobs/' + paths.get(path))
+    assert(file.size <= 16384 && file.encoding === 'base64')
+    return Buffer.from(file.content,'base64')
+  }
+  const old = paths.has(spec.index) && blob(spec.index)
+  let current = old && JSON.parse(old)
+  if (!current && spec.product === 'device-library' && paths.has('manifest.json')) {
+    current = {schema:1,manifest:blob('manifest.json').toString(),signature:blob('manifest.json.sig').toString('hex')}
+  }
+  const index = merge(spec,entry,current,key)
+  if (!index) {
+    appendFileSync(env.GITHUB_ENV, 'SKIP_OLDER_MIRROR=true\n')
+    return console.log('Newer index already published')
+  }
+  const bytes = Buffer.from(JSON.stringify(index) + '\n')
+  if (old && old.equals(bytes) && (spec.product === 'software' ||
+      spec.files.every(name => paths.has(name) && api('git/blobs/' + paths.get(name)).content.replace(/\s/g,'') === contents.get(name).toString('base64')))) {
+    return console.log('GitHub index already synchronized')
+  }
+  const files = new Map([[spec.index,bytes]])
+  // Keep the existing raw GitHub URLs working for installed clients.
+  if (spec.product === 'device-library') for (const file of spec.files) files.set(file,contents.get(file))
+  const tree = Array.from(files,([path,data]) => ({
+    path,mode:'100644',type:'blob',
+    sha:api('git/blobs',{content:data.toString('base64'),encoding:'base64'}).sha
+  }))
+  const treeId = api('git/trees',{base_tree:base,tree}).sha
+  const commit = api('git/commits',{message:'Sync verified ' + spec.tag,tree:treeId,parents:head?[head]:[]})
+  if (head) api('git/refs/' + ref,{sha:commit.sha,force:false},'PATCH')
+  else api('git/refs',{ref:'refs/' + ref,sha:commit.sha})
+  console.log('Published ' + spec.branch + ' at ' + commit.sha)
+}
+
+function r2() {
+  const bucket = env.R2_BUCKET_NAME || 'batteryhub'
+  assert.match(env.R2_ACCOUNT_ID,/^[a-f0-9]{32}$/i)
+  assert.match(bucket,/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
+  assert(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY,'Missing R2 access keys')
+  const endpoint = 'https://' + env.R2_ACCOUNT_ID + '.r2.cloudflarestorage.com'
+  const aws = (op,path,...args)=>run('aws',['s3api',op,'--endpoint-url',endpoint,'--bucket',bucket,'--key',path,...args])
+  return {
+    read(path) {
+      const file=join(tmp,'previous')
+      try { aws('get-object',path,file) }
+      catch(e) {
+        if (/\((NoSuchKey|404)\)/.test(String(e.stderr))) return null
+        throw e
+      }
+      return readFileSync(file)
+    },
+    upload(path,bytes,pointer) {
+      const file=join(tmp,'upload')
+      writeFileSync(file,bytes)
+      const type = path.endsWith('.json') ? 'application/json' : 'application/octet-stream'
+      const cache = pointer ? 'no-store, max-age=0' : 'public, max-age=31536000, immutable'
+      aws('put-object',path,'--body',file,'--content-type',type,'--cache-control',cache)
+      console.log('Uploaded ' + path)
+    },
+    async check(path,bytes) {
+      for (let attempt=1;attempt<=4;attempt++) {
+        try {
+          const response=await fetch(origin + path, {redirect:'error',signal:AbortSignal.timeout(60000)})
+          assert.equal(response.status,200)
+          const got=Buffer.from(await response.arrayBuffer())
+          assert.equal(digest(got),digest(bytes))
+          return
+        } catch {
+          if (attempt===4) throw Error('Public verification failed for ' + path)
+          await new Promise(resolve=>setTimeout(resolve, 2000*attempt))
+        }
+      }
+    }
+  }
+}
+
+try {
+  const tag = env.RELEASE_TAG || api('releases/latest').tag_name
+  const spec = describe(tag)
+  const release = api('releases/tags/' + spec.tag)
+  assert(!release.draft && release.published_at && release.tag_name === tag,'Expected a published release')
+  if (spec.product === 'software') assert.equal(release.prerelease,spec.preview,'Tag/channel mismatch')
+  const keyName = spec.product === 'software' ? 'software' : 'library'
+  const key = publicKey(readFileSync(new URL('../keys/' + keyName + '.pub',import.meta.url),'ascii').trim())
+  for (const name of spec.files) {
+    const files=release.assets.filter(f=>f.name===name)
+    assert(files.length===1 && files[0].state==='uploaded' && files[0].size > 0 && files[0].size <= 134217728,'Missing or invalid ' + name)
+  }
+  run('gh',['release','download',tag,'--repo',repo,'--dir',tmp,...spec.files.flatMap(name=>['--pattern',name])])
+  const contents=new Map(spec.files.map(name=>{
+    const bytes=readFileSync(join(tmp,name))
+    const meta=release.assets.find(a=>a.name===name)
+    assert.equal(meta.size,bytes.length)
+    if (meta.digest) assert.equal('sha256:'+digest(bytes),meta.digest)
+    return [name,bytes]
+  }))
+  const entry=prepare(spec,contents,key)
+  console.log('Verified ' + tag + ' including ' + contents.size + ' published assets')
+  if (mode==='github') github(spec,contents,entry,key)
+  if (mode==='r2') {
+    const updated=await publishMirror(spec,contents,entry,key,r2())
+    console.log(updated?'R2 public downloads verified':'Newer R2 index already published')
+  }
+  if (mode==='verify') console.log(JSON.stringify(merge(spec,entry,null,key)))
+} finally {
+  rmSync(tmp,{recursive:true,force:true})
+}

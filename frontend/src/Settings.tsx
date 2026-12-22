@@ -665,7 +665,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
           />
         </Row>
         <Toggle
-          title={t("自动检查软件更新")}
+          title={t("定时检查")}
           hint={t("发现新版本时提醒我。")}
           value={s.auto_update}
           set={(auto_update) => change({ auto_update })}
@@ -712,7 +712,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
           </Row>
         )}
         <Toggle
-          title={t("自动检查设备库")}
+          title={t("定时检查")}
           hint={t("独立检查设备适配规则，无需更新软件。")}
           value={s.auto_library}
           disabled={!configured}
@@ -720,18 +720,16 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
         />
         <Toggle
           title={t("自动下载并启用")}
-          hint={
-            s.auto_library ? t("只启用已通过签名和规则校验的设备库。") : t("需先开启自动检查设备库。")
-          }
+          hint={t("只启用已通过签名和规则校验的设备库。")}
           value={s.auto_apply_library}
-          disabled={!configured || !s.auto_library}
+          disabled={!configured}
           set={(auto_apply_library) => change({ auto_apply_library })}
         />
       </Section>
       <Card className="col-span-full px-5 py-1">
         <Amount
           title={t("自动检查间隔")}
-          hint={t("软件和设备库共用此间隔，可设为 1 至 168 小时。")}
+          hint={t("每次启动时都会检查软件和设备库更新。") + " " + t("软件和设备库共用此间隔，可设为 1 至 168 小时。")}
           min={1}
           max={168}
           value={s.check_hours}

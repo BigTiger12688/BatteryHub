@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { describe, digest, merge, prepare, publicKey, publishMirror } from './update-index.mjs'
+
+const pair = generateKeyPairSync('ed25519')
+const key = publicKey(pair.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('hex'))
+const signature = data => sign(null, data, pair.privateKey)
+function fixture(tag, extra = '') {
+  const spec = describe(tag)
+  let assets
+  if (spec.product === 'software') {
+    const setup = Buffer.from('MZexample' + extra)
+    const zip = Buffer.from('PKexample')
+    const sum = (data, name) => Buffer.from(digest(data) + '  ' + name + '\n')
+    const metadata = sum(setup,spec.files[0])
+    assets = [setup, metadata, signature(metadata), zip, sum(zip,spec.files[3])]
+  } else {
+    const version = spec.rank[0]
+    const data = Buffer.from(JSON.stringify({schema:1, version, rules:[]}) + extra)
+    const metadata = Buffer.from(JSON.stringify({schema:1, version, length:data.length, count:0, sha256:digest(data)}))
+    assets = [data,metadata,signature(metadata)]
+  }
+  const files = new Map(spec.files.map((name,i)=>[name,assets[i]]))
+  return {spec, files, entry:prepare(spec, files, key)}
+}
+
+test('only canonical release tags may select files', () => {
+  for (const tag of ['../file', 'v1.2.3-../../', 'v01.2.3','device-library-v0','device-library-v4294967296'])
+    assert.throws(()=>describe(tag))
+})
+
+test('stable and opt-in channels advance independently', () => {
+  const put = (tag, current) => {
+    const {spec,entry} = fixture(tag)
+    return merge(spec,entry,current,key)
+  }
+  let index = put('v1.0.0',null)
+  index = put('v2.0.0-beta.10',index)
+  assert.equal(put('v2.0.0-beta.9',index),null)
+  index = put('v2.0.0-rc.1',index)
+  index = put('v1.0.1',index)
+  assert.deepEqual(index.releases.map(item=>item.tag),['v1.0.1','v2.0.0-rc.1'])
+  assert.deepEqual(put('v1.0.1',index),index)
+  assert.equal(put('v1.0.0',index),null)
+})
+
+for (const tag of ['v1.2.3','device-library-v8']) {
+  const {spec, files, entry} = fixture(tag)
+  test(tag + ' rejects tampering, relabeling and same-version replacements', () => {
+    for (const [name,bytes] of files) {
+      const changed = new Map(files)
+      const bad = Buffer.from(bytes)
+      bad[0] ^= 1
+      changed.set(name,bad)
+      assert.throws(()=>prepare(spec,changed,key))
+    }
+    assert.throws(()=>prepare(describe(tag + '0'),files,key))
+    const current = merge(spec,entry,null,key)
+    assert.throws(()=>merge(spec,fixture(tag,' ').entry,current,key))
+  })
+  test(tag + ' publishes the pointer only after all public assets verify', async () => {
+    const writes = new Map()
+    const pointer = spec.product + '/latest.json'
+    const store = {
+      read:path=>writes.get(path),
+      upload(path,bytes,latest) {
+        assert.equal(latest,path===pointer)
+        writes.set(path,bytes)
+      },
+      check() { throw Error('public access unavailable') }
+    }
+    await assert.rejects(publishMirror(spec,files,entry,key,store),/public access/)
+    assert(!writes.has(pointer))
+    store.check = (path,bytes)=>assert.deepEqual(writes.get(path),bytes)
+    assert(await publishMirror(spec,files,entry,key,store))
+    assert.deepEqual([...writes.keys()], [...spec.files.map(name=>spec.product+'/releases/'+tag+'/'+name),pointer])
+    assert.deepEqual(JSON.parse(writes.get(pointer)),merge(spec,entry,null,key))
+    const earlier = fixture(tag.startsWith('v') ? 'v1.2.2' : 'device-library-v7')
+    const before = new Map(writes)
+    assert.equal(await publishMirror(earlier.spec,earlier.files,earlier.entry,key,store),false)
+    assert.deepEqual(writes,before)
+  })
+}

@@ -27,6 +27,8 @@ const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_UPDATE_PUBLIC_KEY");
 const MAX_SETUP: usize = 128 * 1024 * 1024;
 
 pub mod library;
+mod sources;
+use sources::Source;
 
 #[derive(Debug, Clone)]
 pub enum SoftwareCheck {
@@ -183,10 +185,7 @@ impl Release {
         if cached_setup(&path, size, &hash).is_some() {
             return Ok(());
         }
-        let bytes = asset(&self.tag, &name, size)?;
-        if !valid_setup(&bytes, size, &hash) {
-            return Err("安装包长度或 SHA-256 校验失败。".into());
-        }
+        let bytes = setup_download(&self.tag, &name, size, &hash)?;
         replace(&path, &bytes)
     }
 
@@ -198,7 +197,7 @@ impl Release {
             .ok_or("此版本没有可验证的更新签名，请前往 GitHub 发布页。")?;
         let bytes = match cached_setup(&setup_path(), size, &expected) {
             Some(bytes) => bytes,
-            None => asset(&self.tag, &name, size)?,
+            None => setup_download(&self.tag, &name, size, &expected)?,
         };
         if !valid_setup(&bytes, size, &expected) {
             return Err("安装包长度或 SHA-256 校验失败。".into());
@@ -359,7 +358,93 @@ fn selected(releases: Vec<Latest>, preview: bool) -> Option<Latest> {
         .max_by_key(|r| version(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Index {
+    schema: u8,
+    releases: Vec<IndexEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IndexEntry {
+    tag: String,
+    size: usize,
+    checksum: String,
+    signature: String,
+}
+
+// The index transports the exact signed bytes from the release. Never use
+// arbitrary download URLs or trust an unsigned tag to select a package.
+fn from_index(bytes: &[u8], preview: bool, public: &VerifyingKey) -> Option<Release> {
+    let index: Index = serde_json::from_slice(bytes).ok()?;
+    if index.schema != 1 || !(1..=2).contains(&index.releases.len()) {
+        return None;
+    }
+    index
+        .releases
+        .into_iter()
+        .filter_map(|entry| {
+            let raw = entry.tag.strip_prefix('v')?;
+            let rank = version(raw)?;
+            if !preview && rank.1 != Channel::Stable {
+                return None;
+            }
+            let proof = Proof {
+                checksum: entry.checksum.into_bytes(),
+                signature: Signature::from_bytes(&unhex(&entry.signature)?),
+                size: entry.size,
+            };
+            proof.digest(public, &installer(raw)?)?;
+            Some((
+                rank,
+                Release {
+                    version: raw.to_owned(),
+                    tag: entry.tag,
+                    proof: Some(proof),
+                },
+            ))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, r)| r)
+}
+
+fn newest(a: Release, b: Release) -> Result<Release, String> {
+    if a.tag == b.tag
+        && a.proof.as_ref().map(|p| (&p.checksum, p.size))
+            != b.proof.as_ref().map(|p| (&p.checksum, p.size))
+    {
+        return Err("同一版本的更新文件不一致。".into());
+    }
+    Ok(if version(&a.version) >= version(&b.version) {
+        a
+    } else {
+        b
+    })
+}
+
 pub fn check_channel(preview: bool) -> Result<SoftwareCheck, String> {
+    if let Some(public) = key() {
+        let static_result = sources::race(
+            move |source| {
+                let Some(bytes) = source.index(false)? else {
+                    return Ok(None);
+                };
+                from_index(&bytes, preview, &public)
+                    .map(Some)
+                    .ok_or_else(|| "更新签名无效。".into())
+            },
+            newest,
+        );
+        if let Some(r) = static_result? {
+            return Ok(if newer(&r.tag, CURRENT).is_some() {
+                SoftwareCheck::Available(r)
+            } else {
+                SoftwareCheck::Current
+            });
+        }
+    }
+    // Bootstrap and compatibility for repositories without a static feed.
     let path = if preview {
         "releases?per_page=30"
     } else {
@@ -405,6 +490,36 @@ pub fn open_downloads() {
 fn asset(tag: &str, name: &str, max: usize) -> Result<Vec<u8>, String> {
     let path = format!("/{REPO}/releases/download/{tag}/{name}");
     get("github.com", &path, max, true)?.ok_or_else(|| "GitHub 上缺少安装包或校验文件。".into())
+}
+
+fn setup_download(tag: &str, name: &str, size: usize, hash: &[u8; 32]) -> Result<Vec<u8>, String> {
+    download_verified(size, hash, |source, bytes| {
+        let (host, path, redirect) = source.endpoint("software", tag, name);
+        transfer(host, &path, size, redirect, bytes)
+    })
+}
+
+// An interrupted transfer can continue from the other mirror. A corrupt
+// response is discarded, never resumed or written into the verified cache.
+fn download_verified(
+    size: usize,
+    hash: &[u8; 32],
+    mut fetch: impl FnMut(Source, &mut Vec<u8>) -> Result<bool, String>,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let mut error = "安装包长度或 SHA-256 校验失败。".to_string();
+    for source in [Source::R2, Source::GitHub, Source::R2, Source::GitHub] {
+        match fetch(source, &mut bytes) {
+            Ok(true) if valid_setup(&bytes, size, hash) => return Ok(bytes),
+            Ok(false) => continue,
+            Err(e) => error = e,
+            Ok(true) => error = "安装包长度或 SHA-256 校验失败。".into(),
+        }
+        if bytes.len() >= size || !bytes.starts_with(b"MZ") {
+            bytes.clear();
+        }
+    }
+    Err(error)
 }
 fn asset_redirect(location: &str) -> Option<(&str, &str)> {
     if !location.is_ascii()
@@ -468,7 +583,19 @@ impl Drop for Handle {
 }
 
 fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<u8>>, String> {
+    let mut bytes = Vec::new();
+    transfer(host, path, max, redirect, &mut bytes).map(|found| found.then_some(bytes))
+}
+
+fn transfer(
+    host: &str,
+    path: &str,
+    max: usize,
+    redirect: bool,
+    bytes: &mut Vec<u8>,
+) -> Result<bool, String> {
     let agent = wide(concat!("BatteryHub/", env!("CARGO_PKG_VERSION")));
+    let mirror = host == sources::MIRROR;
     let host = wide(host);
     let path = wide(path);
     let end = Instant::now() + Duration::from_secs(if max > 4 * 1024 * 1024 { 120 } else { 20 });
@@ -482,7 +609,8 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
             null(),
             0,
         ))?;
-        ok(WinHttpSetTimeouts(session.0, 5000, 5000, 8000, 10000))?;
+        let connect = if mirror { 3000 } else { 5000 };
+        ok(WinHttpSetTimeouts(session.0, connect, connect, 8000, 10000))?;
         let conn = Handle::checked(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
         let req = Handle::checked(WinHttpOpenRequest(
             conn.0,
@@ -502,7 +630,20 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
             WINHTTP_OPTION_AUTOLOGON_POLICY,
             WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
         )?;
-        ok(WinHttpSendRequest(req.0, null(), 0, null(), 0, 0, 0))?;
+        if bytes.is_empty() {
+            ok(WinHttpSendRequest(req.0, null(), 0, null(), 0, 0, 0))?;
+        } else {
+            let range = wide(&format!("Range: bytes={}-\r\n", bytes.len()));
+            ok(WinHttpSendRequest(
+                req.0,
+                range.as_ptr(),
+                (range.len() - 1) as u32,
+                null(),
+                0,
+                0,
+                0,
+            ))?;
+        }
         ok(WinHttpReceiveResponse(req.0, null_mut()))?;
         let mut status = 0u32;
         let mut len = 4;
@@ -515,8 +656,25 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
             null_mut(),
         ))?;
         match status {
-            200 => (),
-            404 => return Ok(None),
+            200 => bytes.clear(),
+            206 if !bytes.is_empty() => {
+                let mut buf = [0u16; 128];
+                len = std::mem::size_of_val(&buf) as u32;
+                ok(WinHttpQueryHeaders(
+                    req.0,
+                    WINHTTP_QUERY_CONTENT_RANGE,
+                    null(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                    null_mut(),
+                ))?;
+                let range = String::from_utf16_lossy(&buf[..len as usize / 2]);
+                if range != format!("bytes {}-{}/{}", bytes.len(), max - 1, max) {
+                    bytes.clear();
+                    return Err("下载范围无效。".into());
+                }
+            }
+            404 => return Ok(false),
             301 | 302 | 303 | 307 | 308 if redirect => {
                 let mut buf = [0u16; 8192];
                 len = std::mem::size_of_val(&buf) as u32;
@@ -532,11 +690,15 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
                     .map_err(|_| "下载地址格式错误。")?;
                 let (host, path) =
                     asset_redirect(&location).ok_or("拒绝非 GitHub 发布资源的重定向。")?;
-                return get(host, path, max, false);
+                return transfer(host, path, max, false, bytes);
             }
+            416 => {
+                bytes.clear();
+                return Err("下载范围无效。".into());
+            }
+            _ if mirror => return Err(format!("Cloudflare R2 HTTP {status}")),
             _ => return Err(format!("GitHub 返回 HTTP {status}。")),
         }
-        let mut bytes = Vec::new();
         let mut buf = [0u8; 32768];
         loop {
             if Instant::now() >= end {
@@ -557,7 +719,7 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
             }
             bytes.extend_from_slice(&buf[..count as usize]);
         }
-        Ok(Some(bytes))
+        Ok(true)
     }
 }
 
@@ -565,6 +727,62 @@ fn get(host: &str, path: &str, max: usize, redirect: bool) -> Result<Option<Vec<
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn static_index_binds_versions_to_signed_file_names() {
+        let signer = SigningKey::from_bytes(&[13; 32]);
+        let entry = |v: &str| {
+            let raw = format!(
+                "{:x}  {}\n",
+                Sha256::digest(b"MZtest"),
+                installer(v).unwrap()
+            );
+            let sig = signer
+                .sign(raw.as_bytes())
+                .to_bytes()
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            serde_json::json!({"tag":format!("v{v}"),"size":6,"checksum":raw,"signature":sig})
+        };
+        let mut doc =
+            serde_json::json!({"schema":1,"releases":[entry("1.2.0"),entry("1.3.0-rc.1")]});
+        let read = |doc: &serde_json::Value, preview| {
+            from_index(doc.to_string().as_bytes(), preview, &signer.verifying_key())
+        };
+        assert_eq!(read(&doc, false).unwrap().tag, "v1.2.0");
+        assert_eq!(read(&doc, true).unwrap().tag, "v1.3.0-rc.1");
+        let first = read(&doc, false).unwrap();
+        doc["releases"][0]["size"] = serde_json::json!(10);
+        assert!(newest(first, read(&doc, false).unwrap()).is_err());
+        doc["releases"][0]["tag"] = serde_json::json!("v2.0.0");
+        assert!(read(&doc, false).is_none());
+        doc["releases"][1]["signature"] = serde_json::json!("00".repeat(64));
+        assert!(read(&doc, true).is_none());
+    }
+
+    #[test]
+    fn interrupted_setup_resumes_but_corruption_starts_over() {
+        let expected = b"MZsigned";
+        let hash = Sha256::digest(expected).into();
+        for corrupt in [false, true] {
+            let result = download_verified(expected.len(), &hash, |source, bytes| {
+                if source == Source::R2 {
+                    if corrupt {
+                        bytes.extend_from_slice(b"MZbroken");
+                        return Ok(true);
+                    }
+                    bytes.extend_from_slice(&expected[..3]);
+                    return Err("offline".into());
+                }
+                assert_eq!(bytes.len(), if corrupt { 0 } else { 3 });
+                bytes.extend_from_slice(&expected[bytes.len()..]);
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(result, expected);
+        }
+        assert!(download_verified(expected.len(), &hash, |_, _| Ok(false)).is_err());
+    }
 
     #[test]
     fn strict_upgrade_only() {

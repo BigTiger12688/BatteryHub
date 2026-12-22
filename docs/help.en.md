@@ -219,7 +219,7 @@ If you cannot identify the board, lack sensor information or have no recovery pl
 
 **App updates** upgrade BatteryHub and its built-in drivers. **Device library updates** add or fix read-only rules for specific models. Neither update flashes device firmware.
 
-1. Open Settings → Updates. Select Check for updates separately under App updates and Device library updates.
+1. BatteryHub checks for app and library updates at every launch. Reopening the window from the tray skips this step. In Settings → Updates, check manually or enable periodic checks for either product. The default interval is 24 hours.
 2. If you want support for a new device, try updating the library first. When a new version appears, select Download and enable. Once verified, the rules take effect immediately. Refresh the Dashboard without reinstalling BatteryHub.
 3. Save your work before selecting Download and install. The “Download installers automatically” option prepares the file in advance, and you still confirm before installation.
 

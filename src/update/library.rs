@@ -1,6 +1,7 @@
 //! The device library is data, never an executable or a firmware package.
 //! The fixed channel is independent of the app release feed.
 
+use super::sources::{self, Source};
 use super::{REPO, get, io_error, parse_key, replace, unhex};
 use crate::hid::custom::{activate_library, validate_library};
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -243,6 +244,81 @@ fn fetch(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     get("raw.githubusercontent.com", &path, max, false)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Index {
+    schema: u8,
+    manifest: String,
+    signature: String,
+}
+
+struct Signed {
+    manifest: Manifest,
+    proof: Vec<u8>,
+}
+
+impl Signed {
+    fn parse(bytes: &[u8], key: &VerifyingKey) -> Result<Self, String> {
+        let index: Index = serde_json::from_slice(bytes).map_err(|_| "设备库清单格式错误。")?;
+        if index.schema != 1 {
+            return Err("设备库清单字段无效。".into());
+        }
+        let sig = unhex::<64>(&index.signature).ok_or("设备库签名长度错误。")?;
+        Self::verify(index.manifest.as_bytes(), &sig, key)
+    }
+
+    fn verify(raw: &[u8], sig: &[u8], key: &VerifyingKey) -> Result<Self, String> {
+        Ok(Self {
+            manifest: Manifest::signed(raw, sig, key)?,
+            proof: header(raw, sig),
+        })
+    }
+
+    fn newest(a: Self, b: Self) -> Result<Self, String> {
+        if a.manifest.version == b.manifest.version && a.manifest != b.manifest {
+            return Err("设备库同一版本出现了不同内容。".into());
+        }
+        Ok(if a.manifest.version >= b.manifest.version {
+            a
+        } else {
+            b
+        })
+    }
+}
+
+fn signed_index(key: VerifyingKey) -> Result<Option<Signed>, String> {
+    let result = sources::race(
+        move |source| {
+            source
+                .index(true)?
+                .map(|bytes| Signed::parse(&bytes, &key))
+                .transpose()
+        },
+        Signed::newest,
+    );
+    match result? {
+        Some(index) => Ok(Some(index)),
+        // The original device-library branch may only have detached files.
+        None => {
+            let Some(raw) = fetch("manifest.json", MAX_MANIFEST)? else {
+                return Ok(None);
+            };
+            let signature = fetch("manifest.json.sig", 64)?.ok_or("缺少设备库清单签名。")?;
+            Signed::verify(&raw, &signature, &key).map(Some)
+        }
+    }
+}
+
+fn download_document(
+    manifest: &Manifest,
+    mut read: impl FnMut(Source) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<u8>, Status), String> {
+    let attempt = |bytes: Vec<u8>| manifest.verify(&bytes).map(|status| (bytes, status));
+    read(Source::R2)
+        .and_then(attempt)
+        .or_else(|_| read(Source::GitHub).and_then(attempt))
+}
+
 /// Check metadata only. Version zero means no public manifest exists.
 pub fn check() -> Result<Status, String> {
     remote(false)
@@ -255,7 +331,7 @@ pub fn refresh() -> Result<Status, String> {
 
 fn remote(install: bool) -> Result<Status, String> {
     let key = key().ok_or("此构建未配置设备库验证公钥。")?;
-    let Some(raw) = fetch("manifest.json", MAX_MANIFEST)? else {
+    let Some(Signed { manifest, proof }) = signed_index(key)? else {
         return Ok(Status {
             version: 0,
             count: 0,
@@ -263,8 +339,6 @@ fn remote(install: bool) -> Result<Status, String> {
             configured: true,
         });
     };
-    let signature = fetch("manifest.json.sig", 64)?.ok_or("缺少设备库清单签名。")?;
-    let manifest = Manifest::signed(&raw, &signature, &key)?;
     let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
     let dir = directory();
     let cache = Cache::read(&dir, &key)?;
@@ -297,9 +371,18 @@ fn remote(install: bool) -> Result<Status, String> {
         }
         return activate(&bytes, manifest.verify(&bytes)?);
     }
-    let bytes = fetch("library.json", manifest.length)?.ok_or("缺少设备库文件。")?;
-    let next = manifest.verify(&bytes)?;
-    Cache::store(&dir, &header(&raw, &signature), &bytes)?;
+    let (bytes, next) = download_document(&manifest, |source| {
+        let data = match source {
+            Source::R2 => {
+                let tag = format!("device-library-v{}", manifest.version);
+                let (host, path, _) = source.endpoint("device-library", &tag, "library.json");
+                get(host, &path, manifest.length, false)?
+            }
+            Source::GitHub => fetch("library.json", manifest.length)?,
+        };
+        data.ok_or_else(|| "缺少设备库文件。".to_string())
+    })?;
+    Cache::store(&dir, &proof, &bytes)?;
     activate(&bytes, next)
 }
 
@@ -324,6 +407,31 @@ mod tests {
         (signer.verifying_key(), header(&raw, &signature))
     }
     const DOCUMENT: &[u8] = br#"{"schema":1,"version":7,"rules":[]}"#;
+
+    #[test]
+    fn mirror_library_uses_original_proof_and_retries_invalid_data() {
+        let (key, packet) = fixture(7, DOCUMENT);
+        let signature = packet[4..68]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut doc = serde_json::json!({"schema":1,"signature":signature,"manifest":std::str::from_utf8(&packet[68..]).unwrap()});
+        let index = Signed::parse(doc.to_string().as_bytes(), &key).unwrap();
+        assert_eq!(index.proof, packet);
+        let (data, status) = download_document(&index.manifest, |source| {
+            Ok(if source == Source::R2 {
+                vec![0; DOCUMENT.len()]
+            } else {
+                DOCUMENT.to_vec()
+            })
+        })
+        .unwrap();
+        assert_eq!(data, DOCUMENT);
+        assert_eq!(status.version, 7);
+        assert!(download_document(&index.manifest, |_| Ok(vec![])).is_err());
+        doc["manifest"] = serde_json::json!("{}");
+        assert!(Signed::parse(doc.to_string().as_bytes(), &key).is_err());
+    }
 
     #[test]
     fn authenticate_both_the_header_and_payload() {

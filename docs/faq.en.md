@@ -172,7 +172,7 @@ Closing the main window leaves BatteryHub running in the tray. To stop monitorin
 
 ### What works offline and what needs a network connection?
 
-Monitoring, history, installed rules and help work offline. Update checks and online documentation access GitHub. Your AI client follows its own network settings.
+Monitoring, history, installed rules and help work offline. BatteryHub checks for updates through Cloudflare and GitHub on startup. GitHub Pages hosts the online docs. Your AI client follows its own network settings.
 
 ### Why are there GitHub build files but no available release?
 
@@ -180,7 +180,7 @@ The updater checks GitHub Releases for the selected channel. Drafts and build ar
 
 ### What if an update reports a network or verification error?
 
-Check access to GitHub, the Windows clock and proxy settings. Retry when the connection is stable. If a signature or file check fails, keep the installed version and report the error and version. Do not run a file that failed verification.
+Check access to update.tiger007.com or GitHub, the Windows clock and proxy settings. Retry when the connection is stable. If a signature or file check fails, keep the installed version and report the error and version. Do not run a file that failed verification.
 
 ### Why does the old version still open after an upgrade?
 

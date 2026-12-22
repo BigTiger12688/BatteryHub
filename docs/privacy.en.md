@@ -12,7 +12,7 @@ This policy covers the BatteryHub desktop application for Windows by BigTiger. E
 
 ## When information leaves your PC
 
-**Updates and documentation.** Checking for or downloading app and device library updates contacts GitHub and its file delivery services. Online documentation is hosted on GitHub Pages. These services can receive your IP address, request time, requested resource and client information. The documentation site stores your language choice locally in your browser. See the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+**Updates and documentation.** BatteryHub checks for app and device library updates at every launch. Launch, periodic and manual checks and downloads may contact [Cloudflare](https://www.cloudflare.com/privacypolicy/) (`update.tiger007.com`), GitHub and its file delivery services. Online documentation is hosted on GitHub Pages. These services can receive your IP address, request time, requested resource and client information. The documentation site stores your language choice locally in your browser. See the [GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 **Support and shared profiles.** Opening a prefilled GitHub request sends the model, connection type and device diagnostics in the URL to GitHub. The URL may remain in your browser history. Share creates a temporary local JSON file and copies the file to the clipboard. The browser sends GitHub a draft title with the device name, connection and VID:PID. Upload starts when you paste or drop the file on GitHub. Requests, profiles, attachments and feedback posted to a public repository are publicly visible. Review them first and remove serial numbers, personal paths, credentials and temporary authorization codes. Copying uses the system clipboard, which can sync to other devices if you have enabled that feature.
 
@@ -22,7 +22,7 @@ This policy covers the BatteryHub desktop application for Windows by BigTiger. E
 
 ## How to access, control and delete data
 
-1. Review your data in the device overview, history and settings. You can disable history, turn off each automatic update check separately or exit from the system tray to stop monitoring.
+1. Review your data in the device overview, history and settings. You can disable history, turn off each periodic update check separately or exit from the system tray to stop monitoring.
 2. Local settings, history and rules are normally stored under `%LOCALAPPDATA%\BatteryHub-Rust` for the current Windows account. Protect access to your account and files.
 3. You can delete personal rules. To remove all local records, select the user data removal option during uninstall or exit the app completely and delete the dedicated data folder above. Back up any rules you wish to keep. Clear exported files and clipboard history separately.
 4. Clearing local data does not delete information already held by third parties. Manage posts on GitHub or contact the relevant provider to delete records.

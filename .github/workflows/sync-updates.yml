@@ -1,0 +1,79 @@
+name: Sync signed updates to GitHub and Cloudflare R2
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published tag (leave blank for latest stable software)
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-sync-${{ startsWith(github.event.release.tag_name || inputs.tag, 'device-library-v') && 'library' || 'software' }}
+  cancel-in-progress: false
+
+jobs:
+  synchronize:
+    if: github.repository == 'BigTiger12688/BatteryHub' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Verify publisher tests and resolve published tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          node --test scripts/update-index.test.mjs
+          if [[ -z "$TAG" ]]; then TAG="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"; fi
+          [[ "$TAG" =~ ^(device-library-v|v)[0-9][0-9a-z.-]*$ ]]
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Publish verified static GitHub index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/sync-updates.mjs github
+      - name: Mirror and verify through update.tiger007.com
+        if: env.SKIP_OLDER_MIRROR != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_EC2_METADATA_DISABLED: "true"
+          AWS_RETRY_MODE: standard
+          AWS_MAX_ATTEMPTS: "5"
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          if [[ -z "$R2_ACCOUNT_ID$AWS_ACCESS_KEY_ID$AWS_SECRET_ACCESS_KEY" ]]; then
+            echo "::warning::R2 is not configured. GitHub synchronization finished. Configure R2 and rerun this workflow."
+            echo "GitHub only. R2 credentials are not configured." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node scripts/sync-updates.mjs r2
+          echo "Verified GitHub and R2 sync for $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"

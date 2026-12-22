@@ -192,21 +192,30 @@ pub fn installer(app: &AppHandle, version: &str, install: bool) -> Result<Value,
     Ok(Value::Null)
 }
 
+// Each real desktop process checks both products once. The two persistent
+// preferences only control subsequent checks while it remains open.
+fn scheduled(c: &Checks, s: &Settings, startup: bool, now: i64) -> (bool, bool) {
+    if c.busy {
+        return (false, false);
+    }
+    (
+        startup
+            || (s.auto_update
+                && (c.software["preview"] != s.preview_updates
+                    || due(&c.software, s.check_hours, now))),
+        startup || (s.auto_library && due(&c.library, s.check_hours, now)),
+    )
+}
+
 pub fn schedule(app: AppHandle) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
+        let mut startup = true;
         while !rt.stopped.load(Ordering::Acquire) {
             let s = rt.guard().settings.clone();
             let (software, rules) = {
                 let c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
-                let now = Utc::now().timestamp();
-                (
-                    !c.busy
-                        && s.auto_update
-                        && (c.software["preview"] != s.preview_updates
-                            || due(&c.software, s.check_hours, now)),
-                    !c.busy && s.auto_library && due(&c.library, s.check_hours, now),
-                )
+                scheduled(&c, &s, startup, Utc::now().timestamp())
             };
             if software {
                 let _ = run(&app, true, false, true);
@@ -216,9 +225,12 @@ pub fn schedule(app: AppHandle) {
                     let m = rt.guard();
                     (m.settings.auto_library, m.settings.auto_apply_library)
                 };
-                if auto {
+                if startup || auto {
                     let _ = run(&app, false, apply, true);
                 }
+            }
+            if software && rules {
+                startup = false;
             }
             thread::sleep(Duration::from_secs(8));
         }
@@ -228,6 +240,29 @@ pub fn schedule(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_is_once_even_when_the_last_check_is_recent_or_timers_are_off() {
+        let mut c = Checks {
+            software: json!({"checked": 100, "preview": false}),
+            library: json!({"checked": 100}),
+            ..Default::default()
+        };
+        for (app, lib) in [(true, true), (false, true), (true, false), (false, false)] {
+            let s = Settings {
+                auto_update: app,
+                auto_library: lib,
+                ..Settings::default()
+            };
+            assert_eq!(scheduled(&c, &s, true, 101), (true, true));
+            assert_eq!(scheduled(&c, &s, false, 101), (false, false));
+            assert_eq!(scheduled(&c, &s, false, 86500), (app, lib));
+        }
+        c.busy = true;
+        assert_eq!(
+            scheduled(&c, &Settings::default(), true, 101),
+            (false, false)
+        );
+    }
     #[test]
     fn check_clock_survives_restart_and_handles_backward_clock() {
         assert!(due(&Value::Null, 24, 100));
