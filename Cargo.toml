@@ -1,6 +1,6 @@
 [package]
 name = "batteryhub"
-version = "0.6.7"
+version = "1.0.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Monitor wireless peripherals from the Windows system tray or command line"

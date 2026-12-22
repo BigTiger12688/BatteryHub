@@ -75,7 +75,8 @@ jobs:
 
   publish:
     needs: package
-    if: needs.package.outputs.built == 'yes' && (github.event_name == 'workflow_run' || inputs.submit)
+    # The first submission must be certified through Partner Center.
+    if: needs.package.outputs.built == 'yes' && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)
     runs-on: windows-2025
     timeout-minutes: 15
     environment:

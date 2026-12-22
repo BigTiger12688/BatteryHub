@@ -4,7 +4,7 @@ The Store product is [BatteryHub for Windows](https://apps.microsoft.com/detail/
 
 On Windows x64 with the Windows SDK, Rust stable, Node 22 and PowerShell 7, run `./scripts/store-package.ps1`. The unsigned MSIX in `dist/store` is for Partner Center. Microsoft signs the published package. The app runs as the interactive user, uses a Windows startup task and leaves software updates to the Store. This build omits the bundled USB capture installer. Regular EXE and portable builds are unchanged.
 
-The build derives all resource languages from the UI translation table, compares them with the installer and checks the unpacked manifest. Store listing translations are separate. App version A.B.C maps to MSIX 1.A.(100 × B + C).0, so 0.6.7 maps to 1.0.607.0. Patch numbers above 99 and values outside the MSIX range fail the build. Never reuse a submitted package version for different content.
+The build derives all resource languages from the UI translation table, compares them with the installer and checks the unpacked manifest. Store listing translations are separate. The MSIX uses the same major, minor and patch numbers as the stable GitHub release, with revision 0 reserved for Microsoft. The first release is 1.0.0.0. Never reuse a submitted package version for different content.
 
 ## Publishing
 

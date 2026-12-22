@@ -28,7 +28,7 @@ try {
             return @{lastPublishedApplicationSubmission=@{id='123'};pendingApplicationSubmission=($case -eq 'pending')}
         }
         if ($Uri -like '*/submissions/123' -or $Uri -like '*/submissions') {
-            $prior = if ($case -eq 'already') { $expected.Split('-')[1] } else { '1.0.0.0' }
+            $prior = if ($case -eq 'already') { $expected.Split('-')[1] } else { '0.9.9.0' }
             return @{id='234'; listings=@{'en-us'='keep'};fileUploadUrl='https://test.blob.core.windows.net/fake'
                 applicationPackages=@(@{fileName='old.msix';architecture='X64';version=$prior;fileStatus='Uploaded'})}
         }

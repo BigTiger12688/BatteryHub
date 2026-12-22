@@ -17,12 +17,11 @@ try {
         throw 'Version mismatch across Rust, Tauri and frontend'
     }
     # Store requires a positive major and reserves the fourth field.
-    # A.B.C -> 1.A.(100*B+C).0. Reject overflow instead of aliasing releases.
     $v = [version]$version
-    if ($v.Major -gt 65535 -or $v.Build -gt 99 -or ($v.Minor*100 + $v.Build) -gt 65535) {
+    if ($v.Major -lt 1 -or $v.Major -gt 65535 -or $v.Minor -gt 65535 -or $v.Build -gt 65535) {
         throw 'MSIX version out of range'
     }
-    $storeVersion = "1.$($v.Major).$($v.Minor*100 + $v.Build).0"
+    $storeVersion = "$version.0"
     if (!$SkipFrontend) {
         npm --prefix frontend ci --no-audit --no-fund
         if ($LASTEXITCODE) { throw 'npm ci failed' }
