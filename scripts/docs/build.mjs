@@ -50,12 +50,13 @@ const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll(
 
 // Reuse the localized share links without loading third-party badge images.
 const sharePlatforms = new Map()
+const badgeBlock = /<!-- github-badges:start -->([\s\S]*?)<!-- github-badges:end -->\r?\n/g
+const shareBlock = /<p align="center" class="share-links">[\s\S]*?<\/p>/
 function homeShares(source, markdown, lang) {
   if (!markdown.includes('<h1 align="center">BatteryHub</h1>') ||
-      markdown.split("<!-- github-badges:start -->").length !== 2 ||
-      markdown.split("<!-- github-badges:end -->").length !== 2)
-    throw Error(source + " expected one text heading and one badge block")
-  const block = markdown.match(/<p align="center" class="share-links">[\s\S]*?<\/p>/)?.[0]
+      [...markdown.matchAll(badgeBlock)].length !== 2)
+    throw Error(source + " expected a text heading, primary badges and more badges")
+  const block = markdown.match(shareBlock)?.[0]
   if (!block) throw Error(source + " missing share links")
   const [intro, ...rows] = block.slice(0, -4).split("<br>")
   const groups = rows.map(row => {
@@ -103,7 +104,7 @@ function writeBadgePage(lang, markdown, shares) {
   const zh = lang === "zh"
   const other = zh ? "en" : "zh"
   const title = zh ? "徽章导航" : "Badge links"
-  const project = markdown.split("<!-- github-badges:start -->")[1].split("</p>")[0]
+  const project = [...markdown.matchAll(badgeBlock)].map(match => match[1]).join("<br>")
   const rows = project.split("<br>").map(row => {
     const badges = [...row.matchAll(/<a href="([^"]+)"[^>]*><img [^>]*alt="([^"]+)"><\/a>/g)]
     if (!badges.length) throw Error("Missing project badges in " + lang)
@@ -148,7 +149,8 @@ for (const item of pages) {
     const markdown = original
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
-      .replace(/<!-- github-badges:start -->[\s\S]*?<!-- github-badges:end -->\r?\n/g, "")
+      .replace(badgeBlock, "")
+      .replace(shareBlock, () => shares)
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")
       .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")
@@ -159,7 +161,7 @@ for (const item of pages) {
       headings.push({slug, level, label:label.replace(/<[^>]*>/g, "")})
       return `<h${level} id="${slug}" data-index="${headings.length-1}">${label}</h${level}>`
     })
-    docs.set(source, { source, lang, id, html: shares ? html.replace("<h2 ", shares + "\n<h2 ") : html, headings, url:lang+"/"+id+".html" })
+    docs.set(source, { source, lang, id, html, headings, url:lang+"/"+id+".html" })
   }
 }
 if (sharePlatforms.get("zh") !== sharePlatforms.get("en")) throw Error("Share platforms differ across languages")

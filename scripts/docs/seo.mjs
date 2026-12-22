@@ -13,8 +13,8 @@ const summaries = {
     zh: ["下载 Windows x64 版", "选择 BatteryHub 安装包或免安装 ZIP 压缩包，两个文件都来自 GitHub 最新正式版。"],
   },
   index: {
-    en: ["BatteryHub – Bluetooth and 2.4 GHz battery monitor for Windows", "Add custom USB battery profiles without coding. Monitor Bluetooth and 2.4 GHz devices from one tray icon, with built-in support for 500+ models and variants."],
-    zh: ["BatteryHub – Windows 蓝牙与 2.4G 无线外设电量监控", "型号没收录？自定义添加能上报电量的 USB 设备，按需组合多块电池，无需编程。内置 500 多个型号与版本，在 Windows 托盘查看蓝牙与 2.4 GHz 外设电量。"],
+    en: ["BatteryHub – Bluetooth and 2.4 GHz battery monitor for Windows", "Check wireless battery levels in the Windows tray. Explore 500+ models and variants, import community profiles or create and share your own USB device profiles."],
+    zh: ["BatteryHub – Windows 蓝牙与 2.4G 无线外设电量监控", "在 Windows 托盘查看蓝牙和 2.4 GHz 外设电量，内置 500 多个型号与版本。型号没收录？导入社区配置，或为能上报电量的 USB 设备自定义读取规则，实测后分享给同款用户。"],
   },
   devices: {
     en: ["Supported wireless devices and receivers", "Look up a keyboard, mouse, headset, controller or wireless microphone by brand and model. Check Bluetooth and receiver requirements before connecting."],
