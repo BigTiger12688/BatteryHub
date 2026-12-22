@@ -25,12 +25,6 @@ A signed model binding may supply optional hints in `power`. The example below i
 | `power.voltageOnly` | 仅有电压时由驱动调用。Irregular discharge points as pairs of mV and tenths of a percent. For example, `[3758,500]` represents 50%. |
 | `power.chargeCurve` | 仅用于电压来源。Voltage-only charging calibration with `rising` and `topping` point tables. Use the second table after observing `peakMv` and a fall of at least `dropMv`. |
 
-### 百分比与放电曲线冲突 / Conflicting readings
-
-设备同时上报百分比和电压时，如果放电曲线与上报值相差至少 15 个百分点、把未满读数换算成 100%，或把正常读数降到低电阈值及以下，软件会放弃这次换算。连续放电时，已经采用上报值后，重新进入曲线范围本身也不能让电量回升。15 个百分点相当于表中三个区间，是软件的保守判断，无法用它推断电芯的实际误差。只有电压的设备仍按各自的电压表估算。
-
-When both percentage and voltage are available, BatteryHub skips discharge estimates that differ from the gauge by at least 15 percentage points, turn a partial reading into 100%, or push a normal reading into the low-alert range. Once the gauge is used, re-entering the curve alone cannot raise the reading during continuous discharge. The 15-point guard spans three table intervals and is a display policy. It does not measure cell accuracy. Voltage-only devices still use their own tables.
-
 学习到的采样间隔和下降幅度优先于初始提示。曲线补充驱动的物理测量，不能用来伪造充电状态。已发布的曲线名和内容保持不变。修正时新增曲线并在经验证的型号记录中引用。校验不允许更换已有驱动、命令或型号名称。
 
 Learned intervals and steps take priority over initial hints. Each irregular table needs 2–512 points in increasing voltage order. Percentage values increase or stay flat for discharge and rising tables, and decrease or stay flat for topping tables. Add a new curve name for corrections. Existing protocol routes and commands stay pinned. Only validated snapshots from the signed update path can extend the bundled data.
