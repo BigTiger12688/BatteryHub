@@ -16,8 +16,10 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/forks"><img src="https://img.shields.io/github/forks/BigTiger12688/BatteryHub?style=flat&amp;label=Forks&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Forks"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/watchers"><img src="https://img.shields.io/github/watchers/BigTiger12688/BatteryHub?style=flat&amp;label=Watchers&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Watchers"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/issues"><img src="https://img.shields.io/github/issues/BigTiger12688/BatteryHub?style=flat&amp;label=Issues&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="Open issues"></a>
-  <a href="https://github.com/BigTiger12688/BatteryHub/pulls"><img src="https://img.shields.io/github/issues-pr/BigTiger12688/BatteryHub?style=flat&amp;label=PRs&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="Open pull requests"></a><br>
-  Know someone whose headset keeps dying mid-call? Send them this little tool.<br>
+  <a href="https://github.com/BigTiger12688/BatteryHub/pulls"><img src="https://img.shields.io/github/issues-pr/BigTiger12688/BatteryHub?style=flat&amp;label=PRs&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="Open pull requests"></a>
+</p>
+<p align="center">
+  <strong>Finding BatteryHub useful? Help us spread the word by sharing it with a friend!</strong><br>
   <a href="https://www.reddit.com/submit?type=LINK&amp;url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F%3Fshare%3Dtray&amp;link=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F%3Fshare%3Dtray&amp;title=BatteryHub%20shows%20Bluetooth%20and%202.4%20GHz%20battery%20levels%20in%20one%20Windows%20tray%20icon%20and%20lets%20you%20add%20profiles%20for%20unlisted%20devices"><img src="https://img.shields.io/badge/Reddit-E44300?style=flat&amp;logo=reddit&amp;logoColor=white" alt="Share on Reddit"></a>
   <a href="https://twitter.com/intent/tweet?text=Before%20your%20next%20call%2C%20check%20which%20needs%20charging%20first%3A%20your%20headset%2C%20mouse%20or%20keyboard.%20BatteryHub%20shows%20Bluetooth%20and%202.4%20GHz%20battery%20levels%20in%20the%20Windows%20tray.%20Free%20and%20open%20source%2C%20with%20500%2B%20models%20and%20variants%20plus%20custom%20profiles.&amp;url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F%3Fshare%3Dtray"><img src="https://img.shields.io/badge/X-171717?style=flat&amp;logo=x&amp;logoColor=white" alt="Share on X"></a>
   <a href="https://bsky.app/intent/compose?text=Before%20your%20next%20call%2C%20check%20which%20needs%20charging%20first%3A%20your%20headset%2C%20mouse%20or%20keyboard.%20BatteryHub%20shows%20Bluetooth%20and%202.4%20GHz%20battery%20levels%20in%20the%20Windows%20tray.%20Free%20and%20open%20source%2C%20with%20500%2B%20models%20and%20variants%20plus%20custom%20profiles.%20https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F%3Fshare%3Dtray"><img src="https://img.shields.io/badge/Bluesky-0866CE?style=flat&amp;logo=bluesky&amp;logoColor=white" alt="Share on Bluesky"></a>
@@ -61,12 +63,6 @@
 <p align="center">
   <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
 </p>
-
-<!-- github-badges:start -->
-<p align="center">
-  Prefer to post an image? Get the full-size artwork　<a href="https://bigtiger12688.github.io/BatteryHub/docs/social.png">Tray card PNG</a> · <a href="https://bigtiger12688.github.io/BatteryHub/docs/social-main.png">Dashboard card PNG</a>
-</p>
-<!-- github-badges:end -->
 
 ## 🌟 Highlights
 
