@@ -42,6 +42,7 @@
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
 - 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
 - 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
+- 🔍 **Battery analysis**　Right-click a device to compare raw, calibrated and displayed values. BatteryHub learns each battery’s charge and discharge patterns and checks for charge completion separately from the percentage.
 - 📈 **Up to 30 days of history**　Review charging sessions, compare two devices and estimate remaining runtime from your discharge history.
 - 🔒 **Works offline**　Monitor devices, check your history and read the guide without an account. The app and device library update independently.
 
@@ -82,7 +83,7 @@ If Windows is missing the [WebView2 Runtime](https://developer.microsoft.com/en-
 
 ## 🔎 How do I check compatibility?
 
-The built-in drivers cover **[82 brands and 546 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
+The built-in drivers cover **[82 brands and 547 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
 
 | Connection | How to check the battery |
 | --- | --- |

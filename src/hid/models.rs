@@ -269,3 +269,87 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
         .collect();
     *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = additions;
 }
+
+// Check the real matchers without opening HID devices. A match in an earlier
+// family can otherwise hide an unrelated binding before poll() sees its interface.
+#[test]
+fn bundled_bindings_have_a_reviewed_polling_route() {
+    use super::{
+        boards, controllers, dareu, gaming, headsets, keyboards, keychron, lark, logitech, mice,
+        playstation, rapoo, receivers, shared, sound_pad, special, vendor, vgn,
+    };
+    for (&(v, p), binding) in &BASE.0 {
+        let targets = [
+            ("Vgn", vgn::model(v, p).is_some()),
+            ("Keychron", v == 0x3434 && keychron::known(p)),
+            ("Logitech", v == 0x046D && logitech::known(p)),
+            (
+                "PlayStation",
+                v == 0x054C && playstation::model(p).is_some(),
+            ),
+            ("Controller", controllers::matched(v, p)),
+            ("Keyboard", keyboards::matched(v, p)),
+            ("Headset", headsets::matched(v, p)),
+            ("SoundPad", sound_pad::matched(v, p)),
+            ("Vendor", vendor::matched(v, p)),
+            ("Mouse", mice::matched(v, p)),
+            ("Receiver", receivers::matched(v, p)),
+            ("Board", boards::matched(v, p)),
+            ("Shared", shared::matched(v, p)),
+            ("Gaming", gaming::matched(v, p)),
+            ("Special", special::matched(v, p)),
+            ("Rapoo", rapoo::matched(v, p)),
+            ("Dareu", dareu::matched(v, p)),
+            ("Lark", lark::reserved(v, p)),
+        ];
+        let hits: Vec<_> = targets
+            .iter()
+            .filter_map(|(name, active)| active.then_some(*name))
+            .collect();
+        let expected = match binding.driver {
+            Driver::Vgn { .. } => "Vgn",
+            Driver::Mouse { .. } => "Mouse",
+            Driver::Sonix { .. } => "Board",
+            Driver::KeychronMouse | Driver::KeychronKeyboard => "Keychron",
+            Driver::Logitech => "Logitech",
+            Driver::EightBitDo => "Controller",
+            Driver::RazerKeyboard | Driver::RazerMouse => "Vendor",
+        };
+        let reviewed = match hits.as_slice() {
+            // Same protocol in the model-specific and shared lookup tables.
+            ["Mouse", "Shared"] => matches!(
+                binding.driver,
+                Driver::Mouse {
+                    protocol: Protocol::DriverCore | Protocol::BitMouse,
+                    ..
+                }
+            ),
+            ["Vgn", "Shared"] => {
+                matches!(
+                    binding.driver,
+                    Driver::Vgn {
+                        family: Family::Rongyuan,
+                        ..
+                    }
+                ) || ((v, p) == (0xA8A5, 0x2255)
+                    && matches!(
+                        binding.driver,
+                        Driver::Vgn {
+                            family: Family::Tjx,
+                            ..
+                        }
+                    ))
+            }
+            // F99 Max and BY are selected by name and interface before SONiX.
+            ["Receiver", "Board"] => (v, p) == (0x05AC, 0x024F) && expected == "Board",
+            [only] => *only == expected,
+            _ => false,
+        };
+        assert!(
+            reviewed && super::matched(v, p) && !super::safety::blocked_product((v, p)),
+            "Review polling route for {} ({}): expected {expected}, got {hits:?}",
+            binding.product,
+            binding.name
+        );
+    }
+}

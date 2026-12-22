@@ -4,11 +4,11 @@
 
 [Home](../README.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)
 
-BatteryHub’s built-in drivers list **546 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
+BatteryHub’s built-in drivers list **547 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
 
 **Check the connection mode.** Switch to Bluetooth or receiver mode, wake the device and press `F5`. The last column links to the driver's matching rules. Hardware revisions, firmware and receivers may affect readings. The list is based on the drivers. Only some devices have been tested in person.
 
-**Can’t find your model?** Try connecting it first. Windows Bluetooth or a standard battery interface may already supply a reading. For a USB receiver, try [automatic detection and comparison](custom-devices.en.md) under Custom devices.
+**Can’t find your model?** Try connecting it first. Windows Bluetooth or a standard battery interface may already supply a reading. For a USB receiver, try [automatic detection and a local AI client](custom-devices.en.md) under Custom devices.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
@@ -68,7 +68,7 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 | **Logitech** | 6 | G PRO X 2 LIGHTSPEED, G321 LIGHTSPEED, G325 LIGHTSPEED, G435, G522 LIGHTSPEED, G735 | [headsets](../src/hid/headsets.rs) · [g435](../src/hid/sound_pad/g435.rs) |
 | **MACHENIKE** | 2 | L7, L9 X1 | [shared](../src/hid/shared.rs) |
 | **MAONO** | 1 | PD200W | [audio](../src/hid/sound_pad/audio.rs) |
-| **MCHOSE** | 28 | A5 Pro / Pro Max, A5 Ultra, G3 V2, G75 Pro, G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K87 V3, K99, K99 V2, KX75, Mix 87-III, UT98, V9 PRO, V9 Pro 2, V9 Turbo, V9 Turbo+, X75, X75 V2, X9, Z75, Z75S | [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [blk](../src/hid/sound_pad/blk.rs) · [special](../src/hid/special.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
+| **MCHOSE** | 29 | A5 Pro / Pro Max, A5 Ultra, G3 V2, G7 (`A8A5:2255`), G75 Pro, G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K87 V3, K99, K99 V2, KX75, Mix 87-III, UT98, V9 PRO, V9 Pro 2, V9 Turbo, V9 Turbo+, X75, X75 V2, X9, Z75, Z75S | [shared](../src/hid/shared.rs) · [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [blk](../src/hid/sound_pad/blk.rs) · [special](../src/hid/special.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
 | **MOONDROP** | 1 | GM01 Pro | [audio](../src/hid/sound_pad/audio.rs) |
 | **Motospeed** | 1 | X6 | [shared](../src/hid/shared.rs) |
 | **MSI** | 3 | Clutch GM31, Clutch GM41, VERSA 300 Elite Wireless | [special](../src/hid/special.rs) |

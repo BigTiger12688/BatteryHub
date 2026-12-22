@@ -4,11 +4,11 @@
 
 [项目首页](../README.zh-CN.md) · [连接条件与限制](../src/hid/README.md) · [自定义设备教程](custom-devices.md) · [常见问题](faq.md)
 
-这里列出 BatteryHub 内置驱动中 **546 个有明确名称的型号与版本**。按 `Ctrl + F` 搜索型号，例如 `Q10 Max`、`H9 II` 或 `LARK A2`。
+这里列出 BatteryHub 内置驱动中 **547 个有明确名称的型号与版本**。按 `Ctrl + F` 搜索型号，例如 `Q10 Max`、`H9 II` 或 `LARK A2`。
 
 **连接方式也会影响结果。** 请先切换到对应的蓝牙或接收器模式，唤醒设备后按 `F5`。点击表格最后一列可查看该品牌的匹配条件。硬件批次、固件和接收器都可能影响读数，清单中的型号并未全部经过实机测试。
 
-**找不到型号？** 先连接设备试一次。能通过 Windows 蓝牙或标准电池接口上报电量的设备，即使没有列名，也可能直接显示。USB 接收器可到「自定义设备」试用[自动识别和参考电量比对](custom-devices.md)。
+**找不到型号？** 先连接设备试一次。能通过 Windows 蓝牙或标准电池接口上报电量的设备，即使没有列名，也可能直接显示。USB 接收器可到「自定义设备」试用[自动识别和本机 AI 协助](custom-devices.md)。
 
 > [!TIP]
 > 自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成
@@ -68,7 +68,7 @@
 | **Logitech** | 6 | G PRO X 2 LIGHTSPEED、G321 LIGHTSPEED、G325 LIGHTSPEED、G435、G522 LIGHTSPEED、G735 | [headsets](../src/hid/headsets.rs) · [g435](../src/hid/sound_pad/g435.rs) |
 | **MACHENIKE** | 2 | L7、L9 X1 | [shared](../src/hid/shared.rs) |
 | **MAONO** | 1 | PD200W | [audio](../src/hid/sound_pad/audio.rs) |
-| **MCHOSE** | 28 | A5 Pro / Pro Max、A5 Ultra、G3 V2、G75 Pro、G75 V2、G87、G87 V2、G98、G98 Pro、G98 V2、GX87、GX87 V2、K87、K87 V3、K99、K99 V2、KX75、Mix 87-III、UT98、V9 PRO、V9 Pro 2、V9 Turbo、V9 Turbo+、X75、X75 V2、X9、Z75、Z75S | [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [blk](../src/hid/sound_pad/blk.rs) · [special](../src/hid/special.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
+| **MCHOSE** | 29 | A5 Pro / Pro Max、A5 Ultra、G3 V2、G7 (`A8A5:2255`)、G75 Pro、G75 V2、G87、G87 V2、G98、G98 Pro、G98 V2、GX87、GX87 V2、K87、K87 V3、K99、K99 V2、KX75、Mix 87-III、UT98、V9 PRO、V9 Pro 2、V9 Turbo、V9 Turbo+、X75、X75 V2、X9、Z75、Z75S | [shared](../src/hid/shared.rs) · [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [blk](../src/hid/sound_pad/blk.rs) · [special](../src/hid/special.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
 | **MOONDROP** | 1 | GM01 Pro | [audio](../src/hid/sound_pad/audio.rs) |
 | **Motospeed** | 1 | X6 | [shared](../src/hid/shared.rs) |
 | **MSI** | 3 | Clutch GM31、Clutch GM41、VERSA 300 Elite Wireless | [special](../src/hid/special.rs) |

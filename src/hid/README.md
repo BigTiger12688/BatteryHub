@@ -33,6 +33,7 @@
 | 雷柏 Rapoo | VT0 / VT1 / VT2 / VT3 / VT3S / VT7 / VT9 和部分 Max、Pro、Air 版本 | [rapoo.rs](rapoo.rs) 只监听 FF00:0002 上报的电量。每次等待最多 5 秒，报告间隔较长时可能错过。旧版接收器充电时可能无百分比。 |
 | 黑爵 AJAZZ / 狼蛛 AULA | AJ200 / AJ200P 鼠标，AK820 MAX、F87 Pro V2C、F99 MAX 及部分 F75 / F87 / F99 键盘，A7Pro 耳机 | [receivers.rs](receivers.rs) 在共用设备编号时额外校验报告布局。F99 MAX 和 A7Pro 要求匹配厂商设备名称。 |
 | 迈从 MCHOSE | 部分 A5 Pro / Pro Max、K7 V2 Ultra+ 鼠标及使用 41E4 接收器的键盘 | [receivers.rs](receivers.rs) 读取鼠标特征报告或带校验的状态帧。部分键盘充电时保持旧值，程序会隐藏这一阶段的非满电百分比。 |
+| 迈从 MCHOSE | G7 无线鼠标（2.4 GHz 接收器 `A8A5:2255`） | [shared.rs](shared.rs) 按产品名 `MCHOSE G7` 和接口 `if2 FF01:0010` 与共用编号的键盘区分。已用[社区回包](https://github.com/BigTiger12688/BatteryHub/issues/4)核对电量解析，充电状态和休眠唤醒待实机复测。 |
 | 达尔优 DAREU | A84、A980 Pro、EK75 Pro、A950 Wing、EM901X 及其对应的接收器 | [dareu.rs](dareu.rs) 按接口和报告长度区分 A84 和 Togran 多槽协议。 [receivers.rs](receivers.rs) A950 Wing 支持电压读取。EM901X 要求系统能唯一匹配同型号的输入和特征报告接口。 |
 | SteelSeries | Aerox 3/5/9、Prime、Rival、Arctis、Nova 系列及 GameBuds 的部分型号 | [vendor.rs](vendor.rs) 按接收器匹配，部分设备提供分档电量。 |
 | Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 分别读取 HyperSpeed 的键盘和鼠标槽位。[pa.rs](vendor/pa.rs) 仅在查询耳机时启用转发，读取结束时关闭。 |
