@@ -1,0 +1,67 @@
+.bh-context {
+  position: fixed;
+  z-index: 10000;
+  inset: auto;
+  margin: 0;
+  inline-size: max-content;
+  min-inline-size: min(222px, calc(100vw - 16px));
+  max-inline-size: min(330px, calc(100vw - 16px));
+  max-block-size: calc(100vh - 16px);
+  overflow: auto;
+  padding: 5px;
+  color: var(--foreground);
+  background: var(--overlay);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 13px;
+  box-shadow: 0 12px 34px #0002, 0 3px 8px #0001;
+  user-select: none;
+}
+.dark .bh-context {
+  background: color-mix(in srgb, var(--overlay) 97%, var(--foreground));
+  box-shadow: 0 12px 30px #0006, 0 3px 8px #0003;
+}
+.bh-context header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 7px 11px 9px;
+  color: var(--muted);
+}
+.bh-context strong {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.bh-context button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 11px;
+  min-height: 35px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  font-weight: 400;
+  text-align: start;
+}
+.bh-context button span { min-width: 0; overflow-wrap: anywhere }
+.bh-context svg { flex: none; opacity: .85 }
+.bh-context button:enabled:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.bh-context button:focus-visible { outline: 1px solid var(--muted); outline-offset: -1px }
+.bh-context button:disabled { opacity: .44 }
+.bh-context kbd { font-family: inherit; margin-inline-start: auto; white-space: nowrap; color: var(--muted); font-size: 12px }
+.bh-context hr { margin: 5px 7px; border: 0; height: 1px; background: color-mix(in srgb, currentColor 11%, transparent) }
+.bh-context-target { outline: 1px solid color-mix(in srgb, var(--foreground) 37%, transparent); outline-offset: -1px }
+[data-personal-rule].bh-context-target { outline-offset: 4px; border-radius: 8px }
+@media (prefers-reduced-motion: no-preference) {
+  .bh-context:popover-open { animation: bh-reveal .1s ease-out }
+  @keyframes bh-reveal { from { opacity: 0 } to { opacity: 1 } }
+}

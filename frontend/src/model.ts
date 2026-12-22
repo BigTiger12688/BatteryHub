@@ -6,6 +6,7 @@ export type Preference = {
   hidden: boolean
   keep_connected: boolean
   levels: Levels | null
+  previous_levels?: Levels | null
   charge_limit: number
   order: number
 }

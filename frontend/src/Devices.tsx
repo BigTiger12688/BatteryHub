@@ -52,8 +52,11 @@ const glyphs: Record<string, LucideIcon> = {
   laptop: Laptop,
   tablet: MonitorSmartphone,
 }
+export function deviceIcon(d: Device) {
+  return glyphs[d.icon ?? d.kind] ?? Battery
+}
 function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
-  const Icon = glyphs[d.icon ?? d.kind] ?? Battery
+  const Icon = deviceIcon(d)
   return (
     <span className={"device-symbol" + (small ? " compact" : "") + (!d.live ? " quiet" : "")}>
       <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />
@@ -243,7 +246,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
   const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
-      <button className="tile-inner" onClick={open}>
+      <button className="tile-inner" data-device-key={d.key} onClick={open}>
         <span className="device-head">
           <SymbolIcon d={d} />
           <span className="title-copy">
@@ -435,7 +438,7 @@ export function Details({
 }) {
   const [pref, set] = useState(d.pref)
   const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
-  const [custom, editCustom] = useState<Levels>(() => deviceLevels(d, snap.settings))
+  const [custom, editCustom] = useState<Levels>(() => d.pref.previous_levels ?? deviceLevels(d, snap.settings))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   function patch(p: Partial<Preference>) {

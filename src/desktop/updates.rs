@@ -241,6 +241,20 @@ pub fn schedule(app: AppHandle) {
 mod tests {
     use super::*;
     #[test]
+    fn both_timers_default_on_but_preserve_an_explicit_opt_out() {
+        for s in [
+            Settings::default(),
+            serde_json::from_value(json!({})).unwrap(),
+        ] {
+            assert!(s.auto_update && s.auto_library);
+            assert_eq!(s.check_hours, 24);
+            assert_eq!(scheduled(&Checks::default(), &s, false, 100), (true, true));
+        }
+        let saved: Settings = serde_json::from_value(json!({"auto_update":false})).unwrap();
+        assert!(!saved.auto_update && saved.auto_library);
+    }
+
+    #[test]
     fn startup_is_once_even_when_the_last_check_is_recent_or_timers_are_off() {
         let mut c = Checks {
             software: json!({"checked": 100, "preview": false}),

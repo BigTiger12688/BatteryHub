@@ -405,6 +405,46 @@ mod tests {
     }
 
     #[test]
+    fn context_menu_covers_every_bundled_language() {
+        for key in [
+            "Device details",
+            "Battery history",
+            "Rename…",
+            "Copy battery level",
+            "Copy last battery level",
+            "Mute low battery alerts",
+            "Restore low battery alerts",
+            "Hide device…",
+            "Unhide device",
+            "Hide",
+            "Refresh devices",
+            "Add device",
+            "Pin device list",
+            "Unpin",
+            "Settings",
+            "Undo",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Select all",
+            "Press Ctrl+V to paste.",
+            "Edit",
+            "Export profile",
+            "Share",
+            "Delete",
+        ] {
+            let row = DATA
+                .lines()
+                .find(|line| line.split_once('\t').is_some_and(|(en, _)| en == key))
+                .unwrap_or_else(|| panic!("missing menu label {key}"));
+            assert!(
+                row.split('\t').all(|s| !s.trim().is_empty()),
+                "missing translation for {key}"
+            );
+        }
+    }
+
+    #[test]
     fn every_row_matches_the_language_list() {
         let tags: std::collections::BTreeSet<_> =
             languages().iter().map(|(code, _)| code).collect();

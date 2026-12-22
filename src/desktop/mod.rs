@@ -337,6 +337,7 @@ fn device(
     }
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    p.remember_levels(&m.settings.pref(&key));
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
     *m.settings.edit(&key) = p;

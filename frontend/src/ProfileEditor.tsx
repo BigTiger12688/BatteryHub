@@ -49,7 +49,7 @@ type Props = {
 export function ProfileEditor(props: Props) {
   const [original, open] = useState<Profile>()
   return <>
-    <Button size="sm" variant="secondary" isDisabled={props.disabled} onPress={() => open(props.profile)}>
+    <Button data-rule-action="edit" size="sm" variant="secondary" isDisabled={props.disabled} onPress={() => open(props.profile)}>
       <Pencil size={14} aria-hidden />{t("编辑")}
     </Button>
     {original && <Editor {...props} profile={original} close={() => open(undefined)} />}

@@ -54,8 +54,25 @@ pub struct Preference {
     pub keep_connected: bool,
     #[serde(deserialize_with = "device_levels")]
     pub levels: Option<[i32; 3]>,
+    #[serde(deserialize_with = "device_levels")]
+    pub previous_levels: Option<[i32; 3]>,
     pub charge_limit: i32,
     pub order: i32,
+}
+
+impl Preference {
+    // Muting must not discard a user's three custom thresholds.
+    pub fn remember_levels(&mut self, before: &Self) {
+        self.previous_levels = if self.levels == Some([0; 3]) {
+            if before.levels == Some([0; 3]) {
+                before.previous_levels
+            } else {
+                before.levels
+            }
+        } else {
+            None
+        };
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -795,6 +812,26 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mute_preserves_custom_thresholds_across_saves() {
+        let original = Preference {
+            levels: Some([30, 15, 5]),
+            ..Default::default()
+        };
+        let mut muted = Preference {
+            levels: Some([0; 3]),
+            ..Default::default()
+        };
+        muted.remember_levels(&original);
+        let mut saved: Preference = serde_json::from_value(serde_json::json!(muted)).unwrap();
+        saved.remember_levels(&muted);
+        assert_eq!(saved.previous_levels, original.levels);
+        saved.levels = saved.previous_levels;
+        saved.remember_levels(&muted);
+        assert_eq!(saved.levels, original.levels);
+        assert!(saved.previous_levels.is_none());
+    }
 
     #[test]
     fn activity_confirms_only_the_link_until_a_fresh_report() {

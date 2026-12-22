@@ -678,10 +678,11 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
         />
       </Section>
       <Section title={t("设备库更新")} icon={Database}>
+        <p className="pt-1 pb-3 text-xs leading-5 text-muted">{t("设备库为内置驱动补充适配规则，通过 Cloudflare R2 或 GitHub 独立更新。")}</p>
         <Row
           title={
             active
-              ? t("设备库") + " v" + active.version + " · " + active.count + " " + t("条规则")
+              ? t("设备库") + (active.count ? " v" + active.version : "") + " · " + active.count + " " + t("条规则")
               : t("设备库")
           }
           hint={

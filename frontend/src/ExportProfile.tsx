@@ -25,7 +25,7 @@ export function ExportProfile({ source, disabled }: {
     }
   }
   return <>
-    <Button type="button" size="sm" variant="secondary" isDisabled={disabled || saving} onPress={() => void save()}>
+    <Button data-rule-action="export" type="button" size="sm" variant="secondary" isDisabled={disabled || saving} onPress={() => void save()}>
       <Download size={15} aria-hidden />{t("导出配置文件")}
     </Button>
     <Feedback message={message} />

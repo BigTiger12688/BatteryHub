@@ -1,3 +1,4 @@
+import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
 import "./styles.css"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
@@ -34,6 +35,9 @@ import { Onboarding } from "./Onboarding"
 import { Help, Author } from "./Help"
 import { SettingsPage } from "./Settings"
 import { AlertWindow } from "./BatteryAlert"
+
+// Suppress the browser menu in every WebView, including startup, tray and alerts.
+document.addEventListener("contextmenu", (event) => event.preventDefault(), true)
 
 const win = isTauri() ? getCurrentWindow() : undefined
 const hover = win?.label === "hover" || location.hash === "#hover"
@@ -302,6 +306,8 @@ function App() {
           </motion.div>
         </div>
       </main>
+      <ContextMenu snap={snap} refresh={refresh} busy={busy} route={route} inspect={setInspect}
+        history={(key) => { select(key); route("history") }} notify={tell} />
       {request !== undefined && <DeviceRequest version={snap.version} preferred={request} close={() => setRequest(undefined)} />}
       {chosen && request === undefined && (
         <Details

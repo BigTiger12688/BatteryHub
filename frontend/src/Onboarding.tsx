@@ -380,7 +380,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                   <h2>{i ? t("设备库规则") : t("个人规则")}</h2>
                   <div className="bh-rows">
                     {rows.map((r) => (
-                      <div key={r.id} className="bh-bar">
+                      <div key={r.id} className="bh-bar" data-personal-rule={i ? undefined : r.profile.name}>
                         {!i && <RuleIcon profile={r.profile} />}
                         <div className="mr-auto flex-1 basis-44">
                           <strong>{r.profile.name}</strong>
@@ -397,7 +397,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                               save(rows)
                               if (scanning) void refresh()
                             }} />
-                          <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
+                          <Button data-rule-action="share" size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
                             void run("share", async () => {
                               const copied = await profiles<boolean>("share", { id: r.id, original: r.profile })
                               tell(copied ? t("已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。") :
@@ -422,7 +422,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                               tell(t("已删除设备配置"))
                               await refresh()
                             })}>
-                            <Button size="sm" variant="ghost" isDisabled={blocked} aria-label={t("删除") + " · " + r.profile.name}>
+                            <Button data-rule-action="delete" size="sm" variant="ghost" isDisabled={blocked} aria-label={t("删除") + " · " + r.profile.name}>
                               <Trash2 size={14} aria-hidden />{t("删除")}
                             </Button>
                           </ConfirmAction>
