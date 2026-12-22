@@ -4,126 +4,57 @@
   "intervalSec": 3,
   "source": {
     "type": "input",
-    "vid": 13639,
-    "pid": 1041,
-    "usagePage": 65424,
-    "usage": 1,
-    "reportId": 85,
+    "vid": "3547",
+    "pid": "0411",
+    "usagePage": "FF90",
+    "usage": "0001",
+    "reportId": "55",
     "length": 64,
-    "prefix": [
-      187,
-      221,
-      16
-    ],
+    "prefix": "BB DD 10",
     "connection": "2.4g",
     "batteries": [
       {
         "name": "TX1",
         "offset": 9,
-        "mask": 255,
+        "mask": "FF",
         "min": 0,
         "max": 100,
         "online": {
           "offset": 7,
-          "mask": 1
+          "mask": "01"
         },
         "charge": {
           "offset": 22,
-          "mask": 4
+          "mask": "04"
         },
         "mute": {
           "offset": 22,
-          "mask": 1
+          "mask": "01"
         }
       },
       {
         "name": "TX2",
         "offset": 10,
-        "mask": 255,
+        "mask": "FF",
         "min": 0,
         "max": 100,
         "online": {
           "offset": 8,
-          "mask": 1
+          "mask": "01"
         },
         "charge": {
           "offset": 22,
-          "mask": 8
+          "mask": "08"
         },
         "mute": {
           "offset": 22,
-          "mask": 2
+          "mask": "02"
         }
       }
     ],
     "query": {
       "type": "output",
-      "bytes": [
-        85,
-        170,
-        221,
-        16,
-        64,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0
-      ],
+      "bytes": "55 AA DD 10 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
       "timeoutMs": 750
     }
   }

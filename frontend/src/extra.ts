@@ -128,7 +128,7 @@ export const extra: Record<string, string> = {
   无法访问自定义设备配置: "Unable to open custom device profiles.",
   "最多保存 64 个设备": "You can save up to 64 devices.",
   设备标识无效或重复: "Invalid or duplicate device ID.",
-  "该 VID / PID 已有启用的配置，请先停用原设备": "Disable the active profile for this VID and PID first.",
+  "该 VID:PID 已有启用的配置，请先停用原设备": "Disable the active profile for this VID and PID first.",
   "profiles.json 超过 256 KiB": "profiles.json exceeds 256 KiB.",
   配置过大: "Profile too large.",
   "找不到该设备，请刷新列表": "Device not found. Refresh the list.",

@@ -104,6 +104,30 @@ const SUPPORT: &str =
 pub(super) const REQUESTS: &str =
     "https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request";
 
+pub(super) fn share_url(file: &serde_json::Value) -> Result<reqwest::Url, String> {
+    let profile: serde_json::Value =
+        serde_json::from_str(file["json"].as_str().unwrap()).map_err(|e| e.to_string())?;
+    let source = &profile["source"];
+    let transport = match source["connection"].as_str() {
+        Some("2.4g") => "2.4 GHz",
+        Some("usb") => "USB",
+        _ => "USB HID",
+    };
+    let title = format!(
+        "[Profile] {} · {} · {}:{}",
+        profile["name"].as_str().unwrap().trim(),
+        transport,
+        source["vid"].as_str().unwrap(),
+        source["pid"].as_str().unwrap()
+    );
+    let mut url = reqwest::Url::parse(
+        "https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell",
+    )
+    .unwrap();
+    url.query_pairs_mut().append_pair("title", &title);
+    Ok(url)
+}
+
 fn request_url(model: &str, connection: &str, info: &str) -> io::Result<reqwest::Url> {
     let model = model.trim();
     if model.is_empty()
@@ -325,6 +349,32 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
 #[cfg(test)]
 mod request_tests {
     use super::*;
+    #[test]
+    fn sharing_keeps_the_attachment_out_of_the_url() {
+        use batteryhub::hid::custom::command;
+        use serde_json::json;
+        let mut p = command(
+            "validate",
+            json!({"json":include_str!("../../docs/custom-device.lark-a2.json")}),
+        )
+        .unwrap();
+        p["name"] = json!("Desk & Mic #1 +?");
+        let file = batteryhub::hid::custom::portable_profile(&json!({"profile":p})).unwrap();
+        let url = share_url(&file).unwrap();
+        assert_eq!(url.host_str(), Some("github.com"));
+        assert_eq!(url.path(), "/BigTiger12688/BatteryHub/discussions/new");
+        let fields = url
+            .query_pairs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(fields.len(), 2);
+        assert_eq!(fields["category"], "show-and-tell");
+        assert_eq!(
+            fields["title"],
+            "[Profile] Desk & Mic #1 +? · 2.4 GHz · 3547:0411"
+        );
+        assert_eq!(command("validate", file).unwrap(), p);
+    }
+
     #[test]
     fn only_predefined_fields_and_destination_can_reach_the_browser() {
         let name = "耳机 Pro+ #A &labels=bug? @Office";

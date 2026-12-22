@@ -23,8 +23,11 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
     let start = desktop("start", target);
     assert!(start["profile"].is_null());
     assert!(start["tested"].is_null());
-    let profile: Value =
-        serde_json::from_str(include_str!("../docs/custom-device.lark-a2.json")).unwrap();
+    let profile: Value = hid::custom::command(
+        "validate",
+        json!({"json":include_str!("../docs/custom-device.lark-a2.json")}),
+    )
+    .unwrap();
     let mut expected = [0u8; 64];
     expected[..5].copy_from_slice(&[0x55, 0xaa, 0xdd, 0x10, 0x40]);
     assert_eq!(
@@ -241,8 +244,11 @@ fn lark_passive_usb_mcp() {
     assert!(started.elapsed().as_millis() >= 29_900);
     let events = result["usb"]["traces"][0]["events"].as_array().unwrap();
     let last = check_pairs(events);
-    let profile: Value =
-        serde_json::from_str(include_str!("../docs/custom-device.lark-a2.json")).unwrap();
+    let profile: Value = hid::custom::command(
+        "validate",
+        json!({"json":include_str!("../docs/custom-device.lark-a2.json")}),
+    )
+    .unwrap();
     let replay = mcp(
         token,
         "replay",

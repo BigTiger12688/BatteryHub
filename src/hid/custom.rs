@@ -23,6 +23,7 @@ mod catalog;
 pub(crate) mod flow;
 mod lab;
 mod layout;
+mod portable;
 pub(crate) mod sequence;
 mod support_trial;
 mod transaction;
@@ -41,6 +42,8 @@ const MAX_STORE: u64 = 256 * 1024;
 struct Profile {
     name: String,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<crate::DeviceIcon>,
     interval_sec: u32,
     source: Source,
 }
@@ -55,15 +58,22 @@ enum Source {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Layout {
+    #[serde(deserialize_with = "portable::number")]
     vid: u16,
+    #[serde(deserialize_with = "portable::number")]
     pid: u16,
+    #[serde(deserialize_with = "portable::number")]
     usage_page: u16,
+    #[serde(deserialize_with = "portable::number")]
     usage: u16,
+    #[serde(deserialize_with = "portable::number")]
     report_id: u8,
     length: u16,
     #[serde(default)]
+    #[serde(deserialize_with = "portable::bytes")]
     prefix: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "portable::bytes")]
     prefix_mask: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connection: Option<Connection>,
@@ -77,6 +87,7 @@ struct Layout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     offset: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "portable::optional_mask")]
     mask: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     min: Option<u8>,
@@ -140,6 +151,30 @@ impl Profile {
         self.validate_plan()
     }
 
+    // A personal edit cannot replace the target, queries, report layout or decoder.
+    fn personalized(&self, data: &Value) -> Result<Self> {
+        if data["original"] != json!(self) {
+            return Err("候选结果已变化，请重新核对。".into());
+        }
+        let mut next = self.clone();
+        next.name = data["name"].as_str().unwrap_or_default().trim().into();
+        next.icon = serde_json::from_value(data["icon"].clone()).map_err(|_| "设备图标无效")?;
+        next.interval_sec = serde_json::from_value(data["intervalSec"].clone())
+            .map_err(|_| "轮询间隔应为 3 至 3600 秒")?;
+        let names: Vec<String> = serde_json::from_value(data["parts"].clone())
+            .map_err(|_| "设备部件与本次比对不一致")?;
+        let (Source::Input(layout) | Source::Feature(layout)) = &mut next.source;
+        let parts = layout.batteries.as_deref_mut().unwrap_or_default();
+        if names.len() != parts.len() {
+            return Err("设备部件与本次比对不一致".into());
+        }
+        for (part, name) in parts.iter_mut().zip(names) {
+            part.rename(name.trim());
+        }
+        next.validate()?;
+        Ok(next)
+    }
+
     fn via(&self) -> &'static str {
         if let Some(driver) = self.layout().shared_input() {
             return driver.via;
@@ -161,6 +196,7 @@ impl Profile {
         let mut device = Device {
             key: format!("custom:{id}"),
             kind: self.kind.clone(),
+            icon: self.icon,
             name: self.name.trim().into(),
             via: self.via().into(),
             detail: format!("{:04X}:{:04X}", f.vid, f.pid),
@@ -178,6 +214,11 @@ impl Profile {
         }
         Ok(device)
     }
+}
+
+pub(crate) fn personalized(profile: &Value, data: &Value) -> Result<Value> {
+    let base = parse_profile(&json!({"profile":profile}))?;
+    Ok(json!(base.personalized(data)?))
 }
 
 fn require_reading(d: &Device) -> Result<()> {
@@ -274,7 +315,7 @@ fn check_records(records: &[Record]) -> Result<()> {
             return Err("设备标识无效或重复".into());
         }
         if r.enabled && !products.insert(r.profile.ids()) {
-            return Err("该 VID / PID 已有启用的配置，请先停用原设备".into());
+            return Err("该 VID:PID 已有启用的配置，请先停用原设备".into());
         }
     }
     Ok(())
@@ -307,7 +348,11 @@ fn decode_store(bytes: &[u8]) -> Result<State> {
 }
 
 fn persist(records: &[Record]) -> Result<()> {
-    let data = serde_json::to_vec_pretty(records).map_err(|e| e.to_string())?;
+    let stored = records
+        .iter()
+        .map(|r| json!({"id":r.id,"enabled":r.enabled,"profile":portable::format(&r.profile)}))
+        .collect::<Vec<_>>();
+    let data = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_STORE {
         return Err("配置过大".into());
     }
@@ -359,6 +404,7 @@ impl Record {
             key: format!("custom:{}", self.id),
             name: self.profile.name.trim().into(),
             kind: self.profile.kind.clone(),
+            icon: self.profile.icon,
             via: self.profile.via().into(),
             batteries: self.profile.layout().offline_batteries(),
             connected: false,
@@ -434,6 +480,13 @@ impl State {
         } else {
             self.lookup(id)?;
             match action {
+                "personalize" => {
+                    let slot = records
+                        .iter_mut()
+                        .find(|r| r.id == id)
+                        .ok_or("该设备已删除")?;
+                    slot.profile = slot.profile.personalized(data)?;
+                }
                 "delete" if data["confirm"] == true => records.retain(|r| r.id != id),
                 "toggle" => {
                     let enabled = data["enabled"].as_bool().ok_or("请指定要启用还是停用")?;
@@ -461,9 +514,10 @@ impl State {
 /// No record, trial, log, task token or HID path is part of this format.
 pub fn portable_profile(data: &Value) -> Result<Value> {
     let p = parse_profile(data)?;
-    let mut body = serde_json::to_string_pretty(&p).map_err(|e| e.to_string())?;
+    let formatted = portable::format(&p);
+    let mut body = serde_json::to_string_pretty(&formatted).map_err(|e| e.to_string())?;
     if body.len() > MAX_IMPORT {
-        body = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+        body = serde_json::to_string(&formatted).map_err(|e| e.to_string())?;
     }
     if parse_profile(&json!({"json":body}))? != p {
         return Err("配置格式错误".into());
@@ -818,7 +872,13 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant, background: bool) 
     p.collect(&record.id, api, c, &d, deadline, || record.current())
 }
 
-// Keep the receiver's native timer, path key and history. A confirmed personal
+pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration {
+    let seconds =
+        override_for(driver).map_or(u32::from(driver.interval_sec), |rule| rule.0.interval_sec);
+    Duration::from_secs(seconds.into())
+}
+
+// Preserve the receiver's path key and history. A confirmed personal
 // rule can reinterpret the same response without polling the device twice.
 pub(super) struct PollOverride(Profile);
 
@@ -905,6 +965,24 @@ fn bounded_for<T: Send + 'static>(
     rx.recv_timeout(timeout).map_err(|_| "设备读取超时")?
 }
 
+// Wake up for the nearest due rule. A fixed three-second tick would turn
+// a five-second interval into six seconds. Keep discovery on its own cadence.
+pub fn next_due(fallback: Instant) -> Instant {
+    with_state(|s| {
+        Ok(s.records
+            .iter()
+            .filter(|r| r.enabled && r.profile.layout().shared_input().is_none())
+            .filter_map(|r| {
+                s.cache
+                    .get(&r.id)
+                    .map(|(at, _)| *at + Duration::from_secs(r.profile.interval_sec.into()))
+            })
+            .filter(|due| *due > Instant::now())
+            .fold(fallback, Instant::min))
+    })
+    .unwrap_or(fallback)
+}
+
 /// Return one entry for every enabled device, including an explicit offline
 /// entry on missing/invalid responses. Reuse readings only until the next poll.
 pub fn poll() -> Vec<Device> {
@@ -981,6 +1059,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         }),
         "inspect" | "auto" | "observe" | "test" | "approve" => assistant::command(action, data),
         "trialProfile" | "trialRead" => support_trial::command(action, &data),
+        "portable" => portable_profile(&data),
         "validate" => Ok(json!(parse_profile(&data)?)),
         "preview" => {
             let p = parse_profile(&data)?;
@@ -1012,7 +1091,7 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             with_state(|s| s.verify_read(&record, &d))?;
             Ok(json!(d))
         }
-        "save" | "delete" | "toggle" => {
+        "save" | "personalize" | "delete" | "toggle" => {
             let result = with_state(|s| s.apply(action, &data, persist))?;
             super::notify_change();
             Ok(result)
@@ -1027,6 +1106,73 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");
     fn sample() -> Profile {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
+    }
+
+    #[test]
+    fn personal_changes_keep_identity_binding_and_approval_but_reject_stale_edits() {
+        let profile =
+            parse_profile(&json!({"json":include_str!("../../docs/custom-device.lark-a2.json")}))
+                .unwrap();
+        let original = json!(profile);
+        let mut state = State::default();
+        let id = "1234567890abcdef";
+        state.records.push(Record {
+            id: id.into(),
+            enabled: true,
+            profile,
+        });
+        let mut data = json!({"id":id,"original":original,"name":"Studio","icon":"speaker","parts":["Desk","Guest"],"intervalSec":17});
+        for (key, invalid) in [
+            ("parts", json!(["A", " a "])),
+            ("parts", json!(["A"])),
+            ("intervalSec", json!(2)),
+            ("intervalSec", json!(3601)),
+            ("icon", json!("unknown")),
+        ] {
+            let mut bad = data.clone();
+            bad[key] = invalid;
+            assert!(state.replace("personalize", &bad).is_err());
+        }
+        data["source"] = json!({"query":{"bytes":[255,1]}});
+        let rows = state.apply("personalize", &data, |_| Ok(())).unwrap();
+        assert_eq!(rows[0]["id"], id);
+        assert_eq!(rows[0]["enabled"], true);
+        let after = &rows[0]["profile"];
+        assert_eq!(after["name"], "Studio");
+        assert_eq!(after["kind"], original["kind"]);
+        assert_eq!(after["intervalSec"], 17);
+        assert_eq!(after["source"]["query"], original["source"]["query"]);
+        assert_eq!(after["source"]["batteries"][1]["name"], "Guest");
+        assert_eq!(after["source"]["batteries"][0]["role"], "microphone");
+        assert!(state.replace("personalize", &data).is_err());
+        let file = portable_profile(&json!({"profile":after})).unwrap();
+        let external: Value = serde_json::from_str(file["json"].as_str().unwrap()).unwrap();
+        let src = &external["source"];
+        assert_eq!(src["vid"], "3547");
+        assert_eq!(src["pid"], "0411");
+        assert_eq!(src["usagePage"], "FF90");
+        assert_eq!(src["usage"], "0001");
+        assert_eq!(src["reportId"], "55");
+        assert_eq!(src["prefix"], "BB DD 10");
+        assert!(
+            src["query"]["bytes"]
+                .as_str()
+                .unwrap()
+                .starts_with("55 AA DD 10 40 ")
+        );
+        let parsed = command("validate", file).unwrap();
+        assert_eq!(parsed, *after);
+        let mut packet = vec![0; 64];
+        packet[..11].copy_from_slice(&[0x55, 0xbb, 0xdd, 0x10, 0x80, 0, 16, 1, 1, 78, 27]);
+        let d = state
+            .lookup(id)
+            .unwrap()
+            .profile
+            .decode(id, &packet)
+            .unwrap();
+        assert_eq!(d.icon, Some(crate::DeviceIcon::Speaker));
+        assert_eq!(d.batteries[1].name, "Guest");
+        assert_eq!(d.percent, 27);
     }
 
     #[test]

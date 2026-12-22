@@ -186,7 +186,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 Feed::Standard => {
                     Instant::now() + Duration::from_secs(rt.guard().settings.interval)
                 }
-                Feed::Lark | Feed::Custom => start + batteryhub::hid::LARK_INTERVAL,
+                Feed::Lark => start + batteryhub::hid::receiver_interval(),
+                Feed::Custom => batteryhub::hid::custom::next_due(start + Duration::from_secs(3)),
             };
         }
     });
@@ -339,9 +340,25 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         if state.guard().demo {
             match action.as_str() {
                 "list" | "official" | "candidates" => return Ok(json!([])),
-                "validate" | "preview" | "lab" => {}
+                "validate" | "portable" | "preview" | "lab" => {}
                 _ => return Err("演示模式不访问硬件或写入配置".into()),
             }
+        }
+        if action == "share" {
+            let profile = batteryhub::hid::custom::command("export", data.clone())?;
+            if data["original"] != profile {
+                return Err("候选结果已变化，请重新核对。".into());
+            }
+            let file = batteryhub::hid::custom::portable_profile(&json!({"profile":profile}))?;
+            let url = platform::share_url(&file)?;
+            let main = app.get_webview_window("main").ok_or("BatteryHub")?;
+            let copied = profile_export::prepare_attachment(
+                main.hwnd().map_err(|e| e.to_string())?.0,
+                &file,
+            )
+            .map_err(|e| e.to_string())?;
+            platform::open_page(url.as_str()).map_err(|e| e.to_string())?;
+            return Ok(json!(copied));
         }
         if action == "exportFile" {
             let main = app.get_webview_window("main").ok_or("BatteryHub")?;
@@ -350,7 +367,7 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         let result = batteryhub::hid::custom::command(&action, data)?;
         if matches!(
             action.as_str(),
-            "save" | "delete" | "toggle" | "read" | "toggleOfficial"
+            "save" | "personalize" | "delete" | "toggle" | "read" | "toggleOfficial"
         ) {
             state.request();
             let _ = app.emit("changed", ());

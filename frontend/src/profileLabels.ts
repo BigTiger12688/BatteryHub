@@ -1,4 +1,13 @@
 export const profileLabels: Record<string, string> = {
+  编辑: "Edit",
+  分享: "Share",
+  设备图标: "Device icon",
+  部件名称: "Part names",
+  电池: "Battery",
+  笔记本: "Laptop",
+  平板: "Tablet",
+  "已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。": "File copied. Press Ctrl+V in the GitHub attachment field.",
+  "请将配置文件拖到 GitHub 附件栏。": "Drag the file into the GitHub attachment field.",
   "自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成":
     "Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.",
   自动识别电量: "Detect battery level",

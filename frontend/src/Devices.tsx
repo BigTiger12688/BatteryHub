@@ -53,7 +53,7 @@ const glyphs: Record<string, LucideIcon> = {
   tablet: MonitorSmartphone,
 }
 function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
-  const Icon = glyphs[d.kind] ?? Battery
+  const Icon = glyphs[d.icon ?? d.kind] ?? Battery
   return (
     <span className={"device-symbol" + (small ? " compact" : "") + (!d.live ? " quiet" : "")}>
       <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />

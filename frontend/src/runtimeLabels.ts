@@ -30,7 +30,7 @@ export const runtimeLabels: Record<string, string> = {
   "查询需指定包含 ID 的 2 至 256 字节、100 至 1000 毫秒超时和非空回包前缀": "Include 2–256 bytes with the report ID, a timeout of 100–1000 ms and a reply prefix.",
   "同一查询的超时必须一致": "Set the same timeout for identical queries.",
   "一轮查询的累计等待时间不能超过 1400 毫秒": "Total wait time per round cannot exceed 1400 ms.",
-  "共享读取需使用内置驱动的报告类型和轮询间隔": "Use the same report type and polling interval as the built-in driver.",
+  "共享读取需使用内置驱动的报告类型": "Use the same report type as the built-in driver.",
   "无法区分重复报告，请检查报告 ID、查询和回包前缀": "Duplicate reports. Check the report ID, query and reply prefix.",
   "查询的报告 ID、长度或用途不符合设备声明": "The query ID, length or usage does not match the HID descriptor.",
   "无法读取查询回包": "Cannot read the query reply.",

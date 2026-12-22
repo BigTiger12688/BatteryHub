@@ -4,72 +4,70 @@
   "intervalSec": 10,
   "source": {
     "type": "feature",
-    "vid": 4660,
-    "pid": 49153,
-    "usagePage": 65281,
-    "usage": 1,
-    "reportId": 1,
+    "vid": "1234",
+    "pid": "C001",
+    "usagePage": "FF01",
+    "usage": "0001",
+    "reportId": "01",
     "length": 8,
-    "prefix": [
-      170
-    ],
+    "prefix": "AA",
     "connection": "2.4g",
     "batteries": [
       {
         "name": "Left",
         "offset": 2,
-        "mask": 255,
+        "mask": "FF",
         "min": 0,
         "max": 100,
         "online": {
           "offset": 5,
-          "mask": 1
+          "mask": "01"
         },
         "charge": {
           "offset": 6,
-          "mask": 1
+          "mask": "01"
         },
         "full": {
           "offset": 7,
-          "mask": 1
+          "mask": "01"
         }
       },
       {
         "name": "Right",
         "offset": 3,
-        "mask": 255,
+        "mask": "FF",
         "min": 0,
         "max": 100,
         "online": {
           "offset": 5,
-          "mask": 2
+          "mask": "02"
         },
         "charge": {
           "offset": 6,
-          "mask": 2
+          "mask": "02"
         },
         "full": {
           "offset": 7,
-          "mask": 2
+          "mask": "02"
         }
       },
       {
         "name": "Case",
         "offset": 4,
-        "mask": 255,
+        "mask": "FF",
         "min": 0,
         "max": 100,
         "online": {
           "offset": 5,
-          "mask": 4
+          "mask": "04"
         },
         "charge": {
           "offset": 6,
-          "mask": 4
+          "mask": "04"
         },
         "full": {
           "offset": 7,
-          "mask": 4
+          "mask": "04"
         }
       }
     ]

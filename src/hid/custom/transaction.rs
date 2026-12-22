@@ -23,6 +23,7 @@ fn default_timeout() -> u16 {
 pub(super) struct Query {
     #[serde(rename = "type")]
     mode: SendMode,
+    #[serde(deserialize_with = "portable::bytes")]
     bytes: Vec<u8>,
     #[serde(default = "default_timeout")]
     timeout_ms: u16,
@@ -49,11 +50,14 @@ pub(super) struct Query {
 pub(super) struct ExtraReport {
     #[serde(rename = "type")]
     mode: ReportMode,
+    #[serde(deserialize_with = "portable::number")]
     pub(super) report_id: u8,
     pub(super) length: u16,
     #[serde(default)]
+    #[serde(deserialize_with = "portable::bytes")]
     pub(super) prefix: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "portable::bytes")]
     pub(super) prefix_mask: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     query: Option<Query>,
@@ -221,11 +225,8 @@ impl Profile {
         })
     }
     pub(super) fn validate_plan(&self) -> Result<()> {
-        if let Some(driver) = self.layout().shared_input()
-            && (!matches!(self.source, Source::Input(_))
-                || self.interval_sec != u32::from(driver.interval_sec))
-        {
-            return Err("共享读取需使用内置驱动的报告类型和轮询间隔".into());
+        if self.layout().shared_input().is_some() && !matches!(self.source, Source::Input(_)) {
+            return Err("共享读取需使用内置驱动的报告类型".into());
         }
         let plan = self.plan();
         for (i, r) in plan.iter().enumerate() {

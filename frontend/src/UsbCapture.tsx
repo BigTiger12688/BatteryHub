@@ -341,7 +341,7 @@ export function UsbControls({ usb, initiallyOpen = false, busy, starting, captur
                       #{trace} · {local("序号候选", "序號候選", "Possible counter")} · OUT #{s.offset} → IN #{s.echo} {s.checksum?.type}
                     </p>)}
                     {result.groups.map((g, index) => <div key={index} className="border-t border-separator pt-2 text-xs leading-5 text-muted">
-                      <strong className="font-medium text-foreground">{g.kind} · ID {g.reportId.toString(16).toUpperCase()} · ×{g.count}</strong>
+                      <strong className="font-medium text-foreground">{g.kind} · ID {g.reportId.toString(16).toUpperCase().padStart(2,"0")} · ×{g.count}</strong>
                       {g.medianIntervalMs != null && <> · {g.medianIntervalMs} ms</>}
                       <FieldEvidence group={g} />
                     </div>)}

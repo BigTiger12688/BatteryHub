@@ -59,15 +59,27 @@ export type PartDraft = Part<string> & { suspendedStatus?: Part<string>["status"
 type Source = Report & Reply & { reports?: Reply[]; connection?: "usb" | "2.4g" }
 export type MultiLayout = Source & { batteries: Part<number>[] }
 export type Layout = Source & Level<number> & { batteries?: undefined }
-export type Profile = { name: string; kind: string; intervalSec: number; source: Layout | MultiLayout }
+export type Profile = { name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
+
+// Only bundled fixtures enter here. All external files use the Rust import validator.
+export function exampleProfile(data: unknown): Profile {
+  return JSON.parse(JSON.stringify(data), (key, value) => {
+    if (typeof value !== "string") return value
+    if (["vid", "pid", "usagePage", "usage", "reportId", "mask", "lastMask", "equals"].includes(key))
+      return parseInt(value, 16)
+    if (["prefix", "prefixMask", "bytes", "otherwise"].includes(key))
+      return value ? value.split(" ").map(b => parseInt(b, 16)) : []
+    return value
+  })
+}
 
 export const templates = {
   earbuds: {
-    profile: earbuds as Profile,
+    profile: exampleProfile(earbuds),
     packet: "01 AA 54 26 47 07 02 00",
   },
   microphones: {
-    profile: microphones as Profile,
+    profile: exampleProfile(microphones),
     packet: "55 BB DD 10 80 00 10 01 00 60 00 00 00 02 01 00 01 00 00 00 00 04 00" + " 00".repeat(41),
   },
 }

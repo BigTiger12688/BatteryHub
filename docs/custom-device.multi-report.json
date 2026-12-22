@@ -3,22 +3,57 @@
   "kind": "other",
   "intervalSec": 30,
   "source": {
-    "type": "input", "vid": 4660, "pid": 49154,
-    "usagePage": 65281, "usage": 1, "connection": "2.4g",
-    "reportId": 2, "length": 4, "prefix": [161],
+    "type": "input",
+    "vid": "1234",
+    "pid": "C002",
+    "usagePage": "FF01",
+    "usage": "0001",
+    "connection": "2.4g",
+    "reportId": "02",
+    "length": 4,
+    "prefix": "A1",
     "reports": [
-      { "type": "feature", "reportId": 3, "length": 4, "prefix": [177] }
+      {
+        "type": "feature",
+        "reportId": "03",
+        "length": 4,
+        "prefix": "B1"
+      }
     ],
     "batteries": [
       {
-        "name": "Keyboard", "offset": 2, "mask": 255, "min": 0, "max": 100,
-        "online": { "report": 1, "offset": 2, "mask": 1 },
-        "charge": { "report": 1, "offset": 3, "mask": 1 }
+        "name": "Keyboard",
+        "offset": 2,
+        "mask": "FF",
+        "min": 0,
+        "max": 100,
+        "online": {
+          "report": 1,
+          "offset": 2,
+          "mask": "01"
+        },
+        "charge": {
+          "report": 1,
+          "offset": 3,
+          "mask": "01"
+        }
       },
       {
-        "name": "Mouse", "offset": 3, "mask": 255, "min": 0, "max": 100,
-        "online": { "report": 1, "offset": 2, "mask": 2 },
-        "charge": { "report": 1, "offset": 3, "mask": 2 }
+        "name": "Mouse",
+        "offset": 3,
+        "mask": "FF",
+        "min": 0,
+        "max": 100,
+        "online": {
+          "report": 1,
+          "offset": 2,
+          "mask": "02"
+        },
+        "charge": {
+          "report": 1,
+          "offset": 3,
+          "mask": "02"
+        }
       }
     ]
   }

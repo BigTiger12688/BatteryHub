@@ -31,7 +31,7 @@ mod voltage_charge;
 use crate::Device;
 pub(crate) use headsets::{sony_body, sony_request};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
-pub use lark::{LARK_INTERVAL, poll_lark};
+pub use lark::{LARK_INTERVAL, poll_lark, receiver_interval};
 use safety::blocked;
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{

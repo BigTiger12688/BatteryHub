@@ -8,8 +8,11 @@ use std::collections::BTreeMap;
 pub(crate) struct Branch {
     pub report: usize,
     pub offset: usize,
+    #[serde(deserialize_with = "super::portable::mask")]
     pub mask: u8,
+    #[serde(deserialize_with = "super::portable::mask")]
     pub equals: u8,
+    #[serde(deserialize_with = "super::portable::bytes")]
     pub otherwise: Vec<u8>,
 }
 
@@ -61,6 +64,7 @@ pub(crate) struct Stream {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "super::portable::optional_mask")]
     pub last_mask: Option<u8>,
 }
 

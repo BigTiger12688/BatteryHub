@@ -1198,3 +1198,13 @@
   .settings-page.updates:not([hidden]) {grid-template-columns:1fr}
  }
 }
+
+.rule-icons {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+}
+.rule-icons .button { width: 100%; min-width: 0; height: 38px; border-radius: 10px }
+@media (max-width: 490px) {
+  .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)) }
+}

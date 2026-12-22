@@ -35,6 +35,38 @@ fn zero(n: &u32) -> bool {
     *n == 0
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceIcon {
+    Mouse,
+    Keyboard,
+    Headset,
+    Gamepad,
+    Microphone,
+    Speaker,
+    Phone,
+    Laptop,
+    Tablet,
+    Battery,
+}
+
+impl DeviceIcon {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Mouse => "mouse",
+            Self::Keyboard => "keyboard",
+            Self::Headset => "headset",
+            Self::Gamepad => "gamepad",
+            Self::Microphone => "microphone",
+            Self::Speaker => "speaker",
+            Self::Phone => "phone",
+            Self::Laptop => "laptop",
+            Self::Tablet => "tablet",
+            Self::Battery => "battery",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -42,6 +74,8 @@ pub struct Device {
     pub name: String,
     pub via: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<DeviceIcon>,
     pub percent: i32,
     pub level: String,
     pub detail: String,
@@ -69,6 +103,7 @@ impl Default for Device {
             name: String::new(),
             via: String::new(),
             kind: "other".into(),
+            icon: None,
             percent: -1,
             level: String::new(),
             detail: String::new(),
@@ -172,7 +207,7 @@ impl Device {
     }
 
     pub fn glyph(&self) -> &'static str {
-        match self.kind.as_str() {
+        match self.icon.map(DeviceIcon::key).unwrap_or(&self.kind) {
             "mouse" => "🖱",
             "keyboard" => "⌨",
             "headset" => "🎧",

@@ -871,6 +871,20 @@ pub fn command(action: &str, data: Value, locale: &str) -> Result<Value> {
             return external(t, locale);
         }
         "notes" => t.set_notes(&data)?,
+        "personalize" => {
+            let updated = custom::personalized(&t.draft.profile, &data)?;
+            if updated != t.draft.profile {
+                if !t.draft.components.is_empty() {
+                    t.draft.components = serde_json::from_value(data["parts"].clone())
+                        .map_err(|_| "设备部件与本次比对不一致")?;
+                    for name in &mut t.draft.components {
+                        *name = name.trim().into();
+                    }
+                }
+                t.draft.profile = updated;
+                t.test = Value::Null;
+            }
+        }
 
         "retry" => {
             if !t.allows_query(&data) {
@@ -1054,8 +1068,11 @@ mod matching_tests {
 
     #[test]
     fn no_prefilled_receiver_query_and_explicit_profile_replays() {
-        let p: Value =
-            serde_json::from_str(include_str!("../../docs/custom-device.lark-a2.json")).unwrap();
+        let p: Value = crate::hid::custom::command(
+            "validate",
+            json!({"json":include_str!("../../docs/custom-device.lark-a2.json")}),
+        )
+        .unwrap();
         let target = json!({"vid":13639,"pid":1041,"name":"USB","reports":[
             {"type":"input","vid":13639,"pid":1041,"usagePage":65424,"usage":1,"reportId":85,"length":64,
              "outputIds":[85],"outputLength":64}

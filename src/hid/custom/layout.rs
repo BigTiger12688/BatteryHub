@@ -127,6 +127,7 @@ struct StatusField {
     )]
     report: Option<u8>,
     offset: u16,
+    #[serde(deserialize_with = "super::portable::mask")]
     mask: u8,
     states: Vec<StateMapping<Status>>,
 }
@@ -157,6 +158,7 @@ pub(super) struct Flag {
     )]
     pub(super) report: Option<u8>,
     pub(super) offset: u16,
+    #[serde(deserialize_with = "super::portable::mask")]
     pub(super) mask: u8,
     #[serde(default)]
     pub(super) inverted: bool,
@@ -208,6 +210,7 @@ pub(super) struct Battery {
     )]
     role: Option<Role>,
     offset: u16,
+    #[serde(deserialize_with = "super::portable::mask")]
     mask: u16,
     min: u16,
     max: u16,
@@ -255,6 +258,14 @@ impl Battery {
     // battery lives elsewhere. Omitting the slot inherits the battery's.
     fn slot(&self, override_slot: Option<u8>) -> usize {
         usize::from(override_slot.or(self.report).unwrap_or(0))
+    }
+
+    pub(super) fn rename(&mut self, name: &str) {
+        if self.name != name {
+            // Keep implicit Left / Right / Case / TX roles when changing a label.
+            self.role = self.effective_role();
+            self.name = name.into();
+        }
     }
 
     fn effective_role(&self) -> Option<Role> {

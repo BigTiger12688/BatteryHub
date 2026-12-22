@@ -1,3 +1,4 @@
+import { ProfileEditor, RuleIcon } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
@@ -32,7 +33,7 @@ import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
-type Row = { id: string; enabled: boolean; profile: { name: string; source: Device } }
+type Row = { id: string; enabled: boolean; profile: Profile }
 type Job = Device & {
   active: true
   reports: number
@@ -57,10 +58,11 @@ const task = <T = State,>(action: string, data: unknown = {}) =>
   call<T>("assistant", { scope: "task", action, data })
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
-const id = (d: Device) => hex(d.vid) + ":" + hex(d.pid)
+const id = (d: Pick<Device, "vid" | "pid">) => hex(d.vid) + ":" + hex(d.pid)
 
 export function Onboarding({ demo, help, request }: { demo: boolean; help: () => void; request: (ids: string) => void }) {
   const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
+  const [editing, setEditing] = useState<Row>()
   const [draft, setDraft] = useState<{ profile: unknown; packet: string }>()
   const [selection, setSelection] = useState<LabSelection>()
   function startLab(custom: boolean) {
@@ -189,6 +191,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
             variant="ghost"
             size="sm"
             onPress={() => {
+              setEditing(undefined)
               open(mode === "template" ? "lab" : "auto")
               tell("")
             }}
@@ -205,7 +208,8 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
           demo={demo}
           importFirst={mode === "import"}
           onBuild={() => startLab(true)}
-          initialProfile={mode === "template" ? draft?.profile : undefined}
+          initialId={editing?.id}
+          initialProfile={mode === "template" ? draft?.profile : editing?.profile}
           initialPacket={mode === "template" ? draft?.packet : undefined}
         />
       </div>
@@ -376,14 +380,40 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                   <div className="bh-rows">
                     {rows.map((r) => (
                       <div key={r.id} className="bh-bar">
-                        <div className="mr-auto">
+                        {!i && <RuleIcon profile={r.profile} />}
+                        <div className="mr-auto flex-1 basis-44">
                           <strong>{r.profile.name}</strong>
                           <p>
                             {id(r.profile.source)} · {r.enabled ? t("已启用") : t("已停用")}
+                            {!i && <> · {r.profile.intervalSec} s</>}
                           </p>
                         </div>
-                        {!i && <ExportProfile disabled={blocked} source={() => ({ id: r.id })} />}
-                        {i ? (
+                        {!i && <div className="bh-bar">
+                          <ProfileEditor profile={r.profile} disabled={blocked}
+                            advanced={() => { setEditing(r); open("advanced") }}
+                            onSave={async data => {
+                              const rows = await profiles<Row[]>("personalize", { id: r.id, ...data })
+                              save(rows)
+                              if (scanning) void refresh()
+                            }} />
+                          <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
+                            void run("share", async () => {
+                              const copied = await profiles<boolean>("share", { id: r.id, original: r.profile })
+                              tell(copied ? t("已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。") :
+                                t("请将配置文件拖到 GitHub 附件栏。"))
+                            })}>
+                            <Share2 size={14} aria-hidden />{t("分享")}
+                          </Button>
+                          <ExportProfile disabled={blocked} source={() => ({ id: r.id })} />
+                          <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
+                            void run("export", async () => {
+                              await copy((await profiles<{json: string}>("portable", { profile: r.profile })).json)
+                              tell(t("已复制设备配置，可在另一台电脑上导入。"))
+                            })}>
+                            <Copy size={14} />{t("复制配置")}
+                          </Button>
+                        </div>}
+                        {!!i && (
                           <Button
                             size="sm"
                             variant="secondary"
@@ -395,21 +425,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                             }
                           >
                             {r.enabled ? t("停用") : t("启用")}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            isDisabled={blocked}
-                            onPress={() =>
-                              void run("export", async () => {
-                                await copy(JSON.stringify(await profiles("export", { id: r.id }), null, 2))
-                                tell(t("已复制设备配置，可在另一台电脑上导入。"))
-                              })
-                            }
-                          >
-                            <Copy size={14} />
-                            {t("复制配置")}
                           </Button>
                         )}
                       </div>
@@ -588,6 +603,20 @@ function Session({
         {!!job.tested?.batteries?.length && <PartLevels kind={kind} cells={job.tested.batteries} />}
         {!!job.profile && (
           <>
+            <div className="bh-bar">
+              <RuleIcon profile={job.profile} />
+              <div className="mr-auto flex-1 basis-48">
+                <strong>{job.profile.name}</strong>
+                <p>{t("读取间隔")} · {job.profile.intervalSec} s
+                  {job.profile.source.batteries?.map((part,i) => <span key={i}> · {part.name}</span>)}
+                </p>
+              </div>
+              <ProfileEditor profile={job.profile} disabled={blocked} onSave={async data => {
+                await task("personalize", data)
+                setReview(undefined)
+                await sync()
+              }} />
+            </div>
             <p>{localizeMessage(job.evidence)}</p>
             {querying && <p>{queryHint()}</p>}
             {review && (
@@ -616,7 +645,7 @@ function Session({
                   {t("确认并加入监测")}
                 </Button>
               )}
-              {!shareTrial && (
+              {(!shareTrial || !job.tested) && (
                 <Button
                   size="sm"
                   variant="secondary"

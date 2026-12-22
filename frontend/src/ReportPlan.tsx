@@ -421,7 +421,7 @@ export function QueryReview({ profile, enable, retest }: { profile: Profile; ena
       <div>
         <strong><bdi>{profile.name}</bdi></strong>
         <div className="font-mono text-xs text-muted" dir="ltr">
-          VID {hex(source.vid, 4)} · PID {hex(source.pid, 4)} · {hex(source.usagePage, 4)} / {hex(source.usage, 4)}
+          VID:PID {hex(source.vid, 4)}:{hex(source.pid, 4)} · Usage {hex(source.usagePage, 4)}:{hex(source.usage, 4)}
         </div>
       </div>
       <p>{risk()}</p>

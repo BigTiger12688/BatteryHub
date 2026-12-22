@@ -3,26 +3,87 @@
   "kind": "gamepad",
   "intervalSec": 30,
   "source": {
-    "type": "input", "vid": 4660, "pid": 49157,
-    "usagePage": 65281, "usage": 1, "connection": "2.4g",
-    "reportId": 9, "length": 5, "prefix": [161, 0, 1], "prefixMask": [255, 0, 255],
+    "type": "input",
+    "vid": "1234",
+    "pid": "C005",
+    "usagePage": "FF01",
+    "usage": "0001",
+    "connection": "2.4g",
+    "reportId": "09",
+    "length": 5,
+    "prefix": "A1 00 01",
+    "prefixMask": "FF 00 FF",
     "reports": [
-      { "type": "input", "reportId": 9, "length": 5, "prefix": [161, 0, 2], "prefixMask": [255, 0, 255] }
+      {
+        "type": "input",
+        "reportId": "09",
+        "length": 5,
+        "prefix": "A1 00 02",
+        "prefixMask": "FF 00 FF"
+      }
     ],
     "batteries": [
       {
-        "name": "P1", "report": 0, "offset": 4, "mask": 112, "min": 0, "max": 4, "scale": "bars",
-        "status": { "offset": 4, "mask": 3, "states": [
-          { "raw": 0, "label": "offline" }, { "raw": 1, "label": "normal" },
-          { "raw": 2, "label": "charging" }, { "raw": 3, "label": "sleeping" }
-        ] }
+        "name": "P1",
+        "report": 0,
+        "offset": 4,
+        "mask": "70",
+        "min": 0,
+        "max": 4,
+        "scale": "bars",
+        "status": {
+          "offset": 4,
+          "mask": "03",
+          "states": [
+            {
+              "raw": 0,
+              "label": "offline"
+            },
+            {
+              "raw": 1,
+              "label": "normal"
+            },
+            {
+              "raw": 2,
+              "label": "charging"
+            },
+            {
+              "raw": 3,
+              "label": "sleeping"
+            }
+          ]
+        }
       },
       {
-        "name": "P2", "report": 1, "offset": 4, "mask": 112, "min": 0, "max": 4, "scale": "bars",
-        "status": { "offset": 4, "mask": 3, "states": [
-          { "raw": 0, "label": "offline" }, { "raw": 1, "label": "normal" },
-          { "raw": 2, "label": "charging" }, { "raw": 3, "label": "sleeping" }
-        ] }
+        "name": "P2",
+        "report": 1,
+        "offset": 4,
+        "mask": "70",
+        "min": 0,
+        "max": 4,
+        "scale": "bars",
+        "status": {
+          "offset": 4,
+          "mask": "03",
+          "states": [
+            {
+              "raw": 0,
+              "label": "offline"
+            },
+            {
+              "raw": 1,
+              "label": "normal"
+            },
+            {
+              "raw": 2,
+              "label": "charging"
+            },
+            {
+              "raw": 3,
+              "label": "sleeping"
+            }
+          ]
+        }
       }
     ]
   }

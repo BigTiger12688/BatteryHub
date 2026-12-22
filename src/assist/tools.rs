@@ -132,6 +132,7 @@ fn profile_schema() -> Value {
         "properties":{
             "name":{"type":"string","minLength":1,"maxLength":64},
             "kind":{"type":"string","enum":KINDS},
+            "icon":{"type":"string","enum":["mouse","keyboard","headset","microphone","speaker","gamepad","phone","laptop","tablet","battery"]},
             "intervalSec":{"type":"integer","minimum":3,"maximum":3600},
             "source":source
         }
@@ -334,7 +335,7 @@ pub(super) fn schema(guide: &str) -> Value {
     json!({"profile":profile_schema(),
         "guide":guide,
         "offsetBase":"ID at byte 0. Prefix follows ID. All fields must fit the selected input/feature report.",
-        "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID, PID, usagePage and usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
+        "reports":"source is report 0. Use source.reports[] for reports 1..7 on the same VID:PID and usagePage:usage. Reference every report. batteries[].report defaults to 0. Override report inside status or a flag for split data. replay takes frames[].hex in profile order.",
         "query":"Use documented battery/status requests or the exact stable request observed in at least two controlled USB query/reply pairs. With live.usb, require two complete fixed-query cycles in first-use order, no interruptions, each <=1400 ms. analysis.cycles, analysis.dependencies and analysis.flows are hints only. Verify both branches twice and session continuation within each trace. For parameters require three complete runs varying every copied byte, one matching the full template. No parameters on initialization. For query.sequence require three consecutive pairs with matching byte echoes (two independent pairs if sessionPolls=2). Checksum covers [start,offset). Match query.bytes[0] and total length including ID to inspect.reports outputIds/outputLength or featureIds/featureLength. Include a nonempty response prefix excluding ID. timeoutMs defaults to 500. Unique queries together get 1400 ms. Identical queries can share distinct input replies. No automatic transmission.",
         "confirmation":"Validate, replay and propose. A query needs manual desktop review before a one-time test. Then inspect status or audit. Never request approval through tool arguments.",
         "levels":"Continuous mask shifted to bit zero. min < max. Default u8. u16le and u16be span two bytes. Only source.batteries[] supports scale. Never infer units from the numeric range alone.",

@@ -49,6 +49,7 @@ export type Device = {
   title: string
   via: string
   kind: string
+  icon?: string
   percent: number
   level: string
   detail: string

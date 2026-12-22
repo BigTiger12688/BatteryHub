@@ -91,7 +91,11 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
     Some(d)
 }
 
-/// One direct poll, scheduled every 3 s by the desktop. No state is carried
+pub fn receiver_interval() -> Duration {
+    super::custom::shared_interval(&INPUT)
+}
+
+/// One direct poll, every 3 s by default. No state is carried
 /// across requests, so a disconnected TX cannot inherit a previous reading.
 pub fn poll_lark() -> Vec<Device> {
     let Ok(_guard) = INPUT.transaction.try_lock() else {

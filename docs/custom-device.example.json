@@ -4,20 +4,20 @@
   "intervalSec": 60,
   "source": {
     "type": "feature",
-    "vid": 4660,
-    "pid": 43981,
-    "usagePage": 65280,
-    "usage": 1,
-    "reportId": 1,
+    "vid": "1234",
+    "pid": "ABCD",
+    "usagePage": "FF00",
+    "usage": "0001",
+    "reportId": "01",
     "length": 4,
-    "prefix": [170],
+    "prefix": "AA",
     "offset": 2,
-    "mask": 127,
+    "mask": "7F",
     "min": 0,
     "max": 100,
     "charge": {
       "offset": 3,
-      "mask": 1,
+      "mask": "01",
       "inverted": false
     }
   }

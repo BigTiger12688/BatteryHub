@@ -551,8 +551,11 @@ mod tests {
     }
 
     fn target() -> Task {
-        let p: Value =
-            serde_json::from_str(include_str!("../../docs/custom-device.earbuds.json")).unwrap();
+        let p: Value = crate::hid::custom::command(
+            "validate",
+            json!({"json":include_str!("../../docs/custom-device.earbuds.json")}),
+        )
+        .unwrap();
         let s = channel(&p["source"]);
         let mut alt = s.clone();
         alt["reportId"] = json!(2);
@@ -1136,8 +1139,11 @@ mod tests {
     #[test]
     fn replay_uses_live_decoder_without_disclosing_report_or_creating_test() {
         let t = target();
-        let p: Value =
-            serde_json::from_str(include_str!("../../docs/custom-device.earbuds.json")).unwrap();
+        let p: Value = crate::hid::custom::command(
+            "validate",
+            json!({"json":include_str!("../../docs/custom-device.earbuds.json")}),
+        )
+        .unwrap();
         let input = json!({"profile":p,"frames":[
             {"hex":"01 AA 14 1E 28 07 01 00","expect":{"percent":20,"charging":true,"batteries":[{"name":"Left","percent":20,"charging":true},{"name":"Case","percent":40}]}},
             {"hex":"01 AA 14 1E 28 06 01 00","expect":{"percent":30,"batteries":[{"name":"Left","online":false}]}},

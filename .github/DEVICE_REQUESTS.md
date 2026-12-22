@@ -48,7 +48,7 @@
 **收到候选配置后怎么试？**
 
 1. 打开「申请设备支持 → 试用候选配置」，只使用维护者在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
-2. 核对型号、VID/PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
+2. 核对型号、VID:PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
 3. 在「参考电量」填写同一时刻的厂商读数，如 `72%`、`3/4` 或「电量低」。单独核对充电等状态，再选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
 4. 展开「测试反馈」检查记录。点「复制并打开申请」，在原帖粘贴，核对后自行提交。包含你填写的参考值，请勿填写个人信息。可补充重新连接后是否正常。
 5. 关闭弹窗会清空试测记录，请先复制。只协助测试时无需保存。想提前使用可点「仅保存」，稍后在「自定义设备 → 高级管理」试读并启用。个人配置即使停用也会优先占用设备。确认官方设备库已收录相同接收器和硬件版本后，先用「复制配置」备份，再删除对应的个人配置，切换到官方规则。
@@ -68,7 +68,7 @@ Compare any proposed fix against real readings, charging changes and reconnects 
 **How do I test a proposed profile?**
 
 1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
-2. Connect only the target device. Check the model, VID/PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
+2. Connect only the target device. Check the model, VID:PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
 3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
 4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
 5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.

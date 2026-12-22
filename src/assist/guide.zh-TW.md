@@ -42,3 +42,5 @@ validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣
 7. 先 validate。用 replay 驗證已授權的樣本、公開或合成範例，每批最多 8 組，frames[].hex 為單個十六進位字串或按設定順序排列的完整回應字串陣列。核對 expect.percent、非百分比用 expect.level、各部件用 expect.batteries[].status。回放不能證明實測。用 propose 提交 profile 或 index 其中之一，附 evidence 寫明欄位和查詢指令依據。
 8. 用 test 反覆試讀已提交的設定。包含 query 且 live.canTestQueries 為 true 時，用戶端可直接試讀有本次 USB 紀錄支持的查詢。hardwareRead=true 才是新讀數。requiresConfirmation 表示需要桌面確認，cached 表示上次結果。用 status 和 audit 複核，使用者確認後啟用監測。
 9. 缺乏證據時停止，指出還需要的最少一項資料或動作。以使用者語言簡述各部件讀數、狀態、依據、未驗證項目與下一步。
+
+修改設定前用 inspect 查看最新候選，保留使用者設定的 name、icon、部件名稱和 intervalSec。工具參數依 schema 傳整數，檔案用 exportProfile 回傳的 json。檔案裡的 VID:PID 和 usagePage:usage 為四位大寫十六進位，報告 ID 為兩位，位元組間以空格分隔。

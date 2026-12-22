@@ -1,3 +1,4 @@
+import { IconPicker } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
 import combinedSample from "../../docs/custom-device.multi-report.json"
@@ -59,6 +60,7 @@ import {
   buildParts,
   checkParts,
   editParts,
+  exampleProfile,
   local,
   multiTitle,
   partName,
@@ -96,7 +98,7 @@ const caption = "text-xs leading-5 text-muted"
 const columns = "grid min-w-0 grid-cols-1 gap-4 @lg:grid-cols-2"
 const hex = (n: number, size = 2) => n.toString(16).toUpperCase().padStart(size, "0")
 const ids = (c: Endpoint) =>
-  hex(c.vid, 4) + ":" + hex(c.pid, 4) + " · " + hex(c.usagePage, 4) + " / " + hex(c.usage, 4)
+  hex(c.vid, 4) + ":" + hex(c.pid, 4) + " · " + hex(c.usagePage, 4) + ":" + hex(c.usage, 4)
 const reportName = (r: Report) =>
   "HID " + (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId) + " · " + r.length + " B"
 const types: Mode[] = ["input", "feature"]
@@ -138,8 +140,8 @@ function devices(rows: Candidate[]) {
 function example(type: Mode): Profile {
   // Use the same fixtures as the downloadable guide so the byte layouts
   // cannot drift from the examples people import.
-  if (type === "feature") return { ...(featureSample as Profile), name: t("示例接收器") }
-  const preset = structuredClone(inputSample) as Profile
+  if (type === "feature") return { ...exampleProfile(featureSample), name: t("示例接收器") }
+  const preset = exampleProfile(inputSample)
   if (preset.source.batteries?.length === 1)
     preset.source.batteries[0].name = local("电池", "電池", "Battery")
   return {
@@ -156,6 +158,7 @@ function fields(p?: Profile) {
     plan: editPlan(p?.source),
     name: p?.name ?? "",
     kind: p?.kind ?? "other",
+    icon: p?.icon,
     interval: String(p?.intervalSec ?? 60),
     offset: s ? String(s.offset) : "",
     mask: hex(s?.mask ?? 255),
@@ -196,6 +199,7 @@ function build(report: Report, d: Draft): Profile {
   return {
     name: d.name.trim(),
     kind: d.kind,
+    ...(d.icon ? { icon: d.icon } : {}),
     intervalSec,
     source: d.batteries
       ? { ...source, batteries: buildParts(d.batteries) }
@@ -309,26 +313,27 @@ type ProfileProps = {
   demo?: boolean
   importFirst?: boolean
   onBuild?: () => void
+  initialId?: string
   initialProfile?: unknown
   initialPacket?: string
 }
 export function Profiles(props: ProfileProps = {}) {
   return <Wizard key={String(props.demo)} {...props} />
 }
-function Wizard({ demo = false, importFirst = false, initialProfile, initialPacket, onBuild }: ProfileProps) {
+function Wizard({ demo = false, importFirst = false, initialId, initialProfile, initialPacket, onBuild }: ProfileProps) {
   // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
   const input = initialProfile as Profile | undefined
   const presetKey = input && !hasQuery(input) && !input.source.reports?.length && templateOf(input.source)
   const seed =
-    input && presetKey && input.name === templates[presetKey].profile.name
+    !initialId && input && presetKey && input.name === templates[presetKey].profile.name
       ? { ...input, name: title(presetKey) }
       : input
   const desktop = isTauri(),
     locked = demo || !desktop
   const [saved, setSaved] = useState<RecordRow[]>([])
-  const [binding, setBinding] = useState("")
+  const [binding, setBinding] = useState(initialId ?? "")
   const current = saved.find((row) => row.id === binding)
-  const [step, setStep] = useState(seed ? 1 : 0)
+  const [step, setStep] = useState(initialId ? 2 : seed ? 1 : 0)
   const [draft, setDraft] = useState(() => fields(seed))
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [report, setReport] = useState<Report | undefined>(seed?.source)
@@ -349,7 +354,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   useLayoutEffect(() => {
     wizard.current?.closest("main")?.scrollTo(0, 0)
   }, [step])
-  const [dirty, setDirty] = useState(!!seed)
+  const [dirty, setDirty] = useState(!!seed && !initialId)
   const channels = devices(candidates)
   const active = report && !simulated ? channels.find((c) => modelId(c) === modelId(report)) : undefined
   const options = active ? active.options : report ? [report] : []
@@ -359,7 +364,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
   const channel = report && candidates.find((c) => ids(c) === ids(report))
   // Only explicit lab and preset actions may seed example data.
   const [sampleId, setSampleId] = useState<Template | "custom" | undefined>(
-    seed?.source.batteries ? presetKey || "custom" : undefined,
+    !initialId && seed?.source.batteries ? presetKey || "custom" : undefined,
   )
   const availableReports = channels
     .filter((c) => !c.ambiguous)
@@ -858,7 +863,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   )}
                   {presets}
                   <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => {
-                    load(combinedSample as Profile, "", true)
+                    load(exampleProfile(combinedSample), "", true)
                     setPacket("02 A1 4B 21\n03 B1 03 02")
                   }}>
                     {local("键鼠 · 跨报告", "鍵鼠 · 跨報告", "Keyboard + mouse · Multiple reports")}
@@ -1170,6 +1175,7 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                 change={(kind) => change({ kind })}
               />
             </div>
+            <IconPicker value={draft.icon} kind={draft.kind} disabled={busy} change={icon => change({ icon })} />
             <div className={columns}>
               {field(
                 "interval",
@@ -1304,8 +1310,8 @@ function Wizard({ demo = false, importFirst = false, initialProfile, initialPack
                   isDisabled={busy}
                   onPress={() =>
                     void run(async () => {
-                      const checked = await api<Profile>("validate", { profile: profile() })
-                      await copy(JSON.stringify(checked))
+                      const checked = await api<{ json: string }>("portable", { profile: profile() })
+                      await copy(checked.json)
                       setNote(t("已复制设备配置，可在另一台电脑上导入。"))
                     })
                   }

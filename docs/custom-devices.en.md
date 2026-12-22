@@ -205,7 +205,7 @@ $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -En
 | Charging at 0% | `02 A1 00 47` | `03 B1 03 01` | Keyboard charging at 0%, mouse at 71%. Minimum 0%. |
 | Both offline | `02 A1 0E 63` | `03 B1 00 03` | No valid readings. The command returns `-1`. |
 
-1. `source` is report `0`. List up to seven additional reports in `source.reports`, starting at index `1`. Specify `type`, `reportId`, `length` and any documented `prefix` for each. They share the same VID, PID, usage page and usage. Every report must supply at least one field.
+1. `source` is report `0`. List up to seven additional reports in `source.reports`, starting at index `1`. Specify `type`, `reportId`, `length` and any documented `prefix` for each. They share the same VID:PID, usage page and usage. Every report must supply at least one field.
 2. Multiple reports require `source.batteries`. Here the level offsets are 2 and 3 in the main report. Both `online.report` and `charge.report` are `1`, selecting the first additional report. `report` is the **position in this profile**. The device’s `reportId` is a separate number.
 3. Count from byte 0, the ID, in each report. Fields within one report cannot share bits. A missing reply, wrong length, ID or prefix invalidates the entire poll. BatteryHub never fills gaps with older data.
 
@@ -225,7 +225,7 @@ $body | ConvertTo-Json -Depth 16 -Compress | .\BatteryHub.exe profile-lab --stdi
     Select-Object isolated, levels
 ```
 
-- Place the request in `source.query` or the corresponding `source.reports[].query`. Choose `output` or `feature` for its `type`. Supply all 2–256 bytes as decimal numbers in `bytes`, including the request ID and required padding. The reply still uses `input` or `feature` and must specify a fixed `prefix` after its ID.
+- Place the request in `source.query` or the corresponding `source.reports[].query`. Choose `output` or `feature` for its `type`. Supply all 2–256 bytes as space-separated uppercase hex pairs in `bytes`, including the request ID and required padding. The reply still uses `input` or `feature` and must specify a fixed `prefix` after its ID.
 - `timeoutMs` defaults to 500 and accepts 100–1000. If one request produces several replies, repeat the identical query and timeout on each. The sum for distinct requests must stay within 1400 ms per poll.
 - **Use only verified battery or status requests.** Format checks cannot tell whether unknown bytes will change settings. Replay known replies first. Check the model, firmware, bytes and interval before approving a desktop test. Enabling monitoring sends the request periodically. Never guess commands or try pairing, resetting, writing settings or updating firmware. Authentication challenges need a dedicated driver.
 
@@ -245,7 +245,7 @@ For fragmented Input replies use identical query objects with join=true and disj
 ## Choose parts for a real device
 
 1. **Choose the parts.** Go to **Custom devices → Advanced**, select your receiver and choose **Build your own**. Choose a device type, then select **Add battery** or enter a name to add a custom part. Use the arrows to adjust the order. You can also start with **Edit this template** in a sample.
-2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID, PID, usage page, usage, report type, ID and total length. Sample IDs, offsets and flags are illustrative. Check the actual protocol for each field. For multiple reports, check each one and the `report` index on status fields.
+2. **Select a report.** Expand **Receiver and report** and select the actual interface. Check its VID:PID, usage page:usage, report type, ID and total length. Sample IDs, offsets and flags are illustrative. Check the actual protocol for each field. For multiple reports, check each one and the `report` index on status fields.
 3. **Set each field.** Suppose the protocol puts the case level at byte 9 and the right earbud at byte 3. Even with Case first in the list, enter `9` for Case and `3` for Right. Count the report ID as byte 0. Expand **Encoding, mask and status flags**. Use the documented mask, byte order and status bits. Leave undocumented flags off. See [Multi-part fields](#multi-part-fields).
 4. **Check a known example first.** Paste a complete hexadecimal example into **Test report**. Verify individual readings, connection states and charging indicators. Select **Next** and follow [Save and verify](#save-and-verify). A successful calculation still requires a live test to confirm the receiver actually returns that report.
 
@@ -255,15 +255,15 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 ### Use a shared profile
 
-1. Search GitHub Discussions for the brand and exact model. Check the receiver revision, connection, VID, PID and report ID. Even the same model can send different data with another receiver.
-2. Copy only the JSON code block, from the opening `{` to the final `}`. In BatteryHub, open **Custom devices → Import profile**, paste into **Profile JSON** and select **Validate and import**. You can skip all attachments.
+1. Search GitHub Discussions for the brand and exact model. Check the receiver revision, connection, VID:PID and report ID. Even the same model can send different data with another receiver.
+2. Download the .json attachment. Go to **Custom devices → Import profile → Choose file**, then **Validate and import**. For posts with a code block, paste the JSON directly into the import dialog.
 3. Check each part using the [import steps](#import-one-profile). Connect the device, select **Save and test** and compare the readings with the display or vendor app. When the level changes, select **Read once** again. If the profile includes a charging flag, test it with the cable plugged in and unplugged. [Enable monitoring](#save-and-verify) only if the readings agree. Otherwise, keep the rule disabled and reply to the original post with your model, connection and the discrepancy.
 
 ### Share a profile you tested
 
-1. In **Custom devices → My rules**, select **Export profile** and choose where to save the file. Each JSON file contains one rule. Restore it with **Import profile → Choose file**. Review names and queries before sharing.
-2. Review the copy in a local text editor. Replace personal names and account details in device and part names with generic labels. Remove serial numbers, device addresses, local paths and keys. A query profile keeps `query.bytes`. If the bytes include identifiers or private data, keep the profile private. Never edit request bytes just to anonymize them. Keep your full `profiles.json` private. Do not upload logs, executables, scripts or archives.
-3. Sign in to GitHub and select [Share my profile](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell). Put the brand, model and connection in the title. Fill in the interface details, readings you verified and any untested features. Paste the single JSON object and review it before posting. Your GitHub username is public on the post. Sharing does not automatically add the profile to the official library.
+1. In **Custom devices → My rules**, choose **Edit**. Check the device and part names, icon and interval. The same options appear on AI candidates before enrollment. For a saved rule, **Advanced** opens the report editor. Changing the protocol requires a new test.
+2. Remove personal names before sharing. Check the query bytes for private identifiers. Keep sensitive profiles, logs and the full `profiles.json` private.
+3. Select **Share** to copy a single file and open a GitHub discussion draft. Check the title, for example `[Profile] Example · 2.4 GHz · 1234:ABCD`. Press **Ctrl+V** in the attachment field. If your browser cannot paste files, drag in the .json saved with **Export profile**. Wait for the upload to finish and review before posting. Notes about tested parts or firmware are optional.
 
 ## Import one profile
 
@@ -285,8 +285,8 @@ For fragmented Input replies use identical query objects with join=true and disj
 | --- | --- | --- |
 | Name, device type, interval | Sample receiver, headset, 60 seconds | Identifies the device and checks about once a minute. |
 | Report type | HID Feature | This example puts the battery level in a feature report. |
-| VID / PID | `1234` / `ABCD` | The sample vendor and product IDs. |
-| Usage page / usage | `FF00` / `0001` | Selects one interface on the sample device. |
+| VID:PID | `1234:ABCD` | The sample vendor and product IDs. |
+| Usage page:usage | `FF00:0001` | Selects one interface on the sample device. |
 | Report ID / length | `01` / `4` | Byte 0 is `01`. The entire report is four bytes long. |
 | Fixed prefix | `AA` | Requires `AA` immediately after the ID to exclude unrelated replies. |
 | Battery offset / mask | `2` / `7F` | Reads byte 2 and ignores the top bit. |
@@ -307,7 +307,7 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 | Field | Value in the app | Why |
 | --- | --- | --- |
-| VID / PID and usage page / usage | `1234` / `ABCE` and `FF01` / `0002` | These IDs are illustrative. |
+| VID:PID and usage page:usage | `1234:ABCE` and `FF01:0002` | These IDs are illustrative. |
 | Input report ID / length | `02` / `2` | One byte for the ID, another for the data. Leave the prefix blank. |
 | Reading type | Battery bars (`bars`) | Set the minimum to `0` and maximum to `15`. |
 | Battery offset / mask | `1` / `0F` | The low four bits of `88` give `8`. |
@@ -342,7 +342,7 @@ After a test read, the assistant shows the actual result. Check every part befor
 
 - Enter ordinary numbers in decimal. A **Battery offset** of `10` refers to the 11th byte. Protocol documents often call the position an *offset*.
 - Use hexadecimal for battery and charging masks, the fixed prefix and test packets. Hex uses the digits 0–9 and letters A–F. Each pair represents one byte. For example, `0A` means 10, `64` means 100 and `FF` means 255. You can separate bytes with spaces. Enter `0x7F` from a specification as `7F` in the form.
-- **All numeric values in JSON are decimal integers.** The form values `FF00`, `7F` and `80` become `65280`, `127` and `128`. In Windows Calculator, switch to **Programmer**, select **HEX**, enter the number and read the **DEC** value.
+- Keep filenames, previews and the JSON consistent. Identifiers use four uppercase hex digits, report IDs use two. For example, `1234:ABCD` is stored as `"vid": "1234", "pid": "ABCD"`. Use spaces between bytes, as in `"prefix": "AA BB"`. Offsets, lengths, levels and intervals are decimal.
 
 ### General settings and report selection
 
@@ -352,7 +352,8 @@ The prefix `source.` refers to the `source` object in the JSON file. Values in t
 | --- | --- | --- |
 | Device name `name` | Name on the Dashboard | Choose 1–64 characters. Exclude line breaks and other control characters. |
 | Device type `kind` | Sets the icon and shortcuts for adding parts. The device’s protocol determines how to read its battery. | `mouse`, `keyboard`, `headset`, `gamepad`, `microphone`, `speaker`, `phone` or `other` |
-| Read interval `intervalSec` | Time between battery checks | 3–3600 seconds. The desktop app checks for due rules every 3 seconds, so a read may occur slightly later. Longer intervals wake devices less often. |
+| Device icon `icon` | Optional, independent of the device type | Choose an icon in **Edit**. When omitted, the type selects the icon. |
+| Read interval `intervalSec` | Time between battery checks | 3–3600 seconds. A busy device can delay an individual read. Longer intervals wake devices less often. |
 | Report type `source.type` | How to request the report | Select `feature` or `input` based on the documentation or available reports. |
 | Vendor ID `source.vid` | Manufacturer | Filled in from the device, for example `1234`. |
 | Product ID `source.pid` | Product within the vendor's range | Filled in from the device, for example `ABCD`. Neither ID may be `0000` or `FFFF`. |
@@ -407,7 +408,7 @@ Search for the full model name, receiver revision and `HID battery report`. Star
 
 You can send the manufacturer this request.
 
-> I would like to check this device’s battery on Windows. Does its USB receiver support GetFeature or GetInputReport directly? If a status request is needed, could you provide the send type, complete bytes, timeout and minimum polling interval? Please include the VID, PID, usage page, usage, type, ID, full length including ID and fixed prefix for each reply. Which offsets, masks, ranges and flags represent each battery, connection state and charging status? Could you share sample replies with known battery levels while charging and unplugged?
+> I would like to check this device’s battery on Windows. Does its USB receiver support GetFeature or GetInputReport directly? If a status request is needed, could you provide the send type, complete bytes, timeout and minimum polling interval? Please include the VID:PID, usage page:usage, type, ID, full length including ID and fixed prefix for each reply. Which offsets, masks, ranges and flags represent each battery, connection state and charging status? Could you share sample replies with known battery levels while charging and unplugged?
 
 Some specifications describe only the payload and list the report ID separately. If the first payload byte contains the battery level, the BatteryHub offset is usually `1`. Reconstruct a full sample report and try a simulation. Ask the manufacturer to clarify any remaining gaps.
 

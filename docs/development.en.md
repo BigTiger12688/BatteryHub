@@ -27,7 +27,7 @@ Valid `percent` values range from 0 to 100. A value of `-1` means no reliable pe
 
 1. Wake the device, check its connection mode and temporarily quit any vendor software that may have exclusive access to the receiver. Run `.\BatteryHub.exe --list`. If you have configured ignore rules, check the device’s VID and PID.
 2. Run `.\BatteryHub.exe --trace --list` and check `trace.log` in the data directory for scan times and device counts. Run `.\BatteryHub.exe --dump` to print diagnostics to the terminal and save them to `%TEMP%\BatteryHub-Rust-dump.txt`. Both checks require data from real devices.
-3. Check the VID, PID, usage page, usage and report lengths against the [HID compatibility notes](../src/hid/README.en.md). If you still need help, run `.\BatteryHub.exe --report`. You can view the report locally or also open a draft issue on GitHub. Review device names and identifiers before submitting. BatteryHub never submits the issue automatically.
+3. Check the VID:PID, usage page:usage and report lengths against the [HID compatibility notes](../src/hid/README.en.md). If you still need help, run `.\BatteryHub.exe --report`. You can view the report locally or also open a draft issue on GitHub. Review device names and identifiers before submitting. BatteryHub never submits the issue automatically.
 
 Use `--experimental` to enable limited HID probing for the current run. This option is off by default. Probing may wake peripherals or briefly interrupt audio.
 
