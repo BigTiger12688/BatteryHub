@@ -1,0 +1,104 @@
+name: Microsoft Store MSIX
+on:
+  workflow_run:
+    workflows: ["Sync signed updates to GitHub and Cloudflare R2"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Submit an update after the first Store release has been published
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: batteryhub-microsoft-store
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: >-
+      github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v') &&
+        github.event.workflow_run.path == '.github/workflows/sync-updates.yml'))
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Select only the latest stable release or a manual main build
+        id: select
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_run') {
+            if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+$') { return }
+            $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+            if ($LASTEXITCODE) { throw 'Cannot verify latest release' }
+            if ($latest -cne $env:TAG) { return }
+          }
+          'build=yes' >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.select.outputs.build == 'yes'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.select.outputs.build == 'yes'
+        with:
+          node-version: 22
+      - name: Build and inspect the Store package
+        if: steps.select.outputs.build == 'yes'
+        id: msix
+        shell: pwsh
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          rustup default stable
+          ./scripts/store-package.ps1 -Tag $env:TAG
+          cargo test --locked --features ms-store --bin BatteryHub
+          if ($LASTEXITCODE) { throw 'Store tests failed' }
+          ./scripts/test-store-submit.ps1 -Package (Get-Item dist/store/*.msix).FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.select.outputs.build == 'yes'
+        with:
+          name: BatteryHub-Store
+          path: ${{ steps.msix.outputs.package }}
+          if-no-files-found: error
+    outputs:
+      built: ${{ steps.select.outputs.build }}
+
+  publish:
+    needs: package
+    if: needs.package.outputs.built == 'yes' && (github.event_name == 'workflow_run' || inputs.submit)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    environment:
+      name: microsoft-store
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: BatteryHub-Store
+          path: package
+      - name: Submit the MSIX to the existing BatteryHub listing
+        shell: pwsh
+        env:
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+        run: |
+          if (!$env:STORE_TENANT_ID -or !$env:STORE_CLIENT_ID -or !$env:STORE_CLIENT_SECRET) {
+            throw 'Store publishing credentials are missing. MSIX built only.'
+          }
+          ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName

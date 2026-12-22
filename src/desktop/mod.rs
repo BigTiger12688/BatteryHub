@@ -4,8 +4,10 @@ mod alert_placement;
 mod battery_alerts;
 mod platform;
 mod profile_export;
+#[cfg(not(feature = "ms-store"))]
 pub(crate) mod setup;
 mod updates;
+#[cfg(not(feature = "ms-store"))]
 mod usb_installer;
 use batteryhub::{
     Device,
@@ -460,9 +462,15 @@ async fn action(
     data: Value,
 ) -> Result<Value, String> {
     if name == "usbpcapStatus" {
-        usb_installer::check_request(window.label(), app.state::<Runtime>().guard().demo, &data)?;
+        if window.label() != "main"
+            || app.state::<Runtime>().guard().demo
+            || !data.as_object().is_some_and(|obj| obj.is_empty())
+        {
+            return Err("USBPcap 不可用".into());
+        }
         return background(move || Ok(json!(batteryhub::hid::custom::usb_status()))).await;
     }
+    #[cfg(not(feature = "ms-store"))]
     if name == "installUSBPcap" {
         let rt = app.state::<Runtime>();
         usb_installer::check_request(window.label(), rt.guard().demo, &data)?;
@@ -603,10 +611,15 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
                 .spawn()
                 .map_err(|e| e.to_string())?;
         }
+        #[cfg(feature = "ms-store")]
+        "store" => platform::open_page("ms-windows-store://pdp/?ProductId=9NZNK4HHV1Z3")
+            .map_err(|e| e.to_string())?,
+        #[cfg(not(feature = "ms-store"))]
         "check" => return updates::run(&app, true, false, false),
         "checkLibrary" | "installLibrary" => {
             return updates::run(&app, false, name == "installLibrary", false);
         }
+        #[cfg(not(feature = "ms-store"))]
         "predownload" | "install" => {
             if name == "install" && data["confirm"] != true {
                 return Err("请先确认安装版本".into());
@@ -617,6 +630,7 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
                 name == "install",
             );
         }
+        #[cfg(not(feature = "ms-store"))]
         "downloads" => batteryhub::update::open_downloads(),
         _ => return Err("未知操作".into()),
     }
@@ -631,10 +645,12 @@ fn desktop_builder() -> tauri::Builder<tauri::Wry> {
 }
 
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
+    #[cfg(not(feature = "ms-store"))]
     let elevate = !demo && platform::elevation::should_relaunch(tray)?;
     if platform::active(demo, tray, launch_history) {
         return Ok(());
     }
+    #[cfg(not(feature = "ms-store"))]
     if elevate {
         return platform::elevation::relaunch(tray, launch_history);
     }
@@ -668,6 +684,11 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         ])
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .initialization_script(if cfg!(feature = "ms-store") {
+                    "window.__BATTERYHUB_STORE__ = true;"
+                } else {
+                    ""
+                })
                 .title(crate::shell_tray::main_title(&locale, demo))
                 .decorations(false)
                 // WebView2's undecorated shadow includes a bright 1 px frame.

@@ -1,6 +1,8 @@
 //! Independent schedules for signed application installers and data-only rules.
 use super::*;
-use batteryhub::update::{self, SoftwareCheck, library};
+use batteryhub::update::library;
+#[cfg(not(feature = "ms-store"))]
+use batteryhub::update::{self, SoftwareCheck};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -49,6 +51,14 @@ fn due(last: &Value, hours: u64, now: i64) -> bool {
     !(0..interval).contains(&now.saturating_sub(t))
 }
 fn query(software: bool, apply: bool, settings: &Settings) -> Result<Value, String> {
+    #[cfg(feature = "ms-store")]
+    {
+        let _ = settings;
+        if software {
+            return Err("Microsoft Store".into());
+        }
+    }
+    #[cfg(not(feature = "ms-store"))]
     if software {
         return match update::check_channel(settings.preview_updates)? {
             SoftwareCheck::NoRelease => Ok(json!({"state":"unpublished"})),
@@ -145,6 +155,7 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
     save?;
     result
 }
+#[cfg(not(feature = "ms-store"))]
 pub fn installer(app: &AppHandle, version: &str, install: bool) -> Result<Value, String> {
     let rt = app.state::<Runtime>();
     let preview = rt.guard().settings.preview_updates;
@@ -199,10 +210,11 @@ fn scheduled(c: &Checks, s: &Settings, startup: bool, now: i64) -> (bool, bool) 
         return (false, false);
     }
     (
-        startup
-            || (s.auto_update
-                && (c.software["preview"] != s.preview_updates
-                    || due(&c.software, s.check_hours, now))),
+        !cfg!(feature = "ms-store")
+            && (startup
+                || (s.auto_update
+                    && (c.software["preview"] != s.preview_updates
+                        || due(&c.software, s.check_hours, now)))),
         startup || (s.auto_library && due(&c.library, s.check_hours, now)),
     )
 }
@@ -248,7 +260,10 @@ mod tests {
         ] {
             assert!(s.auto_update && s.auto_library);
             assert_eq!(s.check_hours, 24);
-            assert_eq!(scheduled(&Checks::default(), &s, false, 100), (true, true));
+            assert_eq!(
+                scheduled(&Checks::default(), &s, false, 100),
+                (!cfg!(feature = "ms-store"), true)
+            );
         }
         let saved: Settings = serde_json::from_value(json!({"auto_update":false})).unwrap();
         assert!(!saved.auto_update && saved.auto_library);
@@ -267,9 +282,15 @@ mod tests {
                 auto_library: lib,
                 ..Settings::default()
             };
-            assert_eq!(scheduled(&c, &s, true, 101), (true, true));
+            assert_eq!(
+                scheduled(&c, &s, true, 101),
+                (!cfg!(feature = "ms-store"), true)
+            );
             assert_eq!(scheduled(&c, &s, false, 101), (false, false));
-            assert_eq!(scheduled(&c, &s, false, 86500), (app, lib));
+            assert_eq!(
+                scheduled(&c, &s, false, 86500),
+                (app && !cfg!(feature = "ms-store"), lib)
+            );
         }
         c.busy = true;
         assert_eq!(

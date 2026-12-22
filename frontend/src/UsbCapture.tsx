@@ -4,6 +4,7 @@ import { Usb } from "lucide-react"
 import { action } from "./model"
 import { localizeMessage } from "./i18n"
 import { local } from "./multiProfile"
+import { microsoftStore } from "./distribution"
 
 type DriverStatus = "missing" | "access" | "inactive" | "ready"
 export type UsbCapability = { available: boolean; reason: DriverStatus | "unsupported" }
@@ -91,6 +92,7 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
   const [finished, setFinished] = useState(false)
   const [error, setError] = useState("")
   const warning = useId()
+  if (microsoftStore) return <p>{driverMessage("missing")}</p>
 
   async function install() {
     if (launching) return
@@ -140,6 +142,11 @@ function UsbInstaller({ refresh }: { refresh: () => Promise<void> }) {
 }
 
 function driverMessage(status: UsbCapability["reason"]) {
+  if (microsoftStore && (status === "access" || status === "missing")) return local(
+    "商店版不安装 USBPcap，也不会请求管理员权限。当前无法监听厂商通信，仍可导入配置和读取设备报告。",
+    "商店版不安裝 USBPcap，也不會要求系統管理員權限。目前無法監聽廠商通訊，仍可匯入設定與讀取裝置報告。",
+    "This Store app doesn't install USBPcap or request elevation. Traffic capture is unavailable here. You can still import profiles and read device reports.",
+  )
   if (status === "ready") return local(
     "USBPcap 已就绪。AI 客户端可按需监听厂商通信。",
     "USBPcap 已就緒。AI 用戶端可按需監聽廠商通訊。",

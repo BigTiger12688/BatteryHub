@@ -14,6 +14,7 @@ path = "src/main.rs"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+ms-store = ["windows/ApplicationModel"]
 
 [dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }

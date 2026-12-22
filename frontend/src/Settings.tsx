@@ -1,4 +1,5 @@
 import { LibraryBrowser } from "./Library"
+import { microsoftStore } from "./distribution"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
@@ -583,6 +584,13 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
   return (
     <>
       <Section title={t("软件更新")} icon={Download}>
+        {microsoftStore ? (
+          <Row title={"BatteryHub " + snap.version}>
+            <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => run("store")}>
+              Microsoft Store
+            </Button>
+          </Row>
+        ) : <>
         <Row
           title={"BatteryHub " + snap.version}
           hint={
@@ -677,6 +685,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
           value={s.download_update}
           set={(download_update) => change({ download_update })}
         />
+        </>}
       </Section>
       <Section title={t("设备库更新")} icon={Database}>
         <p className="pt-1 pb-3 text-xs leading-5 text-muted">{t("设备库为内置驱动补充适配规则，通过 Cloudflare R2 或 GitHub 独立更新。")}</p>
@@ -734,7 +743,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
       <Card className="col-span-full px-5 py-1">
         <Amount
           title={t("自动检查间隔")}
-          hint={t("每次启动时都会检查软件和设备库更新。") + " " + t("软件和设备库共用此间隔，可设为 1 至 168 小时。")}
+          hint={microsoftStore ? t("设备库更新") : t("每次启动时都会检查软件和设备库更新。") + " " + t("软件和设备库共用此间隔，可设为 1 至 168 小时。")}
           min={1}
           max={168}
           value={s.check_hours}
@@ -777,12 +786,12 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
             {t("查看已有申请")}
           </Button>
         </Row>
-        <Row title={t("GitHub 发布页")}>
+        {!microsoftStore && <Row title={t("GitHub 发布页")}>
           <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => run("downloads")}>
             <Download size={15} aria-hidden />
             {t("查看版本")}
           </Button>
-        </Row>
+        </Row>}
       </Section>
     </div>
   )

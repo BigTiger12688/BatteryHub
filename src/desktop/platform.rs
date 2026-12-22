@@ -9,7 +9,9 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::*},
 };
+#[cfg_attr(feature = "ms-store", path = "platform/store_startup.rs")]
 pub(super) mod autostart;
+#[cfg(not(feature = "ms-store"))]
 pub(super) mod elevation;
 pub(super) use autostart::{refresh_startup, set_startup, startup_status};
 const EXIT: u32 = WM_APP + 3;
@@ -457,6 +459,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
         // A normal shortcut and the per-user uninstaller must still be
         // able to show or close the elevated instance. Neither message
         // accepts a path, a command, or a pointer from the sender.
+        #[cfg(not(feature = "ms-store"))]
         if !demo && elevation::is_admin() {
             for id in [ACTIVATE, EXIT] {
                 ChangeWindowMessageFilterEx(window, id, MSGFLT_ALLOW, null_mut());
