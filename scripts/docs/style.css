@@ -88,6 +88,10 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .home a:has(img[width="40%"]) { width:38% }
 .home a:has(img[width="100%"]) { width:100% }
 .home img[src*="docs/social"] { border-radius:14px }
+.home .share-links { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin:1.5rem 0 }
+.share-links strong { width:100%; margin-bottom:4px }
+.share-links a { background:var(--soft); border-radius:8px; padding:6px 12px; font-size:.92rem; text-decoration:none }
+.share-links a:hover, .share-links a:focus-visible { background:var(--ink); color:var(--bg) }
 .home a img { width:100% }
 .home p[align]:has(a[href="download.html"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
 .home p[align] a[href="download.html"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }

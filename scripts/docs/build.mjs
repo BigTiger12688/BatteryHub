@@ -44,13 +44,36 @@ const write = (name, content) => {
   fs.writeFileSync(file, content)
 }
 const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"')
+
+// Reuse the localized share links without loading third-party badge images.
+function homeShares(source, markdown) {
+  const block = markdown.match(/<p align="center" class="share-links">[\s\S]*?<\/p>/)?.[0]
+  if (!block) throw Error(source + " missing share links")
+  const links = block.replace(/<img [^>]*alt="(?:Share on |分享到 )([^"]+)">/g, "$1")
+    .replace(/ title="[^"]*"/g, "").replace("<br>", "")
+  if (links.includes("<img") || !links.includes("<a ")) throw Error(source + " invalid share links")
+  for (const [tag, href] of links.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
+    if (!tag.includes('target="_blank" rel="noopener noreferrer"')) throw Error(source + " check share target")
+    const url = new URL(href.replaceAll("&amp;", "&"))
+    if (url.hostname === "service.weibo.com") {
+      const title = url.searchParams.get("title")
+      const page = url.searchParams.get("url")
+      // Leave room for the URL and punctuation even when counted without shortening.
+      if (!title || !page || Buffer.byteLength(title + " " + page) > 135) throw Error(source + " check Weibo copy")
+    }
+  }
+  return links
+}
+
 for (const item of pages) {
   for (const lang of locales) {
     const [id, stem] = item
     const source = id === "index"
       ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
       : stem + (lang === "zh" ? ".md" : ".en.md")
-    const markdown = evergreen(source)
+    const original = evergreen(source)
+    const shares = id === "index" ? homeShares(source, original) : ""
+    const markdown = original
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
       .replace(/<!-- github-badges:start -->[\s\S]*?<!-- github-badges:end -->\r?\n/g, "")
@@ -65,7 +88,7 @@ for (const item of pages) {
       headings.push({slug, level, label:label.replace(/<[^>]*>/g, "")})
       return `<h${level} id="${slug}" data-index="${headings.length-1}">${label}</h${level}>`
     })
-    docs.set(source, { source, lang, id, html, headings, url:lang+"/"+id+".html" })
+    docs.set(source, { source, lang, id, html: shares ? html.replace("<h2 ", shares + "\n<h2 ") : html, headings, url:lang+"/"+id+".html" })
   }
 }
 checkDownloads(docs, base, repo)
