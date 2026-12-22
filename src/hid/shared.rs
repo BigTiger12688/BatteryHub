@@ -799,6 +799,45 @@ fn rawm(d: &HidDevice, pid: u16, rx: bool) -> Option<Device> {
     Some(Reading::new(pct, charge)?.device(format!("rawm:{id:04X}"), name, "mouse", !rx))
 }
 
+// A8A5:2255 is shared with keyboards. Only select a known mouse wire
+// format on positive identification, never by probing an unknown receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MouseProtocol {
+    Standard,
+    Extended,
+}
+
+pub(super) fn mouse_protocol(name: &str) -> Option<MouseProtocol> {
+    let name = name.trim().to_ascii_lowercase();
+    if name == "mchose g7" {
+        Some(MouseProtocol::Extended)
+    } else if ["ajazz", "aj139", "mouse"].iter().any(|s| name.contains(s)) {
+        Some(MouseProtocol::Standard)
+    } else {
+        None
+    }
+}
+
+fn extended_battery(report: &[u8]) -> Option<Reading> {
+    // Some HID backends preserve the zero report ID.
+    match report.strip_prefix(&[0]).unwrap_or(report) {
+        [
+            0xAA,
+            0x30,
+            0xA5,
+            _,
+            0x0A,
+            1,
+            1,
+            1,
+            pct @ 0..=100,
+            charge @ 0..=1,
+            ..,
+        ] => Reading::new(*pct, *charge == 1),
+        _ => None,
+    }
+}
+
 pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (c.vendor_id(), c.product_id());
     let (i, o, f) = lengths(c)?;
@@ -959,6 +998,16 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             let mut status = XentaStatus::default();
             return super::events::sample(api, c, 1400, move |r| status.feed(pid, r));
         }
+        (0xA8A5, 0x2255, (0xFF01, 16))
+            if mouse_protocol(&name) == Some(MouseProtocol::Extended) =>
+        {
+            if (iface, i, o) != (2, 65, 65) {
+                return None;
+            }
+            let mut request = [0; 65];
+            request[..9].copy_from_slice(&[0, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 1, 1, 1]);
+            query(&open()?, &request, 700, extended_battery)?
+        }
         (0xA8A4 | 0xA8A5, _, (0xFF01, 16)) if i >= 65 && o >= 65 => {
             wired = vid == 0xA8A4;
             let d = open()?;
@@ -1012,6 +1061,30 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_id_routes_known_products_and_replays_extended_reports() {
+        assert_eq!(
+            mouse_protocol("  MCHOSE G7 "),
+            Some(MouseProtocol::Extended)
+        );
+        assert_eq!(mouse_protocol("AJ139"), Some(MouseProtocol::Standard));
+        for name in ["VGN N87", "MCHOSE G75", "USB Receiver", ""] {
+            assert_eq!(mouse_protocol(name), None);
+        }
+        for (seq, pct) in [(0x60, 83), (0x61, 84)] {
+            let mut r = [0, 0xAA, 0x30, 0xA5, seq, 10, 1, 1, 1, pct, 0];
+            for frame in [&r[..], &r[1..]] {
+                let level = extended_battery(frame).unwrap();
+                assert_eq!((level.percent, level.charging), (pct, false));
+            }
+            assert!(extended_battery(&r[..10]).is_none());
+            r[9] = 101;
+            assert!(extended_battery(&r).is_none());
+            r[9] = pct;
+            r[5] = 11;
+            assert!(extended_battery(&r).is_none());
+        }
+    }
     #[test]
     fn xenta_charging_and_ardor_confirmation() {
         let mut status = XentaStatus::default();

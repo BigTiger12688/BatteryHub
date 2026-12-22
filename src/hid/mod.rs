@@ -194,7 +194,7 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     let usage = (info.usage_page(), info.usage());
     if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
         let name = product(info, "").to_ascii_lowercase();
-        if name.contains("ajazz") || name.contains("aj139") || name.contains("mouse") {
+        if shared::mouse_protocol(&name).is_some() {
             return shared::poll(api, info, usage);
         }
         if !name.contains("vgn") && !name.contains("n87") && !name.contains("keyboard") {

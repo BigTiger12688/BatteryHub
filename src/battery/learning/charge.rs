@@ -18,6 +18,7 @@ pub(crate) enum Phase {
 #[derive(Default)]
 pub(super) struct ChargeRun {
     since: i64,
+    last_charging: i64,
     base: i32,
     advances: u8,
     top: Option<i64>,
@@ -70,6 +71,7 @@ impl Stats {
                 stable: Some((s.raw, s.time)),
                 ..Default::default()
             });
+            run.last_charging = s.time;
             run.last_mv = s.mv;
             if s.raw == 100 {
                 run.pending = None;
@@ -118,10 +120,12 @@ impl Stats {
             && !voltage_drop
             && run.advances >= 2
             && run.base <= 95
-            && stop - run.since >= 300
+            // The cable may have been removed immediately after the last
+            // positive sample. Never count an unobserved gap as charging.
+            && run.last_charging - run.since >= 300
             && run.stable.is_some_and(|(v, _)| v >= 90)
             && run.at_top >= 4
-            && run.top.is_some_and(|at| stop - at >= plateau);
+            && run.top.is_some_and(|at| run.last_charging - at >= plateau);
         if !credible {
             self.run = None;
             return Idle;

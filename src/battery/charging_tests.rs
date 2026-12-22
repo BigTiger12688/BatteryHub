@@ -40,9 +40,14 @@ fn stable_top_needs_corroboration_and_is_never_reported_as_hardware_full() {
 }
 #[test]
 fn incompatible_evidence_never_becomes_completion() {
-    for case in 0..10 {
+    for case in 0..11 {
         let mut tracker = Tracker::default();
         for t in (0..=900).step_by(15) {
+            // Last confirmed charging sample at 375. The first stopped
+            // sample at 420 must not extend the observed 165s plateau.
+            if case == 10 && (390..420).contains(&t) {
+                continue;
+            }
             let mut d = sample(t);
             match case {
                 0 => d.charging = true,
