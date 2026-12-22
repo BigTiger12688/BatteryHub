@@ -94,7 +94,7 @@ pub(crate) fn solve_dynamic(data: &Value) -> Value {
     }
     let mut ids = [samples[0].1[1], samples[1].1[1]];
     let mut pairs = vec![];
-    for pair in samples.chunks_exact(2) {
+    for pair in samples.as_chunks::<2>().0 {
         let [a, b] = if pair[0].1[1] == ids[0] {
             [&pair[0].1, &pair[1].1]
         } else {

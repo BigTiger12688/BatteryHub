@@ -1109,6 +1109,43 @@ mod tests {
     }
 
     #[test]
+    fn delete_only_the_confirmed_rule_even_when_names_match() {
+        let mut state = State::default();
+        for (id, enabled) in [("1234567890abcdef", true), ("1234567890abcdee", false)] {
+            state.records.push(Record {
+                id: id.into(),
+                enabled,
+                profile: sample(),
+            });
+        }
+        let original = state.records.clone();
+        let id = original[0].id.clone();
+        state
+            .cache
+            .insert(id.clone(), (Instant::now(), original[0].offline()));
+        state.verified.insert(id.clone());
+        assert!(state.replace("delete", &json!({"id":id})).is_err());
+        let data = json!({"id":id,"confirm":true});
+        assert!(
+            state
+                .apply("delete", &data, |_| Err("disk full".into()))
+                .is_err()
+        );
+        assert_eq!(state.records, original);
+        assert!(state.cache.contains_key(&id));
+        state
+            .apply("delete", &data, |remaining| {
+                assert_eq!(remaining, &original[1..]);
+                Ok(())
+            })
+            .unwrap();
+        assert!(!state.cache.contains_key(&id));
+        assert!(!state.verified.contains(&id));
+        assert_eq!(state.records, original[1..]);
+        assert!(state.replace("delete", &data).is_err());
+    }
+
+    #[test]
     fn personal_changes_keep_identity_binding_and_approval_but_reject_stale_edits() {
         let profile =
             parse_profile(&json!({"json":include_str!("../../docs/custom-device.lark-a2.json")}))

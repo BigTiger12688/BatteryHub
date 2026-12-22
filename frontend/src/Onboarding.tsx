@@ -20,6 +20,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Terminal,
+  Trash2,
 } from "lucide-react"
 import { action, call, type Cell } from "./model"
 import { formatReading } from "./reading"
@@ -412,6 +413,19 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
                             })}>
                             <Copy size={14} />{t("复制配置")}
                           </Button>
+                          <ConfirmAction title={t("删除设备配置？")}
+                            description={r.profile.name + " · " + id(r.profile.source) + " — " + t("只删除本机的这份配置，此操作无法撤销。")}
+                            accept={t("确认删除")} disabled={blocked}
+                            onConfirm={() => void run("delete", async () => {
+                              const remaining = await profiles<Row[]>("delete", { id: r.id, confirm: true })
+                              save(remaining)
+                              tell(t("已删除设备配置"))
+                              await refresh()
+                            })}>
+                            <Button size="sm" variant="ghost" isDisabled={blocked} aria-label={t("删除") + " · " + r.profile.name}>
+                              <Trash2 size={14} aria-hidden />{t("删除")}
+                            </Button>
+                          </ConfirmAction>
                         </div>}
                         {!!i && (
                           <Button

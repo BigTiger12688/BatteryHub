@@ -1,4 +1,5 @@
 export const profileLabels: Record<string, string> = {
+  删除: "Delete",
   编辑: "Edit",
   分享: "Share",
   设备图标: "Device icon",

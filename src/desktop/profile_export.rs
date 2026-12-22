@@ -163,8 +163,10 @@ fn clipboard_attachment_uses_a_unicode_file_list() {
     assert_eq!(&data[0..4], &20u32.to_le_bytes());
     assert_eq!(&data[16..20], &1i32.to_le_bytes());
     let wide = data[20..]
-        .chunks_exact(2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|s| u16::from_le_bytes(*s))
         .collect::<Vec<_>>();
     assert_eq!(
         String::from_utf16(&wide).unwrap(),

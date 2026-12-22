@@ -163,7 +163,7 @@ Use device notes for model, firmware or sanitized protocol details. Copying the 
 
 Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have a 65,536-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
 
-In **Custom devices → My rules**, select **Edit** to rename the device and parts, choose an icon and adjust the read interval. Open **Advanced** to edit reports or queries. **Export profile** saves one JSON file. Check it for personal information before selecting **Share**. Press Ctrl+V in the GitHub attachment field, or drag in the exported .json file. Review the title and upload before posting. Use **Import profile → Choose file** to load a shared rule.
+In **Custom devices → My rules**, select **Edit** to rename the device and parts, choose an icon and adjust the read interval. Open **Advanced** to edit reports or queries. **Export profile** saves one JSON file. To remove an unused rule, select **Delete** and check its name and VID:PID. Battery history and exported files are kept. Check it for personal information before selecting **Share**. Press Ctrl+V in the GitHub attachment field, or drag in the exported .json file. Review the title and upload before posting. Use **Import profile → Choose file** to load a shared rule.
 
 ## My AI client
 
