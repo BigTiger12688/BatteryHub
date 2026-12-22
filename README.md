@@ -54,6 +54,19 @@
   <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
 </p>
 
+<!-- github-badges:start -->
+<p align="center">
+  <strong>Share BatteryHub</strong> · <a href="https://bigtiger12688.github.io/BatteryHub/docs/social.png">Tray card PNG</a> · <a href="https://bigtiger12688.github.io/BatteryHub/docs/social-main.png">Dashboard card PNG</a><br>
+  <a href="https://www.reddit.com/submit?type=LINK&amp;url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F&amp;link=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F&amp;title=BatteryHub%3A%20an%20open-source%20Windows%20tray%20monitor%20for%20Bluetooth%20and%202.4%20GHz%20batteries%2C%20with%20500%2B%20models%20and%20custom%20device%20profiles"><img src="https://img.shields.io/badge/Reddit-E44300?style=flat&amp;logo=reddit&amp;logoColor=white" alt="Share on Reddit"></a>
+  <a href="https://twitter.com/intent/tweet?text=Which%20needs%20charging%20first%3F%20BatteryHub%20puts%20your%20Bluetooth%20and%202.4%20GHz%20batteries%20in%20one%20Windows%20tray%20icon.%20500%2B%20models%20and%20variants%2C%20custom%20device%20profiles%2C%20free%20and%20open%20source.&amp;url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F"><img src="https://img.shields.io/badge/X-171717?style=flat&amp;logo=x&amp;logoColor=white" alt="Share on X"></a>
+  <a href="https://bsky.app/intent/compose?text=Which%20needs%20charging%20first%3F%20BatteryHub%20puts%20your%20Bluetooth%20and%202.4%20GHz%20batteries%20in%20one%20Windows%20tray%20icon.%20500%2B%20models%20and%20variants%2C%20custom%20device%20profiles%2C%20free%20and%20open%20source.%20https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F"><img src="https://img.shields.io/badge/Bluesky-0866CE?style=flat&amp;logo=bluesky&amp;logoColor=white" alt="Share on Bluesky"></a>
+  <a href="https://t.me/share/url?url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F&amp;text=Which%20needs%20charging%20first%3F%20BatteryHub%20puts%20your%20Bluetooth%20and%202.4%20GHz%20batteries%20in%20one%20Windows%20tray%20icon.%20500%2B%20models%20and%20variants%2C%20custom%20device%20profiles%2C%20free%20and%20open%20source."><img src="https://img.shields.io/badge/Telegram-007AA9?style=flat&amp;logo=telegram&amp;logoColor=white" alt="Share on Telegram"></a>
+  <a href="https://api.whatsapp.com/send?text=Which%20needs%20charging%20first%3F%20BatteryHub%20puts%20your%20Bluetooth%20and%202.4%20GHz%20batteries%20in%20one%20Windows%20tray%20icon.%20500%2B%20models%20and%20variants%2C%20custom%20device%20profiles%2C%20free%20and%20open%20source.%20https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F"><img src="https://img.shields.io/badge/WhatsApp-087D57?style=flat&amp;logo=whatsapp&amp;logoColor=white" alt="Share on WhatsApp"></a>
+  <a href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F"><img src="https://img.shields.io/badge/LinkedIn-0A66C2?style=flat" alt="Share on LinkedIn"></a>
+  <a href="https://service.weibo.com/share/share.php?url=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fen%2F&amp;title=Which%20needs%20charging%20first%3F%20BatteryHub%20puts%20your%20Bluetooth%20and%202.4%20GHz%20batteries%20in%20one%20Windows%20tray%20icon.%20500%2B%20models%20and%20variants%2C%20custom%20device%20profiles%2C%20free%20and%20open%20source.&amp;pic=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fdocs%2Fsocial-main.png"><img src="https://img.shields.io/badge/Weibo-C52A25?style=flat&amp;logo=sinaweibo&amp;logoColor=white" alt="Share on Weibo"></a>
+</p>
+<!-- github-badges:end -->
+
 ## 🌟 Highlights
 
 - 🧩 **[Add custom devices](docs/custom-devices.en.md)**　Let your AI client capture vendor traffic, analyze reports and test a profile. Export and share it as a JSON file. Track up to eight batteries per receiver.
