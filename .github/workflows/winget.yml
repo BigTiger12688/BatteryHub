@@ -1,0 +1,72 @@
+name: Submit BatteryHub updates to WinGet
+on:
+  workflow_run:
+    workflows: ["Sync signed updates to GitHub and Cloudflare R2"]
+    types: [completed]
+  schedule:
+    # Catch up after initial acceptance, missed events or transient GitHub failures.
+    - cron: '47 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate the latest stable update and credentials without creating a branch or PR
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batteryhub-winget
+  cancel-in-progress: false
+
+jobs:
+  winget:
+    if: >-
+      github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/sync-updates.yml'))
+    runs-on: windows-2025
+    timeout-minutes: 12
+    environment:
+      name: winget
+      deployment: false
+    steps:
+      # Never execute the triggering release's code or download a workflow artifact.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Test version selection and manifest updates
+        run: node --test scripts/winget.test.mjs
+      - name: Check the official catalog, open PRs and signed stable release
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: node scripts/winget.mjs prepare
+      - name: Validate manifests with Windows Package Manager
+        if: steps.prepare.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $cli = Get-Command winget.exe -ErrorAction SilentlyContinue
+          if ($cli) { $exe = $cli.Source }
+          else {
+            $package = Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Sort-Object Version -Descending | Select-Object -First 1
+            if (!$package) { throw 'Windows Package Manager is unavailable on this runner' }
+            $exe = Join-Path $package.InstallLocation 'winget.exe'
+          }
+          & $exe --version
+          & $exe validate --manifest target/winget/manifests
+          if ($LASTEXITCODE -ne 0) { throw 'WinGet manifest validation failed' }
+      - name: Recheck the target and submit once (read-only on dry runs)
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: node scripts/winget.mjs finish
