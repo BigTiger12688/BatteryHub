@@ -5,6 +5,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      check_only:
+        description: Check Store API access without building or submitting (overrides submit)
+        type: boolean
+        default: false
       submit:
         description: Submit an update after the first Store release has been published
         type: boolean
@@ -17,10 +21,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-access:
+    if: >-
+      github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.check_only
+    runs-on: windows-2025
+    timeout-minutes: 5
+    environment:
+      name: microsoft-store
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read BatteryHub Store status
+        shell: pwsh
+        env:
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
+        run: ./scripts/store-submit.ps1 -CheckOnly
+
   package:
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'workflow_dispatch' && !inputs.check_only) ||
        (github.event.workflow_run.event == 'release' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&

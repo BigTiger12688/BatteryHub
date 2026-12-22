@@ -24,6 +24,8 @@ try {
         }
         if ($Uri -notlike 'https://manage.devcenter.microsoft.com/v1.0/my/applications/9NZNK4HHV1Z3*') { throw 'Unexpected target' }
         if ($Uri -like '*/9NZNK4HHV1Z3') {
+            if ($case -eq 'check') { return @{id='9NZNK4HHV1Z3';pendingApplicationSubmission=@{id='234'}} }
+            if ($case -eq 'wrongProduct') { return @{id='unexpected'} }
             if ($case -eq 'first') { return @{} }
             return @{lastPublishedApplicationSubmission=@{id='123'};pendingApplicationSubmission=($case -eq 'pending')}
         }
@@ -43,6 +45,18 @@ try {
         if ($Uri -like '*/234/commit') { return }
         if ($Uri -like '*/234/status') { return @{status='CommitStarted'} }
         throw 'Unexpected API call'
+    }
+    foreach ($case in 'check','wrongProduct') {
+        $calls = [Collections.Generic.List[string]]::new()
+        $errorText = ''
+        try { & "$PSScriptRoot/store-submit.ps1" -CheckOnly } catch { $errorText = $_.Exception.Message }
+        if ($calls.Count -ne 2 -or $calls[0] -notmatch '^Post /[^/]+/oauth2/token$' -or
+            $calls[1] -cne 'GET /v1.0/my/applications/9NZNK4HHV1Z3' -or
+            ($case -eq 'check' -and $errorText) -or
+            ($case -eq 'wrongProduct' -and $errorText -ne 'Unexpected Store product')) {
+            throw "Unexpected $case outcome $errorText ($calls)"
+        }
+        Write-Host "PASS $case"
     }
     foreach ($case in 'first','pending','already','upload','update') {
         $calls = [Collections.Generic.List[string]]::new()

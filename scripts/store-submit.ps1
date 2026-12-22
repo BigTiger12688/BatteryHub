@@ -1,25 +1,31 @@
 # Run on the protected main branch. Never execute code from the uploaded package.
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$Package)
+[CmdletBinding(DefaultParameterSetName='Publish')]
+param(
+    [Parameter(Mandatory,ParameterSetName='Publish')][string]$Package,
+    [Parameter(Mandatory,ParameterSetName='Check')][switch]$CheckOnly
+)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$Package = (Get-Item -LiteralPath $Package).FullName
-$name = [IO.Path]::GetFileName($Package)
-if ($name -cnotmatch '^BatteryHub-(\d+\.\d+\.\d+\.0)-x64\.msix$') { throw 'Unexpected package name' }
-$version = [version]$Matches[1]
-$archive = [IO.Compression.ZipFile]::OpenRead($Package)
-try {
-    $xml = [xml]::new()
-    $xml.XmlResolver = $null
-    $stream = $archive.GetEntry('AppxManifest.xml').Open()
-    try { $xml.Load($stream) } finally { $stream.Dispose() }
-    $identity = $xml.Package.Identity
-    if ($identity.Name -cne 'BigTiger.BatteryHubbyBigTiger' -or
-        $identity.Publisher -cne 'CN=58B631CD-0857-48C6-8421-18B89975C5C3' -or
-        $identity.ProcessorArchitecture -ne 'x64' -or $identity.Version -ne $version.ToString()) {
-        throw 'Wrong package identity, architecture or version'
-    }
-} finally { $archive.Dispose() }
+$readOnly = $PSCmdlet.ParameterSetName -eq 'Check'
+if (!$readOnly) {
+    $Package = (Get-Item -LiteralPath $Package).FullName
+    $name = [IO.Path]::GetFileName($Package)
+    if ($name -cnotmatch '^BatteryHub-(\d+\.\d+\.\d+\.0)-x64\.msix$') { throw 'Unexpected package name' }
+    $version = [version]$Matches[1]
+    $archive = [IO.Compression.ZipFile]::OpenRead($Package)
+    try {
+        $xml = [xml]::new()
+        $xml.XmlResolver = $null
+        $stream = $archive.GetEntry('AppxManifest.xml').Open()
+        try { $xml.Load($stream) } finally { $stream.Dispose() }
+        $identity = $xml.Package.Identity
+        if ($identity.Name -cne 'BigTiger.BatteryHubbyBigTiger' -or
+            $identity.Publisher -cne 'CN=58B631CD-0857-48C6-8421-18B89975C5C3' -or
+            $identity.ProcessorArchitecture -ne 'x64' -or $identity.Version -ne $version.ToString()) {
+            throw 'Wrong package identity, architecture or version'
+        }
+    } finally { $archive.Dispose() }
+}
 
 $tenant = [guid]::Parse($env:STORE_TENANT_ID)
 $client = [guid]::Parse($env:STORE_CLIENT_ID)
@@ -33,9 +39,13 @@ try {
         client_id = $client.ToString()
         client_secret = $env:STORE_CLIENT_SECRET
     } -MaximumRedirection 0
-} catch { throw 'Microsoft Entra authentication failed' }
+} catch {
+    $code = [regex]::Match([string]$_.ErrorDetails.Message, 'AADSTS\d+').Value
+    throw "Microsoft Entra authentication failed $code"
+}
 if (!$auth.access_token) { throw 'Missing access token' }
 function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
+    if ($readOnly -and $Method -ne 'GET') { throw 'Read-only Store check cannot submit changes' }
     $params = @{
         Method = $Method
         Uri = "$app$Path"
@@ -45,10 +55,16 @@ function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
     }
     if ($Payload) { $params.Body = ($Payload | ConvertTo-Json -Depth 100 -Compress -WarningAction Stop) }
     try { Invoke-RestMethod @params } catch {
-        throw "Partner Center $Method $Path failed. Check the existing submission before retrying."
+        $statusCode = [int]$_.Exception.Response.StatusCode
+        throw "Partner Center $Method $Path failed (HTTP $statusCode). Check the existing submission before retrying."
     }
 }
 $product = Invoke-StoreApi GET ''
+if ($readOnly) {
+    if ($product.id -ne '9NZNK4HHV1Z3') { throw 'Unexpected Store product' }
+    Write-Host "Read BatteryHub successfully. Published: $([bool]$product.lastPublishedApplicationSubmission.id). Pending submission: $([bool]$product.pendingApplicationSubmission)."
+    return
+}
 if (!$product.lastPublishedApplicationSubmission.id) { throw 'Publish the first submission in Partner Center before updating' }
 if ($product.pendingApplicationSubmission) { throw 'Pending Store submission exists. No changes made.' }
 $published = $product.lastPublishedApplicationSubmission.id
