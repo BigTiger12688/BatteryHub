@@ -46,6 +46,92 @@ fn calibration_is_an_input_and_does_not_own_a_session() {
 }
 
 #[test]
+fn conflicting_voltage_cannot_replace_a_report_or_reinstate_a_cached_full() {
+    let mut t = Tracker::default();
+    t.restore("rx", 100, 1);
+    // The same gauge crossed the upper end of its table without charging.
+    // Re-entering the table as the voltage falls must not create a rise.
+    for (i, mv) in [
+        4108, 4111, 4110, 4108, 4106, 4080, 4050, 4040, 4030, 4020, 4010, 4000,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for dt in [0, 5, 35, 160] {
+            assert_eq!(
+                profile_sample(&mut t, 2 + i as i64 * 200 + dt, 75, mv, false),
+                75,
+                "{mv}"
+            );
+        }
+    }
+    assert_eq!(profile_sample(&mut t, 2405, 75, 3995, false), 75);
+    assert_eq!(profile_sample(&mut t, 2410, 75, 3995, false), 74);
+}
+
+#[test]
+fn discharge_guards_depend_on_evidence_not_product_ids() {
+    // Synthetic 2-cell pack with a different voltage range.
+    let profile = calibration::Profile {
+        discharge: Some(std::array::from_fn(|i| 6000 + i as u16 * 120)),
+        ..Default::default()
+    };
+    for (raw, mv, expected) in [
+        (99, 8399, 99), // rounding alone cannot prove full
+        (90, 8400, 90),
+        (100, 8400, 100),
+        (75, 8280, 75), // 95% conflicts even below the endpoint
+        (80, 7560, 80), // 65% conflicts in the other direction
+        (25, 6480, 25), // no voltage-only low alert
+        (20, 6720, 20), // direct low report wins
+        (53, 7320, 55), // ordinary calibration still works
+    ] {
+        let mut cell = Component {
+            percent: raw,
+            ..Default::default()
+        };
+        let source = Source {
+            now: 1,
+            mv,
+            voltage_only: false,
+            profile: &profile,
+            low: 20,
+        };
+        source.process(&mut None, &mut cell, &mut Stats::default());
+        assert_eq!(cell.percent, expected, "raw={raw} mv={mv}");
+        assert!(!cell.inferred_full);
+    }
+}
+
+#[test]
+fn voltage_conflicts_are_checked_before_history_analysis_and_tray() {
+    let mut m = crate::monitor::Monitor::default();
+    m.settings.record = true;
+    let start = chrono::Utc::now().timestamp() - 120;
+    let row = Device {
+        input_id: Some((0x3554, 0xfb56)),
+        millivolts: 4108,
+        ..device("rx", 75)
+    };
+    assert!(m.accept(vec![row.clone()], start).is_empty());
+    for t in (5..=120).step_by(5) {
+        assert!(m.receive_power(vec![row.clone()], start + t).is_empty());
+    }
+    assert_eq!(m.tray_meter().0, Some(75));
+    assert_eq!(m.history.last_sample("rx").unwrap().percent, 75);
+    let data = m.analysis("rx");
+    let recent = data["batteries"][0]["recent"].as_array().unwrap();
+    assert_eq!(recent.len(), 25);
+    for s in recent {
+        assert_eq!(s["raw"], 75);
+        assert_eq!(s["candidate"], 75);
+        assert_eq!(s["display"], 75);
+        assert_eq!(s["calibrated"], false);
+        assert_eq!(s["phase"], "idle");
+    }
+}
+
+#[test]
 fn wake_voltage_recovery_and_isolated_sag_do_not_change_capacity() {
     let mut t = Tracker::default();
     assert_eq!(profile_sample(&mut t, 0, 65, 3990, false), 73);

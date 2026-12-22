@@ -223,9 +223,9 @@ impl Reading {
             if !low
                 && change < 0
                 && s.mv > 0
-                && s.candidate != s.raw
                 && prev.is_some_and(|o| {
-                    !o.charging
+                    (s.candidate != s.raw || o.calibrated && o.candidate > o.raw)
+                        && !o.charging
                         && !s.charging
                         && s.raw == o.raw
                         && o.candidate >= self.value.percent
@@ -332,6 +332,33 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
+    fn discharge_candidate(&self, raw: i32, previous: Option<Sample>) -> Option<i32> {
+        let estimate = self.profile.estimate(self.mv)?;
+        if self.voltage_only {
+            return Some(estimate);
+        }
+        // A discharge curve has 5-point knots. Three whole intervals of
+        // disagreement is a conflict, not a refinement of a direct gauge.
+        // Never manufacture an endpoint or cross a low alert threshold.
+        const CONFLICT: i32 = 3 * 5;
+        if (estimate - raw).abs() >= CONFLICT
+            || (estimate == 100 && raw != 100)
+            || estimate <= self.low
+        {
+            return None;
+        }
+        // Falling back to the gauge outside the curve, then crossing back
+        // into range must not turn a falling voltage into a sustained rise.
+        if estimate > raw
+            && previous.is_some_and(|p| {
+                !p.charging && p.display == p.raw && p.raw >= raw && p.display < estimate
+            })
+        {
+            return None;
+        }
+        Some(estimate)
+    }
+
     fn process(&self, r: &mut Option<Reading>, cell: &mut Component, stats: &mut Stats) {
         let now = self.now;
         if r.as_ref().is_some_and(|o| {
@@ -356,7 +383,7 @@ impl Source<'_> {
                     None
                 }
             } else if raw > self.low {
-                self.profile.estimate(self.mv)
+                self.discharge_candidate(raw, r.as_ref().and_then(|o| o.previous))
             } else {
                 None
             };
