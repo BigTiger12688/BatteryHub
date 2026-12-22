@@ -4,7 +4,7 @@
 <p align="center">
   <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><img src="https://img.shields.io/github/v/release/BigTiger12688/BatteryHub?style=flat&amp;label=release&amp;logo=github&amp;logoColor=white&amp;color=2563eb" alt="Latest release"></a>
   <a href="https://bigtiger12688.github.io/BatteryHub/en/download.html"><img src="https://img.shields.io/badge/Windows-x64-2563eb?style=flat" alt="Windows · x64"></a>
-  <a href="https://github.com/BigTiger12688/BatteryHub/releases"><img src="https://img.shields.io/github/downloads/BigTiger12688/BatteryHub/total?style=flat&amp;label=asset%20downloads&amp;logo=github&amp;logoColor=white&amp;color=087e65" alt="GitHub release asset downloads including checksums and signatures"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/tree/download-stats"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FBigTiger12688%2FBatteryHub%2Fdownload-stats%2Fbadge.json&amp;label=downloads&amp;style=flat" alt="Installer and portable downloads across GitHub and Cloudflare R2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="license · GPL-3.0-or-later"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/commits/main/"><img src="https://img.shields.io/github/last-commit/BigTiger12688/BatteryHub?style=flat&amp;label=last%20commit&amp;logo=git&amp;logoColor=white&amp;color=7057c5" alt="Most recent commit"></a><br>
   <a href="docs/devices.en.md"><img src="https://img.shields.io/badge/models%20%26%20variants-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="models & variants · 500+"></a>

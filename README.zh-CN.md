@@ -4,7 +4,7 @@
 <p align="center">
   <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><img src="https://img.shields.io/github/v/release/BigTiger12688/BatteryHub?style=flat&amp;label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&amp;logo=github&amp;logoColor=white&amp;color=2563eb" alt="最新正式版"></a>
   <a href="https://bigtiger12688.github.io/BatteryHub/zh/download.html"><img src="https://img.shields.io/badge/Windows-x64-2563eb?style=flat" alt="Windows · x64"></a>
-  <a href="https://github.com/BigTiger12688/BatteryHub/releases"><img src="https://img.shields.io/github/downloads/BigTiger12688/BatteryHub/total?style=flat&amp;label=%E5%8F%91%E8%A1%8C%E9%99%84%E4%BB%B6%E4%B8%8B%E8%BD%BD&amp;logo=github&amp;logoColor=white&amp;color=087e65" alt="GitHub 发行附件下载次数，含校验和签名文件"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/tree/download-stats"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FBigTiger12688%2FBatteryHub%2Fdownload-stats%2Fbadge.json&amp;label=%E4%B8%8B%E8%BD%BD%E9%87%8F&amp;style=flat" alt="GitHub 和 Cloudflare R2 的安装包及便携版下载量"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="许可 · GPL-3.0-or-later"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/commits/main/"><img src="https://img.shields.io/github/last-commit/BigTiger12688/BatteryHub?style=flat&amp;label=%E6%9C%80%E8%BF%91%E6%8F%90%E4%BA%A4&amp;logo=git&amp;logoColor=white&amp;color=7057c5" alt="最近提交"></a><br>
   <a href="docs/devices.md"><img src="https://img.shields.io/badge/%E5%9E%8B%E5%8F%B7%E4%B8%8E%E7%89%88%E6%9C%AC-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="型号与版本 · 500+"></a>
