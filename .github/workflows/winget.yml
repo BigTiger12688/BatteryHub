@@ -39,6 +39,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout: |
+            scripts
+            keys
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
@@ -54,13 +57,20 @@ jobs:
         if: steps.prepare.outputs.ready == 'true'
         shell: pwsh
         run: |
-          $cli = Get-Command winget.exe -ErrorAction SilentlyContinue
-          if ($cli) { $exe = $cli.Source }
-          else {
-            $package = Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller | Sort-Object Version -Descending | Select-Object -First 1
-            if (!$package) { throw 'Windows Package Manager is unavailable on this runner' }
-            $exe = Join-Path $package.InstallLocation 'winget.exe'
+          # The hosted image ships an older CLI that rejects current schema headers.
+          function Get-WinGetAsset($Name, $Hash) {
+            $path = Join-Path $env:RUNNER_TEMP $Name
+            Invoke-WebRequest "https://github.com/microsoft/winget-cli/releases/download/v1.30.320/$Name" -OutFile $path -MaximumRetryCount 2
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Hash) { throw "Digest mismatch for $Name" }
+            return $path
           }
+          $bundle = Get-WinGetAsset 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle' 'b2e5161a4e767b18965712a709ddb1b9c01e277a315deb0e125637fa2e627a3c'
+          $archive = Get-WinGetAsset 'DesktopAppInstaller_Dependencies.zip' '30201a7a84d2204ec2f22729794f86f726cde5c6f33437d1e54a2bc113b500a0'
+          $deps = Join-Path $env:RUNNER_TEMP 'winget-dependencies'
+          Expand-Archive -LiteralPath $archive -DestinationPath $deps
+          $packages = Get-ChildItem "$deps/x64" -File -Recurse -Include *.appx,*.msix
+          Add-AppxPackage -Path $bundle -DependencyPath $packages.FullName -ForceUpdateFromAnyVersion
+          $exe = Join-Path (Get-AppxPackage Microsoft.DesktopAppInstaller).InstallLocation 'winget.exe'
           & $exe --version
           & $exe validate --manifest target/winget/manifests
           if ($LASTEXITCODE -ne 0) { throw 'WinGet manifest validation failed' }
