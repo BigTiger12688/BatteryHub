@@ -77,7 +77,7 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
             charging,
             muted,
             online,
-            full: percent == 100,
+            full: false, // The report only provides a percentage and a charging bit.
         });
     }
     d.battery_summary = crate::BatterySummary::FirstLowest;
@@ -261,7 +261,7 @@ mod tests {
         r[22] = 0xFF;
         let d = decode(&r, "test").unwrap();
         assert_eq!((d.percent, d.charging), (100, true));
-        assert!(d.batteries[1].full);
+        assert!(!d.batteries[1].full);
         assert!(!d.batteries[0].muted && !d.batteries[0].charging);
         r[8] = 0;
         let d = decode(&r, "test").unwrap();

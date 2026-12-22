@@ -118,6 +118,7 @@ impl Bragi<'_> {
         } else {
             (name, "other")
         };
+        let charge = self.get(target, 0x10);
         Some(Device {
             key: format!("corsair:{pid:04x}:{target}"),
             name,
@@ -129,7 +130,8 @@ impl Bragi<'_> {
             }
             .into(),
             percent: ((level + 5) / 10) as i32,
-            charging: matches!(self.get(target, 0x10), Some(1 | 3)),
+            charging: charge == Some(1),
+            full: charge == Some(3),
             ..Device::default()
         })
     }

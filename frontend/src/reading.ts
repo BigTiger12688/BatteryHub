@@ -25,7 +25,7 @@ export function formatReading({ level, percent, charging, full, batteries }: Rea
     const selected = batteries?.find((cell) =>
       cell.online && cell.level === level && cell.percent === percent && cell.charging === charging,
     )
-    if (full ?? selected?.full ?? !charging) return t("已充满")
+    if (full ?? selected?.full) return t("已充满")
   }
   if (level) return stateLabel(level) ?? level
   return percent >= 0 && percent <= 100 ? percent + "%" : t("暂无读数")

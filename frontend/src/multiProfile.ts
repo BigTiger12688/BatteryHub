@@ -457,7 +457,7 @@ export function browserPreview(source: MultiLayout, packet: string): Reading {
     const charging = online && (status ? status === "charging" : read(p.charge))
     const full = status
       ? status === "full"
-      : read(p.full, (label === "full" && !charging) || ((p.scale ?? "percent") === "percent" && percent === 100))
+      : read(p.full, label === "full" && !charging)
     return {
       name: p.name,
       role: p.role,

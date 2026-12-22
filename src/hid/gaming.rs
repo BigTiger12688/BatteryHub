@@ -422,7 +422,7 @@ fn delux(d: &HidDevice, len: u16, cable: bool) -> Option<Reading> {
             return None;
         }
         if r[19] == 2 {
-            return Reading::new(100, true);
+            return Reading::new(100, false).map(Reading::completed);
         }
         if r[18] > 0 {
             return Reading::new(r[18], r[19] == 1);

@@ -163,7 +163,8 @@ fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
         return None;
     }
     let full = if sora { r[9] == 0 } else { r[11] != 0 };
-    Reading::new(if full { 100 } else { r[9] }, r[10] != 0 && !full)
+    let value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
+    Some(if full { value.completed() } else { value })
 }
 
 pub(super) fn nordic(d: &HidDevice, sora: bool, cable: bool) -> Option<Reading> {
@@ -667,6 +668,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 false,
             );
             if full {
+                s.full = true;
                 s.level = "Full".into();
                 s.detail = "已充满".into();
             }
@@ -888,7 +890,10 @@ mod tests {
     #[test]
     fn distinguish_sora_and_pm1_full_flags() {
         let mut r = [5, 0x15, 0, 0, 0, 0, 0, 0, 0, 15, 1, 1, 1];
-        assert_eq!(nordic_status(&r, false, false), Reading::new(100, false));
+        assert_eq!(
+            nordic_status(&r, false, false),
+            Reading::new(100, false).map(Reading::completed)
+        );
         assert_eq!(nordic_status(&r, true, false), Reading::new(15, true));
         r[12] = 0;
         assert!(nordic_status(&r, true, false).is_none());

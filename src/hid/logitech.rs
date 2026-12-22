@@ -240,11 +240,13 @@ fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
                 d.percent = level;
                 d.level = label.into();
             }
-            d.charging = matches!(state, 1..=3);
+            d.full = state == 3;
+            d.charging = matches!(state, 1 | 2);
         }
         0x1000 if a <= 100 => {
             d.percent = if a == 0 && state == 3 { 100 } else { a.into() };
-            d.charging = matches!(state, 1..=4);
+            d.full = state == 3;
+            d.charging = matches!(state, 1 | 2 | 4);
         }
         0x1001 | 0x1F20 => {
             let mv = i32::from(u16::from_be_bytes([a, b]));
@@ -502,7 +504,14 @@ mod tests {
         assert_eq!((d.percent, d.level.as_str()), (60, "Good"));
         battery_data(0x1000, 0, &[0, 0, 3], &mut d).unwrap();
         assert_eq!(d.percent, 100);
-        assert!(d.charging);
+        assert!(d.full && !d.charging);
+        for id in [0x1004, 0x1000] {
+            let mut device = Device::default();
+            battery_data(id, 0, &[100, 8, 1], &mut device).unwrap();
+            assert!(!device.full && device.charging);
+            battery_data(id, 0, &[100, 8, 3], &mut device).unwrap();
+            assert!(device.full && !device.charging);
+        }
         assert!(battery_data(0x1001, 0, &[0, 0, 0], &mut d).is_none());
         assert_eq!(voltage_percent(4300, None), 100);
         assert_eq!(voltage_percent(3579, None), 2);

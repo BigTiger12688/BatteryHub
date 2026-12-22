@@ -336,6 +336,7 @@ fn avnera(d: &HidDevice, pid: u16, name: &str) -> Option<Device> {
             via: WIRELESS.into(),
             percent,
             charging,
+            full: mv != 0 && r[11] == 6,
             connected: mv != 0,
             millivolts: mv.into(),
             ..Device::default()

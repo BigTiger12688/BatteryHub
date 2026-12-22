@@ -72,10 +72,11 @@ function status(d: Device, levels: Levels, compact = false) {
     if (only?.length === 1 && only[0].status) return formatCellStatus(only[0])
     return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
   }
-  if (d.charging) {
-    const part = d.batteries?.find((cell) => cell.online && cell.charging && cell.percent === d.percent)
-    return (part ? part.full : d.percent === 100 && !d.level) ? t("已充满") : t("充电中")
-  }
+  const part = d.batteries?.find((cell) =>
+    cell.online && cell.charging === d.charging && cell.percent === d.percent && (cell.level ?? "") === (d.level ?? ""),
+  )
+  if (part?.full ?? d.full) return t("已充满")
+  if (d.charging) return t("充电中")
   if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }

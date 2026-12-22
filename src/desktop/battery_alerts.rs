@@ -611,12 +611,12 @@ mod tests {
         assert_eq!(refreshed.card["percent"], 100);
         assert_eq!(refreshed.card["name"], "Earbuds · Right");
 
-        // A full bar or a legacy 100% charge must not keep a stale target.
+        // A coarse bar cannot validate a numeric target. A numeric 100% can.
         d.batteries[1].level = "4/4".into();
         assert!(notice.refreshed(&settings, &d).is_none());
         d.batteries[1].level.clear();
         d.batteries[1].status.clear();
-        assert!(notice.refreshed(&settings, &d).is_none());
+        assert!(notice.refreshed(&settings, &d).is_some());
         d.batteries[1].status = "full".into();
         d.batteries[1].charging = false;
         d.batteries[1].full = true;

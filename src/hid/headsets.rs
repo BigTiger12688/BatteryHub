@@ -95,7 +95,6 @@ fn sony(d: &HidDevice, buds: bool, name: &str, pid: u16) -> Option<Device> {
         .map(|(label, v)| crate::Component {
             name: label.into(),
             percent: v.into(),
-            full: v == 100,
             charging: false,
             ..Default::default()
         })
@@ -151,7 +150,8 @@ fn centurion(d: &HidDevice, pid: u16) -> Option<Reading> {
         return None;
     }
     let status = call(index, 1, &[])?;
-    let mut value = Reading::new(*status.first()?, matches!(status.get(2), Some(1..=3)))?;
+    let mut value = Reading::new(*status.first()?, matches!(status.get(2), Some(1 | 2)))?;
+    value.full = status.get(2) == Some(&3);
     if pid == 0x0B21
         && let Some(v) = call(index, 0x11, &[])
         && let [hi, lo, ..] = v[..]

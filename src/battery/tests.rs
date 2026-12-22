@@ -216,6 +216,73 @@ fn never_mix_bars_states_and_estimates() {
 }
 
 #[test]
+fn charging_spike_and_flag_flicker_do_not_complete_a_session() {
+    for key in ["hid:unknown", "bt:unknown", "custom:unknown"] {
+        let mut m = Monitor::default();
+        m.settings.record = true;
+        m.settings.full = true;
+        let start = chrono::Utc::now().timestamp() - 400;
+        let feed = Feed::of(key);
+        // Replay the observed transition, then a sustained 100% and an
+        // independent completion signal. No product ID or curve is required.
+        for (sec, raw, mv, charging, shown) in [
+            (0, 75, 4249, true, 75),
+            (96, 75, 4244, true, 75),
+            (100, 100, 4222, true, 75),
+            (112, 100, 4181, false, 75),
+            (120, 100, 4181, true, 75),
+            (121, 95, 4240, true, 95),
+            (148, 95, 4244, true, 95),
+            (154, 100, 4194, true, 95),
+            (169, 100, 4190, true, 95),
+            (184, 100, 4185, true, 100),
+        ] {
+            let mut d = row(key, raw);
+            d.charging = charging;
+            d.millivolts = mv;
+            if key.starts_with("custom:") {
+                d.batteries.push(Component {
+                    name: "Pack".into(),
+                    percent: raw,
+                    charging,
+                    ..Default::default()
+                });
+            }
+            let now = start + sec;
+            let alerts = m.receive(feed, vec![d], now);
+            assert!(alerts.is_empty(), "{key} at {sec}: {alerts:?}");
+            let reading = &m.devices[0];
+            assert_eq!(
+                (reading.percent, reading.charging),
+                (shown, charging),
+                "{key} at {sec}"
+            );
+            assert!(!crate::alerts::fully_charged(reading));
+            let summary = m.history.summary(reading, now, 1);
+            assert_ne!(summary.minutes_to_full, Some(0));
+            assert!(summary.sessions.iter().all(|s| !s.completed));
+        }
+        let mut done = row(key, 100);
+        if key.starts_with("custom:") {
+            done.batteries.push(Component {
+                name: "Pack".into(),
+                percent: 100,
+                status: "full".into(),
+                full: true,
+                ..Default::default()
+            });
+        } else {
+            done.full = true;
+        }
+        let alerts = m.receive(feed, vec![done.clone()], start + 200);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].1, crate::alerts::Alert::Full);
+        assert!(m.history.summary(&done, start + 200, 1).sessions[0].completed);
+        assert!(m.receive(feed, vec![done], start + 205).is_empty());
+    }
+}
+
+#[test]
 fn monitor_uses_one_result_for_tray_history_and_alerts() {
     for key in [
         "bt:unknown",

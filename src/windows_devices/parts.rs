@@ -53,7 +53,7 @@ impl Parts {
                         name: name.into(),
                         percent: level.percent.into(),
                         charging: level.charging,
-                        full: level.charging && level.percent == 100,
+                        full: false,
                         ..Default::default()
                     })
                 })

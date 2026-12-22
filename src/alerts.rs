@@ -55,7 +55,7 @@ impl Alert {
             "Normal" => translate(locale, "正常", "Normal"),
             "High" => translate(locale, "电量较高", "High"),
             "Good" => translate(locale, "电量充足", "Good"),
-            "Full" if device.reported_full() == Some(false) => {
+            "Full" if device.reported_full() != Some(true) => {
                 translate(locale, "满格", "Full bars")
             }
             "Full" => translate(locale, "已充满", "Full"),
@@ -150,13 +150,7 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
 
 /// Some devices drop the charging flag as soon as they finish charging.
 pub fn fully_charged(reading: &Device) -> bool {
-    if let Some(full) = reading.reported_full() {
-        return full;
-    }
-    matches!(reading.batteries.as_slice(), [cell] if cell.full)
-        || (reading.charging
-            && reading.percent == 100
-            && (reading.level.is_empty() || reading.level == "Full"))
+    reading.live() && reading.reported_full() == Some(true)
 }
 
 impl Alerts {
@@ -257,9 +251,7 @@ impl State {
             if charged {
                 // An explicit full signal can arrive after a long plateau at
                 // the top bar or 100%. Stay quiet on startup and reconnection.
-                let notify = full
-                    && !self.full
-                    && previous.is_some_and(|p| p < 100 || device.reported_full() == Some(true));
+                let notify = full && !self.full && previous.is_some();
                 self.full = true;
                 return notify.then_some(Alert::Full);
             }
@@ -372,6 +364,7 @@ mod tests {
         d.charging = true;
         d.percent = 100;
         d.level = "Full".into();
+        d.full = true;
         assert_eq!(
             Alert::Full.notification("zh-CN", "test", &d).1,
             "test · ✓ 已充满"
@@ -600,6 +593,31 @@ mod tests {
     }
 
     #[test]
+    fn percentage_plateau_is_not_a_completion_signal() {
+        let mut a = Alerts::default();
+        let mut poll = |d: &Device| a.evaluate(d, DEFAULT_LEVELS, true, true, 0, false);
+        for (pct, charging) in [
+            (75, true),
+            (100, true),
+            (100, false),
+            (100, true),
+            (95, true),
+            (100, true),
+        ] {
+            let d = reading(pct, charging);
+            assert!(!fully_charged(&d));
+            assert!(!d.display_level().contains('✓'));
+            assert_eq!(poll(&d), None);
+        }
+        let mut d = reading(100, false);
+        d.full = true;
+        assert_eq!(poll(&d), Some(Alert::Full));
+        assert_eq!(poll(&d), None);
+        d.cached_at = Some(1);
+        assert!(!fully_charged(&d));
+    }
+
+    #[test]
     fn charge_crossings_require_a_previous_value() {
         let mut alerts = Alerts::default();
         let mut at = |p, charging| {
@@ -614,9 +632,9 @@ mod tests {
         assert_eq!(at(81, true), None);
         assert_eq!(at(74, true), None);
         assert_eq!(at(85, true), Some(Alert::ChargeLimit));
-        assert_eq!(at(100, true), Some(Alert::Full));
+        assert_eq!(at(100, true), None);
         assert_eq!(at(100, true), None);
         assert_eq!(at(75, false), None);
-        assert_eq!(at(100, true), Some(Alert::Full));
+        assert_eq!(at(100, true), Some(Alert::ChargeLimit));
     }
 }

@@ -89,10 +89,9 @@ impl Series {
     /// Track the endpoints at poll resolution, even if a chart sample isn't due.
     /// Do not force a disk write for every poll during a long charge.
     fn observe_charge(&mut self, d: &Device, now: i64) -> bool {
-        // An explicit status can still say "charging" at 100%, or "full"
-        // before the final percentage arrives. Keep the legacy heuristic only
-        // when the selected device doesn't supply this information.
-        let completed = d.reported_full().unwrap_or(d.percent >= 98);
+        // The same independent completion signal drives alerts and history.
+        // Stopping near the upper end of a gauge does not prove completion.
+        let completed = crate::alerts::fully_charged(d);
         let mut changed = false;
         if let Some(last) = self.sessions.back_mut().filter(|s| s.active) {
             if now - last.end > MAX_GAP {
@@ -355,7 +354,7 @@ impl History {
                 // The UI renders zero minutes as "fully charged".
                 summary.minutes_to_full = series
                     .minutes_to_full()
-                    .filter(|&m| m != 0 || d.reported_full() != Some(false));
+                    .filter(|&m| m > 0 || crate::alerts::fully_charged(d));
             }
         }
         points.retain(|p| p.time >= since);
@@ -632,7 +631,7 @@ mod tests {
         history.record(&d, NOW + 2100);
         let summary = history.summary(&d, NOW + 2100, 1);
         let session = summary.sessions[0];
-        assert!(session.completed && !session.active);
+        assert!(!session.completed && !session.active);
         assert_eq!(session.end - session.start, 2100);
         assert_eq!((session.from, session.to), (60, 99));
     }

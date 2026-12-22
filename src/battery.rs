@@ -105,24 +105,21 @@ fn unit(label: &str) -> Unit {
 }
 
 // Never average different scales or invent a value between two hardware
-// states. Keep the level text and inferred full flag with their observation.
+// states. Only hold the level. Charge flags must always come from the live report.
 struct Value {
     percent: i32,
     level: String,
-    full: bool,
 }
 impl Value {
     fn read(cell: &Component) -> Self {
         Self {
             percent: cell.percent,
             level: cell.level.clone(),
-            full: cell.full,
         }
     }
     fn apply(&self, cell: &mut Component) {
         cell.percent = self.percent;
         cell.level.clone_from(&self.level);
-        cell.full = self.full;
     }
 }
 
@@ -161,6 +158,7 @@ impl Rise {
 #[derive(Default)]
 struct Pending {
     plug: Option<i64>,
+    top: Option<Rise>,
     sustained: Option<Rise>,
     large: Option<Rise>,
 }
@@ -210,7 +208,7 @@ impl Reading {
             this.pending = Pending::default();
             why
         };
-        if cell.status == "full" {
+        if cell.full {
             return accept(self, cell, ExplicitFull);
         }
         if self.restored && (change.abs() > LARGE_SHIFT && !cell.charging) {
@@ -237,6 +235,20 @@ impl Reading {
             }
             return accept(self, cell, normal);
         }
+        // A gauge can briefly saturate during charging (e.g. 75, 100, 95).
+        // Confirm the numeric endpoint separately from charge completion.
+        // A cable transition, a lower reading or sleep breaks the streak.
+        if cell.charging && cell.percent == 100 && !coarse {
+            self.pending.large = None;
+            self.pending.sustained = None;
+            self.pending.plug = None;
+            if Rise::observe(&mut self.pending.top, cell, s.time, CONFIRM_SEC).is_none() {
+                self.value.apply(cell);
+                return ConfirmRise;
+            }
+            return accept(self, cell, normal);
+        }
+        self.pending.top = None;
         if cell.charging {
             // A charge flag changes immediately, but a voltage surge at the
             // same instant cannot supply a large increase in stored charge.
@@ -320,7 +332,7 @@ impl Source<'_> {
         } else {
             0
         };
-        if cell.level.is_empty() && self.mv > 0 {
+        if !cell.full && cell.level.is_empty() && self.mv > 0 {
             let estimate = if cell.charging {
                 if self.voltage_only {
                     self.profile.charging(self.mv, peak)
@@ -382,7 +394,6 @@ impl Tracker {
                     Value {
                         percent,
                         level: String::new(),
-                        full: false,
                     },
                     seen,
                 )),
@@ -471,6 +482,7 @@ impl Tracker {
             let mut cell = Component {
                 percent: d.percent,
                 charging: d.charging,
+                full: d.full,
                 level: std::mem::take(&mut d.level),
                 ..Default::default()
             };

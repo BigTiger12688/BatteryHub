@@ -48,6 +48,7 @@ export type Device = {
   key: string
   name: string
   title: string
+  full?: boolean
   via: string
   kind: string
   icon?: string

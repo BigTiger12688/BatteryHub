@@ -915,6 +915,7 @@ impl Monitor {
                 let limits = self.settings.display_levels(&d.key);
                 let low = if d.batteries.is_empty() {
                     !d.charging
+                        && !d.full
                         && Severity::reading(&d.level, d.percent, limits) != Severity::Normal
                 } else {
                     d.batteries.iter().any(|part| {
@@ -1809,13 +1810,17 @@ mod tests {
             for raw in inputs {
                 let d = m.devices.iter().find(|d| d.key == raw.key).unwrap();
                 println!(
-                    "round={} {} input={} mV={} charging={} display={}",
+                    "round={} {} input={} mV={} charging={} display={} full={} eta={:?}",
                     i + 1,
                     d.name,
                     raw.percent,
                     raw.millivolts,
                     d.charging,
-                    d.percent
+                    d.percent,
+                    crate::alerts::fully_charged(d),
+                    m.history
+                        .summary(d, Utc::now().timestamp(), 1)
+                        .minutes_to_full
                 );
             }
         }

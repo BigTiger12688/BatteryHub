@@ -80,6 +80,10 @@ pub struct Device {
     pub level: String,
     pub detail: String,
     pub charging: bool,
+    /// Independent charge-complete indication for a single battery. Never
+    /// derive this from a percentage, voltage or the top bar of a gauge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
     pub asleep: bool,
     /// Unix seconds of a reused reading. A radio link can be active even if
     /// the device has not sent a new battery sample.
@@ -125,6 +129,7 @@ impl Default for Device {
             level: String::new(),
             detail: String::new(),
             charging: false,
+            full: false,
             asleep: false,
             cached_at: None,
             replayed: false,
@@ -207,6 +212,9 @@ impl Device {
     /// A device can sit at its top bar while still charging. When its
     /// protocol supplies a status, use the actual flag on the selected part.
     pub fn reported_full(&self) -> Option<bool> {
+        if self.batteries.is_empty() {
+            return self.full.then_some(true);
+        }
         self.batteries
             .iter()
             .find(|cell| {
@@ -215,7 +223,6 @@ impl Device {
                     && cell.charging == self.charging
                     && cell.level == self.level
             })
-            .filter(|c| !c.status.is_empty() || !c.level.is_empty())
             .map(|c| c.full)
     }
 
@@ -232,11 +239,7 @@ impl Device {
         };
         if self.asleep || self.cached_at.is_some() {
             format!("~{value}")
-        } else if self.charging
-            && self
-                .reported_full()
-                .unwrap_or(self.percent == 100 && (self.level.is_empty() || self.level == "Full"))
-        {
+        } else if self.reported_full() == Some(true) {
             format!("✓ {value}")
         } else if self.charging {
             format!("⚡ {value}")

@@ -314,7 +314,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 s.connected = get(1)?[4] == 1;
                 if s.connected {
                     s.percent = level(get(2)?[7])?;
-                    s.charging = get(3).is_some_and(|r| matches!(r[4], 1 | 2));
+                    let charge = get(3).map(|r| r[4]);
+                    s.charging = charge == Some(1);
+                    s.full = charge == Some(2);
                 }
                 Some(s)
             });

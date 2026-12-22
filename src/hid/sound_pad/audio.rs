@@ -148,7 +148,7 @@ fn syn(r: &[u8]) -> Option<Device> {
     s.millivolts = mv.into();
     s.charging = r.get(10) == Some(&1);
     if s.charging {
-        s.level = if mv >= 4180 { "Full" } else { "Charging" }.into();
+        s.level = "Charging".into();
     } else {
         s.percent = syn_percent(mv).into();
     }

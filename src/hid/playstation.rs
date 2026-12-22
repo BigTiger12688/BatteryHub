@@ -32,11 +32,16 @@ fn decode(pid: u16, bt: bool, report: &[u8]) -> Option<Reading> {
             return None;
         }
         let pct = level * 10 + if cable { 0 } else { 5 };
-        Reading::new(pct.min(100), cable && level < 11)
+        let value = Reading::new(pct.min(100), cable)?;
+        Some(if cable && level == 11 {
+            value.completed()
+        } else {
+            value
+        })
     } else {
         match byte >> 4 {
             0 | 1 if level <= 10 => Reading::new((level * 10 + 5).min(100), byte >> 4 == 1),
-            2 => Reading::new(100, true),
+            2 => Some(Reading::new(100, false)?.completed()),
             _ => None, // charging fault, no battery, or unknown state
         }
     }
@@ -75,8 +80,13 @@ mod tests {
         assert_eq!(decode(0x0CE6, false, &r), Reading::new(55, true));
         assert!(decode(0x0CE6, true, &r).is_none());
         r[0] = 0x31;
-        r[54] = 0x20;
+        r[54] = 0x1a;
         assert_eq!(decode(0x0DF2, true, &r), Reading::new(100, true));
+        r[54] = 0x20;
+        assert_eq!(
+            decode(0x0DF2, true, &r),
+            Reading::new(100, false).map(Reading::completed)
+        );
         r[54] = 0xA0;
         assert!(decode(0x0DF2, true, &r).is_none());
         assert!(decode(0x0DF2, true, &r[..40]).is_none());

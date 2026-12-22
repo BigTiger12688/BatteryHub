@@ -186,7 +186,8 @@ fn decode((protocol, name): Pad, pid: u16, r: &[u8], modern: bool) -> Option<Dev
                 device.name.push_str(" Pro");
             }
             device.via = if connection == 0 { CABLE } else { WIRELESS }.into();
-            (if state == 2 { 100 } else { n * (100 / max) }, state == 1)
+            device.full = state == 2;
+            (if device.full { 100 } else { n * (100 / max) }, state == 1)
         }
         _ => return None,
     };
@@ -268,6 +269,11 @@ mod tests {
         assert!(d.charging);
         assert_eq!(d.percent, 80);
         assert!(d.name.ends_with("Pro"));
+        r[12] = 0x1a;
+        let top = decode(pad, 0x2502, &r, true).unwrap();
+        assert!(top.charging && !top.full && top.percent == 100);
+        r[12] = 0x2a;
+        assert!(decode(pad, 0x2502, &r, true).unwrap().full);
         r[6] = 128;
         assert!(decode(pad, 0x2502, &r, true).is_none());
     }

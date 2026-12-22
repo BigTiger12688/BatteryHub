@@ -451,9 +451,6 @@ impl Battery {
         match self.scale {
             Scale::Bars => cell.level = format!("{delta}/{range}"),
             Scale::Estimate => cell.level = format!("~{}%", cell.percent),
-            Scale::Percent if self.full.is_none() && status.is_none() => {
-                cell.full = cell.percent == 100
-            }
             _ => {}
         }
         cell
@@ -980,11 +977,11 @@ mod tests {
         let source = &encoded["source"]["batteries"][0];
         assert!(source.get("scale").is_none() && source.get("states").is_none());
         let d = read_single(&implicit, 100, 0);
-        let legacy = json!({"name":"A","percent":100,"online":true,
-            "charging":false,"muted":false,"full":true});
-        assert_eq!(json!(d.batteries[0]), legacy);
+        let expected = json!({"name":"A","percent":100,"online":true,
+            "charging":false,"muted":false,"full":false});
+        assert_eq!(json!(d.batteries[0]), expected);
         assert_eq!(
-            serde_json::from_value::<Component>(legacy).unwrap(),
+            serde_json::from_value::<Component>(expected).unwrap(),
             d.batteries[0]
         );
         assert!(d.level.is_empty());
@@ -1240,7 +1237,7 @@ mod tests {
         assert_eq!(d.batteries[1].percent, 25);
         assert!(d.batteries[1].muted && !d.batteries[1].full);
         assert_eq!(d.batteries[2].percent, 100);
-        assert!(d.batteries[2].full);
+        assert!(!d.batteries[2].full); // Maximum numeric code, no completion bit.
         packet[5] |= 0x40;
         let d = p.decode("a", &packet).unwrap();
         assert_eq!((d.percent, d.charging), (50, false));
