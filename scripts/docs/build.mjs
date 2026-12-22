@@ -134,7 +134,7 @@ function link(doc, href) {
       throw Error(doc.source + " missing heading " + href)
     return (file ? "../"+route(target.lang,target.id) : "") + (anchor ? "#"+anchor : "")
   }
-  if (/^(icons|docs)\/.*\.png$/.test(local)) {
+  if (/^(icons|docs)\/.*\.(png|svg)$/.test(local)) {
     assets.add(local)
     return "../"+local
   }

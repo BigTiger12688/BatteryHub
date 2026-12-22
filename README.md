@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/custom-device-notice.en.svg" width="748" alt="Custom devices get frequent updates. Other features work as usual. Enable automatic updates or watch this repository.">
+</p>
+
+<p align="center">
   A free, open-source Windows battery monitor for Bluetooth and 2.4 GHz devices. <a href="docs/devices.en.md"><strong>500+ models and variants</strong></a> built in.<br>
   Can’t find your model? Try a community profile or <strong>create your own</strong> for a USB device that reports battery levels.<br>
   From a keyboard and mouse combo to a set of wireless mics, name, reorder and track each battery separately.

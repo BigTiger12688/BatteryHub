@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/custom-device-notice.zh-CN.svg" width="608" alt="自定义设备 当前正在快速频繁的更新中，请开启自动更新或关注此项目。其他功能不影响使用。">
+</p>
+
+<p align="center">
   Windows 蓝牙和 2.4 GHz 外设电量监控 · 免费开源 · <a href="docs/devices.md"><strong>内置 500+ 个型号与版本</strong></a><br>
   找不到型号？试试社区配置，或为能上报电量的 USB 设备<strong>自己添加规则</strong>。<br>
   从一套键鼠到多支无线麦克风，每个部件都能单独命名、排序和查看电量。
