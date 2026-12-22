@@ -311,6 +311,111 @@ mod tests {
         }
         assert!(count >= 2);
     }
+    #[test]
+    #[ignore = "Requires a physical mouse: move, leave still for 75 seconds, then move again"]
+    fn attached_sleep_hold_cycle() {
+        const SLEEP_SECONDS: i64 = 60;
+        let api = HidApi::new().unwrap();
+        let info = api
+            .device_list()
+            .find(|i| {
+                (i.usage_page(), i.usage()) == (0xff02, 2)
+                    && !blocked(i)
+                    && models::lookup(i.vendor_id(), i.product_id()).is_some_and(|m| {
+                        matches!(
+                            m.driver,
+                            models::Driver::Vgn {
+                                family: vgn::Family::Da,
+                                receiver: true
+                            }
+                        )
+                    })
+            })
+            .expect("connect a supported wireless mouse receiver");
+        let mut m = crate::monitor::Monitor::default();
+        let start = Instant::now();
+        let mut last_live = None;
+        let mut first_sleep = None;
+        let mut expired = false;
+        let mut previous = None;
+        let mut poll = Instant::now();
+        while start.elapsed() < Duration::from_secs(300) {
+            if Instant::now() >= poll {
+                if let Some(d) = super::super::single(&api, info) {
+                    let now = chrono::Utc::now().timestamp();
+                    if d.live() {
+                        println!(
+                            "device {}% {} mV charging={}",
+                            d.percent, d.millivolts, d.charging
+                        );
+                    }
+                    let alerts = m.accept(
+                        vec![d.with_product((info.vendor_id(), info.product_id()))],
+                        now,
+                    );
+                    let current = &m.devices[0];
+                    if current.live() {
+                        if expired {
+                            assert_eq!(m.tray_meter().0, Some(current.percent));
+                            assert!(!current.holding());
+                            if models::curve((info.vendor_id(), info.product_id())).is_some()
+                                && !current.charging
+                                && let Some((_, level)) = last_live
+                            {
+                                assert!(current.percent <= level);
+                            }
+                            println!("awake {:?} fresh {}%", start.elapsed(), current.percent);
+                            return;
+                        }
+                        last_live = Some((now, current.percent));
+                        first_sleep = None;
+                    } else if let Some((stamp, level)) = last_live
+                        && current.connected
+                        && (current.asleep || current.holding())
+                    {
+                        let since = *first_sleep.get_or_insert(now);
+                        assert!(alerts.is_empty());
+                        assert_eq!(current.cached_at, Some(stamp));
+                        if now - since < SLEEP_SECONDS {
+                            assert!(current.holding());
+                            assert_eq!(m.tray_meter().0, Some(level));
+                        }
+                    }
+                }
+                poll = Instant::now() + Duration::from_secs(3);
+            }
+            let now = chrono::Utc::now().timestamp();
+            m.expire_sleep_holds(now);
+            if let Some(d) = m.devices.first() {
+                let state = (d.live(), d.asleep, d.holding(), m.tray_meter().0);
+                if previous != Some(state) {
+                    println!(
+                        "{:?} live={} asleep={} holding={} tray={:?} cached={:?}",
+                        start.elapsed(),
+                        d.live(),
+                        d.asleep,
+                        d.holding(),
+                        m.tray_meter().0,
+                        d.cached_at
+                    );
+                    previous = Some(state);
+                }
+                if let Some(t) = first_sleep
+                    && now - t >= SLEEP_SECONDS
+                    && d.asleep
+                {
+                    assert!(!d.holding() && m.tray_meter().0.is_none());
+                    if !expired {
+                        println!("expired after {} seconds; move now", now - t);
+                    }
+                    expired = true;
+                }
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        panic!("did not observe a full sleep and wake cycle");
+    }
+
     fn frame(op: u8, data: &[u8]) -> [u8; 17] {
         let mut f = vgn::da_request(op);
         f[5] = 2;
@@ -348,6 +453,12 @@ mod tests {
             (
                 96,
                 [8, 4, 0, 0, 0, 2, 85, 0, 0x0f, 0xbf, 0, 0, 0, 0, 0, 0, 0x24],
+                false,
+                75,
+            ),
+            (
+                115,
+                [8, 4, 0, 0, 0, 2, 75, 0, 0x0f, 0x9b, 0, 0, 0, 0, 0, 0, 0x52],
                 false,
                 75,
             ),

@@ -95,6 +95,9 @@ pub struct Device {
     /// Receiver replied but cannot distinguish sleeping from powered off.
     #[serde(skip)]
     pub radio_silent: bool,
+    /// Display-only deadline. Does not extend sample freshness or survive restart.
+    #[serde(skip)]
+    pub sleep_hold_until: Option<i64>,
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
@@ -123,6 +126,7 @@ impl Default for Device {
             replayed: false,
             input_id: None,
             radio_silent: false,
+            sleep_hold_until: None,
             connected: true,
             millivolts: 0,
             grace_sec: 0,
@@ -168,6 +172,13 @@ impl Device {
             }
         }
         value
+    }
+
+    pub fn holding(&self) -> bool {
+        self.sleep_hold_until.is_some()
+            && self.connected
+            && self.cached_at.is_some()
+            && (0..=100).contains(&self.percent)
     }
 
     pub fn live(&self) -> bool {

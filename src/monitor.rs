@@ -292,7 +292,10 @@ impl Feed {
         }
     }
 }
+const SLEEP_HOLD_SEC: i64 = 60;
+
 fn disconnect(mut d: Device) -> Device {
+    d.sleep_hold_until = None;
     d.connected = false;
     d.asleep = false;
     d.charging = false;
@@ -532,7 +535,9 @@ impl Monitor {
                     .map(|d| d.key.clone()),
             );
         }
+        let mut sleep_reports = HashSet::new();
         for d in &mut input {
+            d.sleep_hold_until = None;
             if d.radio_silent
                 && !d.connected
                 && d.input_id.is_some()
@@ -549,6 +554,9 @@ impl Monitor {
                 d.millivolts = 0;
                 d.cached_at = Some(t);
                 d.percent = self.last[&d.key].percent;
+            }
+            if d.connected && d.asleep {
+                sleep_reports.insert(d.key.clone());
             }
             self.charge.adjust(d, now);
         }
@@ -572,6 +580,18 @@ impl Monitor {
                 incoming.push(disconnect(old.clone()));
                 incoming.last_mut().unwrap()
             };
+            // Only a transition from a real reading may arm this grace period.
+            // Repeated sleep reports, partial feeds and input won't restart it.
+            let deadline = if current.connected && !current.live() {
+                old.sleep_hold_until.or_else(|| {
+                    (old.live()
+                        && current.asleep
+                        && (sleep_reports.contains(&old.key) || current.input_id.is_some()))
+                    .then_some(now.saturating_add(SLEEP_HOLD_SEC))
+                })
+            } else {
+                None
+            };
             if old.connected
                 && !old.asleep
                 && (!current.connected || current.asleep)
@@ -593,6 +613,17 @@ impl Monitor {
                 }
                 *current = pending;
             }
+            if let Some(until) =
+                deadline.filter(|t| *t > now && *t <= now.saturating_add(SLEEP_HOLD_SEC))
+                && let Some(last) = self.last.get(&current.key)
+                && last.time.is_some_and(|t| t <= now)
+            {
+                last.restore(current);
+                current.charging = false;
+                current.millivolts = 0;
+                current.batteries.clear();
+                current.sleep_hold_until = Some(until);
+            }
         }
         for d in incoming {
             if d.live() {
@@ -606,6 +637,9 @@ impl Monitor {
                 );
                 retain.push(d);
             } else if !d.connected {
+                if !d.radio_silent {
+                    self.charge.forget(&d.key);
+                }
                 // A receiver can keep sending explicit offline reports indefinitely.
                 let mut offline = disconnect(d);
                 if let Some(last) = self.last.get(&offline.key) {
@@ -627,6 +661,7 @@ impl Monitor {
         if matches!(feed, Feed::Standard | Feed::Custom) {
             self.apply_activity(&crate::activity::active(&self.devices));
         }
+        self.clear_expired_holds(now);
         self.sort();
         let changed = before != self.devices;
         if !changed
@@ -732,6 +767,28 @@ impl Monitor {
         true
     }
 
+    fn clear_expired_holds(&mut self, now: i64) -> bool {
+        let mut expired = false;
+        for d in &mut self.devices {
+            if d.sleep_hold_until
+                .is_some_and(|t| t <= now || t > now.saturating_add(SLEEP_HOLD_SEC))
+            {
+                d.sleep_hold_until = None;
+                expired = true;
+            }
+        }
+        expired
+    }
+
+    /// Expire even if all receivers are quiet and the next scan is minutes away.
+    pub fn expire_sleep_holds(&mut self, now: i64) -> bool {
+        if !self.clear_expired_holds(now) {
+            return false;
+        }
+        self.persist(false);
+        true
+    }
+
     pub fn needs_confirmation(&self, feed: Feed) -> bool {
         !self.checking[feed as usize].is_empty()
     }
@@ -748,14 +805,14 @@ impl Monitor {
     }
 
     pub fn minimum(&self) -> Option<i32> {
-        self.visible().filter(|d| d.live()).map(|d| d.percent).min()
+        self.lowest_reading().map(|(percent, _, _)| percent)
     }
 
-    /// Select the lowest fresh reading. For equal percentages the more
+    /// Select the lowest displayed reading. For equal percentages the more
     /// urgent per-device rule wins, regardless of display ordering.
     fn lowest_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
         self.visible()
-            .filter(|d| d.live())
+            .filter(|d| d.live() || d.holding())
             .map(|d| {
                 let levels = self.settings.display_levels(&d.key);
                 (
@@ -798,8 +855,8 @@ impl Monitor {
             let rank = |d: &Device| {
                 (
                     !d.connected,
-                    d.asleep,
-                    self.checking[Feed::of(&d.key) as usize].contains_key(&d.key),
+                    d.asleep && !d.holding(),
+                    !d.holding() && self.checking[Feed::of(&d.key) as usize].contains_key(&d.key),
                     self.settings.devices.get(&d.key).map_or(0, |p| p.order),
                 )
             };
@@ -817,6 +874,7 @@ impl Monitor {
                 let mut item = d.external_reading();
                 item["name"] = self.settings.name(d).into();
                 item["live"] = d.live().into();
+                item["holding"] = d.holding().into();
                 item["healthPercent"] = d.health().into();
                 let stats = self.history.summary(d, self.updated, 7);
                 item["remainingHours"] = stats.remaining_hours.into();
@@ -891,6 +949,95 @@ mod tests {
     use super::*;
 
     #[test]
+    fn display_hold_expires_without_polling_and_never_renews_a_reading() {
+        for (feed, key, kind) in [
+            (Feed::Standard, "a", "keyboard"),
+            (Feed::Standard, "b", "headset"),
+            (Feed::Custom, "custom:c", "other"),
+        ] {
+            let mut m = Monitor::default();
+            let live = Device {
+                key: key.into(),
+                kind: kind.into(),
+                percent: 19,
+                grace_sec: 1800,
+                ..Device::default()
+            };
+            let quiet = Device {
+                asleep: true,
+                percent: -1,
+                ..live.clone()
+            };
+            m.receive(feed, vec![live.clone()], 1_760_000_100);
+            for t in [1_760_000_110, 1_760_000_113, 1_760_000_139, 1_760_000_169] {
+                assert!(m.receive(feed, vec![quiet.clone()], t).is_empty());
+                let d = &m.devices[0];
+                assert!(d.holding() && !d.live() && !d.charging);
+                assert_eq!(d.cached_at, Some(1_760_000_100));
+                assert_eq!(m.tray_meter().0, Some(19));
+                assert_eq!(m.history.summary(d, t, 1).count, 1);
+                assert_eq!(m.status()["devices"][0]["low"], false);
+            }
+            assert!(!m.expire_sleep_holds(1_760_000_169));
+            assert!(m.expire_sleep_holds(1_760_000_170));
+            assert_eq!(m.tray_meter().0, None);
+            assert!(m.devices[0].asleep && !m.devices[0].holding());
+            m.receive(feed, vec![quiet.clone()], 1_760_000_185);
+            assert!(!m.devices[0].holding());
+            m.receive(feed, vec![live.clone()], 1_760_000_200);
+            m.receive(feed, vec![quiet.clone()], 1_760_000_201);
+            assert!(m.devices[0].holding());
+            m.receive(
+                feed,
+                vec![Device {
+                    connected: false,
+                    asleep: false,
+                    ..quiet
+                }],
+                1_760_000_205,
+            );
+            assert!(!m.devices[0].holding());
+        }
+    }
+
+    #[test]
+    fn sleep_hold_keeps_order_and_is_cancelled_by_a_real_reading() {
+        let mut m = Monitor::default();
+        let a = Device {
+            key: "a".into(),
+            kind: "mouse".into(),
+            percent: 40,
+            ..Default::default()
+        };
+        let b = Device {
+            key: "b".into(),
+            kind: "keyboard".into(),
+            percent: 70,
+            ..Default::default()
+        };
+        m.accept(vec![a.clone(), b.clone()], 100);
+        for t in [110, 115] {
+            m.accept(
+                vec![
+                    Device {
+                        asleep: true,
+                        percent: -1,
+                        ..a.clone()
+                    },
+                    b.clone(),
+                ],
+                t,
+            );
+            assert_eq!(m.devices[0].key, "a");
+            assert_eq!(m.minimum(), Some(40));
+        }
+        m.accept(vec![Device { percent: 85, ..a }, b], 120);
+        assert!(!m.devices[0].holding());
+        assert_eq!(m.minimum(), Some(70));
+        assert!(!m.expire_sleep_holds(180));
+    }
+
+    #[test]
     fn quiet_radio_and_detached_receiver_have_distinct_lifetimes() {
         for kind in ["mouse", "keyboard"] {
             let mut m = Monitor::default();
@@ -914,7 +1061,10 @@ mod tests {
             m.accept(vec![quiet.clone()], 113);
             let d = &m.devices[0];
             assert!(d.connected && d.asleep && !d.live() && !d.charging);
-            assert_eq!((d.percent, d.cached_at, m.minimum()), (71, Some(100), None));
+            assert_eq!(
+                (d.percent, d.cached_at, m.minimum()),
+                (71, Some(100), Some(71))
+            );
             m.receive_power(vec![live.clone()], 114);
             assert!(m.devices[0].live());
             let mut detached = vec![];
@@ -1077,7 +1227,16 @@ mod tests {
             && !d.charging
             && d.detail.is_empty()
             && d.cached_at == Some(now)));
-        assert_eq!(m.minimum(), None);
+        // Only the explicit sleep report holds the headset in the tray.
+        assert_eq!(m.minimum(), Some(55));
+        assert_eq!(
+            m.devices
+                .iter()
+                .filter(|d| d.holding())
+                .map(|d| d.key.as_str())
+                .collect::<Vec<_>>(),
+            ["headset"]
+        );
         m.receive(Feed::Custom, vec![], now + 61);
         m.accept(
             vec![offline("mouse"), offline("keyboard"), offline("headset")],

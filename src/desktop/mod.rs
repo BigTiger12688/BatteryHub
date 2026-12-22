@@ -162,7 +162,9 @@ fn poller(app: AppHandle, feed: Feed) {
             let recovered = feed == Feed::Standard
                 && batteryhub::activity::changed()
                 && rt.guard().reconcile_activity();
-            if recovered {
+            let expired =
+                feed == Feed::Standard && rt.guard().expire_sleep_holds(Utc::now().timestamp());
+            if recovered || expired {
                 present(&app);
             }
             if watch_input && (wake.resumed() || recovered) {
@@ -249,6 +251,8 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["title"] = m.settings.name(d).into();
             row["health"] = d.health().into();
             row["live"] = d.live().into();
+            row["holding"] = d.holding().into();
+            row["asleep"] = (d.asleep && !d.holding()).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
             row["pref"] = json!(m.settings.pref(&d.key));
             row

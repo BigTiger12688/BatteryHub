@@ -66,6 +66,7 @@ export type Device = {
   health: number | null
   idleSupported: boolean
   live: boolean
+  holding?: boolean
   pref: Preference
 }
 export type UpdateResult = {

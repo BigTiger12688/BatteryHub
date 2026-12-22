@@ -58,7 +58,7 @@ export function deviceIcon(d: Device) {
 function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   const Icon = deviceIcon(d)
   return (
-    <span className={"device-symbol" + (small ? " compact" : "") + (!d.live ? " quiet" : "")}>
+    <span className={"device-symbol" + (small ? " compact" : "") + (!d.live && !d.holding ? " quiet" : "")}>
       <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />
     </span>
   )
@@ -80,7 +80,7 @@ function status(d: Device, levels: Levels, compact = false) {
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
 function color(d: Device, low: number) {
-  if (!d.live) return "faded"
+  if (!d.live && !d.holding) return "faded"
   if (d.charging) return "charging"
   return lowReading(d, low) ? "critical" : "normal"
 }
@@ -135,9 +135,8 @@ function lastReadingTime(d: Device) {
 function MiniReading({ d, show }: { d: Device; show: boolean }) {
   const known = d.percent >= 0 && d.percent <= 100
   const value = known ? formatReading(d) : ""
-  // A gauge always represents a fresh measurement. Never draw an empty gauge
-  // or an apparent zero for a disconnected peripheral.
-  if (!d.live) {
+  // Keep the gauge during the bounded sleep transition only.
+  if (!d.live && !d.holding) {
     const StateIcon = !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
     const last = value && show
     return (
@@ -160,7 +159,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
     return <span className="last-reading"><strong>{value}</strong></span>
   const useText = d.level && d.level !== d.percent + "%"
   return (
-    <span className={"gauge" + (useText ? " approximate" : "")} aria-label={show ? value : undefined}>
+    <span className={"gauge" + (useText ? " approximate" : "")} title={lastReadingTime(d)} aria-label={show ? value : undefined}>
       <svg viewBox="0 0 80 80" aria-hidden>
         <circle className="gauge-track" cx="40" cy="40" r="35" />
         {d.percent > 0 && (
@@ -193,7 +192,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
   )
 }
 function CardReading({ d }: { d: Device }) {
-  if (!d.live) {
+  if (!d.live && !d.holding) {
     const last = d.percent >= 0 && d.percent <= 100
     const Icon = last ? HistoryIcon : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
     return (
@@ -206,7 +205,7 @@ function CardReading({ d }: { d: Device }) {
   }
   const approximate = d.level && d.level !== d.percent + "%"
   return (
-    <span className="current">
+    <span className="current" title={lastReadingTime(d)}>
       <span className="readout">
         <strong className={approximate ? "label-value" : undefined}>
           {approximate ? (
@@ -260,7 +259,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
                   <Moon size={13} />
                 ) : d.live && d.charging ? (
                   <Zap size={13} fill="currentColor" />
-                ) : d.live && lowReading(d, low) ? (
+                ) : (d.live || d.holding) && lowReading(d, low) ? (
                   <CircleAlert size={14} strokeWidth={2.3} />
                 ) : (
                   <i />

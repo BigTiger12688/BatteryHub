@@ -18,6 +18,8 @@ fn estimate(points: &[u16; 21], mv: i32) -> i32 {
 
 struct Sample {
     restored: bool,
+    // Previous unsmoothed estimate, for rejecting a single voltage dip.
+    previous_target: Option<i32>,
     seen: i64,
     step: i64,
     full_since: Option<i64>,
@@ -37,6 +39,7 @@ impl Tracker {
                 key.into(),
                 Sample {
                     restored: true,
+                    previous_target: None,
                     seen,
                     step: seen,
                     percent,
@@ -95,27 +98,34 @@ impl Tracker {
             {
                 d.percent = 100;
             }
-        } else if raw <= 15 {
-            // A genuine empty/low flag takes precedence over any smoothing.
-            d.percent = raw;
-        } else if let Some(old) =
-            previous.filter(|s| !s.restored && now - s.seen <= 120 && s.percent > 15 && target > 15)
-        {
-            // Reacquire after unplugging; limit short-lived dips and
-            // rebounds, but never let a cached value pin the level forever.
-            let start = if old.charging { now } else { old.step };
-            let steps = ((now - start) / 10) as i32;
-            d.percent = target.clamp(old.percent - steps, old.percent + steps);
-            if d.percent != target {
-                step = start + i64::from(steps) * 10;
-            }
         } else {
-            d.percent = target;
+            // Terminal voltage recovers as load drops. A rebound (including
+            // wake-up after a short sleep) is not evidence of added charge.
+            // A new session can reacquire after removal, expiry or invalid data.
+            let prior = previous.filter(|s| !s.restored || (target - s.percent).abs() <= 5);
+            d.percent = if raw <= 15 {
+                // Honor low / empty immediately without bouncing up a step.
+                prior.map_or(raw, |s| raw.min(s.percent))
+            } else if let Some(old) = prior {
+                let start = if old.charging { now } else { old.step };
+                let steps = ((now - start) / 10) as i32;
+                // Require two lower samples. A one-off dip should not pin the
+                // rest of a discharge to an anomalously low value.
+                let confirmed = target.max(old.previous_target.unwrap_or(old.percent));
+                let next = confirmed.clamp(old.percent - steps, old.percent);
+                if target < next {
+                    step = start + i64::from(old.percent - next) * 10;
+                }
+                next
+            } else {
+                target
+            };
         }
         self.0.insert(
             d.key.clone(),
             Sample {
                 restored: false,
+                previous_target: (!d.charging).then_some(target),
                 seen: now,
                 step,
                 charging: d.charging,
@@ -162,6 +172,29 @@ mod tests {
         assert_eq!(sample(&mut t, 60, 65, 3995, false), 74);
         assert_eq!(sample(&mut t, 61, 0, 3995, false), 0);
         assert_eq!(sample(&mut t, 62, 65, 0, false), 65);
+    }
+    #[test]
+    fn voltage_rebound_after_idle_cannot_add_charge() {
+        let mut t = Tracker::default();
+        assert_eq!(sample(&mut t, 0, 65, 3990, false), 73);
+        for (time, mv) in [
+            (15, 3995),
+            (26, 3990),
+            (97, 3995),
+            (240, 4000),
+            (260, 3550),
+            (270, 3995),
+        ] {
+            assert_eq!(sample(&mut t, time, 65, mv, false), 73);
+        }
+        assert_eq!(sample(&mut t, 280, 65, 3988, false), 73);
+        assert_eq!(sample(&mut t, 290, 65, 3988, false), 72);
+        assert_eq!(sample(&mut t, 300, 65, 3995, false), 72);
+        assert_eq!(sample(&mut t, 305, 80, 4244, true), 72);
+        assert_eq!(sample(&mut t, 315, 80, 4244, true), 73);
+        t.forget("rx");
+        assert_eq!(sample(&mut t, 330, 95, 4080, false), 95);
+        assert_eq!(sample(&mut t, 2200, 100, 4110, false), 100);
     }
     #[test]
     fn no_plug_spike_or_false_full_and_no_delayed_flag() {

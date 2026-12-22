@@ -12,9 +12,13 @@ The Rust drivers in this directory are based on the [upstream device protocols a
 
 ### Why can the percentage differ from the vendor app?
 
-Some receivers report both a stepped percentage and a voltage. One receiver reported 75% and then 65% at the same 3995 mV. Only products with an explicit [library curve](../../device-library/library.json) use [voltage estimation and charging transitions](charge.rs). This example yields about 74%. A charger can temporarily raise terminal voltage, so the percentage changes gradually while the charging flag updates independently. Sampling times and prior readings can differ between apps.
+Some receivers report both a stepped percentage and a voltage. One receiver reported 75% and then 65% at the same 3995 mV. Only products with an explicit [library curve](../../device-library/library.json) use [voltage estimation and charging transitions](charge.rs). This example yields about 74%. A charger can temporarily raise terminal voltage, so the percentage changes gradually while the charging flag updates independently. Within a discharge session, a voltage rebound after sleep cannot raise the estimate. Two lower readings confirm a decline, while an explicit low or empty reading takes effect immediately. Sampling times and prior readings can differ between apps.
 
-On unambiguous DA and compatible Compx status channels the [desktop app](power.rs) listens for valid replies. After about five seconds without a new sample, it checks the active endpoint separately. A responding receiver may report sleep and power-off identically. In that case the device can appear asleep for up to 30 minutes after its last reading. Cached levels do not contribute to the tray minimum, alerts or new history. When the receiver disappears, subsequent scans confirm disconnection.
+On unambiguous DA and compatible Compx status channels the [desktop app](power.rs) listens for valid replies. After about five seconds without a new sample, it checks the active endpoint separately. A responding receiver may report sleep and power-off identically. In that case the device can appear asleep for up to 30 minutes after its last reading. When the receiver disappears, subsequent scans confirm disconnection.
+
+### Why does the battery stay visible during short pauses?
+
+When a device with a live reading enters sleep, the dashboard and tray retain its level and position for up to 60 seconds. Device details identify the last reading. Cached values cannot trigger alerts or create history samples. Further sleep reports do not extend the deadline. Fresh data replaces the display immediately. After a minute of sleep, the device appears asleep and no longer contributes to the tray minimum. Confirmed disconnections and saved readings loaded at startup get no grace period.
 
 Devices sold under the same name may differ by production batch, receiver or firmware. The table lists a selection of models with battery-reading code. See the linked matching logic for exact product IDs, interfaces and report length requirements. Adding a device name alone cannot make hardware with an incompatible protocol report its battery level.
 
