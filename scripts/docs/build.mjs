@@ -38,7 +38,9 @@ function evergreen(source, markdown = fs.readFileSync(source, "utf8").replace(/\
 for (const source of ["docs/help.zh-TW.md", "docs/faq.zh-TW.md"]) evergreen(source)
 const locales = ["zh", "en"]
 const docs = new Map()
+const styleHash = createHash("sha256").update(fs.readFileSync("scripts/docs/style.css")).digest("hex").slice(0, 12)
 const write = (name, content) => {
+  if (name.endsWith(".html")) content = content.replace(/href="((?:\.\.\/)*style\.css)"/, `href="$1?v=${styleHash}"`)
   if (name.endsWith("download.html")) evergreen(name, content)
   const file = path.join(output, name)
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -63,11 +65,14 @@ function homeShares(source, markdown) {
     if (items.includes("<img") || !items.includes("<a ")) throw Error(source + " invalid share links")
     return '<span class="share-row">' + items + '</span>'
   })
-  if (groups.length !== 2 || /<b>/.test(block)) throw Error(source + " expected two unlabelled share rows")
+  if (!groups.length || /<b>/.test(block)) throw Error(source + " expected unlabelled share rows")
   const links = intro + groups.join("\n") + "</p>"
+  const destinations = new Set()
   for (const [tag, href] of links.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
     if (!tag.includes('target="_blank" rel="noopener noreferrer"')) throw Error(source + " check share target")
     const url = new URL(href.replaceAll("&amp;", "&"))
+    if (destinations.has(url.href)) throw Error(source + " duplicate share destination " + url.href)
+    destinations.add(url.href)
     if (url.protocol !== "https:") throw Error(source + " invalid share protocol")
     if (url.href.startsWith(base) && !fs.existsSync(path.join(output, url.href.slice(base.length))))
       throw Error(source + " missing share draft " + url.href)

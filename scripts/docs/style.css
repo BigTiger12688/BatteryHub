@@ -109,6 +109,8 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .draft button { background:var(--soft); cursor:pointer; width:auto; font-size:.9rem; padding:5px 12px }
 .draft button:hover,.draft .download-button { background:var(--ink); color:var(--bg) }
 .draft [role="status"] { min-height:1.7em; margin:.35em 0; font-size:.9rem }
+.share-qr,.share-art { display:block; margin:1rem auto; text-align:center }
+.share-art img { display:block; width:100%; max-width:440px; margin:0 auto .5rem; border-radius:12px }
 .home a img { width:100% }
 .home p[align]:has(a[href="download.html"]) { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:10px 20px }
 .home p[align] a[href="download.html"] { background:var(--ink); color:var(--bg); padding:6px 14px; border-radius:8px; text-decoration:none }
