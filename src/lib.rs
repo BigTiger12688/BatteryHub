@@ -103,6 +103,8 @@ pub struct Device {
     pub grace_sec: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batteries: Vec<Component>,
+    #[serde(default, skip_serializing_if = "BatterySummary::is_default")]
+    pub battery_summary: BatterySummary,
     #[serde(default, skip_serializing_if = "zero")]
     pub design_mwh: u32,
     #[serde(default, skip_serializing_if = "zero")]
@@ -131,12 +133,15 @@ impl Default for Device {
             millivolts: 0,
             grace_sec: 0,
             batteries: Vec::new(),
+            battery_summary: BatterySummary::default(),
             design_mwh: 0,
             full_mwh: 0,
         }
     }
 }
 pub mod account;
+mod battery;
+pub use battery::BatterySummary;
 pub mod activity;
 pub mod alerts;
 pub mod assist;
@@ -345,16 +350,23 @@ fn collect(all: bool) -> Vec<Device> {
     }
     devices.extend(hid.join().unwrap_or_default());
     headset::append(&mut devices);
+    let mut devices = monitor::normalize(devices);
     if all {
         // Keep the same transition handling across consecutive --watch scans.
-        static TRACKER: std::sync::LazyLock<std::sync::Mutex<hid::charge::Tracker>> =
+        static TRACKER: std::sync::LazyLock<std::sync::Mutex<battery::Tracker>> =
             std::sync::LazyLock::new(Default::default);
         let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+        let now = chrono::Utc::now().timestamp();
+        tracker.prune(now);
         for d in &mut devices {
-            tracker.adjust(d, chrono::Utc::now().timestamp());
+            if !d.connected && !d.radio_silent && !d.replayed {
+                tracker.forget(&d.key);
+            } else {
+                tracker.adjust(d, now);
+            }
         }
     }
-    monitor::normalize(devices)
+    devices
 }
 
 pub fn diagnostics() -> String {

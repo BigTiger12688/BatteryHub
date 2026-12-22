@@ -1,0 +1,250 @@
+use super::*;
+use crate::monitor::{Feed, Monitor};
+
+fn row(key: &str, percent: i32) -> Device {
+    Device {
+        key: key.into(),
+        percent,
+        ..Default::default()
+    }
+}
+
+fn sample(t: &mut Tracker, now: i64, percent: i32) -> i32 {
+    let mut d = row("unlisted", percent);
+    t.adjust(&mut d, now);
+    d.percent
+}
+
+#[test]
+fn transient_rises_never_reach_the_meter_at_any_percentage_or_poll_rate() {
+    for base in 0..100 {
+        for period in [1, 3, 5, 15, 60, 300] {
+            for spike in [base + 1, (base + 5).min(100), 100] {
+                let mut t = Tracker::default();
+                assert_eq!(sample(&mut t, 0, base), base);
+                assert_eq!(sample(&mut t, period, spike), base);
+                assert_eq!(sample(&mut t, period * 2, spike), base);
+                assert_eq!(sample(&mut t, period * 3, base), base);
+                assert_eq!(
+                    sample(&mut t, period * 4, (base - 1).max(0)),
+                    (base - 1).max(0)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn oscillation_across_a_boundary_cannot_stall_confirmation() {
+    let mut t = Tracker::default();
+    assert_eq!(sample(&mut t, 0, 40), 40);
+    for time in 1..=600 {
+        assert_eq!(sample(&mut t, time, 44 + (time % 2) as i32), 40);
+    }
+    assert_eq!(sample(&mut t, 601, 45), 44);
+    assert_eq!(sample(&mut t, 602, 100), 44);
+    assert_eq!(sample(&mut t, 617, 100), 44);
+    assert_eq!(sample(&mut t, 632, 100), 100);
+}
+
+#[test]
+fn unreported_charge_reacquires_only_a_sustained_floor() {
+    let mut t = Tracker::default();
+    for (time, raw, expected) in [
+        (0, 20, 20),
+        (1, 95, 20),
+        (2, 92, 20),
+        (30, 96, 20),
+        (31, 100, 92),
+        (32, 93, 92),
+        (33, 93, 92),
+        (631, 93, 92),
+        (632, 93, 93),
+        (634, 5, 5),
+        (636, 0, 0),
+        (638, 96, 0),
+        (653, 96, 0),
+        (668, 96, 96),
+    ] {
+        assert_eq!(sample(&mut t, time, raw), expected, "time {time}");
+    }
+}
+
+#[test]
+fn cached_and_repeated_packets_cannot_confirm_or_extend_a_rise() {
+    let mut t = Tracker::default();
+    assert_eq!(sample(&mut t, 0, 70), 70);
+    for _ in 0..100 {
+        assert_eq!(sample(&mut t, 5, 90), 70);
+    }
+    for time in 6..50 {
+        let mut replay = Device {
+            replayed: true,
+            ..row("unlisted", 90)
+        };
+        t.adjust(&mut replay, time);
+        assert_eq!(replay.percent, 70);
+        let mut cached = Device {
+            cached_at: Some(5),
+            ..row("unlisted", 90)
+        };
+        t.adjust(&mut cached, time);
+        assert_eq!(cached.percent, 90);
+    }
+    assert_eq!(sample(&mut t, 51, 90), 70);
+    assert_eq!(sample(&mut t, 52, 90), 90);
+    assert_eq!(sample(&mut t, 53, 15), 15);
+    t.prune(1853);
+    assert!(t.sessions.is_empty());
+    assert_eq!(sample(&mut t, 1853, 90), 90);
+}
+
+#[test]
+fn voltage_is_not_a_universal_percentage_and_charge_is_never_synthesized() {
+    let mut t = Tracker::default();
+    for (now, raw, charging, expected) in [
+        (0, 55, false, 55),
+        (1, 56, false, 55),
+        (2, 68, true, 68),
+        (3, 68, false, 68),
+        (60, 69, false, 68),
+        (600, 69, false, 68),
+        (1000, 69, false, 68),
+        (1010, 5, false, 5),
+        (1012, 6, true, 6),
+    ] {
+        let mut d = Device {
+            input_id: Some((0xfffe, 0x0001)),
+            millivolts: 3995,
+            charging,
+            ..row("other", raw)
+        };
+        t.adjust(&mut d, now);
+        assert_eq!(
+            (d.percent, d.charging, d.millivolts),
+            (expected, charging, 3995)
+        );
+    }
+}
+
+#[test]
+fn parts_select_again_after_reordering_removal_and_charging() {
+    let mut t = Tracker::default();
+    let part = |name: &str, percent, charging| Component {
+        name: name.into(),
+        percent,
+        charging,
+        ..Default::default()
+    };
+    let mut read = |now, parts| {
+        let mut d = Device {
+            batteries: parts,
+            ..row("set", 0)
+        };
+        d.summarize_batteries();
+        t.adjust(&mut d, now);
+        d
+    };
+    let d = read(0, vec![part("A", 40, false), part("B", 80, false)]);
+    assert_eq!(d.percent, 40);
+    let d = read(5, vec![part("B", 88, true), part("A", 41, false)]);
+    assert_eq!((d.percent, d.charging), (40, false));
+    assert_eq!(d.batteries[0].percent, 88);
+    let d = read(
+        10,
+        vec![
+            part("B", 89, false),
+            Component {
+                online: false,
+                ..part("A", -1, false)
+            },
+        ],
+    );
+    assert_eq!((d.percent, d.charging), (88, false));
+    let d = read(15, vec![part("A", 66, false), part("B", 87, false)]);
+    assert_eq!(d.percent, 66);
+}
+
+#[test]
+fn case_does_not_override_buds_and_detail_stays_in_sync() {
+    for policy in [BatterySummary::Buds, BatterySummary::DischargingBuds] {
+        let mut t = Tracker::default();
+        for (time, left) in [(0, 73), (60, 74)] {
+            let mut d = Device {
+                battery_summary: policy,
+                batteries: [("Left", left), ("Right", 90), ("Case", 10)]
+                    .map(|(name, percent)| Component {
+                        name: name.into(),
+                        percent,
+                        ..Default::default()
+                    })
+                    .to_vec(),
+                ..row("buds", left)
+            };
+            t.adjust(&mut d, time);
+            assert_eq!(d.percent, 73);
+            assert!(d.detail.contains("73%") && !d.detail.contains("74%"));
+            assert_eq!(d.batteries[2].percent, 10);
+        }
+    }
+}
+
+#[test]
+fn never_mix_bars_states_and_estimates() {
+    let mut t = Tracker::default();
+    for (now, raw, text, pct, expected) in [
+        (0, 25, "1/4", 25, "1/4"),
+        (1, 50, "2/4", 25, "1/4"),
+        (3, 50, "2/4", 25, "1/4"),
+        (31, 75, "3/4", 50, "2/4"),
+        (32, 80, "4/5", 80, "4/5"),
+        (33, 15, "Low", 15, "Low"),
+        (34, 50, "Normal", 15, "Low"),
+        (35, 5, "Critical", 5, "Critical"),
+        (36, 72, "~72%", 72, "~72%"),
+        (37, 74, "~74%", 72, "~72%"),
+        (38, 95, "", 95, ""),
+    ] {
+        let mut d = Device {
+            level: text.into(),
+            ..row("mixed", raw)
+        };
+        t.adjust(&mut d, now);
+        assert_eq!((d.percent, d.level.as_str()), (pct, expected));
+    }
+}
+
+#[test]
+fn monitor_uses_one_result_for_tray_history_and_alerts() {
+    for key in [
+        "bt:unknown",
+        "hid:unknown",
+        "custom:unknown",
+        "lark:a2:test",
+    ] {
+        let mut m = Monitor::default();
+        let feed = Feed::of(key);
+        let start = chrono::Utc::now().timestamp() - 200;
+        m.settings.record = true;
+        m.receive(feed, vec![row(key, 73)], start);
+        let notices = m.receive(feed, vec![row(key, 74), row(key, 6)], start + 60);
+        assert!(notices.is_empty());
+        assert_eq!(m.devices[0].percent, 73);
+        assert_eq!(m.tray_reading().0, Some(73));
+        assert_eq!(m.history.last_sample(key).unwrap().percent, 73);
+        let alerts = m.receive(feed, vec![row(key, 4)], start + 70);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(m.minimum(), Some(4));
+        let notices = m.receive(
+            feed,
+            vec![Device {
+                charging: true,
+                ..row(key, 50)
+            }],
+            start + 130,
+        );
+        assert!(notices.is_empty());
+        assert_eq!(m.minimum(), Some(50));
+        assert_eq!(m.history.last_sample(key).unwrap().percent, 50);
+    }
+}

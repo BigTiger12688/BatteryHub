@@ -36,13 +36,8 @@ impl Parts {
         }
     }
     pub fn apply(self, device: &mut Device) {
-        let [left, right, case] = self.levels;
-        // Prefer the lower discharging bud. A bud in the case must not mask it.
-        if let Some(level) = [left, right]
-            .into_iter()
-            .flatten()
-            .min_by_key(|x| (x.charging, x.percent))
-            .or(case)
+        if self.single
+            && let Some(level) = self.levels[0]
         {
             device.percent = i32::from(level.percent);
             device.charging = level.charging;
@@ -63,19 +58,8 @@ impl Parts {
                     })
                 })
                 .collect();
-            device.detail = ["L", "R", "case"]
-                .into_iter()
-                .zip(self.levels)
-                .filter_map(|(label, level)| {
-                    let level = level?;
-                    Some(format!(
-                        "{label} {}%{}",
-                        level.percent,
-                        if level.charging { " ⚡" } else { "" }
-                    ))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+            device.battery_summary = crate::BatterySummary::DischargingBuds;
+            device.summarize_batteries();
         }
     }
 }

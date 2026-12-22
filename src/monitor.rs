@@ -244,9 +244,11 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
 
 impl Cache {
     pub fn update(&mut self, devices: Vec<Device>, now: i64) -> Vec<Device> {
+        self.update_normalized(normalize(devices), now)
+    }
+    fn update_normalized(&mut self, mut out: Vec<Device>, now: i64) -> Vec<Device> {
         self.0
             .retain(|_, (t, d)| now >= *t && now - *t <= i64::from(d.grace_sec.min(86400)));
-        let mut out = normalize(devices);
         for d in &mut out {
             if d.live() && d.grace_sec > 0 {
                 self.0.insert(d.key.clone(), (now, d.clone()));
@@ -335,7 +337,7 @@ pub struct Monitor {
     pub error: Option<String>,
     dir: Option<PathBuf>,
     cache: [Cache; 3],
-    charge: crate::hid::charge::Tracker,
+    charge: crate::battery::Tracker,
     // Per poller and device. A different poller or a cached response must
     // never count as confirmation that a previously active device went away.
     checking: [BTreeMap<String, i64>; 3],
@@ -414,9 +416,11 @@ impl Monitor {
         let dirty = history.prune(Utc::now().timestamp());
         let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
         let mut last = BTreeMap::new();
-        let mut charge = crate::hid::charge::Tracker::default();
+        let mut charge = crate::battery::Tracker::default();
         let mut devices = vec![];
-        for mut d in normalize(saved).into_iter().take(512).map(disconnect) {
+        for saved_row in normalize(saved).into_iter().take(512) {
+            let restore_single = saved_row.connected && saved_row.batteries.is_empty();
+            let mut d = disconnect(saved_row);
             // Recover an empty saved row only for the same known device.
             if d.level.is_empty()
                 && let Some(point) = history.last_sample(&d.key)
@@ -426,7 +430,8 @@ impl Monitor {
                 d.cached_at.get_or_insert(point.time);
             }
             if d.percent >= 0 {
-                if d.level.is_empty()
+                if restore_single
+                    && d.level.is_empty()
                     && let Some(t) = d.cached_at
                 {
                     charge.restore(&d.key, d.percent, t);
@@ -535,6 +540,8 @@ impl Monitor {
                     .map(|d| d.key.clone()),
             );
         }
+        let mut input = normalize(input);
+        self.charge.prune(now);
         let mut sleep_reports = HashSet::new();
         for d in &mut input {
             d.sleep_hold_until = None;
@@ -560,7 +567,7 @@ impl Monitor {
             }
             self.charge.adjust(d, now);
         }
-        let mut incoming = self.cache[feed as usize].update(input, now);
+        let mut incoming = self.cache[feed as usize].update_normalized(input, now);
         let before = self.devices.clone();
         let mut retain = vec![];
         let checking = &mut self.checking[feed as usize];
@@ -575,6 +582,7 @@ impl Monitor {
                 row
             } else if feed == Feed::Custom {
                 // Removed and disabled profiles should disappear immediately.
+                self.charge.forget(&old.key);
                 continue;
             } else {
                 incoming.push(disconnect(old.clone()));
@@ -1031,7 +1039,17 @@ mod tests {
             assert_eq!(m.devices[0].key, "a");
             assert_eq!(m.minimum(), Some(40));
         }
-        m.accept(vec![Device { percent: 85, ..a }, b], 120);
+        m.accept(
+            vec![
+                Device {
+                    percent: 85,
+                    charging: true,
+                    ..a
+                },
+                b,
+            ],
+            120,
+        );
         assert!(!m.devices[0].holding());
         assert_eq!(m.minimum(), Some(70));
         assert!(!m.expire_sleep_holds(180));

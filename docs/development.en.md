@@ -31,6 +31,36 @@ Valid `percent` values range from 0 to 100. A value of `-1` means no reliable pe
 
 Use `--experimental` to enable limited HID probing for the current run. This option is off by default. Probing may wake peripherals or briefly interrupt audio.
 
+## How BatteryHub determines the displayed level
+
+A **raw reading** comes from the device as a percentage, voltage or level. A **model estimate** uses a voltage curve verified for specific hardware. The **displayed reading** goes through consistency checks before reaching the dashboard, tray, notifications and history samples. Capture and custom profile tests retain the original evidence.
+
+One wireless mouse reported 3,990 mV before idle and 3,995 mV on wake. Both packets indicated 65% and no charging. Independent conversions using the matching curve yielded 73% and 74%. Continuous monitoring held at 73%. This verifies rebound suppression. Measuring actual remaining capacity requires a separate reference.
+
+### Why voltage alone is insufficient
+
+- Terminal voltage can recover after the load drops. Temperature, relaxation time and charge history matter when characterizing a cell. See the [review of open-circuit voltage models](https://www.mdpi.com/1996-1073/15/18/6803).
+- Coulomb counting needs an initial charge estimate, current measurements, elapsed time and usable capacity. See the [analysis of accumulated errors](https://www.mdpi.com/1996-1073/14/14/4074) and the [review of model-based estimation](https://www.mdpi.com/1996-1073/16/19/6846) covering Kalman filters. A percentage alone cannot reveal the current or cell parameters.
+- The [TI gauge manual](https://www.ti.com/lit/ug/sluua04d/sluua04d.pdf#page=87) describes SMOOTH and RELAX_JUMP_OK for display smoothing and recovery. The [Bluetooth Battery Service specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html) permits unknown charge state. Missing flags can conceal charging or a battery change.
+
+### How continuous monitoring confirms a change
+
+Single batteries with a matching curve and valid voltage use the [calibrated path](../src/hid/charge.rs). Other readings follow the [general policy](../src/battery.rs). The thresholds below are BatteryHub engineering choices with limited hardware validation.
+
+| Observation | General policy |
+| --- | --- |
+| First reading, decrease, explicit charging or explicit full | Accept immediately so low alerts can fire promptly |
+| Brief increase without a charge signal | Hold the previous level. Cancel the candidate when the reading returns to or below that level |
+| Increase of at least five percentage points, reaching 100%, or a higher bar or state | Require readings in at least three distinct seconds spanning at least 30 seconds. Accept the lowest candidate in that window |
+| Persistent small rise with unknown charge state | Require three distinct sample seconds spanning at least ten minutes. Suppress small rebounds after observed charging stops or while the current status explicitly reports normal operation |
+| Earbuds, cases, transmitters and other sets | Track each named part independently, then apply the original selection rule. The main level can rise when the lower part leaves |
+
+Cached results do not count toward confirmation. A confirmed disconnect, change of scale or gap of at least 30 minutes resets the baseline. Each separate `--json` invocation starts a new process. Use `--watch` or the desktop client for continuous readings. Prioritizing low warnings means that a single erroneous low report can temporarily depress the displayed level.
+
+### Reproducing the checks
+
+Run `cargo test --locked --lib battery::tests` for spikes, sustained corrections, levels and multi-part changes. Run `cargo test --locked --lib hid::charge::tests` for voltage curves and charge transitions. For hardware comparisons, record time, load, raw percentage, voltage, charge flags and displayed values together. Validating absolute capacity requires independent measurements and complete cycles. A vendor dashboard is useful for comparing displays.
+
 ## Driver index
 
 The four tables below cover **143 driver source files** in the [pinned upstream revision](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). Each row lists the upstream filename, the Rust file path relative to the repository root, the porting status and the scope of the implementation. Compatibility also depends on the production batch, interface and firmware.

@@ -18,8 +18,7 @@ pub(super) fn model(vid: u16, pid: u16) -> Option<(&'static str, &'static str)> 
 fn explore(device: &mut Device, levels: u8) {
     let percent = |v: u8| (i32::from(v) * 100 + 7) / 15;
     let (l, r) = (percent(levels & 15), percent(levels >> 4));
-    device.percent = l.min(r);
-    device.detail = format!("L {l}% · R {r}%");
+    device.battery_summary = crate::BatterySummary::Pair;
     device.batteries = [("L", l), ("R", r)]
         .map(|(name, percent)| crate::Component {
             name: name.into(),
@@ -27,6 +26,7 @@ fn explore(device: &mut Device, levels: u8) {
             ..Default::default()
         })
         .to_vec();
+    device.summarize_batteries();
 }
 
 fn link(d: &HidDevice, size: usize, mut device: Device) -> Option<Device> {

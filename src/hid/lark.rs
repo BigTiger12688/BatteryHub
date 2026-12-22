@@ -69,11 +69,6 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
         let charging = online && r[22] & (4 << i) != 0;
         let muted = online && r[22] & (1 << i) != 0;
         let percent = if online { i32::from(level) } else { -1 };
-        if online && (!d.connected || percent < d.percent) {
-            d.connected = true;
-            d.percent = percent;
-            d.charging = charging;
-        }
         d.batteries.push(Component {
             name: format!("TX{}", i + 1),
             percent,
@@ -85,6 +80,9 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
             full: percent == 100,
         });
     }
+    d.battery_summary = crate::BatterySummary::FirstLowest;
+    d.summarize_batteries();
+    d.connected = d.percent >= 0;
     if r[13] <= 3 {
         d.detail = format!("Noise reduction {}", r[13]);
     }
@@ -214,6 +212,27 @@ mod tests {
         assert!(d.live());
         assert_eq!(d.percent, 0);
         assert!(d.batteries[1].online);
+    }
+
+    #[test]
+    fn monitored_pair_rejects_rebound_without_suppressing_other_transmitter() {
+        let mut tracker = crate::battery::Tracker::default();
+        let mut r = sample();
+        for (now, fields, flags, expected) in [
+            (0, [1, 1, 40, 80], 0, 40),
+            (5, [1, 1, 41, 85], 9, 40),
+            (10, [0, 1, 0, 85], 0, 85),
+        ] {
+            r[7..11].copy_from_slice(&fields);
+            r[22] = flags;
+            let mut d = decode(&r, "test").unwrap();
+            tracker.adjust(&mut d, now);
+            assert_eq!(d.percent, expected);
+            if now == 5 {
+                assert!(d.batteries[0].muted && d.batteries[1].charging);
+                assert_eq!(d.batteries[1].percent, 85);
+            }
+        }
     }
 
     #[test]

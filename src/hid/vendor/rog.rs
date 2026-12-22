@@ -215,19 +215,21 @@ fn headset(d: &HidDevice, pid: u16) -> Option<Device> {
     };
     if pid == 0x1cac {
         let levels = headset_read(d, 0x12)?;
-        device.percent = levels[..2]
-            .iter()
-            .copied()
-            .filter(|n| (1..=100).contains(n))
-            .min()?
-            .into();
-        device.detail = ["L", "R", "case"]
+        device.batteries = ["Left", "Right", "Case"]
             .into_iter()
             .zip(levels)
             .filter(|(_, n)| (1..=100).contains(n))
-            .map(|(label, n)| format!("{label} {n}%"))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .map(|(name, n)| crate::Component {
+                name: name.into(),
+                percent: n.into(),
+                ..Default::default()
+            })
+            .collect();
+        device.battery_summary = crate::BatterySummary::Buds;
+        device.summarize_batteries();
+        if device.percent < 0 {
+            return None;
+        }
     } else {
         let pct = headset_read(d, 7)?[1];
         if pct > 100 {

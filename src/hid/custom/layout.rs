@@ -404,6 +404,11 @@ impl Battery {
             muted: self.mute.is_some_and(flag),
             ..Default::default()
         };
+        // Preserve explicit charge completion separately from a level that
+        // merely rounds to 100%. The monitor can trust this immediately.
+        if cell.full && status.is_none() {
+            cell.status = "full".into();
+        }
         // These states invalidate the battery bytes, which can contain stale values.
         if matches!(
             status,
@@ -639,14 +644,7 @@ impl Layout {
                 .all(|c| !c.online || c.status == "sleeping");
         // Prefer the discharging part on ties so a second charging part at
         // the same level cannot silence a low-battery notification.
-        let lowest = device
-            .batteries
-            .iter()
-            .filter(|c| c.online && c.percent >= 0)
-            .min_by_key(|c| (c.percent, c.charging));
-        device.percent = lowest.map_or(-1, |c| c.percent);
-        device.level = lowest.map_or_else(String::new, |c| c.level.clone());
-        device.charging = lowest.is_some_and(|c| c.charging);
+        device.summarize_batteries();
         Ok(())
     }
 }
@@ -953,6 +951,22 @@ mod tests {
                     .collect(),
             );
             assert_eq!(accept(a.clone()), n <= 32);
+        }
+    }
+
+    #[test]
+    fn monitor_keeps_raw_custom_packets_independent_of_display_and_trusts_explicit_full() {
+        let mut field = part("Main", 2);
+        field["full"] = json!({"offset":3,"mask":1});
+        let p = profile(json!([field]));
+        let mut tracker = crate::battery::Tracker::default();
+        for (now, raw, flag, expected) in [(0, 73, 0, 73), (5, 74, 0, 73), (10, 98, 1, 98)] {
+            let mut d = read_single(&p, raw, flag);
+            assert_eq!(d.percent, i32::from(raw));
+            tracker.adjust(&mut d, now);
+            assert_eq!((d.percent, d.batteries[0].percent), (expected, expected));
+            assert_eq!(d.batteries[0].full, flag != 0);
+            assert_eq!(read_single(&p, raw, flag).percent, i32::from(raw));
         }
     }
 

@@ -88,12 +88,6 @@ fn sony(d: &HidDevice, buds: bool, name: &str, pid: u16) -> Option<Device> {
         s.charging = p[0] != 0;
         return Some(s);
     }
-    s.percent = [p[1], p[3]]
-        .into_iter()
-        .filter(|p| *p <= 100)
-        .min()
-        .map_or(-1, i32::from);
-    s.connected = s.percent >= 0;
     s.batteries = ["Left", "Right", "Case"]
         .into_iter()
         .zip([p[1], p[3], p[5]])
@@ -106,12 +100,9 @@ fn sony(d: &HidDevice, buds: bool, name: &str, pid: u16) -> Option<Device> {
             ..Default::default()
         })
         .collect();
-    s.detail = s
-        .batteries
-        .iter()
-        .map(|c| format!("{} {}%", c.name, c.percent))
-        .collect::<Vec<_>>()
-        .join(" · ");
+    s.battery_summary = crate::BatterySummary::Buds;
+    s.summarize_batteries();
+    s.connected = s.percent >= 0;
     Some(s)
 }
 

@@ -49,18 +49,18 @@ impl Tracker {
             );
         }
     }
-    pub fn adjust(&mut self, d: &mut Device, now: i64) {
+    pub fn adjust(&mut self, d: &mut Device, now: i64) -> bool {
         if !d.live() || d.replayed || !d.level.is_empty() || !d.batteries.is_empty() {
-            return;
+            return false;
         }
         let Some(curve) = d.input_id.and_then(models::curve) else {
-            return;
+            return false;
         };
         self.0.retain(|_, s| (0..1800).contains(&(now - s.seen)));
         let raw = d.percent;
         if !(2800..=4500).contains(&d.millivolts) {
             self.forget(&d.key);
-            return;
+            return false;
         }
         let previous = self.0.get(&d.key);
         let mut step = now;
@@ -133,6 +133,7 @@ impl Tracker {
                 full_since,
             },
         );
+        true
     }
 }
 
