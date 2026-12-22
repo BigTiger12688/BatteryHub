@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { render } from './download-report.mjs'
 import { downloads } from './docs/download.js'
 
-const repo = 'BigTiger12688/BatteryHub'
 const firstDay = '2026-12-22' // First public mirror sync, UTC.
 const day = 86400000
 const date = time => new Date(time).toISOString().slice(0,10)
@@ -16,18 +16,20 @@ function add(pair, kind, n) {
 }
 
 export function packages(releases) {
-  const github = empty(), paths = new Map()
+  const github = empty(), paths = new Map(), assets = []
   for (const release of releases) {
     for (const [kind,url] of Object.entries(downloads(release))) {
       const asset = release.assets.find(a => a.browser_download_url === url)
       const path = '/software/releases/' + release.tag_name + '/' + asset.name
       assert(!paths.has(path),'Duplicate release asset')
       paths.set(path,kind)
+      assets.push({kind,tag:release.tag_name,id:asset.id,raw:asset.download_count,
+        created:asset.created_at.slice(0,10),published:release.published_at.slice(0,10)})
       add(github,kind,asset.download_count)
     }
   }
   assert(paths.size,'No public Windows packages found')
-  return {github,paths}
+  return {github,paths,assets}
 }
 
 // One UTC day per bucket. Replace overlapping days on each run so retries
@@ -36,31 +38,84 @@ export function windowFor(previous, now) {
   const today = date(now)
   assert(today >= firstDay)
   const earliest = date(Date.parse(today) - 28 * day)
-  const last = previous?.through ?? firstDay
+  const last = previous?.cloud ? previous.through : firstDay
   assert(last >= earliest && last <= today, 'Cloudflare history gap. Restore missing daily data before publishing.')
   const start = date(Math.max(Date.parse(firstDay), Date.parse(last) - 2 * day, Date.parse(earliest)))
   return {start,today}
 }
 
-export function merge(previous, range, paths, rows) {
-  const {start,today} = range
-  const days = {}
-  for (let t = Date.parse(firstDay); t <= Date.parse(today); t += day) {
-    const d = date(t)
-    if (d < start) {
-      const old = previous.days[d]
-      assert(old, 'Incomplete saved Cloudflare history')
-      days[d] = empty()
-      for (const k of Object.keys(days[d])) add(days[d], k, old[k])
-    } else days[d] = empty()
+// One UTC snapshot per GitHub asset. Backfill only assets published on the
+// observation day. Older downloads have no event timestamps in the GitHub API.
+function record(old, asset, checks, today) {
+  const {id,raw,published} = asset
+  const net = Math.max(0,raw-checks)
+  const previous = old?.id===id ? old : null
+  const byDate = {...previous?.byDate}
+  let baseline = previous?.baseline ?? (published<today ? net : 0)
+  let delta = net-(previous?.net ?? baseline)
+  if (delta>0) byDate[today]=(byDate[today]||0)+delta
+  // Verification jobs may finish after a snapshot. Correct the latest
+  // observed increments rather than emitting negative downloads.
+  for (const d of Object.keys(byDate).reverse()) {
+    if (delta>=0) break
+    const correction=Math.min(byDate[d],-delta)
+    byDate[d]-=correction
+    delta+=correction
+  }
+  if (delta<0) baseline+=delta
+  assert(baseline>=0 && baseline+Object.values(byDate).reduce((a,b)=>a+b,0)===net)
+  return {id,raw,net,baseline,byDate}
+}
+
+export function snapshot(previous,range,inventory,rows,checks) {
+  const {start,today}=range
+  const {assets,paths}=inventory
+  const cloud={}
+  for (let t=Date.parse(firstDay);t<=Date.parse(today);t+=day) {
+    const d=date(t)
+    if (d<start) assert(previous?.rawCloud?.[d],'Missing Cloudflare history')
+    cloud[d]=d<start ? structuredClone(previous.rawCloud[d]) : {}
   }
   for (const {count,dimensions:{date:d,clientRequestPath:path}} of rows) {
-    assert(d >= start && Object.hasOwn(days,d), 'Unexpected analytics date')
-    if (paths.has(path)) add(days[d],paths.get(path),count)
+    assert(d>=start && Object.hasOwn(cloud,d),'Unexpected analytics date')
+    const kind=paths.get(path)
+    if (kind) add(cloud[d][path.split('/')[3]]??=empty(),kind,count)
   }
-  const r2 = empty()
-  for (const pair of Object.values(days)) for (const k of Object.keys(r2)) add(r2,k,pair[k])
-  return {through:today,days,r2}
+  const github=empty(),r2=empty(),excluded={github:empty(),r2:empty()}
+  const versions={},days={}, baseline=empty()
+  for (const d of Object.keys(cloud)) {
+    days[d]={github:empty(),r2:empty(),observed:d===today || !!previous?.days?.[d]?.observed}
+  }
+  for (const asset of assets) {
+    const {tag,kind,created,published}=asset
+    const version=versions[tag]??={published,github:empty(),r2:empty(),assets:{}}
+    const ghChecks=checks.filter(([d,c,v,k])=>c==='github' && v===tag && k===kind && d>=created && d<=today)
+    const result=record(previous?.versions?.[tag]?.assets[kind],asset,ghChecks.length,today)
+    version.assets[kind]=result
+    for (const pair of [github,version.github]) add(pair,kind,result.net)
+    add(excluded.github,kind,result.raw-result.net)
+    add(baseline,kind,result.baseline)
+    for (const [d,n] of Object.entries(result.byDate)) add(days[d].github,kind,n)
+  }
+  // Subtract the mirror verifier at most once per observed response, always
+  // in the same day's bucket for the exact version and file, never globally.
+  const rawCloud=structuredClone(cloud)
+  for (const [d,c,tag,kind] of checks) {
+    if (c!=='r2' || !cloud[d]?.[tag]?.[kind]) continue
+    cloud[d][tag][kind]--
+    add(excluded.r2,kind,1)
+  }
+  for (const [d,entries] of Object.entries(cloud)) {
+    for (const [tag,pair] of Object.entries(entries)) {
+      const version=versions[tag]
+      if (!version) continue
+      for (const target of [r2,version.r2,days[d].r2])
+        for (const k of Object.keys(r2)) add(target,k,pair[k])
+    }
+  }
+  const count=total(github)+total(r2)
+  assert(count===total(baseline)+Object.values(days).reduce((sum,p)=>sum+total(p.github)+total(p.r2),0))
+  return {through:today,total:count,github,r2,excluded,baseline,versions,days,cloud,rawCloud}
 }
 
 export async function analytics(range, paths, env, request = fetch) {
@@ -99,33 +154,18 @@ export async function analytics(range, paths, env, request = fetch) {
   return rows
 }
 
-export function report(github, r2, through) {
-  const sum = {installer:github.installer+r2.installer, portable:github.portable+r2.portable}
-  const count = total(sum)
-  assert(Number.isSafeInteger(count))
-  const row = (name,pair) => '| '+[name,pair.installer,pair.portable,total(pair)].join(' | ')+' |'
-  return {count,markdown:[
-    '# BatteryHub · Downloads / 下载统计','',
-    '| Channel / 渠道 | Installer / 安装包 | Portable / 便携版 | Total / 合计 |',
-    '| --- | ---: | ---: | ---: |',
-    row('GitHub Releases',github), row('Cloudflare R2',r2), row('**Total / 总计**',sum),'',
-    'UTC · '+through+' · [Releases](https://github.com/'+repo+'/releases) · [Workflow](https://github.com/'+repo+'/actions/workflows/download-stats.yml)','',
-    '只统计正式版 Windows 安装包和便携版。GitHub 使用发行附件下载计数，R2 从 '+firstDay+' 起统计更新域名上的 GET 200 请求（包含缓存命中）。不含校验、签名、设备库、源码或 R2 分段响应。','',
-    '数字可能包含自动更新、重复下载及发布验证请求。Cloudflare 统计可能采样，分段下载可能漏计。下载次数无法代表独立用户或完成安装的人数。','',
-    'Stable Windows packages only. GitHub uses release asset counts. R2 counts GET 200 responses on the update domain since '+firstDay+' UTC, including cache hits. Checksums, signatures, device libraries, source archives and R2 range responses are excluded.','',
-    'Updates, retries and release verification may count. Cloudflare may sample requests and range downloads may be missed. Counts do not measure unique users or completed installations.',''
-  ].join('\n')}
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const {github,paths} = packages(JSON.parse(readFileSync('releases.json','utf8')).flat())
+  const inventory = packages(JSON.parse(readFileSync('releases.json','utf8')).flat())
   const previous = process.argv.includes('--resume') ? JSON.parse(readFileSync('previous.json','utf8')) : null
+  const checks=Object.values(JSON.parse(readFileSync('target/downloads/checks.json','utf8'))).flat()
   const range = windowFor(previous, Date.now())
-  const stats = merge(previous,range,paths,await analytics(range,paths,process.env))
-  const {count,markdown} = report(github,stats.r2,stats.through)
+  const stats=snapshot(previous,range,inventory,await analytics(range,inventory.paths,process.env),checks)
+  const {markdown,chart,csv}=render(stats)
   const save = (file,data) => writeFileSync('target/downloads/'+file,JSON.stringify(data,null,2)+'\n')
-  save('counts.json',{...stats,github,total:count})
-  save('badge.json',{schemaVersion:1,label:'downloads',message:String(count),color:'087e65',namedLogo:'github',logoColor:'white'})
+  save('counts.json',stats)
+  save('badge.json',{schemaVersion:1,label:'downloads',message:String(stats.total),color:'087e65',namedLogo:'github',logoColor:'white'})
   writeFileSync('target/downloads/README.md',markdown)
-  console.log(markdown)
+  writeFileSync('target/downloads/trend.svg',chart)
+  writeFileSync('target/downloads/daily.csv',csv)
+  console.log('Downloads: '+stats.total+' | excluded '+total(stats.excluded.github)+' GitHub, '+total(stats.excluded.r2)+' R2')
 }

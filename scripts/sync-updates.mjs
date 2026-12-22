@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, digest, merge, prepare, publicKey, publishMirror } from './update-index.mjs'
@@ -15,6 +15,11 @@ if (mode !== 'verify') {
   assert.equal(env.GITHUB_REPOSITORY,repo)
 }
 const tmp = mkdtempSync(join(tmpdir(),'batteryhub-sync-'))
+// Only record real package transfers. Local rechecks and manifests do not count.
+function receipt(channel,name) {
+  const hit=name.match(/^BatteryHub-(\d+\.\d+\.\d+)-windows-x64(-Setup\.exe|\.zip)$/)
+  if (hit) console.log('Package read '+channel+' v'+hit[1]+' '+(hit[2]==='.zip'?'portable':'installer'))
+}
 const run = (program,args,options={}) => execFileSync(program,args,{
   encoding:'utf8',maxBuffer:8*1024*1024,stdio:['pipe','pipe','pipe'],...options
 })
@@ -99,6 +104,7 @@ function r2() {
           const response=await fetch(origin + path, {redirect:'error',signal:AbortSignal.timeout(60000)})
           assert.equal(response.status,200)
           const got=Buffer.from(await response.arrayBuffer())
+          receipt('r2',path.split('/').at(-1))
           assert.equal(digest(got),digest(bytes))
           return
         } catch {
@@ -122,9 +128,17 @@ try {
     const files=release.assets.filter(f=>f.name===name)
     assert(files.length===1 && files[0].state==='uploaded' && files[0].size > 0 && files[0].size <= 134217728,'Missing or invalid ' + name)
   }
-  run('gh',['release','download',tag,'--repo',repo,'--dir',tmp,...spec.files.flatMap(name=>['--pattern',name])])
+  // The second stage reuses the first stage's bytes on this runner. Always
+  // repeat metadata, digest and publisher checks before uploading the mirror.
+  const staging=env.RUNNER_TEMP && join(env.RUNNER_TEMP,'batteryhub-published',tag)
+  const reuse=mode==='r2' && staging && env.BATTERYHUB_STAGED===tag
+  const dir=reuse?staging:tmp
+  if (!reuse) {
+    run('gh',['release','download',tag,'--repo',repo,'--dir',dir,...spec.files.flatMap(name=>['--pattern',name])])
+    for (const name of spec.files) receipt('github',name)
+  }
   const contents=new Map(spec.files.map(name=>{
-    const bytes=readFileSync(join(tmp,name))
+    const bytes=readFileSync(join(dir,name))
     const meta=release.assets.find(a=>a.name===name)
     assert.equal(meta.size,bytes.length)
     if (meta.digest) assert.equal('sha256:'+digest(bytes),meta.digest)
@@ -132,7 +146,14 @@ try {
   }))
   const entry=prepare(spec,contents,key)
   console.log('Verified ' + tag + ' including ' + contents.size + ' published assets')
-  if (mode==='github') github(spec,contents,entry,key)
+  if (mode==='github') {
+    github(spec,contents,entry,key)
+    if (staging) {
+      mkdirSync(staging,{recursive:true})
+      for (const [name,bytes] of contents) writeFileSync(join(staging,name),bytes)
+      appendFileSync(env.GITHUB_ENV,'BATTERYHUB_STAGED='+tag+'\n')
+    }
+  }
   if (mode==='r2') {
     const updated=await publishMirror(spec,contents,entry,key,r2())
     console.log(updated?'R2 public downloads verified':'Newer R2 index already published')
