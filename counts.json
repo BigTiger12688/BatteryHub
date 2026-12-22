@@ -1,8 +1,8 @@
 {
   "through": "2026-12-22",
-  "total": 239,
+  "total": 236,
   "github": {
-    "installer": 110,
+    "installer": 107,
     "portable": 126
   },
   "r2": {
@@ -11,7 +11,7 @@
   },
   "excluded": {
     "github": {
-      "installer": 31,
+      "installer": 35,
       "portable": 8
     },
     "r2": {
@@ -20,7 +20,7 @@
     }
   },
   "baseline": {
-    "installer": 36,
+    "installer": 33,
     "portable": 52
   },
   "versions": {
@@ -89,7 +89,7 @@
     "v0.6.5": {
       "published": "2026-12-21",
       "github": {
-        "installer": 21,
+        "installer": 18,
         "portable": 42
       },
       "r2": {
@@ -99,9 +99,9 @@
       "assets": {
         "installer": {
           "id": 914962036,
-          "raw": 44,
-          "net": 21,
-          "baseline": 21,
+          "raw": 45,
+          "net": 18,
+          "baseline": 18,
           "byDate": {}
         },
         "portable": {

@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**239 downloads / 次下载**　 · 　6 releases / 个正式版　 · 　2026-12-22 UTC
+**236 downloads / 次下载**　 · 　6 releases / 个正式版　 · 　2026-12-22 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -10,11 +10,11 @@
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 5 | 2 | 5 | 2 | 7 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 143 | 1 | 72 | 72 | 144 |
-| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 63 | 0 | 21 | 42 | 63 |
+| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 60 | 0 | 18 | 42 | 60 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 8 | 0 | 5 | 3 | 8 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 8 | 0 | 4 | 4 | 8 |
-| **Total / 合计** | **236** | **3** | **113** | **126** | **239** |
+| **Total / 合计** | **233** | **3** | **110** | **126** | **236** |
 
 ## Daily activity / 每日下载量
 
@@ -28,13 +28,13 @@ GitHub reports cumulative asset counts. Daily changes use the UTC date observed.
 
 GitHub 按 UTC 采集日记录附件累计值的变化，跨日时可能有偏差。星号表示部分数据，今日仍在更新。
 
-**88 earlier GitHub downloads / 早期 GitHub 下载** · Included in release totals only. 首次统计前无法确定日期的下载只计入版本合计。
+**85 earlier GitHub downloads / 早期 GitHub 下载** · Included in release totals only. 首次统计前无法确定日期的下载只计入版本合计。
 
 ## Exclusions / 已排除的自动验证
 
 | Source / 来源 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Workflow checks / 验证记录](checks.json) | 39 | 6 | 34 | 11 | 45 |
+| [Workflow checks / 验证记录](checks.json) | 43 | 6 | 38 | 11 | 49 |
 
 Only stable Windows installers and portable ZIPs count. Verified publishing, mirror and Store checks are deducted by file. Cloudflare R2 uses GET 200 responses since 2026-12-22 UTC. Sampling, retries and range requests can affect totals.
 
