@@ -1,0 +1,62 @@
+name: Windows package download counts
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batteryhub-download-stats
+  cancel-in-progress: false
+
+jobs:
+  downloads:
+    if: github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Test counting rules
+        run: node --test scripts/download-stats.test.mjs
+      - name: Read published releases and the last complete snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p target/downloads
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          ref=$(git ls-remote origin refs/heads/download-stats)
+          if [[ -n "$ref" ]]; then
+            git fetch --depth=1 origin refs/heads/download-stats
+            git show FETCH_HEAD:counts.json > previous.json
+            echo "STATS_PARENT=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
+      - name: Count package requests on both channels
+        env:
+          CF_ZONE_ID: ${{ vars.CF_ZONE_ID }}
+          CF_ANALYTICS_TOKEN: ${{ secrets.CF_ANALYTICS_TOKEN }}
+        run: |
+          args=()
+          if [[ -n "$STATS_PARENT" ]]; then args+=(--resume); fi
+          node scripts/download-stats.mjs "${args[@]}"
+          cat target/downloads/README.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish only the aggregate counts and badge
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          tree=$(for file in README.md badge.json counts.json; do
+            printf '100644 blob %s\t%s\n' "$(git hash-object -w "target/downloads/$file")" "$file"
+          done | git mktree)
+          args=()
+          if [[ -n "$STATS_PARENT" ]]; then
+            if [[ "$tree" == "$(git rev-parse "$STATS_PARENT^{tree}")" ]]; then exit 0; fi
+            args+=(-p "$STATS_PARENT")
+          fi
+          commit=$(git commit-tree "$tree" "${args[@]}" -m 'Refresh package downloads')
+          git push origin "$commit:refs/heads/download-stats"
