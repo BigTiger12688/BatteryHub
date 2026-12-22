@@ -20,6 +20,8 @@
 </p>
 <!-- github-badges:end -->
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-bigtiger12688-batteryhub-3f931eef/badge.svg)](https://www.tensorblock.co/mcp/servers/github-bigtiger12688-batteryhub-3f931eef)
+
 <p align="center"><strong>简体中文</strong> · <a href="README.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a></p>
 
 <p align="center">
