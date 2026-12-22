@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   BatteryCharging,
+  BatteryMedium,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -59,6 +60,10 @@ type Study = {
   plateauSec: number
   fullSignal: boolean
   nonCharging: { rawRises: number; candidateRises: number; displayedRises: number }
+  drainSeconds: Stat
+  chargeSeconds: Stat
+  rejectedDrops: number
+  sourceHolds: number
 }
 type Report = { batteries: Study[] }
 const timeText = (time: number) =>
@@ -81,6 +86,10 @@ function explanation(s: Sample) {
   if (s.phase === "confirmed" || s.phase === "settling") return phase(s)
   if (s.reason === "confirmRise") return t("等待确认电量回升")
   if (s.reason === "confirmDip") return t("等待确认电压下降")
+  if (s.reason === "confirmDrop") return t("正在核对电量下降")
+  if (s.reason === "sourceChange") return t("正在核对来源变化")
+  if (s.reason === "unplugTransition") return t("正在核对拔线后的变化")
+  if (s.reason === "voltageRecovery") return t("电压回升，原始电量未变")
   if (s.reason === "plugTransition") return t("正在核对充电时的跳变")
   if (s.reason === "reacquired") return t("采用新的稳定读数")
   if (s.calibrated || s.voltageOnly || s.reason === "calibration") return t("按电压曲线换算")
@@ -98,7 +107,7 @@ function values(s: Sample, scale: string) {
 const adjusted = (s: Sample) => s.calibrated || s.raw !== s.candidate || s.candidate !== s.display
 const changed = (s: Sample, i: number, a: Sample[]) =>
   !i ||
-  (["raw", "display", "candidate", "charging", "phase", "reason", "level", "rawLevel"] as const).some(
+  (["raw", "display", "candidate", "charging", "phase", "reason", "level", "rawLevel", "calibrated", "voltageOnly"] as const).some(
     (k) => a[i - 1][k] !== s[k],
   )
 function Metric({ name, value }: { name: string; value: string | number }) {
@@ -188,6 +197,10 @@ export function Analysis({
   }
   const pct = (n: Stat) => (n == null ? t("样本不足") : n + " " + t("个百分点"))
   const sec = (n: Stat) => (n == null ? t("样本不足") : n + " " + t("秒"))
+  const rate = (seconds: Stat) =>
+    seconds && seconds > 0
+      ? (3600 / seconds).toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
+      : t("样本不足")
   const fields = [t("原始电量"), t("电压校准"), t("最终显示")]
   const numeric = series?.scale === "Percent"
   const rows = samples.filter(filter === 1 ? changed : filter === 2 ? adjusted : () => true).reverse()
@@ -294,6 +307,12 @@ export function Analysis({
                               </div>
                             ))}
                           </div>
+                          <div className="an-evidence">
+                            <Metric name={t("读数来源")} value={s.calibrated || s.voltageOnly ? t("电压校准") : t("实机读数")} />
+                            {s.display !== s.candidate && (
+                              <Metric name={t("本次目标值")} value={numeric ? s.candidate + "%" : values(s, series.scale)[0]} />
+                            )}
+                          </div>
                           <div className="an-reason">
                             <Info size={16} />
                             <div>
@@ -318,6 +337,18 @@ export function Analysis({
                           </span>
                         </div>
                         <div className="an-list">
+                          {numeric && !s.voltageOnly && (
+                            <>
+                              <div>
+                                <BatteryMedium />
+                                <Metric name={t("放电速度")} value={rate(series.drainSeconds)} />
+                              </div>
+                              <div>
+                                <BatteryCharging />
+                                <Metric name={t("充电速度")} value={rate(series.chargeSeconds)} />
+                              </div>
+                            </>
+                          )}
                           <div>
                             <Timer />
                             <Metric name={t("采样间隔")} value={sec(series.medianSampleSec)} />
@@ -366,6 +397,8 @@ export function Analysis({
                                 <Metric name={t("满格最短观察时间")} value={sec(series.plateauSec)} />
                               )}
                               <Metric name={t("暂缓更新次数")} value={series.held} />
+                              <Metric name={t("已过滤的短暂下降")} value={series.rejectedDrops} />
+                              <Metric name={t("来源切换暂缓次数")} value={series.sourceHolds} />
                               <Metric name={t("放电步长")} value={pct(series.medianDrop)} />
                               <Metric name={t("唤醒后回升")} value={pct(series.medianWakeRise)} />
                               <Metric name={t("接电跳变")} value={pct(series.medianPlugJump)} />

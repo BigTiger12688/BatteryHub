@@ -1,5 +1,6 @@
 //! Compact, local observations. Decisions never feed back into the input statistics.
 mod charge;
+mod rate;
 use super::{SESSION, calibration::Profile};
 use charge::ChargeRun;
 pub(super) use charge::Phase;
@@ -62,6 +63,10 @@ pub(super) enum Reason {
     Calibration,
     ConfirmRise,
     ConfirmDip,
+    ConfirmDrop,
+    SourceChange,
+    UnplugTransition,
+    VoltageRecovery,
     PlugTransition,
     Reacquired,
     ExplicitFull,
@@ -96,6 +101,9 @@ pub(super) struct Stats {
     false_tops: Window,
     fallbacks: u64,
     has_full_signal: bool,
+    rates: rate::Rates,
+    rejected_drops: u64,
+    source_holds: u64,
     #[serde(skip)]
     run: Option<ChargeRun>,
     #[serde(skip)]
@@ -116,6 +124,47 @@ pub(super) struct Policy {
     pub charge_step: Option<i32>,
     pub step_seconds: i64,
     pub top_delay: i64,
+    pub unplug_jump: i32,
+    drain_seconds: Option<i64>,
+    charge_seconds: Option<i64>,
+}
+impl Policy {
+    pub fn check_drop(&self, base: Sample, s: Sample, elapsed: i64) -> Option<Reason> {
+        let points = base.display - s.candidate;
+        if base.charging && !s.charging {
+            return (points >= self.unplug_jump).then_some(Reason::UnplugTransition);
+        }
+        if !s.charging {
+            if s.calibrated != base.calibrated || s.voltage_only != base.voltage_only {
+                return Some(Reason::SourceChange);
+            }
+            if (s.calibrated || s.voltage_only)
+                && (s.raw == base.raw || s.voltage_only)
+                && s.mv > 0
+                && base.mv > s.mv
+            {
+                return Some(Reason::ConfirmDip);
+            }
+        } else if !base.charging || base.display == 100 {
+            // Never retain a false charging plateau.
+            return None;
+        }
+        // For an untrained cell only intercept large discontinuities.
+        // A learned step is normal, even for a coarse percentage gauge.
+        let unexpected = self.drain_seconds.is_some_and(|sec| {
+            points >= (self.step * 2).max(4) && elapsed * 3 < sec * i64::from(points)
+        });
+        (unexpected || points > self.step.max(9)).then_some(Reason::ConfirmDrop)
+    }
+    pub fn abrupt_charge(&self, points: i32, elapsed: i64) -> bool {
+        self.charge_step.is_some_and(|step| {
+            points >= (step * 3).max(6)
+                && (elapsed < self.step_seconds
+                    || self
+                        .charge_seconds
+                        .is_some_and(|sec| elapsed * 3 < sec * i64::from(points)))
+        })
+    }
 }
 impl Stats {
     pub fn policy(&self, p: &Profile) -> Policy {
@@ -138,6 +187,9 @@ impl Stats {
                 .clamp(0, 4),
             voltage_noise: estimate(&self.voltage_changes).clamp(0, 50),
             plug_jump: estimate(&self.plug_jumps).clamp(0, 25),
+            unplug_jump: self.charge_stops.median(4).unwrap_or(10).clamp(4, 10) as i32,
+            drain_seconds: self.rates.drain_seconds(),
+            charge_seconds: self.rates.charge_seconds(),
             step_seconds: self.step_times.median(4).unwrap_or(0),
             charge_step: self.charge_steps.median(4).map(|v| v.clamp(1, 20) as i32),
             top_delay: self
@@ -160,6 +212,7 @@ impl Stats {
         match s.reason {
             Reason::Reacquired => self.correction_count = self.correction_count.saturating_add(1),
             Reason::ConfirmDip => self.voltage_dips = self.voltage_dips.saturating_add(1),
+            Reason::SourceChange => self.source_holds = self.source_holds.saturating_add(1),
             _ => {}
         }
         if s.display != s.candidate {
@@ -167,8 +220,23 @@ impl Stats {
         }
         let old = self.previous.replace(s);
         let wake = std::mem::take(&mut self.asleep);
+        self.rates
+            .observe(old, s, wake, &self.scale, self.intervals.median(5));
         if let Some(o) = old.filter(|o| (1..SESSION).contains(&s.time.saturating_sub(o.time))) {
             let change = s.raw - o.raw;
+            if !wake
+                && matches!(
+                    o.reason,
+                    Reason::ConfirmDrop
+                        | Reason::ConfirmDip
+                        | Reason::UnplugTransition
+                        | Reason::SourceChange
+                )
+                && s.candidate >= o.display
+                && s.charging == o.charging
+            {
+                self.rejected_drops = self.rejected_drops.saturating_add(1);
+            }
             let show = s.display - o.display;
             if wake {
                 self.wake_samples = self.wake_samples.saturating_add(1);
@@ -184,8 +252,19 @@ impl Stats {
                     self.unplug_edges = self.unplug_edges.saturating_add(1);
                     self.charge_stops.push(change.unsigned_abs() as u16);
                 } else if !s.charging {
+                    // Include a real, repeated coarse step after it has
+                    // survived confirmation, never a one-packet outlier.
+                    if o.reason == Reason::ConfirmDrop
+                        && s.raw == o.raw
+                        && let Some(b) = self.before
+                        && !b.charging
+                        && (1..=50).contains(&(b.raw - o.raw))
+                    {
+                        self.steps.push((b.raw - o.raw) as u16);
+                    }
                     // The return from a transient rise is not a discharge step.
                     if (-50..0).contains(&change)
+                        && !matches!(s.reason, Reason::ConfirmDrop | Reason::SourceChange)
                         && !self
                             .before
                             .is_some_and(|b| !b.charging && o.raw > b.raw && s.raw <= b.raw)
@@ -232,6 +311,7 @@ impl Stats {
         });
     }
     fn reset(&mut self) {
+        self.rates.pause();
         self.run = None;
         self.previous = None;
         self.before = None;
@@ -312,6 +392,8 @@ impl Study {
             for (part, s) in parts {
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
+                "drainSeconds":s.rates.drain_seconds(),"chargeSeconds":s.rates.charge_seconds(),
+                "rejectedDrops":s.rejected_drops,"sourceHolds":s.source_holds,
                 "medianRebound":s.rebounds.median(4),"medianWakeRise":s.wake_rises.median(4),
                 "medianPlugJump":s.plug_jumps.median(4),"medianVoltageChangeMv":s.voltage_changes.median(4),
                 "medianUnplugShift":s.charge_stops.median(4),"wakeSamples":s.wake_samples,"reacquired":s.correction_count,"voltageDipsHeld":s.voltage_dips,"lastSeen":s.last_seen,"plugged":s.charge_edges,"unplugged":s.unplug_edges,

@@ -7,6 +7,8 @@ mod charging_tests;
 mod evidence_tests;
 mod learning;
 #[cfg(test)]
+mod smoothing_tests;
+#[cfg(test)]
 mod tests;
 use crate::{Component, Device};
 pub(crate) use learning::Study;
@@ -160,6 +162,8 @@ impl Rise {
 
 #[derive(Default)]
 struct Pending {
+    drop: Option<Sample>,
+    recovery: Option<Rise>,
     plug: Option<i64>,
     top: Option<Rise>,
     sustained: Option<Rise>,
@@ -171,6 +175,8 @@ struct Reading {
     value: Value,
     pending: Pending,
     previous: Option<Sample>,
+    // Raw evidence for the accepted value, independent of pending samples.
+    accepted: Option<Sample>,
     peak: i32,
     restored: bool,
     saw_charging: bool,
@@ -183,6 +189,7 @@ impl Reading {
             time,
             value,
             previous: None,
+            accepted: None,
             pending: Pending::default(),
             peak: 0,
             restored: true,
@@ -202,8 +209,13 @@ impl Reading {
             Calibration
         };
         let wake = std::mem::take(&mut self.asleep);
+        let elapsed = s.time.saturating_sub(self.time);
+        let fresh = elapsed <= (policy.cadence * 3).clamp(60, 600);
         if wake {
             self.pending = Pending::default();
+        } else if !fresh {
+            self.pending.drop = None;
+            self.pending.recovery = None;
         }
         self.saw_charging |= cell.charging;
         let accept = |this: &mut Self, c: &Component, why| {
@@ -218,25 +230,36 @@ impl Reading {
             return accept(self, cell, Reacquired);
         }
         if change <= 0 {
-            // Confirm a voltage-only sag when raw telemetry did not fall.
-            // A low reading or an actual drop in the report always wins.
             if !low
                 && change < 0
-                && s.mv > 0
-                && s.candidate != s.raw
-                && prev.is_some_and(|o| {
-                    !o.charging
-                        && !s.charging
-                        && s.raw == o.raw
-                        && o.candidate >= self.value.percent
-                        && o.mv > s.mv
-                })
+                && !coarse
+                && fresh
+                && let Some(base) = self.accepted
+                && let Some(why) = policy.check_drop(base, s, elapsed)
             {
-                self.pending = Pending::default();
-                self.value.apply(cell);
-                return ConfirmDip;
+                // Independent reports must agree on the source and support
+                // the size of the drop. Do not let a new dip confirm itself.
+                let confirmed = self.pending.drop.is_some_and(|first| {
+                    first.time < s.time
+                        && first.charging == s.charging
+                        && first.calibrated == s.calibrated
+                        && first.voltage_only == s.voltage_only
+                        && (first.candidate - s.candidate < policy.step.max(5) || elapsed >= 30)
+                });
+                if !confirmed {
+                    self.pending = Pending {
+                        drop: Some(s),
+                        ..Default::default()
+                    };
+                    self.value.apply(cell);
+                    return why;
+                }
             }
             return accept(self, cell, normal);
+        }
+        self.pending.drop = None;
+        if cell.charging {
+            self.pending.recovery = None;
         }
         // A gauge can briefly saturate during charging (e.g. 75, 100, 95).
         // Confirm the numeric endpoint separately from charge completion.
@@ -261,20 +284,19 @@ impl Reading {
                 10
             };
             let edge = prev.is_some_and(|o| {
-                !o.charging && s.mv > 0 && o.mv > 0 && s.mv - o.mv > policy.voltage_noise.max(40)
+                !o.charging
+                    && ((s.mv > 0 && o.mv > 0 && s.mv - o.mv > policy.voltage_noise.max(40))
+                        || (!wake && fresh && elapsed < 30 && (o.mv == 0 || s.mv == 0)))
             }) || self.restored;
             // Use the time normally required for a step to distinguish a
             // spike from a legitimate change after a slow polling interval.
-            let atypical = policy.charge_step.is_some_and(|step| {
-                let elapsed = s.time.saturating_sub(self.time);
-                change >= (step * 3).max(6) && elapsed < policy.step_seconds
-            });
-            if !coarse && ((change >= jump && edge) || atypical || self.pending.plug.is_some()) {
+            let atypical = policy.abrupt_charge(change, elapsed);
+            if !coarse && ((change >= jump && (edge || self.pending.plug.is_some())) || atypical) {
                 let start = *self.pending.plug.get_or_insert(s.time);
                 let delay = if atypical {
                     policy.step_seconds.clamp(5, 30)
                 } else {
-                    policy.cadence.clamp(5, 30)
+                    (policy.cadence * 2).clamp(5, 30)
                 };
                 if s.time - start < delay {
                     self.value.apply(cell);
@@ -284,6 +306,31 @@ impl Reading {
             return accept(self, cell, normal);
         }
         self.pending.plug = None;
+        // A recovering voltage is weak evidence while the gauge is unchanged.
+        // Require a sustained observed floor, even at 100%. Never lock a
+        // previously depressed reading indefinitely on a coarse gauge.
+        if s.calibrated
+            && !s.voltage_only
+            && self
+                .accepted
+                .is_some_and(|p| p.calibrated && !p.charging && s.raw == p.raw)
+            && prev.is_some_and(|p| !p.charging)
+        {
+            self.pending.large = None;
+            self.pending.sustained = None;
+            let delay = if change <= policy.noise.max(3) {
+                SESSION
+            } else {
+                SMALL_SHIFT_SEC
+            };
+            if let Some(value) = Rise::observe(&mut self.pending.recovery, cell, s.time, delay) {
+                value.apply(cell);
+                return accept(self, cell, Reacquired);
+            }
+            self.value.apply(cell);
+            return VoltageRecovery;
+        }
+        self.pending.recovery = None;
         let noise = policy.noise.max(if wake { 1 } else { 0 });
         let large = coarse
             || cell.percent == 100
@@ -355,6 +402,17 @@ impl Source<'_> {
                 } else {
                     None
                 }
+            } else if raw > self.low
+                && self.profile.near_maximum(self.mv)
+                && r.as_ref().and_then(|o| o.accepted).is_some_and(|p| {
+                    !p.charging
+                        && p.raw == raw
+                        && p.calibrated
+                        && p.display >= 95
+                        && p.candidate >= 95
+                })
+            {
+                Some(100)
             } else if raw > self.low {
                 self.profile.estimate(self.mv)
             } else {
@@ -394,6 +452,9 @@ impl Source<'_> {
         if cell.inferred_full && cell.percent != 100 {
             cell.inferred_full = false;
             sample.phase = learning::Phase::Settling;
+        }
+        if sample.display == sample.candidate || sample.reason == Reason::Reacquired {
+            state.accepted = Some(sample);
         }
         state.previous = Some(sample);
         state.peak = peak;
@@ -437,6 +498,7 @@ impl Tracker {
             for part in session.parts.values_mut().flatten() {
                 part.pending = Pending::default();
                 part.previous = None;
+                part.accepted = None;
                 part.peak = 0;
                 part.saw_charging = false;
             }

@@ -29,6 +29,16 @@ A signed model binding may supply optional hints in `power`. The example below i
 
 Learned intervals and steps take priority over initial hints. Each irregular table needs 2–512 points in increasing voltage order. Percentage values increase or stay flat for discharge and rising tables, and decrease or stay flat for topping tables. Add a new curve name for corrections. Existing protocol routes and commands stay pinned. Only validated snapshots from the signed update path can extend the bundled data.
 
+## 读数确认与变化速度 / Confirming changes and learning rates
+
+每块电池独立确认读数。短时切换来源、异常下降或拔线后明显回落时，先保留上次读数，再用不同时间的新报告核对。原始低电读数、充电标志和明确的充满信号优先。档位不插值。原始百分比未变时，单纯的电压回升需要更长的连续观察。只有先在放电曲线的最后一个区间取得读数，且仍在放电、原始值未变，才允许将上限外半个百分点以内的微小波动按曲线顶端处理。
+
+充放电速度分别使用已确认的原始百分比变化，取最近最多 17 个有效区间的每百分点用时中位数，换算成每小时变化。少于 3 个有效区间时显示“样本不足”。休眠、断开和充电状态改变会中断计时。速度仅用于判断跳变，不用于生成新电量。
+
+Each battery tracks its own evidence. A sudden drop, source change or drop after unplugging may need a second fresh report. Direct low readings, charge flags and explicit full signals take priority. A voltage rebound with an unchanged gauge needs sustained evidence. The upper rounding band extends at most half a percentage point past the curve, only after a reading in its final interval with the same discharging gauge.
+
+Charge and drain rates use the median seconds per percentage point across the last 3–17 valid intervals between confirmed raw gauge changes. Sleep, disconnects and cable changes break the interval. Rates help identify unexpected jumps. They never advance the displayed level on a timer or create intermediate bars.
+
 ## 校准来源与复核 / Provenance and checks
 
 - The original fixed-step discharge table is retained from the prior library. Keep its existing hardware references when comparing old and new results. The data comes from the VGN HUB reference implementation. Only a subset of the hardware has been tested locally.

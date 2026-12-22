@@ -90,6 +90,14 @@ impl Profile {
         let span = i32::from(points[i]) - low;
         Some((i as i32 - 1) * 5 + ((mv - low) * 5 + span / 2) / span)
     }
+    /// Mirror the existing half-point rounding band at the upper endpoint.
+    /// The caller must have already observed the final interval in the table.
+    pub fn near_maximum(&self, mv: i32) -> bool {
+        self.discharge.as_ref().is_some_and(|p| {
+            let max = i32::from(p[20]);
+            mv > max && mv - max <= (max - i32::from(p[19])) / 10
+        })
+    }
 }
 pub(crate) fn lookup(id: Option<(u16, u16)>) -> Arc<Profile> {
     static DEFAULT: std::sync::LazyLock<Arc<Profile>> = std::sync::LazyLock::new(Default::default);
