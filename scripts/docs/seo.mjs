@@ -85,10 +85,8 @@ export function metadata(base, repo, id, lang) {
   const zh = lang === "zh"
   const title = home ? heading : heading + " · BatteryHub"
   const url = base + canonical(lang, id)
-  const image = base + (home ? (zh ? "docs/social-main.zh.png" : "docs/social-main.png") : preview(lang))
-  const alt = home
-    ? (zh ? "BatteryHub 主界面，查看无线外设电量并自定义添加设备" : "BatteryHub dashboard for wireless batteries and custom device profiles")
-    : zh ? "BatteryHub 托盘列表显示键盘、鼠标、耳机、双麦克风和手柄电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds, two microphones and a gamepad"
+  const image = base + preview(lang)
+  const alt = zh ? "BatteryHub 托盘列表显示键盘、鼠标、耳机、双麦克风和手柄电量" : "BatteryHub tray showing battery levels for a keyboard, mouse, earbuds, two microphones and a gamepad"
   const tags = {
     "og:site_name": "BatteryHub", "og:type": home ? "website" : "article",
     "og:title": title, "og:description": description, "og:url": url,
