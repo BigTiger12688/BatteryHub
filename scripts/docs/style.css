@@ -88,11 +88,18 @@ main { min-width:0; width:100%; overflow-wrap:anywhere; padding-bottom:3rem }
 .home a:has(img[width="40%"]) { width:38% }
 .home a:has(img[width="100%"]) { width:100% }
 .home img[src*="docs/social"] { border-radius:14px }
-.home .share-links { margin:1.5rem 0 }
-.share-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:10px }
-.share-row b { font-size:.88rem; color:var(--muted); margin-right:4px }
-@media (max-width:850px) { .share-row b { width:100% } }
-.share-links a { background:var(--soft); border-radius:8px; padding:6px 12px; font-size:.92rem; text-decoration:none }
+.badge-page { max-width:960px; margin:2.5rem auto; padding:0 20px 3rem; text-align:center }
+.badge-page h1 + p { color:var(--muted) }
+.share-links { margin:1.5rem auto; max-width:900px; text-align:center }
+.share-row { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-top:6px }
+.share-links strong { display:block; margin-bottom:12px; text-wrap:balance }
+.share-links a { background:var(--soft); border-radius:8px; padding:6px 10px; font-size:.9rem; text-decoration:none; text-align:center }
+@media (min-width:950px) { .share-row a { flex:1 0 auto } }
+@media (max-width:949px) {
+  .share-links { display:flex; flex-wrap:wrap; justify-content:center; gap:6px }
+  .share-links strong { width:100%; margin-bottom:6px }
+  .share-row { display:contents }
+}
 .share-links a:hover, .share-links a:focus-visible { background:var(--ink); color:var(--bg) }
 .draft { max-width:760px; margin:2rem auto; padding:0 20px 3rem }
 .draft div { display:flex; align-items:center; justify-content:space-between; margin:18px 0 8px }

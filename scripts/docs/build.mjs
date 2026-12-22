@@ -63,7 +63,7 @@ function homeShares(source, markdown) {
     if (items.includes("<img") || !items.includes("<a ")) throw Error(source + " invalid share links")
     return '<span class="share-row">' + items + '</span>'
   })
-  if (groups.length !== 3) throw Error(source + " expected social, developer and forum links")
+  if (groups.length !== 2 || /<b>/.test(block)) throw Error(source + " expected two unlabelled share rows")
   const links = intro + groups.join("\n") + "</p>"
   for (const [tag, href] of links.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
     if (!tag.includes('target="_blank" rel="noopener noreferrer"')) throw Error(source + " check share target")
@@ -81,6 +81,36 @@ function homeShares(source, markdown) {
   return links
 }
 
+// GitHub removes target attributes. Offer the same destinations on Pages,
+// using local text badges so the links also work when Shields is unavailable.
+function writeBadgePage(lang, markdown, shares) {
+  const zh = lang === "zh"
+  const other = zh ? "en" : "zh"
+  const title = zh ? "徽章导航" : "Badge links"
+  const project = markdown.split("<!-- github-badges:start -->")[1].split("</p>")[0]
+  const rows = project.split("<br>").map(row => {
+    const badges = [...row.matchAll(/<a href="([^"]+)"[^>]*><img [^>]*alt="([^"]+)"><\/a>/g)]
+    if (!badges.length) throw Error("Missing project badges in " + lang)
+    const links = badges.map(([, href, label]) => {
+      const url = new URL(href, repo + "/blob/main/")
+      if (url.protocol !== "https:") throw Error("Invalid badge link: " + href)
+      if (href === repo + "/tree/download-stats") label = zh ? "下载统计" : "Download stats"
+      return `<a href="${url.href}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    })
+    return '<span class="share-row">' + links.join("\n") + "</span>"
+  })
+  write(lang + "/badges.html", `<!doctype html>
+<html lang="${zh ? "zh-Hans" : "en"}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${title} · BatteryHub</title><link rel="stylesheet" href="../style.css">
+<link rel="icon" href="../icons/128x128.png"></head>
+<body><header><div class="top"><a class="brand" href="./"><img src="../icons/128x128.png" width="30" height="30" alt="">BatteryHub</a>
+<a class="github" href="${repo}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+<a id="language" href="../${other}/badges.html" hreflang="${other}">${zh ? "English" : "简体中文"}</a></div></header>
+<main class="badge-page"><h1>${title}</h1><p>${zh ? "点击任意徽章，在新标签页打开。" : "Each badge opens in a new tab."}</p>
+<div class="share-links">${rows.join("\n")}</div>${shares}</main></body></html>`)
+}
+
 for (const lang of locales) writeDrafts(write, lang, base, repo)
 for (const item of pages) {
   for (const lang of locales) {
@@ -90,6 +120,7 @@ for (const item of pages) {
       : stem + (lang === "zh" ? ".md" : ".en.md")
     const original = evergreen(source)
     const shares = id === "index" ? homeShares(source, original) : ""
+    if (id === "index") writeBadgePage(lang, original, shares)
     const markdown = original
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
