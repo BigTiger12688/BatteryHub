@@ -29,21 +29,37 @@ if (!$readOnly) {
 
 $tenant = [guid]::Parse($env:STORE_TENANT_ID)
 $client = [guid]::Parse($env:STORE_CLIENT_ID)
-if (!$env:STORE_CLIENT_SECRET) { throw 'Missing client secret' }
 $base = 'https://manage.devcenter.microsoft.com'
 $app = "$base/v1.0/my/applications/9NZNK4HHV1Z3"
+if (!$env:ACTIONS_ID_TOKEN_REQUEST_TOKEN -or !$env:ACTIONS_ID_TOKEN_REQUEST_URL) {
+    throw 'GitHub OIDC unavailable. Check id-token: write in the protected Store job.'
+}
+$endpoint = [uri]$env:ACTIONS_ID_TOKEN_REQUEST_URL
+if ($endpoint.Scheme -ne 'https' -or $endpoint.Host -notlike '*.actions.githubusercontent.com') {
+    throw 'Unexpected GitHub OIDC endpoint'
+}
+$separator = if ($endpoint.Query) { '&' } else { '?' }
+$audience = [uri]::EscapeDataString('api://AzureADTokenExchange')
 try {
-    $auth = Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$tenant/oauth2/token" -Body @{
+    $oidc = Invoke-RestMethod -Method Get -Uri "$endpoint${separator}audience=$audience" -Headers @{
+        Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+    } -MaximumRedirection 0
+} catch { throw 'GitHub OIDC token request failed' }
+if (!$oidc.value) { throw 'Missing GitHub OIDC token' }
+try {
+    $auth = Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$tenant/oauth2/v2.0/token" -Body @{
         grant_type = 'client_credentials'
-        resource = $base
+        scope = "$base/.default"
         client_id = $client.ToString()
-        client_secret = $env:STORE_CLIENT_SECRET
+        client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+        client_assertion = $oidc.value
     } -MaximumRedirection 0
 } catch {
     $code = [regex]::Match([string]$_.ErrorDetails.Message, 'AADSTS\d+').Value
-    throw "Microsoft Entra authentication failed $code"
-}
+    throw "Microsoft Entra OIDC exchange failed $code"
+} finally { $oidc = $null }
 if (!$auth.access_token) { throw 'Missing access token' }
+Write-Host 'GitHub OIDC exchange with Microsoft Entra succeeded.'
 function Invoke-StoreApi([string]$Method, [string]$Path, $Payload) {
     if ($readOnly -and $Method -ne 'GET') { throw 'Read-only Store check cannot submit changes' }
     $params = @{

@@ -22,6 +22,9 @@ concurrency:
 
 jobs:
   check-access:
+    permissions:
+      contents: read
+      id-token: write
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && inputs.check_only
@@ -35,12 +38,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
-      - name: Read BatteryHub Store status
+      - name: Read BatteryHub Store status via OIDC
         shell: pwsh
         env:
           STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
-          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
         run: ./scripts/store-submit.ps1 -CheckOnly
 
   package:
@@ -100,6 +102,9 @@ jobs:
       built: ${{ steps.select.outputs.build }}
 
   publish:
+    permissions:
+      contents: read
+      id-token: write
     needs: package
     # The first submission must be certified through Partner Center.
     if: needs.package.outputs.built == 'yes' && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != 'v1.0.0') || inputs.submit)
@@ -123,9 +128,4 @@ jobs:
         env:
           STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
           STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
-          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
-        run: |
-          if (!$env:STORE_TENANT_ID -or !$env:STORE_CLIENT_ID -or !$env:STORE_CLIENT_SECRET) {
-            throw 'Store publishing credentials are missing. MSIX built only.'
-          }
-          ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName
+        run: ./scripts/store-submit.ps1 -Package (Get-Item package/*.msix).FullName
