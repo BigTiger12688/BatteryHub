@@ -13,37 +13,7 @@ const SW: u8 = 0x0D;
 const PING: [u8; 3] = [0, 0, 0x5A];
 
 pub(super) fn known(pid: u16) -> bool {
-    matches!(
-        pid,
-        0xC52B
-            | 0xC52F
-            | 0xC531
-            | 0xC532
-            | 0xC534
-            | 0xC537
-            | 0xC539
-            | 0xC53A
-            | 0xC53F
-            | 0xC540
-            | 0xC541
-            | 0xC545
-            | 0xC547
-            | 0xC548
-            | 0xC54F
-            | 0x0A66
-            | 0x0AC4
-            | 0x0A5C
-            | 0x0A89
-            | 0x0A5B
-            | 0x0A87
-            | 0x0AFE
-            | 0x0AB5
-            | 0x0AAA
-            | 0x0ABA
-            | 0x0AA7
-            | 0x0AFB
-            | 0xB34C
-    )
+    super::models::lookup(0x046D, pid).is_some_and(|b| b.driver == super::models::Driver::Logitech)
 }
 
 // Unknown Logitech products may only use the HID++ collections when the

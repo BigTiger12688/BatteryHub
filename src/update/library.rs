@@ -3,7 +3,7 @@
 
 use super::sources::{self, Source};
 use super::{REPO, get, io_error, parse_key, replace, unhex};
-use crate::hid::custom::{activate_library, validate_library};
+use crate::hid::custom::{activate_library, validate_snapshot};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -50,7 +50,7 @@ fn key() -> Option<VerifyingKey> {
 }
 
 fn document(bytes: &[u8]) -> Result<Status, String> {
-    let count = validate_library(bytes)?;
+    let count = validate_snapshot(bytes)?;
     let version = serde_json::from_slice::<Version>(bytes)
         .map_err(|_| "设备库缺少版本号。")?
         .version;
@@ -399,18 +399,24 @@ mod tests {
         // This deterministic test signing identity is never a production key.
         let signer = SigningKey::from_bytes(&[0x19; 32]);
         let raw = serde_json::to_vec(&serde_json::json!({
-            "schema":1,"version":v,"length":bytes.len(),"count":0,
+            "schema":1,"version":v,"length":bytes.len(),"count":serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["rules"].as_array().unwrap().len(),
             "sha256":format!("{:x}",Sha256::digest(bytes))
         }))
         .unwrap();
         let signature = signer.sign(&raw).to_bytes();
         (signer.verifying_key(), header(&raw, &signature))
     }
-    const DOCUMENT: &[u8] = br#"{"schema":1,"version":7,"rules":[]}"#;
+    fn fixture_document(version: u32) -> Vec<u8> {
+        let mut d: serde_json::Value = serde_json::from_slice(BUNDLED).unwrap();
+        d["version"] = serde_json::json!(version);
+        serde_json::to_vec(&d).unwrap()
+    }
+    static TEST_DOC: std::sync::LazyLock<Vec<u8>> =
+        std::sync::LazyLock::new(|| fixture_document(7));
 
     #[test]
     fn mirror_library_uses_original_proof_and_retries_invalid_data() {
-        let (key, packet) = fixture(7, DOCUMENT);
+        let (key, packet) = fixture(7, TEST_DOC.as_slice());
         let signature = packet[4..68]
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -420,13 +426,13 @@ mod tests {
         assert_eq!(index.proof, packet);
         let (data, status) = download_document(&index.manifest, |source| {
             Ok(if source == Source::R2 {
-                vec![0; DOCUMENT.len()]
+                vec![0; TEST_DOC.as_slice().len()]
             } else {
-                DOCUMENT.to_vec()
+                TEST_DOC.as_slice().to_vec()
             })
         })
         .unwrap();
-        assert_eq!(data, DOCUMENT);
+        assert_eq!(data, TEST_DOC.as_slice());
         assert_eq!(status.version, 7);
         assert!(download_document(&index.manifest, |_| Ok(vec![])).is_err());
         doc["manifest"] = serde_json::json!("{}");
@@ -435,11 +441,11 @@ mod tests {
 
     #[test]
     fn authenticate_both_the_header_and_payload() {
-        let (key, mut proof) = fixture(7, DOCUMENT);
+        let (key, mut proof) = fixture(7, TEST_DOC.as_slice());
         let (m, _) = unpack(&proof, &key).unwrap();
-        assert_eq!(m.verify(DOCUMENT).unwrap().version, 7);
-        assert!(m.verify(&DOCUMENT[1..]).is_err());
-        let mut corrupt = DOCUMENT.to_vec();
+        assert_eq!(m.verify(TEST_DOC.as_slice()).unwrap().version, 7);
+        assert!(m.verify(&TEST_DOC.as_slice()[1..]).is_err());
+        let mut corrupt = TEST_DOC.as_slice().to_vec();
         corrupt[3] ^= 1;
         assert!(m.verify(&corrupt).is_err());
         for end in [0, 1, 4, 5, HEADER - 1, proof.len() - 1] {
@@ -457,15 +463,21 @@ mod tests {
         let bad = br#"{"schema":1,"version":7,"rules":[{"run":"untrusted.exe"}]}"#;
         let (key, proof) = fixture(7, bad);
         assert!(unpack(&proof, &key).unwrap().0.verify(bad).is_err());
-        let (_, proof) = fixture(8, DOCUMENT);
-        assert!(unpack(&proof, &key).unwrap().0.verify(DOCUMENT).is_err());
-        let (_, proof) = fixture(0, DOCUMENT);
+        let (_, proof) = fixture(8, TEST_DOC.as_slice());
+        assert!(
+            unpack(&proof, &key)
+                .unwrap()
+                .0
+                .verify(TEST_DOC.as_slice())
+                .is_err()
+        );
+        let (_, proof) = fixture(0, TEST_DOC.as_slice());
         assert!(unpack(&proof, &key).is_none());
     }
 
     #[test]
     fn reject_rollback_and_reuse_of_a_version_number() {
-        let (key, proof) = fixture(7, DOCUMENT);
+        let (key, proof) = fixture(7, TEST_DOC.as_slice());
         let (mut m, _) = unpack(&proof, &key).unwrap();
         let floor = m.clone();
         assert!(m.ensure_current(Some(&floor), 7).is_ok());
@@ -480,7 +492,7 @@ mod tests {
 
     #[test]
     fn recover_from_one_corrupt_copy_without_downgrading() {
-        let (key, proof) = fixture(7, DOCUMENT);
+        let (key, proof) = fixture(7, TEST_DOC.as_slice());
         let dir = std::env::temp_dir().join(format!(
             "batteryhub-library-{}-{}",
             std::process::id(),
@@ -490,11 +502,12 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
-        Cache::store(&dir, &proof, DOCUMENT).unwrap();
+        Cache::store(&dir, &proof, TEST_DOC.as_slice()).unwrap();
         replace(&dir.join(COPIES[0]), b"corrupt").unwrap();
         let c = Cache::read(&dir, &key).unwrap();
-        assert_eq!(c.document.as_deref(), Some(DOCUMENT));
-        let old = br#"{"schema":1,"version":5,"rules":[]}"#;
+        assert_eq!(c.document.as_deref(), Some(TEST_DOC.as_slice()));
+        let prior = fixture_document(5);
+        let old = prior.as_slice();
         let (_, older) = fixture(5, old);
         replace(&dir.join(COPIES[1]), &[older.as_slice(), old].concat()).unwrap();
         let c = Cache::read(&dir, &key).unwrap();

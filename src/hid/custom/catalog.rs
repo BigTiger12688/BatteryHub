@@ -2,6 +2,8 @@
 //! bytes before activation. This module also validates the entire document,
 //! including every layout, and never merges it into personal profiles.
 use super::*;
+use crate::hid::models;
+use std::sync::Arc;
 
 const BUNDLED: &[u8] = include_bytes!("../../../device-library/library.json");
 const PREFERENCES: &str = "official-disabled.json";
@@ -11,7 +13,39 @@ const PREFERENCES: &str = "official-disabled.json";
 struct Document {
     schema: u32,
     version: u32,
-    rules: Vec<Rule>,
+    #[serde(default)]
+    updated: Option<String>,
+    #[serde(default)]
+    changes: Option<Changes>,
+    #[serde(default)]
+    protocols: models::Protocols,
+    rules: Vec<Entry>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Changes {
+    zh: String,
+    en: String,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry {
+    Binding(models::Binding),
+    Profile(Box<Rule>),
+}
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Review {
+    issue: u32,
+    fingerprint: String,
+    samples: u8,
+}
+
+#[derive(Default)]
+pub(super) struct Details {
+    models: BTreeMap<Product, Arc<models::Binding>>,
+    meta: Value,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -20,22 +54,61 @@ pub(super) struct Rule {
     pub(super) id: String,
     pub(super) release: u16,
     pub(super) profile: Profile,
+    #[serde(default)]
+    pub(super) review: Option<Review>,
 }
 
-fn parse(bytes: &[u8]) -> Result<Vec<Rule>> {
+pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     if bytes.len() > 2 * 1024 * 1024 {
         return Err("设备库文件过大".into());
     }
-    let mut doc: Document = serde_json::from_slice(bytes).map_err(|_| "设备库格式无效")?;
+    let doc: Document = serde_json::from_slice(bytes).map_err(|_| "设备库格式无效")?;
     if doc.schema != 1 || doc.version == 0 || doc.rules.len() > 2048 {
         return Err("设备库版本或规则数量无效".into());
     }
+    if doc
+        .updated
+        .as_ref()
+        .is_some_and(|s| s.parse::<chrono::NaiveDate>().is_err())
+        || doc
+            .changes
+            .as_ref()
+            .is_some_and(|c| !valid_label(&c.zh, 512) || !valid_label(&c.en, 512))
+    {
+        return Err("设备库更新说明无效".into());
+    }
+    let mut details = Details {
+        meta: json!({"version":doc.version,"updated":doc.updated,"changes":doc.changes,"bundled":bytes==BUNDLED,"protocols":doc.protocols.len()}),
+        ..Default::default()
+    };
+    let mut rules = Vec::new();
     let mut ids = BTreeSet::new();
     let mut targets = BTreeSet::new();
-    for rule in &mut doc.rules {
+    for row in doc.rules {
+        let mut rule = match row {
+            Entry::Binding(b) => {
+                if !valid_label(&b.name, 128)
+                    || details.models.insert(b.ids()?, Arc::new(b)).is_some()
+                {
+                    return Err("设备库型号重复或名称无效".into());
+                }
+                continue;
+            }
+            Entry::Profile(r) => *r,
+        };
         rule.profile.validate()?;
-        if rule.profile.layout().has_query() {
-            return Err("厂商查询仅可在个人配置中经本机确认后启用".into());
+        if rule.profile.layout().shared_input().is_some() {
+            return Err("设备已有专用驱动".into());
+        }
+        if let Some(review) = &rule.review {
+            if review.issue == 0
+                || !(2..=32).contains(&review.samples)
+                || review.fingerprint != support_trial::fingerprint(&rule.profile)?
+            {
+                return Err("设备库试测指纹或样本无效".into());
+            }
+        } else if rule.profile.layout().has_query() {
+            return Err("厂商查询缺少审核记录".into());
         }
         if rule.id.is_empty()
             || rule.id.len() > 64
@@ -50,15 +123,35 @@ fn parse(bytes: &[u8]) -> Result<Vec<Rule>> {
             return Err("设备库规则标识、版本或目标冲突".into());
         }
         rule.id.insert_str(0, "official-");
+        rules.push(rule);
     }
-    Ok(doc.rules)
+    if targets
+        .iter()
+        .any(|(pair, _)| details.models.contains_key(pair))
+    {
+        return Err("设备库目标冲突".into());
+    }
+    models::validate(&details.models, &doc.protocols)?;
+    Ok((rules, details))
 }
 
 pub fn validate_library(bytes: &[u8]) -> Result<usize> {
-    parse(bytes).map(|rules| rules.len())
+    parse(bytes).map(|(rules, details)| rules.len() + details.models.len())
+}
+
+// A partial profile document is useful for layout validation. Only a complete
+// snapshot may advance the persistent version floor.
+pub(crate) fn validate_snapshot(bytes: &[u8]) -> Result<usize> {
+    let (rules, details) = parse(bytes)?;
+    if details.models.is_empty() {
+        return Err("设备库缺少基础型号".into());
+    }
+    Ok(rules.len() + details.models.len())
 }
 
 struct Catalog {
+    details: Details,
+    sessions: BTreeMap<String, transaction::Session>,
     rules: Vec<Rule>,
     disabled: BTreeSet<String>,
     cache: BTreeMap<String, (Instant, Device)>,
@@ -72,8 +165,11 @@ impl Catalog {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
             Err(e) => return Err(e.to_string()),
         };
+        let (rules, details) = parse(BUNDLED)?;
         Ok(Self {
-            rules: parse(BUNDLED)?,
+            rules,
+            details,
+            sessions: BTreeMap::new(),
             disabled,
             cache: BTreeMap::new(),
             attempted: BTreeMap::new(),
@@ -109,17 +205,67 @@ fn locked<T>(f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
 
 /// Called only by the authenticated update path, never by a profile import.
 pub fn activate_library(bytes: &[u8]) -> Result<usize> {
-    let parsed = parse(bytes)?;
-    let n = locked(|lib| {
-        lib.rules = parsed;
-        lib.cache.clear();
-        lib.attempted.clear();
-        Ok(lib.rules.len())
+    let (parsed, details) = parse(bytes)?;
+    if details.models.is_empty() {
+        return Err("设备库缺少基础型号".into());
+    }
+    let n = with_state(|state| {
+        let owned = state.records.iter().map(|r| r.profile.ids()).collect();
+        locked(|lib| {
+            models::activate(&details.models, &owned);
+            lib.details = details;
+            lib.rules = parsed;
+            lib.sessions.clear();
+            lib.cache.clear();
+            lib.attempted.clear();
+            Ok(lib.rules.len() + lib.details.models.len())
+        })
     })?;
     super::super::notify_change();
     Ok(n)
 }
 
+pub(super) fn info() -> Result<Value> {
+    let owned = personal()?;
+    locked(|lib| {
+        let mut info = lib.details.meta.clone();
+        let mut rows = Vec::with_capacity(lib.rules.len() + lib.details.models.len());
+        for r in &lib.rules {
+            let (v, p) = r.profile.ids();
+            rows.push(json!({
+                "name":r.profile.name,"product":format!("{v:04X}:{p:04X}"),"id":r.id,
+                "release":format!("{:04X}",r.release),"enabled":!lib.disabled.contains(&r.id),
+                "personal":owned.contains(&(v,p)), "issue":r.review.as_ref().map(|a|a.issue),
+                "query":r.profile.layout().has_query()
+            }));
+        }
+        let mut bindings: Vec<_> = lib.details.models.iter().collect();
+        bindings.sort_by_key(|(_, b)| (b.generic_name(), &b.name));
+        for (pair, b) in bindings {
+            rows.push(json!({
+                "name":b.name,"product":b.product,"engine":b.engine(),"personal":owned.contains(pair)
+            }));
+        }
+        info["rows"] = Value::Array(rows);
+        Ok(info)
+    })
+}
+
+pub(super) fn next_due(fallback: Instant) -> Instant {
+    locked(|lib| {
+        Ok(lib
+            .rules
+            .iter()
+            .filter_map(|r| {
+                lib.attempted
+                    .get(&r.id)
+                    .map(|at| *at + Duration::from_secs(r.profile.interval_sec.into()))
+            })
+            .filter(|due| *due > Instant::now())
+            .fold(fallback, Instant::min))
+    })
+    .unwrap_or(fallback)
+}
 pub(super) fn list() -> Result<Value> {
     locked(|lib| Ok(lib.list()))
 }
@@ -144,6 +290,7 @@ pub(super) fn toggle(data: &Value) -> Result<Value> {
         lib.disabled = disabled;
         lib.cache.remove(id);
         lib.attempted.remove(id);
+        lib.sessions.remove(id);
         Ok(lib.list())
     })?;
     super::super::notify_change();
@@ -164,6 +311,9 @@ pub(super) fn enabled() -> Vec<Rule> {
         return Vec::new();
     };
     locked(|lib| {
+        lib.sessions.retain(|_, s| {
+            !owned.contains(&s.product()) && !super::super::ignored(s.product().0, s.product().1)
+        });
         Ok(lib
             .rules
             .iter()
@@ -179,12 +329,41 @@ pub(super) fn enabled() -> Vec<Rule> {
     .unwrap_or_default()
 }
 
+pub(super) fn invalidate(pair: Product) {
+    let _ = locked(|lib| {
+        lib.sessions.retain(|_, s| s.product() != pair);
+        Ok(())
+    });
+}
+
+// Called with STATE held. Keep the same lock order as activate_library.
+pub(super) fn reconcile(records: &[Record]) {
+    let owned: BTreeSet<_> = records.iter().map(|r| r.profile.ids()).collect();
+    let _ = locked(|lib| {
+        models::activate(&lib.details.models, &owned);
+        for rule in &lib.rules {
+            if owned.contains(&rule.profile.ids()) {
+                lib.cache.remove(&rule.id);
+                lib.attempted.remove(&rule.id);
+                lib.sessions.remove(&rule.id);
+            }
+        }
+        Ok(())
+    });
+}
+
 pub(super) fn available(rule: &Rule) -> bool {
     personal().is_ok_and(|owned| !owned.contains(&rule.profile.ids()))
         && locked(|lib| Ok(lib.active(rule))).unwrap_or(false)
 }
 
-pub(super) fn read(api: &HidApi, rule: &Rule, deadline: Instant) -> Result<Device> {
+pub(super) fn read(
+    api: &HidApi,
+    rule: &Rule,
+    deadline: Instant,
+    background: bool,
+) -> Result<Device> {
+    let old = locked(|lib| Ok(lib.sessions.remove(&rule.id)))?;
     let p = &rule.profile;
     let mut seen = BTreeSet::new();
     if candidates(api)
@@ -208,10 +387,24 @@ pub(super) fn read(api: &HidApi, rule: &Rule, deadline: Instant) -> Result<Devic
     {
         return Err("设备型号、版本或规则状态已变化".into());
     }
+    if background && p.layout().session_polls().is_some() {
+        let (device, next) =
+            p.session_round((&rule.id, || available(rule)), api, c, &d, deadline, old)?;
+        if let Some(session) = next {
+            locked(|lib| {
+                if lib.active(rule) {
+                    lib.sessions.insert(rule.id.clone(), session);
+                }
+                Ok(())
+            })?;
+        }
+        return Ok(device);
+    }
+    drop(old);
     p.collect(&rule.id, api, c, &d, deadline, || available(rule))
 }
 
-// Do not open absent products, issue vendor writes or publish a library rule
+// Do not open absent products or publish a library rule
 // before its first valid reply. Misses never create phantom offline devices.
 pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Instant) {
     let present: BTreeSet<_> = candidates(api)
@@ -225,6 +418,7 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
             if !present.contains(&(pair, r.release)) {
                 lib.cache.remove(&r.id);
                 lib.attempted.remove(&r.id);
+                lib.sessions.remove(&r.id);
                 continue;
             }
             let time = lib.attempted.get(&r.id).copied();
@@ -243,7 +437,7 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
         let result = if assistant::has_standard_battery(api, rule.profile.ids()) {
             None
         } else {
-            read(api, rule, deadline).ok()
+            read(api, rule, deadline, true).ok()
         };
         let _ = locked(|lib| {
             if lib.active(rule) {
@@ -254,6 +448,7 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
                     lib.cache.insert(rule.id.clone(), (started, device));
                 } else {
                     lib.cache.remove(&rule.id);
+                    lib.sessions.remove(&rule.id);
                 }
             }
             Ok(())
@@ -299,6 +494,30 @@ mod tests {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
     }
     #[test]
+    fn signed_extensions_cannot_retarget_or_remove_native_bindings() {
+        let mut d: Value = serde_json::from_slice(BUNDLED).unwrap();
+        let n = validate_snapshot(BUNDLED).unwrap();
+        assert!(n >= 671);
+        assert!(validate_snapshot(&doc(json!([]))).is_err());
+        let mut damaged = d.clone();
+        damaged["rules"].as_array_mut().unwrap().remove(0);
+        assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
+        let mut damaged = d.clone();
+        damaged["protocols"]["King"]["request"][0] = json!(0);
+        assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
+        let rows = d["rules"].as_array_mut().unwrap();
+        rows.push(
+            json!({"product":"342D:BEEF","name":"Fixture","driver":{"type":"Sonix","interface":2}}),
+        );
+        assert_eq!(
+            validate_snapshot(&d.to_string().into_bytes()).unwrap(),
+            n + 1
+        );
+        d["rules"][n]["product"] = json!("1234:BEEF");
+        assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
+    }
+
+    #[test]
     fn empty_library_and_exact_targets() {
         validate_library(BUNDLED).unwrap();
         assert_eq!(validate_library(&doc(json!([]))).unwrap(), 0);
@@ -313,11 +532,13 @@ mod tests {
     }
     #[test]
     fn disabled_rules_and_replaced_revisions_cannot_publish_stale_results() {
-        let mut rules = parse(&doc(json!([rule()]))).unwrap();
+        let (mut rules, _) = parse(&doc(json!([rule()]))).unwrap();
         let previous = rules[0].clone();
         assert_eq!(previous.id, "official-test-only");
         rules[0].release += 1;
         let mut lib = Catalog {
+            details: Details::default(),
+            sessions: BTreeMap::new(),
             rules,
             disabled: BTreeSet::new(),
             cache: BTreeMap::new(),

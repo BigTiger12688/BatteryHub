@@ -2,7 +2,9 @@
 
 <p align="center"><a href="update.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/update.html">🌐 Online docs</a></p>
 
-BatteryHub updates the app and the device library independently. Installing an app update requires your confirmation. The device library contains only declarative rules for reading HID reports. Verified rules take effect immediately without reinstalling or restarting BatteryHub. The bundled [device library](../device-library/library.json) can be empty. Built-in drivers and your own custom devices will still work.
+BatteryHub updates the app and its [device library](../device-library/library.json) separately. The bundled library works offline. Verified library updates take effect without reinstalling the app. App installation still requires your confirmation.
+
+Open **Settings → Version and updates → Device library updates → Browse library** for the source, version, date and changes. Search by model, `VID:PID`, protocol or issue number. The count represents matching rules. One product can have separate receiver and cable IDs, and receivers can support several models. Bluetooth, standard battery interfaces and some dedicated drivers work outside this list.
 
 | Setting | What happens when enabled |
 | --- | --- |
@@ -44,7 +46,16 @@ The library index at `/device-library/latest.json` and its GitHub copy on the `d
 | `manifest.json.sig` | A 64-byte Ed25519 signature over the original bytes of the manifest |
 | `library.json` | Up to 2 MiB and 2,048 device rules. The version and rule count must match the manifest. |
 
-If the manifest has yet to be published, BatteryHub reports that no device library is available. Rules use the restricted read format described in [Custom devices](custom-devices.en.md). Each rule also needs a unique `id` and an exact USB `release` version. Increment `version` for every change. The allowed range is 1 to 4,294,967,295. To withdraw a faulty rule, publish a corrected library with a higher version. An empty rule list is valid. The app and device library use separate public keys.
+If no manifest is available, BatteryHub continues using the bundled library. The app and library have separate public keys.
+
+| Rule | How it works |
+| --- | --- |
+| Hardware binding | An uppercase hexadecimal `VID:PID` selects an existing protocol. The native poller keeps the same device identity and history. Fixed layouts live in `protocols`. Rust handles complex checksums, pairing, interface selection and sleep detection. |
+| Tested profile | Uses the [custom device engine](custom-devices.en.md) with an exact hardware revision, collection and report match. You can disable individual profiles. A personal rule reserves the device even when disabled, preventing duplicate queries. |
+
+Reviewed profiles can use read-only vendor queries, multiple reports, handshakes, fragmented replies, dynamic parameters and persistent sessions. Each query profile needs a unique `id`, an exact USB `release`, issue number, sample count and profile fingerprint. Follow the [device request and review process](../.github/DEVICE_REQUESTS.md) to inspect the commands and hardware observations. Importing a personal profile still requires local approval before sending commands.
+
+Increment `version` and update `updated`, `changes.zh` and `changes.en` for each publication. Ship complete snapshots that preserve the bundled hardware bindings and protocols. Independent updates can add compatible IDs for existing vendors and add, revise or withdraw profiles. Changes to bundled hardware mappings or low-level protocols require a matching app update. Release a compatible client first. Older clients reject unknown formats.
 
 BatteryHub checks the signature, length, digest, rule structure and version order. If any check fails, it never uses the downloaded content to read devices. A different signed library cannot replace an existing one with the same version number.
 

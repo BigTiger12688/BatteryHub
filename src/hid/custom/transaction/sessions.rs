@@ -26,7 +26,36 @@ impl Record {
         deadline: Instant,
         old: Option<Session>,
     ) -> Result<Device> {
-        let p = &self.profile;
+        let (d, next) = self.profile.session_round(
+            (&self.id, || self.current()),
+            api,
+            info,
+            desc,
+            deadline,
+            old,
+        )?;
+        if let Some(next) = next {
+            with_state(|s| {
+                if s.records.contains(self) {
+                    s.sessions.insert(self.id.clone(), next);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(d)
+    }
+}
+impl Profile {
+    pub(in crate::hid::custom) fn session_round(
+        &self,
+        (id, current): (&str, impl Fn() -> bool),
+        api: &HidApi,
+        info: &DeviceInfo,
+        desc: &Descriptor,
+        deadline: Instant,
+        old: Option<Session>,
+    ) -> Result<(Device, Option<Session>)> {
+        let p = self;
         let limit = p.layout().session_polls().ok_or(MISMATCH)?;
         let _guard = profile_policy::pause(p.ids())?;
         let path = info.path().to_bytes();
@@ -69,10 +98,10 @@ impl Record {
             &Capabilities::from_descriptor(desc, true),
             &mut transport,
             deadline,
-            || !blocked(info) && info.release_number() == desc.release && self.current(),
+            || !blocked(info) && info.release_number() == desc.release && current(),
             ack.as_deref().map(|a| (a, polls)),
         )?;
-        let d = p.decode_set(&self.id, &frames)?;
+        let d = p.decode_set(id, &frames)?;
         if polls + 1 < limit && d.connected && Instant::now() < deadline {
             let next = Session {
                 profile: p.clone(),
@@ -83,13 +112,8 @@ impl Record {
                 ack: frames[0].clone(),
                 device: transport.device.ok_or(MISMATCH)?,
             };
-            with_state(|s| {
-                if s.records.contains(self) {
-                    s.sessions.insert(self.id.clone(), next);
-                }
-                Ok(())
-            })?;
+            return Ok((d, Some(next)));
         }
-        Ok(d)
+        Ok((d, None))
     }
 }

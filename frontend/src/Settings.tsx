@@ -1,3 +1,4 @@
+import { LibraryBrowser } from "./Library"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
@@ -693,7 +694,10 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
                 : updateHint(library, true)
           }
         >
-          {checkButton("checkLibrary")}
+          <div className="flex flex-wrap gap-2">
+            <LibraryBrowser version={active?.version} demo={snap.demo} />
+            {checkButton("checkLibrary")}
+          </div>
         </Row>
         {info?.cacheError && <Feedback message={localizeMessage(info.cacheError)} />}
         {library?.state === "available" && (

@@ -12,20 +12,9 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     ) || (vid == 0x2DC8 && (pid == 0x2028 || eightbitdo(pid).is_some()))
 }
 
-fn eightbitdo(pid: u16) -> Option<&'static str> {
-    Some(match pid {
-        0x310B | 0x6012 | 0x6013 => "8BitDo Ultimate 2 Wireless",
-        0x202E | 0x202F => "8BitDo Ultimate 3-mode",
-        0x301A | 0x301B | 0x310A => "8BitDo Ultimate 2C Wireless",
-        0x3012 | 0x3013 | 0x3109 => "8BitDo Ultimate 2.4G",
-        0x6007 => "8BitDo Ultimate Bluetooth",
-        0x6009 => "8BitDo Pro 3",
-        0x6003 | 0x6006 => "8BitDo Pro 2",
-        0x6001 | 0x6101 => "8BitDo SN30 Pro",
-        0x6000 | 0x6100 => "8BitDo SF30 Pro",
-        0x3106 => "8BitDo controller",
-        _ => return None,
-    })
+fn eightbitdo(pid: u16) -> Option<String> {
+    let b = super::models::lookup(0x2DC8, pid)?;
+    (b.driver == super::models::Driver::EightBitDo).then(|| b.name.clone())
 }
 
 fn switch(r: &[u8]) -> Option<(Reading, &'static str)> {
@@ -172,7 +161,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 }
                 let name = eightbitdo(pid)?;
                 let (reading, wired) = vendor(&open()?)?;
-                return Some(reading.device(key, name, "gamepad", wired));
+                return Some(reading.device(key, &name, "gamepad", wired));
             }
             if !matches!(usage, (1, 4 | 5)) || input < 15 {
                 return None;
@@ -190,7 +179,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 let _ = device.get_feature_report(&mut prime);
             }
             let value = read_until(&device, 600, |r| dinput(pid, r))?;
-            let mut d = value.device(key, name, "gamepad", false);
+            let mut d = value.device(key, &name, "gamepad", false);
             d.via = if matches!(info.bus_type(), BusType::Bluetooth) {
                 "Bluetooth"
             } else {

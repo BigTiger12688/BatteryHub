@@ -7,55 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const SONIX: &[(u16, u16, i32)] = &[
-    (0x05AC, 0x024F, 3),
-    (0x0C45, 0xFEFE, 3),
-    (0x0C45, 0xFDFD, 3),
-    (0x342D, 0xE479, -1),
-    (0x342D, 0xE411, 1),
-    (0x342D, 0xE489, 2),
-    (0x342D, 0xE485, -1),
-    (0x342D, 0xE4BC, -1),
-    (0x342D, 0xE4C2, -1),
-    (0x342D, 0xE407, -1),
-    (0x388D, 0x0003, -1),
-    (0x0DB0, 0x0CA0, -1),
-    (0x36B0, 0x30BD, -1),
-    (0x342D, 0xE51A, -1),
-    (0x342D, 0xE487, -1),
-    (0x342D, 0xE537, -1),
-    (0x19F5, 0x3245, -1),
-    (0x362D, 0xD028, -1),
-    (0x362D, 0xD030, -1),
-    (0x362D, 0xD101, -1),
-    (0x342D, 0xE49F, -1),
-    (0x0DB0, 0x8A8F, -1),
-    (0x373B, 0x111F, -1),
-    (0x55D4, 0x0664, -1),
-    (0xFFFE, 0x003D, -1),
-    (0xFFFE, 0x0047, -1),
-    (0x373B, 0x1053, -1),
-    (0x6D66, 0x8888, -1),
-    (0x373B, 0x1151, -1),
-    (0x373B, 0x1193, -1),
-    (0x373B, 0x11FF, -1),
-    (0x6D66, 0x8572, -1),
-    (0x36B0, 0x3122, -1),
-    (0x342D, 0xE4C5, -1),
-    (0x342D, 0xE471, -1),
-    (0x19F5, 0x32F5, -1),
-    (0x36B0, 0x3035, -1),
-    (0x36B0, 0x3005, -1),
-    (0x342D, 0xEA80, -1),
-    (0x36B0, 0x2003, -1),
-    (0x362D, 0xD107, -1),
-    (0x388D, 2, 2), // Lofree Flow2 receiver with custom firmware
-];
-
 fn sonix_interface(vid: u16, pid: u16) -> Option<i32> {
-    SONIX
-        .iter()
-        .find_map(|&(v, p, i)| ((v, p) == (vid, pid)).then_some(i))
+    if let super::models::Driver::Sonix { interface } = super::models::lookup(vid, pid)?.driver {
+        Some(interface)
+    } else {
+        None
+    }
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
@@ -524,7 +481,7 @@ mod tests {
     }
     #[test]
     fn flow2_needs_custom_signature() {
-        assert!(SONIX.len() > 40);
+        assert_eq!(sonix_interface(0x388D, 2), Some(2));
         let mut r = [0; 32];
         r[..4].copy_from_slice(&[32, 1, 0, 64]);
         assert!(sonix_reply(&r, true).is_none());

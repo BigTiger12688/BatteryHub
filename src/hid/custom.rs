@@ -27,7 +27,8 @@ mod portable;
 pub(crate) mod sequence;
 mod support_trial;
 mod transaction;
-pub use catalog::{activate_library, validate_library};
+pub use catalog::validate_library;
+pub(crate) use catalog::{activate_library, validate_snapshot};
 use layout::{Battery, Connection, Flag};
 use transaction::{ExtraReport, Query};
 
@@ -920,6 +921,7 @@ impl Sampling {
             s.sessions.retain(|_, session| session.product() != pair);
             Ok(())
         })?;
+        catalog::invalidate(pair);
         *SAMPLING.lock().map_err(|_| "配置暂不可用")? = Some(pair);
         Ok(Self)
     }
@@ -970,6 +972,7 @@ fn bounded_for<T: Send + 'static>(
 // Wake up for the nearest due rule. A fixed three-second tick would turn
 // a five-second interval into six seconds. Keep discovery on its own cadence.
 pub fn next_due(fallback: Instant) -> Instant {
+    let fallback = catalog::next_due(fallback);
     with_state(|s| {
         Ok(s.records
             .iter()
@@ -1053,6 +1056,7 @@ pub fn poll() -> Vec<Device> {
 pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
         "lab" => lab::run(data),
+        "libraryInfo" => catalog::info(),
         "official" => catalog::list(),
         "toggleOfficial" => catalog::toggle(&data),
         "export" => with_state(|s| {
@@ -1096,7 +1100,11 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             Ok(json!(d))
         }
         "save" | "personalize" | "delete" | "toggle" => {
-            let result = with_state(|s| s.apply(action, &data, persist))?;
+            let result = with_state(|s| {
+                let value = s.apply(action, &data, persist)?;
+                catalog::reconcile(&s.records);
+                Ok(value)
+            })?;
             super::notify_change();
             Ok(result)
         }

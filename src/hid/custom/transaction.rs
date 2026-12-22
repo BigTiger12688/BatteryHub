@@ -755,6 +755,13 @@ mod tests {
         let lab = invoke("cycleLab", json!({})).unwrap();
         let spec = crate::assist::cycle_client::solve_session(&lab);
         let p = profile(&spec.to_string());
+        let mut doc =
+            json!({"schema":1,"version":1,"rules":[{"id":"session","release":257,"profile":p}]});
+        assert!(catalog::parse(&serde_json::to_vec(&doc).unwrap()).is_err());
+        doc["rules"][0]["review"] =
+            json!({"issue":42,"samples":4,"fingerprint":support_trial::fingerprint(&p).unwrap()});
+        let (mut rules, _) = catalog::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let p = rules.remove(0).profile;
         for sample in lab["samples"].as_array().unwrap() {
             let rows = sample["rows"].as_array().unwrap();
             let id = |n: usize| rows[n][3][0].as_u64().unwrap() as u8;
@@ -1187,7 +1194,7 @@ mod tests {
         assert!(io.sends.is_empty());
     }
     #[test]
-    fn command_requires_exact_review_and_never_comes_from_library_or_import_consent() {
+    fn command_requires_exact_review_and_cannot_use_unsigned_import_consent() {
         let v = queried();
         let p = profile(&v.to_string());
         let mut data = json!({"profile":v,"confirm":true});

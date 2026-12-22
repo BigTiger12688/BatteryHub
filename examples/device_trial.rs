@@ -1,7 +1,8 @@
 //! Prepare standard support profiles or stage a reviewed library file, offline.
-use batteryhub::hid::custom::{command, validate_library};
+use batteryhub::hid::custom::{command, portable_profile, validate_library};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{env, fs, io::Write, path::PathBuf};
 
 #[derive(Deserialize)]
@@ -107,16 +108,6 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
         || candidate["fingerprint"] != report.fingerprint
     {
         return Err("Wrong issue, profile fingerprint or device".into());
-    }
-    if src.get("query").is_some()
-        || src["reports"]
-            .as_array()
-            .is_some_and(|rs| rs.iter().any(|r| r.get("query").is_some()))
-    {
-        return Err(
-            "Vendor queries require manual Rust review and explicit consent. Library rule refused."
-                .into(),
-        );
     }
     let Some(release @ 1..=65534) = report.samples.first().and_then(|s| s.release) else {
         return Err("No valid hardware release".into());
@@ -238,32 +229,91 @@ fn stage(issue: u32, candidate: &Value, report: &Report, base: &[u8]) -> Result<
         ids(p).replace(':', "-").to_lowercase(),
         release
     );
+    let name = p["name"].as_str().ok_or("Missing name")?;
+    doc["updated"] = json!(chrono::Utc::now().date_naive().to_string());
+    doc["changes"] = json!({"zh":format!("新增 {name} · {} · #{issue}",ids(p)),
+        "en":format!("Added {name} · {} · #{issue}",ids(p))});
+    let formatted = portable_profile(&json!({"profile":p}))?;
+    let profile: Value =
+        serde_json::from_str(formatted["json"].as_str().ok_or("Profile export failed")?)
+            .map_err(|e| e.to_string())?;
     doc["rules"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"id":id,"release":release,"profile":p}));
-    let output = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+        .push(json!({"id":id,"release":release,"profile":profile,
+        "review":{"issue":issue,"samples":report.samples.len(),"fingerprint":report.fingerprint}}));
+    let output = encode(&doc);
     validate_library(&output)?;
     Ok(output)
 }
 
+// One hardware ID or profile per line keeps review diffs independent of library size.
+fn encode(doc: &Value) -> Vec<u8> {
+    let fields = doc
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(key, value)| {
+            let text = match key.as_str() {
+                "protocols" => format!(
+                    "{{\n{}\n  }}",
+                    value
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .map(|(name, wire)| format!("    {}: {wire}", json!(name)))
+                        .collect::<Vec<_>>()
+                        .join(",\n")
+                ),
+                "rules" => format!(
+                    "[\n{}\n  ]",
+                    value
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|r| format!("    {r}"))
+                        .collect::<Vec<_>>()
+                        .join(",\n")
+                ),
+                _ => value.to_string(),
+            };
+            format!("  {}: {text}", json!(key))
+        })
+        .collect::<Vec<_>>();
+    format!("{{\n{}\n}}\n", fields.join(",\n")).into_bytes()
+}
+
+// Bind approval to the exact staged library AND the individual test observations.
+// Raw feedback is never exported to the public library.
+fn approval(bytes: &[u8], feedback: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(Sha256::digest(bytes));
+    h.update(Sha256::digest(feedback));
+    format!("{:x}", h.finalize())
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     if !matches!(
         (args.first().map(String::as_str), args.len()),
-        (Some("prepare"), 3) | (Some("stage"), 4)
+        (Some("prepare"), 3) | (Some("stage"), 4) | (Some("include"), 5)
     ) {
-        return Err("prepare ISSUE PROFILE.json | stage ISSUE PROFILE.json REPORT.json".into());
+        return Err("prepare ISSUE PROFILE.json | stage ISSUE PROFILE.json REPORT.json | include ISSUE PROFILE.json REPORT.json REVIEW_SHA256".into());
     }
     let issue = args[1].parse::<std::num::NonZeroU32>()?.get();
     let profile = fs::read_to_string(&args[2])?;
     let checked = command("trialProfile", json!({"json":profile}))?;
     let hash = checked["fingerprint"].as_str().unwrap();
     let folder = PathBuf::from("target/device-trials");
+    let library = PathBuf::from("device-library/library.json");
+    let mut review = None;
     let (name, bytes) = if args[0] == "prepare" {
         (
             format!("BatteryHub-{issue}-{}.json", &hash[..16]),
-            serde_json::to_vec(&checked["profile"])?,
+            portable_profile(&json!({"profile":checked["profile"]}))?["json"]
+                .as_str()
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
         )
     } else {
         let input = fs::read_to_string(&args[3])?;
@@ -273,13 +323,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|s| s.strip_suffix("```"))
             .unwrap_or(raw);
         let report: Report = serde_json::from_str(data)?;
-        let out = stage(
-            issue,
-            &checked,
-            &report,
-            &fs::read("device-library/library.json")?,
-        )?;
-        (format!("library-{issue}-{}.json", &hash[..16]), out)
+        let base = fs::read(&library)?;
+        let out = stage(issue, &checked, &report, &base)?;
+        let digest = approval(&out, input.as_bytes());
+        let path = folder.join(format!("library-{issue}-{digest}.json"));
+        if args[0] == "include" {
+            if args[4] != digest || fs::read(&path)? != out || fs::read(&library)? != base {
+                return Err("Review is stale. Stage again and inspect the diff.".into());
+            }
+            let temp = library.with_extension(format!("{}.tmp", std::process::id()));
+            let mut f = fs::File::create_new(&temp)?;
+            f.write_all(&out)?;
+            f.sync_all()?;
+            drop(f);
+            fs::rename(temp, library)?;
+            println!("Included issue #{issue} locally. Inspect git diff before committing.");
+            return Ok(());
+        }
+        println!(
+            "Issue #{issue} · {} samples · release {:04X}",
+            report.samples.len(),
+            report.samples[0].release.unwrap()
+        );
+        let doc: Value = serde_json::from_slice(&out)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(doc["rules"].as_array().unwrap().last().unwrap())?
+        );
+        review = Some(digest);
+        (
+            path.file_name().unwrap().to_string_lossy().into_owned(),
+            out,
+        )
     };
     fs::create_dir_all(&folder)?;
     let path = folder.join(name);
@@ -287,6 +362,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fs::File::create_new(&path)?.write_all(&bytes)?;
     } else if fs::read(&path)? != bytes {
         return Err("Output already exists with different contents. Review it first.".into());
+    }
+    if let Some(digest) = review {
+        println!("Review SHA256 {digest}")
     }
     println!(
         "{} · {} · SHA256 {hash}",
@@ -351,6 +429,28 @@ mod tests {
         let states = json!({"scale":"state","states":[{"label":"low"}]});
         assert!(!check_level(&states, "Low", "high"));
         assert!(check_level(&states, "Low", "low"));
+    }
+
+    #[test]
+    fn stage_a_query_and_bind_review_to_each_observation() {
+        let mut p: Value =
+            serde_json::from_str(include_str!("../docs/custom-device.example.json")).unwrap();
+        p["source"]["query"] = json!({"type":"output","bytes":[8,9,1,2]});
+        let candidate = command("trialProfile", json!({"json":p.to_string()})).unwrap();
+        let sample = |v: &str, c: bool| json!({"reference":v,"release":258,"verdict":"match","cells":[{"online":true,"value":v,"charging":c}]});
+        let r:Report=serde_json::from_value(json!({"trial":1,"issue":3,"version":"dev","device":"1234:ABCD","fingerprint":candidate["fingerprint"],"samples":[sample("72%",true),sample("76%",false)]})).unwrap();
+        let base = include_bytes!("../device-library/library.json");
+        let bytes = stage(3, &candidate, &r, base).unwrap();
+        assert_eq!(
+            validate_library(&bytes).unwrap(),
+            validate_library(base).unwrap() + 1
+        );
+        assert_ne!(approval(&bytes, b"first"), approval(&bytes, b"changed"));
+        assert_ne!(approval(&bytes, b"first"), approval(base, b"first"));
+        let mut altered: Value = serde_json::from_slice(&bytes).unwrap();
+        altered["rules"].as_array_mut().unwrap().last_mut().unwrap()["profile"]["name"] =
+            json!("edited");
+        assert!(validate_library(&encode(&altered)).is_err());
     }
 
     #[test]

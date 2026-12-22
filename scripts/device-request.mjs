@@ -59,7 +59,8 @@ export function parse(body) {
     if (sizes.some(n => n>65535)) continue
     layouts.push({iface:index==="?"?-1:Number(index),page:parseInt(p,16),usage:parseInt(u,16),sizes})
   }
-  return {key,vid,pid,layouts,type,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
+  const release = revisions.length === 1 && !ambiguous ? parseInt(revisions[0].slice(-4),16) : undefined
+  return {key,vid,pid,layouts,release,type,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
 }
 
 // Use only the fixed choices in the issue form. Free text never enters the reply.
@@ -79,12 +80,26 @@ export function classify(body) {
   return {...protocol(body), ...preferences(body)}
 }
 
+// Match reviewed profiles by hardware revision and collection before proposing
+// a native binding. A shared VID:PID by itself is not evidence of support.
+export function libraryStatus(data, rules) {
+  const hex = value => typeof value === "number" ? value : parseInt(value,16)
+  const matches = rules.filter(({profile}) => profile &&
+    hex(profile.source.vid) === data.vid && hex(profile.source.pid) === data.pid)
+  if (!matches.length) return null
+  return matches.some(({profile:{source:s},release}) => release === data.release &&
+    data.layouts.some(c => c.page === hex(s.usagePage) && c.usage === hex(s.usage) &&
+      c.sizes[s.type === "input" ? 0 : 2] === s.length)) ? "listed" : "needs-review"
+}
+
 function protocol(body) {
   const data = parse(body)
   const {key, vid, pid, layouts, bluetooth, incomplete} = data
   if (bluetooth) return {key:"",status:"bluetooth",drivers:[]}
   if (!key || !layouts.length) return {key,status:"needs-info",drivers:[]}
   if (data.ambiguous) return {key,status:"needs-review",drivers:[]}
+  const status = libraryStatus(data, JSON.parse(readFileSync("device-library/library.json","utf8")).rules)
+  if (status) return {key,status,drivers:[]}
   const result = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
     input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
   }))
@@ -109,7 +124,7 @@ export function candidatePatch(body) {
   const id=key.split(":").map(v=>"0x"+v).join(", ")
   const driver=drivers[0]
   const {iface,page,sizes}=parse(body).layouts.find(c=>candidate(driver,c))
-  const file=driver==="SONiX" ? "src/hid/boards.rs" : "src/hid/receivers.rs"
+  const file=driver==="SONiX" ? "device-library/library.json" : "src/hid/receivers.rs"
   const lines=readFileSync(file,"utf8").split(/\r?\n/)
   const diff=["--- a/"+file,"+++ b/"+file]
   let added=0
@@ -122,7 +137,10 @@ export function candidatePatch(body) {
     added+=extra.length
   }
   if (driver==="SONiX") {
-    before("    (0x05AC, 0x024F, 3),",["    ("+id+", "+iface+"), // hardware verification pending"])
+    const row = {driver:{interface:iface,type:"Sonix"},name:"SONiX",product:key}
+    const anchor = lines.find(line=>line.includes('"product":') && JSON.parse(line.trim().replace(/,$/,"")).product>key)
+    if (!anchor) throw Error("Check library insertion point")
+    before(anchor,["    "+JSON.stringify(row)+","])
   } else {
     before("            | (0x38A6, 1)",["            | ("+id+")"])
     before("        (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2))",[

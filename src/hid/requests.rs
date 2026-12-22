@@ -190,10 +190,7 @@ pub fn request_match(
     let mut families = BTreeSet::new();
     for c in layouts {
         let usage = (c.page, c.usage);
-        if usage == (0xff60, 0x61)
-            && c.sizes == (33, 33, 0)
-            && super::boards::SONIX.iter().any(|row| row.0 == vid)
-        {
+        if usage == (0xff60, 0x61) && c.sizes == (33, 33, 0) && super::models::sonix_vendor(vid) {
             tables.insert("SONiX");
         }
         if matches!(usage, (0xff02 | 0xff04, 2))

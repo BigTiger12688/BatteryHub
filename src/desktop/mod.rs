@@ -367,7 +367,7 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         if state.guard().demo {
             match action.as_str() {
                 "list" | "official" | "candidates" => return Ok(json!([])),
-                "validate" | "portable" | "preview" | "lab" => {}
+                "libraryInfo" | "validate" | "portable" | "preview" | "lab" => {}
                 _ => return Err("演示模式不访问硬件或写入配置".into()),
             }
         }

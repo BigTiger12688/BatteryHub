@@ -1,7 +1,7 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
-import {classify, parse, candidatePatch, triage, response} from "./device-request.mjs"
+import {libraryStatus, classify, parse, candidatePatch, triage, response} from "./device-request.mjs"
 
 const keyboard = "if0 0001:0006 9/2/0"
 const sonix = "if2 FF60:0061 33/33/0"
@@ -18,6 +18,16 @@ test("new and upstream device reports, unknown lengths and ambiguous IDs",()=>{
   assert.equal(classify("VID:PID 342D:BEEF\nif? FF60:0061 ?").status,"needs-info")
   assert.equal(classify(body("342D:BEEF",sonix+"\nVID:PID 1234:ABCD")).status,"needs-info")
   assert.equal(classify(body("342D:BEEF",sonix,"Bluetooth")).status,"bluetooth")
+})
+test("reviewed library profiles require the same revision, usage and report type",()=>{
+  const rules=[{release:0xA001,profile:{source:{type:"input",vid:"342D",pid:"BEEF",usagePage:"FF60",usage:"0061",length:33}}}]
+  const data=parse(body("342D:BEEF",sonix+"\nHID release: A001"))
+  assert.equal(libraryStatus(data,rules),"listed")
+  assert.equal(libraryStatus({...data,release:0xA002},rules),"needs-review")
+  assert.equal(libraryStatus({...data,release:undefined},rules),"needs-review")
+  rules[0].profile.source.type="feature"
+  assert.equal(libraryStatus(data,rules),"needs-review")
+  assert.equal(libraryStatus({...data,pid:1},rules),null)
 })
 test("classifier uses actual lookup tables, vendor rules and transport exclusions",()=>{
   for(const [id,layout,want] of [

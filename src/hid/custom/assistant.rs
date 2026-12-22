@@ -288,7 +288,7 @@ fn auto(api: &HidApi, inventory: &Inventory, deadline: Instant) -> Result<Value>
         };
         return Ok(json!({"matched":false,"reason":reason}));
     };
-    let d = catalog::read(api, rule, deadline)?;
+    let d = catalog::read(api, rule, deadline, false)?;
     let mut result = reading_json(&d);
     result["matched"] = json!(true);
     result["id"] = json!(rule.id);
@@ -758,6 +758,7 @@ mod tests {
     fn exact_official_binding_needs_the_release_type_and_shape() {
         let mut rule = catalog::Rule {
             id: "official-test".into(),
+            review: None,
             release: 256,
             profile: sample().profile,
         };

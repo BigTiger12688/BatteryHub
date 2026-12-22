@@ -4,28 +4,13 @@
 use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, WIRELESS, lengths, product, query};
 use std::{thread, time::Duration};
 
-fn legacy_name(pid: u16) -> Option<&'static str> {
-    Some(match pid {
-        0xD032 | 0xD033 => "Keychron M3",
-        0xD035 => "Keychron M1",
-        0xD036 | 0xD03E => "Keychron M3 mini",
-        0xD03B => "Keychron M2",
-        0xD03D => "Keychron M2 mini",
-        0xD03F => "Keychron M6",
-        0xD044 => "Keychron M7",
-        _ => return None,
-    })
+fn legacy_name(pid: u16) -> Option<String> {
+    let b = super::models::lookup(0x3434, pid)?;
+    (b.driver == super::models::Driver::KeychronMouse).then(|| b.name.clone())
 }
-
-fn keyboard_name(pid: u16) -> Option<&'static str> {
-    Some(match pid {
-        // Keychron/qmk_firmware, wireless_playground, q10_max/{ansi,iso}_encoder/info.json
-        0x08A0 | 0x08A1 => "Keychron Q10 Max",
-        0x0A50..=0x0A58 => "Keychron K5 Max",
-        0x0A80..=0x0A85 => "Keychron K8 Max",
-        0x1260 => "Keychron Q6 Ultra 8K",
-        _ => return None,
-    })
+fn keyboard_name(pid: u16) -> Option<String> {
+    let b = super::models::lookup(0x3434, pid)?;
+    (b.driver == super::models::Driver::KeychronKeyboard).then(|| b.name.clone())
 }
 
 pub(super) fn known(pid: u16) -> bool {
@@ -187,7 +172,7 @@ fn legacy(info: &DeviceInfo, pid: u16, size: u16) -> Option<Device> {
             let id = if wired { pid } else { model };
             return Some(value.device(
                 format!("keychron:{id:04X}"),
-                legacy_name(id).unwrap_or("Keychron mouse"),
+                legacy_name(id).as_deref().unwrap_or("Keychron mouse"),
                 "mouse",
                 wired,
             ));
@@ -317,7 +302,8 @@ fn raw_result(
     if nape {
         return Some(reading?.device("keychron:nape".into(), "Keychron Nape Pro", "mouse", wired));
     }
-    let name = keyboard_name(id).unwrap_or({
+    let model = keyboard_name(id);
+    let name = model.as_deref().unwrap_or({
         if wired && !product.is_empty() {
             product
         } else {
@@ -465,7 +451,7 @@ mod tests {
     #[test]
     fn identify_q10_max_on_link() {
         let id = slots(&[0x34, 0x34, 0xA0, 8, 1], 1, false).next().unwrap();
-        assert_eq!(keyboard_name(id), Some("Keychron Q10 Max"));
+        assert_eq!(keyboard_name(id).as_deref(), Some("Keychron Q10 Max"));
         assert_eq!(
             qmk(&[0xA4, 72, 0xA0, 0x0F, 0, 4, 0]),
             Some(Reading {

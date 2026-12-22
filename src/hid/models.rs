@@ -1,0 +1,213 @@
+//! Hardware bindings reuse the native pollers (and therefore their keys,
+//! transport arbitration and sleep handling). No second polling loop.
+use super::{Reading, mice::Protocol, vgn::Family};
+use serde::{Deserialize, Deserializer};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock, RwLock},
+};
+
+type Pair = (u16, u16);
+type Index = BTreeMap<Pair, Arc<Binding>>;
+pub(super) type Protocols = BTreeMap<Family, Wire>;
+
+fn pair(s: &str) -> Option<Pair> {
+    let (a, b) = s.split_once(':')?;
+    let p = (
+        u16::from_str_radix(a, 16).ok()?,
+        u16::from_str_radix(b, 16).ok()?,
+    );
+    (format!("{:04X}:{:04X}", p.0, p.1) == s).then_some(p)
+}
+fn hex_pair<'de, D: Deserializer<'de>>(d: D) -> Result<Pair, D::Error> {
+    pair(&String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("expected XXXX:XXXX"))
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub(super) enum Driver {
+    Vgn {
+        family: Family,
+        receiver: bool,
+    },
+    Mouse {
+        protocol: Protocol,
+        #[serde(deserialize_with = "hex_pair")]
+        canonical: Pair,
+        wired: bool,
+    },
+    Sonix {
+        interface: i32,
+    },
+    KeychronMouse,
+    KeychronKeyboard,
+    EightBitDo,
+    Logitech,
+    RazerMouse,
+    RazerKeyboard,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Binding {
+    pub product: String,
+    pub name: String,
+    pub driver: Driver,
+}
+impl Binding {
+    pub fn ids(&self) -> Result<Pair, String> {
+        pair(&self.product)
+            .filter(|&(v, p)| !matches!(v, 0 | 65535) && !matches!(p, 0 | 65535))
+            .ok_or_else(|| format!("无效的硬件 ID {}", self.product))
+    }
+    pub fn generic_name(&self) -> bool {
+        matches!(
+            self.driver,
+            Driver::Logitech | Driver::Sonix { .. } | Driver::RazerMouse | Driver::RazerKeyboard
+        )
+    }
+    pub fn engine(&self) -> String {
+        match self.driver {
+            Driver::Mouse { protocol, .. } => format!("{protocol:?}"),
+            Driver::Vgn { family, .. } => format!("{family:?}"),
+            Driver::Sonix { .. } => "SONiX".into(),
+            other => format!("{other:?}"),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Wire {
+    #[serde(deserialize_with = "hex_pair")]
+    pub collection: Pair,
+    pub request: Vec<u8>,
+    frames: Vec<Frame>,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    length: u8,
+    percent: u8,
+    mask: u8,
+    when: Vec<Test>,
+    charging: Vec<Test>,
+}
+/// [offset, value], [offset, min, max], or [offset, min, max, mask].
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+enum Test {
+    Equal(u8, u8),
+    Range(u8, u8, u8),
+    Mask(u8, u8, u8, u8),
+}
+impl Test {
+    fn matches(&self, r: &[u8]) -> bool {
+        let (i, lo, hi, mask) = match *self {
+            Self::Equal(i, v) => (i, v, v, 255),
+            Self::Range(i, a, b) => (i, a, b, 255),
+            Self::Mask(i, a, b, m) => (i, a, b, m),
+        };
+        r.get(i as usize)
+            .is_some_and(|v| (lo..=hi).contains(&(v & mask)))
+    }
+}
+impl Wire {
+    pub fn decode(&self, r: &[u8]) -> Option<Reading> {
+        let f = self
+            .frames
+            .iter()
+            .find(|f| r.len() >= usize::from(f.length) && f.when.iter().all(|t| t.matches(r)))?;
+        Reading::new(
+            *r.get(f.percent as usize)? & f.mask,
+            !f.charging.is_empty() && f.charging.iter().all(|t| t.matches(r)),
+        )
+    }
+}
+
+#[derive(Deserialize)]
+struct Embedded {
+    protocols: Protocols,
+    rules: Vec<serde_json::Value>,
+}
+// Independent of the update cache and profile preferences. Looking up a
+// product must work during validation, discovery, and offline CLI scans.
+static BASE: LazyLock<(Index, Protocols)> = LazyLock::new(|| {
+    let doc: Embedded = serde_json::from_slice(include_bytes!("../../device-library/library.json"))
+        .expect("embedded library");
+    let mut index = Index::new();
+    for row in doc.rules.into_iter().filter(|r| r.get("driver").is_some()) {
+        let b: Binding = serde_json::from_value(row).expect("embedded binding");
+        assert!(
+            index
+                .insert(b.ids().expect("hardware ID"), Arc::new(b))
+                .is_none()
+        );
+    }
+    (index, doc.protocols)
+});
+static EXTRA: RwLock<Index> = RwLock::new(Index::new());
+
+pub(super) fn wire(f: Family) -> &'static Wire {
+    &BASE.1[&f]
+}
+pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
+    BASE.0
+        .get(&(v, p))
+        .cloned()
+        .or_else(|| EXTRA.read().ok()?.get(&(v, p)).cloned())
+}
+pub(super) fn sonix_vendor(vid: u16) -> bool {
+    BASE.0
+        .range((vid, 0)..=(vid, u16::MAX))
+        .any(|(_, b)| matches!(b.driver, Driver::Sonix { .. }))
+}
+
+// Signed extensions may add IDs to an existing supplier/engine combination.
+// The shipped command bytes, identity merges and polling routes are pinned.
+pub(super) fn validate(index: &Index, protocols: &Protocols) -> Result<(), String> {
+    if index.is_empty() && protocols.is_empty() {
+        return Ok(());
+    }
+    if *protocols != BASE.1 || !BASE.0.iter().all(|(p, b)| index.get(p) == Some(b)) {
+        return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
+    }
+    for (&(v, p), b) in index {
+        if BASE.0.contains_key(&(v, p)) {
+            continue;
+        }
+        let supported =
+            BASE.0
+                .range((v, 0)..=(v, u16::MAX))
+                .any(|(_, other)| match (b.driver, other.driver) {
+                    (
+                        Driver::Mouse {
+                            protocol,
+                            canonical,
+                            wired,
+                        },
+                        Driver::Mouse { protocol: old, .. },
+                    ) => protocol == old && !wired && canonical == (v, p),
+                    (Driver::Sonix { interface }, Driver::Sonix { .. }) => {
+                        (0..=255).contains(&interface)
+                    }
+                    _ => b.driver == other.driver,
+                });
+        let existing = lookup(v, p);
+        if !supported
+            || super::profile_policy::reserved((v, p))
+            || existing.map_or_else(|| super::matched(v, p), |old| old.driver != b.driver)
+        {
+            return Err(format!("设备库驱动不匹配或冲突 {}", b.product));
+        }
+    }
+    Ok(())
+}
+pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) {
+    let additions = index
+        .iter()
+        .filter(|(k, _)| !BASE.0.contains_key(*k) && !owned.contains(*k))
+        .map(|(&k, b)| (k, b.clone()))
+        .collect();
+    *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = additions;
+}

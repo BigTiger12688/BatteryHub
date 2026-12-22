@@ -4,7 +4,9 @@
 use super::{Device, DeviceInfo, HidDevice, Reading, query};
 use std::{thread, time::Duration};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, PartialOrd, Ord,
+)]
 pub(super) enum Family {
     Da,
     King,
@@ -23,125 +25,18 @@ use Family::*;
 
 pub(super) struct Model {
     pub family: Family,
-    name: &'static str,
+    name: String,
     receiver: bool,
 }
 
 pub(super) fn model(vid: u16, pid: u16) -> Option<Model> {
-    let (family, name, receiver) = match (vid, pid) {
-        (0x258A, 0x010C) => (BeiyingFeature(6), "VXE V87pro", false),
-        (0x258A, 0x024E) => (BeiyingFeature(9), "VGN V98pro V3", false),
-        (0x258A, 0x024F) => (Beiying, "VGN V98pro V3", true),
-        (0x258A, 0x026A) => (BeiyingFeature(9), "VGN V87 V2", false),
-        (0x258A, 0x027B) => (Beiying, "VGN V87 V2", true),
-        (0x258A, 0x027E) => (BeiyingFeature(9), "VGN V98pro V3", false),
-        (0x258A, 0x027F) => (Beiying, "VGN V98pro V3", true),
-        (0x3151, 0x502D) => (Rongyuan, "VGN Neon75 He", false),
-        (0x3151, 0x502F) => (Rongyuan, "VGN Neon75", false),
-        (0x3151, 0x5054) => (Rongyuan, "VGN Neon75 Extreme Tri-mode Keyboard", false),
-        (0x3151, 0x5055) => (Rongyuan, "VGN Neon75 Extreme", true),
-        (0x3554, 0xF502) => (Da, "VGN mouse", false),
-        (0x3554, 0xF503) => (Da, "VGN mouse", true),
-        (0x3554, 0xF50A) => (Da, "VGN mouse", false),
-        (0x3554, 0xF50B) => (Da, "VGN mouse", true),
-        (0x3554, 0xF511) => (Da, "VGN F1 SE", false),
-        (0x3554, 0xFB3D) => (Da, "VGN Y2 Ultra", false),
-        (0x3554, 0xFB3E) => (Da, "VGN Y2 Ultra", true),
-        (0x3554, 0xFB49) => (Da, "VGN USB Receiver", true),
-        (0x3554, 0xFB4A) => (Da, "UFO Pro", true),
-        (0x3554, 0xFB4B) => (Da, "UFO Ultra", true),
-        (0x3554, 0xFB50) => (Da, "VGN F1 SE", true),
-        (0x3554, 0xFB51) => (Da, "VGN F1 SE", false),
-        (0x3554, 0xFB52) => (Da, "VGN Y2 Master", true),
-        (0x3554, 0xFB53) => (Da, "VGN Y2 Master", false),
-        (0x3554, 0xFB54) => (Da, "VGN Y2 Pro Max", true),
-        (0x3554, 0xFB55) => (Da, "VGN Y2 Pro Max", false),
-        (0x3554, 0xFB56) => (Da, "VGN F2 Master", true),
-        (0x3554, 0xFB57) => (Da, "VGN F2 Master", false),
-        (0x3554, 0xFB58) => (Da, "VGN USB Receiver", true),
-        (0x3554, 0xFB59) => (Da, "Dragonfly 3 Master", false),
-        (0x372E, 0x10AC) => (King, "VGN Dragonfly King", false),
-        (0x372E, 0x10AD) => (King, "VGN Dragonfly King", true),
-        (0x373B, 0x1028) => (Weisheng, "VGN S87", false),
-        (0x373B, 0x1029) => (Weisheng, "VGN S87", true),
-        (0x3837, 0x4042) => (Yongjiaxin, "VGN Dragonfly3 SE", false),
-        (0x391D, 0x1001) => (Yongjiaxin, "VGN Dragonfly3 SE", false),
-        (0x391D, 0x1003) => (Yongjiaxin, "VGN Dragonfly3 Pro", false),
-        (0x391D, 0x1005) => (Da, "Dragonfly 3 Master", false),
-        (0x391D, 0x100A) => (Yongjiaxin, "Dragonfly Y2 V2 Pro", false),
-        (0x391D, 0x100B) => (Yongjiaxin, "Dragonfly Y2 V2 Plus", false),
-        (0x391D, 0x1017) => (Yongjiaxin, "Dragonfly F1 V2 Pro", false),
-        (0x391D, 0x1019) => (Yongjiaxin, "Dragonfly F1 V2 SE", false),
-        (0x391D, 0x101B) => (LdMs, "Dragonfly F1 V2 Extreme", false),
-        (0x391D, 0x101D) => (Da, "Dragonfly 3 MasterGT", false),
-        (0x391D, 0x1023) => (Kc2, "Dragonfly 3 Turbo", false),
-        (0x391D, 0x1024) => (Kc2, "Dragonfly 3 Turbo+", false),
-        (0x391D, 0x1025) => (Kc2, "Dragonfly F1 V5 Turbo", false),
-        (0x391D, 0x1026) => (Kc2, "Dragonfly F1 V5 Turbo+", false),
-        (0x391D, 0x102D) => (Da, "Dragonfly F2 MasterGT", true),
-        (0x391D, 0x102E) => (LdMs, "Falcon3 Extreme", false),
-        (0x391D, 0x1032) => (Da, "Dragonfly F2 MasterGT", false),
-        (0x391D, 0x1034) => (Da, "Dragonfly Y2 V2 MasterGT", false),
-        (0x391D, 0x1035) => (Da, "Dragonfly F2 Turbo", false),
-        (0x391D, 0x1036) => (Da, "Dragonfly F2 Turbo+", false),
-        (0x391D, 0x1037) => (LdMs, "Falcon3 Extreme+", false),
-        (0x391D, 0x1038) => (Da, "Dragonfly F1 V2 SE+", false),
-        (0x391D, 0x1039) => (Da, "Dragonfly 3 MINI SE+", true),
-        (0x391D, 0x103C) => (Kc2, "Dragonfly 3 MINI Turbo", false),
-        (0x391D, 0x103D) => (Kc2, "Dragonfly 3 MINI Turbo+", false),
-        (0x391D, 0x1042) => (Kc2, "Dragonfly F1 V5 Air Turbo", false),
-        (0x391D, 0x1043) => (Kc2, "Dragonfly F1 V5 Air Turbo+", false),
-        (0x391D, 0x1045) => (Kc2, "Dragonfly 3 RT+", false),
-        (0x391D, 0x1A01) => (Yongjiaxin, "VGN Dragonfly3 SE", true),
-        (0x391D, 0x1A03) => (Yongjiaxin, "VGN Dragonfly3 Pro", true),
-        (0x391D, 0x1A05) => (Da, "VGN USB Receiver", true),
-        (0x391D, 0x1A09) => (Yongjiaxin, "2.4G Wireless Mouse", true),
-        (0x391D, 0x1A0A) => (Yongjiaxin, "2.4G Wireless Mouse", true),
-        (0x391D, 0x1A14) => (Yongjiaxin, "2.4G Wireless Mouse", true),
-        (0x391D, 0x1A16) => (Yongjiaxin, "2.4G Wireless Mouse", true),
-        (0x391D, 0x1A18) => (LdMs, "Dragonfly F1 V2 Extreme", true),
-        (0x391D, 0x1A1A) => (Da, "Dragonfly 3 MasterGT", true),
-        (0x391D, 0x1A20) => (Kc2, "Dragonfly 3 Turbo", true),
-        (0x391D, 0x1A21) => (Kc2, "Dragonfly 3 Turbo+", true),
-        (0x391D, 0x1A22) => (Kc2, "Dragonfly F1 V5 Turbo", true),
-        (0x391D, 0x1A23) => (Kc2, "Dragonfly F1 V5 Turbo+", true),
-        (0x391D, 0x1A29) => (LdMs, "Falcon3 Extreme+", true),
-        (0x391D, 0x1A2A) => (LdMs, "Falcon3 Extreme", true),
-        (0x391D, 0x1A2F) => (Da, "Dragonfly Y2 V2 MasterGT", true),
-        (0x391D, 0x1A30) => (Da, "Dragonfly F2 Turbo", true),
-        (0x391D, 0x1A31) => (Da, "Dragonfly F2 Turbo+", true),
-        (0x391D, 0x1A32) => (Da, "Dragonfly F1 V2 SE+", true),
-        (0x391D, 0x1A33) => (Da, "Dragonfly 3 MINI SE+", false),
-        (0x391D, 0x1A35) => (Kc2, "Dragonfly 3 MINI Turbo", true),
-        (0x391D, 0x1A36) => (Kc2, "Dragonfly 3 MINI Turbo+", true),
-        (0x391D, 0x1A3B) => (Kc2, "Dragonfly F1 V5 Air Turbo", true),
-        (0x391D, 0x1A3C) => (Kc2, "Dragonfly F1 V5 Air Turbo+", true),
-        (0x391D, 0x1A3E) => (Kc2, "Dragonfly 3 RT+", true),
-        (0x391D, 0x2001) => (Rongyuan, "VGN Neon68 Extreme", false),
-        (0x391D, 0x2003) => (BeiyingFeature(9), "VGN N75 V2", false),
-        (0x391D, 0x2004) => (BeiyingFeature(9), "VGN N75 V2", false),
-        (0x391D, 0x2005) => (BeiyingFeature(9), "VGN V108", false),
-        (0x391D, 0x2006) => (BeiyingFeature(9), "VGN V108", false),
-        (0x391D, 0x200B) => (ByKeyboard, "VGN V98Pro V4 8K", false),
-        (0x391D, 0x200C) => (ByKeyboard, "VGN V98Pro V4 1K", false),
-        (0x391D, 0x200D) => (Rongyuan, "VGN Neon75 Air", false),
-        (0x391D, 0x200F) => (Rongyuan, "VGN Neon75 Air", false),
-        (0x391D, 0x2016) => (Rongyuan, "VGN Neon75 Turbo", false),
-        (0x391D, 0x2A01) => (Beiying, "VGN N75 V2", true),
-        (0x391D, 0x2A02) => (Beiying, "VGN V108", true),
-        (0x391D, 0x2A03) => (ByKeyboard, "VGN V98Pro V4 8K", true),
-        (0x391D, 0x2A04) => (ByKeyboard, "VGN V98Pro V4 1K", true),
-        (0x391D, 0x2A05) => (Rongyuan, "VGN Neon75 Air", true),
-        (0x391D, 0x2A07) => (Rongyuan, "VGN Neon75 Turbo", true),
-        (0x9981, 0x6002) => (King, "VGN Dragonfly King", false),
-        (0x9981, 0x7002) => (King, "VGN Dragonfly King", true),
-        (0xA8A4, 0x2355) => (Tjx, "VGN N87", false),
-        (0xA8A5, 0x2255) => (Tjx, "VGN N87", true),
-        _ => return None,
+    let binding = super::models::lookup(vid, pid)?;
+    let super::models::Driver::Vgn { family, receiver } = binding.driver else {
+        return None;
     };
     Some(Model {
+        name: binding.name.clone(),
         family,
-        name,
         receiver,
     })
 }
@@ -267,13 +162,12 @@ impl Family {
 
     pub fn usage(self) -> (u16, u16) {
         match self {
-            Da | Beiying => (0xFF02, 2),
+            Da => (0xFF02, 2),
             BeiyingFeature(_) => (0xff00, 1),
-            King => (0xFF10, 16),
-            Kc2 => (0xFFC1, 1),
-            LdMs => (0xFFA0, 2),
-            Yongjiaxin | Tjx => (0xFF01, 16),
-            Weisheng => (0xFF1C, 0x92),
+            King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying => {
+                super::models::wire(self).collection
+            }
+
             ByKeyboard => (0xFF60, 0x61),
             Rongyuan => (0xFFFF, 2),
         }
@@ -287,18 +181,10 @@ impl Family {
                 r[..7].copy_from_slice(&[id, 0x87, 0, 0, 1, 0, 2]);
                 r
             }
-            King => vec![0x20, 0x11, 0, 1, 1, 0, 1, 0, 8],
-            Kc2 => vec![0xB3, 6],
-            LdMs => vec![0xA0, 2, 0x25],
-            Yongjiaxin => vec![0, 0x55, 0x30],
-            Tjx => vec![0xF0, 0x30, 2, 0, 2],
-            Weisheng => vec![4, 0, 0, 0x1A, 6, 0, 0, 0],
-            Beiying => {
-                let mut req = vec![0; 20];
-                req[..3].copy_from_slice(&[19, 0x4A, 1]);
-                req[19] = sum(&req[..19]);
-                req
+            King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying => {
+                super::models::wire(self).request.clone()
             }
+
             ByKeyboard => {
                 let mut req = vec![0; 64];
                 req[..5].copy_from_slice(&[9, 0x87, 0, 0, 1]);
@@ -315,16 +201,10 @@ impl Family {
             (Da, [8, 4, _, _, _, 1..=16, pct, ch, hi, lo, ..]) if valid_da_reply(r, 4) => {
                 Some(Reading::new(*pct, *ch == 1)?.voltage(u16::from_be_bytes([*hi, *lo])))
             }
-            (King, [0x20, ..]) if r.len() >= 18 && r[8] == 8 => Reading::new(r[17], r[16] & 2 == 0),
-            (Kc2, [0xB3 | 0xB5, 6, ..]) => Reading::new(*r.get(20)? & 0x7F, false),
-            (LdMs, [0xA0, 2, 0x25, pct, ..]) => Reading::new(*pct, false),
-            (LdMs, [0xA0, 0x50, a, b, ..]) => Reading::new(*r.get(8)?, *a == 0 && *b == 0),
-            (Yongjiaxin, [0x55, 0x30, ..]) if r.len() >= 10 => Reading::new(r[8], r[9] == 1),
-            (Tjx, [0xF0, 0x30, 2, _, 2..=254, ..]) if r.len() >= 10 => {
-                Reading::new(r[8], r[9] == 1)
+            (King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying, _) => {
+                super::models::wire(self).decode(r)
             }
-            (Weisheng, [4, _, _, 0x1A, 0..=254, ..]) if r.len() >= 10 => Reading::new(r[8], false),
-            (Beiying, [19, 0x4A, _, _, _, pct, ..]) => Reading::new(*pct, false),
+
             (BeiyingFeature(_), [6 | 9, ..]) if r.len() >= 10 && r[1..].iter().any(|v| *v != 0) => {
                 Reading::new(r[9], false)
             }
@@ -392,11 +272,11 @@ impl Model {
     pub fn poll(&self, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
         let f = self.family;
         let req = f.request();
-        let name = super::product(info, self.name);
+        let name = super::product(info, &self.name);
         let display_name = if name.contains("Dragonfly") && !name.contains("Receiver") {
             name.as_str()
         } else {
-            self.name
+            self.name.as_str()
         };
         let key = format!(
             "vgn:{:04X}:{:04X}:{}",
@@ -644,5 +524,65 @@ mod tests {
         );
         assert!(Da.decode(&[19, 0x4A, 1, 2, 3, 77]).is_none());
         assert!(Rongyuan.decode(&[0; 65]).is_none());
+    }
+
+    // Golden generated by b6b027e. Includes the HID collection, exact output
+    // bytes, all truncations, and all single-byte mutations of each variant.
+    #[test]
+    fn migrated_protocols_keep_the_original_wire_behavior() {
+        use sha2::{Digest, Sha256};
+
+        let cases: &[(Family, &[u8])] = &[
+            (
+                King,
+                &[32, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 2, 74],
+            ),
+            (
+                Kc2,
+                &[
+                    179, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 211,
+                ],
+            ),
+            (
+                Kc2,
+                &[
+                    181, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                ],
+            ),
+            (LdMs, &[160, 2, 37, 67]),
+            (LdMs, &[160, 80, 0, 0, 0, 0, 0, 0, 75]),
+            (Yongjiaxin, &[85, 48, 0, 0, 0, 0, 0, 0, 73, 1]),
+            (Tjx, &[240, 48, 2, 0, 2, 0, 0, 0, 88, 1]),
+            (Weisheng, &[4, 0, 0, 26, 6, 0, 0, 0, 99, 0]),
+            (Beiying, &[19, 74, 1, 0, 0, 30]),
+        ];
+        let mut results = Vec::new();
+        for &(family, seed) in cases {
+            let (page, usage) = family.usage();
+            results.extend(page.to_be_bytes());
+            results.extend(usage.to_be_bytes());
+            results.extend(family.request());
+            let mut check = |packet: &[u8]| {
+                results.extend(
+                    family
+                        .decode(packet)
+                        .map_or([255, 0], |r| [r.percent, r.charging as u8]),
+                );
+            };
+            for n in 0..=seed.len() {
+                check(&seed[..n]);
+            }
+            for i in 0..seed.len() {
+                let mut packet = seed.to_vec();
+                for value in 0..=255 {
+                    packet[i] = value;
+                    check(&packet);
+                }
+            }
+        }
+        assert_eq!(
+            format!("{:x}", Sha256::digest(results)),
+            "0f5ec28c779535d7afa1da98fd817f27615bcc2cdd0223ac2ffcc7170ae30073"
+        );
     }
 }

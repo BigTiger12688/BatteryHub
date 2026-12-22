@@ -63,8 +63,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm --prefix frontend run build
           if ($LASTEXITCODE) { throw 'Frontend build failed' }
-          cargo test --locked --lib -- hid::custom::catalog:: update::
+          cargo test --locked --lib -- hid::custom:: hid::vgn:: update::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
+          cargo test --locked --example device_trial
+          if ($LASTEXITCODE) { throw 'Device review tests failed' }
+          cargo build --locked --example device_request
+          if ($LASTEXITCODE) { throw 'Device request build failed' }
+          node --test scripts/device-request.test.mjs
+          if ($LASTEXITCODE) { throw 'Request triage tests failed' }
       - name: Prepare files for offline signing
         env:
           PRODUCT: ${{ inputs.product }}

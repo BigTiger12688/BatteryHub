@@ -25,8 +25,10 @@ pub(super) fn track_vaxee(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Protocol {
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, PartialOrd, Ord,
+)]
+pub(super) enum Protocol {
     Compx,
     BitMouse,
     Holtek,
@@ -38,208 +40,25 @@ use Protocol::*;
 
 struct Model {
     protocol: Protocol,
-    name: &'static str,
+    name: String,
     canonical: (u16, u16),
     wired: bool,
 }
 
 fn model(vid: u16, pid: u16) -> Option<Model> {
-    let (protocol, name, rx) = match (vid, pid) {
-        (0x046A, 0x0330) => (Compx, "Cherry XTRFY wireless mouse", pid),
-        (0x3299, 0x00A7) => (Compx, "ENDORFY LIV Plus Wireless", pid),
-        (0x1B1C, 0x2B2A) => (Compx, "Corsair Sabre V2 Pro Ultralight", pid),
-        (0x1B1C, 0x2B34) => (Compx, "Corsair Sabre V2 Pro Wireless MG", pid),
-        (0x3554, 0xF58A | 0xF58C) => (Compx, "VXE Dragonfly R1", 0xF58A),
-        (0x3554, 0xF58E) => (Compx, "VXE Dragonfly R1", pid),
-        (0x3554, 0xF505 | 0xF506) => (Compx, "VXE Dragonfly R1 4K", 0xF505),
-        (0x373B, 0x1272) => (Compx, "VXE Dragonfly R1 Pro", 0xF58A),
-        (0x373B, 0x1085) | (0x3554, 0xF58F) => (Compx, "VXE Dragonfly R1 SE+", 0x1085),
-        (0x373B, 0x103F | 0x104D) => (Compx, "VXE Mad R", 0x104D),
-        (0x3554, 0xF55D | 0xF55E) => (Compx, "Redragon wireless mouse", 0xF55D),
-        (0x3554, 0xF5D5) => (Compx, "Redragon wireless mouse", pid),
-        (0x3554, 0xFB43 | 0xFB44) => (Compx, "Attack Shark R11 Ultra", 0xFB44),
-        (0x3770, 0x0200) => (Compx, "Hitscan Hyperlight", pid),
-        (0x3710, 0x5406 | 0x5407 | 0x5501) => (Compx, "Pulsar 8K Gen.2", pid),
-        (0x3710, 0x3510) => (Compx, "Pulsar X2N CrazyLight", pid),
-        (0x35BB, 0xD3FA..=0xD3FD) => (Compx, "HECATE wireless mouse", 0xD3FB),
-        (0x379A, 0x3328) => (Compx, "HATOR Quasar 3 PRO", pid),
-        (0x379A, 0x0CEC) => (Compx, "HATOR Quasar 3 Ultra", pid),
-        (0x379A, 0x3319) => (Compx, "HATOR Quasar 3 Ultima", pid),
-        (0x373B, 0x1216 | 0x124C) => (BitMouse, "ATK / VXE NK mouse", 0x1216),
-        (0x373B, 0x124F | 0x1154) => (BitMouse, "ATK Zero", 0x124F),
-        (0x373B, 0x1155) => (BitMouse, "ATK Zero", 0x124F),
-        (0x373B, 0x1178) => (Holtek, "ATK 8K Nano mouse", pid),
-        (0x369B, 0x0024 | 0x0114 | 0x0134) => (Thunderobot, "Thunderobot ML903", pid),
-        (0x3057, 0x1002) => (Vaxee, "VAXEE wireless mouse", pid),
-        (0x3057, 0x2001) => (Vaxee, "VAXEE 4K Wireless", pid),
-        (0x3057, 0x2002) => (Vaxee, "VAXEE 8K Wireless", pid),
-        (0x3057, 0x1011) => (Vaxee, "ZYGEN NP-01S V2 Wireless", pid),
-        (0x3057, 0x1013..=0x1015) => (Vaxee, "VAXEE wireless mouse", pid),
-        (0x373E, 0x0009 | 0x000A) => (DriverCore, "Arbiter Studio Akitsu", 0x000A),
-        (0x373E, 0x0038 | 0x0039) => (DriverCore, "Arbiter Studio Akitsu 3950", 0x0039),
-        (0x373E, 0x0066 | 0x0067) => (DriverCore, "Arbiter Studio Akitsu Medium", 0x0067),
-        (0x36A7, 0xA856) => (DriverCore, "WLMouse Beast X V2", pid),
-        (0x36A7, 0xA866 | 0xA867) => (DriverCore, "WLMouse mouse", pid),
-        (0x36A7, 0xA860 | 0xA861) => (DriverCore, "WLMouse Beast G", 0xA860),
-        (0x36A7, 0xA868 | 0xA869) => (DriverCore, "WLMouse Beast X Mini Pro", 0xA868),
-        (0x36A7, 0xA870 | 0xA871) => (DriverCore, "WLMouse Beast X Pro", 0xA870),
-        (0x36A7, 0xA874) => (DriverCore, "WLMouse YING", pid),
-        (0x36A7, 0xA878 | 0xA879) => (DriverCore, "WLMouse Sword X 8K", 0xA878),
-        (0x36A7, 0xA880) => (DriverCore, "WLMouse Beast MAX", pid),
-        (0x36A7, 0xA882) => (DriverCore, "WLMouse 1K", pid),
-        (0x36A7, 0xA883 | 0xA884) => (DriverCore, "WLMouse Beast X 8K", 0xA883),
-        (0x36A7, 0xA885 | 0xA886) => (DriverCore, "WLMouse Beast X Mini", 0xA885),
-        (0x258A, 0x2022 | 0x2011) => (DriverCore, "Glorious Model O Wireless", 0x2022),
-        (0x258A, 0x2023 | 0x2012) => (DriverCore, "Glorious Model D Wireless", 0x2023),
-        (0x258A, 0x2024 | 0x2013) => (DriverCore, "Glorious Model O- Wireless", 0x2024),
-        (0x258A, 0x2025 | 0x2014) => (DriverCore, "Glorious Model D- Wireless", 0x2025),
-        (0x258A, 0x2033) => (DriverCore, "Glorious Model O 2 Wireless", pid),
-        (0x258A, 0x2034 | 0x2036 | 0x201A) => (DriverCore, "Glorious Model D 2 PRO", 0x2034),
-        (0x3770, 0x0136) => (DriverCore, "Hitscan Hyperlight X", pid),
-        (0x3770, 0x0194) => (DriverCore, "Hitscan Hyperlight N", pid),
-        (0x3770, 0x0300 | 0xF101 | 0xF301) => (DriverCore, "Hitscan Hyperlight", pid),
-        (0x33E4, 0x0017) => (DriverCore, "G-Wolves wireless mouse", pid),
-        (0x33E4, 0x5407) => (DriverCore, "G-Wolves HTS Plus", 0x5417),
-        (0x33E4, 0x5707) => (DriverCore, "G-Wolves HTX", 0x5717),
-        (0x33E4, 0x5807) => (DriverCore, "G-Wolves HSK Pro", 0x5817),
-        (0x33E4, 0x5907) => (DriverCore, "G-Wolves HSK Plus", 0x5917),
-        (0x33E4, 0x3808 | 0x3817) => (DriverCore, "G-Wolves HTM Plus", 0x3817),
-        (0x33E4, 0x6808 | 0x6817) => (DriverCore, "G-Wolves HSK Pro 2.0", 0x6817),
-        (0x33E4, 0x5608 | 0x5617 | 0x5618 | 0x5619) => (DriverCore, "G-Wolves HTXU", 0x5617),
-        (0x33E4, 0x3608 | 0x3617 | 0x3619) => (DriverCore, "G-Wolves Fenrir Pro", 0x3617),
-        (0x33E4, 0x3908 | 0x3917) => (DriverCore, "G-Wolves VUK", 0x3917),
-        (0x33E4, 0x7904 | 0x7913) => (DriverCore, "G-Wolves HT-S2", 0x7913),
-        (0x33E4, 0x3708 | 0x3717) => (DriverCore, "G-Wolves Fenrir Max", 0x3717),
-        (0x33E4, 0x5308 | 0x5317) => (DriverCore, "G-Wolves HTS Ultra", 0x5317),
-        (0x33E4, 0x7704 | 0x7713) => (DriverCore, "G-Wolves HTR", 0x7713),
-        (0x33E4, 0x3508 | 0x3517) => (DriverCore, "G-Wolves Fenrir", 0x3517),
-        (0x33E4, 0x7908 | 0x7917) => (DriverCore, "G-Wolves HT-S2 Pro", 0x7917),
-        (0x33E4, 0x5808 | 0x5817) => (DriverCore, "G-Wolves HSK Pro", 0x5817),
-        (0x33E4, 0x2708 | 0x2717 | 0x2719) => (DriverCore, "G-Wolves HTX Mini", 0x2717),
-        (0x33E4, 0x5408 | 0x5417 | 0x5418 | 0x5419) => (DriverCore, "G-Wolves HTS Plus", 0x5417),
-        (0x33E4, 0x5708 | 0x5717) => (DriverCore, "G-Wolves HTX", 0x5717),
-        (0x33E4, 0x5908 | 0x5917) => (DriverCore, "G-Wolves HSK Plus", 0x5917),
-        (0x33E4, 0x7204 | 0x7203) => (DriverCore, "G-Wolves HSK Lite", 0x7203),
-        (0x33E4, 0x7708 | 0x7717) => (DriverCore, "G-Wolves HTR Pro", 0x7717),
-        (0x33E4, 0x5804 | 0x5803) => (DriverCore, "G-Wolves HSK Pro ACE", 0x5803),
-        (0x33E4, 0x5404 | 0x5403) => (DriverCore, "G-Wolves HTS Plus ACE", 0x5403),
-        (0x33E4, 0x5704 | 0x5703) => (DriverCore, "G-Wolves HTX ACE", 0x5703),
-        (0x33E4, 0x5904 | 0x5903) => (DriverCore, "G-Wolves HSK Plus ACE", 0x5903),
-        (0x33E4, 0x4718 | 0x4719) => (DriverCore, "G-Wolves Lycan", 0x4718),
-        (0x33E4, 0x4219) => (DriverCore, "G-Wolves WARG", 0x4219),
-        (0x33E4, 0x5219) => (DriverCore, "G-Wolves HTS Plus Pro", 0x5219),
-        (0x33E4, 0x3519) => (DriverCore, "G-Wolves Fenrir Asym", 0x3519),
-        (0x33E4, 0x2619) => (DriverCore, "G-Wolves HTX Mini Asym", 0x2619),
-        (0x33E4, 0x1619) => (DriverCore, "G-Wolves Fenrir Max Asym", 0x1619),
-        (0x33E4, 0x2119) => (DriverCore, "G-Wolves VUK Mini", 0x2119),
-        (0x373E, 0x001C..=0x001E) => (DriverCore, "LAMZU Maya X", 0x001D),
-        (0x373E, 0x0016) => (DriverCore, "LAMZU Maya X V2", pid),
-        (0x37B0, 0x001F) => (DriverCore, "LAMZU Maya X V2", 0x0016),
-        (0x37B0, 0x0030 | 0x0032 | 0x0040) => (DriverCore, "LAMZU Thorn V2", 0x0032),
-        (0x37B0, 0x003E | 0x003F) => (DriverCore, "LAMZU Atlantis Mini", 0x003F),
-        (0x37B0, 0x002C | 0x0052) => (DriverCore, "LAMZU Maya M", 0x002C),
-        (0x37B0, 0x003A | 0x003B | 0x0044) => (DriverCore, "LAMZU Maya X", 0x003B),
-        (0x37B0, 0x003C | 0x0050) => (DriverCore, "LAMZU Maya", 0x003C),
-        (0x37B0, 0x0042 | 0x0056) => (DriverCore, "LAMZU Orcus", 0x0042),
-        (0x37B0, 0x0046 | 0x0054) => (DriverCore, "LAMZU Mini", 0x0054),
-        (0x37B0, 0x0034 | 0x0038) => (DriverCore, "LAMZU wireless mouse", pid),
-        (0x37B0, 0x0005 | 0x000B | 0x000C) => (DriverCore, "LAMZU Tachi", 0x000B),
-        (0x37B0, 0x001C | 0x001E) => (DriverCore, "LAMZU Tachi Lite", 0x001E),
-        (0x37B0, 0x0009 | 0x000F | 0x0010) => (DriverCore, "LAMZU Inca", 0x000F),
-        (0x37B0, 0x0011 | 0x0013 | 0x0015) => (DriverCore, "LAMZU Maya", 0x0013),
-        (0x37B0, 0x0007 | 0x000D | 0x000E) => (DriverCore, "LAMZU Paro", 0x000D),
-        (0x37B0, 0x0017 | 0x0019 | 0x001B) => (DriverCore, "LAMZU Thorn", 0x0019),
-        (0x37B0, 0x0021 | 0x0003 | 0x0023) => (DriverCore, "LAMZU Thorn V2", 0x0023),
-        (0x37B0, 0x0025 | 0x0027) => (DriverCore, "LAMZU Atlantis OG Champion", 0x0027),
-        (0x37B0, 0x0028 | 0x002A | 0x002B) => (DriverCore, "LAMZU Atlantis Mini", 0x002A),
-        _ => return None,
-    };
-    let rx_vid = match (vid, pid) {
-        (0x37B0, 0x001F) => 0x373E,
-        (0x373B, 0x1272) => 0x3554,
-        (0x3554, 0xF58F) => 0x373B,
-        _ => vid,
-    };
-    let wired = match (vid, protocol) {
-        (0x3710, Compx) => pid >> 12 != 5,
-        (0x33E4, DriverCore) if matches!(pid, 0x5407 | 0x5707 | 0x5807 | 0x5907) => false,
-        (0x3057, Vaxee) => (0x1011..=0x1015).contains(&pid),
-        (0x373E, DriverCore) if (0x001C..=0x001E).contains(&pid) => pid == 0x001C,
-        (0x37B0, DriverCore) => matches!(
-            pid,
-            5 | 7
-                | 9
-                | 0x11
-                | 0x17
-                | 0x1C
-                | 0x1F
-                | 0x21
-                | 0x25
-                | 0x28
-                | 0x2C
-                | 0x30
-                | 0x34
-                | 0x38
-                | 0x3A
-                | 0x3C
-                | 0x3E
-                | 0x40
-                | 0x42
-                | 0x44
-                | 0x46
-                | 0x50
-                | 0x52
-                | 0x56
-        ),
-        (0x373B, BitMouse) => matches!(pid, 0x1154 | 0x124C),
-        (0x36A7, DriverCore) if matches!(pid, 0xA866 | 0xA867) => true,
-        (0x3770, DriverCore) => matches!(pid, 0x0136 | 0x0194),
-        (0x258A, DriverCore) => matches!(pid, 0x2011..=0x2014 | 0x201A),
-        (0x33E4, DriverCore) => matches!(
-            pid,
-            0x1619
-                | 0x2119
-                | 0x2619
-                | 0x2708
-                | 0x2719
-                | 0x3508
-                | 0x3519
-                | 0x3608
-                | 0x3619
-                | 0x3708
-                | 0x3808
-                | 0x3908
-                | 0x4219
-                | 0x4718
-                | 0x4719
-                | 0x5219
-                | 0x5308
-                | 0x5404
-                | 0x5408
-                | 0x5418
-                | 0x5419
-                | 0x5608
-                | 0x5618
-                | 0x5619
-                | 0x5704
-                | 0x5708
-                | 0x5804
-                | 0x5808
-                | 0x5904
-                | 0x5908
-                | 0x6808
-                | 0x7204
-                | 0x7704
-                | 0x7708
-                | 0x7904
-                | 0x7908
-        ),
-        _ => rx != pid,
+    let binding = super::models::lookup(vid, pid)?;
+    let super::models::Driver::Mouse {
+        protocol,
+        canonical,
+        wired,
+    } = binding.driver
+    else {
+        return None;
     };
     Some(Model {
+        name: binding.name.clone(),
         protocol,
-        name,
-        canonical: (rx_vid, rx),
+        canonical,
         wired,
     })
 }
@@ -659,7 +478,7 @@ fn family_device(
                 key = format!("mouse:pulsar:{}", super::opaque(model.as_bytes()));
             }
             s.name = name
-                .or_else(|| known.as_ref().map(|m| m.name))
+                .or_else(|| known.as_ref().map(|m| m.name.as_str()))
                 .unwrap_or(fallback)
                 .into();
             s.key = key;
@@ -794,7 +613,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let (vid, rx) = m.canonical;
     let mut device = value.device(
         format!("mouse:{vid:04X}:{rx:04X}"),
-        m.name,
+        &m.name,
         "mouse",
         m.wired,
     );
@@ -805,7 +624,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
     }
     if m.protocol == BitMouse && pid == 0x124C {
-        device.name = super::product(info, m.name);
+        device.name = super::product(info, &m.name);
     }
     if !m.wired && m.protocol == Thunderobot {
         device.via = "NearLink".into();

@@ -14,6 +14,7 @@ mod keychron;
 mod lark;
 mod logitech;
 mod mice;
+mod models;
 mod playstation;
 mod profile_policy;
 mod rapoo;

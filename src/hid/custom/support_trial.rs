@@ -3,13 +3,17 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
-    let profile = parse_profile(data)?;
+pub(super) fn fingerprint(profile: &Profile) -> Result<String> {
     let bytes = serde_json::to_vec(&json!(profile)).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_IMPORT {
         return Err("导入文件不能超过 64 KiB".into());
     }
-    let fingerprint = format!("{:x}", Sha256::digest(&bytes));
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
+}
+
+pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
+    let profile = parse_profile(data)?;
+    let fingerprint = fingerprint(&profile)?;
     if action == "trialProfile" {
         return Ok(json!({"profile":profile,"fingerprint":fingerprint}));
     }

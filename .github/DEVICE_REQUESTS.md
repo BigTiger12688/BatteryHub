@@ -98,8 +98,17 @@ cargo run --locked --example device_trial -- prepare 123 profile.json
 cargo run --locked --example device_trial -- stage 123 profile.json feedback.md
 ```
 
-把用户回帖中的单个 JSON 代码块保存为 `feedback.md`，用原配置运行第二条命令。每个部件至少需要两个不同电量，配置了在线、充电、充满或静音标志的部件还要分别验证对应标志的两种状态。有状态码时，逐项验证配置中的在线、充电、充满、离线和休眠状态。离线和休眠样本只用于验证状态。编号、指纹、硬件版本、对照不符或存在失败记录时请先跟进。设备无法提供两种读数时，保留人工审核。私有查询、蓝牙和超出配置能力的协议由维护者单独审查驱动，不直接进入自动设备库。
+把用户回帖中的单个 JSON 代码块保存为 `feedback.md`，用原配置运行第二条命令。每个部件至少需要两个不同电量，配置了在线、充电、充满或静音标志的部件还要分别验证对应标志的两种状态。有状态码时，逐项验证配置中的在线、充电、充满、离线和休眠状态。离线和休眠样本只用于验证状态。编号、指纹、硬件版本、对照不符或存在失败记录时请先跟进。设备无法提供两种读数时，保留人工审核。蓝牙和超出配置能力的协议仍需单独审查驱动。
 
-工具只在本地生成 `library-*.json`。样本是用户自述，维护者仍需检查每个部件的名称、对照值、充电变化和重连情况。核对最新库版本后审核差异，单独提交到 [设备库源码](../device-library/library.json)，按[设备库更新流程](../docs/update.md)验证、签名和发布。工具不回帖、不改写源码、不发布。
+第二条命令只生成本地候选库和审核摘要。核对每条厂商命令的只读依据、分支、会话重连、各部件的电量及状态变化。对照回复是申请人的实测陈述，摘要只校验文件一致性。确认无误后，将输出中的完整 `Review SHA256` 替换下方占位值。
 
-Save only the JSON block from the reply in `feedback.md`. Stage with the original profile. Require two levels per component and both states of each configured online, charging, full or mute flag. For status codes, verify every mapped normal, charging, full, offline and sleeping state. Offline and sleeping samples only verify status. Follow up on failed or unmatched samples. Review vendor queries, Bluetooth and unsupported protocols separately. The tool only stages a local library file. Review the self-reported evidence, reconnection behavior, latest library version and diff before committing [the library](../device-library/library.json) and following the [signed update procedure](../docs/update.en.md).
+```powershell
+cargo run --locked --example device_trial -- include 123 profile.json feedback.md REVIEW_SHA256
+git diff -- device-library/library.json
+```
+
+`include` 重新验证申请、配置、反馈和当前库，再与暂存文件逐字节核对。校验通过才替换本地[设备库源码](../device-library/library.json)。文件变更或日期改变后请重新暂存并审核。公开库只保存规则、申请编号、样本数及配置指纹。不要提交原始反馈或抓包。提交审核后的差异，再按[设备库更新流程](../docs/update.md)验证、离线签名和发布。SONiX 的候选补丁只添加匹配项，实测后还需更新版本、日期和中英文说明。
+
+Save the JSON block from the reply as `feedback.md`. Stage the original profile with the matching issue number. Each component needs two distinct levels and both states of each configured online, charging, full or mute flag. Check every mapped status. Offline and sleeping samples verify state only. Resolve any mismatches before continuing.
+
+Review the read-only purpose of every vendor command, all branches, reconnects and the owner's observations. The digest checks file consistency and cannot independently verify physical results. Replace `REVIEW_SHA256` with the full review digest printed by `stage`. The `include` command rebuilds the candidate, compares it with the staged file and updates only the local [library source](../device-library/library.json). Restage and review when the files or date change. Keep raw feedback and captures private. For a SONiX patch, update the version, date and bilingual notes after hardware testing. Inspect the diff, commit it and follow the [signed update procedure](../docs/update.en.md).

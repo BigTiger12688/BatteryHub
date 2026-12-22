@@ -1,4 +1,10 @@
 export const updateLabels: Record<string, string> = {
+  "浏览设备库": "Browse library",
+  "随应用提供": "Bundled with the app",
+  "厂商查询": "Vendor query",
+  "上一页": "Previous page",
+  "下一页": "Next page",
+  "迁入 671 条硬件匹配记录和 7 套电量读取协议，支持经审核的多报告与会话查询。": "Moved 671 hardware IDs and 7 battery protocols into the library. Added support for reviewed multi-report and session queries.",
   尚未检查: "Not checked yet",
   暂未发布设备库: "No device library has been published yet",
   当前通道暂无发布版本: "No releases on this channel yet",
