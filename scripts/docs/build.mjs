@@ -49,7 +49,8 @@ const write = (name, content) => {
 const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll("&#39;", "'").replaceAll("&quot;", '"')
 
 // Reuse the localized share links without loading third-party badge images.
-function homeShares(source, markdown) {
+const sharePlatforms = new Map()
+function homeShares(source, markdown, lang) {
   if (!markdown.includes('<h1 align="center">BatteryHub</h1>') ||
       markdown.split("<!-- github-badges:start -->").length !== 2 ||
       markdown.split("<!-- github-badges:end -->").length !== 2)
@@ -71,11 +72,15 @@ function homeShares(source, markdown) {
   for (const [tag, href] of links.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
     if (!tag.includes('target="_blank" rel="noopener noreferrer"')) throw Error(source + " check share target")
     const url = new URL(href.replaceAll("&amp;", "&"))
+    // A project thread is not a share action. URLs embedded in a share
+    // payload (e.g. the GitHub repository submitted to HN) are still valid.
+    if (url.hostname === "github.com" || /\/(?:discussions|t\/topic|comments)\//.test(url.pathname))
+      throw Error(source + " share badge links to an existing page: " + url.href)
     if (destinations.has(url.href)) throw Error(source + " duplicate share destination " + url.href)
     destinations.add(url.href)
     if (url.protocol !== "https:") throw Error(source + " invalid share protocol")
-    if (url.href.startsWith(base) && !fs.existsSync(path.join(output, url.href.slice(base.length))))
-      throw Error(source + " missing share draft " + url.href)
+    if (url.href.startsWith(base) && !draftPages.get(lang).delete(url.href))
+      throw Error(source + " unknown share draft " + url.href)
     if (url.hostname === "service.weibo.com") {
       const title = url.searchParams.get("title")
       const page = url.searchParams.get("url")
@@ -83,6 +88,12 @@ function homeShares(source, markdown) {
       if (!title || !page || Buffer.byteLength(title + " " + page) > 135) throw Error(source + " check Weibo copy")
     }
   }
+  if (draftPages.get(lang).size) throw Error(source + " unused share drafts: " + [...draftPages.get(lang)].join(", "))
+  const platforms = [...destinations].map(href => {
+    const url = new URL(href)
+    return url.hostname + url.pathname.replace(`/${lang}/share/`, "/share/")
+  }).sort()
+  sharePlatforms.set(lang, platforms.join("\n"))
   return links
 }
 
@@ -116,7 +127,15 @@ function writeBadgePage(lang, markdown, shares) {
 <div class="share-links">${rows.join("\n")}</div>${shares}</main></body></html>`)
 }
 
-for (const lang of locales) writeDrafts(write, lang, base, repo)
+const draftPages = new Map()
+for (const lang of locales) {
+  const pages = new Set()
+  writeDrafts((path, content) => {
+    pages.add(base + path)
+    write(path, content)
+  }, lang, base, repo)
+  draftPages.set(lang, pages)
+}
 for (const item of pages) {
   for (const lang of locales) {
     const [id, stem] = item
@@ -124,7 +143,7 @@ for (const item of pages) {
       ? (lang === "zh" ? "README.zh-CN.md" : "README.md")
       : stem + (lang === "zh" ? ".md" : ".en.md")
     const original = evergreen(source)
-    const shares = id === "index" ? homeShares(source, original) : ""
+    const shares = id === "index" ? homeShares(source, original, lang) : ""
     if (id === "index") writeBadgePage(lang, original, shares)
     const markdown = original
       // The site has its own baseline styling and supports selectable text.
@@ -143,6 +162,7 @@ for (const item of pages) {
     docs.set(source, { source, lang, id, html: shares ? html.replace("<h2 ", shares + "\n<h2 ") : html, headings, url:lang+"/"+id+".html" })
   }
 }
+if (sharePlatforms.get("zh") !== sharePlatforms.get("en")) throw Error("Share platforms differ across languages")
 checkDownloads(docs, base, repo)
 
 // Use the same page inventory for visitor navigation and crawler sitemaps.

@@ -15,3 +15,16 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   })
 }
 document.addEventListener("input", () => { status.textContent = "" })
+const nativeShare = document.querySelector(".native-share")
+if (nativeShare && navigator.share) {
+  nativeShare.hidden = false
+  nativeShare.addEventListener("click", async () => {
+    const text = document.getElementById("body").value
+    if (!text.trim()) return
+    try {
+      await navigator.share({ text })
+    } catch (error) {
+      if (error.name !== "AbortError") status.textContent = zh ? "系统分享不可用，请复制正文。" : "Sharing unavailable. Copy the message instead."
+    }
+  })
+}
