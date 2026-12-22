@@ -1,0 +1,18 @@
+{
+  "through": "2026-12-22",
+  "days": {
+    "2026-12-22": {
+      "installer": 6,
+      "portable": 3
+    }
+  },
+  "r2": {
+    "installer": 6,
+    "portable": 3
+  },
+  "github": {
+    "installer": 141,
+    "portable": 134
+  },
+  "total": 284
+}
