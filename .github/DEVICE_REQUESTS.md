@@ -17,7 +17,11 @@
 | `needs-info` | 选择设备后用「复制信息」补充接口行。只提供软件版本无法识别接收器。 |
 | `standard` | 优先核对系统读数。存在电源接口也可能无法读取电量。 |
 | `bluetooth` | 提供 Windows 蓝牙设置与厂商软件的读数，说明是 BLE 还是经典蓝牙（如知道）。无需 USB 抓包。 |
-| `listed` | 已匹配驱动 ID，仍需排查固件、连接模式、同 ID 变种、厂商软件占用等。 |
+| `shared-id` | 多个驱动或产品可能共用编号。请区分机身型号和 Windows 接收器名称，按回复补齐缺项。维护者需核对驱动选择和产品名过滤条件。 |
+| `id-only` | 仅编号吻合，缺少可自动核对的接口规则。请说明设备是否出现、哪些部件或读数异常。 |
+| `model-review` | 型号或设备类型有出入。请核对实际型号，接收器名称可另写在 `HID product: …` 一行。 |
+| `layout-mismatch` | 编号相同，但接口或硬件版本不符。请确认选对接收器，并保留该连接方式下的完整接口表。 |
+| `layout-match` | 接口符合已知规则，仍需实测。请在同一连接方式下对照电量和充电状态。 |
 | `vendor` / `auto-detect` | 有相近的厂商或协议规则。按提示在本机对照测试，异常时关闭实验性探测。 |
 | `pid-add` | 有复用现有驱动的线索。等维护者核对后试读，不代表已经支持。 |
 | `needs-review` | 多种协议可能共用接口，或存在特殊限制。请提供产品与软件的公开链接。 |
@@ -58,6 +62,14 @@
 Right-click the tray icon, select **Request device support** and choose the device. Check the device type even if Windows reports a keyboard interface. Keep the HID release line to identify possible hardware variants. Check the exact model, receiver revision, firmware if known, and connection mode. Keep the VID:PID and HID lines. If these are missing, give the device type and describe detection. Include a reference reading, its source, the BatteryHub result and whether you can help test. No capture driver is needed to file a request.
 
 The bot compares public metadata with the Windows drivers. It cannot access your computer. An ID or layout match is a lead, not a hardware test. Edit the original issue to rerun the check. Related IDs can cover different hardware.
+
+| Review label | What to check |
+| --- | --- |
+| `shared-id` | Several drivers or products may share the ID. Add only the missing details. Maintainers should check routing and product-name filters. |
+| `id-only` | The ID matches but no automatic layout check is available. Describe missing devices, components or incorrect readings. |
+| `model-review` | Check the exact model and device type. You can add the Windows receiver name on a separate `HID product: …` line. |
+| `layout-mismatch` | Interfaces or hardware revision differ. Check the selected receiver and include all interfaces in this connection mode. |
+| `layout-match` | The interface matches a known rule. Compare battery levels and charging states on real hardware using the same connection mode. |
 
 If more evidence is needed, compare the same connection mode in the vendor utility and [Custom devices](../docs/custom-devices.en.md). Change one thing per sample. For example, record 72% unplugged, 72% charging, 76% charging and 76% unplugged. Keep bars and text states in their original units. Change one component at a time and reserve a new reading for independent verification.
 

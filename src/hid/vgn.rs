@@ -151,6 +151,13 @@ fn da_receiver(
 }
 
 impl Family {
+    pub(super) fn kind(self) -> &'static str {
+        match self {
+            Tjx | Weisheng | Beiying | BeiyingFeature(_) | Rongyuan | ByKeyboard => "keyboard",
+            _ => "mouse",
+        }
+    }
+
     pub fn supports(self, input: u16, output: u16, feature: u16) -> bool {
         if self == Rongyuan {
             return feature == 65;
@@ -301,11 +308,7 @@ impl Model {
             return da_receiver(key, display_name, da_link(d, 350), battery);
         }
         let reading = battery()?;
-        let kind = match f {
-            Tjx | Weisheng | Beiying | BeiyingFeature(_) | Rongyuan | ByKeyboard => "keyboard",
-            _ => "mouse",
-        };
-        let mut s = reading.device(key, display_name, kind, false);
+        let mut s = reading.device(key, display_name, f.kind(), false);
         if !self.receiver {
             s.via = if reading.charging && matches!(f, King | LdMs | Yongjiaxin) {
                 super::CABLE

@@ -17,21 +17,29 @@ test("new and upstream device reports, unknown lengths and ambiguous IDs",()=>{
   assert.equal(classify("BatteryHub · Windows").status,"needs-info")
   assert.equal(classify("VID:PID 342D:BEEF\nif? FF60:0061 ?").status,"needs-info")
   assert.equal(classify(body("342D:BEEF",sonix+"\nVID:PID 1234:ABCD")).status,"needs-info")
+  assert.equal(classify(body("342D:BEEF, 1234:ABCD",sonix)).status,"needs-info")
+  assert.equal(classify(body("342D:BEEF",sonix+"\nif4 FF60:0061 33/33")).status,"needs-review")
   assert.equal(classify(body("342D:BEEF",sonix,"Bluetooth")).status,"bluetooth")
 })
 test("reviewed library profiles require the same revision, usage and report type",()=>{
   const rules=[{release:0xA001,profile:{source:{type:"input",vid:"342D",pid:"BEEF",usagePage:"FF60",usage:"0061",length:33}}}]
   const data=parse(body("342D:BEEF",sonix+"\nHID release: A001"))
-  assert.equal(libraryStatus(data,rules),"listed")
-  assert.equal(libraryStatus({...data,release:0xA002},rules),"needs-review")
-  assert.equal(libraryStatus({...data,release:undefined},rules),"needs-review")
+  assert.equal(libraryStatus(data,rules),"layout-match")
+  assert.equal(libraryStatus({...data,release:0xA002},rules),"layout-mismatch")
+  assert.equal(libraryStatus({...data,release:undefined},rules),"needs-info")
+  assert.equal(libraryStatus({...data,incomplete:true},rules),"needs-info")
+  assert.equal(libraryStatus(data,[...rules,{...rules[0],release:0xA002}]),"shared-id")
+  assert.equal(libraryStatus(data,[...rules,{product:"342D:BEEF"}]),"shared-id")
+  rules[0].profile.source.query={type:"output",bytes:[0,1]}
+  assert.equal(libraryStatus(data,rules),"layout-mismatch")
+  delete rules[0].profile.source.query
   rules[0].profile.source.type="feature"
-  assert.equal(libraryStatus(data,rules),"needs-review")
+  assert.equal(libraryStatus(data,rules),"layout-mismatch")
   assert.equal(libraryStatus({...data,pid:1},rules),null)
 })
 test("classifier uses actual lookup tables, vendor rules and transport exclusions",()=>{
   for(const [id,layout,want] of [
-    ["3547:0411","if1 FF90:0001 64/64/0","listed"],
+    ["3547:0411","if1 FF90:0001 64/64/0","layout-match"],
     ["3547:0412","if1 FF90:0001 64/64/0","needs-review"],
     ["046D:C542",keyboard,"vendor"],
     ["1234:5678","if1 FF02:0002 17/17/0","auto-detect"],
@@ -40,6 +48,53 @@ test("classifier uses actual lookup tables, vendor rules and transport exclusion
     ["342D:BEEF",sonix+"\n+ 3 more","needs-review"],
     ["342D:BEEF",sonix,"pid-add"],["41E4:BEEF",by,"pid-add"]
   ]) assert.equal(classify(body(id,layout)).status,want,id)
+})
+test("shared IDs and name-gated receivers stay open for review, including issue #4",()=>{
+  const g7=body("A8A5:2255","if0 0001:0002 9/0/0\nif2 FF01:0010 65/65/0\nHID release: 0200")
+    .replace("Test device","MCHOSE G7").concat("\n产品串是 MCHOSE G7")
+  const reply=response(classify(g7))
+  assert.deepEqual(reply.labels,["device-request","status:shared-id","device:a8a5-2255"])
+  assert.match(reply.body,/无需重复提交/)
+  assert.doesNotMatch(reply.body,/Try a proposed profile|@someone|MCHOSE G7/)
+  assert.throws(()=>candidatePatch(g7))
+  assert.match(response({...classify(g7),unavailable:true}).body,/Possible shared ID/)
+  for(const [id,hid] of [
+    ["2DC8:202E","if1 FFA0:0001 64/64/0"],["2DC8:2028","if1 FFA0:0001 64/64/0"],
+    ["36B0:3002",sonix],["10D6:B011","if0 FF90:0001 64/64/0"],
+    ["320F:22A0","if1 FF1C:0092 64/64/0"],
+    ["A8A5:2255","if2 FF01:0010 65/65/0"],["05AC:024F",sonix],
+    ["38A6:0001","if0 FF90:0001 64/64/0"],["320F:5055","if1 FF1C:0092 64/64/0"]
+  ]){
+    const result=classify(body(id,hid))
+    assert.equal(result.status,"shared-id",id)
+    assert.match(response(result).body,/HID product.*HID release/)
+  }
+})
+test("known IDs alone cannot confirm a device, even with generic keyboard and mouse collections",()=>{
+  for(const [id,hid,want] of [
+    ["3547:0411","if1 FF90:0001 64/63/0","layout-mismatch"],
+    ["3547:0411","if1 FF90:0002 64/64/0","layout-mismatch"],
+    ["3547:0411","if1 FF90:0001 64/64/0\n+ 3 more","needs-info"],
+    ["3547:0411","if1 FF90:0001 64/64/0\nif2 FF90:0001 64/64/0","needs-review"],
+    ["342D:E479",sonix,"layout-match"],
+    ["342D:E479",sonix+"\nDevice type: mouse","model-review"],
+    ["342D:E479","if? FF60:0061 33/33/0","needs-info"],
+    ["3434:D032","if2 FFFF:0001 0/0/65","layout-mismatch"],
+    ["3434:D032",sonix,"model-review"],
+    ["3151:5054","if2 FFFF:0002 0/0/63","layout-mismatch"],
+    ["054C:0FA8","if1 0001:0002 9/0/0","id-only"],
+  ]){
+    const request=body(id,hid)
+    const result=classify(request)
+    assert.equal(result.status,want,id+" "+hid)
+    assert.doesNotMatch(response(result).body,/Try a proposed profile|Test device|@someone/)
+    assert.throws(()=>candidatePatch(request))
+  }
+  assert.equal(classify(body("3434:D032",sonix).replace("Test device","Keychron M3")).status,"layout-match")
+  assert.equal(classify(body("3434:D032",sonix).replace("Test device","Keychron M30")).status,"model-review")
+  const sameModel=body("3151:5054","if2 FFFF:0002 0/0/65").replace("Test device","VGN Neon75 Extreme Tri-mode Keyboard")
+  assert.equal(classify(sameModel).status,"layout-match")
+  assert.equal(classify(sameModel.replace("if2","Device type: mouse\nif2")).status,"model-review")
 })
 test("only unambiguous candidates produce applicable numeric patches",()=>{
   for(const [id,layout] of [["342D:BEEF",sonix],["41E4:BEEF",by]]) {
@@ -51,7 +106,7 @@ test("only unambiguous candidates produce applicable numeric patches",()=>{
   assert.throws(()=>candidatePatch(body("1234:ABCD",by)))
 })
 test("edited requests update one bot comment, group same IDs, and preserve human labels and titles", async()=>{
-  const issue={body:body("342D:BEEF",sonix),title:"Human title",labels:[{name:"device-request"},{name:"bug"}],state:"open"}
+  const issue={body:body("342D:BEEF",sonix),title:"Human title",labels:[{name:"device-request"},{name:"bug"},{name:"status:listed"}],state:"open"}
   const comments=[]
   const api={
     get:async()=>({data:issue}),createLabel:async()=>{},
@@ -63,12 +118,21 @@ test("edited requests update one bot comment, group same IDs, and preserve human
   }
   const input={github:{rest:{issues:api},paginate:async()=>comments},context:{repo:{},issue:{number:7}}}
   await triage(input)
+  assert.ok(!issue.labels.some(l=>l.name==="status:listed"))
   assert.match(comments[0].body,/#8/)
   assert.doesNotMatch(comments[0].body,/@someone|#7/)
   issue.body=body("1234:5678",keyboard)
   await triage(input)
   assert.equal(comments.length,1)
   assert.deepEqual(issue.labels.map(l=>l.name).sort(),["bug","device-request","device:1234-5678","status:needs-capture"])
+  issue.body=body("A8A5:2255",keyboard)
+  await triage(input)
+  assert.equal(comments.length,1)
+  assert.match(comments[0].body,/Possible shared ID/)
+  issue.state="closed"
+  issue.body=body("342D:BEEF",sonix)
+  assert.equal(await triage(input),undefined)
+  assert.match(comments[0].body,/Possible shared ID/)
 })
 
 test("triage separates transport, category, standard power and hardware revisions",()=>{

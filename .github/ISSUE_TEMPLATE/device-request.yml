@@ -37,8 +37,10 @@ body:
       label: "BatteryHub device info / 设备信息"
       description: |
         Paste **Copy info** from the app if this field is empty. Keep the VID:PID line (example `VID:PID 1234:ABCD`), HID release and interfaces for this connection.
+        If the receiver name differs from the model, add a separate `HID product: …` line with its Windows product name. Omit serial numbers.
         If the app shows only a version, give the device type and explain why the identifiers are unavailable (for example, Bluetooth headphones missing from the list).
         若未预填，请粘贴软件中「复制信息」的内容，保留本次连接的 HID release 和接口信息。编号按软件原样填写，例如 `VID:PID 1234:ABCD`，使用大写十六进制和英文冒号。
+        如果接收器名称和设备型号不同，可另起一行填写 `HID product: …`，写上 Windows 显示的接收器产品名，请去掉序列号。
         如果只有版本号，请补充设备类型及未识别的情况，例如「蓝牙耳机已配对，列表中找不到」。
       render: text
     validations:

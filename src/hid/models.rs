@@ -270,42 +270,73 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
     *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = additions;
 }
 
-// Check the real matchers without opening HID devices. A match in an earlier
-// family can otherwise hide an unrelated binding before poll() sees its interface.
-#[test]
-fn bundled_bindings_have_a_reviewed_polling_route() {
+// Shared by offline request triage and the collision regression test.
+// These are driver entry points, not proof that a collection can be read.
+pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
     use super::{
         boards, controllers, dareu, gaming, headsets, keyboards, keychron, lark, logitech, mice,
         playstation, rapoo, receivers, shared, sound_pad, special, vendor, vgn,
     };
+    let targets = [
+        ("Vgn", vgn::model(v, p).is_some()),
+        ("Keychron", v == 0x3434 && keychron::known(p)),
+        ("Logitech", v == 0x046D && logitech::known(p)),
+        (
+            "PlayStation",
+            v == 0x054C && playstation::model(p).is_some(),
+        ),
+        ("Controller", controllers::matched(v, p)),
+        ("Keyboard", keyboards::matched(v, p)),
+        ("Headset", headsets::matched(v, p)),
+        ("SoundPad", sound_pad::matched(v, p)),
+        ("Vendor", vendor::matched(v, p)),
+        ("Mouse", mice::matched(v, p)),
+        ("Receiver", receivers::matched(v, p)),
+        ("Board", boards::matched(v, p)),
+        ("Shared", shared::matched(v, p)),
+        ("Gaming", gaming::matched(v, p)),
+        ("Special", special::matched(v, p)),
+        ("Rapoo", rapoo::matched(v, p)),
+        ("Dareu", dareu::matched(v, p)),
+        ("Lark", lark::reserved(v, p)),
+    ];
+    targets
+        .iter()
+        .filter_map(|(name, active)| active.then_some(*name))
+        .collect()
+}
+
+#[test]
+fn request_triage_never_confirms_a_binding_from_a_generic_keyboard_collection() {
+    let keyboard = super::RequestInterface {
+        iface: 0,
+        page: 1,
+        usage: 6,
+        sizes: (9, 2, 0),
+    };
+    for &(vid, pid) in BASE.0.keys() {
+        let (status, drivers) = super::request_match(vid, pid, std::slice::from_ref(&keyboard));
+        assert!(drivers.is_empty());
+        if polling_routes(vid, pid).len() > 1 {
+            assert_eq!(status, "shared-id", "{vid:04X}:{pid:04X}");
+        } else {
+            assert!(
+                matches!(
+                    status,
+                    "shared-id" | "layout-mismatch" | "id-only" | "needs-review"
+                ),
+                "{vid:04X}:{pid:04X} {status}"
+            );
+        }
+    }
+}
+
+// Check the real matchers without opening HID devices. A match in an earlier
+// family can otherwise hide an unrelated binding before poll() sees its interface.
+#[test]
+fn bundled_bindings_have_a_reviewed_polling_route() {
     for (&(v, p), binding) in &BASE.0 {
-        let targets = [
-            ("Vgn", vgn::model(v, p).is_some()),
-            ("Keychron", v == 0x3434 && keychron::known(p)),
-            ("Logitech", v == 0x046D && logitech::known(p)),
-            (
-                "PlayStation",
-                v == 0x054C && playstation::model(p).is_some(),
-            ),
-            ("Controller", controllers::matched(v, p)),
-            ("Keyboard", keyboards::matched(v, p)),
-            ("Headset", headsets::matched(v, p)),
-            ("SoundPad", sound_pad::matched(v, p)),
-            ("Vendor", vendor::matched(v, p)),
-            ("Mouse", mice::matched(v, p)),
-            ("Receiver", receivers::matched(v, p)),
-            ("Board", boards::matched(v, p)),
-            ("Shared", shared::matched(v, p)),
-            ("Gaming", gaming::matched(v, p)),
-            ("Special", special::matched(v, p)),
-            ("Rapoo", rapoo::matched(v, p)),
-            ("Dareu", dareu::matched(v, p)),
-            ("Lark", lark::reserved(v, p)),
-        ];
-        let hits: Vec<_> = targets
-            .iter()
-            .filter_map(|(name, active)| active.then_some(*name))
-            .collect();
+        let hits = polling_routes(v, p);
         let expected = match binding.driver {
             Driver::Vgn { .. } => "Vgn",
             Driver::Mouse { .. } => "Mouse",

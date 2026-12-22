@@ -12,6 +12,10 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     ) || (vid == 0x2DC8 && (pid == 0x2028 || eightbitdo(pid).is_some()))
 }
 
+pub(super) fn keyboard_or_controller(vid: u16, pid: u16) -> bool {
+    vid == 0x2DC8 && matches!(pid, 0x2028 | 0x202E)
+}
+
 fn eightbitdo(pid: u16) -> Option<String> {
     let b = super::models::lookup(0x2DC8, pid)?;
     (b.driver == super::models::Driver::EightBitDo).then(|| b.name.clone())
@@ -153,7 +157,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 };
                 // 202E is used by both a gamepad and a keyboard. Never
                 // send controller requests to an ambiguous pair.
-                if has_usage(6) && matches!(pid, 0x2028 | 0x202E) {
+                if has_usage(6) && keyboard_or_controller(vid, pid) {
                     if has_usage(4) || has_usage(5) || usage.0 != 0xFFA0 {
                         return None;
                     }

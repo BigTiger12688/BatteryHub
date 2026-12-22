@@ -29,6 +29,10 @@ fn cherry(r: &[u8]) -> Option<Reading> {
     }
 }
 
+pub(super) fn requires_product_name(vid: u16, pid: u16) -> bool {
+    matches!((vid, pid), (0x320F | 0x373B, _)) && matched(vid, pid) && pid != 0x226F
+}
+
 fn evision_model(pid: u16, name: &str) -> Option<(&'static str, u8)> {
     match pid {
         0x226F => return Some(("Redragon wireless mouse", 2)),

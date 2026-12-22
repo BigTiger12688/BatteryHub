@@ -33,6 +33,13 @@ fn headset(key: &str, name: &str, grace_sec: u32) -> Device {
     }
 }
 
+pub(super) fn requires_product_name(vid: u16, pid: u16) -> bool {
+    matches!(
+        blk::model(vid, pid),
+        Some((blk::Layout::Aula | blk::Layout::K03, _, _) | (_, "havit:h2039bg", _))
+    )
+}
+
 pub(super) fn probe_blk(api: &HidApi, info: &DeviceInfo) -> Option<Reading> {
     blk::probe(api, info)
 }

@@ -17,9 +17,25 @@ const advice = {
     "请确认是蓝牙直连，说明 Windows 和厂商软件能否显示电量、哪些部件缺失。蓝牙设备无需提供 USB 抓包。",
     "Confirm direct Bluetooth, report what Windows and the vendor app show, and identify missing parts. No USB trace is needed for Bluetooth."
   ],
-  listed: [
-    "现有驱动匹配该 ID，但不同设备可能共用 ID。请用最新版唤醒设备，说明当前连接模式、固件、实际显示和厂商读数。若仍异常，补充充电前后对照。",
-    "A driver matches this ID. IDs can be shared. Wake the device on the latest version and compare connection mode, firmware and readings with the vendor app before and during charging."
+  "shared-id": [
+    "**可能共用硬件编号，待人工核对。** 这个编号有多个驱动入口，或还需核对产品名。维护者会检查设备是否被其他驱动或名称过滤条件拦截。",
+    "**Possible shared ID.** Multiple driver paths or a product-name filter apply. A maintainer will check whether routing or a name filter skipped this device."
+  ],
+  "id-only": [
+    "**仅编号吻合，支持情况待确认。** 请说明是设备完全不出现、某个部件缺失，还是读数异常。保留当前连接方式和完整接口信息，便于维护者核对协议。",
+    "**ID match only.** Support is unconfirmed. Tell us whether the device is missing, a component is absent or the reading is incorrect. Include the connection mode and full interface list."
+  ],
+  "layout-mismatch": [
+    "**编号相同，接口或硬件版本不符。** 请核对选中的接收器和连接方式，保留 HID release、接口号、Usage Page、Usage 和三种报告长度。可能需要适配另一种硬件版本。",
+    "**Same ID, different interface or revision.** Check the receiver and connection mode. Include HID release, interface numbers, usage pages, usages and all three report lengths. This may be a hardware variant."
+  ],
+  "layout-match": [
+    "**接口吻合，仍待实测。** 请说明设备总览是否出现该型号。若有读数，请用同一连接方式对照厂商读数和充电状态。接口吻合无法确认协议或电量解析正确。",
+    "**Interface match, awaiting verification.** Does the model appear on the dashboard? If it does, compare readings and charging state in the same connection mode. Matching descriptors do not verify the protocol or battery decoding."
+  ],
+  "model-review": [
+    "**型号或设备类型待核对。** 请分别注明设备上的型号、Windows 显示的接收器产品名及实际设备类型。相同的编号和接口也可能对应不同产品。",
+    "**Model or device type needs review.** Include the model printed on the device, the Windows receiver product name and the device type. Different products can have identical IDs and interfaces."
   ],
   "pid-add": [
     "接口与现有键盘驱动相符，可评估新增接收器 ID。请核实准确型号、接收器版本及无线模式。候选补丁需要设备持有人试读，对照两次不同读数与充电状态后再确认。",
@@ -47,20 +63,26 @@ export function parse(body) {
   const text = body.replaceAll("\r", "")
   const info = section(text, /^(?:BatteryHub device info|Device info|设备信息)/i) || (text.includes("### ") ? "" : text)
   const connection = section(text, /^(?:Connection|连接方式)/i) || (!text.includes("### ") && info.split("\n")[1]?.trim()) || ""
-  const type = info.match(/^(?:Device type|Type):\s*([a-z]+)\s*$/im)?.[1]?.toLowerCase()
-  const revisions = info.match(/^HID release:[^\n]+/gim) || []
-  const ambiguous = revisions.length > 1 || revisions.some(line => !/^HID release: [a-f0-9]{4}$/i.test(line))
-  const ids = [...info.matchAll(/^\s*(?:VID:PID|IDs)\s+([a-f0-9]{4}):([a-f0-9]{4})\b/gim)]
-  const key = ids.length === 1 ? ids[0][1].toUpperCase()+":"+ids[0][2].toUpperCase() : ""
+  const model = section(text, /^(?:Brand and exact model|品牌和完整型号)/i)
+  const types = [...info.matchAll(/^(?:Device type|Type):[ \t]*([a-z]+)[ \t]*$/gim)]
+  const type = types[0]?.[1].toLowerCase()
+  const revisions = info.match(/^HID release:[^\n]*/gim) || []
+  const ambiguous = types.length > 1 || revisions.length > 1 || revisions.some(line => !/^HID release: [a-f0-9]{4}$/i.test(line))
+  const ids = info.match(/^[ \t]*(?:VID:PID|IDs)\b[^\n]*/gim) || []
+  const key = ids.length===1 ? ids[0].trim().match(/^(?:VID:PID|IDs)\s+([a-f0-9]{4}:[a-f0-9]{4})$/i)?.[1].toUpperCase() || "" : ""
   const [vid,pid] = key.split(":").map(x => parseInt(x,16))
   const layouts = []
+  let incomplete = /\+ \d+ more|\bif\S+\s+\w+:\w+\s+\?/i.test(info)
   for (const [,index,p,u,a,b,c] of info.matchAll(/\bif(-1|\?|\d{1,3})\s+([a-f0-9]{4}):([a-f0-9]{4})\s+(\d{1,5})\/(\d{1,5})\/(\d{1,5})\b/gi)) {
     const sizes = [Number(a),Number(b),Number(c)]
-    if (sizes.some(n => n>65535)) continue
+    if (sizes.some(n => n>65535)) { incomplete=true; continue }
+    if (index==="?" || Number(index)<0 || Number(index)>255) incomplete=true
     layouts.push({iface:index==="?"?-1:Number(index),page:parseInt(p,16),usage:parseInt(u,16),sizes})
   }
+  if ((info.match(/\bif(?:-?\d+|\?)(?=\s)/gi)||[]).length!==layouts.length) incomplete=true
   const release = revisions.length === 1 && !ambiguous ? parseInt(revisions[0].slice(-4),16) : undefined
-  return {key,vid,pid,layouts,release,type,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection), incomplete:/\+ \d+ more|^if\S+ \w+:\w+ \?/m.test(info)}
+  const productProvided = /(?:HID product|USB product|product string|产品串|产品名称|接收器产品名)\s*(?:[：:]|是|为|is)\s*\S/i.test(text)
+  return {key,vid,pid,layouts,release,type,model,productProvided,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection),incomplete}
 }
 
 // Use only the fixed choices in the issue form. Free text never enters the reply.
@@ -87,9 +109,34 @@ export function libraryStatus(data, rules) {
   const matches = rules.filter(({profile}) => profile &&
     hex(profile.source.vid) === data.vid && hex(profile.source.pid) === data.pid)
   if (!matches.length) return null
-  return matches.some(({profile:{source:s},release}) => release === data.release &&
-    data.layouts.some(c => c.page === hex(s.usagePage) && c.usage === hex(s.usage) &&
-      c.sizes[s.type === "input" ? 0 : 2] === s.length)) ? "listed" : "needs-review"
+  if (matches.length > 1 || rules.some(r=>r.product && r.product===data.key)) return "shared-id"
+  if (data.incomplete || data.release===undefined) return "needs-info"
+  const {profile,release}=matches[0]
+  if (data.release!==release) return "layout-mismatch"
+  const s=profile.source
+  const layouts=data.layouts.filter(c => c.page === hex(s.usagePage) && c.usage === hex(s.usage) &&
+    c.sizes[s.type === "input" ? 0 : 2] === s.length &&
+    (s.query?.type!=="output" || c.sizes[1]===s.query.bytes?.length))
+  if (layouts.length>1) return "needs-review"
+  if (!layouts.length) return "layout-mismatch"
+  return modelConflict(data,profile.kind) ? "model-review" : "layout-match"
+}
+
+// Use the declared physical type, never guess it from composite HID usages.
+// Model text can only downgrade a suggestion. It never enters a reply or patch.
+function modelConflict(data,kind,name) {
+  if (kind && kind!=="other" && data.type && data.type!=="other" && data.type!==kind) return true
+  if (!name || !data.model) return false
+  const clean=s=>s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}+]+/gu," ").trim()
+  const expected=clean(name)
+  return !(" "+clean(data.model)+" ").includes(" "+expected+" ")
+}
+
+function nativeConflict(data,binding,kind) {
+  if (!binding) return false
+  const driver=binding.driver.type
+  const generic=["Sonix","Logitech","RazerMouse","RazerKeyboard"].includes(driver)
+  return modelConflict(data,kind,generic ? null : binding.name)
 }
 
 function protocol(body) {
@@ -98,11 +145,24 @@ function protocol(body) {
   if (bluetooth) return {key:"",status:"bluetooth",drivers:[]}
   if (!key || !layouts.length) return {key,status:"needs-info",drivers:[]}
   if (data.ambiguous) return {key,status:"needs-review",drivers:[]}
-  const status = libraryStatus(data, JSON.parse(readFileSync("device-library/library.json","utf8")).rules)
-  if (status) return {key,status,drivers:[]}
-  const result = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
+  const rules=JSON.parse(readFileSync("device-library/library.json","utf8")).rules
+  const profileStatus = libraryStatus(data,rules)
+  const {kind,...result} = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
     input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
   }))
+  if (result.status==="shared-id" || profileStatus==="shared-id" ||
+      (profileStatus && ["layout-match","layout-mismatch","id-only"].includes(result.status))) {
+    const missing=[]
+    if (!data.model) missing.push(["设备完整型号","exact model"])
+    if (!data.productProvided) missing.push(["Windows 接收器产品名（HID product）","Windows receiver name (HID product)"])
+    if (data.release===undefined) missing.push(["HID release","HID release"])
+    if (incomplete) missing.push(["完整接口表","complete interface list"])
+    return {key,status:"shared-id",drivers:[],missing}
+  }
+  if (profileStatus && result.status!=="needs-review") return {key,status:profileStatus,drivers:[]}
+  if (incomplete && ["layout-match","layout-mismatch","id-only"].includes(result.status)) result.status="needs-info"
+  if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,rules.find(r=>r.product===key),kind))
+    result.status="model-review"
   if (incomplete && ["pid-add","auto-detect","vendor"].includes(result.status)) result.status="needs-review"
   if (result.status==="pid-add") {
     const matches=layouts.filter(x=>candidate(result.drivers[0],x))
@@ -161,6 +221,16 @@ export function response(result, related=[]) {
   const labels=["device-request","status:"+status,label].filter(Boolean)
   const {noReading,limited,unavailable,vendor}=result
   let guidance=advice[status]
+  if (status==="shared-id") {
+    const {missing=[]}=result
+    guidance=missing.length ? [
+      guidance[0]+" 如能查到，请补充"+missing.map(x=>x[0]).join("、")+"。",
+      guidance[1]+" If available, please add the "+missing.map(x=>x[1]).join(", ")+"."
+    ] : [
+      guidance[0]+" 已有型号、产品名、硬件版本及接口信息，无需重复提交。",
+      guidance[1]+" Model, product name, revision and interfaces are already included."
+    ]
+  }
   if (status==="needs-capture") {
     if (noReading) guidance=[
       "当前没有独立电量对照。请提供公开的产品说明或固件资料，说明指示灯能否区分电量档位。没有对照时先保留申请，无需抓包或猜测百分比。",
@@ -176,15 +246,16 @@ export function response(result, related=[]) {
     ]
   }
   if (unavailable && status!=="needs-info") guidance=[
+    ...(["shared-id","layout-mismatch","model-review","id-only"].includes(status) ? guidance : []),
     "已记录申请，等待同款设备持有人协助核实。暂时无需试读。",
     "Request recorded. Another owner can help verify this model. No testing is requested from you."
   ]
   const heading=[key,...drivers].filter(Boolean).join(" · ")
   const links=related.filter(Number.isSafeInteger).slice(0,8).map(n=>"#"+n).join(", ")
   return {labels,body:[marker,"**BatteryHub · 设备申请初审 / Device request review** "+heading,
-    ...guidance, links && "同 ID 申请 / Same ID: "+links,
+    ...guidance, links && "同编号申请，型号可能不同 / Same ID, possibly different models: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
-    !limited && !noReading && !["bluetooth","standard","needs-info","listed"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
+    !limited && !noReading && ["pid-add","needs-capture","auto-detect","vendor"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }
@@ -205,7 +276,7 @@ export async function triage({github,context}) {
   }
   await api.addLabels({...args,labels})
   for (const {name} of issue.labels) {
-    if ((/^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) || Object.hasOwn(advice,name.replace(/^status:/,"")) && name.startsWith("status:")) && !labels.includes(name)) {
+    if ((name==="status:listed" || /^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) || Object.hasOwn(advice,name.replace(/^status:/,"")) && name.startsWith("status:")) && !labels.includes(name)) {
       await api.removeLabel({...args,name})
     }
   }

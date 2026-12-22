@@ -83,6 +83,10 @@ fn channel(pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> Option<Channe
     }
 }
 
+pub(super) fn accepts_layout(pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> bool {
+    channel(pid, usage, sizes).is_some()
+}
+
 fn clean_name(name: &str) -> &str {
     let text = name.trim();
     let lower = text.to_ascii_lowercase();

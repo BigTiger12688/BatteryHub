@@ -161,6 +161,89 @@ pub struct RequestInterface {
     pub sizes: (u16, u16, u16),
 }
 
+/// Only compare a declared device type to a known model, never infer it from
+/// generic keyboard or mouse collections on a composite receiver.
+pub fn request_kind(vid: u16, pid: u16) -> Option<&'static str> {
+    use super::models::{self, Driver::*};
+    match models::lookup(vid, pid)?.driver {
+        Vgn { family, .. } => Some(family.kind()),
+        Mouse { .. } | KeychronMouse | RazerMouse => Some("mouse"),
+        Sonix { .. } | KeychronKeyboard | RazerKeyboard => Some("keyboard"),
+        EightBitDo => Some("gamepad"),
+        Logitech => None,
+    }
+}
+
+/// Use the same collection checks as the reader where available. A native
+/// driver without a descriptor predicate stays unverified, even for a known ID.
+fn known_layout(vid: u16, pid: u16, c: &RequestInterface) -> Option<bool> {
+    use super::models::{self, Driver};
+    let usage = (c.page, c.usage);
+    let (i, o, f) = c.sizes;
+    if let Some(input) = super::profile_policy::shared((vid, pid)) {
+        return Some(
+            usage == input.collection
+                && i == input.report.1
+                && usize::from(o) == input.output.len(),
+        );
+    }
+    if let Some(model) = super::vgn::model(vid, pid) {
+        return Some(usage == model.family.usage() && model.family.supports(i, o, f));
+    }
+    if vid == 0x3434 && super::keychron::known(pid) {
+        return Some(super::keychron::accepts_layout(pid, usage, c.sizes));
+    }
+    match models::lookup(vid, pid)?.driver {
+        Driver::Sonix { interface } => Some(
+            usage == (0xFF60, 0x61)
+                && i == 33
+                && o == 33
+                && (interface < 0 || c.iface == interface),
+        ),
+        _ => None,
+    }
+}
+
+fn known_request(
+    vid: u16,
+    pid: u16,
+    layouts: &[RequestInterface],
+) -> (&'static str, Vec<&'static str>) {
+    let routes = super::models::polling_routes(vid, pid);
+    // A composite keyboard/mouse HID descriptor is normal for a receiver.
+    // Count driver routes, not generic input collections. Name-gated
+    // receivers can also share an ID within a single family.
+    if routes.len() > 1
+        || super::keyboards::requires_product_name(vid, pid)
+        || super::controllers::keyboard_or_controller(vid, pid)
+        || super::sound_pad::requires_product_name(vid, pid)
+        // PMO/VIA bridge and the name-filtered AULA dongle in shared::poll.
+        || matches!((vid, pid), (0x36B0, 0x3002) | (0x320F, 0x22A0))
+    {
+        return ("shared-id", vec![]);
+    }
+    if layouts.iter().any(|c| !(0..=255).contains(&c.iface)) {
+        return ("needs-info", vec![]);
+    }
+    let mut matched = false;
+    for c in layouts {
+        match known_layout(vid, pid, c) {
+            None => return ("id-only", vec![]),
+            Some(true) if matched => return ("needs-review", vec![]),
+            Some(true) => matched = true,
+            Some(false) => {}
+        }
+    }
+    (
+        if matched {
+            "layout-match"
+        } else {
+            "layout-mismatch"
+        },
+        vec![],
+    )
+}
+
 /// A layout is evidence for triage, never permission to poll a new receiver.
 pub fn request_match(
     vid: u16,
@@ -175,7 +258,7 @@ pub fn request_match(
         return plain("needs-review");
     }
     if super::matched(vid, pid) {
-        return plain("listed");
+        return known_request(vid, pid, layouts);
     }
     // A standard power collection does not justify a vendor query. Metadata
     // alone cannot establish that it actually contains a battery percentage.
