@@ -1,5 +1,25 @@
 <h1 align="center"><img src="icons/wordmark.svg" width="218" height="44" alt="BatteryHub"></h1>
 
+<!-- github-badges:start -->
+<p align="center">
+  <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><img src="https://img.shields.io/github/v/release/BigTiger12688/BatteryHub?style=flat&amp;label=release&amp;logo=github&amp;logoColor=white&amp;color=2563eb" alt="Latest release"></a>
+  <a href="https://bigtiger12688.github.io/BatteryHub/en/download.html"><img src="https://img.shields.io/badge/Windows-x64-2563eb?style=flat" alt="Windows · x64"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/releases"><img src="https://img.shields.io/github/downloads/BigTiger12688/BatteryHub/total?style=flat&amp;label=asset%20downloads&amp;logo=github&amp;logoColor=white&amp;color=087e65" alt="GitHub release asset downloads including checksums and signatures"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="license · GPL-3.0-or-later"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/commits/main/"><img src="https://img.shields.io/github/last-commit/BigTiger12688/BatteryHub?style=flat&amp;label=last%20commit&amp;logo=git&amp;logoColor=white&amp;color=7057c5" alt="Most recent commit"></a><br>
+  <a href="docs/devices.en.md"><img src="https://img.shields.io/badge/models%20%26%20variants-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="models & variants · 500+"></a>
+  <a href="docs/custom-devices.en.md"><img src="https://img.shields.io/badge/custom%20profiles-JSON-087e65?style=flat&amp;logo=json&amp;logoColor=white" alt="custom profiles · JSON"></a>
+  <a href="docs/ai.en.md"><img src="https://img.shields.io/badge/AI%20client-setup-087e65?style=flat&amp;logo=dependabot&amp;logoColor=white" alt="AI client · setup"></a>
+  <a href="src/lang/README.en.md"><img src="https://img.shields.io/badge/languages-26-087e65?style=flat&amp;logo=googletranslate&amp;logoColor=white" alt="languages · 26"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell"><img src="https://img.shields.io/badge/community-profiles-087e65?style=flat&amp;logo=github&amp;logoColor=white" alt="community · profiles"></a><br>
+  <a href="https://github.com/BigTiger12688/BatteryHub/stargazers"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/forks"><img src="https://img.shields.io/github/forks/BigTiger12688/BatteryHub?style=flat&amp;label=Forks&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Forks"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/watchers"><img src="https://img.shields.io/github/watchers/BigTiger12688/BatteryHub?style=flat&amp;label=Watchers&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Watchers"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/issues"><img src="https://img.shields.io/github/issues/BigTiger12688/BatteryHub?style=flat&amp;label=Issues&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="Open issues"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/pulls"><img src="https://img.shields.io/github/issues-pr/BigTiger12688/BatteryHub?style=flat&amp;label=PRs&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="Open pull requests"></a>
+</p>
+<!-- github-badges:end -->
+
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 Online docs</a></p>
 
 <p align="center">
@@ -147,6 +167,25 @@ See which device needs charging and get a reminder when it reaches full charge. 
 In Settings → Low battery alert, choose a threshold or Fully charged, then click the monitor icon to send a sample notification. [Notification settings](docs/help.en.md#low-battery-and-full-charge-notifications)
 
 ## 📚 Guides and support
+
+<!-- github-badges:start -->
+<p align="center">
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/build.yml?style=flat&amp;label=Windows%20CI&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="Windows CI"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/device-requests.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/device-requests.yml?style=flat&amp;label=triage&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="triage"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/docs.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/docs.yml?style=flat&amp;label=docs&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="docs"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/BigTiger12688/BatteryHub?style=flat&amp;label=commits&amp;logo=git&amp;logoColor=white&amp;color=2563eb" alt="Commit activity"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/graphs/contributors"><img src="https://img.shields.io/github/contributors/BigTiger12688/BatteryHub?style=flat&amp;label=contributors&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="Contributors"></a><br>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-292929?style=flat&amp;logo=rust&amp;logoColor=white" alt="Rust"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Tauri-087e92?style=flat&amp;logo=tauri&amp;logoColor=white" alt="Tauri"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/React-166087?style=flat&amp;logo=react&amp;logoColor=white" alt="React"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/TypeScript-3178c6?style=flat&amp;logo=typescript&amp;logoColor=white" alt="TypeScript"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Vite-6545ba?style=flat&amp;logo=vite&amp;logoColor=white" alt="Vite"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/HeroUI-242424?style=flat&amp;logo=heroui&amp;logoColor=white" alt="HeroUI"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Tailwind%20CSS-087e92?style=flat&amp;logo=tailwindcss&amp;logoColor=white" alt="Tailwind CSS"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Lucide-b93838?style=flat&amp;logo=lucide&amp;logoColor=white" alt="Lucide"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Motion-292929?style=flat" alt="Motion"></a>
+</p>
+<!-- github-badges:end -->
 
 | Topic | Links |
 | --- | --- |

@@ -1,5 +1,25 @@
 <h1 align="center"><img src="icons/wordmark.svg" width="218" height="44" alt="BatteryHub"></h1>
 
+<!-- github-badges:start -->
+<p align="center">
+  <a href="https://github.com/BigTiger12688/BatteryHub/releases/latest"><img src="https://img.shields.io/github/v/release/BigTiger12688/BatteryHub?style=flat&amp;label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&amp;logo=github&amp;logoColor=white&amp;color=2563eb" alt="最新正式版"></a>
+  <a href="https://bigtiger12688.github.io/BatteryHub/zh/download.html"><img src="https://img.shields.io/badge/Windows-x64-2563eb?style=flat" alt="Windows · x64"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/releases"><img src="https://img.shields.io/github/downloads/BigTiger12688/BatteryHub/total?style=flat&amp;label=%E5%8F%91%E8%A1%8C%E9%99%84%E4%BB%B6%E4%B8%8B%E8%BD%BD&amp;logo=github&amp;logoColor=white&amp;color=087e65" alt="GitHub 发行附件下载次数，含校验和签名文件"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="许可 · GPL-3.0-or-later"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/commits/main/"><img src="https://img.shields.io/github/last-commit/BigTiger12688/BatteryHub?style=flat&amp;label=%E6%9C%80%E8%BF%91%E6%8F%90%E4%BA%A4&amp;logo=git&amp;logoColor=white&amp;color=7057c5" alt="最近提交"></a><br>
+  <a href="docs/devices.md"><img src="https://img.shields.io/badge/%E5%9E%8B%E5%8F%B7%E4%B8%8E%E7%89%88%E6%9C%AC-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="型号与版本 · 500+"></a>
+  <a href="docs/custom-devices.md"><img src="https://img.shields.io/badge/%E8%87%AA%E5%AE%9A%E4%B9%89%E8%AE%BE%E5%A4%87-JSON-087e65?style=flat&amp;logo=json&amp;logoColor=white" alt="自定义设备 · JSON"></a>
+  <a href="docs/ai.md"><img src="https://img.shields.io/badge/AI%20%E5%AE%A2%E6%88%B7%E7%AB%AF-%E8%BE%85%E5%8A%A9%E6%8E%A5%E5%85%A5-087e65?style=flat&amp;logo=dependabot&amp;logoColor=white" alt="AI 客户端 · 辅助接入"></a>
+  <a href="src/lang/README.md"><img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2%E8%AF%AD%E8%A8%80-26-087e65?style=flat&amp;logo=googletranslate&amp;logoColor=white" alt="界面语言 · 26"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell"><img src="https://img.shields.io/badge/%E7%A4%BE%E5%8C%BA-%E9%85%8D%E7%BD%AE%E5%88%86%E4%BA%AB-087e65?style=flat&amp;logo=github&amp;logoColor=white" alt="社区 · 配置分享"></a><br>
+  <a href="https://github.com/BigTiger12688/BatteryHub/stargazers"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/forks"><img src="https://img.shields.io/github/forks/BigTiger12688/BatteryHub?style=flat&amp;label=Forks&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Forks"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/watchers"><img src="https://img.shields.io/github/watchers/BigTiger12688/BatteryHub?style=flat&amp;label=Watchers&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="GitHub Watchers"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/issues"><img src="https://img.shields.io/github/issues/BigTiger12688/BatteryHub?style=flat&amp;label=Issues&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="待处理议题"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/pulls"><img src="https://img.shields.io/github/issues-pr/BigTiger12688/BatteryHub?style=flat&amp;label=PRs&amp;logo=github&amp;logoColor=white&amp;color=7057c5" alt="待审合并请求"></a>
+</p>
+<!-- github-badges:end -->
+
 <p align="center"><strong>简体中文</strong> · <a href="README.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/">🌐 在线文档</a></p>
 
 <p align="center">
@@ -147,6 +167,25 @@
 在「设置 → 低电提醒」选择提醒档位或「已充满」，点击显示器图标即可试发桌面通知。[查看通知设置](docs/help.md#低电和充满时的桌面通知)
 
 ## 📚 文档与支持
+
+<!-- github-badges:start -->
+<p align="center">
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/build.yml?style=flat&amp;label=Windows%20%E6%9E%84%E5%BB%BA&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="Windows 构建"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/device-requests.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/device-requests.yml?style=flat&amp;label=%E8%AE%BE%E5%A4%87%E5%88%9D%E5%AE%A1&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="设备初审"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/actions/workflows/docs.yml"><img src="https://img.shields.io/github/actions/workflow/status/BigTiger12688/BatteryHub/docs.yml?style=flat&amp;label=%E6%96%87%E6%A1%A3%E9%83%A8%E7%BD%B2&amp;logo=githubactions&amp;logoColor=white&amp;branch=main" alt="文档部署"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/BigTiger12688/BatteryHub?style=flat&amp;label=%E6%8F%90%E4%BA%A4&amp;logo=git&amp;logoColor=white&amp;color=2563eb" alt="提交频率"></a>
+  <a href="https://github.com/BigTiger12688/BatteryHub/graphs/contributors"><img src="https://img.shields.io/github/contributors/BigTiger12688/BatteryHub?style=flat&amp;label=%E8%B4%A1%E7%8C%AE%E8%80%85&amp;logo=github&amp;logoColor=white&amp;color=475569" alt="贡献者"></a><br>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-292929?style=flat&amp;logo=rust&amp;logoColor=white" alt="Rust"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Tauri-087e92?style=flat&amp;logo=tauri&amp;logoColor=white" alt="Tauri"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/React-166087?style=flat&amp;logo=react&amp;logoColor=white" alt="React"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/TypeScript-3178c6?style=flat&amp;logo=typescript&amp;logoColor=white" alt="TypeScript"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Vite-6545ba?style=flat&amp;logo=vite&amp;logoColor=white" alt="Vite"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/HeroUI-242424?style=flat&amp;logo=heroui&amp;logoColor=white" alt="HeroUI"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Tailwind%20CSS-087e92?style=flat&amp;logo=tailwindcss&amp;logoColor=white" alt="Tailwind CSS"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Lucide-b93838?style=flat&amp;logo=lucide&amp;logoColor=white" alt="Lucide"></a>
+  <a href="frontend/package.json"><img src="https://img.shields.io/badge/Motion-292929?style=flat" alt="Motion"></a>
+</p>
+<!-- github-badges:end -->
 
 | 分类 | 入口 |
 | --- | --- |

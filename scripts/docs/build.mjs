@@ -52,6 +52,8 @@ for (const item of pages) {
       : stem + (lang === "zh" ? ".md" : ".en.md")
     const markdown = evergreen(source)
       // The site has its own baseline styling and supports selectable text.
+      // Keep repository badges on GitHub. The docs need no third-party image requests.
+      .replace(/<!-- github-badges:start -->[\s\S]*?<!-- github-badges:end -->\r?\n/g, "")
       .replace('<img src="icons/wordmark.svg" width="218" height="44" alt="BatteryHub">', '<img src="icons/128x128.png" width="44" height="44" alt="">BatteryHub')
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")
