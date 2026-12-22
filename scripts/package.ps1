@@ -44,7 +44,7 @@ try {
     Copy-Item -LiteralPath 'target/release/BatteryHub.exe','LICENSE','README.md' -Destination $bundle -Force
     New-Item -Path "$bundle/icons" -ItemType Directory -Force | Out-Null
     Copy-Item -LiteralPath 'third_party/usbpcap/USBPcap-source.zip','third_party/usbpcap/USBPcap-NOTICE.txt' -Destination $bundle -Force
-    Copy-Item -LiteralPath 'icons/wordmark.svg' -Destination "$bundle/icons" -Force
+    Copy-Item -LiteralPath 'icons/128x128.png' -Destination "$bundle/icons" -Force
     $exe = Join-Path $bundle 'BatteryHub.exe'
     $result = & $exe --demo --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $result.Count -ne 4 -or $result[0].percent -ne 86) {

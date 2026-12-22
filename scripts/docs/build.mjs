@@ -5,6 +5,7 @@ import { marked } from "marked"
 import Slugger from "github-slugger"
 import { canonical, entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
 import { checkDownloads } from "./check-downloads.mjs"
+import { writeDrafts } from "./share.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
 const base = "https://bigtiger12688.github.io/BatteryHub/"
@@ -47,14 +48,29 @@ const text = s => s.replace(/<[^>]*>/g, "").replaceAll("&amp;", "&").replaceAll(
 
 // Reuse the localized share links without loading third-party badge images.
 function homeShares(source, markdown) {
+  if (!markdown.includes('<h1 align="center">BatteryHub</h1>') ||
+      markdown.split("<!-- github-badges:start -->").length !== 2 ||
+      markdown.split("<!-- github-badges:end -->").length !== 2)
+    throw Error(source + " expected one text heading and one badge block")
   const block = markdown.match(/<p align="center" class="share-links">[\s\S]*?<\/p>/)?.[0]
   if (!block) throw Error(source + " missing share links")
-  const links = block.replace(/<img [^>]*alt="(?:Share on |分享到 )([^"]+)">/g, "$1")
-    .replace(/ title="[^"]*"/g, "").replace("<br>", "")
-  if (links.includes("<img") || !links.includes("<a ")) throw Error(source + " invalid share links")
+  const [intro, ...rows] = block.slice(0, -4).split("<br>")
+  const groups = rows.map(row => {
+    // Use the short label printed on the badge, regardless of action or locale.
+    const items = row.replace(/<img src="https:\/\/img\.shields\.io\/badge\/([^"]+)-[\da-f]{6}\?[^>]*>/gi,
+      (_, name) => decodeURIComponent(name).replaceAll("&", "&amp;").replaceAll("<", "&lt;"))
+      .replace(/ title="([^"]*?) · [^"]*"/g, ' title="$1"')
+    if (items.includes("<img") || !items.includes("<a ")) throw Error(source + " invalid share links")
+    return '<span class="share-row">' + items + '</span>'
+  })
+  if (groups.length !== 3) throw Error(source + " expected social, developer and forum links")
+  const links = intro + groups.join("\n") + "</p>"
   for (const [tag, href] of links.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
     if (!tag.includes('target="_blank" rel="noopener noreferrer"')) throw Error(source + " check share target")
     const url = new URL(href.replaceAll("&amp;", "&"))
+    if (url.protocol !== "https:") throw Error(source + " invalid share protocol")
+    if (url.href.startsWith(base) && !fs.existsSync(path.join(output, url.href.slice(base.length))))
+      throw Error(source + " missing share draft " + url.href)
     if (url.hostname === "service.weibo.com") {
       const title = url.searchParams.get("title")
       const page = url.searchParams.get("url")
@@ -65,6 +81,7 @@ function homeShares(source, markdown) {
   return links
 }
 
+for (const lang of locales) writeDrafts(write, lang, base, repo)
 for (const item of pages) {
   for (const lang of locales) {
     const [id, stem] = item
@@ -77,7 +94,6 @@ for (const item of pages) {
       // The site has its own baseline styling and supports selectable text.
       // Keep repository badges on GitHub. The docs need no third-party image requests.
       .replace(/<!-- github-badges:start -->[\s\S]*?<!-- github-badges:end -->\r?\n/g, "")
-      .replace('<img src="icons/wordmark.svg" width="218" height="44" alt="BatteryHub">', '<img src="icons/128x128.png" width="44" height="44" alt="">BatteryHub')
       .replace(/^---\n[\s\S]+?\n---\n/, "")
       .replace(/^<p align="center">.*bigtiger12688\.github\.io\/BatteryHub\/(?![^"]*download\.html).*<\/p>$/m, "")
       .replace(/^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n/gm, "")
@@ -238,5 +254,5 @@ write("page-hashes.json", JSON.stringify(fingerprints))
 // Plain-text equivalent for consumers that cannot process the multilingual XML.
 write("sitemap.txt", Object.keys(fingerprints).join("\n")+"\n")
 for (const name of assets) write(name, fs.readFileSync(name))
-for (const name of ["style.css","sitemap.css","language.js","download.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
+for (const name of ["style.css","sitemap.css","language.js","download.js","share.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")
