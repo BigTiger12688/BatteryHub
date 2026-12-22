@@ -100,6 +100,8 @@ pub struct Device {
     pub sleep_hold_until: Option<i64>,
     pub connected: bool,
     pub millivolts: i32,
+    #[serde(skip)]
+    pub voltage_only: bool,
     pub grace_sec: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batteries: Vec<Component>,
@@ -131,6 +133,7 @@ impl Default for Device {
             sleep_hold_until: None,
             connected: true,
             millivolts: 0,
+            voltage_only: false,
             grace_sec: 0,
             batteries: Vec::new(),
             battery_summary: BatterySummary::default(),

@@ -12,7 +12,7 @@ The Rust drivers in this directory are based on the [upstream device protocols a
 
 ### Why can the percentage differ from the vendor app?
 
-Some receivers report both a stepped percentage and a voltage. One receiver reported 75% and then 65% at the same 3995 mV. Only products with an explicit [library curve](../../device-library/library.json) use [voltage estimation and charging transitions](charge.rs). This example yields about 74%. A charger can temporarily raise terminal voltage, so the percentage changes gradually while the charging flag updates independently. Within a discharge session, a voltage rebound after sleep cannot raise the estimate. Two lower readings confirm a decline, while an explicit low or empty reading takes effect immediately. Sampling times and prior readings can differ between apps.
+One receiver reported 75% and 65% at the same 3995 mV. The matching [library](../../device-library/library.json) curve yields about 74%. The [shared decision logic](../battery.rs) uses observations to confirm changes. See [development and diagnostics](../../docs/development.en.md).
 
 On unambiguous DA and compatible Compx status channels the [desktop app](power.rs) listens for valid replies. After about five seconds without a new sample, it checks the active endpoint separately. A responding receiver may report sleep and power-off identically. In that case the device can appear asleep for up to 30 minutes after its last reading. When the receiver disappears, subsequent scans confirm disconnection.
 
@@ -56,7 +56,7 @@ The [keyboard and mouse driver index](../../docs/driver-input.tsv) lists the Rus
 
 - [shared.rs](shared.rs) handles Rongyuan’s separate keyboard and mouse slots, fragmented RAWM reports and several shared protocols. For 3151 receivers it queries the mouse model only when the keyboard slot is empty. [rapoo.rs](rapoo.rs) handles passive VT series reports separately from VT3SE queries across two interfaces.
 - [boards.rs](boards.rs), [gaming.rs](gaming.rs) and [special.rs](special.rs) handle devices from SONiX, NuPhy, Wobkey, Pulsar, Bloody, Finalmouse, Zowie and others, along with their dedicated interfaces.
-- [voltage_charge.rs](voltage_charge.rs) processes Logitech voltage readings. For PRO X Wireless it selects a voltage curve based on the charging phase so the voltage jump when a cable is plugged in does not immediately raise the battery estimate.
+- [Voltage calibration data](../../device-library/POWER.md) supports irregular discharge, charging and topping curves. Displayed changes require observed readings.
 - [safety.rs](safety.rs) handles the ignore list and firmware update interfaces. It records unidentified wireless keyboards and mice during normal enumeration. Viewing this list sends no additional queries.
 - Experimental detection in [autodetect.rs](autodetect.rs) is off by default. When enabled, it queries only known report layouts, skips blocked or ambiguous interfaces and increases the polling interval after repeated failures. It saves successful matches by VID, PID and protocol name in `hid-families.tsv` in the data directory. The HID++ module handles unlisted Logitech models separately to avoid sending commands intended for other vendors. Vendor-specific interfaces can have identical layouts but different meanings.
 

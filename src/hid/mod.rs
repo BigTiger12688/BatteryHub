@@ -3,7 +3,6 @@
 
 mod autodetect;
 mod boards;
-pub(crate) mod charge;
 mod controllers;
 pub mod custom;
 mod dareu;
@@ -15,7 +14,7 @@ mod keychron;
 mod lark;
 mod logitech;
 mod mice;
-mod models;
+pub(crate) mod models;
 mod playstation;
 mod power;
 pub use power::{enable_power_events, power_events};
@@ -30,7 +29,6 @@ mod sound_pad;
 mod special;
 mod vendor;
 mod vgn;
-mod voltage_charge;
 
 use crate::Device;
 pub(crate) use headsets::{sony_body, sony_request};

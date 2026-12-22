@@ -43,23 +43,33 @@ One wireless mouse reported 3,990 mV before idle and 3,995 mV on wake. Both pack
 - Coulomb counting needs an initial charge estimate, current measurements, elapsed time and usable capacity. See the [analysis of accumulated errors](https://www.mdpi.com/1996-1073/14/14/4074) and the [review of model-based estimation](https://www.mdpi.com/1996-1073/16/19/6846) covering Kalman filters. A percentage alone cannot reveal the current or cell parameters.
 - The [TI gauge manual](https://www.ti.com/lit/ug/sluua04d/sluua04d.pdf#page=87) describes SMOOTH and RELAX_JUMP_OK for display smoothing and recovery. The [Bluetooth Battery Service specification](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html) permits unknown charge state. Missing flags can conceal charging or a battery change.
 
-### How continuous monitoring confirms a change
+### How each battery learns
 
-Single batteries with a matching curve and valid voltage use the [calibrated path](../src/hid/charge.rs). Other readings follow the [general policy](../src/battery.rs). The thresholds below are BatteryHub engineering choices with limited hardware validation.
+[One decision path](../src/battery.rs) handles receiver, Bluetooth and custom readings. Each device key and named part has its own observations. Calibration converts millivolts to a candidate when matching data is available. Other readings use the driver's output. Elapsed time never generates charge progress. A rise alone never sets a charging flag.
 
-| Observation | General policy |
+| Observation | Effect |
 | --- | --- |
-| First reading, decrease, explicit charging or explicit full | Accept immediately so low alerts can fire promptly |
-| Brief increase without a charge signal | Hold the previous level. Cancel the candidate when the reading returns to or below that level |
-| Increase of at least five percentage points, reaching 100%, or a higher bar or state | Require readings in at least three distinct seconds spanning at least 30 seconds. Accept the lowest candidate in that window |
-| Persistent small rise with unknown charge state | Require three distinct sample seconds spanning at least ten minutes. Suppress small rebounds after observed charging stops or while the current status explicitly reports normal operation |
-| Earbuds, cases, transmitters and other sets | Track each named part independently, then apply the original selection rule. The main level can rise when the lower part leaves |
+| Valid sampling intervals | Use the median of the last 17 intervals after collecting at least five. For polled devices this measures the client's sampling cadence |
+| Typical drop while off charge | Estimate the step after four observations. Discard returns from brief upward spikes when learning steps |
+| Rebounds, wake and cable transitions | Track separately. Small recurring rebounds require longer confirmation. A disconnect from charging updates the flag immediately |
+| Voltage noise at a steady level | Helps identify a plug-in surge. Update the charging state immediately and wait for another observation before accepting a large jump |
+| Multi-part sets | Confirm readings independently, then apply the selection rule. Removing the lowest part may raise the main reading immediately |
 
-Cached results do not count toward confirmation. A confirmed disconnect, change of scale or gap of at least 30 minutes resets the baseline. Each separate `--json` invocation starts a new process. Use `--watch` or the desktop client for continuous readings. Prioritizing low warnings means that a single erroneous low report can temporarily depress the displayed level.
+Duplicate samples in the same second, replays, sleep and invalid readings do not count toward learning. Directly reported lows take effect immediately. A voltage dip with unchanged telemetry may need a second observation. A rise normally requires observations in at least three different seconds. The window is 10–30 seconds for substantial corrections, typically 2–10 minutes for small changes and up to 20 minutes for small changes after observed charging or with an explicit normal status. Accept the lowest candidate actually observed over the window. Slow devices still need a fresh reading. A confirmed disconnect or 30 minutes without a reading resets the baseline.
 
-### Reproducing the checks
+### Comparing readings locally
 
-Run `cargo test --locked --lib battery::tests` for spikes, sustained corrections, levels and multi-part changes. Run `cargo test --locked --lib hid::charge::tests` for voltage curves and charge transitions. For hardware comparisons, record time, load, raw percentage, voltage, charge flags and displayed values together. Validating absolute capacity requires independent measurements and complete cycles. A vendor dashboard is useful for comparing displays.
+With history enabled the desktop app saves statistics and up to 32 recent events per part in `battery-study.json`, generally every two minutes and at normal exit. Turning off history removes the file and leaves learning in memory. Clearing history resets the relevant statistics. The report may contain local identifiers. Review before sharing.
+
+```powershell
+$study = .\BatteryHub.exe --battery-study | ConvertFrom-Json
+$study.batteries | Select-Object device,part,samples,medianSampleSec,medianDrop,nonCharging
+$study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display,reason
+```
+
+`raw` means driver output. Voltage-only devices can already have a driver estimate. Bars and states use sorting ranks, so check `scale`. Compare `candidate` with `display` for the final decision. `nonCharging` counts increases in each series when no charging flag was observed. Null medians indicate insufficient observations. Run `cargo test --locked --lib battery::` for replay and long-run tests. Measuring absolute capacity requires independent instrumentation and complete cycles.
+
+See the [device library calibration reference](../device-library/POWER.md). Tables originate from existing drivers and reference implementations. Hardware verification is still required for specific devices.
 
 ## Driver index
 

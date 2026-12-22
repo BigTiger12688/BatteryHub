@@ -358,7 +358,8 @@ mod tests {
                         if expired {
                             assert_eq!(m.tray_meter().0, Some(current.percent));
                             assert!(!current.holding());
-                            if models::curve((info.vendor_id(), info.product_id())).is_some()
+                            if models::power(info.vendor_id(), info.product_id())
+                                .is_some_and(|p| p.discharge.is_some())
                                 && !current.charging
                                 && let Some((_, level)) = last_live
                             {
@@ -448,19 +449,19 @@ mod tests {
                 95,
                 [8, 4, 0, 0, 0, 2, 80, 1, 0x10, 0x94, 0, 0, 0, 0, 0, 0, 0x52],
                 true,
-                75,
+                80,
             ),
             (
                 96,
                 [8, 4, 0, 0, 0, 2, 85, 0, 0x0f, 0xbf, 0, 0, 0, 0, 0, 0, 0x24],
                 false,
-                75,
+                80,
             ),
             (
                 115,
                 [8, 4, 0, 0, 0, 2, 75, 0, 0x0f, 0x9b, 0, 0, 0, 0, 0, 0, 0x52],
                 false,
-                75,
+                74,
             ),
             (
                 120,

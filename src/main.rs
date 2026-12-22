@@ -20,6 +20,7 @@ const HELP: &str = "BatteryHub  •  Wireless peripheral battery monitor
   BatteryHub --list          List devices once
   BatteryHub --json          Print a JSON array of readings
   BatteryHub --text          Print one line for status bars
+  BatteryHub --battery-study  Print local learning and raw/display comparisons (JSON)
   BatteryHub --dump          Show HID and Bluetooth diagnostics
   BatteryHub --report        Review diagnostics and optionally open a support draft
   BatteryHub --watch [secs]  Stream snapshots as newline-delimited JSON
@@ -40,6 +41,7 @@ enum Mode {
     List,
     Json,
     Text,
+    Study,
     Dump,
     Report,
     Watch(u64),
@@ -67,6 +69,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<(Mode, bool), String>
             "--list" => Mode::List,
             "--text" => Mode::Text,
             "--json" => Mode::Json,
+            "--battery-study" => Mode::Study,
             "--dump" => Mode::Dump,
             "--report" => Mode::Report,
             "--quit" => Mode::Quit,
@@ -88,7 +91,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<(Mode, bool), String>
             _ => return Err(format!("Unknown option: {a}")),
         });
     }
-    if demo && matches!(mode, Some(Mode::Dump | Mode::Report)) {
+    if demo && matches!(mode, Some(Mode::Dump | Mode::Report | Mode::Study)) {
         return Err("Diagnostics require real hardware".into());
     }
     Ok((mode.unwrap_or(Mode::Desktop(false)), demo))
@@ -148,13 +151,14 @@ fn run(mode: Mode, simulated: bool) -> io::Result<()> {
         Mode::Quit => return desktop::quit(simulated),
         _ => {}
     }
-    if !simulated && !matches!(mode, Mode::Help | Mode::Version) {
+    if !simulated && !matches!(mode, Mode::Help | Mode::Version | Mode::Study) {
         batteryhub::monitor::Settings::load_current().configure_drivers();
         let _ = batteryhub::update::library::load();
     }
     console();
     let mut out = io::stdout().lock();
     match mode {
+        Mode::Study => writeln!(out, "{}", batteryhub::monitor::battery_study()),
         Mode::Help => writeln!(out, "{HELP}"),
         Mode::Version => writeln!(out, "BatteryHub {}", env!("CARGO_PKG_VERSION")),
         Mode::Dump | Mode::Report => {

@@ -88,7 +88,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     let mut targets = BTreeSet::new();
     for row in doc.rules {
         let mut rule = match row {
-            Entry::Binding(b) => {
+            Entry::Binding(mut b) => {
+                b.resolve(&doc.curves)?;
                 if !valid_label(&b.name, 128)
                     || details.models.insert(b.ids()?, Arc::new(b)).is_some()
                 {
@@ -522,6 +523,27 @@ mod tests {
         assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
     }
 
+    #[test]
+    fn signed_data_can_tune_readings_but_not_the_polling_route() {
+        let mut doc: Value = serde_json::from_slice(BUNDLED).unwrap();
+        let profile = json!({"stepPercent":5,"sampleSeconds":20,"chargeSignal":false});
+        doc["rules"][0]["power"] = profile;
+        let validate = |d: &Value| validate_snapshot(&serde_json::to_vec(d).unwrap());
+        assert!(validate(&doc).is_ok());
+        for bad in [
+            json!({"sampleSeconds":0}),
+            json!({"stepPercent":51}),
+            json!({"voltageOnly":[[4000,0],[3900,1000]]}),
+            json!({"chargeSignal":"yes"}),
+            json!({"command":[1]}),
+        ] {
+            doc["rules"][0]["power"] = bad;
+            assert!(validate(&doc).is_err());
+        }
+        doc["rules"][0]["power"] = json!({});
+        doc["rules"][0]["driver"]["wired"] = json!(true);
+        assert!(validate(&doc).is_err());
+    }
     #[test]
     fn empty_library_and_exact_targets() {
         validate_library(BUNDLED).unwrap();

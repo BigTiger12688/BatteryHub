@@ -451,6 +451,7 @@ Function un.delete_user_data
   Delete "$R0\ai.json"
   Delete "$R0\settings.json"
   Delete "$R0\history.json"
+  Delete "$R0\battery-study.json"
   Delete "$R0\known.json"
   Delete "$R0\status.json"
   Delete "$R0\profiles.json"

@@ -1,6 +1,7 @@
 //! Hardware bindings reuse the native pollers (and therefore their keys,
 //! transport arbitration and sleep handling). No second polling loop.
 use super::{Reading, mice::Protocol, vgn::Family};
+use crate::battery::calibration::Profile;
 use serde::{Deserialize, Deserializer};
 use std::{
     collections::BTreeMap,
@@ -56,8 +57,23 @@ pub(super) struct Binding {
     pub driver: Driver,
     #[serde(default)]
     pub curve: Option<String>,
+    #[serde(default, deserialize_with = "read_power")]
+    power: Arc<Profile>,
+}
+fn read_power<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Profile>, D::Error> {
+    Profile::deserialize(d).map(Arc::new)
 }
 impl Binding {
+    pub(super) fn resolve(&mut self, curves: &Curves) -> Result<(), String> {
+        if !self.power.valid() {
+            return Err(format!("设备库电量参数无效 {}", self.product));
+        }
+        if let Some(name) = &self.curve {
+            Arc::make_mut(&mut self.power).discharge =
+                Some(*curves.get(name).ok_or("设备库缺少电压曲线")?);
+        }
+        Ok(())
+    }
     pub fn ids(&self) -> Result<Pair, String> {
         pair(&self.product)
             .filter(|&(v, p)| !matches!(v, 0 | 65535) && !matches!(p, 0 | 65535))
@@ -141,7 +157,8 @@ static BASE: LazyLock<(Index, Protocols, Curves)> = LazyLock::new(|| {
         .expect("embedded library");
     let mut index = Index::new();
     for row in doc.rules.into_iter().filter(|r| r.get("driver").is_some()) {
-        let b: Binding = serde_json::from_value(row).expect("embedded binding");
+        let mut b: Binding = serde_json::from_value(row).expect("embedded binding");
+        b.resolve(&doc.curves).expect("embedded calibration");
         assert!(
             index
                 .insert(b.ids().expect("hardware ID"), Arc::new(b))
@@ -157,17 +174,18 @@ static BASE: LazyLock<(Index, Protocols, Curves)> = LazyLock::new(|| {
 });
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
-pub(super) fn curve((v, p): Pair) -> Option<&'static [u16; 21]> {
-    BASE.2.get(lookup(v, p)?.curve.as_ref()?)
+pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
+    Some(lookup(v, p)?.power.clone())
 }
 pub(super) fn wire(f: Family) -> &'static Wire {
     &BASE.1[&f]
 }
 pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
-    BASE.0
-        .get(&(v, p))
-        .cloned()
-        .or_else(|| EXTRA.read().ok()?.get(&(v, p)).cloned())
+    EXTRA
+        .read()
+        .ok()
+        .and_then(|e| e.get(&(v, p)).cloned())
+        .or_else(|| BASE.0.get(&(v, p)).cloned())
 }
 pub(super) fn sonix_vendor(vid: u16) -> bool {
     BASE.0
@@ -185,19 +203,31 @@ pub(super) fn validate(
     if index.is_empty() && protocols.is_empty() && curves.is_empty() {
         return Ok(());
     }
-    if *curves != BASE.2
+    if curves.len() > 128
+        || curves.iter().any(|(k, c)| {
+            k.is_empty()
+                || k.len() > 64
+                || c[0] < 500
+                || c[20] > 20000
+                || !c.windows(2).all(|w| w[0] < w[1])
+        })
+        || !BASE.2.iter().all(|(k, c)| curves.get(k) == Some(c))
         || *protocols != BASE.1
-        || !BASE.0.iter().all(|(p, b)| index.get(p) == Some(b))
+        || !BASE.0.iter().all(|(p, b)| {
+            index
+                .get(p)
+                .is_some_and(|n| n.driver == b.driver && n.name == b.name)
+        })
     {
         return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
     }
     for (&(v, p), b) in index {
         if let Some(curve) = &b.curve
-            && (!curves.contains_key(curve)
-                || !BASE
-                    .0
-                    .range((v, 0)..=(v, u16::MAX))
-                    .any(|(_, other)| other.curve == b.curve && b.engine() == other.engine()))
+            && BASE.2.contains_key(curve)
+            && !BASE
+                .0
+                .range((v, 0)..=(v, u16::MAX))
+                .any(|(_, old)| old.curve == b.curve && old.engine() == b.engine())
         {
             return Err(format!("设备库电压曲线不匹配 {}", b.product));
         }
@@ -234,7 +264,7 @@ pub(super) fn validate(
 pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) {
     let additions = index
         .iter()
-        .filter(|(k, _)| !BASE.0.contains_key(*k) && !owned.contains(*k))
+        .filter(|(k, _)| !owned.contains(*k))
         .map(|(&k, b)| (k, b.clone()))
         .collect();
     *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = additions;

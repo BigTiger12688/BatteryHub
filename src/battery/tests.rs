@@ -38,10 +38,10 @@ fn transient_rises_never_reach_the_meter_at_any_percentage_or_poll_rate() {
 fn oscillation_across_a_boundary_cannot_stall_confirmation() {
     let mut t = Tracker::default();
     assert_eq!(sample(&mut t, 0, 40), 40);
-    for time in 1..=600 {
+    for time in 1..=120 {
         assert_eq!(sample(&mut t, time, 44 + (time % 2) as i32), 40);
     }
-    assert_eq!(sample(&mut t, 601, 45), 44);
+    assert_eq!(sample(&mut t, 121, 45), 44);
     assert_eq!(sample(&mut t, 602, 100), 44);
     assert_eq!(sample(&mut t, 617, 100), 44);
     assert_eq!(sample(&mut t, 632, 100), 100);
@@ -58,7 +58,8 @@ fn unreported_charge_reacquires_only_a_sustained_floor() {
         (31, 100, 92),
         (32, 93, 92),
         (33, 93, 92),
-        (631, 93, 92),
+        (151, 93, 92),
+        (152, 93, 93),
         (632, 93, 93),
         (634, 5, 5),
         (636, 0, 0),

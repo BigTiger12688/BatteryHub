@@ -1,8 +1,14 @@
 //! Stabilize live measurements before the cache, history, alerts and tray.
 //! One session per device, and one independent reading per named battery.
+pub(crate) mod calibration;
+#[cfg(test)]
+mod evidence_tests;
+mod learning;
 #[cfg(test)]
 mod tests;
-use crate::{Component, Device, hid::charge};
+use crate::{Component, Device};
+pub(crate) use learning::Study;
+use learning::{Policy, Reason, Sample, Stats};
 use std::collections::BTreeMap;
 
 const SESSION: i64 = 1800;
@@ -79,7 +85,7 @@ impl Device {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum Unit {
     Percent,
     Estimate,
@@ -154,184 +160,326 @@ impl Rise {
 
 #[derive(Default)]
 struct Pending {
+    plug: Option<i64>,
     sustained: Option<Rise>,
     large: Option<Rise>,
 }
 
 struct Reading {
     time: i64,
-    saw_charging: bool,
     value: Value,
     pending: Pending,
+    previous: Option<Sample>,
+    peak: i32,
+    restored: bool,
+    saw_charging: bool,
+    asleep: bool,
 }
 
 impl Reading {
-    fn update(&mut self, cell: &mut Component, now: i64) {
-        let scale = unit(&cell.level);
-        let compatible =
-            scale == unit(&self.value.level) && (0..SESSION).contains(&(now - self.time));
-        self.time = now;
-        self.saw_charging = (compatible && self.saw_charging) || cell.charging;
-        if !compatible
-            || cell.charging
-            || cell.status == "full"
-            || cell.percent <= self.value.percent
-        {
-            // Never delay a low warning, a charge transition or a new session.
-            self.value = Value::read(cell);
-            self.pending = Pending::default();
-            return;
+    fn initial(value: Value, time: i64) -> Self {
+        Self {
+            time,
+            value,
+            previous: None,
+            pending: Pending::default(),
+            peak: 0,
+            restored: true,
+            saw_charging: false,
+            asleep: false,
         }
-
-        // No positive charge signal can mean either discharging or missing
-        // telemetry. Require both elapsed time and distinct sample times.
-        let large = matches!(scale, Unit::Bars(_) | Unit::State)
-            || cell.percent - self.value.percent >= LARGE_SHIFT
-            || cell.percent == 100;
+    }
+    fn decide(&mut self, cell: &mut Component, s: Sample, policy: Policy, limit: i32) -> Reason {
+        use Reason::*;
+        let prev = self.previous;
+        let change = cell.percent - self.value.percent;
+        let coarse = matches!(unit(&cell.level), Unit::Bars(_) | Unit::State);
+        let low = s.raw <= limit;
+        let normal = if s.candidate == s.raw {
+            Report
+        } else {
+            Calibration
+        };
+        let wake = std::mem::take(&mut self.asleep);
+        if wake {
+            self.pending = Pending::default();
+        }
+        self.saw_charging |= cell.charging;
+        let accept = |this: &mut Self, c: &Component, why| {
+            this.value = Value::read(c);
+            this.pending = Pending::default();
+            why
+        };
+        if cell.status == "full" {
+            return accept(self, cell, ExplicitFull);
+        }
+        if self.restored && (change.abs() > LARGE_SHIFT && !cell.charging) {
+            return accept(self, cell, Reacquired);
+        }
+        if change <= 0 {
+            // Confirm a voltage-only sag when raw telemetry did not fall.
+            // A low reading or an actual drop in the report always wins.
+            if !low
+                && change < 0
+                && s.mv > 0
+                && s.candidate != s.raw
+                && prev.is_some_and(|o| {
+                    !o.charging
+                        && !s.charging
+                        && s.raw == o.raw
+                        && o.candidate >= self.value.percent
+                        && o.mv > s.mv
+                })
+            {
+                self.pending = Pending::default();
+                self.value.apply(cell);
+                return ConfirmDip;
+            }
+            return accept(self, cell, normal);
+        }
+        if cell.charging {
+            // A charge flag changes immediately, but a voltage surge at the
+            // same instant cannot supply a large increase in stored charge.
+            let jump = if policy.plug_jump > 0 {
+                policy.plug_jump.clamp(5, 15)
+            } else {
+                10
+            };
+            let edge = prev.is_some_and(|o| {
+                !o.charging && s.mv > 0 && o.mv > 0 && s.mv - o.mv > policy.voltage_noise.max(40)
+            }) || self.restored;
+            if !coarse && change >= jump && (edge || self.pending.plug.is_some()) {
+                let start = *self.pending.plug.get_or_insert(s.time);
+                if s.time - start < policy.cadence.clamp(5, 30) {
+                    self.value.apply(cell);
+                    return PlugTransition;
+                }
+            }
+            return accept(self, cell, normal);
+        }
+        self.pending.plug = None;
+        let noise = policy.noise.max(if wake { 1 } else { 0 });
+        let large = coarse
+            || cell.percent == 100
+            || change >= LARGE_SHIFT.max(noise + 1)
+            || (policy.step > 1 && change >= policy.step && change > noise);
+        let short = if policy.cadence > 0 {
+            (policy.cadence * 2).clamp(10, CONFIRM_SEC)
+        } else {
+            CONFIRM_SEC
+        };
+        // An upward correction is allowed even with a missing charge flag.
+        // No time-based extrapolation. Only return a level actually observed.
         let confirmed = if large {
-            Rise::observe(&mut self.pending.large, cell, now, CONFIRM_SEC)
+            Rise::observe(&mut self.pending.large, cell, s.time, short)
         } else {
             self.pending.large = None;
             None
         };
-        // A separate window avoids indefinite lock if a steady reading
-        // fluctuates across the large-change threshold. Do not promote tiny
-        // rebounds after a known charge cycle or an explicit normal state.
         let confirmed = confirmed.or_else(|| {
-            if self.saw_charging || cell.status == "normal" {
-                self.pending.sustained = None;
-                None
+            let slow = if self.saw_charging || policy.has_signal || cell.status == "normal" {
+                1200
+            } else if policy.cadence > 0 && change > noise {
+                (policy.cadence * 6).clamp(120, SMALL_SHIFT_SEC)
             } else {
-                Rise::observe(&mut self.pending.sustained, cell, now, SMALL_SHIFT_SEC)
-            }
+                SMALL_SHIFT_SEC
+            };
+            Rise::observe(&mut self.pending.sustained, cell, s.time, slow)
         });
         if let Some(value) = confirmed {
             self.value = value;
             self.pending = Pending::default();
+            self.value.apply(cell);
+            return Reacquired;
         }
         self.value.apply(cell);
+        ConfirmRise
     }
-    fn new(cell: &Component, now: i64) -> Self {
-        Self {
-            time: now,
-            value: Value::read(cell),
-            saw_charging: cell.charging,
-            pending: Pending::default(),
+}
+
+struct Source<'a> {
+    now: i64,
+    mv: i32,
+    voltage_only: bool,
+    profile: &'a calibration::Profile,
+    low: i32,
+}
+
+impl Source<'_> {
+    fn process(&self, r: &mut Option<Reading>, cell: &mut Component, stats: &mut Stats) {
+        let now = self.now;
+        if r.as_ref().is_some_and(|o| {
+            unit(&o.value.level) != unit(&cell.level)
+                || !(0..SESSION).contains(&now.saturating_sub(o.time))
+        }) {
+            *r = None;
         }
+        let raw = cell.percent;
+        let peak = if cell.charging {
+            self.mv.max(r.as_ref().map_or(0, |o| o.peak))
+        } else {
+            0
+        };
+        if cell.level.is_empty() && self.mv > 0 {
+            let estimate = if cell.charging {
+                if self.voltage_only {
+                    self.profile.charging(self.mv, peak)
+                } else {
+                    None
+                }
+            } else if raw > self.low {
+                self.profile.estimate(self.mv)
+            } else {
+                None
+            };
+            if let Some(p) = estimate {
+                cell.percent = p;
+            }
+        }
+        let mut sample = Sample {
+            time: now,
+            raw,
+            mv: self.mv,
+            charging: cell.charging,
+            candidate: cell.percent,
+            display: cell.percent,
+            reason: Reason::Initial,
+        };
+        let state = if let Some(o) = r {
+            sample.reason = o.decide(cell, sample, stats.policy(self.profile), self.low);
+            o
+        } else {
+            r.insert(Reading::initial(Value::read(cell), now))
+        };
+        sample.display = cell.percent;
+        state.previous = Some(sample);
+        state.peak = peak;
+        state.time = now;
+        state.restored = false;
+        state.saw_charging |= sample.charging;
+        stats.record(sample);
     }
 }
 
 #[derive(Default)]
 struct DeviceState {
-    single: Option<Reading>,
-    parts: BTreeMap<String, Reading>,
+    parts: BTreeMap<String, Option<Reading>>,
+    profile: Option<std::sync::Arc<calibration::Profile>>,
 }
 
 #[derive(Default)]
 pub(crate) struct Tracker {
-    voltage: charge::Tracker,
     sessions: BTreeMap<String, DeviceState>,
+    pub study: Study,
 }
 
 impl Tracker {
     pub fn restore(&mut self, key: &str, percent: i32, seen: i64) {
-        if !(0..=100).contains(&percent) {
-            return;
+        if (0..=100).contains(&percent) {
+            self.sessions.entry(key.into()).or_default().parts.insert(
+                String::new(),
+                Some(Reading::initial(
+                    Value {
+                        percent,
+                        level: String::new(),
+                        full: false,
+                    },
+                    seen,
+                )),
+            );
         }
-        self.voltage.restore(key, percent, seen);
-        self.sessions.entry(key.into()).or_default().single = Some(Reading {
-            value: Value {
-                percent,
-                level: String::new(),
-                full: false,
-            },
-            time: seen,
-            saw_charging: false,
-            pending: Pending::default(),
-        });
     }
     pub fn forget(&mut self, key: &str) {
-        self.voltage.forget(key);
         self.sessions.remove(key);
+        self.study.pause(key, false);
     }
     pub fn prune(&mut self, now: i64) {
         self.sessions.retain(|_, s| {
-            let fresh = |r: &Reading| (0..SESSION).contains(&(now - r.time));
-            if s.single.as_ref().is_some_and(|v| !fresh(v)) {
-                s.single = None;
-            }
-            s.parts.retain(|_, v| fresh(v));
-            s.single.is_some() || !s.parts.is_empty()
+            s.parts.retain(|_, r| {
+                r.as_ref()
+                    .is_some_and(|v| (0..SESSION).contains(&now.saturating_sub(v.time)))
+            });
+            !s.parts.is_empty()
         });
     }
     pub fn adjust(&mut self, d: &mut Device, now: i64) {
-        if !d.live() || d.key.is_empty() {
+        self.adjust_with_limit(d, now, 20)
+    }
+    pub fn adjust_with_limit(&mut self, d: &mut Device, now: i64, low: i32) {
+        if d.key.is_empty() {
             return;
         }
-        // The CLI may see the same scheduler result on several --watch
-        // scans. Reuse the filtered result without advancing the evidence.
-        if d.replayed {
-            if let Some(state) = self.sessions.get(&d.key) {
-                if d.batteries.is_empty() {
-                    if let Some(r) = &state.single {
-                        d.percent = r.value.percent;
-                        d.level.clone_from(&r.value.level);
+        if !d.live() {
+            if !d.replayed && (d.asleep || d.radio_silent) {
+                self.study.pause(&d.key, true);
+                if let Some(s) = self.sessions.get_mut(&d.key) {
+                    for part in s.parts.values_mut().flatten() {
+                        part.asleep = true;
                     }
-                } else {
-                    for c in &mut d.batteries {
-                        if c.online
-                            && c.percent >= 0
-                            && let Some(r) = state.parts.get(&c.name)
-                        {
-                            r.value.apply(c);
-                        }
-                    }
-                    d.summarize_batteries();
                 }
             }
             return;
         }
-        // The calibrated path already handles charge transitions and dips.
-        // Never smooth its output twice or apply its curve to other models.
-        if self.voltage.adjust(d, now) {
-            self.sessions.remove(&d.key);
-            return;
-        }
-        let state = self.sessions.entry(d.key.clone()).or_default();
-        if d.batteries.is_empty() {
+        let profile = calibration::lookup(d.input_id);
+        let key = &d.key;
+        let state = self.sessions.entry(key.clone()).or_default();
+        if state.profile.as_ref().is_some_and(|old| **old != *profile) {
             state.parts.clear();
-            let mut scalar = Component {
+            self.study.clear(Some(key));
+        }
+        state.profile = Some(profile.clone());
+        let single = d.batteries.is_empty();
+        let source = Source {
+            now,
+            mv: if single { d.millivolts } else { 0 },
+            voltage_only: d.voltage_only,
+            profile: &profile,
+            low,
+        };
+        if !d.replayed {
+            state.parts.retain(|name, _| {
+                let keep = if single {
+                    name.is_empty()
+                } else {
+                    d.batteries.iter().any(|c| c.online && c.name == *name)
+                };
+                if !keep {
+                    self.study.reset_part(key, name);
+                }
+                keep
+            });
+        }
+        let mut process = |c: &mut Component| {
+            if !c.online
+                || !(0..=100).contains(&c.percent)
+                || matches!(c.status.as_str(), "unknown" | "sleeping" | "error")
+            {
+                return;
+            }
+            if d.replayed {
+                if let Some(Some(r)) = state.parts.get(&c.name) {
+                    r.value.apply(c);
+                }
+                return;
+            }
+            let stats = self
+                .study
+                .stats(key, &c.name, &format!("{:?}", unit(&c.level)), now);
+            source.process(state.parts.entry(c.name.clone()).or_default(), c, stats);
+        };
+        if single {
+            let mut cell = Component {
                 percent: d.percent,
                 charging: d.charging,
                 level: std::mem::take(&mut d.level),
                 ..Default::default()
             };
-            if let Some(r) = &mut state.single {
-                r.update(&mut scalar, now);
-            } else {
-                state.single = Some(Reading::new(&scalar, now));
-            }
-            d.percent = scalar.percent;
-            d.level = scalar.level;
-            return;
+            process(&mut cell);
+            d.percent = cell.percent;
+            d.level = cell.level;
+        } else {
+            d.batteries.iter_mut().for_each(process);
+            d.summarize_batteries();
         }
-        state.single = None;
-        state
-            .parts
-            .retain(|name, _| d.batteries.iter().any(|c| c.online && c.name == *name));
-        for c in &mut d.batteries {
-            if !c.online
-                || !(0..=100).contains(&c.percent)
-                || matches!(c.status.as_str(), "unknown" | "sleeping" | "error")
-            {
-                continue;
-            }
-            if let Some(r) = state.parts.get_mut(&c.name) {
-                r.update(c, now);
-            } else {
-                state.parts.insert(c.name.clone(), Reading::new(c, now));
-            }
-        }
-        d.summarize_batteries();
     }
 }

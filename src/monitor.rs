@@ -207,6 +207,20 @@ fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
+const STUDY: &str = "battery-study.json";
+fn read_study(dir: &Path) -> crate::battery::Study {
+    let path = dir.join(STUDY);
+    if !path.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
+        return Default::default();
+    }
+    let mut study: crate::battery::Study = load(&path).unwrap_or_default();
+    study.prune(Utc::now().timestamp());
+    study
+}
+pub fn battery_study() -> serde_json::Value {
+    read_study(&data_dir()).report()
+}
+
 /// A failed response is never a fresh reading. Keep stale levels only until the
 /// relevant driver's grace interval expires, even across multiple missed polls.
 #[derive(Default)]
@@ -338,6 +352,7 @@ pub struct Monitor {
     dir: Option<PathBuf>,
     cache: [Cache; 3],
     charge: crate::battery::Tracker,
+    study_saved: i64,
     // Per poller and device. A different poller or a cached response must
     // never count as confirmation that a previously active device went away.
     checking: [BTreeMap<String, i64>; 3],
@@ -417,6 +432,9 @@ impl Monitor {
         let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
         let mut last = BTreeMap::new();
         let mut charge = crate::battery::Tracker::default();
+        if settings.record {
+            charge.study = read_study(&dir);
+        }
         let mut devices = vec![];
         for saved_row in normalize(saved).into_iter().take(512) {
             let restore_single = saved_row.connected && saved_row.batteries.is_empty();
@@ -526,11 +544,13 @@ impl Monitor {
         }
         let mut replayed = HashSet::new();
         input.retain_mut(|d| {
-            if std::mem::take(&mut d.replayed) && self.devices.iter().any(|old| old.key == d.key) {
-                replayed.insert(d.key.clone());
-                return false;
+            if !d.replayed {
+                return true;
             }
-            true
+            if self.devices.iter().any(|old| old.key == d.key) {
+                replayed.insert(d.key.clone());
+            }
+            false
         });
         if feed == Feed::Standard {
             self.observed_inputs.extend(
@@ -565,7 +585,8 @@ impl Monitor {
             if d.connected && d.asleep {
                 sleep_reports.insert(d.key.clone());
             }
-            self.charge.adjust(d, now);
+            self.charge
+                .adjust_with_limit(d, now, self.settings.display_levels(&d.key)[0]);
         }
         let mut incoming = self.cache[feed as usize].update_normalized(input, now);
         let before = self.devices.clone();
@@ -583,6 +604,8 @@ impl Monitor {
             } else if feed == Feed::Custom {
                 // Removed and disabled profiles should disappear immediately.
                 self.charge.forget(&old.key);
+                self.charge.study.clear(Some(&old.key));
+                self.study_saved = 0;
                 continue;
             } else {
                 incoming.push(disconnect(old.clone()));
@@ -853,6 +876,8 @@ impl Monitor {
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
         self.charge.forget(key);
+        self.charge.study.clear(Some(key));
+        self.study_saved = 0;
         self.observed_inputs.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
@@ -912,13 +937,33 @@ impl Monitor {
 
     pub fn clear(&mut self, key: Option<&str>) {
         self.dirty |= self.history.clear(key);
+        self.charge.study.clear(key);
+        self.study_saved = 0;
         self.persist(false)
     }
 
     pub fn persist(&mut self, settings_changed: bool) {
         self.sort();
         let Some(dir) = &self.dir else { return };
+        let now = Utc::now().timestamp();
+        if !self.settings.record && settings_changed {
+            self.charge.study.clear(None);
+            self.study_saved = 0;
+        }
+        let due = self.settings.record && !(0..120).contains(&now.saturating_sub(self.study_saved));
+        if due {
+            self.charge.study.prune(now);
+        }
         let write = || -> io::Result<()> {
+            if !self.settings.record && settings_changed {
+                match fs::remove_file(dir.join(STUDY)) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+            }
+            if due {
+                save(&dir.join(STUDY), &self.charge.study)?;
+            }
             if settings_changed {
                 save(&dir.join("settings.json"), &self.settings)?
             }
@@ -939,6 +984,9 @@ impl Monitor {
         if let Err(e) = write() {
             self.error = Some(e.to_string())
         } else {
+            if due {
+                self.study_saved = now;
+            }
             self.catalog_dirty = false;
             self.dirty = false;
             self.error = None
@@ -947,6 +995,9 @@ impl Monitor {
 
     pub fn close(&self) {
         if let Some(dir) = &self.dir {
+            if self.settings.record {
+                let _ = save(&dir.join(STUDY), &self.charge.study);
+            }
             let _ = fs::remove_file(dir.join("status.json"));
         }
     }
@@ -1693,6 +1744,96 @@ mod tests {
             assert!(Settings::save_language(&dir, Some("en")).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn study_is_local_recoverable_and_removed_with_history() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-study-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        let now = Utc::now().timestamp();
+        for i in 0..10 {
+            m.accept(
+                vec![Device {
+                    key: "fixture".into(),
+                    percent: 90 - i,
+                    ..Default::default()
+                }],
+                now - 100 + i64::from(i) * 10,
+            );
+        }
+        m.close();
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        let stats = &m.charge.study.report()["batteries"][0];
+        assert_eq!(stats["samples"], 10);
+        assert_eq!(stats["medianSampleSec"], 10);
+        m.clear(Some("fixture"));
+        assert_eq!(
+            read_study(&dir).report()["batteries"],
+            serde_json::json!([])
+        );
+        fs::write(dir.join(STUDY), b"cut off").unwrap();
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        assert_eq!(m.charge.study.report()["batteries"], serde_json::json!([]));
+        m.settings.record = false;
+        m.persist(true);
+        m.close();
+        assert!(!dir.join(STUDY).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Polls connected devices, isolated history and learning profile"]
+    fn attached_battery_study() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-bench-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        for i in 0..10 {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+            }
+            let rows = crate::scan_slow();
+            let inputs = rows
+                .iter()
+                .filter(|d| d.live() && !d.replayed)
+                .cloned()
+                .collect::<Vec<_>>();
+            m.accept(rows, Utc::now().timestamp());
+            for raw in inputs {
+                let d = m.devices.iter().find(|d| d.key == raw.key).unwrap();
+                println!(
+                    "round={} {} input={} mV={} charging={} display={}",
+                    i + 1,
+                    d.name,
+                    raw.percent,
+                    raw.millivolts,
+                    d.charging,
+                    d.percent
+                );
+            }
+        }
+        m.close();
+        let reopened = Monitor::from_dir(dir.clone()).unwrap();
+        let data = reopened.charge.study.report();
+        let rows = data["batteries"].as_array().unwrap();
+        for s in rows {
+            println!(
+                "reloaded samples={} medianSeconds={} voltageChange={} nonCharging={}",
+                s["samples"], s["medianSampleSec"], s["medianVoltageChangeMv"], s["nonCharging"]
+            );
+        }
+        assert!(
+            rows.iter()
+                .any(|s| s["samples"].as_u64().unwrap() >= 6 && s["medianSampleSec"].is_number())
+        );
+        assert_eq!(m.charge.study.report(), data);
         fs::remove_dir_all(dir).unwrap();
     }
 

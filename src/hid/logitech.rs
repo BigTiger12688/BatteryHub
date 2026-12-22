@@ -252,6 +252,7 @@ fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
                 return None;
             }
             d.millivolts = mv;
+            d.voltage_only = true;
             d.charging = if id == 0x1001 {
                 state & 0x80 != 0
             } else {
@@ -268,6 +269,11 @@ fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
 // Piecewise linear estimates based on upstream's device-specific discharge
 // curves. Charging voltage is less reliable than a real state-of-charge field.
 fn voltage_percent(mv: i32, headset: Option<u16>) -> i32 {
+    if let Some(pid) = headset
+        && let Some(p) = crate::battery::calibration::lookup(Some((0x046d, pid))).voltage(mv)
+    {
+        return p;
+    }
     let curve: &[(i32, i32)] = match headset {
         None => &[
             (4186, 100),
@@ -283,86 +289,6 @@ fn voltage_percent(mv: i32, headset: Option<u16>) -> i32 {
             (3646, 5),
             (3579, 2),
             (3500, 0),
-        ],
-        Some(0x0A66) => &[
-            (4200, 100),
-            (3850, 50),
-            (3790, 30),
-            (3750, 20),
-            (3680, 5),
-            (3330, 0),
-        ],
-        Some(0x0AC4) => &[
-            (4175, 100),
-            (3817, 50),
-            (3766, 30),
-            (3730, 20),
-            (3664, 5),
-            (3310, 0),
-        ],
-        Some(0x0A5C | 0x0A89 | 0x0A5B | 0x0A87 | 0x0AFE) => &[
-            (4100, 100),
-            (3950, 80),
-            (3850, 60),
-            (3750, 40),
-            (3650, 20),
-            (3500, 10),
-            (3300, 5),
-            (3150, 0),
-        ],
-        Some(0x0AB5) => &[
-            (4175, 100),
-            (4127, 95),
-            (4086, 90),
-            (4054, 85),
-            (4001, 80),
-            (3968, 75),
-            (3944, 70),
-            (3914, 65),
-            (3875, 60),
-            (3840, 55),
-            (3818, 50),
-            (3800, 45),
-            (3783, 40),
-            (3771, 35),
-            (3759, 30),
-            (3744, 25),
-            (3725, 20),
-            (3695, 15),
-            (3675, 10),
-            (3630, 5),
-            (3341, 0),
-        ],
-        Some(0x0AAA | 0x0ABA) => &[
-            (4102, 100),
-            (4046, 95),
-            (3993, 90),
-            (3950, 85),
-            (3915, 80),
-            (3877, 75),
-            (3838, 70),
-            (3809, 65),
-            (3789, 60),
-            (3772, 55),
-            (3758, 50),
-            (3747, 45),
-            (3736, 40),
-            (3722, 35),
-            (3707, 30),
-            (3687, 25),
-            (3661, 20),
-            (3644, 15),
-            (3548, 10),
-            (3426, 5),
-            (3293, 0),
-        ],
-        Some(0x0AA7 | 0x0AFB) => &[
-            (4150, 100),
-            (3830, 50),
-            (3780, 30),
-            (3740, 20),
-            (3670, 5),
-            (3320, 0),
         ],
         _ => &[
             (4100, 100),
@@ -522,7 +448,6 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                     retry.remove(&key);
                 }
             }
-            super::voltage_charge::apply(&mut d, pid);
             if tx.send(d.with_product((0x046D, pid))).is_err() {
                 return;
             }
