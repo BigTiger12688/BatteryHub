@@ -332,6 +332,7 @@ pub struct Monitor {
     pub error: Option<String>,
     dir: Option<PathBuf>,
     cache: [Cache; 3],
+    charge: crate::hid::charge::Tracker,
     // Per poller and device. A different poller or a cached response must
     // never count as confirmation that a previously active device went away.
     checking: [BTreeMap<String, i64>; 3],
@@ -410,6 +411,7 @@ impl Monitor {
         let dirty = history.prune(Utc::now().timestamp());
         let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
         let mut last = BTreeMap::new();
+        let mut charge = crate::hid::charge::Tracker::default();
         let mut devices = vec![];
         for mut d in normalize(saved).into_iter().take(512).map(disconnect) {
             // Recover an empty saved row only for the same known device.
@@ -421,6 +423,11 @@ impl Monitor {
                 d.cached_at.get_or_insert(point.time);
             }
             if d.percent >= 0 {
+                if d.level.is_empty()
+                    && let Some(t) = d.cached_at
+                {
+                    charge.restore(&d.key, d.percent, t);
+                }
                 last.insert(
                     d.key.clone(),
                     LastReading {
@@ -440,6 +447,7 @@ impl Monitor {
             devices,
             history,
             dir: Some(dir),
+            charge,
             dirty,
             ..Default::default()
         })
@@ -447,6 +455,51 @@ impl Monitor {
 
     pub fn accept(&mut self, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
         self.receive(Feed::Standard, input, now)
+    }
+
+    /// Patch only observed devices. Missing rows are not evidence of link loss.
+    pub fn receive_power(&mut self, mut rows: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
+        rows.retain(|row| {
+            row.live()
+                && Feed::of(&row.key) == Feed::Standard
+                && self
+                    .devices
+                    .iter()
+                    .any(|old| old.key == row.key && old.input_id == row.input_id)
+        });
+        if rows.is_empty() {
+            return vec![];
+        }
+        for d in self
+            .devices
+            .iter()
+            .filter(|d| Feed::of(&d.key) == Feed::Standard)
+        {
+            if !rows.iter().any(|r| r.key == d.key) {
+                rows.push(Device {
+                    key: d.key.clone(),
+                    replayed: true,
+                    ..Device::default()
+                });
+            }
+        }
+        self.receive(Feed::Standard, rows, now)
+    }
+
+    fn include_detached(&self, input: &mut Vec<Device>, missing: impl Fn((u16, u16)) -> bool) {
+        for d in &self.devices {
+            if d.connected
+                && Feed::of(&d.key) == Feed::Standard
+                && d.input_id.is_some_and(&missing)
+                && !input.iter().any(|row| row.key == d.key)
+            {
+                let mut gone = disconnect(d.clone());
+                gone.radio_silent = false;
+                gone.detail.clear();
+                gone.millivolts = 0;
+                input.push(gone);
+            }
+        }
     }
 
     /// Each poller owns its own cache and history clock. A microphone heartbeat
@@ -459,6 +512,9 @@ impl Monitor {
     ) -> Vec<(Device, Alert)> {
         if self.demo {
             return vec![];
+        }
+        if feed == Feed::Standard {
+            self.include_detached(&mut input, crate::hid::detached);
         }
         let mut replayed = HashSet::new();
         input.retain_mut(|d| {
@@ -475,6 +531,26 @@ impl Monitor {
                     .filter(|d| matches!(d.kind.as_str(), "keyboard" | "mouse"))
                     .map(|d| d.key.clone()),
             );
+        }
+        for d in &mut input {
+            if d.radio_silent
+                && !d.connected
+                && d.input_id.is_some()
+                && matches!(d.kind.as_str(), "mouse" | "keyboard")
+                && let Some(t) = self.last.get(&d.key).and_then(|r| r.time)
+                && (0..1800).contains(&(now - t))
+            {
+                // A responding receiver with a quiet radio isn't a USB removal.
+                // Do not treat the last sample as current or renew this window.
+                d.connected = true;
+                d.asleep = true;
+                d.charging = false;
+                d.detail.clear();
+                d.millivolts = 0;
+                d.cached_at = Some(t);
+                d.percent = self.last[&d.key].percent;
+            }
+            self.charge.adjust(d, now);
         }
         let mut incoming = self.cache[feed as usize].update(input, now);
         let before = self.devices.clone();
@@ -711,6 +787,7 @@ impl Monitor {
         }
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
+        self.charge.forget(key);
         self.observed_inputs.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
@@ -812,6 +889,79 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_radio_and_detached_receiver_have_distinct_lifetimes() {
+        for kind in ["mouse", "keyboard"] {
+            let mut m = Monitor::default();
+            let live = Device {
+                key: kind.into(),
+                kind: kind.into(),
+                percent: 71,
+                charging: true,
+                grace_sec: 1800,
+                input_id: Some((123, 456)),
+                ..Device::default()
+            };
+            let quiet = Device {
+                connected: false,
+                radio_silent: true,
+                percent: -1,
+                ..live.clone()
+            };
+            m.accept(vec![live.clone()], 100);
+            m.accept(vec![quiet.clone()], 110);
+            m.accept(vec![quiet.clone()], 113);
+            let d = &m.devices[0];
+            assert!(d.connected && d.asleep && !d.live() && !d.charging);
+            assert_eq!((d.percent, d.cached_at, m.minimum()), (71, Some(100), None));
+            m.receive_power(vec![live.clone()], 114);
+            assert!(m.devices[0].live());
+            let mut detached = vec![];
+            m.include_detached(&mut detached, |id| id == (123, 456));
+            m.accept(detached, 120);
+            let mut detached = vec![];
+            m.include_detached(&mut detached, |_| true);
+            m.accept(detached, 123);
+            assert!(!m.devices[0].connected && !m.devices[0].asleep);
+            assert_eq!(m.devices[0].cached_at, Some(114));
+            m.accept(vec![quiet], 2000);
+            assert!(!m.devices[0].connected);
+        }
+    }
+
+    #[test]
+    fn partial_power_updates_never_refresh_siblings() {
+        let mut m = Monitor::default();
+        let first = Device {
+            key: "mouse".into(),
+            kind: "mouse".into(),
+            input_id: Some((1, 2)),
+            percent: 70,
+            ..Device::default()
+        };
+        let second = Device {
+            key: "keyboard".into(),
+            kind: "keyboard".into(),
+            input_id: Some((3, 4)),
+            percent: 56,
+            ..Device::default()
+        };
+        m.accept(vec![first.clone(), second.clone()], 100);
+        m.receive_power(
+            vec![Device {
+                charging: true,
+                ..first.clone()
+            }],
+            110,
+        );
+        assert_eq!(m.last["keyboard"].time, Some(100));
+        assert_eq!(m.last["mouse"].time, Some(110));
+        assert!(m.devices.iter().all(Device::live));
+        m.receive_power(vec![first], 111);
+        assert!(m.devices.iter().all(|d| !d.charging));
+        assert_eq!(m.last["keyboard"].time, Some(100));
+    }
 
     #[test]
     fn mute_preserves_custom_thresholds_across_saves() {

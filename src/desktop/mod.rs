@@ -117,7 +117,7 @@ fn update_idle(rt: &Runtime, m: &Monitor) {
         .configure(minutes, devices);
 }
 
-fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
+fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool) {
     let rt = app.state::<Runtime>();
     let (alerts, changed) = {
         let mut m = rt.guard();
@@ -125,8 +125,13 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
             return;
         }
         let before = m.devices.clone();
-        let events = m.receive(feed, rows, Utc::now().timestamp());
-        if feed == Feed::Standard {
+        let now = Utc::now().timestamp();
+        let events = if partial {
+            m.receive_power(rows, now)
+        } else {
+            m.receive(feed, rows, now)
+        };
+        if feed == Feed::Standard && !partial {
             update_idle(&rt, &m);
         }
         let locale = language(&m.settings);
@@ -136,7 +141,7 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>) {
             .collect::<Vec<_>>();
         (alerts, before != m.devices)
     };
-    if feed == Feed::Standard || changed {
+    if (feed == Feed::Standard && !partial) || changed {
         present(app)
     }
     for notice in alerts {
@@ -150,6 +155,9 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut revision = 0;
         let mut wake = batteryhub::idle::WakeScan::default();
         let mut watch_input = false;
+        if feed == Feed::Standard {
+            batteryhub::hid::enable_power_events();
+        }
         while !rt.stopped.load(Ordering::Acquire) {
             let recovered = feed == Feed::Standard
                 && batteryhub::activity::changed()
@@ -167,6 +175,12 @@ fn poller(app: AppHandle, feed: Feed) {
                 && Instant::now() < next
                 && !(feed == Feed::Standard && batteryhub::hid::take_change())
             {
+                if feed == Feed::Standard {
+                    let rows = batteryhub::hid::power_events(&rt.guard().devices);
+                    if !rows.is_empty() {
+                        handle_readings(&app, feed, rows, true);
+                    }
+                }
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
@@ -190,7 +204,7 @@ fn poller(app: AppHandle, feed: Feed) {
                 rt.polling.store(false, Ordering::Relaxed);
             }
             if let Ok(rows) = result {
-                handle_readings(&app, feed, rows)
+                handle_readings(&app, feed, rows, false)
             } else {
                 let text = batteryhub::localize::translate(
                     &rt.locale(),

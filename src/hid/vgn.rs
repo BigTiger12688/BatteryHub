@@ -57,7 +57,7 @@ pub(super) fn valid_da_reply(r: &[u8], command: u8) -> bool {
     r.len() >= 17 && r.starts_with(&[8, command, 0]) && sum(&r[..17]) == 0x55
 }
 
-fn online(r: &[u8]) -> Option<bool> {
+pub(super) fn online(r: &[u8]) -> Option<bool> {
     if !valid_da_reply(r, 3) || r[5] == 0 || r[6] > 1 {
         return None;
     }
@@ -139,6 +139,7 @@ fn da_receiver(
         kind: "mouse".into(),
         via: super::WIRELESS.into(),
         connected: link != DaLink::Offline,
+        radio_silent: link == DaLink::Offline,
         asleep: link == DaLink::Unconfirmed,
         detail: if link == DaLink::Offline {
             "接收器在线，未连接到鼠标。设备可能已休眠。".into()
@@ -195,7 +196,7 @@ impl Family {
         }
     }
 
-    fn decode(self, r: &[u8]) -> Option<Reading> {
+    pub(super) fn decode(self, r: &[u8]) -> Option<Reading> {
         // hidapi removes only the zero ID on input. Feature reports retain it.
         match (self, r) {
             (Da, [8, 4, _, _, _, 1..=16, pct, ch, hi, lo, ..]) if valid_da_reply(r, 4) => {

@@ -367,6 +367,7 @@ fn compx_status(d: &HidDevice) -> Option<Device> {
     if !link.allows_battery() {
         return Some(Device {
             connected: link != vgn::DaLink::Offline,
+            radio_silent: link == vgn::DaLink::Offline,
             asleep: link == vgn::DaLink::Unconfirmed,
             ..Device::default()
         });

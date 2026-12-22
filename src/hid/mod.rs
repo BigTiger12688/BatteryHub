@@ -3,6 +3,7 @@
 
 mod autodetect;
 mod boards;
+pub(crate) mod charge;
 mod controllers;
 pub mod custom;
 mod dareu;
@@ -16,6 +17,8 @@ mod logitech;
 mod mice;
 mod models;
 mod playstation;
+mod power;
+pub use power::{enable_power_events, power_events};
 mod profile_policy;
 mod rapoo;
 mod receivers;
@@ -34,6 +37,7 @@ pub(crate) use headsets::{sony_body, sony_request};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 pub use lark::{LARK_INTERVAL, poll_lark, receiver_interval};
 use safety::blocked;
+pub(crate) use safety::detached;
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
     collections::BTreeMap,
@@ -247,6 +251,7 @@ fn poll(tx: mpsc::Sender<Device>) {
     let Ok(api) = HidApi::new() else { return };
     let excluded = safety::inventory(&api);
     events::sync_receivers(&api);
+    power::sync(&api);
     gaming::sync_handles(&api);
     keyboards::sync_receivers(&api);
     mice::track_vaxee(&api, &tx);

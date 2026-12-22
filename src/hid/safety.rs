@@ -104,7 +104,23 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
     inputs.install();
     skip
 }
+static PRESENT: RwLock<Option<BTreeSet<Product>>> = RwLock::new(None);
+
+pub(crate) fn detached(id: Product) -> bool {
+    PRESENT
+        .read()
+        .is_ok_and(|v| v.as_ref().is_some_and(|ids| !ids.contains(&id)))
+}
+
 pub(super) fn inventory(api: &HidApi) -> BTreeSet<Product> {
+    if let Ok(mut present) = PRESENT.write() {
+        let ids: BTreeSet<_> = api
+            .device_list()
+            .map(|d| (d.vendor_id(), d.product_id()))
+            .collect();
+        // An empty enumeration may mean the underlying service is unavailable.
+        *present = (!ids.is_empty()).then_some(ids);
+    }
     let excluded = sibling_exclusions(api);
     let mut entries = BTreeMap::new();
     for c in api.device_list() {

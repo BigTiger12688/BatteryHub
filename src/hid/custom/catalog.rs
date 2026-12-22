@@ -19,6 +19,8 @@ struct Document {
     changes: Option<Changes>,
     #[serde(default)]
     protocols: models::Protocols,
+    #[serde(default)]
+    curves: models::Curves,
     rules: Vec<Entry>,
 }
 
@@ -131,7 +133,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     {
         return Err("设备库目标冲突".into());
     }
-    models::validate(&details.models, &doc.protocols)?;
+    models::validate(&details.models, &doc.protocols, &doc.curves)?;
     Ok((rules, details))
 }
 
@@ -501,6 +503,9 @@ mod tests {
         assert!(validate_snapshot(&doc(json!([]))).is_err());
         let mut damaged = d.clone();
         damaged["rules"].as_array_mut().unwrap().remove(0);
+        assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
+        let mut damaged = d.clone();
+        damaged["curves"]["vgnHub"][0] = json!(4200);
         assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
         let mut damaged = d.clone();
         damaged["protocols"]["King"]["request"][0] = json!(0);

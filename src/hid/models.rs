@@ -9,6 +9,7 @@ use std::{
 
 type Pair = (u16, u16);
 type Index = BTreeMap<Pair, Arc<Binding>>;
+pub(super) type Curves = BTreeMap<String, [u16; 21]>;
 pub(super) type Protocols = BTreeMap<Family, Wire>;
 
 fn pair(s: &str) -> Option<Pair> {
@@ -53,6 +54,8 @@ pub(super) struct Binding {
     pub product: String,
     pub name: String,
     pub driver: Driver,
+    #[serde(default)]
+    pub curve: Option<String>,
 }
 impl Binding {
     pub fn ids(&self) -> Result<Pair, String> {
@@ -127,12 +130,13 @@ impl Wire {
 
 #[derive(Deserialize)]
 struct Embedded {
+    curves: Curves,
     protocols: Protocols,
     rules: Vec<serde_json::Value>,
 }
 // Independent of the update cache and profile preferences. Looking up a
 // product must work during validation, discovery, and offline CLI scans.
-static BASE: LazyLock<(Index, Protocols)> = LazyLock::new(|| {
+static BASE: LazyLock<(Index, Protocols, Curves)> = LazyLock::new(|| {
     let doc: Embedded = serde_json::from_slice(include_bytes!("../../device-library/library.json"))
         .expect("embedded library");
     let mut index = Index::new();
@@ -144,10 +148,18 @@ static BASE: LazyLock<(Index, Protocols)> = LazyLock::new(|| {
                 .is_none()
         );
     }
-    (index, doc.protocols)
+    assert!(
+        doc.curves
+            .values()
+            .all(|c| c.windows(2).all(|w| w[0] < w[1]))
+    );
+    (index, doc.protocols, doc.curves)
 });
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
+pub(super) fn curve((v, p): Pair) -> Option<&'static [u16; 21]> {
+    BASE.2.get(lookup(v, p)?.curve.as_ref()?)
+}
 pub(super) fn wire(f: Family) -> &'static Wire {
     &BASE.1[&f]
 }
@@ -165,14 +177,30 @@ pub(super) fn sonix_vendor(vid: u16) -> bool {
 
 // Signed extensions may add IDs to an existing supplier/engine combination.
 // The shipped command bytes, identity merges and polling routes are pinned.
-pub(super) fn validate(index: &Index, protocols: &Protocols) -> Result<(), String> {
-    if index.is_empty() && protocols.is_empty() {
+pub(super) fn validate(
+    index: &Index,
+    protocols: &Protocols,
+    curves: &Curves,
+) -> Result<(), String> {
+    if index.is_empty() && protocols.is_empty() && curves.is_empty() {
         return Ok(());
     }
-    if *protocols != BASE.1 || !BASE.0.iter().all(|(p, b)| index.get(p) == Some(b)) {
+    if *curves != BASE.2
+        || *protocols != BASE.1
+        || !BASE.0.iter().all(|(p, b)| index.get(p) == Some(b))
+    {
         return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
     }
     for (&(v, p), b) in index {
+        if let Some(curve) = &b.curve
+            && (!curves.contains_key(curve)
+                || !BASE
+                    .0
+                    .range((v, 0)..=(v, u16::MAX))
+                    .any(|(_, other)| other.curve == b.curve && b.engine() == other.engine()))
+        {
+            return Err(format!("设备库电压曲线不匹配 {}", b.product));
+        }
         if BASE.0.contains_key(&(v, p)) {
             continue;
         }

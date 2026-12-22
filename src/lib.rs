@@ -92,6 +92,9 @@ pub struct Device {
     /// Physical HID product, independent of the logical model or slot ID.
     #[serde(skip)]
     pub input_id: Option<(u16, u16)>,
+    /// Receiver replied but cannot distinguish sleeping from powered off.
+    #[serde(skip)]
+    pub radio_silent: bool,
     pub connected: bool,
     pub millivolts: i32,
     pub grace_sec: u32,
@@ -119,6 +122,7 @@ impl Default for Device {
             cached_at: None,
             replayed: false,
             input_id: None,
+            radio_silent: false,
             connected: true,
             millivolts: 0,
             grace_sec: 0,
@@ -330,6 +334,15 @@ fn collect(all: bool) -> Vec<Device> {
     }
     devices.extend(hid.join().unwrap_or_default());
     headset::append(&mut devices);
+    if all {
+        // Keep the same transition handling across consecutive --watch scans.
+        static TRACKER: std::sync::LazyLock<std::sync::Mutex<hid::charge::Tracker>> =
+            std::sync::LazyLock::new(Default::default);
+        let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+        for d in &mut devices {
+            tracker.adjust(d, chrono::Utc::now().timestamp());
+        }
+    }
     monitor::normalize(devices)
 }
 
