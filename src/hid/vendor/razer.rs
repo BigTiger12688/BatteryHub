@@ -181,7 +181,7 @@ fn child(d: &HidDevice, tid: u8, pid: u16, active: bool, name: String) -> Option
         key: format!("razer:{pid:04x}"),
         name,
         kind: if tid == 0x9f { "keyboard" } else { "mouse" }.into(),
-        via: "Razer receiver".into(),
+        via: WIRELESS.into(),
         grace_sec: 120,
         connected: false,
         ..Device::default()
@@ -308,7 +308,7 @@ fn peripheral(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
             via: if pid == 0x00a5 || keyboard.is_some_and(|t| t != 0x9f) {
                 CABLE
             } else {
-                "Razer receiver"
+                WIRELESS
             }
             .into(),
             percent: percent.into(),

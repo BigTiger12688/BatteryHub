@@ -241,7 +241,7 @@ fn inzone(port: Port) -> Option<Device> {
         key: "inzone:0E53".into(),
         name: "Sony INZONE H9 / H7".into(),
         kind: "headset".into(),
-        via: "2.4 GHz receiver".into(),
+        via: crate::hid::WIRELESS.into(),
         connected: level != 255,
         percent: if level == 255 { -1 } else { level.into() },
         charging,
@@ -293,7 +293,7 @@ fn kraken(port: Port) -> Device {
         key: "razer:kraken-v3-pro".into(),
         name: "Razer Kraken V3 Pro".into(),
         kind: "headset".into(),
-        via: "2.4 GHz receiver".into(),
+        via: crate::hid::WIRELESS.into(),
         connected: status.is_some(),
         percent: status.map_or(-1, |v| v.percent.into()),
         charging: status.is_some_and(|l| l.charging),
@@ -330,7 +330,7 @@ pub fn read(pid: u16, path: &str) -> Option<Device> {
         via: if matches!(pid, 0x11ca | 0x1203) {
             "USB cable"
         } else {
-            "2.4 GHz receiver"
+            crate::hid::WIRELESS
         }
         .into(),
         connected,

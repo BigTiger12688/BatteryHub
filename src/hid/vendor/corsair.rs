@@ -125,7 +125,7 @@ impl Bragi<'_> {
             via: if target == 8 {
                 "USB / Bluetooth"
             } else {
-                "Corsair receiver"
+                WIRELESS
             }
             .into(),
             percent: ((level + 5) / 10) as i32,

@@ -46,7 +46,8 @@ use std::{
 };
 
 const CABLE: &str = "USB cable";
-const WIRELESS: &str = "2.4 GHz receiver";
+pub(crate) const WIRELESS: &str = "2.4 GHz";
+pub(crate) const WIRELESS_OR_USB: &str = "2.4 GHz / USB";
 
 static CHANGED: AtomicBool = AtomicBool::new(false);
 

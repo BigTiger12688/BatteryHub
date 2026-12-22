@@ -750,7 +750,7 @@ mod tests {
         d.kind = "phone".into();
         assert!(!supported(&d));
         d.kind = "keyboard".into();
-        for via in ["2.4 GHz receiver", "USB", "BLE advertisement"] {
+        for via in [crate::hid::WIRELESS, "USB", "BLE advertisement"] {
             d.via = via.into();
             assert!(!supported(&d))
         }

@@ -12,8 +12,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A2 reports the transmitters' radio link, even when the receiver uses USB.
-pub(crate) const LARK_VIA: &str = "2.4 GHz";
+// Normalize only connection labels, never product names or HID lookup strings.
+fn connection_label(via: &str) -> &str {
+    match via {
+        "2.4 GHz receiver"
+        | "2.4 GHz 接收器"
+        | "2.4GHz"
+        | "2.4 GHz receiver (battery over Bluetooth LE)"
+        | "Razer receiver"
+        | "Corsair receiver"
+        | "Logitech receiver"
+        | "ROG Omni Receiver" => crate::hid::WIRELESS,
+        "2.4 GHz receiver / USB" | "USB / receiver" => crate::hid::WIRELESS_OR_USB,
+        "NearLink receiver" => "NearLink",
+        "Jabra Link dongle" => "Jabra Link",
+        _ => via,
+    }
+}
 
 fn global_levels<'de, D: serde::Deserializer<'de>>(de: D) -> Result<[i32; 3], D::Error> {
     let levels = <[i32; 3]>::deserialize(de)?;
@@ -193,6 +208,10 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
         if d.name.trim().is_empty() {
             d.name = d.kind.clone()
         }
+        let via = connection_label(&d.via);
+        if via != d.via {
+            d.via = via.into();
+        }
         if let Some(&i) = seen.get(&d.key) {
             let rank = |row: &Device| (row.live(), row.connected, !row.asleep);
             if rank(&d) > rank(&out[i]) {
@@ -323,7 +342,7 @@ impl Monitor {
                 key: "lark:a2:demo".into(),
                 kind: "microphone".into(),
                 name: "Hollyland LARK A2".into(),
-                via: LARK_VIA.into(),
+                via: crate::hid::WIRELESS.into(),
                 percent: 63,
                 batteries: vec![
                     crate::Component {
@@ -344,7 +363,7 @@ impl Monitor {
                 key: "demo:keyboard2".into(),
                 kind: "keyboard".into(),
                 name: "Keychron Q10 Max".into(),
-                via: "2.4 GHz".into(),
+                via: crate::hid::WIRELESS.into(),
                 percent: 75,
                 asleep: true,
                 ..Default::default()
@@ -1232,6 +1251,33 @@ mod tests {
         assert_eq!(m.history.summary(&devices[0], now, 1).count, 1);
         fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn live_and_saved_connection_labels_match_without_renaming_products() {
+        for (raw, label) in [
+            ("2.4 GHz receiver", "2.4 GHz"),
+            ("2.4 GHz 接收器", "2.4 GHz"),
+            ("2.4 GHz", "2.4 GHz"),
+            ("Logitech receiver", "2.4 GHz"),
+            ("2.4 GHz receiver / USB", "2.4 GHz / USB"),
+            ("NearLink receiver", "NearLink"),
+            ("Bluetooth LE", "Bluetooth LE"),
+            ("USB HID", "USB HID"),
+        ] {
+            for connected in [false, true] {
+                let row = Device {
+                    key: "device".into(),
+                    via: raw.into(),
+                    name: "USB Receiver".into(),
+                    connected,
+                    ..Device::default()
+                };
+                let devices = normalize(vec![row]);
+                assert_eq!(devices[0].via, label);
+                assert_eq!(devices[0].name, "USB Receiver");
+            }
+        }
+    }
+
     #[test]
     fn preserves_zero_and_deduplicates() {
         let d = Device {

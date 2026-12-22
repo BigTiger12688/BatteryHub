@@ -118,9 +118,9 @@ fn parse_input(model: Layout, r: &[u8]) -> Option<Device> {
         name: name.into(),
         kind: kind.into(),
         via: if rid == 0 {
-            "2.4 GHz receiver / USB"
+            crate::hid::WIRELESS_OR_USB
         } else {
-            "ROG Omni Receiver"
+            WIRELESS
         }
         .into(),
         percent: level.into(),

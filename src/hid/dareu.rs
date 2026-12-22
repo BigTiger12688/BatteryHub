@@ -108,7 +108,7 @@ fn device(receiver: u16, pid: u16, slot: u8, r: &Report) -> Option<Device> {
         via: if slot == 0 {
             "USB cable"
         } else {
-            "2.4 GHz receiver"
+            super::WIRELESS
         }
         .into(),
         charging: r[7] == 1,

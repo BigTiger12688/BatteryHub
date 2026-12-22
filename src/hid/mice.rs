@@ -807,7 +807,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         device.name = super::product(info, m.name);
     }
     if !m.wired && m.protocol == Thunderobot {
-        device.via = "NearLink receiver".into();
+        device.via = "NearLink".into();
     }
     Some(device)
 }

@@ -96,7 +96,7 @@ fn decode((protocol, name): Pad, pid: u16, r: &[u8], modern: bool) -> Option<Dev
         via: if matches!(pid, 0x100f | 0x1141 | 0x105a | 0x10c5 | 0x100e) {
             CABLE
         } else if matches!(protocol, Cyclone3 | Cyclone2) {
-            "2.4 GHz receiver / USB"
+            crate::hid::WIRELESS_OR_USB
         } else {
             WIRELESS
         }

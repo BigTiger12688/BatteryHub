@@ -63,7 +63,7 @@ impl Job {
                     name: "GameSir Cyclone Pro".into(),
                     kind: "gamepad".into(),
                     via: if dongle {
-                        "2.4 GHz receiver (battery over Bluetooth LE)"
+                        crate::hid::WIRELESS
                     } else {
                         "Bluetooth LE"
                     }

@@ -194,7 +194,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             d.via = if matches!(info.bus_type(), BusType::Bluetooth) {
                 "Bluetooth"
             } else {
-                "USB / receiver"
+                super::WIRELESS_OR_USB
             }
             .into();
             d.grace_sec = 180;

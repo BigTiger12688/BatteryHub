@@ -227,7 +227,7 @@ impl Device {
 
 pub fn demo() -> Vec<Device> {
     [
-        ("mouse", "VGN F2 Master", "2.4 GHz", 86, false),
+        ("mouse", "VGN F2 Master", hid::WIRELESS, 86, false),
         ("headset", "Studio Wireless", "Bluetooth", 58, true),
         ("keyboard", "Keychron K8 Max", "Bluetooth LE", 18, false),
         ("gamepad", "DualSense", "USB", 100, true),

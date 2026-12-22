@@ -180,7 +180,7 @@ impl Profile {
             return driver.via;
         }
         match self.layout().connection {
-            Some(Connection::Receiver) => "2.4 GHz",
+            Some(Connection::Receiver) => super::WIRELESS,
             Some(Connection::Usb) => "USB HID",
             None if matches!(self.source, Source::Input(_)) => "HID Input",
             None => "HID Feature",

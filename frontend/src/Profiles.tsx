@@ -1199,7 +1199,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                 label={local("连接方式", "連線方式", "Connection")}
                 options={[
                   ["usb", "USB HID"],
-                  ["2.4g", t("2.4 GHz 接收器")],
+                  ["2.4g", "2.4 GHz"],
                 ]}
                 disabled={busy}
                 hint={local(

@@ -14,7 +14,6 @@ const labels: Record<string, string> = {
   ...extra,
   ...profileLabels,
   "请在 BatteryHub 桌面窗口中打开此页面。": "Open this page in the BatteryHub desktop app.",
-  "2.4 GHz 接收器": "2.4 GHz receiver",
   "左耳": "Left",
   "右耳": "Right",
   "充电盒": "Case",

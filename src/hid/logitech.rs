@@ -510,7 +510,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 } else if direct {
                     super::CABLE
                 } else {
-                    "Logitech receiver"
+                    super::WIRELESS
                 }
                 .into(),
                 kind: if pid == 0xC54F {

@@ -11,7 +11,7 @@ pub(super) static INPUT: super::profile_policy::SharedInput = super::profile_pol
     prefix: &[0xbb, 0xdd, 0x10],
     output: &HEART_GET,
     interval_sec: LARK_INTERVAL.as_secs() as u16,
-    via: crate::monitor::LARK_VIA,
+    via: super::WIRELESS,
     valid_frame,
     transaction: Mutex::new(()),
 };
@@ -57,7 +57,7 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
     let mut d = Device {
         key: key.into(),
         name: "Hollyland LARK A2".into(),
-        via: crate::monitor::LARK_VIA.into(),
+        via: super::WIRELESS.into(),
         kind: "microphone".into(),
         connected: false,
         ..Device::default()

@@ -81,9 +81,6 @@ function color(d: Device, low: number) {
   if (d.charging) return "charging"
   return lowReading(d, low) ? "critical" : "normal"
 }
-function connectionName(via: string) {
-  return via.replace("2.4 GHz receiver", () => t("2.4 GHz 接收器"))
-}
 function cellName(name: string, kind: string) {
   if (kind !== "headset") return name
   return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
@@ -93,7 +90,7 @@ function Connection({ d }: { d: Device }) {
   return d.via ? (
     <span className="via">
       <Icon size={14} aria-hidden />
-      {connectionName(d.via)}
+      {d.via}
     </span>
   ) : null
 }
@@ -287,7 +284,7 @@ export function Overview({ snap, inspect }: { snap: Snapshot; inspect: (key: str
       ? all.filter((d) => d.pref.hidden)
       : visible.filter((d) => key === "all" || phase(d) === key)
   const shown = by(filter).filter((d) =>
-    [d.title, d.name, d.via, connectionName(d.via), d.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    [d.title, d.name, d.via, d.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
   )
   const tabs = [
     ["all", t("全部")],
@@ -472,7 +469,7 @@ export function Details({
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
-                    {connectionName(d.via)} · {status(d, deviceLevels(d, snap.settings))}{" "}
+                    {d.via} · {status(d, deviceLevels(d, snap.settings))}{" "}
                     {d.live
                       ? formatReading(d)
                       : d.percent >= 0

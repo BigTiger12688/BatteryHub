@@ -194,7 +194,7 @@ fn jabra(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
             key: format!("jabra:{pid:04x}"),
             kind: "headset".into(),
             name: product.clone(),
-            via: if dst == 4 { "Jabra Link dongle" } else { CABLE }.into(),
+            via: if dst == 4 { "Jabra Link" } else { CABLE }.into(),
             ..Device::default()
         };
         match gnp(&d, dst, 0x12, 2) {
