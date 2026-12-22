@@ -58,6 +58,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     let value = read_until(&d, 500, |r| decode(pid, bt, r))?;
     let key = format!("ps:{pid:04X}:{}", super::opaque(info.path().to_bytes()));
     let mut status = value.device(key, name, "gamepad", !bt);
+    status.full_signal = true;
     if bt {
         status.via = "Bluetooth".into();
     } else if pid == 0x0BA0 {

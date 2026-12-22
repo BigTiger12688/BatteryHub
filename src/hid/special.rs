@@ -163,7 +163,8 @@ fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
         return None;
     }
     let full = if sora { r[9] == 0 } else { r[11] != 0 };
-    let value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
+    let mut value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
+    value.full = Some(full);
     Some(if full { value.completed() } else { value })
 }
 
@@ -667,6 +668,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 "mouse",
                 false,
             );
+            s.full_signal = true;
             if full {
                 s.full = true;
                 s.level = "Full".into();
@@ -894,7 +896,10 @@ mod tests {
             nordic_status(&r, false, false),
             Reading::new(100, false).map(Reading::completed)
         );
-        assert_eq!(nordic_status(&r, true, false), Reading::new(15, true));
+        assert!(
+            nordic_status(&r, true, false)
+                .is_some_and(|v| v.percent == 15 && v.charging && v.full == Some(false))
+        );
         r[12] = 0;
         assert!(nordic_status(&r, true, false).is_none());
         assert!(!matched(0x1915, 0xAC0B));

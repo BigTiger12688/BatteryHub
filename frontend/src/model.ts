@@ -41,6 +41,7 @@ export type Cell = {
   percent: number
   charging: boolean
   full: boolean
+  inferred_full?: boolean
   online: boolean
   muted: boolean
 }
@@ -48,6 +49,7 @@ export type Device = {
   key: string
   name: string
   title: string
+  inferredFull?: boolean
   full?: boolean
   via: string
   kind: string

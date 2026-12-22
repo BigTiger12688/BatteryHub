@@ -316,6 +316,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                     s.percent = level(get(2)?[7])?;
                     let charge = get(3).map(|r| r[4]);
                     s.charging = charge == Some(1);
+                    s.full_signal = true;
                     s.full = charge == Some(2);
                 }
                 Some(s)

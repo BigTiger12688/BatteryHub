@@ -11,6 +11,7 @@ pub enum Alert {
     Critical,
     Emergency,
     Full,
+    LikelyFull,
     ChargeLimit,
     Today,
 }
@@ -21,7 +22,7 @@ impl Alert {
             Self::Emergency => 0,
             Self::Critical => 1,
             Self::Low => 2,
-            Self::Full => 3,
+            Self::Full | Self::LikelyFull => 3,
             Self::ChargeLimit => 4,
             Self::Today => 5,
         }
@@ -39,6 +40,7 @@ impl Alert {
                 "预计续航不足 8 小时",
                 "Less than 8 hours of battery life remaining",
             ),
+            Self::LikelyFull => translate(locale, "可能已充满", "Likely fully charged"),
             Self::Full => translate(locale, "已充满", "Fully charged"),
             Self::ChargeLimit => translate(locale, "已达到充电目标", "Charge target reached"),
         };
@@ -143,6 +145,7 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         percent: cell.percent,
         level: cell.level.clone(),
         charging: cell.charging,
+        inferred_full: cell.inferred_full,
         batteries: vec![cell.clone()],
         ..Device::default()
     }
@@ -246,14 +249,18 @@ impl State {
             return None;
         }
         let charged = fully_charged(device);
-        if device.charging || charged {
+        if device.charging || charged || device.inferred_full {
             self.severity = Severity::Normal;
-            if charged {
+            if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
                 // the top bar or 100%. Stay quiet on startup and reconnection.
                 let notify = full && !self.full && previous.is_some();
                 self.full = true;
-                return notify.then_some(Alert::Full);
+                return notify.then_some(if charged {
+                    Alert::Full
+                } else {
+                    Alert::LikelyFull
+                });
             }
             if limit_enabled {
                 if level < charge_limit - 5 {

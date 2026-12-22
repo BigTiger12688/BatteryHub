@@ -400,6 +400,11 @@ impl Battery {
             percent: -1,
             status: status.map_or_else(String::new, |s| s.name().into()),
             charging: status == Some(Status::Charging) || self.charge.is_some_and(flag),
+            full_signal: self.full.is_some()
+                || self
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.states.iter().any(|v| v.label == Status::Full)),
             full: status == Some(Status::Full) || self.full.is_some_and(flag),
             muted: self.mute.is_some_and(flag),
             ..Default::default()

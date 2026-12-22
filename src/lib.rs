@@ -13,6 +13,10 @@ pub struct Component {
     pub status: String,
     pub charging: bool,
     pub full: bool,
+    #[serde(skip)]
+    pub full_signal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred_full: bool,
     pub online: bool,
     pub muted: bool,
 }
@@ -26,6 +30,8 @@ impl Default for Component {
             status: String::new(),
             charging: false,
             full: false,
+            full_signal: false,
+            inferred_full: false,
             online: true,
             muted: false,
         }
@@ -84,6 +90,10 @@ pub struct Device {
     /// derive this from a percentage, voltage or the top bar of a gauge.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full: bool,
+    #[serde(skip)]
+    pub full_signal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inferred_full: bool,
     pub asleep: bool,
     /// Unix seconds of a reused reading. A radio link can be active even if
     /// the device has not sent a new battery sample.
@@ -130,6 +140,8 @@ impl Default for Device {
             detail: String::new(),
             charging: false,
             full: false,
+            full_signal: false,
+            inferred_full: false,
             asleep: false,
             cached_at: None,
             replayed: false,

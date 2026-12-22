@@ -1,5 +1,8 @@
 //! Compact, local observations. Decisions never feed back into the input statistics.
+mod charge;
 use super::{SESSION, calibration::Profile};
+use charge::ChargeRun;
+pub(super) use charge::Phase;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -34,6 +37,22 @@ pub(super) struct Sample {
     pub candidate: i32,
     pub display: i32,
     pub reason: Reason,
+    #[serde(default)]
+    pub phase: Phase,
+    #[serde(default)]
+    pub calibrated: bool,
+    #[serde(default)]
+    pub voltage_only: bool,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Entry {
+    #[serde(flatten)]
+    sample: Sample,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    raw_level: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    level: String,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +90,14 @@ pub(super) struct Stats {
     held: u64,
     max_raw_jump: u8,
     max_display_jump: u8,
-    recent: VecDeque<Sample>,
+    recent: VecDeque<Entry>,
+    charge_steps: Window,
+    step_times: Window,
+    false_tops: Window,
+    fallbacks: u64,
+    has_full_signal: bool,
+    #[serde(skip)]
+    run: Option<ChargeRun>,
     #[serde(skip)]
     previous: Option<Sample>,
     #[serde(skip)]
@@ -87,6 +113,9 @@ pub(super) struct Policy {
     pub voltage_noise: i32,
     pub plug_jump: i32,
     pub has_signal: bool,
+    pub charge_step: Option<i32>,
+    pub step_seconds: i64,
+    pub top_delay: i64,
 }
 impl Stats {
     pub fn policy(&self, p: &Profile) -> Policy {
@@ -109,12 +138,20 @@ impl Stats {
                 .clamp(0, 4),
             voltage_noise: estimate(&self.voltage_changes).clamp(0, 50),
             plug_jump: estimate(&self.plug_jumps).clamp(0, 25),
+            step_seconds: self.step_times.median(4).unwrap_or(0),
+            charge_step: self.charge_steps.median(4).map(|v| v.clamp(1, 20) as i32),
+            top_delay: self
+                .false_tops
+                .0
+                .iter()
+                .max()
+                .map_or(30, |v| (i64::from(*v) + 10).clamp(30, 180)),
             has_signal: p
                 .charge_signal
                 .unwrap_or(self.charge_edges > 0 && self.unplug_edges > 0),
         }
     }
-    pub fn record(&mut self, s: Sample) {
+    pub fn record(&mut self, s: Sample, raw_level: String, level: String) {
         if self.previous.is_some_and(|old| s.time == old.time) {
             return;
         }
@@ -130,15 +167,9 @@ impl Stats {
         }
         let old = self.previous.replace(s);
         let wake = std::mem::take(&mut self.asleep);
-        let mut event = true;
         if let Some(o) = old.filter(|o| (1..SESSION).contains(&s.time.saturating_sub(o.time))) {
             let change = s.raw - o.raw;
             let show = s.display - o.display;
-            event = change != 0
-                || show != 0
-                || s.charging != o.charging
-                || s.reason != o.reason
-                || wake;
             if wake {
                 self.wake_samples = self.wake_samples.saturating_add(1);
                 if !o.charging && !s.charging {
@@ -191,14 +222,17 @@ impl Stats {
         } else {
             self.before = None;
         }
-        if event {
-            while self.recent.len() >= 32 {
-                self.recent.pop_front();
-            }
-            self.recent.push_back(s);
+        while self.recent.len() >= 32 {
+            self.recent.pop_front();
         }
+        self.recent.push_back(Entry {
+            sample: s,
+            raw_level,
+            level,
+        });
     }
     fn reset(&mut self) {
+        self.run = None;
         self.previous = None;
         self.before = None;
         self.asleep = false;
@@ -224,6 +258,7 @@ impl Study {
         if let Some(parts) = self.0.get_mut(key) {
             for stats in parts.values_mut() {
                 if sleeping {
+                    stats.run = None;
                     stats.asleep = true;
                 } else {
                     stats.reset();
@@ -259,15 +294,21 @@ impl Study {
         self.0.retain(|_, parts| {
             for s in parts.values_mut() {
                 s.recent
-                    .retain(|v| (0..30 * 86400).contains(&now.saturating_sub(v.time)));
+                    .retain(|v| (0..30 * 86400).contains(&now.saturating_sub(v.sample.time)));
             }
             parts.retain(|_, s| (0..30 * 86400).contains(&now.saturating_sub(s.last_seen)));
             !parts.is_empty()
         });
     }
     pub fn report(&self) -> serde_json::Value {
+        self.select(None)
+    }
+    pub fn select(&self, filter: Option<&str>) -> serde_json::Value {
         let mut rows = Vec::new();
         for (key, parts) in &self.0 {
+            if filter.is_some_and(|k| k != key) {
+                continue;
+            }
             for (part, s) in parts {
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
@@ -275,7 +316,7 @@ impl Study {
                 "medianPlugJump":s.plug_jumps.median(4),"medianVoltageChangeMv":s.voltage_changes.median(4),
                 "medianUnplugShift":s.charge_stops.median(4),"wakeSamples":s.wake_samples,"reacquired":s.correction_count,"voltageDipsHeld":s.voltage_dips,"lastSeen":s.last_seen,"plugged":s.charge_edges,"unplugged":s.unplug_edges,
                 "nonCharging":{"rawRises":s.raw_rises,"candidateRises":s.candidate_rises,"displayedRises":s.displayed_rises,"maxRawJump":s.max_raw_jump,"maxDisplayJump":s.max_display_jump},
-                "held":s.held,"recent":s.recent}));
+                "chargeStep":s.charge_steps.median(4),"stepSeconds":s.step_times.median(4),"plateauSec":s.plateau_secs(),"falseTops":s.fallbacks,"fullSignal":s.has_full_signal,"held":s.held,"recent":s.recent}));
             }
         }
         serde_json::json!({"batteries":rows})

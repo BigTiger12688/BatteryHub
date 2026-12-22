@@ -313,6 +313,8 @@ const SLEEP_HOLD_SEC: i64 = 60;
 fn disconnect(mut d: Device) -> Device {
     d.sleep_hold_until = None;
     d.connected = false;
+    d.full = false;
+    d.inferred_full = false;
     d.asleep = false;
     d.charging = false;
     for cell in &mut d.batteries {
@@ -320,6 +322,7 @@ fn disconnect(mut d: Device) -> Device {
         cell.charging = false;
         cell.muted = false;
         cell.full = false;
+        cell.inferred_full = false;
     }
     d
 }
@@ -936,9 +939,29 @@ impl Monitor {
             "devices":devices})
     }
 
+    pub fn analysis(&self, key: &str) -> serde_json::Value {
+        self.charge.study.select(Some(key))
+    }
+
+    pub fn reset_learning(&mut self, key: &str) {
+        self.charge.reset_learning(key);
+        if let Some(d) = self.devices.iter_mut().find(|d| d.key == key) {
+            d.inferred_full = false;
+            for part in &mut d.batteries {
+                part.inferred_full = false;
+            }
+        }
+        self.study_saved = 0;
+        self.persist(false);
+    }
+
     pub fn clear(&mut self, key: Option<&str>) {
         self.dirty |= self.history.clear(key);
-        self.charge.study.clear(key);
+        if let Some(k) = key {
+            self.charge.reset_learning(k)
+        } else {
+            self.charge.study.clear(None)
+        }
         self.study_saved = 0;
         self.persist(false)
     }
@@ -1810,7 +1833,7 @@ mod tests {
             for raw in inputs {
                 let d = m.devices.iter().find(|d| d.key == raw.key).unwrap();
                 println!(
-                    "round={} {} input={} mV={} charging={} display={} full={} eta={:?}",
+                    "round={} {} input={} mV={} charging={} display={} full={} likely={} eta={:?}",
                     i + 1,
                     d.name,
                     raw.percent,
@@ -1818,6 +1841,7 @@ mod tests {
                     d.charging,
                     d.percent,
                     crate::alerts::fully_charged(d),
+                    d.inferred_full,
                     m.history
                         .summary(d, Utc::now().timestamp(), 1)
                         .minutes_to_full
@@ -1827,6 +1851,9 @@ mod tests {
         m.close();
         let reopened = Monitor::from_dir(dir.clone()).unwrap();
         let data = reopened.charge.study.report();
+        if std::env::var_os("BH_PRINT_TEST_SAMPLES").is_some() {
+            println!("study={data}");
+        }
         let rows = data["batteries"].as_array().unwrap();
         for s in rows {
             println!(

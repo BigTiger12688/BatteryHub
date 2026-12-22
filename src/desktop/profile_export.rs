@@ -13,16 +13,91 @@ pub(super) fn save(owner: *mut std::ffi::c_void, data: Value) -> Result<Value, S
         json!({"profile":data["profile"]})
     };
     let file = batteryhub::hid::custom::portable_profile(&input)?;
+    save_text(
+        owner,
+        file["filename"].as_str().unwrap(),
+        file["json"].as_str().unwrap(),
+        false,
+    )
+}
+
+/// Only numeric observations and application-owned labels are exported.
+/// Never include a hardware identifier or a user-defined part name.
+pub(super) fn analysis_csv(report: &Value, part: &str) -> Result<String, String> {
+    let rows = report["batteries"]
+        .as_array()
+        .and_then(|a| a.iter().find(|b| b["part"] == part))
+        .and_then(|b| b["recent"].as_array())
+        .filter(|r| !r.is_empty())
+        .ok_or("暂无读数")?;
+    let mut text = String::from(
+        "\u{feff}unix_time,raw,voltage_mV,charging,calibrated,display,phase,reason\r\n",
+    );
+    for r in rows {
+        let val = |key: &str| r[key].as_i64().map(|v| v.to_string()).unwrap_or_default();
+        let label = |key: &str, num: &str| {
+            let s = r[key].as_str().unwrap_or_default();
+            if s.is_empty() {
+                val(num)
+            } else if s
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "~%/".contains(c))
+            {
+                format!("\"{s}\"")
+            } else {
+                String::new()
+            }
+        };
+        let raw = if r["voltageOnly"] == true {
+            String::new()
+        } else {
+            label("rawLevel", "raw")
+        };
+        let mv = if r["mv"] == 0 {
+            String::new()
+        } else {
+            val("mv")
+        };
+        let calibrated = if r["calibrated"] == true {
+            val("candidate")
+        } else {
+            String::new()
+        };
+        text.push_str(
+            &[
+                val("time"),
+                raw,
+                mv,
+                r["charging"].to_string(),
+                calibrated,
+                label("level", "display"),
+                label("phase", ""),
+                label("reason", ""),
+            ]
+            .join(","),
+        );
+        text.push_str("\r\n");
+    }
+    Ok(text)
+}
+
+pub(super) fn save_text(
+    owner: *mut std::ffi::c_void,
+    filename: &str,
+    text: &str,
+    csv: bool,
+) -> Result<Value, String> {
     let mut buffer = vec![0u16; 32768];
-    for (dst, src) in buffer
-        .iter_mut()
-        .zip(file["filename"].as_str().unwrap().encode_utf16())
-    {
+    for (dst, src) in buffer.iter_mut().zip(filename.encode_utf16()) {
         *dst = src;
     }
-    let filter: Vec<u16> = "BatteryHub JSON (*.json)\0*.json\0\0"
-        .encode_utf16()
-        .collect();
+    let filter: Vec<u16> = (if csv {
+        "BatteryHub CSV (*.csv)\0*.csv\0\0"
+    } else {
+        "BatteryHub JSON (*.json)\0*.json\0\0"
+    })
+    .encode_utf16()
+    .collect();
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
@@ -30,7 +105,11 @@ pub(super) fn save(owner: *mut std::ffi::c_void, data: Value) -> Result<Value, S
         nFilterIndex: 1,
         lpstrFile: buffer.as_mut_ptr(),
         nMaxFile: buffer.len() as u32,
-        lpstrDefExt: windows_sys::w!("json"),
+        lpstrDefExt: if csv {
+            windows_sys::w!("csv")
+        } else {
+            windows_sys::w!("json")
+        },
         Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST,
         ..Default::default()
     };
@@ -41,18 +120,20 @@ pub(super) fn save(owner: *mut std::ffi::c_void, data: Value) -> Result<Value, S
             code => Err(format!("Windows 0x{code:X}")),
         };
     }
-    let len = buffer
-        .iter()
-        .position(|c| *c == 0)
-        .ok_or("请选择 JSON 文件")?;
+    let invalid = if csv {
+        "CSV (*.csv)"
+    } else {
+        "请选择 JSON 文件"
+    };
+    let len = buffer.iter().position(|c| *c == 0).ok_or(invalid)?;
     let path = PathBuf::from(OsString::from_wide(&buffer[..len]));
     if !path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+        .is_some_and(|e| e.eq_ignore_ascii_case(if csv { "csv" } else { "json" }))
     {
-        return Err("请选择 JSON 文件".into());
+        return Err(invalid.into());
     }
-    std::fs::write(&path, file["json"].as_str().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(json!(true))
 }
 
@@ -154,6 +235,22 @@ pub(super) fn prepare_attachment(
             .spawn()?;
     }
     Ok(copied)
+}
+
+#[test]
+fn charge_export_is_scoped_and_preserves_units() {
+    let report = json!({"batteries":[{"part":"=SUM(A1)","device":"private-id","recent":[
+        {"time":12,"raw":75,"rawLevel":"3/4","level":"3/4","display":75,"charging":true,"phase":"charging","reason":"report"},
+        {"time":17,"raw":65,"mv":3990,"charging":false,"calibrated":true,"candidate":73,"display":72,"phase":"idle","reason":"confirmRise"},
+        {"time":22,"raw":88,"mv":4110,"voltageOnly":true,"charging":false,"display":88,"phase":"idle","reason":"report"}
+    ]}]});
+    assert!(analysis_csv(&report, "another").is_err());
+    let csv = analysis_csv(&report, "=SUM(A1)").unwrap();
+    assert_eq!(csv.lines().count(), 4);
+    assert!(!csv.contains("SUM") && !csv.contains("private-id"));
+    assert!(csv.contains("12,\"3/4\",,true,,\"3/4\""));
+    assert!(csv.contains("17,65,3990,false,73,72"));
+    assert!(csv.contains("22,,4110,false,,88"));
 }
 
 #[test]

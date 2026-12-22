@@ -77,6 +77,8 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
             charging,
             muted,
             online,
+            inferred_full: false,
+            full_signal: false,
             full: false, // The report only provides a percentage and a charging bit.
         });
     }

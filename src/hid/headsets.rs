@@ -151,7 +151,7 @@ fn centurion(d: &HidDevice, pid: u16) -> Option<Reading> {
     }
     let status = call(index, 1, &[])?;
     let mut value = Reading::new(*status.first()?, matches!(status.get(2), Some(1 | 2)))?;
-    value.full = status.get(2) == Some(&3);
+    value.full = Some(status.get(2) == Some(&3));
     if pid == 0x0B21
         && let Some(v) = call(index, 0x11, &[])
         && let [hi, lo, ..] = v[..]

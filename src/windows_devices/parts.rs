@@ -53,6 +53,8 @@ impl Parts {
                         name: name.into(),
                         percent: level.percent.into(),
                         charging: level.charging,
+                        full_signal: false,
+                        inferred_full: false,
                         full: false,
                         ..Default::default()
                     })

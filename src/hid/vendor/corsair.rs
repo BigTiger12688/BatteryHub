@@ -131,6 +131,7 @@ impl Bragi<'_> {
             .into(),
             percent: ((level + 5) / 10) as i32,
             charging: charge == Some(1),
+            full_signal: true,
             full: charge == Some(3),
             ..Device::default()
         })

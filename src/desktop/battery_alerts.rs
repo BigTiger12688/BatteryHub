@@ -57,7 +57,7 @@ impl Notice {
             Alert::Critical => "critical",
             Alert::Emergency => "emergency",
             Alert::Today => "today",
-            Alert::Full => "full",
+            Alert::Full | Alert::LikelyFull => "full",
             Alert::ChargeLimit => "target",
         };
         // Some drivers map coarse levels to representative percentages for
@@ -103,6 +103,7 @@ impl Notice {
         }
         let pref = settings.pref(&device.key);
         match self.event {
+            Alert::LikelyFull => settings.full && device.inferred_full && !fully_charged(device),
             Alert::Full => settings.full && fully_charged(device),
             Alert::ChargeLimit => {
                 device.charging

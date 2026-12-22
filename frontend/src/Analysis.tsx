@@ -1,0 +1,479 @@
+import { useEffect, useRef, useState } from "react"
+import { Button, Modal, Tabs } from "@heroui/react"
+import {
+  Activity,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  BatteryCharging,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  History,
+  Info,
+  RotateCcw,
+  Timer,
+  TrendingUp,
+  Zap,
+} from "lucide-react"
+import { action, type Device } from "./model"
+import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
+import { formatReading } from "./reading"
+import { copy } from "./clipboard"
+import { Feedback, ConfirmAction } from "./Feedback"
+import "./analysis.css"
+
+type Sample = {
+  time: number
+  raw: number
+  mv: number
+  charging: boolean
+  candidate: number
+  display: number
+  phase: string
+  reason: string
+  calibrated: boolean
+  voltageOnly: boolean
+  rawLevel?: string
+  level?: string
+}
+type Stat = number | null
+type Study = {
+  device?: string
+  held: number
+  medianRebound: Stat
+  part: string
+  scale: string
+  samples: number
+  recent: Sample[]
+  medianSampleSec: Stat
+  medianDrop: Stat
+  medianWakeRise: Stat
+  medianPlugJump: Stat
+  medianUnplugShift: Stat
+  medianVoltageChangeMv: Stat
+  chargeStep: Stat
+  stepSeconds: Stat
+  falseTops: number
+  plateauSec: number
+  fullSignal: boolean
+  nonCharging: { rawRises: number; candidateRises: number; displayedRises: number }
+}
+type Report = { batteries: Study[] }
+const timeText = (time: number) =>
+  new Date(time * 1000).toLocaleString(dateLocale(), {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  })
+function phase(s: Sample) {
+  if (s.phase === "confirmed") return t("设备确认充满")
+  if (s.phase === "likely") return t("可能已充满")
+  if (s.phase === "settling") return t("正在确认充电是否结束")
+  return s.charging ? t("充电中") : t("未充电")
+}
+function explanation(s: Sample) {
+  if (s.phase === "likely") return t("充电已停止，满格读数保持稳定。")
+  if (s.phase === "confirmed" || s.phase === "settling") return phase(s)
+  if (s.reason === "confirmRise") return t("等待确认电量回升")
+  if (s.reason === "confirmDip") return t("等待确认电压下降")
+  if (s.reason === "plugTransition") return t("正在核对充电时的跳变")
+  if (s.reason === "reacquired") return t("采用新的稳定读数")
+  if (s.calibrated || s.voltageOnly || s.reason === "calibration") return t("按电压曲线换算")
+  return t("采用设备上报值")
+}
+function values(s: Sample, scale: string) {
+  const fmt = (percent: number, level?: string) =>
+    level || scale === "Percent" ? formatReading({ percent, level, full: s.phase === "confirmed" }) : t("未知")
+  return [
+    s.voltageOnly ? s.mv + " mV" : fmt(s.raw, s.rawLevel),
+    s.calibrated || s.voltageOnly || s.reason === "calibration" ? s.candidate + "%" : t("未使用"),
+    fmt(s.display, s.level),
+  ]
+}
+const adjusted = (s: Sample) => s.calibrated || s.raw !== s.candidate || s.candidate !== s.display
+const changed = (s: Sample, i: number, a: Sample[]) =>
+  !i ||
+  (["raw", "display", "candidate", "charging", "phase", "reason", "level", "rawLevel"] as const).some(
+    (k) => a[i - 1][k] !== s[k],
+  )
+function Metric({ name, value }: { name: string; value: string | number }) {
+  return (
+    <div className="an-metric">
+      <span>{name}</span>
+      <b>{value}</b>
+    </div>
+  )
+}
+function Amount({ text }: { text: string }) {
+  return /^\d+%$/.test(text) ? (
+    <b>
+      {text.slice(0, -1)}
+      <small>%</small>
+    </b>
+  ) : (
+    <strong>{text}</strong>
+  )
+}
+
+export function Analysis({
+  d,
+  back,
+  close,
+  record,
+  subtitle,
+}: {
+  d: Device
+  back?: () => void
+  close: () => void
+  record: boolean
+  subtitle: string
+}) {
+  const [data, setData] = useState<Study[]>([])
+  const [part, choose] = useState<string>()
+  const [pinned, pin] = useState<Sample>()
+  const [tab, setTab] = useState("analysis")
+  const [filter, setFilter] = useState(0)
+  const [message, say] = useState("")
+  const [error, fail] = useState("")
+  const [loaded, ready] = useState(false)
+  const generation = useRef(0)
+  const body = useRef<HTMLDivElement>(null)
+  const series = data.find((x) => x.part === part) ?? data[0]
+  const samples = series?.recent ?? []
+  const s = series?.part === part && pinned ? pinned : samples.at(-1)
+  const online = d.live && (!series?.part || d.batteries?.some((c) => c.name === series.part && c.online))
+  useEffect(() => {
+    let active = true,
+      timer: number
+    async function refresh() {
+      const id = generation.current
+      try {
+        const r = await action<Report>("analysis", { key: d.key })
+        if (active && id === generation.current) {
+          setData(r.batteries)
+          fail("")
+          ready(true)
+        }
+      } catch (e) {
+        if (active) fail(localizeMessage(e))
+      }
+      if (active) timer = window.setTimeout(refresh, 3000)
+    }
+    void refresh()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [d.key])
+  useEffect(() => {
+    body.current?.scrollTo(0, 0)
+  }, [tab, part])
+  useEffect(() => {
+    if (message) {
+      const id = setTimeout(() => say(""), 3500)
+      return () => clearTimeout(id)
+    }
+  }, [message])
+  async function run(fn: () => Promise<void>) {
+    try {
+      await fn()
+    } catch (e) {
+      say(localizeMessage(e))
+    }
+  }
+  const pct = (n: Stat) => (n == null ? t("样本不足") : n + " " + t("个百分点"))
+  const sec = (n: Stat) => (n == null ? t("样本不足") : n + " " + t("秒"))
+  const fields = [t("原始电量"), t("电压校准"), t("最终显示")]
+  const numeric = series?.scale === "Percent"
+  const rows = samples.filter(filter === 1 ? changed : filter === 2 ? adjusted : () => true).reverse()
+  const reset = () =>
+    run(async () => {
+      ++generation.current
+      const r = await action<Report>("resetLearning", { key: d.key })
+      ++generation.current
+      pin(undefined)
+      choose(undefined)
+      setData(r.batteries)
+      setTab("analysis")
+    })
+  return (
+    <Modal>
+      <Modal.Backdrop
+        isOpen
+        onOpenChange={(open) => {
+          if (!open) close()
+        }}
+      >
+        <Modal.Container scroll="inside">
+          <Modal.Dialog className="analysis-dialog sm:max-w-[552px]">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <div className="flex items-center gap-3 min-w-0 pr-6">
+                {back && (
+                  <Button variant="ghost" size="sm" isIconOnly aria-label={t("设备详情")} onPress={back}>
+                    <ArrowLeft size={17} />
+                  </Button>
+                )}
+                <div className="min-w-0">
+                  <Modal.Heading className="truncate">{d.name}</Modal.Heading>
+                  <div className="text-muted text-xs mt-1">{subtitle}</div>
+                </div>
+              </div>
+            </Modal.Header>
+            <Modal.Body ref={body}>
+              {message && <Feedback message={message} />}
+              <div className="an-wrap" dir={["ar", "fa", "he"].includes(localeCode()) ? "rtl" : "ltr"}>
+                {data.length > 1 && (
+                  <div className="an-chips">
+                    {data.map((x) => (
+                      <button
+                        type="button"
+                        key={x.part}
+                        aria-pressed={series === x}
+                        onClick={() => {
+                          pin(undefined)
+                          choose(x.part)
+                        }}
+                      >
+                        {d.kind === "headset"
+                          ? (({ Left: t("左耳"), Right: t("右耳"), Case: t("充电盒") } as Record<string, string>)[
+                              x.part
+                            ] ?? x.part)
+                          : x.part}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!record && <div className="text-xs text-muted">{t("仅本次运行")}</div>}
+                {error && <p role="alert">{error}</p>}
+                <Tabs
+                  variant="secondary"
+                  className="w-full min-w-0"
+                  selectedKey={tab}
+                  onSelectionChange={(k) => setTab(String(k))}
+                >
+                  <Tabs.ListContainer className="w-full">
+                    <Tabs.List className="w-full" aria-label={t("电量分析")}>
+                      <Tabs.Tab id="analysis">
+                        <Activity size={16} />
+                        {t("电量分析")}
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                      <Tabs.Tab id="log">
+                        <History size={16} />
+                        {t("采样记录")}
+                        <Tabs.Indicator />
+                      </Tabs.Tab>
+                    </Tabs.List>
+                  </Tabs.ListContainer>
+                  <Tabs.Panel id="analysis">
+                    {series && s && (
+                      <>
+                        <div className="an-line">
+                          <span>
+                            {pinned ? t("采样记录") : online ? t("最新读数") : t("上次电量")} · {timeText(s.time)}
+                          </span>
+                          {pinned && (
+                            <button onClick={() => pin(undefined)}>
+                              {t("最新读数")} <ArrowUpRight size={14} />
+                            </button>
+                          )}
+                        </div>
+                        <div className="an-report">
+                          <div className="an-values">
+                            {values(s, series.scale).map((text, i) => (
+                              <div key={i}>
+                                <span>{fields[i]}</span>
+                                <Amount text={text} />
+                                {i !== 2 && <ArrowRight size={16} />}
+                              </div>
+                            ))}
+                          </div>
+                          <div className="an-reason">
+                            <Info size={16} />
+                            <div>
+                              <b>
+                                {phase(s)}
+                                {s.mv > 0 && " · " + (s.mv / 1000).toFixed(3) + " V"}
+                              </b>
+                              {s.phase !== "confirmed" && s.phase !== "settling" && (
+                                <p>
+                                  {explanation(s)}
+                                  {s.display !== s.candidate && " · " + t("暂时保留上次读数")}
+                                </p>
+                              )}
+                              {s.phase === "plateau" && <p>{t("仍在充电，满格不代表已充满。")}</p>}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="an-line an-title">
+                          <h3>{t("自动学习")}</h3>
+                          <span>
+                            {t("有效采样")} · {series.samples.toLocaleString(dateLocale())}
+                          </span>
+                        </div>
+                        <div className="an-list">
+                          <div>
+                            <Timer />
+                            <Metric name={t("采样间隔")} value={sec(series.medianSampleSec)} />
+                          </div>
+                          {s.mv > 0 && (
+                            <div>
+                              <Activity />
+                              <Metric
+                                name={t("电压波动")}
+                                value={
+                                  series.medianVoltageChangeMv == null
+                                    ? t("样本不足")
+                                    : series.medianVoltageChangeMv + " mV"
+                                }
+                              />
+                            </div>
+                          )}
+                          {numeric && !s.voltageOnly && (
+                            <>
+                              <div>
+                                <BatteryCharging />
+                                <Metric name={t("充电步长")} value={pct(series.chargeStep)} />
+                              </div>
+                              <div>
+                                <Zap />
+                                <Metric name={t("每步用时")} value={sec(series.stepSeconds)} />
+                              </div>
+                            </>
+                          )}
+                          {numeric && !s.voltageOnly && (
+                            <div>
+                              <TrendingUp />
+                              <Metric name={t("满格后回落")} value={series.falseTops} />
+                            </div>
+                          )}
+                        </div>
+                        <details>
+                          <summary>
+                            {t("更多特征")}
+                            <ChevronDown size={15} />
+                          </summary>
+                          {numeric && (
+                            <>
+                              <Metric name={t("典型回升幅度")} value={pct(series.medianRebound)} />
+                              {!s.voltageOnly && !series.fullSignal && (
+                                <Metric name={t("满格最短观察时间")} value={sec(series.plateauSec)} />
+                              )}
+                              <Metric name={t("暂缓更新次数")} value={series.held} />
+                              <Metric name={t("放电步长")} value={pct(series.medianDrop)} />
+                              <Metric name={t("唤醒后回升")} value={pct(series.medianWakeRise)} />
+                              <Metric name={t("接电跳变")} value={pct(series.medianPlugJump)} />
+                              <Metric name={t("断电变化")} value={pct(series.medianUnplugShift)} />
+                            </>
+                          )}
+                          {[
+                            series.nonCharging.rawRises,
+                            series.nonCharging.candidateRises,
+                            series.nonCharging.displayedRises,
+                          ].map((n, i) =>
+                            i === 1 && !samples.some((r) => r.calibrated) ? null : (
+                              <Metric key={i} name={t("未充电时回升") + " · " + fields[i]} value={n} />
+                            ),
+                          )}
+                        </details>
+                      </>
+                    )}
+                  </Tabs.Panel>
+                  <Tabs.Panel id="log">
+                    <div className="an-chips">
+                      {[t("全部"), t("仅看变化"), t("仅看干预")].map((f, i) => (
+                        <button type="button" key={i} aria-pressed={filter === i} onClick={() => setFilter(i)}>
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                    {!!rows.length && (
+                      <div className="an-sample an-head">
+                        <span>{t("采样记录")}</span>
+                        {fields.map((f) => (
+                          <span key={f}>{f}</span>
+                        ))}
+                      </div>
+                    )}
+                    {rows.map((r) => (
+                      <button
+                        className="an-sample"
+                        key={r.time}
+                        onClick={() => {
+                          choose(series.part)
+                          pin(r)
+                          setTab("analysis")
+                        }}
+                      >
+                        <span>
+                          {timeText(r.time)}
+                          <small>
+                            {phase(r)}
+                            {r.mv > 0 ? " · " + r.mv + " mV" : ""}
+                          </small>
+                        </span>
+                        {values(r, series.scale).map((v, i) => (
+                          <span key={i}>{v}</span>
+                        ))}
+                        <ChevronRight size={14} />
+                      </button>
+                    ))}
+                    {samples.length > 0 && !rows.length && <p className="an-empty">{t("无采样")}</p>}
+                  </Tabs.Panel>
+                </Tabs>
+                {!s && !error && <p className="an-empty">{loaded ? t("暂无读数") : t("正在读取设备…")}</p>}
+              </div>
+            </Modal.Body>
+            {!!series && (
+              <Modal.Footer className="flex-wrap">
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  onPress={() =>
+                    void run(async () => {
+                      const { device: _device, part, ...safe }: Study = series
+                      await copy(JSON.stringify({ name: d.name, part, ...safe, selected: s }, null, 2))
+                      say(t("已复制"))
+                    })
+                  }
+                >
+                  <Copy size={15} />
+                  {t("复制报告")}
+                </Button>
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  onPress={() =>
+                    void run(async () => {
+                      await action("analysisCsv", { key: d.key, part: series.part })
+                    })
+                  }
+                >
+                  <Download size={15} />
+                  CSV
+                </Button>
+                <div className="flex-1" />
+                <ConfirmAction
+                  title={t("清除此设备的学习数据？电量历史将保留。")}
+                  accept={t("重新学习")}
+                  onConfirm={() => void reset()}
+                >
+                  <Button variant="ghost" size="sm">
+                    <RotateCcw size={15} />
+                    {t("重新学习")}
+                  </Button>
+                </ConfirmAction>
+              </Modal.Footer>
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
+  )
+}

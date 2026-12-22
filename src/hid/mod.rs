@@ -67,7 +67,7 @@ fn notify_change() {
 struct Reading {
     percent: u8,
     charging: bool,
-    full: bool,
+    full: Option<bool>,
     mv: u16,
 }
 
@@ -76,13 +76,13 @@ impl Reading {
         (percent <= 100).then_some(Self {
             percent,
             charging,
-            full: false,
+            full: None,
             mv: 0,
         })
     }
 
     fn completed(mut self) -> Self {
-        self.full = true;
+        self.full = Some(true);
         self.charging = false;
         self
     }
@@ -101,7 +101,8 @@ impl Reading {
             percent: self.percent.into(),
             millivolts: self.mv.into(),
             charging: self.charging,
-            full: self.full,
+            full_signal: self.full.is_some(),
+            full: self.full.unwrap_or(false),
             grace_sec: if wired { 60 } else { 1800 },
             ..Device::default()
         }

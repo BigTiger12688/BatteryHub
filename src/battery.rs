@@ -2,6 +2,8 @@
 //! One session per device, and one independent reading per named battery.
 pub(crate) mod calibration;
 #[cfg(test)]
+mod charging_tests;
+#[cfg(test)]
 mod evidence_tests;
 mod learning;
 #[cfg(test)]
@@ -55,6 +57,7 @@ impl Device {
         self.percent = selected.map_or(-1, |c| c.percent);
         self.level = selected.map_or_else(String::new, |c| c.level.clone());
         self.charging = selected.is_some_and(|c| c.charging);
+        self.inferred_full = selected.is_some_and(|c| c.inferred_full);
         match self.battery_summary {
             Buds | Pair => {
                 self.detail = valid()
@@ -242,7 +245,7 @@ impl Reading {
             self.pending.large = None;
             self.pending.sustained = None;
             self.pending.plug = None;
-            if Rise::observe(&mut self.pending.top, cell, s.time, CONFIRM_SEC).is_none() {
+            if Rise::observe(&mut self.pending.top, cell, s.time, policy.top_delay).is_none() {
                 self.value.apply(cell);
                 return ConfirmRise;
             }
@@ -260,9 +263,20 @@ impl Reading {
             let edge = prev.is_some_and(|o| {
                 !o.charging && s.mv > 0 && o.mv > 0 && s.mv - o.mv > policy.voltage_noise.max(40)
             }) || self.restored;
-            if !coarse && change >= jump && (edge || self.pending.plug.is_some()) {
+            // Use the time normally required for a step to distinguish a
+            // spike from a legitimate change after a slow polling interval.
+            let atypical = policy.charge_step.is_some_and(|step| {
+                let elapsed = s.time.saturating_sub(self.time);
+                change >= (step * 3).max(6) && elapsed < policy.step_seconds
+            });
+            if !coarse && ((change >= jump && edge) || atypical || self.pending.plug.is_some()) {
                 let start = *self.pending.plug.get_or_insert(s.time);
-                if s.time - start < policy.cadence.clamp(5, 30) {
+                let delay = if atypical {
+                    policy.step_seconds.clamp(5, 30)
+                } else {
+                    policy.cadence.clamp(5, 30)
+                };
+                if s.time - start < delay {
                     self.value.apply(cell);
                     return PlugTransition;
                 }
@@ -327,6 +341,8 @@ impl Source<'_> {
             *r = None;
         }
         let raw = cell.percent;
+        let raw_level = cell.level.clone();
+        let mut calibrated = false;
         let peak = if cell.charging {
             self.mv.max(r.as_ref().map_or(0, |o| o.peak))
         } else {
@@ -345,6 +361,7 @@ impl Source<'_> {
                 None
             };
             if let Some(p) = estimate {
+                calibrated = true;
                 cell.percent = p;
             }
         }
@@ -356,7 +373,17 @@ impl Source<'_> {
             candidate: cell.percent,
             display: cell.percent,
             reason: Reason::Initial,
+            calibrated,
+            voltage_only: self.voltage_only,
+            phase: Default::default(),
         };
+        sample.phase = stats.observe_charge(
+            sample,
+            cell.full,
+            cell.full_signal,
+            !self.voltage_only && cell.level.is_empty(),
+        );
+        cell.inferred_full = sample.phase == learning::Phase::Likely;
         let state = if let Some(o) = r {
             sample.reason = o.decide(cell, sample, stats.policy(self.profile), self.low);
             o
@@ -364,12 +391,16 @@ impl Source<'_> {
             r.insert(Reading::initial(Value::read(cell), now))
         };
         sample.display = cell.percent;
+        if cell.inferred_full && cell.percent != 100 {
+            cell.inferred_full = false;
+            sample.phase = learning::Phase::Settling;
+        }
         state.previous = Some(sample);
         state.peak = peak;
         state.time = now;
         state.restored = false;
         state.saw_charging |= sample.charging;
-        stats.record(sample);
+        stats.record(sample, raw_level, cell.level.clone());
     }
 }
 
@@ -400,6 +431,17 @@ impl Tracker {
             );
         }
     }
+    pub fn reset_learning(&mut self, key: &str) {
+        self.study.clear(Some(key));
+        if let Some(session) = self.sessions.get_mut(key) {
+            for part in session.parts.values_mut().flatten() {
+                part.pending = Pending::default();
+                part.previous = None;
+                part.peak = 0;
+                part.saw_charging = false;
+            }
+        }
+    }
     pub fn forget(&mut self, key: &str) {
         self.sessions.remove(key);
         self.study.pause(key, false);
@@ -421,6 +463,9 @@ impl Tracker {
             return;
         }
         if !d.live() {
+            if !d.replayed && !d.asleep && !d.radio_silent {
+                self.study.pause(&d.key, false);
+            }
             if !d.replayed && (d.asleep || d.radio_silent) {
                 self.study.pause(&d.key, true);
                 if let Some(s) = self.sessions.get_mut(&d.key) {
@@ -465,6 +510,9 @@ impl Tracker {
                 || !(0..=100).contains(&c.percent)
                 || matches!(c.status.as_str(), "unknown" | "sleeping" | "error")
             {
+                if !d.replayed {
+                    self.study.reset_part(key, &c.name);
+                }
                 return;
             }
             if d.replayed {
@@ -483,10 +531,12 @@ impl Tracker {
                 percent: d.percent,
                 charging: d.charging,
                 full: d.full,
+                full_signal: d.full_signal,
                 level: std::mem::take(&mut d.level),
                 ..Default::default()
             };
             process(&mut cell);
+            d.inferred_full = cell.inferred_full;
             d.percent = cell.percent;
             d.level = cell.level;
         } else {

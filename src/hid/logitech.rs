@@ -224,6 +224,7 @@ impl Radio {
 
 fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
     let &[a, b, state, ..] = p else { return None };
+    d.full_signal = matches!(id, 0x1004 | 0x1000);
     match id {
         0x1004 => {
             if (1..=100).contains(&a) {

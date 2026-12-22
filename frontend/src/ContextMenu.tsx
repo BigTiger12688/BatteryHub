@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AlertDialog, Button, Input, Modal } from "@heroui/react"
 import {
-  Bell, BellOff, ChartNoAxesCombined, Clipboard, Copy, Download, Eye, EyeOff,
+  Activity, Bell, BellOff, ChartNoAxesCombined, Clipboard, Copy, Download, Eye, EyeOff,
   Info, PencilLine, Pin, PinOff, Plus, RefreshCw, Scissors, Settings, Share2,
   TextSelect, Trash2, Undo2, type LucideIcon,
 } from "lucide-react"
@@ -17,6 +17,7 @@ type Props = {
   snap: Snapshot
   busy: boolean
   refresh: () => void
+  analyze: (key: string) => void
   inspect: (key: string) => void
   history: (key: string) => void
   route: (page: string) => void
@@ -99,7 +100,7 @@ function patch(d: Device, changes: Partial<Preference>) {
   return call("device", { key: d.key, patch: changes })
 }
 
-export function ContextMenu({ snap, refresh, busy, route, inspect, history, notify }: Props) {
+export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, history, notify }: Props) {
   const [menu, show] = useState<Target>()
   const [dialog, ask] = useState<{ key: string; type: "rename" | "hide" }>()
   const [saving, setSaving] = useState(false)
@@ -112,6 +113,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, history, noti
       const muted = d.pref.levels?.[0] === 0
       return [
         { label: t("设备详情"), icon: Info, run: () => inspect(d.key) },
+        { label:t("电量分析"),icon:Activity,run:()=>analyze(d.key) },
         { label: t("电量历史"), icon: ChartNoAxesCombined, run: () => history(d.key) },
         null,
         { label: t("修改别名…"), icon: PencilLine, run: () => ask({ key: d.key, type: "rename" }) },

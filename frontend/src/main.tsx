@@ -1,3 +1,4 @@
+import { Analysis } from "./Analysis"
 import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
 import "./styles.css"
@@ -113,6 +114,7 @@ function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [page, show] = useState<Page>("overview")
+  const [study,analyze]=useState("")
   const [inspect, setInspect] = useState("")
   const [selected, select] = useState("")
   const [notice, tell] = useState("")
@@ -126,6 +128,7 @@ function App() {
     }
     setRequest(undefined)
     const key = to.startsWith("device:") ? to.slice(7) : ""
+    analyze("")
     setInspect(key)
     show(pages.find((p) => p[0] === to)?.[0] ?? "overview")
   }
@@ -215,6 +218,7 @@ function App() {
       </div>
     )
   if (hover) return <Hover snap={snap} />
+  const studied=snap.devices.find(d=>d.key===study)
   const chosen = snap.devices.find((d) => d.key === inspect)
   const save = (patch: Partial<Settings>) => call("settings", { patch })
   function refresh() {
@@ -306,7 +310,8 @@ function App() {
           </motion.div>
         </div>
       </main>
-      <ContextMenu snap={snap} refresh={refresh} busy={busy} route={route} inspect={setInspect}
+      {studied && !chosen && request===undefined && <Analysis key={studied.key} d={studied} close={()=>analyze("")} record={snap.settings.record} subtitle={studied.via+" · "+t(studied.live ? "已连接" : studied.asleep?"休眠":"未连接")}/>}
+      <ContextMenu analyze={analyze} snap={snap} refresh={refresh} busy={busy} route={route} inspect={setInspect}
         history={(key) => { select(key); route("history") }} notify={tell} />
       {request !== undefined && <DeviceRequest version={snap.version} preferred={request} close={() => setRequest(undefined)} />}
       {chosen && request === undefined && (

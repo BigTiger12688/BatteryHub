@@ -499,6 +499,34 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             .map_err(|e| e.to_string())?,
         "tutorial" => platform::tutorial().map_err(|e| e.to_string())?,
         "inspect" => reveal(&app, &format!("device:{}", key.ok_or("请选择设备")?)),
+        "analysis" | "resetLearning" | "analysisCsv" => {
+            let key = key.ok_or("请选择设备")?;
+            let report = {
+                let mut monitor = rt.guard();
+                if !monitor.devices.iter().any(|d| d.key == key) {
+                    return Err("设备已移除".into());
+                }
+                if name == "resetLearning" {
+                    monitor.reset_learning(key);
+                }
+                monitor.analysis(key)
+            };
+            if name == "resetLearning" {
+                present(&app);
+            }
+            if name == "analysisCsv" {
+                let part = data["part"].as_str().unwrap_or_default();
+                let csv = profile_export::analysis_csv(&report, part)?;
+                let main = app.get_webview_window("main").ok_or("BatteryHub")?;
+                return profile_export::save_text(
+                    main.hwnd().map_err(|e| e.to_string())?.0,
+                    "BatteryHub.csv",
+                    &csv,
+                    true,
+                );
+            }
+            return Ok(report);
+        }
         "clear" => {
             rt.guard().clear(key);
             present(&app);

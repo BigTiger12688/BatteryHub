@@ -1,9 +1,11 @@
+import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useState } from "react"
 import { formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { motion } from "motion/react"
 import { Button, Card, Input, Modal, Switch } from "@heroui/react"
 import {
+  Activity,
   Battery,
   CircleAlert,
   Bluetooth,
@@ -72,6 +74,7 @@ function status(d: Device, levels: Levels, compact = false) {
     if (only?.length === 1 && only[0].status) return formatCellStatus(only[0])
     return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
   }
+  if (d.inferredFull) return t("可能已充满")
   const part = d.batteries?.find((cell) =>
     cell.online && cell.charging === d.charging && cell.percent === d.percent && (cell.level ?? "") === (d.level ?? ""),
   )
@@ -436,11 +439,13 @@ export function Details({
   close: () => void
   history: () => void
 }) {
+  const [showStudy,study]=useState(false)
   const [pref, set] = useState(d.pref)
   const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
   const [custom, editCustom] = useState<Levels>(() => d.pref.previous_levels ?? deviceLevels(d, snap.settings))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  if(showStudy) return <Analysis d={d} back={()=>study(false)} close={close} record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
   function patch(p: Partial<Preference>) {
     set((old) => ({ ...old, ...p }))
   }
@@ -486,6 +491,7 @@ export function Details({
             </Modal.Header>
             <Modal.Body>
               <div className="flex flex-col gap-4 text-sm py-1">
+                <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
@@ -500,6 +506,7 @@ export function Details({
                                 {t("已静音")}
                               </span>
                             )}
+                            {cell.inferred_full && <span>{t("可能已充满")}</span>}
                             {cell.full && cell.level !== "Full" && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
                             {!cell.full && cell.charging && (
                               <span className="inline-flex gap-1 items-center">

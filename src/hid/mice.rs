@@ -737,7 +737,7 @@ mod tests {
             Some(Reading {
                 percent: 95,
                 charging: false,
-                full: false,
+                full: None,
                 mv: 4084
             })
         );

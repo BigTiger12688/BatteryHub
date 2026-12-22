@@ -186,6 +186,7 @@ fn decode((protocol, name): Pad, pid: u16, r: &[u8], modern: bool) -> Option<Dev
                 device.name.push_str(" Pro");
             }
             device.via = if connection == 0 { CABLE } else { WIRELESS }.into();
+            device.full_signal = true;
             device.full = state == 2;
             (if device.full { 100 } else { n * (100 / max) }, state == 1)
         }

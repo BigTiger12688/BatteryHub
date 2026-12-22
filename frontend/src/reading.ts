@@ -42,6 +42,7 @@ export function formatCellStatus(cell: Cell) {
   if (cell.status === "sleeping") return t("休眠")
   if (cell.status === "error") return t("设备异常")
   if (cell.status === "unknown") return t("未知")
+  if (cell.inferred_full) return t("可能已充满")
   if (cell.full) return t("已充满")
   if (cell.charging) return t("充电中")
   return t("在线")
