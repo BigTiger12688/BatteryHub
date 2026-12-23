@@ -106,6 +106,7 @@ The installed and portable versions share `%LOCALAPPDATA%\BatteryHub-Rust\`. You
 | File or directory | Contents |
 | --- | --- |
 | `settings.json`, `known.json`, `history.json` | Monitoring preferences, known devices and battery history |
+| `runtime-learning.json` | Per-battery drain summaries, recharge habits and forecast validation results |
 | `status.json` | A snapshot for local status bars, removed when the desktop monitor exits normally |
 | `profiles.json`, `pending-device.json` | Custom device rules and a device setup draft you can resume |
 | `checks.json`, `updates\` | Update check records, predownloaded app updates and the device library cache |

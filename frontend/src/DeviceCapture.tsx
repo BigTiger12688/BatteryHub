@@ -14,9 +14,7 @@ type Packet = { ms: number; interface: number; kind: string; incoming: boolean; 
 type Progress = { session: string; progress: { elapsed: number; packets: Packet[] } }
 const hex = (v: number) => v.toString(16).padStart(2, "0").toUpperCase()
 function channel(e: Channel) {
-  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, "ID " + hex(e.id), e.length + " B"].join(
-    " · ",
-  )
+  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, "ID " + hex(e.id), e.length + " B"].join(" · ")
 }
 function packetInfo(p: Packet) {
   return [p.ms + " ms", p.interface === 255 ? "HID" : "IF " + p.interface].join(" · ")
@@ -69,7 +67,7 @@ export function CapturePage({ preference, demo }: { preference: { product?: stri
   }, [preference, demo])
   const device = targets.find((x) => x.key === key)
   return (
-    <div className="bh-stack">
+    <div className="bh-stack usb-page">
       {!demo && (
         <div hidden={driver === "ready"}>
           <Card className="bh-panel text-sm leading-6 text-muted">
@@ -78,8 +76,8 @@ export function CapturePage({ preference, demo }: { preference: { product?: stri
         </div>
       )}
       <Card className="bh-panel">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex-1 min-w-0 basis-60">
+        <div className="usb-source">
+          <div className="min-w-0">
             {targets.length > 0 ? (
               <RuleChoice
                 label={t("选择设备")}
@@ -137,6 +135,18 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
   }
   const list = useRef<HTMLOListElement>(null)
   const follow = useRef(true)
+  const logSize = useRef("")
+  useEffect(() => {
+    const log = list.current
+    if (!log) return
+    const observer = new ResizeObserver(() => {
+      if (!log.clientHeight) return
+      logSize.current = [log.clientWidth, log.clientHeight].join("/")
+      if (follow.current) log.scrollTop = log.scrollHeight
+    })
+    observer.observe(log)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight
   }, [packets])
@@ -226,9 +236,9 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
     }
   }
   return (
-    <Card className="bh-panel">
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap gap-2 items-center">
+    <>
+      <Card className="bh-panel usb-monitor" hidden={!ready && !busy && !error && !packets.length}>
+        <div className="usb-controls">
           <div className="min-w-32 flex-1">
             <RuleChoice
               label={t("抓包时长")}
@@ -241,6 +251,19 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
           <span dir="ltr" className="text-sm tabular-nums">
             {timer(seconds ? Math.max(0, seconds - elapsed) : elapsed)} · {count}
           </span>
+          <Button
+            isDisabled={!packets.length}
+            variant="secondary"
+            isIconOnly
+            aria-label={t("复制") + " · " + packets.length}
+            onPress={() =>
+              void copy(packets.map((p) => header(p) + "\n" + p.hex).join("\n\n"))
+                .then(() => tell(t("已复制")))
+                .catch((e) => tell(localizeMessage(e)))
+            }
+          >
+            <Copy size={15} />
+          </Button>
           {busy ? (
             <Button onPress={() => void stop()}>
               <Square size={15} fill="currentColor" />
@@ -258,101 +281,68 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
             {error}
           </div>
         )}
-        {(busy || packets.length > 0) && (
-          <ol
-            ref={list}
-            onScroll={(e) => {
-              const el = e.currentTarget
-              follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
-            }}
-            dir="ltr"
-            className="usb-trace space-y-2 select-text rounded-xl bg-surface-secondary p-2 h-[min(34vh,360px)] overflow-y-auto shrink-0"
-          >
-            {packets.map((p, i) => (
-              <li
-                key={count - packets.length + i}
-                data-flow={p.incoming ? "in" : "out"}
-                className="usb-packet min-w-0"
-              >
-                <div className="flex gap-2 items-center justify-between text-xs text-muted">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <strong className="usb-direction">{direction(p)}</strong>
-                    <span className="tabular-nums">
-                      #{count - packets.length + i + 1} · {packetInfo(p)} · {p.kind}
-                    </span>
-                  </div>
-                  {!p.incoming && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      isIconOnly
-                      aria-label={t("填入发送区")}
-                      onPress={() => reuse(p)}
-                    >
-                      <CornerDownLeft size={14} />
-                    </Button>
-                  )}
+        <ol
+          ref={list}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            if (logSize.current !== [el.clientWidth, el.clientHeight].join("/")) return
+            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
+          }}
+          dir="ltr"
+          className="usb-trace space-y-2 select-text rounded-xl bg-surface-secondary p-2 overflow-y-auto"
+        >
+          {packets.map((p, i) => (
+            <li key={count - packets.length + i} data-flow={p.incoming ? "in" : "out"} className="usb-packet min-w-0">
+              <div className="flex gap-2 items-center justify-between text-xs text-muted">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <strong className="usb-direction">{direction(p)}</strong>
+                  <span className="tabular-nums">
+                    #{count - packets.length + i + 1} · {packetInfo(p)} · {p.kind}
+                  </span>
                 </div>
-                <code className="text-xs wrap-anywhere">{p.hex}</code>
-              </li>
-            ))}
-          </ol>
-        )}
+                {!p.incoming && (
+                  <Button variant="ghost" size="sm" isIconOnly aria-label={t("填入发送区")} onPress={() => reuse(p)}>
+                    <CornerDownLeft size={14} />
+                  </Button>
+                )}
+              </div>
+              <code className="text-xs wrap-anywhere">{p.hex}</code>
+            </li>
+          ))}
+        </ol>
         {count > 1000 && <small>{t("仅保留最近 1000 条报告。")}</small>}
-        {current && (
-          <div className="flex flex-col gap-2 py-1">
-            <RuleChoice
-              label="HID"
-              disabled={sending}
-              options={channels.map((c, i) => [String(i), channel(c)])}
-              value={String(selected)}
-              change={(v) => {
-                select(Number(v))
-                edit("")
-              }}
-            />
-            <TextField isDisabled={sending} value={text} onChange={edit} isInvalid={!!text && !valid}>
-              <Label>{t("发送数据")} · HEX</Label>
-              <TextArea
-                dir="ltr"
-                className="font-mono text-sm"
-                rows={2}
-                maxLength={1024}
-                placeholder="AA 01 00 …"
-              />
-            </TextField>
-            <div className="flex flex-wrap gap-3 items-center">
-              <p className="text-xs leading-5 text-muted flex-1 basis-48">
-                {t("仅输入数据，自动添加报告 ID 并补零。未知命令可能改变设备设置。")}
-              </p>
-              <span dir="ltr" className="text-xs font-mono">
-                {payload.length}/{current.length - 1} B
-              </span>
-              <Button variant="secondary" isDisabled={!valid || sending} onPress={() => void send()}>
-                <Send size={15} />
-                {t("发送")}
-              </Button>
-            </div>
-          </div>
-        )}
-        <Feedback message={message} />
-        <div className="flex flex-wrap">
-          {!!packets.length && (
-            <Button
-              variant="secondary"
-              className="me-auto"
-              onPress={() =>
-                void copy(packets.map((p) => header(p) + "\n" + p.hex).join("\n\n"))
-                  .then(() => tell(t("已复制")))
-                  .catch((e) => tell(localizeMessage(e)))
-              }
-            >
-              <Copy size={15} />
-              {t("复制")} · {packets.length}
+      </Card>
+      {current && (
+        <Card className="bh-panel usb-sender">
+          <RuleChoice
+            label="HID"
+            disabled={sending}
+            options={channels.map((c, i) => [String(i), channel(c)])}
+            value={String(selected)}
+            change={(v) => {
+              select(Number(v))
+              edit("")
+            }}
+          />
+          <TextField isDisabled={sending} value={text} onChange={edit} isInvalid={!!text && !valid}>
+            <Label>{t("发送数据")} · HEX</Label>
+            <TextArea dir="ltr" className="font-mono text-sm" rows={2} maxLength={1024} placeholder="AA 01 00 …" />
+          </TextField>
+          <div className="usb-actions">
+            <p className="text-xs leading-5 text-muted flex-1 basis-48">
+              {t("仅输入数据，自动添加报告 ID 并补零。未知命令可能改变设备设置。")}
+            </p>
+            <span dir="ltr" className="text-xs font-mono">
+              {payload.length}/{current.length - 1} B
+            </span>
+            <Button variant="secondary" isDisabled={!valid || sending} onPress={() => void send()}>
+              <Send size={15} />
+              {t("发送")}
             </Button>
-          )}
-        </div>
-      </div>
-    </Card>
+          </div>
+        </Card>
+      )}
+      <Feedback message={message} />
+    </>
   )
 }

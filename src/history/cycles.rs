@@ -5,6 +5,8 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Cycle {
     seconds: u32,
+    #[serde(default)]
+    recorded: i64,
     end: u8,
     step: u8,
     #[serde(default)]
@@ -34,6 +36,23 @@ struct Trace {
 }
 
 impl Cycles {
+    pub(super) fn expire(&mut self, now: i64) {
+        for c in &mut self.recent {
+            if c.seconds > 0
+                && (c.recorded == 0
+                    || !(0..=MODEL_WINDOW).contains(&now.saturating_sub(c.recorded)))
+            {
+                *c = Cycle::default();
+            }
+        }
+        if self
+            .trace
+            .as_ref()
+            .is_some_and(|t| now.saturating_sub(t.start) > MODEL_WINDOW)
+        {
+            self.trace = None;
+        }
+    }
     pub(super) fn empty(&self) -> bool {
         self == &Self::default()
     }
@@ -71,13 +90,16 @@ impl Cycles {
             None => return,
         };
         let elapsed = end.saturating_sub(t.start);
-        if !(1800..=180 * DAY).contains(&elapsed) || !(0..=DAY).contains(&now.saturating_sub(end)) {
+        if !(1800..=MODEL_WINDOW).contains(&elapsed)
+            || !(0..=DAY).contains(&now.saturating_sub(end))
+        {
             return;
         }
         let step = ((t.top - t.low) / i32::from(t.steps)).max(1);
         self.recent.rotate_left(1);
         self.recent[2] = Cycle {
             seconds: elapsed as u32,
+            recorded: now,
             end: t.low as u8,
             step: step as u8,
             top: t.top as u8,
@@ -98,7 +120,7 @@ impl Cycles {
             self.finish(previous, now);
         } else if let Some(t) = &mut self.trace {
             t.offline = None;
-            if !(0..=180 * DAY).contains(&now.saturating_sub(t.start))
+            if !(0..=MODEL_WINDOW).contains(&now.saturating_sub(t.start))
                 || !(1..=100).contains(&t.top)
                 || !(0..=t.top).contains(&t.low)
                 || !(0..=100).contains(&pct)
@@ -160,7 +182,7 @@ impl Cycles {
         };
         let sample = &self.recent[3 - n..];
         if sample.iter().any(|c| {
-            !(1800..=180 * DAY).contains(&i64::from(c.seconds))
+            !(1800..=MODEL_WINDOW).contains(&i64::from(c.seconds))
                 || !(1..=12).contains(&c.step)
                 || c.end >= 100
         }) {

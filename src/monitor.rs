@@ -437,7 +437,17 @@ impl Monitor {
         let mut settings: Settings = load(&dir.join("settings.json"))?;
         settings.interval = settings.interval.clamp(5, 3600);
         let mut history: History = load(&dir.join("history.json"))?;
-        let dirty = history.prune(Utc::now().timestamp());
+        let model_path = dir.join("runtime-learning.json");
+        // A damaged derived model must not make the history chart unreadable.
+        let models = settings.record.then(|| load(&model_path).ok()).flatten();
+        let migrate = settings.record && (!model_path.exists() || models.is_none());
+        if let Some(data) = models {
+            history.restore_models(data);
+        }
+        let mut dirty = history.prune(Utc::now().timestamp()) || migrate;
+        if !settings.record {
+            dirty |= history.pause_all();
+        }
         let saved: Vec<Device> = load(&dir.join("known.json")).unwrap_or_default();
         let mut last = BTreeMap::new();
         let mut charge = crate::battery::Tracker::default();
@@ -1023,9 +1033,11 @@ impl Monitor {
         }
         let write = || -> io::Result<()> {
             if !self.settings.record && settings_changed {
-                match fs::remove_file(dir.join(STUDY)) {
-                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
+                for file in [STUDY, "runtime-learning.json"] {
+                    match fs::remove_file(dir.join(file)) {
+                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                        _ => {}
+                    }
                 }
             }
             if due {
@@ -1044,7 +1056,11 @@ impl Monitor {
                 save(&dir.join("known.json"), &saved)?
             }
             if self.dirty {
-                save(&dir.join("history.json"), &self.history)?
+                let (chart, model) = self.history.snapshots();
+                if self.settings.record {
+                    save(&dir.join("runtime-learning.json"), &model)?;
+                }
+                save(&dir.join("history.json"), &chart)?
             }
             save(&dir.join("status.json"), &self.status())
         };
@@ -1834,7 +1850,13 @@ mod tests {
             );
         }
         m.close();
+        let m = Monitor::from_dir(dir.clone()).unwrap();
+        let model = dir.join("runtime-learning.json");
+        assert!(model.is_file());
+        assert!(m.history.last_sample("fixture").is_some());
+        fs::write(&model, b"truncated").unwrap();
         let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        assert!(m.history.last_sample("fixture").is_some());
         let stats = &m.charge.study.report()["batteries"][0];
         assert_eq!(stats["samples"], 10);
         assert_eq!(stats["medianSampleSec"], 10);
@@ -1850,6 +1872,7 @@ mod tests {
         m.persist(true);
         m.close();
         assert!(!dir.join(STUDY).exists());
+        assert!(!model.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

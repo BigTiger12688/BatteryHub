@@ -341,7 +341,7 @@ fn backtest_local_history() {
     for s in saved.series.values() {
         let habits = habits::Habits::replay(&s.samples, &s.sessions);
         if let Some(p) = s.samples.back() {
-            let l = habits.stats(p.time, p.percent, !p.charging);
+            let l = habits.stats(p.time, p.percent, !p.charging, false);
             println!(
                 "partial discharges={} tested={} observed points={} next={:?}",
                 l.charges, l.tests, l.points, l.next

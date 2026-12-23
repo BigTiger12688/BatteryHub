@@ -61,7 +61,24 @@ export type ChargeLearning = {
   next: [number, number] | null
 }
 
+export type RuntimeTrend = {
+  days: number
+  dischargeDays: number
+  drops: number
+  points: number
+  week: number | null
+  month: number | null
+  elapsedHours: number
+  onlineHours: number
+  checks: [number, number | null][]
+  tick: [number, number | null]
+  stage: "collect" | "verify" | "changed" | "validated"
+  projection: [number, number, number] | null
+  dwell: [string, number, number][]
+}
+
 export type Forecast = {
+  trend?: RuntimeTrend | null
   learning?: ChargeLearning | null
   part: string
   hours: number | null

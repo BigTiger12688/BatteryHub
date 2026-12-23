@@ -106,6 +106,7 @@ AirPods 广播提供近似分档，AAP 模式需要兼容桥。使用可选的 H
 | 文件或目录 | 内容 |
 | --- | --- |
 | `settings.json`、`known.json`、`history.json` | 监控偏好、已知设备、电量历史 |
+| `runtime-learning.json` | 每块电池的长期耗电摘要、充电习惯及预测回测统计 |
 | `status.json` | 桌面监控提供给本地状态栏的快照，正常退出时移除 |
 | `profiles.json`、`pending-device.json` | 自定义设备规则、可恢复的接入草稿 |
 | `checks.json`、`updates\` | 更新检查记录、软件预下载和设备库缓存 |

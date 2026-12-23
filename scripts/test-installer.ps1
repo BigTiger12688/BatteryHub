@@ -129,6 +129,7 @@ $data = "$profileDir\BatteryHub-Rust"
 if (Test-Path -LiteralPath $data) { throw 'User data already exists' }
 New-Item -ItemType Directory -Path $data | Out-Null
 $fixtures = @{
+    'runtime-learning.json' = '{"series":{}}'
     'history.json' = '[{"percent":61}]'
     'settings.json' = '{"language":"zh-CN"}'
     'profiles.json' = '[{"name":"QA"}]'

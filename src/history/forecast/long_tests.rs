@@ -1,0 +1,201 @@
+use super::*;
+
+const START: i64 = 1_800_000_000;
+fn device(p: i32) -> Device {
+    Device {
+        key: "cell".into(),
+        percent: p,
+        ..Default::default()
+    }
+}
+fn simulate(days: i64, count: i64) -> (History, i64) {
+    let mut h = History::default();
+    let mut now = START;
+    for _ in 0..count {
+        for j in 0..days * 24 {
+            h.record(&device(100 - (75 * j / (days * 24 - 1)) as i32), now);
+            if j % 24 == 0 {
+                h.prune(now);
+            }
+            now += HOUR;
+        }
+        for (after, p) in [(60, 29), (1800, 82)] {
+            h.record(
+                &Device {
+                    charging: true,
+                    ..device(p)
+                },
+                now - HOUR + after,
+            );
+        }
+        let (chart, models) = {
+            let (chart, models) = h.snapshots();
+            let chart = serde_json::to_vec(&chart).unwrap();
+            let models = serde_json::to_vec(&models).unwrap();
+            (chart, models)
+        };
+        h = serde_json::from_slice(&chart).unwrap();
+        h.restore_models(serde_json::from_slice(&models).unwrap());
+        h.prune(now);
+    }
+    (h, now)
+}
+
+#[test]
+fn months_between_charges_and_no_unseen_tail() {
+    for days in [60, 90, 120] {
+        let (mut h, mut now) = simulate(days, 4);
+        for j in 0..=days * 12 {
+            h.record(&device(100 - (75 * j / (days * 24 - 1)) as i32), now);
+            now += HOUR;
+        }
+        let f = h.forecast(&device(63), now - HOUR);
+        let l = f.learning.unwrap();
+        println!(
+            "{days}d: charges={} tests={} next={:?} trend={:?}",
+            l.charges, l.tests, l.next, f.trend
+        );
+        let (lo, hi) = l
+            .next
+            .expect("stable slow cycles with verified local forecasts");
+        assert!((lo..=hi).contains(&(days as f64 * 12.)));
+        assert!(f.hours.is_none() && f.full_hours.is_none());
+    }
+}
+
+#[test]
+fn before_first_charge_learn_only_validated_horizons() {
+    let mut h = History::default();
+    for j in 0..=60 * 24 {
+        let now = START + j * HOUR;
+        h.record(&device(100 - (j / 24) as i32), now);
+        if j % 24 == 0 {
+            h.prune(now);
+        }
+    }
+    let f = h.forecast(&device(40), START + 60 * DAY);
+    let t = f.trend.unwrap();
+    println!("{t:?}");
+    assert!(t.days >= 60 && t.drops == 60);
+    assert!(t.checks[0].0 <= 60 && t.checks[3].0 <= 4 && t.checks[1].0 > 3);
+    assert!(t.projection.is_some());
+    assert!(f.hours.is_none() && f.full_hours.is_none() && f.learning.unwrap().next.is_none());
+    h.prune(START + 120 * DAY);
+    assert_eq!(h.summary(&device(40), START + 120 * DAY, 30).count, 0);
+    h.record(&device(39), START + 120 * DAY);
+    let t = h.forecast(&device(39), START + 120 * DAY).trend.unwrap();
+    assert!(t.days >= 60 && t.projection.is_none());
+    h.clear(Some("cell"));
+    assert!(h.series.is_empty());
+}
+
+#[test]
+fn drifting_workload_and_unannounced_replacement() {
+    let mut h = History::default();
+    for i in 0..=30 * 24 {
+        h.record(&device(100 - (i / 24) as i32), START + i * HOUR);
+    }
+    let end = START + 30 * DAY;
+    assert!(
+        h.forecast(&device(70), end)
+            .trend
+            .unwrap()
+            .projection
+            .is_some()
+    );
+    h.record(&device(69), end + HOUR);
+    let t = h.forecast(&device(69), end + HOUR).trend.unwrap();
+    assert_eq!(t.stage, "changed");
+    assert!(t.projection.is_none());
+    h.record(&device(99), end + 2 * HOUR);
+    assert!(h.forecast(&device(99), end + 2 * HOUR).trend.unwrap().days >= 30);
+    h.record(&device(99), end + 2 * HOUR + 90);
+    let f = h.forecast(&device(99), end + 2 * HOUR + 90);
+    assert_eq!(f.trend.unwrap().days, 1);
+    assert!(f.hours.is_none() && f.learning.unwrap().next.is_none());
+    assert!(h.summary(&device(99), end + 2 * HOUR + 90, 30).points.len() > 500);
+}
+#[test]
+fn observed_bars_are_not_percentages() {
+    let mut h = History::default();
+    let mut d = device(50);
+    for (i, level) in ["4/4", "3/4", "2/4", "1/4", "4/4", "3/4", "2/4", "1/4"]
+        .iter()
+        .enumerate()
+    {
+        d.level = level.to_string();
+        h.observe(&d, START + i as i64 * HOUR, &Default::default());
+    }
+    let f = h.forecast(&d, START + 7 * HOUR);
+    assert!(f.hours.is_none() && f.learning.is_none());
+    assert!(f.trend.unwrap().dwell.contains(&("3/4".into(), 1., 2)));
+}
+#[test]
+fn steady_discharge_beyond_ninety_days() {
+    let mut h = History::default();
+    let mut now = START;
+    for _ in 0..2 {
+        h.record(
+            &Device {
+                charging: true,
+                ..device(5)
+            },
+            now,
+        );
+        now += HOUR;
+        h.record(
+            &Device {
+                full: true,
+                ..device(100)
+            },
+            now,
+        );
+        for j in 1..=150 * 24 {
+            h.record(&device(100 - (j / 36) as i32), now + j * HOUR);
+        }
+        now += 150 * DAY;
+        h.record(
+            &Device {
+                charging: true,
+                ..device(5)
+            },
+            now + 300,
+        );
+        now += 2 * HOUR;
+    }
+    for i in 0..=20 * 36 {
+        h.record(&device(100 - (i / 36) as i32), now + i * HOUR);
+    }
+    let f = h.forecast(&device(80), now + 20 * 36 * HOUR);
+    assert_eq!(f.full_hours, Some(150. * 24.));
+    assert!(f.hours.is_some_and(|h| h > 90. * 24.), "{f:?}");
+}
+
+#[test]
+fn overnight_sleep_does_not_turn_into_online_time() {
+    let mut h = History::default();
+    let study = crate::battery::Study::default();
+    for day in 0..60 {
+        let base = START + day * DAY;
+        let mut d = device(100 - day as i32);
+        for hour in 0..=8 {
+            if hour == 4 {
+                d.percent -= 1;
+            }
+            h.observe(&d, base + hour * HOUR, &study);
+        }
+        if day < 59 {
+            d.asleep = true;
+            h.observe(&d, base + 8 * HOUR + 60, &study);
+        }
+        h.prune(base + 9 * HOUR);
+    }
+    let now = START + 59 * DAY + 8 * HOUR;
+    let t = h.forecast(&device(40), now).trend.unwrap();
+    assert_eq!(t.online_hours, 480.);
+    assert_eq!(t.elapsed_hours, 480. + 59. * 16.);
+    assert_eq!(t.drops, 60);
+    assert!(matches!(t.projection,Some((14,lo,hi)) if lo<=14 && hi>=14));
+    h.prune(now + 731 * DAY);
+    assert!(h.series.is_empty());
+}

@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, VecDeque};
 mod cycles;
 mod forecast;
 mod habits;
+mod trend;
+const MODEL_WINDOW: i64 = 730 * DAY;
 pub use forecast::Forecast;
 const HOUR: i64 = 3_600;
 const DAY: i64 = 24 * HOUR;
@@ -27,11 +29,15 @@ pub struct History {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Series {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trend: Option<trend::Trend>,
     #[serde(default, skip_serializing_if = "cycles::Cycles::empty")]
     cycles: cycles::Cycles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     habits: Option<habits::Habits>,
+    #[serde(default)]
     samples: VecDeque<Point>,
+    #[serde(default)]
     sessions: VecDeque<Session>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     capacity: VecDeque<Capacity>,
@@ -174,6 +180,62 @@ impl Series {
 }
 
 impl History {
+    // The chart and the longitudinal model have separate retention policies.
+    // Use borrowed snapshots to avoid copying a month's samples at each save.
+    pub(crate) fn snapshots(&self) -> (impl Serialize + '_, impl Serialize + '_) {
+        #[derive(Serialize)]
+        struct File<T> {
+            series: BTreeMap<String, T>,
+        }
+        #[derive(Serialize)]
+        struct Chart<'a> {
+            samples: &'a VecDeque<Point>,
+            sessions: &'a VecDeque<Session>,
+            capacity: &'a VecDeque<Capacity>,
+            interrupted: bool,
+        }
+        #[derive(Serialize)]
+        struct Model<'a> {
+            cycles: &'a cycles::Cycles,
+            habits: &'a Option<habits::Habits>,
+            trend: &'a Option<trend::Trend>,
+        }
+        let mut chart = BTreeMap::new();
+        let mut models = BTreeMap::new();
+        for (key, s) in &self.series {
+            if !s.samples.is_empty() || !s.sessions.is_empty() || !s.capacity.is_empty() {
+                chart.insert(
+                    key.clone(),
+                    Chart {
+                        samples: &s.samples,
+                        sessions: &s.sessions,
+                        capacity: &s.capacity,
+                        interrupted: s.interrupted,
+                    },
+                );
+            }
+            if s.trend.is_some() || s.habits.is_some() || !s.cycles.empty() {
+                models.insert(
+                    key.clone(),
+                    Model {
+                        cycles: &s.cycles,
+                        habits: &s.habits,
+                        trend: &s.trend,
+                    },
+                );
+            }
+        }
+        (File { series: chart }, File { series: models })
+    }
+    pub(crate) fn restore_models(&mut self, models: Self) {
+        for (key, data) in models.series {
+            let s = self.series.entry(key).or_default();
+            s.trend = data.trend;
+            s.habits = data.habits;
+            s.cycles = data.cycles;
+        }
+    }
+
     pub(crate) fn last_sample(&self, key: &str) -> Option<Point> {
         self.series.get(key)?.samples.back().copied()
     }
@@ -204,11 +266,33 @@ impl History {
             series.pause();
         }
         let habit_changed = if device.batteries.is_empty() {
+            if series.trend.as_ref().is_some_and(trend::Trend::is_ordinal) {
+                series.trend = Some(Default::default());
+                series.habits = Some(Default::default());
+            }
+            let trend = series.trend.get_or_insert_with(|| {
+                let mut t = trend::Trend::default();
+                for p in &series.samples {
+                    if p.gap {
+                        t.pause(false);
+                    }
+                    t.feed(p.percent, p.charging, p.time);
+                }
+                t
+            });
+            let replacement = trend.replacement(device.percent, device.charging, now);
+            if replacement {
+                series.habits = Some(Default::default());
+                series.cycles = Default::default();
+                series.interrupted = true;
+            }
+            trend.feed(device.percent, device.charging, now);
             let habits = series
                 .habits
                 .get_or_insert_with(|| habits::Habits::replay(&series.samples, &series.sessions));
-            habits.observe(device.percent, device.charging, now)
+            habits.observe(device.percent, device.charging, now) || replacement
         } else {
+            series.trend = None;
             series.habits.take().is_some()
         };
         let cycles_changed = series.cycles.observe(
@@ -282,6 +366,10 @@ impl History {
                 changed = true;
                 return false;
             }
+            if let Some(t) = &mut series.trend {
+                t.sanitize(now);
+            }
+            series.cycles.expire(now);
             if let Some(h) = &mut series.habits {
                 h.sanitize(now);
             }
@@ -338,7 +426,10 @@ impl History {
             }
         }
         while self.series.len() > MAX_DEVICES {
-            let Some((key, _)) = self.series.iter().min_by_key(|(_, s)| s.last_seen()) else {
+            let Some((key, _)) = self.series.iter().min_by_key(|(_, s)| {
+                s.last_seen()
+                    .max(s.trend.as_ref().map_or(0, trend::Trend::seen))
+            }) else {
                 break;
             };
             self.series.remove(&key.clone());
@@ -371,7 +462,11 @@ impl History {
             }
         }
         self.series.retain(|_, s| {
-            let empty = s.samples.is_empty() && s.sessions.is_empty();
+            let empty = s.samples.is_empty()
+                && s.sessions.is_empty()
+                && s.trend.as_ref().is_none_or(trend::Trend::empty)
+                && s.cycles.empty()
+                && s.habits.as_ref().is_none_or(habits::Habits::empty);
             changed |= empty;
             !empty
         });

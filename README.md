@@ -172,6 +172,8 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 Turn on **Record battery history** in **Settings → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. If you normally recharge early, BatteryHub can learn the time to your next charge from partial discharges. Check past prediction errors in **Battery analysis**. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
 
+Even if your keyboard lasts months between charges, BatteryHub keeps learning across months. Once verified against later readings, a short-term drain range can appear before your first recharge.
+
 Switch between 24 hours, 7 days and 30 days to review charging sessions or add a second device to compare discharge curves.
 
 <p align="center">

@@ -42,9 +42,13 @@ export function runtimeMetrics(f: Forecast, includePart = false) {
   const full = f.fullHours == null ? (f.updated ? t("样本不足") : "—")
     : low && high && low !== high ? low + "–" + high : runtimeDuration(f.fullHours)
   const endpoint = f.endpoint > 0 ? " · " + f.endpoint + "%" : ""
+  const projection = f.trend?.projection
+  const drain = projection && !f.charging && f.toFull == null
+    ? [[t("预计耗电") + " · " + runtimeDuration(24 * projection[0]) + part, projection[1] + "–" + projection[2] + "%"]] : []
   const habit = f.learning && f.toFull == null && !f.charging
     ? [[t("预计下次充电") + part, nextCharge(f) || t("样本不足")]] : []
   return [
+    ...drain,
     ...habit,
     [(f.charging || f.toFull != null ? t("预计充满") : t("预计剩余") + endpoint) + part, current || missing],
     [(f.endpoint > 0 ? t("满电至断开") : t("预计满电续航")) + endpoint + part, full],

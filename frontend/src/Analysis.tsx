@@ -120,6 +120,37 @@ function Metric({ name, value }: { name: string; value: string | number }) {
     </div>
   )
 }
+function TrendStats({ trend: r }: { trend: NonNullable<Forecast["trend"]> }) {
+  const number = (v: number) => v.toLocaleString(dateLocale(), { maximumFractionDigits: 2 })
+  const unit = " " + t("个百分点")
+  if (r.dwell.length) return (
+    <section className="an-learning">
+      <h4>{t("各档位持续时间中位数")}</h4>
+      {r.dwell.map(([level, hours, count]) =>
+        <Metric key={level} name={level} value={runtimeDuration(hours) + " · ×" + number(count)} />)}
+    </section>
+  )
+  if (!r.days) return null
+  return (
+    <section className="an-learning">
+      <h4>{t("自动学习")}</h4>
+      <Metric name={t("观测天数")} value={number(r.days)} />
+      <Metric name={t("有耗电的天数")} value={number(r.dischargeDays)} />
+      <Metric name={t("有效下降次数")} value={number(r.drops) + " · " + number(r.points) + unit} />
+      {!!r.onlineHours && <Metric name={t("观测在线时长")} value={runtimeDuration(r.onlineHours)} />}
+      {!!r.elapsedHours && <Metric name={t("含休眠的观测时长")} value={runtimeDuration(r.elapsedHours)} />}
+      {[r.week,r.month].map((v,i) => v != null &&
+        <Metric key={i} name={t("日均耗电") + " · " + (i ? t("30 天") : t("7 天"))} value={number(v) + "%"} />)}
+      <details>
+        <summary>{t("滚动回测")}<ChevronDown size={14} /></summary>
+        <p>{t("历史回测次数")} · {t("平均绝对误差")}</p>
+        {[...r.checks,r.tick].map(([count,error],i) =>
+          <Metric key={i} name={i === 4 ? t("到下一次下降") : runtimeDuration([1,3,7,14][i]*24)}
+            value={error == null ? t("样本不足") : number(count) + " · " + number(error) + (i === 4 ? "%" : unit)} />)}
+      </details>
+    </section>
+  )
+}
 function LearningStats({ data: l }: { data: NonNullable<Forecast["learning"]> }) {
   const number = (n: number, digits = 1) => n.toLocaleString(dateLocale(), { maximumFractionDigits: digits })
   const pct = (v: number) => number(v) + "%"
@@ -129,11 +160,6 @@ function LearningStats({ data: l }: { data: NonNullable<Forecast["learning"]> })
       <Metric name={t("通常开始充电的电量")} value={l.target == null ? t("样本不足") : pct(l.target)} />
       <Metric name={t("有效充电次数")} value={number(l.charges)} />
       <Metric name={t("等效放电次数")} value={number(l.points / 100, 2) + " · " + number(l.points) + " " + t("个百分点")} />
-      {l.elapsedHours > 0 && <>
-        <Metric name={t("观测在线时长")} value={runtimeDuration(l.onlineHours)} />
-        <Metric name={t("含休眠的观测时长")} value={runtimeDuration(l.elapsedHours)} />
-        {l.elapsedHours >= 24 && <Metric name={t("日均耗电")} value={pct(24 * l.points / l.elapsedHours)} />}
-      </>}
       {l.bands.length > 0 && <details>
         <summary>{t("分段耗电速度")}<ChevronDown size={14} /></summary>
         {l.bands.slice().reverse().map(([low, high, rate]) => (
@@ -155,6 +181,11 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
     : f?.reason === "offline" ? t("暂无读数")
     : f?.reason === "full" ? ""
     : f?.reason === "changed" ? t("近期耗电速度已变化")
+    : f?.trend?.stage === "changed" && !f.charging ? t("近期耗电速度已变化")
+    : !value && f?.learning?.next ? t("充电习惯")
+    : !value && f?.trend?.stage === "validated" ? t("尚缺少稳定的充电时间记录")
+    : !value && f?.trend?.stage === "verify" ? t("正在验证耗电规律")
+    : !value && f?.trend && !f.charging ? t("正在收集放电记录")
     : !value ? ""
     : f?.confidence === 2 ? t("可信度高") : t("可信度中等")
   const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
@@ -168,6 +199,7 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
       {f?.updated && record ? (
         <details className="an-forecast">
           <summary><span>{[info, t("上次更新")].filter(Boolean).join(" · ")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
+          {f.trend && <TrendStats trend={f.trend} />}
           {f.learning && <LearningStats data={f.learning} />}
           {value && f.toFull !== 0 && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
           {f.rate != null && <Metric name={t("放电速度")} value={speed(f.rate)} />}

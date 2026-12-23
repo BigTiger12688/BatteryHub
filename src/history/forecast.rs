@@ -3,12 +3,15 @@ use super::*;
 use crate::{BatterySummary, Component};
 
 #[cfg(test)]
+mod long_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Forecast {
     pub part: String,
+    pub trend: Option<trend::Report>,
     pub learning: Option<habits::Learning>,
     pub hours: Option<f64>,
     pub low_hours: Option<f64>,
@@ -86,6 +89,7 @@ impl History {
             series.learned = Default::default();
             series.cycles = Default::default();
             series.habits = Some(Default::default());
+            series.trend = Some(Default::default());
         }
     }
 
@@ -96,6 +100,7 @@ impl History {
             s.pause();
             s.cycles = Default::default();
             s.habits = Some(Default::default());
+            s.trend = Some(Default::default());
         }
         !self.series.is_empty()
     }
@@ -112,6 +117,16 @@ impl History {
             } else {
                 d.batteries.iter().any(|c| c.name == part && usable(d, c))
             };
+            let ordinal = if part.is_empty() {
+                d.batteries.is_empty() && !d.level.is_empty()
+            } else {
+                d.batteries
+                    .iter()
+                    .any(|c| c.online && c.name == part && !c.level.is_empty())
+            };
+            if d.live() && ordinal {
+                continue;
+            }
             if !d.asleep
                 && !d.holding()
                 && (!d.connected
@@ -127,9 +142,7 @@ impl History {
                 || now.saturating_sub(s.last_observed.map_or_else(|| s.last_seen(), |p| p.time))
                     > HOUR
             {
-                if (!d.live() || !valid)
-                    && let Some(h) = &mut s.habits
-                {
+                if !d.live() || !valid {
                     let sleeping = d.asleep
                         || d.holding()
                         || (!part.is_empty()
@@ -137,13 +150,53 @@ impl History {
                             && d.batteries
                                 .iter()
                                 .any(|c| c.name == part && c.status == "sleeping"));
-                    changed |= h.interrupt(sleeping);
+                    if let Some(t) = &mut s.trend {
+                        t.pause(sleeping);
+                    }
+                    if let Some(h) = &mut s.habits {
+                        changed |= h.interrupt(sleeping);
+                    }
                 }
                 changed |= s.pause();
             }
         }
         if !d.live() || !valid_key(&d.key) || !valid_time(now) {
             return changed;
+        }
+        let levels = std::iter::once(("", d.level.as_str(), d.charging))
+            .filter(|_| d.batteries.is_empty())
+            .chain(
+                d.batteries
+                    .iter()
+                    .filter(|c| {
+                        c.online
+                            && valid_key(&c.name)
+                            && !matches!(
+                                c.status.as_str(),
+                                "sleeping" | "offline" | "error" | "unknown"
+                            )
+                            && d.batteries.iter().filter(|b| b.name == c.name).count() == 1
+                    })
+                    .map(|c| (c.name.as_str(), c.level.as_str(), c.charging)),
+            );
+        for (name, level, charging) in levels.filter(|(_, l, _)| !l.is_empty()) {
+            let s = self.series.entry(part_id(&d.key, name)).or_default();
+            if s.habits.is_some() || !s.cycles.empty() {
+                s.trend = None;
+                s.habits = None;
+                s.cycles = Default::default();
+                s.pause();
+                changed = true;
+            }
+            let t = s.trend.get_or_insert_default();
+            if charging {
+                t.pause(false);
+            } else {
+                changed |= t.ordinal(level, now);
+            }
+        }
+        if self.series.len() > MAX_DEVICES {
+            changed |= self.trim(now);
         }
         changed |= if d.level.is_empty() {
             self.record(d, now)
@@ -168,6 +221,13 @@ impl History {
             f.reason = "offline";
             return f;
         }
+        let series = self.series.get(&part_id(&d.key, part));
+        if let Some(t) = series.and_then(|s| s.trend.as_ref())
+            && t.is_ordinal()
+        {
+            f.trend = Some(t.report(now, 0, false));
+            f.updated = Some(now);
+        }
         let (pct, charging, full) = if part.is_empty() {
             if !d.level.is_empty() || !d.batteries.is_empty() {
                 f.reason = "scale";
@@ -186,11 +246,16 @@ impl History {
             (cell.percent, cell.charging, cell.full)
         };
         f.charging = charging;
-        let series = self.series.get(&part_id(&d.key, part));
+        let allow = series.is_some_and(|s| !s.interrupted) && !charging && !full;
+        f.trend = series
+            .and_then(|s| s.trend.as_ref())
+            .map(|t| t.report(now, pct, allow));
+        let verified = f.trend.as_ref().is_some_and(|t| t.projection.is_some());
+        let drift = f.trend.as_ref().is_some_and(|t| t.stage == "changed");
         if let Some(s) = series
             && let Some(h) = &s.habits
         {
-            f.learning = Some(h.stats(now, pct, !s.interrupted && !charging && !full));
+            f.learning = Some(h.stats(now, pct, allow && !drift, verified));
             f.updated = s.last_observed.map(|p| p.time);
         }
         if full {
@@ -200,7 +265,20 @@ impl History {
         }
         if let Some(s) = series {
             s.estimate(&mut f, now, pct, charging);
+            if drift && allow {
+                f.reason = "changed";
+            }
             s.cycles.qualify(&mut f, pct);
+            if (f.reason == "changed" || f.reason == "gap")
+                && let Some(t) = &mut f.trend
+            {
+                t.projection = None;
+                t.stage = if f.reason == "changed" {
+                    "changed"
+                } else {
+                    "collect"
+                };
+            }
             if (f.reason == "changed" || f.reason == "gap")
                 && let Some(l) = &mut f.learning
             {
@@ -247,6 +325,9 @@ impl History {
             }
             let mut value = self.part_forecast(d, &c.name, now);
             // A voluntary charge of one component is not a device-wide event.
+            if multiple {
+                value.trend = None;
+            }
             if multiple && let Some(l) = &mut value.learning {
                 l.next = None;
             }
@@ -510,7 +591,7 @@ impl Series {
                 .map_or(0, |r| points.partition_point(|p| p.time <= r.end));
             if let Some((pooled, count)) = awake_periods(&points[since..], current) {
                 let hours = f64::from(pct) / pooled.rate;
-                if pct > 0 && hours <= 90. * 24. {
+                if pct > 0 && hours.is_finite() {
                     f.observed_hours += pooled.hours;
                     f.runs += count;
                     f.hours = Some(hours);
@@ -602,7 +683,7 @@ impl Series {
             rate = sum / weight;
         }
         let hours = f64::from(pct) / rate;
-        if pct == 0 || hours > 90. * 24. || !hours.is_finite() {
+        if pct == 0 || !hours.is_finite() {
             return;
         }
         f.confidence = if agree >= 3
@@ -624,7 +705,7 @@ impl Series {
             measured.sort_unstable_by(f64::total_cmp);
             let slow = measured[measured.len() / 4];
             let fast = measured[measured.len() * 3 / 4];
-            if slow > 0. && fast > slow * 1.20 && f64::from(pct) / slow <= 90. * 24. {
+            if slow > 0. && fast > slow * 1.20 {
                 f.confidence = 1;
                 f.low_hours = Some(f64::from(pct) / fast.max(rate));
                 f.high_hours = Some(f64::from(pct) / slow.min(rate));

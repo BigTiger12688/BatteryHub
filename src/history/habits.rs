@@ -4,7 +4,7 @@ use super::*;
 const KEEP: usize = 10;
 const TRAIN: usize = 3;
 const CHECKS: usize = 3;
-const WINDOW: i64 = 180 * DAY;
+const WINDOW: i64 = MODEL_WINDOW;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Habits {
@@ -60,7 +60,7 @@ pub struct Learning {
     pub next: Option<(f64, f64)>,
 }
 
-fn middle(mut v: Vec<f64>) -> f64 {
+pub(super) fn middle(mut v: Vec<f64>) -> f64 {
     v.sort_unstable_by(f64::total_cmp);
     (v[(v.len() - 1) / 2] + v[v.len() / 2]) / 2.
 }
@@ -121,14 +121,14 @@ impl Trace {
         let e = &mut self.data;
         let dt = now.saturating_sub(self.last);
         if !(0..=DAY).contains(&dt)
-            || (!self.sleeping && dt > HOUR)
+            || (!self.sleeping && dt > HOUR && pct != e.low)
             || (self.sleeping && (e.low - pct).abs() > 1)
             || pct > e.low + 2
             || dt + i64::from(e.seconds()) > WINDOW
         {
             return false;
         }
-        if !self.sleeping {
+        if !self.sleeping && dt <= HOUR {
             e.online += dt as u32;
         }
         self.sleeping = false;
@@ -178,8 +178,25 @@ impl Trace {
     }
 }
 
+// A pair can seed a shadow prediction only on deep, finely observed
+// discharges with nearly identical endpoints. It cannot publish an ETA.
+fn training_size(history: &VecDeque<Episode>) -> usize {
+    if history.len() == 2
+        && history
+            .iter()
+            .all(|e| e.steps >= 25 && e.drop() >= 50 && i64::from(e.seconds()) >= 14 * DAY)
+        && (history[0].low - history[1].low).abs() <= 2
+        && (0.9..=1.1)
+            .contains(&(f64::from(history[0].seconds()) / f64::from(history[1].seconds())))
+    {
+        2
+    } else {
+        TRAIN
+    }
+}
+
 fn target(history: &VecDeque<Episode>) -> Option<i32> {
-    if history.len() < TRAIN {
+    if history.len() < training_size(history) {
         return None;
     }
     let threshold = middle(history.iter().map(|e| f64::from(e.low)).collect()).round() as i32;
@@ -227,7 +244,7 @@ fn candidate(history: &VecDeque<Episode>, t: &Trace) -> Option<(u32, u32)> {
             recent.push(last);
         }
     }
-    if remaining.len() < TRAIN || remaining.len() * 4 < history.len() * 3 {
+    if remaining.len() < training_size(history) || remaining.len() * 4 < history.len() * 3 {
         return None;
     }
     // Reject an unrepresentative mix of awake and sleeping time.
@@ -259,6 +276,13 @@ fn candidate(history: &VecDeque<Episode>, t: &Trace) -> Option<(u32, u32)> {
 }
 
 impl Habits {
+    pub(super) fn empty(&self) -> bool {
+        self.recent.is_empty()
+            && self.fragments.is_empty()
+            && self.current.is_none()
+            && self.pending.is_none()
+    }
+
     // Old chart data can contribute only if it has a matching confirmed
     // session boundary. Never interpolate through a break in recording.
     pub(super) fn replay(points: &VecDeque<Point>, sessions: &VecDeque<Session>) -> Self {
@@ -402,7 +426,7 @@ impl Habits {
         false
     }
 
-    pub(super) fn stats(&self, now: i64, pct: i32, allow: bool) -> Learning {
+    pub(super) fn stats(&self, now: i64, pct: i32, allow: bool, verified: bool) -> Learning {
         let mut l = Learning {
             charges: self.recent.len(),
             target: target(&self.recent),
@@ -444,11 +468,31 @@ impl Habits {
             l.bias = Some(errors.iter().sum::<f64>() / errors.len() as f64);
             l.coverage = Some(100. * hits as f64 / errors.len() as f64);
         }
+        // A slow, fine gauge can provide additional independent evidence
+        // before the next recharge. Never substitute that for a real endpoint.
+        let mature = verified
+            && self
+                .recent
+                .iter()
+                .rev()
+                .take(3)
+                .all(|e| i64::from(e.seconds()) >= 14 * DAY && e.steps >= 20)
+            && l.coverage == Some(100.)
+            && errors.iter().all(|e| e.abs() <= 10.);
+        let required = if mature { 2 } else { CHECKS };
+        let depth = self
+            .recent
+            .iter()
+            .rev()
+            .take(3)
+            .map(Episode::drop)
+            .min()
+            .unwrap_or(0);
         if allow
             && !self.blocked
-            && self.recent.len() >= TRAIN + CHECKS
-            && self.recent.iter().map(Episode::drop).sum::<i32>() >= 150
-            && errors.len() >= CHECKS
+            && self.recent.iter().map(Episode::drop).sum::<i32>() >= (depth * 3).clamp(90, 150)
+            && self.recent.len() >= if mature { 4 } else { TRAIN + CHECKS }
+            && errors.len() >= required
             && l.error.is_some_and(|v| v <= 20.)
             && l.bias.is_some_and(|v| v.abs() <= 12.)
             && hits * 4 >= errors.len() * 3

@@ -1352,3 +1352,77 @@
 .library-description p { font-size:12px; color:var(--muted); margin-top:4px; }
 .library-buttons { display:flex; gap:5px; flex-wrap:wrap; margin-inline-start:auto; }
 .library-buttons button { font-size:12px; gap:5px; min-width:0; padding-inline:9px; }
+
+/* Capture uses a bounded log between fixed controls and composer. */
+.shell[data-page="capture"] .content {
+  --usb-gap: clamp(10px, 1.8vh, 18px);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-block: 6px var(--usb-gap);
+  padding-inline: clamp(14px, 2.3vw, 36px);
+}
+.shell[data-page="capture"] .heading {
+  margin-bottom: var(--usb-gap);
+  flex: none;
+}
+.usb-host:not([hidden]), .usb-page {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.shell .usb-page { gap: var(--usb-gap); }
+.shell[data-page="capture"] .usb-page .bh-panel {
+  gap: 10px;
+  padding: var(--usb-gap) clamp(12px, 2cqi, 20px);
+  flex-shrink: 0;
+}
+.usb-source, .usb-controls, .usb-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.usb-source > div, .usb-controls > div { flex: 1 1 150px; min-width: 0; }
+.usb-controls .tabular-nums { white-space: nowrap; }
+.shell[data-page="capture"] .usb-page .usb-monitor {
+  flex: 1 1 0;
+  min-height: 124px;
+}
+.usb-monitor[hidden] { display: none; }
+.usb-monitor [role="alert"] { max-height: 3em; overflow: auto; overflow-wrap: anywhere; }
+.usb-monitor .usb-trace {
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.usb-page .usb-sender {
+  margin-top: auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+.usb-sender textarea {
+  width: 100%;
+  resize: none;
+  min-height: 42px;
+  height: clamp(46px, 8vh, 96px);
+  overflow: auto;
+}
+.shell .usb-actions p { font-size: 12px; line-height: 1.5; }
+.usb-actions > span { margin-inline-start: auto; }
+@container (max-width: 500px) {
+  .usb-controls, .usb-source, .usb-actions { gap: 6px; }
+  .usb-controls > div { flex-basis: 92px; }
+  .shell[data-page="capture"] .usb-page .usb-monitor { min-height: 148px; }
+}
+@media (max-height: 690px) {
+  .shell[data-page="capture"] .content { --usb-gap: 8px; padding-top: 0; }
+  .shell[data-page="capture"] .usb-page .bh-panel { gap: 6px; }
+  .usb-sender textarea { height: 44px; }
+}

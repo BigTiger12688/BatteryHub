@@ -196,7 +196,11 @@ Check history recording under Settings → Monitoring and alerts. Gaps can occur
 
 **Time to next charge** learns when you usually plug in. If you regularly use a device from 80% to 25%, BatteryHub can learn that interval without guessing how long the last 25% lasts. Elapsed time includes observed sleep. Time online measures connectivity only. Long gaps, abrupt jumps and spikes when plugging in cannot establish a trend.
 
-Expand **Battery analysis → Runtime forecast** to see the evidence. A cumulative drop of 150 percentage points counts as 1.5 equivalent discharge cycles. This measures the amount of data collected. BatteryHub learns separate rates for different battery levels, makes predictions from earlier observations and checks them at the next recharge. It needs at least six valid recharges, 150 percentage points of discharge and three independently tested episodes. Estimates are withheld if median absolute error exceeds 20%, forecasts consistently run high or low, fewer than 75% of episodes fall in range or recent usage changes substantially.
+Expand **Battery analysis → Runtime forecast** to see days observed, drops and forecast errors. The chart covers up to 30 days. Local summaries for each battery can span up to 730 days, so a keyboard that lasts months between charges can keep learning across chart windows.
+
+**Expected drain** estimates how much charge you might use over the next few days. BatteryHub makes predictions for 1, 3, 7 and 14 days and the time to the next drop. It checks them against later readings. A range needs at least three independent checks at that horizon and a consistent pace of decline. This can work even before your first recharge. For devices reporting bars, you can see how long a level typically lasts once it has been observed repeatedly.
+
+**Time to next charge** needs actual plug-ins. Normally it takes at least six valid recharges and three independent checks. For slow, fine-grained batteries with a verified recent trend, four recharges may suffice. Two must independently fall within the predicted range with errors of at most 10% each. A change in usage or persistent overestimation or underestimation can suspend the forecast.
 
 **Full-charge runtime** uses observed cycles for each battery. A single 100% reading cannot confirm a full charge. For a device that reports 0%, BatteryHub needs at least two cycles from a confirmed or learned full charge to 0% followed by recharging. You do not need to drain the battery on purpose.
 

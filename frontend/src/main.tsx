@@ -293,7 +293,7 @@ function App() {
             )}
           </header>
           {snap.error && <Feedback message={localizeMessage(snap.error)} />}
-          {usb && <div hidden={page!=="capture"}><CapturePage preference={usb} demo={snap.demo}/></div>}
+          {usb && <div className="usb-host" hidden={page!=="capture"}><CapturePage preference={usb} demo={snap.demo}/></div>}
           <motion.div
             key={page + snap.locale}
             initial={{ opacity: 0, y: 5 }}
