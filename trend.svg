@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 356" width="960" height="356" font-family="Segoe UI,Arial,Microsoft YaHei,sans-serif" role="img"><title>BatteryHub · Daily downloads / 每日下载趋势</title>
 <rect x="0" y="0" width="960" height="356" rx="16" fill="#101b2b"/>
 <text x="32" y="38" fill="#f7faff" font-size="19" font-weight="650" text-anchor="start">Daily downloads · 每日下载量</text>
-<text x="32" y="65" fill="#b8c7db" font-size="14" font-weight="500" text-anchor="start">2026-12-22 — 2026-12-22    UTC</text>
+<text x="32" y="65" fill="#b8c7db" font-size="14" font-weight="500" text-anchor="start">2026-12-22 — 2026-12-23    UTC</text>
 <rect x="679" y="29" width="12" height="12" rx="3" fill="#76b4ff"/>
 <text x="699" y="40" fill="#f7faff" font-size="15" font-weight="500" text-anchor="start">GitHub</text>
 <rect x="784" y="29" width="12" height="12" rx="3" fill="#50d8b0"/>
@@ -16,10 +16,14 @@
 <text x="54" y="157" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">114</text>
 <rect x="64" y="109" width="864" height="1" rx="0" fill="#33445b"/>
 <text x="54" y="113" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">152</text>
-<rect x="463.5" y="113.63157894736841" width="65" height="171.3684210526316" rx="0" fill="#76b4ff"/>
-<rect x="463.5" y="110.15789473684211" width="65" height="3.473684210526301" rx="0" fill="#50d8b0"/>
-<text x="496" y="101.15789473684211" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">151*</text>
-<text x="496" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-22</text>
+<rect x="247.5" y="113.63157894736841" width="65" height="171.3684210526316" rx="0" fill="#76b4ff"/>
+<rect x="247.5" y="109" width="65" height="4.631578947368411" rx="0" fill="#50d8b0"/>
+<text x="280" y="100" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">152*</text>
+<text x="280" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-22</text>
+<rect x="679.5" y="264.1578947368421" width="65" height="20.842105263157894" rx="0" fill="#76b4ff"/>
+<rect x="679.5" y="263" width="65" height="1.1578947368421062" rx="0" fill="#50d8b0"/>
+<text x="712" y="254" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">19</text>
+<text x="712" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-23</text>
 <text x="32" y="338" fill="#b8c7db" font-size="12" font-weight="500" text-anchor="start">* Partial data / 部分数据      Today is ongoing / 今日尚未结束</text>
 <text x="926" y="338" fill="#f7faff" font-size="13" font-weight="700" text-anchor="end">BatteryHub</text>
 </svg>
