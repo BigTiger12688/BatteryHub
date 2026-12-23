@@ -79,7 +79,7 @@ impl History {
                 inferred_full: c.inferred_full,
                 ..Default::default()
             };
-            changed |= self.record_one(&part_id(&d.key, &c.name), &cell, now);
+            changed |= self.record_one(&part_id(&d.key, &c.name), &cell, now, c.percent);
         }
         changed
     }
@@ -199,7 +199,8 @@ impl History {
             changed |= self.trim(now);
         }
         changed |= if d.level.is_empty() {
-            self.record(d, now)
+            // A voltage correction alone is not evidence of a battery swap.
+            self.record_gauge(d, now, study.gauge(&d.key, now).unwrap_or(d.percent))
         } else {
             self.record_parts(d, now)
         };

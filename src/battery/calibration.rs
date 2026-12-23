@@ -1,21 +1,26 @@
 //! Numeric calibration only. Never choose a driver or issue a query here.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Debug, Default, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Profile {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step_percent: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sample_seconds: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub charge_signal: Option<bool>,
     // Voltage-only reports may have irregular knots. Units are mV and
     // tenths of a percent, sorted by voltage.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub voltage_only: Option<Vec<[u16; 2]>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub charge_curve: Option<ChargeCurve>,
     #[serde(skip)]
     pub discharge: Option<[u16; 21]>,
 }
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ChargeCurve {
     rising: Vec<[u16; 2]>,

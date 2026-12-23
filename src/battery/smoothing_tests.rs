@@ -266,3 +266,113 @@ fn alternate_curve_scales_and_missing_voltage_do_not_create_full_charge() {
         }
     }
 }
+
+#[test]
+fn several_voltage_sags_do_not_count_as_independent_gauge_drops() {
+    for unit in [12, 30, 100] {
+        let profile = calibration::Profile {
+            discharge: Some(std::array::from_fn(|i| 2500 + i as u16 * unit)),
+            ..Default::default()
+        };
+        let mut stats = Stats::default();
+        let mut state = None;
+        let mut sample = |time, level, raw| {
+            let mut c = Component {
+                percent: raw,
+                ..Default::default()
+            };
+            Source {
+                now: time,
+                mv: 2500 + level * i32::from(unit),
+                profile: &profile,
+                voltage_only: false,
+                low: 20,
+            }
+            .process(&mut state, &mut c, &mut stats);
+            c.percent
+        };
+        assert_eq!(sample(0, 18, 70), 90);
+        for time in [5, 10, 15, 20] {
+            assert_eq!(sample(time, 15, 70), 90);
+        }
+        assert_eq!(sample(25, 18, 70), 90);
+        for time in [30, 35, 40, 45] {
+            assert_eq!(sample(time, 15, 70), 90);
+        }
+        assert_eq!(sample(50, 15, 70), 75);
+        assert_eq!(sample(51, 15, 8), 8);
+    }
+}
+
+#[test]
+fn restarting_with_confirmed_evidence_still_verifies_a_jump() {
+    let mut live = Tracker::default();
+    assert_eq!(tick(&mut live, 100, 70, 4004, false).percent, 76);
+    assert_eq!(tick(&mut live, 105, 70, 4008, false).percent, 76);
+    let restore = |at| {
+        let mut t = Tracker {
+            study: serde_json::from_value(serde_json::to_value(&live.study).unwrap()).unwrap(),
+            ..Default::default()
+        };
+        t.restore("unit", 76, at);
+        t
+    };
+    let mut t = restore(105);
+    assert_eq!(tick(&mut t, 140, 70, 4067, false).percent, 76);
+    assert_eq!(tick(&mut t, 145, 70, 4004, false).percent, 76);
+    assert_eq!(tick(&mut t, 150, 7, 4004, false).percent, 7);
+    assert_eq!(tick(&mut restore(100), 300, 70, 4067, false).percent, 92);
+    assert_eq!(tick(&mut restore(300), 301, 70, 4067, false).percent, 92);
+    // Even when every recent packet is a held voltage recovery, restarting
+    // cannot turn that evidence into confirmation.
+    for at in (110..=310).step_by(5) {
+        assert_eq!(tick(&mut live, at, 70, 4067, false).percent, 76);
+    }
+    let mut restarted = Tracker {
+        study: live.study,
+        ..Default::default()
+    };
+    restarted.restore("unit", 76, 310);
+    assert_eq!(tick(&mut restarted, 340, 70, 4067, false).percent, 76);
+    for at in (345..=940).step_by(5) {
+        tick(&mut restarted, at, 70, 4067, false);
+    }
+    assert_eq!(tick(&mut restarted, 945, 70, 4067, false).percent, 92);
+}
+
+#[test]
+fn personal_decoders_do_not_inherit_a_receiver_curve() {
+    for id in [(0x3554, 0xfb56), (0x391d, 0x1005)] {
+        let mut d = Device {
+            key: "custom:123abc".into(),
+            input_id: Some(id),
+            percent: 70,
+            millivolts: 4067,
+            ..Default::default()
+        };
+        Tracker::default().adjust(&mut d, 1);
+        assert_eq!(d.percent, 70);
+    }
+}
+
+#[test]
+fn diagnostic_window_keeps_changes_and_still_shows_live_packets() {
+    let mut t = Tracker::default();
+    for i in 0..100 {
+        tick(&mut t, 5 * i, if i < 10 { 80 } else { 75 }, 0, false);
+    }
+    let v = t.study.report();
+    let samples = v["batteries"][0]["recent"].as_array().unwrap();
+    assert_eq!(samples.len(), 32);
+    assert!(
+        samples
+            .windows(2)
+            .any(|s| s[0]["raw"] == 80 && s[1]["raw"] == 75)
+    );
+    assert_eq!(samples[31]["time"], 495);
+    assert!(
+        samples[24..]
+            .windows(2)
+            .all(|s| s[1]["time"].as_i64().unwrap() - s[0]["time"].as_i64().unwrap() == 5)
+    );
+}

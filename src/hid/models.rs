@@ -69,6 +69,15 @@ fn read_power<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Profile>, D::Error>
     Profile::deserialize(d).map(Arc::new)
 }
 impl Binding {
+    pub(super) fn portable_source(&self) -> serde_json::Value {
+        let mut source =
+            serde_json::json!({"driver": self.driver, "shared": self.shared, "curve": self.curve});
+        let power = serde_json::json!(self.power.as_ref());
+        if power.as_object().is_some_and(|p| !p.is_empty()) {
+            source["power"] = power;
+        }
+        source
+    }
     pub(super) fn resolve(&mut self) -> Result<(), String> {
         if !self.power.valid() {
             return Err(format!("设备库电量参数无效 {}", self.product));
@@ -309,7 +318,10 @@ pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
     lookup(v, p).map(|b| b.power.clone())
 }
 pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
-    let mut profile = crate::battery::calibration::lookup(d.input_id);
+    // An independently decoded personal profile can share a receiver ID
+    // with a native binding. Its own units and conversion take precedence.
+    let binding = d.input_id.filter(|_| !d.key.starts_with("custom:"));
+    let mut profile = crate::battery::calibration::lookup(binding);
     if let Some(id) = super::custom::native::rule_id(d) {
         super::engine::with_config(id, |cfg| {
             if cfg.step_percent.is_some()

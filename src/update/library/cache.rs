@@ -208,14 +208,26 @@ impl Cache {
         fs::create_dir(&stage).map_err(io_error)?;
         let dest = m.folder(dir);
         let result = m.split(&stage, bytes).and_then(|_| {
-            if dest.exists() {
-                // Same-version repair, or interruption before proof commit.
-                if m.reassemble(&dest).is_ok() {
-                    return Ok(());
-                }
-                discard(&dest);
+            if !dest.try_exists().map_err(io_error)? {
+                return super::super::rename_retry(&stage, &dest).map_err(io_error);
             }
-            fs::rename(&stage, &dest).map_err(io_error)
+            // Never partially delete an existing generation during repair.
+            // Windows can refuse a directory rename while one member is busy.
+            if m.reassemble(&dest).is_ok() {
+                return Ok(());
+            }
+            let meta = dest.symlink_metadata().map_err(io_error)?;
+            if !meta.is_dir() || is_link(&meta) {
+                return Err("设备库目录无效".into());
+            }
+            let previous = stage.with_extension("previous");
+            super::super::rename_retry(&dest, &previous).map_err(io_error)?;
+            if let Err(e) = super::super::rename_retry(&stage, &dest) {
+                super::super::rename_retry(&previous, &dest).map_err(io_error)?;
+                return Err(io_error(e));
+            }
+            discard(&previous);
+            Ok(())
         });
         discard(&stage);
         result?;
@@ -246,4 +258,27 @@ fn rule_names_stay_in_the_rules_directory() {
         filename(r#"{"product":"ABCD:0123"}"#).unwrap(),
         "ABCD-0123.json"
     );
+}
+
+#[test]
+fn transient_windows_read_lock_does_not_break_proof_publication() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("batteryhub-lock-{}", getrandom::u64().unwrap()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("library.version");
+    fs::write(&path, b"old").unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&path)
+        .unwrap();
+    let unlock = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        drop(locked);
+    });
+    replace(&path, b"new").unwrap();
+    unlock.join().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

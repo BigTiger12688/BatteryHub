@@ -199,3 +199,19 @@ fn overnight_sleep_does_not_turn_into_online_time() {
     h.prune(now + 731 * DAY);
     assert!(h.series.is_empty());
 }
+
+#[test]
+fn voltage_reacquisition_preserves_learning_and_breaks_chart_line() {
+    let mut h = History::default();
+    for i in 0..=48 {
+        h.record_gauge(&device(76), START + i * HOUR, 70);
+    }
+    let t = START + 48 * HOUR;
+    h.record_gauge(&device(92), t + 120, 70);
+    h.record_gauge(&device(92), t + 190, 70);
+    let s = h.summary(&device(92), t + 190, 30);
+    assert_eq!(s.latest, Some(92));
+    assert!(s.points.last().unwrap().gap);
+    assert!(s.forecast.trend.unwrap().days >= 3);
+    assert!(s.sessions.is_empty());
+}

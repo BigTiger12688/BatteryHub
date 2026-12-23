@@ -226,7 +226,13 @@ impl Reading {
         if cell.full {
             return accept(self, cell, ExplicitFull);
         }
-        if self.restored && (change.abs() > LARGE_SHIFT && !cell.charging) {
+        if self.restored
+            && change.abs() > LARGE_SHIFT
+            && !cell.charging
+            && !self
+                .accepted
+                .is_some_and(|base| fresh && (0..=120).contains(&s.time.saturating_sub(base.time)))
+        {
             return accept(self, cell, Reacquired);
         }
         if change <= 0 {
@@ -239,13 +245,43 @@ impl Reading {
             {
                 // Independent reports must agree on the source and support
                 // the size of the drop. Do not let a new dip confirm itself.
-                let confirmed = self.pending.drop.is_some_and(|first| {
-                    first.time < s.time
-                        && first.charging == s.charging
+                // A load-induced sag can span several polls. A large fall from
+                // voltage alone needs sustained evidence while the gauge holds.
+                // Do not delay a low warning or a real change of the raw gauge.
+                let sag = why == ConfirmDip
+                    && !s.voltage_only
+                    && s.raw == base.raw
+                    && -change >= LARGE_SHIFT
+                    && s.candidate > limit;
+                let first = self.pending.drop.filter(|first| {
+                    first.charging == s.charging
                         && first.calibrated == s.calibrated
                         && first.voltage_only == s.voltage_only
-                        && (first.candidate - s.candidate < policy.step.max(5) || elapsed >= 30)
                 });
+                let continuing_sag = sag
+                    && first.is_some_and(|first| {
+                        first.raw == s.raw
+                            && base.display - first.candidate >= LARGE_SHIFT
+                            && first.candidate > limit
+                    });
+                let confirmed = first.is_some_and(|first| {
+                    let age = s.time.saturating_sub(first.time);
+                    if sag {
+                        // A noisy but consistently depressed voltage must not
+                        // leave the old value on screen indefinitely.
+                        continuing_sag
+                            && (age >= 60
+                                || (age >= (policy.cadence * 4).clamp(20, 60)
+                                    && first.candidate.abs_diff(s.candidate) <= 2))
+                    } else {
+                        age > 0
+                            && (first.candidate - s.candidate < policy.step.max(5) || elapsed >= 30)
+                    }
+                });
+                if !confirmed && continuing_sag {
+                    self.value.apply(cell);
+                    return why;
+                }
                 if !confirmed {
                     self.pending = Pending {
                         drop: Some(s),
@@ -480,16 +516,20 @@ pub(crate) struct Tracker {
 impl Tracker {
     pub fn restore(&mut self, key: &str, percent: i32, seen: i64) {
         if (0..=100).contains(&percent) {
-            self.sessions.entry(key.into()).or_default().parts.insert(
-                String::new(),
-                Some(Reading::initial(
-                    Value {
-                        percent,
-                        level: String::new(),
-                    },
-                    seen,
-                )),
+            let mut r = Reading::initial(
+                Value {
+                    percent,
+                    level: String::new(),
+                },
+                seen,
             );
+            r.accepted = self.study.accepted_before_restart(key, percent, seen);
+            r.previous = r.accepted;
+            self.sessions
+                .entry(key.into())
+                .or_default()
+                .parts
+                .insert(String::new(), Some(r));
         }
     }
     pub fn reset_learning(&mut self, key: &str) {

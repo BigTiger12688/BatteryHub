@@ -301,8 +301,26 @@ impl Stats {
         } else {
             self.before = None;
         }
-        while self.recent.len() >= 32 {
-            self.recent.pop_front();
+        // Retain the newest eight packets verbatim. Older plateaus have
+        // less diagnostic value than the samples either side of a transition.
+        self.recent.truncate(32);
+        if self.recent.len() == 32 {
+            let redundant = (1..24).find(|&i| {
+                let a = &self.recent[i - 1];
+                let b = &self.recent[i];
+                let c = &self.recent[i + 1];
+                let same = |x: &Entry| {
+                    x.sample.raw == b.sample.raw
+                        && x.sample.display == b.sample.display
+                        && x.sample.charging == b.sample.charging
+                        && x.sample.phase == b.sample.phase
+                        && x.level == b.level
+                        && x.sample.calibrated == b.sample.calibrated
+                        && x.sample.candidate.abs_diff(b.sample.candidate) <= 1
+                };
+                same(a) && same(c)
+            });
+            self.recent.remove(redundant.unwrap_or(0));
         }
         self.recent.push_back(Entry {
             sample: s,
@@ -322,6 +340,50 @@ impl Stats {
 #[serde(transparent)]
 pub(crate) struct Study(BTreeMap<String, BTreeMap<String, Stats>>);
 impl Study {
+    // A saved display value alone cannot establish the previous input. Only
+    // resume recent evidence from this battery. A held recovery retains its
+    // displayed baseline, never the unconfirmed candidate or a running timer.
+    pub(super) fn accepted_before_restart(
+        &self,
+        key: &str,
+        display: i32,
+        seen: i64,
+    ) -> Option<Sample> {
+        let stats = self.0.get(key)?.get("")?;
+        if stats.scale != "Percent" {
+            return None;
+        }
+        let raw = stats.recent.back()?.sample.raw;
+        stats
+            .recent
+            .iter()
+            .rev()
+            .take_while(|e| {
+                let s = e.sample;
+                e.level.is_empty()
+                    && e.raw_level.is_empty()
+                    && (0..=120).contains(&seen.saturating_sub(s.time))
+                    && !s.charging
+                    && s.display == display
+                    && s.raw == raw
+                    && (0..=100).contains(&s.raw)
+                    && (0..=65535).contains(&s.mv)
+                    && !matches!(s.reason, Reason::ExplicitFull)
+            })
+            .map(|e| e.sample)
+            .find(|s| {
+                s.candidate == display
+                    || (s.reason == Reason::VoltageRecovery
+                        && s.calibrated
+                        && s.candidate > display
+                        && s.candidate <= 100)
+            })
+    }
+    pub(crate) fn gauge(&self, key: &str, now: i64) -> Option<i32> {
+        let sample = self.0.get(key)?.get("")?.recent.back()?.sample;
+        (sample.time == now && !sample.voltage_only && (0..=100).contains(&sample.raw))
+            .then_some(sample.raw)
+    }
     // History uses learned transitions as corroboration, never as new observations.
     pub(crate) fn runtime_hint(&self, key: &str, part: &str) -> (Option<i64>, Option<i64>) {
         self.0

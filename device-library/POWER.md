@@ -31,9 +31,17 @@ Learned intervals and steps take priority over initial hints. Each irregular tab
 
 ## 读数确认与变化速度 / Confirming changes and learning rates
 
+导出原生设备规则时，放电曲线和电源参数分别保存在 `source.curve` 和 `source.power`。导入时按当前设备库核对。个人规则自行解析电量，即使共用同一个 VID:PID，也不会自动套用另一条规则的曲线。
+
+当设备的原始百分比没变，电压换算结果却突然下降至少 5 个百分点且仍高于低电阈值时，程序会继续核对新报告。确认窗口按上报间隔调整，通常为 20 至 60 秒。每次判定都需要新读数。近期记录优先保留电量变化前后的样本，最后 8 条仍按采样顺序保留。
+
 每块电池独立确认读数。短时切换来源、异常下降或拔线后明显回落时，先保留上次读数，再用不同时间的新报告核对。原始低电读数、充电标志和明确的充满信号优先。档位不插值。原始百分比未变时，单纯的电压回升需要更长的连续观察。只有先在放电曲线的最后一个区间取得读数，且仍在放电、原始值未变，才允许将上限外半个百分点以内的微小波动按曲线顶端处理。
 
 充放电速度分别使用已确认的原始百分比变化，取最近最多 17 个有效区间的每百分点用时中位数，换算成每小时变化。少于 3 个有效区间时显示“样本不足”。休眠、断开和充电状态改变会中断计时。速度仅用于判断跳变，不用于生成新电量。
+
+Native rule exports include the discharge curve and power settings in `source.curve` and `source.power` when present. Imports check them against the installed binding. Personal decoders use their own conversion even if they share a VID:PID with a native rule.
+
+When the raw percentage holds steady and voltage conversion alone drops by at least five percentage points above the low threshold, BatteryHub checks subsequent readings over a 20–60 second window based on report cadence. It needs a fresh reading to confirm the change. Diagnostics retain the latest eight samples and favor transitions when pruning older entries.
 
 Each battery tracks its own evidence. A sudden drop, source change or drop after unplugging may need a second fresh report. Direct low readings, charge flags and explicit full signals take priority. A voltage rebound with an unchanged gauge needs sustained evidence. The upper rounding band extends at most half a percentage point past the curve, only after a reading in its final interval with the same discharging gauge.
 

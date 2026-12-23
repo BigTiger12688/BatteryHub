@@ -237,13 +237,25 @@ fn source(id: &str) -> Option<Value> {
         u16::from_str_radix(v, 16).ok()?,
         u16::from_str_radix(p, 16).ok()?,
     )?;
-    Some(json!({"driver":b.driver,"shared":b.shared,"curve":b.curve}))
+    Some(b.portable_source())
 }
 // A JSON file taken directly from device-library/rules has no UI wrapper.
 // Normalize it through the same strongly typed decoder used at activation.
 fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
     if file.get("batteryhubRule").is_some() {
-        return serde_json::from_value(file.clone()).map_err(|_| "配置格式错误".into());
+        let mut portable: Portable =
+            serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
+        // Older wrapped exports omitted power entirely. Only fill that
+        // omission. Explicit tables must match the current binding.
+        if let Some(Value::Object(origin)) = &mut portable.source
+            && origin.contains_key("driver")
+            && !origin.contains_key("power")
+            && let Some(active) = source(id)
+            && let Some(power) = active.get("power")
+        {
+            origin.insert("power".to_owned(), power.clone());
+        }
+        return Ok(portable);
     }
     let (key, name, config, templates, origin) = if file.get("adapter").is_some() {
         let a: library::Adapter =
@@ -259,13 +271,8 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         let mut b: crate::hid::models::Binding =
             serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
         b.resolve()?;
-        (
-            b.product,
-            b.name,
-            b.config,
-            b.templates,
-            json!({"driver":b.driver,"shared":b.shared,"curve":b.curve}),
-        )
+        let source = b.portable_source();
+        (b.product, b.name, b.config, b.templates, source)
     };
     if id != key
         || templates.len() != config.reports.len()
@@ -363,14 +370,17 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
                 .reports
                 .iter()
                 .map(|k| {
-                    (
+                    let wire = snapshot
+                        .wire(id, k)
+                        .ok_or("设备型号、版本或规则状态已变化")?;
+                    Ok((
                         k.clone(),
                         report(id, k)
-                            .filter(|w| w.compatible(snapshot.wire(id, k).unwrap()))
-                            .unwrap_or_else(|| snapshot.wire(id, k).unwrap().clone()),
-                    )
+                            .filter(|w| w.compatible(wire))
+                            .unwrap_or_else(|| wire.clone()),
+                    ))
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
             config: Some(config),
             source: source(id),
             batteryhub_rule: 1,
@@ -471,6 +481,13 @@ mod tests {
             let preview = command("rulePreview", &json!({"rule":key,"file":row}))
                 .unwrap_or_else(|e| panic!("{key}: {e}"));
             assert_eq!(preview["imported"]["id"], key);
+            for field in ["curve", "power"] {
+                assert_eq!(file["source"][field], row[field], "{key} {field} export");
+                assert_eq!(
+                    preview["imported"]["source"][field], row[field],
+                    "{key} {field} import"
+                );
+            }
             if let Some(map) = row["templates"].as_object() {
                 for (name, wire) in map {
                     assert_eq!(
@@ -480,6 +497,22 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn export_validates_calibration_and_reads_older_wrappers() {
+        let key = "046D:0AAA";
+        let exported = command("ruleFile", &json!({"rule":key})).unwrap();
+        let mut file: Value = serde_json::from_str(exported["json"].as_str().unwrap()).unwrap();
+        let preview = |file: &Value| command("rulePreview", &json!({"rule":key,"file":file}));
+        let power = file["source"]["power"].clone();
+        assert!(power["chargeCurve"].is_object());
+        file["source"]["power"]["voltageOnly"][0][1] = json!(17);
+        assert!(preview(&file).is_err());
+        file["source"].as_object_mut().unwrap().remove("power");
+        assert_eq!(
+            preview(&file).unwrap()["imported"]["source"]["power"],
+            power
+        );
     }
     #[test]
     fn edits_change_the_request_and_decode_within_a_single_profile() {

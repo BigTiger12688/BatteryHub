@@ -242,6 +242,10 @@ impl History {
 
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
+        self.record_gauge(device, now, device.percent)
+    }
+
+    fn record_gauge(&mut self, device: &Device, now: i64, gauge: i32) -> bool {
         if !valid_key(&device.key)
             || !valid_time(now)
             || !device.live()
@@ -251,10 +255,10 @@ impl History {
             return false;
         }
         let changed = self.record_parts(device, now);
-        self.record_one(&device.key, device, now) || changed
+        self.record_one(&device.key, device, now, gauge) || changed
     }
 
-    fn record_one(&mut self, key: &str, device: &Device, now: i64) -> bool {
+    fn record_one(&mut self, key: &str, device: &Device, now: i64, gauge: i32) -> bool {
         let series = self.series.entry(key.to_owned()).or_default();
         if now < series.last_seen() || series.last_observed.is_some_and(|last| now < last.time) {
             return false;
@@ -280,7 +284,7 @@ impl History {
                 }
                 t
             });
-            let replacement = trend.replacement(device.percent, device.charging, now);
+            let replacement = trend.replacement(gauge, device.charging, now);
             if replacement {
                 series.habits = Some(Default::default());
                 series.cycles = Default::default();
@@ -337,6 +341,7 @@ impl History {
             let elapsed = now - last.time;
             elapsed >= 1800
                 || (!device.charging && elapsed >= 600 && last.percent - device.percent >= 3)
+                || (!device.charging && elapsed >= 60 && device.percent - last.percent >= 5)
                 || (elapsed >= 60 && (series.interrupted || last.charging != device.charging))
         });
         if due {
@@ -344,7 +349,12 @@ impl History {
                 time: now,
                 percent: device.percent,
                 charging: device.charging,
-                gap: series.interrupted,
+                // Do not draw a continuous discharge through a correction.
+                gap: series.interrupted
+                    || (!device.charging
+                        && series.samples.back().is_some_and(|last| {
+                            !last.charging && device.percent - last.percent >= 5
+                        })),
             });
             series.interrupted = false;
         }
@@ -504,7 +514,10 @@ impl History {
             let previous = points[i - 1];
             let current = &mut points[i];
             current.gap |= !(1..=MAX_GAP).contains(&(current.time - previous.time))
-                || (current.percent - previous.percent).abs() > 25;
+                || (current.percent - previous.percent).abs() > 25
+                || (!previous.charging
+                    && !current.charging
+                    && current.percent - previous.percent >= 5);
         }
         let mut summary = Summary::default();
         summary.forecast = self.forecast(d, now);
@@ -712,7 +725,12 @@ mod tests {
 
     #[test]
     fn jumps_and_long_gaps_break_forecasts_and_chart_lines() {
-        for (last, gap) in [(33, HOUR), (90, HOUR), (60, MAX_GAP + 1)] {
+        for (last, gap, broken) in [
+            (33, HOUR, true),
+            (90, HOUR, true),
+            (70, HOUR, false),
+            (60, MAX_GAP + 1, true),
+        ] {
             let mut history = History::default();
             for i in 0..4 {
                 history.record(&device(70 - i, false), NOW - (3 - i as i64) * HOUR);
@@ -721,10 +739,7 @@ mod tests {
             history.record(&d, NOW + gap);
             let summary = history.summary(&d, NOW + gap, 1);
             assert!(summary.remaining_hours.is_none());
-            assert_eq!(
-                summary.points[4].gap,
-                gap > MAX_GAP || (last - 67).abs() > 25
-            );
+            assert_eq!(summary.points[4].gap, broken);
         }
     }
 
