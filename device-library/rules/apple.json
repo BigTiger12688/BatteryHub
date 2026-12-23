@@ -3,6 +3,83 @@
   "id": "apple",
   "name": "AirPods",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "apple",
+        "name": "AirPods",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [0,0,4,0,1,0,2,0,0,0,0,0,0,0,0,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [4,0,4,0,77,0,255,0,0,0,0,0,0,0],
+            "min": 0,
+            "timeout": 2000,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "send",
+            "request": [4,0,4,0,15,0,255,255,255,255],
+            "min": 0,
+            "timeout": 2000,
+            "accept": [],
+            "delay": 150
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "accessory",
+          "services": [],
+          "names": [],
+          "values": [],
+          "audio": {
+            "rank": 1,
+            "codec": "aap",
+            "needsProduct": true
+          }
+        }
+      }
+    ]
   }
 }

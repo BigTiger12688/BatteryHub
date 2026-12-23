@@ -449,6 +449,13 @@ mod tests {
                 continue;
             }
             let key = row["product"].as_str().or(row["id"].as_str()).unwrap();
+            assert!(
+                row["templates"].as_object().is_some_and(|m| !m.is_empty())
+                    || row["config"]["flows"]
+                        .as_array()
+                        .is_some_and(|f| !f.is_empty()),
+                "missing local transaction {key}"
+            );
             let exported = command("ruleFile", &json!({"rule":key})).unwrap();
             let data = exported["json"].as_str().unwrap();
             assert!(data.len() <= 65536, "{key}: {}", data.len());
@@ -550,6 +557,8 @@ mod tests {
         assert!(check(&file).is_err());
         file["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         file["templates"]["QMK"]["request"][1] = json!(0);
+        assert_eq!(check(&file).unwrap().templates["QMK"].request[1], 0);
+        file["templates"]["QMK"]["request"][0] = json!(255);
         assert!(check(&file).is_err());
     }
     #[test]

@@ -3,6 +3,82 @@
   "id": "nothing",
   "name": "Nothing Ear",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "nothing",
+        "name": "Nothing Ear",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [85,96,1,7,192,0,0,1,172,223],
+            "min": 0,
+            "timeout": 2200,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "aeac4a03dff5498f843a34487cf133eb"
+          ],
+          "names": [
+            "ear (",
+            "ear 3a",
+            "cmf buds"
+          ],
+          "values": [],
+          "audio": {
+            "rank": 4,
+            "codec": "modbus",
+            "allNames": [
+              [
+                "nothing",
+                "ear"
+              ],
+              [
+                "nothing",
+                "buds"
+              ]
+            ]
+          }
+        }
+      }
+    ]
   }
 }

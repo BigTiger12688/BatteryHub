@@ -3,6 +3,49 @@
   "id": "jbl",
   "name": "JBL",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "jbl",
+        "name": "JBL",
+        "kind": "speaker",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [170,17,0],
+            "min": 0,
+            "timeout": 5000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "gatt",
+          "services": [
+            "657863656c706f696e742e636f6d0000"
+          ],
+          "names": [
+            "jbl flip 7"
+          ],
+          "values": [87,7,33,2500,1,2],
+          "audio": {
+            "rank": 6,
+            "codec": "addressedGatt"
+          }
+        }
+      }
+    ]
   }
 }

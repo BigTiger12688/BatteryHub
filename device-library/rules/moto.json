@@ -3,6 +3,75 @@
   "id": "moto",
   "name": "Moto Buds",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "moto",
+        "name": "Moto Buds",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [72,69,65,68,8,0,0,5,128,0,0,0,1,0,128,105,234,136,84,65,73,76],
+            "min": 0,
+            "timeout": 2300,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "fc9d9fe0489911eebe560242ac120002",
+            "00009fe0489911eebe560242ac120002"
+          ],
+          "names": [
+            "moto buds"
+          ],
+          "values": [],
+          "audio": {
+            "rank": 5,
+            "codec": "crc32",
+            "matchServices": [0,1],
+            "excludeNames": [
+              "bose"
+            ]
+          }
+        }
+      }
+    ]
   }
 }

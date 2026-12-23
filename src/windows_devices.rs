@@ -145,17 +145,22 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
             sessions::collect(&mut bluetooth, &mut devices, stop, receivers);
         }
     }
+    let pad_prefix = crate::hid::system::source("gamesir").map(|v| v.prefix);
     devices.extend(bluetooth.into_iter().filter_map(|(id, group)| {
-        let rule = if group
-            .name
-            .to_ascii_lowercase()
-            .starts_with("gamesir-cyclone")
-        {
-            "gamesir"
-        } else {
-            rfcomm::identify(&group).map_or("bt", |model| model.rule())
-        };
+        let pad = pad_prefix
+            .as_ref()
+            .is_some_and(|p| group.name.to_ascii_lowercase().starts_with(p));
+        let model = if pad { None } else { rfcomm::identify(&group) };
+        let rule = model
+            .as_ref()
+            .map_or(if pad { "gamesir" } else { "bt" }, |m| m.rule());
+        let parts = group.parts;
         let mut d = group.device(id)?;
+        if let Some(parts) = parts
+            && model.is_some()
+        {
+            parts.configure(rule, &mut d)?;
+        }
         d.library_id = Some(rule.to_owned());
         Some(d)
     }));

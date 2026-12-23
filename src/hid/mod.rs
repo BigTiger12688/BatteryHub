@@ -9,6 +9,7 @@ mod events;
 mod flow;
 mod flow_stream;
 mod gaming;
+#[cfg(test)]
 mod headsets;
 mod keychron;
 mod logitech;
@@ -31,7 +32,7 @@ mod vendor;
 mod vgn;
 
 use crate::Device;
-pub(crate) use headsets::{sony_body, sony_request};
+pub(crate) use flow::system;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 pub(crate) use scheduled::scheduled_key;
 pub use scheduled::{poll_scheduled, receiver_interval};

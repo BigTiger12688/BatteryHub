@@ -3,6 +3,76 @@
   "id": "inzone",
   "name": "Sony INZONE",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "inzone:0E53",
+        "name": "Sony INZONE H9 / H7",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "serial",
+            "request": [1,0,252,8,150,195,65,4,1,0,0,0],
+            "min": 14,
+            "timeout": 1500,
+            "accept": [
+              [0,0,4,4,255],
+              [0,1,255,255,255],
+              [0,3,0,0,255],
+              [0,4,150,150,255],
+              [0,5,195,195,255],
+              [0,7,4,4,255],
+              [0,6,16,31,255]
+            ],
+            "sequence": [9,0,65535],
+            "sequenceMin": 2,
+            "seed": 2,
+            "requestSum": [4,11,11],
+            "sum": [3,2,0],
+            "lengthAt": 2,
+            "trailer": true,
+            "echo": [
+              [9,9,2]
+            ],
+            "acceptAny": [
+              [
+                [0,8,16,16,255]
+              ],
+              [
+                [0,8,160,160,255]
+              ]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,12],
+            "scale": 0,
+            "when": [
+              [0,12,255,255,255]
+            ],
+            "offline": true
+          },
+          {
+            "from": [0,12],
+            "charging": [
+              [0,11,1,255,255]
+            ]
+          }
+        ],
+        "grace": 3600,
+        "system": {
+          "transport": "serial",
+          "product": [1356,3667],
+          "serial": [460800,4294967295,4294967295,300,1000],
+          "frames": [
+            [4,2,3],
+            [1,3,4]
+          ]
+        }
+      }
+    ]
   }
 }

@@ -3,6 +3,37 @@
   "id": "hidbatt",
   "name": "Windows Battery Class",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hidbatt",
+        "name": "QCY H3 Pro",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "batteryClass",
+          "product": [13908,19029]
+        },
+        "via": "USB cable"
+      }
+    ]
   }
 }

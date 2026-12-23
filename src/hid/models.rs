@@ -250,7 +250,7 @@ impl Test {
 }
 impl Wire {
     pub fn compatible(&self, base: &Self) -> bool {
-        self.request == base.request && self.same_layout(base)
+        self.same_layout(base)
     }
     pub(super) fn same_layout(&self, base: &Self) -> bool {
         self.transport == base.transport

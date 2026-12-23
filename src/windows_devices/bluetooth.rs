@@ -81,7 +81,7 @@ pub(super) struct Group {
     pub(super) name: String,
     pub(super) classic_addr: Option<u64>,
     pub(super) ble_addr: Option<u64>,
-    pub(super) sony: bool,
+    pub(super) vendor_rules: Vec<String>,
     pub(super) services: Vec<u128>,
     kind: Option<&'static str>,
     online: Option<bool>,
@@ -192,13 +192,20 @@ impl Group {
             .unwrap_or(&fallback)
             .to_owned()
         };
+        let base = crate::hid::system::decode("bt", &[level]);
+        if base.is_none() && self.parts.is_none() {
+            return None;
+        }
+        let base = base.unwrap_or_default();
         let mut device = Device {
             key: format!("bt:{id}"),
             kind: self.kind.unwrap_or_else(|| guess_kind(&name)).into(),
             name,
             via: "Bluetooth".into(),
             connected,
-            percent: if level == 0 { -1 } else { level.into() },
+            percent: base.percent,
+            charging: base.charging,
+            batteries: base.batteries,
             ..Device::default()
         };
         if let Some(parts) = self.parts {
@@ -231,15 +238,19 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
     let Some(list) = Devices::present(None) else {
         return groups;
     };
+    let hardware = |rule: &str| crate::hid::system::source(rule).and_then(|v| v.hardware());
+    let armor = hardware("armorx");
+    let pad = hardware("gamesir");
+    let vendors = crate::hid::system::vendor_tags();
     for node in list.nodes() {
         let Some(instance) = node.instance() else {
             continue;
         };
         if let Some(usb) = instance.strip_prefix("USB\\") {
-            if usb.starts_with("VID_045E&PID_0B12") && !node.has_problem() {
+            if armor.as_ref().is_some_and(|p| usb.starts_with(p)) && !node.has_problem() {
                 receivers.armor = true;
             }
-            if usb.starts_with("VID_3537&PID_1015") && !node.has_problem() {
+            if pad.as_ref().is_some_and(|p| usb.starts_with(p)) && !node.has_problem() {
                 receivers.cyclone = true;
             }
             continue;
@@ -267,7 +278,11 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
         group.classic |= classic;
         group.ble |= !classic;
         group.apple_model = model.or(group.apple_model);
-        group.sony |= instance.contains("_VID&0002054C_") || instance.contains("_VID&0001054C_");
+        for (rule, tags) in &vendors {
+            if tags.iter().any(|v| instance.contains(v)) && !group.vendor_rules.contains(rule) {
+                group.vendor_rules.push(rule.clone())
+            }
+        }
         if let Some(service) = service
             && !group.services.contains(&service)
         {

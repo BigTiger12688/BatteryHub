@@ -3,6 +3,40 @@
   "id": "hid",
   "name": "Windows HID",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid",
+        "name": "HID Battery Strength",
+        "kind": "battery",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "hidUsage",
+          "usages": [
+            [6,32],
+            [133,101]
+          ],
+          "values": [1452]
+        }
+      }
+    ]
   }
 }

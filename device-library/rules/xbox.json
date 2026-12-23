@@ -3,6 +3,58 @@
   "id": "xbox",
   "name": "Xbox",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "xbox",
+        "name": "Xbox controller",
+        "kind": "gamepad",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "gamingInput",
+          "products": [
+            [
+              1118,
+              0,
+              ""
+            ],
+            [
+              13623,
+              0,
+              "GameSir controller"
+            ],
+            [
+              11720,
+              8306,
+              "8BitDo Ultimate 3 Controller for Xbox"
+            ]
+          ],
+          "exclude": [
+            [1118,654],
+            [1118,1817],
+            [1118,673]
+          ]
+        },
+        "via": "Xbox Wireless / Bluetooth"
+      }
+    ]
   }
 }

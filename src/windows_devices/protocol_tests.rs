@@ -48,6 +48,20 @@ fn galaxy_v2_and_original() {
 fn huawei_validates_nested_tlv() {
     assert_eq!(crc16(b"123456789", false), 0x31c3);
     assert_eq!(huawei_query().len(), 14);
+    for (id, expected) in [
+        ("huawei", huawei_query()),
+        ("moto", moto_query()),
+        ("nothing", nothing_query()),
+    ] {
+        assert_eq!(crate::hid::system::query(id, 0).unwrap().0, expected);
+    }
+    for (i, v) in [5, 3, 4, 1].into_iter().enumerate() {
+        assert_eq!(
+            crate::hid::system::query("soundcore", i).unwrap().0,
+            soundcore_request(v)
+        )
+    }
+
     let mut frame = vec![0x5a, 0, 13, 0, 1, 8, 2, 3, 90, 80, 65, 3, 3, 0, 1, 1];
     let mut checksum = crc16(&frame, false);
     frame.extend(checksum.to_be_bytes());

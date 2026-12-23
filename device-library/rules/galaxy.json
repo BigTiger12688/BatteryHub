@@ -3,6 +3,76 @@
   "id": "galaxy",
   "name": "Galaxy Buds",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "galaxy",
+        "name": "Galaxy Buds",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 0,
+            "timeout": 2400,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "2e73a4ad332d41fc90e216bef06523f2",
+            "0000110100001000800000805f9b34fb",
+            "0000110200001000800000805f9b34fd"
+          ],
+          "names": [
+            "galaxy",
+            "samsung"
+          ],
+          "values": [],
+          "audio": {
+            "rank": 9,
+            "codec": "sppBuds",
+            "mustContain": "buds",
+            "matchServices": [0,2],
+            "legacy": 2
+          }
+        }
+      }
+    ]
   }
 }

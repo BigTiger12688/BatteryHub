@@ -20,6 +20,8 @@ mod probe;
 mod sample;
 #[path = "flow_signature.rs"]
 mod signature;
+#[path = "flow_windows.rs"]
+pub(crate) mod system;
 type AckThen = (Vec<Vec<Condition>>, u16, u8, u16, u8, u16);
 #[path = "flow_packets.rs"]
 pub(super) mod packets;
@@ -57,6 +59,8 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    Serial,
+    Notify,
     Present,
     Estimate,
     SetOutput,
@@ -530,6 +534,7 @@ impl Step {
             return self.tag(r).unwrap_or_default();
         }
         let mut v = match self.strip_id {
+            Some(_) if self.exact && r.len() == usize::from(self.min) => r,
             Some(id) => r.strip_prefix(&[id]).unwrap_or(r),
             None => r,
         }
@@ -847,7 +852,9 @@ impl Field {
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub(super) struct Flow {
+pub(crate) struct Flow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system: Option<Box<system::Source>>,
     pub key: String,
     name: String,
     kind: String,
@@ -1063,7 +1070,7 @@ impl Flow {
             }
             if let Some([pos, base, mask]) = s.sequence
                 && b.sequence.is_some()
-                && pos > 0
+                && (pos > 0 || b.sequence.is_some_and(|v| v[0] == 0))
                 && usize::from(pos) + if base | mask > 255 { 2 } else { 1 } <= s.request.len()
             {
                 s.sequence = b.sequence
@@ -1092,7 +1099,12 @@ impl Flow {
             {
                 f.next.clone_from(&template.next);
             }
-            if s.request.len() == b.request.len() && s.request.first() == b.request.first() {
+            let framed = base
+                .source()
+                .is_none_or(|src| src.serial.is_some() || src.transport == "gatt");
+            if s.request.len() == b.request.len()
+                && (!framed || s.request.first() == b.request.first())
+            {
                 s.request.clone_from(&b.request);
             }
         }

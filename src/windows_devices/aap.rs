@@ -58,11 +58,6 @@ const POD_CONNECT: u32 = 0x0022e004;
 const POD_DISCONNECT: u32 = 0x0022e008;
 const POD_SEND: u32 = 0x0022a00c;
 const POD_RECEIVE: u32 = 0x00226010;
-const HANDSHAKE: [&[u8]; 3] = [
-    &[0, 0, 4, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    &[4, 0, 4, 0, 0x4d, 0, 0xff, 0, 0, 0, 0, 0, 0, 0],
-    &[4, 0, 4, 0, 0x0f, 0, 0xff, 0xff, 0xff, 0xff],
-];
 fn mac(path: &str) -> Option<u64> {
     // Ignore UUIDs, which also end in a 12-digit hexadecimal field.
     let mut braces = false;
@@ -228,7 +223,14 @@ impl Channel {
             Some(n as usize)
         }
     }
-    fn run(mut self, kind: Kind, addr: u64, model: u16, end: Instant) -> Option<Parts> {
+    fn run(
+        mut self,
+        kind: Kind,
+        addr: u64,
+        model: u16,
+        end: Instant,
+        steps: &[(Vec<u8>, u64, u64)],
+    ) -> Option<Parts> {
         let timeout = |ms| end.min(Instant::now() + Duration::from_millis(ms));
         match kind {
             Kind::NtPods => {
@@ -262,16 +264,14 @@ impl Channel {
             }
             Kind::Magic => {}
         }
-        for (idx, bytes) in HANDSHAKE.into_iter().enumerate() {
-            if idx != 0 {
-                thread::sleep(Duration::from_millis(150))
-            }
+        for (bytes, ms, delay) in steps {
+            thread::sleep(Duration::from_millis(*delay));
             let op = match kind {
                 Kind::NtPods => Op::Control(NT_SEND),
                 Kind::PodPilot => Op::Control(POD_SEND),
                 Kind::Magic => Op::Write,
             };
-            let n = self.io(op, bytes, &mut [], timeout(2000))?;
+            let n = self.io(op, bytes, &mut [], timeout(*ms))?;
             if matches!(kind, Kind::Magic) && n != bytes.len() {
                 return None;
             }
@@ -308,7 +308,7 @@ impl Channel {
         result
     }
 }
-pub fn read(addr: u64, model: u16) -> Option<Parts> {
+pub fn read(addr: u64, model: u16, steps: &[(Vec<u8>, u64, u64)]) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(10);
     for (kind, guid) in BRIDGES {
         let Some(devices) = Devices::present(Some(&guid)) else {
@@ -323,7 +323,9 @@ pub fn read(addr: u64, model: u16) -> Option<Parts> {
             if !mac(path).map_or(paths.len() == 1, |n| n == addr) {
                 continue;
             }
-            if let Some(parts) = Channel::open(path).and_then(|c| c.run(kind, addr, model, end)) {
+            if let Some(parts) =
+                Channel::open(path).and_then(|c| c.run(kind, addr, model, end, steps))
+            {
                 return Some(parts);
             }
         }

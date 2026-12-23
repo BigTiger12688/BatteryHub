@@ -94,10 +94,10 @@ fn characteristic(svc: &Service, id: GUID, end: Instant) -> Option<Characteristi
     }
     list.GetAt(0).ok()
 }
-fn read_battery(address: Address, end: Instant, reread: bool) -> Option<u8> {
+fn read_battery(address: Address, end: Instant, params: &[u32], reread: Option<u32>) -> Option<u8> {
     let dev = address.device(end)?;
-    let svc = service(&dev, uuid(0x180f), end)?;
-    let ch = characteristic(&svc, uuid(0x2a19), end)?;
+    let svc = service(&dev, uuid((*params.first()?).try_into().ok()?), end)?;
+    let ch = characteristic(&svc, uuid((*params.get(1)?).try_into().ok()?), end)?;
     let read = || {
         let reply = wait(ch.ReadValueWithCacheModeAsync(Cache::Uncached).ok()?, end)?;
         if reply.Status().ok()? != Status::Success {
@@ -107,12 +107,12 @@ fn read_battery(address: Address, end: Instant, reread: bool) -> Option<u8> {
         (value.len() == 1 && value[0] <= 100).then_some(value[0])
     };
     let first = read()?;
-    if reread {
-        // EMBERTON II may initially return a stale value. Never promote it.
-        if end.saturating_duration_since(Instant::now()) <= Duration::from_millis(2500) {
+    if let Some(delay) = reread {
+        let pause = Duration::from_millis(delay.into());
+        if end.saturating_duration_since(Instant::now()) <= pause {
             return None;
         }
-        thread::sleep(Duration::from_millis(2500));
+        thread::sleep(pause);
         read()
     } else {
         Some(first)
@@ -141,12 +141,15 @@ fn notifications<T>(
     } else {
         return None;
     };
-    let request: &[u8] = match probe {
-        Probe::GameSir => &[1, 1],
-        Probe::Jbl => &[0xaa, 0x11, 0],
-    };
+    let (request, _) = crate::hid::system::query(
+        match probe {
+            Probe::GameSir => "gamesir",
+            Probe::Jbl => "jbl",
+        },
+        0,
+    )?;
     let writer = DataWriter::new().ok()?;
-    writer.WriteBytes(request).ok()?;
+    writer.WriteBytes(&request).ok()?;
     let payload = writer.DetachBuffer().ok()?;
     let (sender, recv) = mpsc::sync_channel(32);
     let cb = TypedEventHandler::<Characteristic, GattValueChangedEventArgs>::new(move |_, args| {
@@ -209,19 +212,12 @@ fn notifications<T>(
     reply
 }
 
+#[cfg(test)]
 fn cyclone(data: &[u8]) -> Option<(i32, bool)> {
-    let value = match data {
-        [0xc9, rest @ ..] if rest.len() == 19 => rest[18],
-        _ if data.len() == 19 => data[18],
-        _ => return None,
-    };
-    match value {
-        0..=100 => Some((value.into(), false)),
-        255 => Some((-1, true)),
-        _ => None,
-    }
+    let d = crate::hid::system::decode("gamesir", data)?;
+    Some((d.percent, d.charging))
 }
-pub fn gamesir(address: u64) -> Option<(i32, bool)> {
+pub fn gamesir(address: u64) -> Option<crate::Device> {
     let end = Instant::now() + Duration::from_secs(7);
     let dev = Address {
         number: address,
@@ -240,13 +236,16 @@ pub fn gamesir(address: u64) -> Option<(i32, bool)> {
             .ok()?
             .to_string_lossy()
             .to_ascii_lowercase()
-            .starts_with("gamesir-cyclone")
+            .starts_with(&crate::hid::system::source("gamesir")?.prefix)
     {
         return None;
     }
-    let svc = service(&dev, uuid(0x8650), end)?;
-    let ch = characteristic(&svc, uuid(0x865f), end)?;
-    notifications(&ch, &ch, Probe::GameSir, end, cyclone)
+    let cfg = crate::hid::system::source("gamesir")?;
+    let svc = service(&dev, uuid((*cfg.values.first()?).try_into().ok()?), end)?;
+    let ch = characteristic(&svc, uuid((*cfg.values.get(1)?).try_into().ok()?), end)?;
+    notifications(&ch, &ch, Probe::GameSir, end, |r| {
+        crate::hid::system::decode("gamesir", r)
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -261,18 +260,23 @@ fn candidate(args: &Args, filter: Filter) -> Option<Address> {
         return None;
     }
     let matched = match filter {
-        Filter::Jbl => args
-            .Advertisement()
-            .ok()?
-            .GetManufacturerDataByCompanyId(0x57)
-            .ok()?
-            .into_iter()
-            .any(|m| {
-                m.Data()
-                    .ok()
-                    .and_then(bytes)
-                    .is_some_and(|v| v.starts_with(&[0x07, 0x21]))
-            }),
+        Filter::Jbl => {
+            let cfg = crate::hid::system::source("jbl")?;
+            let [company, hi, lo, ..] = cfg.values.as_slice() else {
+                return None;
+            };
+            args.Advertisement()
+                .ok()?
+                .GetManufacturerDataByCompanyId((*company).try_into().ok()?)
+                .ok()?
+                .into_iter()
+                .any(|m| {
+                    m.Data()
+                        .ok()
+                        .and_then(bytes)
+                        .is_some_and(|v| v.starts_with(&[*hi as u8, *lo as u8]))
+                })
+        }
         Filter::Armor => args
             .Advertisement()
             .ok()?
@@ -280,7 +284,7 @@ fn candidate(args: &Args, filter: Filter) -> Option<Address> {
             .ok()?
             .to_string_lossy()
             .to_ascii_uppercase()
-            .starts_with("ARMOR-X"),
+            .starts_with(&crate::hid::system::source("armorx")?.prefix),
         Filter::Exact(n) => number == n,
     };
     matched.then_some(Address {
@@ -324,23 +328,29 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
     matches.into_values().next()
 }
 pub fn armor() -> Option<u8> {
-    let addr = scan(Filter::Armor, Instant::now() + Duration::from_millis(2500))?;
+    let p = crate::hid::system::source("armorx")?.values;
+    let addr = scan(
+        Filter::Armor,
+        Instant::now() + Duration::from_millis((*p.get(2)?).into()),
+    )?;
     let end = Instant::now() + Duration::from_secs(7);
-    read_battery(addr, end, false).or_else(|| {
+    read_battery(addr, end, &p, None).or_else(|| {
         read_battery(
             Address {
                 number: addr.number,
                 ty: None,
             },
             end,
-            false,
+            &p,
+            None,
         )
     })
 }
 pub fn marshall(address: u64, end: Instant) -> Option<Parts> {
+    let p = crate::hid::system::source("marshall")?.values;
     let _ = scan(
         Filter::Exact(address),
-        end.min(Instant::now() + Duration::from_millis(1200)),
+        end.min(Instant::now() + Duration::from_millis((*p.get(3)?).into())),
     );
     let pct = read_battery(
         Address {
@@ -348,23 +358,33 @@ pub fn marshall(address: u64, end: Instant) -> Option<Parts> {
             ty: Some(AddressType::Random),
         },
         end,
-        true,
+        p.get(1..)?,
+        Some(*p.get(4)?),
     )?;
     Some(Parts::single(Level::new(pct, false)?, true))
 }
 pub fn jbl(expected: u64, end: Instant) -> Option<Parts> {
+    let cfg = crate::hid::system::source("jbl")?;
     let addr = scan(
         Filter::Jbl,
-        end.min(Instant::now() + Duration::from_millis(2500)),
+        end.min(Instant::now() + Duration::from_millis((*cfg.values.get(3)?).into())),
     )?;
     if !super::rfcomm::paired(expected) {
         return None;
     }
     let dev = addr.device(end)?;
-    let id = 0x65786365_6c70_6f69_6e74_2e636f6d0000;
+    let id = u128::from_str_radix(cfg.services.first()?, 16).ok()?;
     let svc = service(&dev, GUID::from_u128(id), end)?;
-    let rx = characteristic(&svc, GUID::from_u128(id + 1), end)?;
-    let tx = characteristic(&svc, GUID::from_u128(id + 2), end)?;
+    let rx = characteristic(
+        &svc,
+        GUID::from_u128(id.checked_add((*cfg.values.get(4)?).into())?),
+        end,
+    )?;
+    let tx = characteristic(
+        &svc,
+        GUID::from_u128(id.checked_add((*cfg.values.get(5)?).into())?),
+        end,
+    )?;
     notifications(&rx, &tx, Probe::Jbl, end, |p| {
         protocols::jbl(p, expected, addr.number)
     })
@@ -379,6 +399,8 @@ mod tests {
         assert_eq!(cyclone(&buf), None);
         buf[0] = 0xc9;
         assert_eq!(cyclone(&buf), Some((81, false)));
+        buf[1] = 0xc9;
+        assert_eq!(cyclone(&buf[1..]), Some((81, false)));
         buf[19] = 255;
         assert_eq!(cyclone(&buf[1..]), Some((-1, true)));
         buf[19] = 101;

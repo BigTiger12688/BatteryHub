@@ -17,26 +17,22 @@ struct Card {
     items: Vec<Card>,
 }
 
-fn tooltip(s: &str, ja: bool) -> Option<(i32, bool)> {
-    let rest = s.strip_prefix(if ja {
-        "バッテリー 残量 "
-    } else {
-        "Battery "
-    })?;
+type Tokens = (String, String, String, Option<String>);
+fn tooltip(s: &str, rule: &Tokens) -> Option<(i32, bool)> {
+    let rest = s.strip_prefix(&rule.1)?;
     let (value, tail) = rest.split_once('%')?;
     if value.len() > 3 || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let pct = value.parse::<i32>().ok()?;
-    let charging = match (ja, tail) {
-        (false, " remaining, charging") => true,
-        (false, " remaining") | (true, "") => false,
-        _ => return None,
-    };
+    let charging = rule.3.as_deref() == Some(tail);
+    if !charging && tail != rule.2 {
+        return None;
+    }
     (pct <= 100).then_some((pct, charging))
 }
 impl Card {
-    fn visit(&self, ja: bool, result: &mut Option<(i32, bool)>) -> Option<()> {
+    fn visit(&self, ja: &Tokens, result: &mut Option<(i32, bool)>) -> Option<()> {
         if !matches!(
             self.kind.as_deref(),
             None | Some(
@@ -66,29 +62,20 @@ fn parse(json: &str) -> Option<Device> {
     // The typed visitor also rejects duplicate keys in the fields we use.
     let card: Card = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     let spoken = card.speak.as_ref()?;
-    let (name, ja) = spoken
-        .strip_suffix(" - Connected to your PC")
-        .map(|s| (s, false))
-        .or_else(|| {
-            spoken
-                .strip_suffix(" - PC に接続しました")
-                .map(|s| (s, true))
-        })?;
+    let cfg = crate::hid::system::source("phonelink")?;
+    let (name, ja) = cfg
+        .tokens
+        .iter()
+        .find_map(|t| spoken.strip_suffix(&t.0).map(|s| (s, t)))?;
     if name.trim().is_empty() || name.chars().any(char::is_control) {
         return None;
     }
     let mut value = None;
     card.visit(ja, &mut value)?;
     let (percent, charging) = value?;
-    Some(Device {
-        key: "phonelink".into(),
-        name: name.into(),
-        kind: "phone".into(),
-        via: "Phone Link".into(),
-        percent,
-        charging,
-        ..Default::default()
-    })
+    let mut d = crate::hid::system::decode("phonelink", &[percent as u8, u8::from(charging)])?;
+    d.name = name.into();
+    Some(d)
 }
 pub fn read() -> Option<Device> {
     const LIMIT: u64 = 4 * 1024 * 1024;

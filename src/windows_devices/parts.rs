@@ -35,7 +35,28 @@ impl Parts {
             speaker,
         }
     }
+    pub fn configure(self, rule: &str, device: &mut Device) -> Option<()> {
+        let mut report = [255; 6];
+        for (i, v) in self.levels.iter().enumerate() {
+            if let Some(b) = v {
+                report[2 * i] = b.percent;
+                report[2 * i + 1] = u8::from(b.charging);
+            }
+        }
+        let mapped = crate::hid::system::decode(rule, &report)?;
+        device.percent = mapped.percent;
+        device.charging = mapped.charging;
+        if !self.single || mapped.batteries.len() > 1 {
+            device.batteries = mapped.batteries;
+            device.battery_summary = crate::BatterySummary::DischargingBuds;
+            if !device.batteries.is_empty() {
+                device.summarize_batteries();
+            }
+        }
+        Some(())
+    }
     pub fn apply(self, device: &mut Device) {
+        device.batteries.clear();
         if self.single
             && let Some(level) = self.levels[0]
         {

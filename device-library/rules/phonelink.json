@@ -3,6 +3,50 @@
   "id": "phonelink",
   "name": "Phone Link",
   "config": {
-    "icon": "phone"
+    "icon": "phone",
+    "flows": [
+      {
+        "key": "phonelink",
+        "name": "Phone Link",
+        "kind": "phone",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "adaptiveCard",
+          "tokens": [
+            [
+              " - Connected to your PC",
+              "Battery ",
+              " remaining",
+              " remaining, charging"
+            ],
+            [
+              " - PC に接続しました",
+              "バッテリー 残量 ",
+              "",
+              null
+            ]
+          ]
+        },
+        "via": "Phone Link"
+      }
+    ]
   }
 }

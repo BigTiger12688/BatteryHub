@@ -3,6 +3,51 @@
   "id": "marshall",
   "name": "Marshall",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "marshall",
+        "name": "Marshall",
+        "kind": "speaker",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 0,
+            "timeout": 2500,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "df21fe2c25154fdb8886f12c4d67927c"
+          ],
+          "names": [
+            "emberton"
+          ],
+          "values": [1420870,6159,10777,1200,2500],
+          "audio": {
+            "rank": 7,
+            "codec": "fastPairGatt",
+            "prefixMatch": true,
+            "requiresService": true
+          }
+        }
+      }
+    ]
   }
 }

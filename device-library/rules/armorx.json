@@ -3,6 +3,37 @@
   "id": "armorx",
   "name": "Armor X Pro",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "armorx",
+        "name": "Armor X Pro",
+        "kind": "gamepad",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 1,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0]
+          }
+        ],
+        "system": {
+          "transport": "batteryService",
+          "product": [1118,2834],
+          "prefix": "ARMOR-X",
+          "values": [6159,10777,2500]
+        },
+        "grace": 1800,
+        "via": "Bluetooth"
+      }
+    ]
   }
 }

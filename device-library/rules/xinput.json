@@ -3,6 +3,44 @@
   "id": "xinput",
   "name": "XInput",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "xinput",
+        "name": "Xbox controller",
+        "kind": "gamepad",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 1,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "levels": [5,25,60,100],
+            "labels": [
+              "Empty",
+              "Low",
+              "Medium",
+              "Full"
+            ]
+          }
+        ],
+        "system": {
+          "transport": "xInput",
+          "names": [
+            "Xbox controller",
+            "Xbox headset"
+          ]
+        },
+        "via": "Xbox Wireless"
+      }
+    ]
   }
 }

@@ -3,6 +3,72 @@
   "id": "huawei",
   "name": "HUAWEI FreeBuds",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "huawei",
+        "name": "HUAWEI FreeBuds",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [90,0,9,0,1,8,1,0,2,0,3,0,251,185],
+            "min": 0,
+            "timeout": 2400,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "0000110100001000800000805f9b34fb"
+          ],
+          "names": [
+            "freebuds 6",
+            "huawei freebuds 6"
+          ],
+          "values": [],
+          "audio": {
+            "rank": 3,
+            "codec": "tlv",
+            "exact": true
+          }
+        }
+      }
+    ]
   }
 }

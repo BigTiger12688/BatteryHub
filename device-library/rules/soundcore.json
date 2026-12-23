@@ -3,6 +3,187 @@
   "id": "soundcore",
   "name": "Soundcore",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "soundcore",
+        "name": "Soundcore",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "send",
+            "request": [8,238,0,0,0,1,5,10,0,6],
+            "min": 0,
+            "timeout": 600,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [8,238,0,0,0,1,3,10,0,4],
+            "min": 0,
+            "timeout": 1000,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [8,238,0,0,0,1,4,10,0,5],
+            "min": 0,
+            "timeout": 800,
+            "accept": []
+          },
+          {
+            "op": "send",
+            "request": [8,238,0,0,0,1,1,10,0,2],
+            "min": 0,
+            "timeout": 1200,
+            "accept": []
+          },
+          {
+            "op": "input",
+            "request": [],
+            "min": 0,
+            "timeout": 1800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "label": "Left",
+            "when": [
+              [0,0,0,100,255]
+            ],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "label": "Right",
+            "when": [
+              [0,2,0,100,255]
+            ],
+            "charging": [
+              [0,3,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "label": "Case",
+            "when": [
+              [0,4,0,100,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          }
+        ],
+        "system": {
+          "transport": "rfcomm",
+          "services": [
+            "df21fe2c25154fdb8886f12c4d67927c",
+            "0000110100001000800000805f9b34fb"
+          ],
+          "names": [
+            "soundcore",
+            "anker",
+            "life q20",
+            "life q30",
+            "life q35",
+            "life tune",
+            "life p3",
+            "life a3",
+            "life dot",
+            "life note",
+            "space q45",
+            "space one",
+            "space a40",
+            "liberty ",
+            "sport x10",
+            "sport x20",
+            "aerofit",
+            "aeroclip",
+            "vr p10",
+            "sleep a10",
+            "sleep a20"
+          ],
+          "values": [],
+          "audio": {
+            "rank": 8,
+            "codec": "scaled",
+            "serviceMask": [
+              "0cf12d31fac34553bd80d6832e700000",
+              20
+            ],
+            "scales": [
+              [
+                [
+                  "space one pro",
+                  "liberty 5",
+                  "aeroclip"
+                ],
+                10,
+                1
+              ],
+              [
+                [
+                  "liberty 4 pro"
+                ],
+                1,
+                0
+              ],
+              [
+                [
+                  "p30i",
+                  "r50i nc"
+                ],
+                10,
+                0
+              ]
+            ],
+            "codes": [
+              [
+                [
+                  "3005",
+                  "3062",
+                  "3388",
+                  "3876",
+                  "3957"
+                ],
+                10,
+                1
+              ],
+              [
+                [
+                  "3959"
+                ],
+                10,
+                0
+              ],
+              [
+                [
+                  "3954"
+                ],
+                1,
+                0
+              ],
+              [
+                [],
+                20,
+                0
+              ]
+            ],
+            "dual": [
+              "3031",
+              "3330",
+              "3388",
+              "3876"
+            ]
+          }
+        }
+      }
+    ]
   }
 }

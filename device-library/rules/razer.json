@@ -3,6 +3,59 @@
   "id": "razer",
   "name": "Razer Kraken V3 Pro",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "razer:kraken-v3-pro",
+        "name": "Razer Kraken V3 Pro",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "serial",
+            "request": [1,243,255,24,2,32,36,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 31,
+            "timeout": 700,
+            "accept": [
+              [0,0,4,4,255],
+              [0,1,14,14,255],
+              [0,2,28,28,255],
+              [0,3,1,1,255],
+              [0,4,243,243,255],
+              [0,5,255,255,255],
+              [0,7,2,2,255],
+              [0,8,32,32,255],
+              [0,9,36,36,255],
+              [0,13,0,100,255]
+            ],
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13],
+            "charging": [
+              [0,10,4,4,4]
+            ]
+          },
+          {
+            "from": [0,0],
+            "missing": true,
+            "offline": true
+          }
+        ],
+        "grace": 300,
+        "system": {
+          "transport": "serial",
+          "product": [5426,1324],
+          "serial": [9600,50,0,200,300],
+          "frames": [
+            [4,2,3]
+          ],
+          "exclusive": "razer synapse"
+        }
+      }
+    ]
   }
 }

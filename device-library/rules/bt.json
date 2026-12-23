@@ -3,6 +3,43 @@
   "id": "bt",
   "name": "Windows Bluetooth",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "bt",
+        "name": "Windows Bluetooth",
+        "kind": "battery",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 1,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,1,100,255]
+            ]
+          },
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,0,0,255]
+            ],
+            "unknown": true
+          }
+        ],
+        "system": {
+          "transport": "bluetooth",
+          "values": [32]
+        }
+      }
+    ]
   }
 }

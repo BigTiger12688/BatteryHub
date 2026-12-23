@@ -10,126 +10,86 @@ use windows_sys::{
     core::GUID,
 };
 
-const SPP: u128 = 0x00001101_0000_1000_8000_00805f9b34fb;
-const FAST_PAIR: u128 = 0xdf21fe2c_2515_4fdb_8886_f12c4d67927c;
-const MOTO: [u128; 2] = [
-    0xfc9d9fe0_4899_11ee_be56_0242ac120002,
-    0x00009fe0_4899_11ee_be56_0242ac120002,
-];
-const GALAXY: u128 = 0x2e73a4ad_332d_41fc_90e2_16bef06523f2;
-const LEGACY: u128 = 0x00001102_0000_1000_8000_00805f9b34fd;
-const NT_LINK: u128 = 0xaeac4a03_dff5_498f_843a_34487cf133eb;
-const MDR: [u128; 2] = [
-    0x96cc203e_5068_46ad_b32d_e316f5e069ba,
-    0x956c7b26_d49a_4ba8_b03f_b17d393cb6e2,
-];
-
+use crate::hid::system::{self, Source};
 #[derive(Clone, Debug, PartialEq)]
-pub enum Model {
-    Sony(bool),
-    Galaxy,
-    Huawei,
-    Nothing,
-    Moto,
-    Soundcore(String, Vec<u128>),
-    Marshall,
-    Jbl,
-    Apple(u16),
+pub struct Model {
+    id: String,
+    pub transport: String,
+    pub codec: String,
+    name: String,
+    product: Option<u16>,
+    services: Vec<u128>,
+    single: bool,
 }
-
 impl Model {
-    pub(super) fn rule(&self) -> &'static str {
-        match self {
-            Self::Sony(_) => "sony",
-            Self::Galaxy => "galaxy",
-            Self::Huawei => "huawei",
-            Self::Nothing => "nothing",
-            Self::Moto => "moto",
-            Self::Soundcore(..) => "soundcore",
-            Self::Marshall => "marshall",
-            Self::Jbl => "jbl",
-            Self::Apple(_) => "apple",
-        }
+    pub(super) fn rule(&self) -> &str {
+        &self.id
     }
+}
+fn uuid(id: &str) -> Option<u128> {
+    u128::from_str_radix(id, 16).ok()
 }
 pub fn identify(group: &Group) -> Option<Model> {
-    let n = group.name.to_ascii_lowercase();
-    let s = &group.services;
-    if let Some(model) = group.apple_model {
-        return Some(Model::Apple(model));
-    }
-    if group.sony
-        && (group.audio_target()
-            || MDR.iter().any(|id| s.contains(id))
-            || ["wh-", "wf-", "wi-", "linkbuds", "ult wear"]
+    let name = group.name.to_ascii_lowercase();
+    system::find_audio(|id, src| {
+        let a = src.audio.as_ref()?;
+        if a.needs_product && group.apple_model.is_none()
+            || !a.vendor_tags.is_empty() && !group.vendor_rules.contains(id)
+            || !name.contains(&a.must_contain)
+        {
+            return None;
+        }
+        let advertised = |i: usize| {
+            src.services
+                .get(i)
+                .and_then(|s| uuid(s))
+                .is_some_and(|v| group.services.contains(&v))
+        };
+        if a.requires_service && !advertised(0) {
+            return None;
+        }
+        let services: Vec<u128> = if let Some((prefix, bits)) = &a.service_mask {
+            let target = uuid(prefix)?.checked_shr(*bits)?;
+            group
+                .services
                 .iter()
-                .any(|p| n.contains(p)))
-    {
-        return Some(Model::Sony(n.contains("wh-") || n.contains("ult")));
-    }
-    if matches!(n.as_str(), "freebuds 6" | "huawei freebuds 6") {
-        return Some(Model::Huawei);
-    }
-    if (n.contains("nothing") && (n.contains("ear") || n.contains("buds")))
-        || ["ear (", "ear 3a", "cmf buds"]
+                .copied()
+                .filter(|v| v.checked_shr(*bits) == Some(target))
+                .take(4)
+                .collect()
+        } else {
+            vec![]
+        };
+        let named = src.names.iter().any(|p| {
+            if a.exact {
+                name == *p
+            } else if a.prefix_match {
+                name.starts_with(p)
+            } else {
+                name.contains(p)
+            }
+        }) || a
+            .all_names
             .iter()
-            .any(|p| n.contains(p))
-    {
-        return Some(Model::Nothing);
-    }
-    if (n.contains("moto buds") && !n.contains("bose")) || MOTO.iter().any(|id| s.contains(id)) {
-        return Some(Model::Moto);
-    }
-    if n.contains("jbl flip 7") {
-        return Some(Model::Jbl);
-    }
-    if n.starts_with("emberton") && s.contains(&FAST_PAIR) {
-        return Some(Model::Marshall);
-    }
-    let vendor: Vec<u128> = s
-        .iter()
-        .copied()
-        .filter(|v| *v >> 20 == 0x0cf12d31_fac3_4553_bd80_d6832e700000_u128 >> 20)
-        .take(4)
-        .collect();
-    if !vendor.is_empty()
-        || [
-            "soundcore",
-            "anker",
-            "life q20",
-            "life q30",
-            "life q35",
-            "life tune",
-            "life p3",
-            "life a3",
-            "life dot",
-            "life note",
-            "space q45",
-            "space one",
-            "space a40",
-            "liberty ",
-            "sport x10",
-            "sport x20",
-            "aerofit",
-            "aeroclip",
-            "vr p10",
-            "sleep a10",
-            "sleep a20",
-        ]
-        .iter()
-        .any(|p| n.contains(p))
-    {
-        return Some(Model::Soundcore(n, vendor));
-    }
-    if n.contains("buds")
-        && (n.contains("galaxy")
-            || n.contains("samsung")
-            || s.contains(&GALAXY)
-            || s.contains(&LEGACY))
-    {
-        return Some(Model::Galaxy);
-    }
-    None
+            .any(|parts| parts.iter().all(|n| name.contains(n)));
+        if !(a.needs_product
+            || a.allow_audio && group.audio_target()
+            || !services.is_empty()
+            || a.match_services.iter().copied().any(advertised)
+            || named && !a.exclude_names.iter().any(|p| name.contains(p)))
+        {
+            return None;
+        }
+        Some(Model {
+            id: id.clone(),
+            transport: src.transport.clone(),
+            codec: a.codec.clone(),
+            name: name.clone(),
+            services,
+            product: group.apple_model,
+            single: a.single.iter().any(|v| name.contains(v)),
+        })
+    })
 }
 /// Enumerate the local cache only. Never start a radio inquiry, pair, or page
 /// a headset that was disconnected between PnP enumeration and this request.
@@ -297,16 +257,21 @@ impl Socket {
             }
         }
     }
-    fn sony_ask(&mut self, cmd: u8, sub: u8) -> Option<Vec<u8>> {
+    fn ask(&mut self, step: &(Vec<u8>, u64, u64), variant: Option<u8>) -> Option<Vec<u8>> {
+        let &[cmd, default] = step.0.as_slice() else {
+            return None;
+        };
+        let sub = variant.unwrap_or(default);
+        let response = cmd.checked_add(1)?;
         self.send(&codec::sony_frame(12, self.seq, &[cmd, sub]))?;
-        let end = self.until(1200);
+        let end = self.until(step.1);
         loop {
             while let Some((kind, seq, body)) = codec::sony_next(&mut self.data) {
                 match kind {
                     1 => self.seq = seq,
                     12 => {
                         self.send(&codec::sony_frame(1, 1 - seq, &[]))?;
-                        if body.first() == Some(&(cmd + 1))
+                        if body.first() == Some(&response)
                             && (cmd == 0 || body.get(1) == Some(&sub))
                         {
                             return Some(body);
@@ -318,27 +283,32 @@ impl Socket {
             self.receive(end)?;
         }
     }
-    fn sony(&mut self, single: bool) -> Option<Parts> {
-        self.deadline = self.until(4000);
-        let v2 = self.sony_ask(0, 0).is_some_and(|p| p.len() >= 8);
-        let cmd = if v2 { 0x22 } else { 0x10 };
-        let types = if v2 {
-            self.sony_ask(6, 0)
+    fn negotiated(&mut self, single: bool, src: &Source, steps: &[Command]) -> Option<Parts> {
+        let a = src.audio.as_ref()?;
+        self.deadline = self.until((*src.values.get(1)?).into());
+        let size = *src.values.first()? as usize;
+        let v2 = self
+            .ask(steps.first()?, None)
+            .is_some_and(|p| p.len() >= size);
+        let cmd = steps.get(if v2 { 2 } else { 3 })?;
+        let mut types = a.variants.get(usize::from(!v2))?.clone();
+        if v2 {
+            if let Some(caps) = self
+                .ask(steps.get(1)?, None)
                 .and_then(|v| codec::sony_caps(&v))
-                .unwrap_or_else(|| {
-                    let mut types = vec![(0, None), (8, None), (1, Some(10)), (9, Some(10))];
-                    if !single {
-                        types.rotate_left(2)
-                    }
-                    types
-                })
-        } else {
-            vec![(0, None), (1, Some(10))]
-        };
+            {
+                types = caps
+            } else if !single {
+                types.sort_by_key(|v| v.1.is_none());
+            }
+        }
         for (ty, case) in types {
-            if let Some(mut result) = self.sony_ask(cmd, ty).and_then(|p| codec::sony_battery(&p)) {
+            if let Some(mut result) = self
+                .ask(cmd, Some(ty))
+                .and_then(|p| codec::sony_battery(&p))
+            {
                 if let Some(level) = case
-                    .and_then(|c| self.sony_ask(cmd, c))
+                    .and_then(|c| self.ask(cmd, Some(c)))
                     .and_then(|p| codec::sony_battery(&p))
                 {
                     result.levels[2] = level.levels[2];
@@ -348,56 +318,115 @@ impl Socket {
         }
         None
     }
-    fn soundcore(&mut self, name: &str) -> Option<Parts> {
-        let mut ask = |id, ms| {
-            self.query(&codec::soundcore_request(id), ms, |d| {
-                codec::soundcore_body(d, id)
-            })
+    fn scaled(&mut self, name: &str, src: &Source, steps: &[Command]) -> Option<Parts> {
+        let mut ask = |i: usize| {
+            let (q, ms, _) = steps.get(i)?;
+            let id = *q.get(6)?;
+            self.query(q, *ms, |d| codec::soundcore_body(d, id))
         };
-        let mut scale = codec::Scale::by_name(name);
-        // Only the four digit model prefix is interpreted. Never log or store serials.
-        if let Some(id) = ask(5, 600) {
+        let mut scale = codec::Scale::configured(name, src.audio.as_ref()?);
+        if let Some(id) = ask(0) {
             scale.identify(&id)
         }
-        if let Some(levels) = ask(3, 1000)
-            && let Some(result) = scale.decode(&levels, &ask(4, 800).unwrap_or_default())
+        if let Some(levels) = ask(1)
+            && let Some(result) = scale.decode(&levels, &ask(2).unwrap_or_default())
         {
             return Some(result);
         }
-        scale.state(&ask(1, 1200)?)
+        scale.state(&ask(3)?)
     }
 }
+type Command = (Vec<u8>, u64, u64);
 pub fn read(address: u64, model: Model) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(11);
-    let open = |id| Socket::open(address, id, end);
-    match model {
-        Model::Galaxy => [GALAXY, SPP, LEGACY]
-            .into_iter()
-            .find_map(|id| open(id)?.query(&[], 2400, |d| codec::galaxy(d, id == LEGACY))),
-        Model::Moto => MOTO
-            .into_iter()
-            .find_map(|id| open(id)?.query(&codec::moto_query(), 2300, codec::moto)),
-        Model::Huawei => open(SPP)?.query(&codec::huawei_query(), 2400, codec::huawei),
-        Model::Nothing => open(NT_LINK)?.query(&codec::nothing_query(), 2200, codec::nothing),
-        Model::Sony(single) => MDR.into_iter().find_map(|id| open(id)?.sony(single)),
-        Model::Soundcore(name, services) => {
-            services.into_iter().chain([FAST_PAIR, SPP]).find_map(|id| {
-                let mut socket = open(id)?;
-                if id == FAST_PAIR {
-                    socket.query(&[], 1800, |p| codec::stream(p).battery)
-                } else {
-                    socket.soundcore(&name)
-                }
-            })
+    let src = system::source(&model.id)?;
+    let a = src.audio.as_ref()?;
+    let steps = system::commands(&model.id)?;
+    let (q, ms, _) = steps.first()?;
+    match model.transport.as_str() {
+        "accessory" => return super::aap::read(address, model.product?, &steps),
+        "gatt" => return super::gatt::jbl(address, end),
+        "rfcomm" => {}
+        _ => return None,
+    }
+    let service = src
+        .services
+        .iter()
+        .map(|s| uuid(s))
+        .collect::<Option<Vec<_>>>()?;
+    let mut services = model.services.into_iter().chain(service.iter().copied());
+    services.find_map(|id| {
+        let mut socket = Socket::open(address, id, end)?;
+        match a.codec.as_str() {
+            "sppBuds" => socket.query(q, *ms, |d| {
+                codec::galaxy(d, a.legacy.and_then(|i| service.get(i)) == Some(&id))
+            }),
+            "crc32" => socket.query(q, *ms, codec::moto),
+            "tlv" => socket.query(q, *ms, codec::huawei),
+            "modbus" => socket.query(q, *ms, codec::nothing),
+            "mdr" => socket.negotiated(model.single, &src, &steps),
+            "scaled" if service.first() == Some(&id) => {
+                let (req, timeout, _) = steps.get(4)?;
+                socket.query(req, *timeout, |p| codec::stream(p).battery)
+            }
+            "scaled" => socket.scaled(&model.name, &src, &steps),
+            "fastPairGatt" => {
+                let le = socket.query(q, *ms, |bytes| {
+                    let info = codec::stream(bytes);
+                    (info.model == Some(u64::from(*src.values.first()?))).then_some(info.address?)
+                })?;
+                super::gatt::marshall(le, end)
+            }
+            _ => None,
         }
-        Model::Marshall => {
-            let le = open(FAST_PAIR)?.query(&[], 2500, |bytes| {
-                let info = codec::stream(bytes);
-                (info.model == Some(0x15ae46)).then_some(info.address?)
-            })?;
-            super::gatt::marshall(le, end)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn configured_selection_and_channels() {
+        let mut g = Group::default();
+        for (name, rule) in [
+            ("moto buds", "moto"),
+            ("moto buds Bose", ""),
+            ("freebuds 6", "huawei"),
+            ("JBL Flip 7", "jbl"),
+            ("Nothing Ear", "nothing"),
+            ("Life Q35", "soundcore"),
+            ("Galaxy Buds", "galaxy"),
+            ("other device", ""),
+        ] {
+            g.name = name.into();
+            assert_eq!(identify(&g).map_or(String::new(), |v| v.id), rule);
         }
-        Model::Jbl => super::gatt::jbl(address, end),
-        Model::Apple(pid) => super::aap::read(address, pid),
+        g.vendor_rules.push("sony".into());
+        g.services.push(0x956c7b26_d49a_4ba8_b03f_b17d393cb6e2);
+        assert_eq!(identify(&g).unwrap().rule(), "sony");
+        g.apple_model = Some(1);
+        assert_eq!(identify(&g).unwrap().rule(), "apple");
+        let parts = Parts::buds([
+            Some(super::super::parts::Level::new(91, true).unwrap()),
+            Some(super::super::parts::Level::new(64, false).unwrap()),
+            None,
+        ])
+        .unwrap();
+        for k in [
+            "sony",
+            "apple",
+            "nothing",
+            "galaxy",
+            "huawei",
+            "moto",
+            "soundcore",
+        ] {
+            let mut d = crate::Device::default();
+            parts.configure(k, &mut d).unwrap();
+            assert_eq!(
+                (d.percent, d.batteries.len(), d.batteries[0].charging),
+                (64, 2, true)
+            );
+        }
     }
 }

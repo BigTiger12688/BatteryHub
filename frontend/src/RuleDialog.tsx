@@ -6,7 +6,7 @@ import { Feedback } from "./Feedback"
 import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
 import { SlidersHorizontal } from "lucide-react"
-import { FlowEditor, type Flow } from "./FlowEditor"
+import { ByteInput, FlowEditor, type Flow } from "./FlowEditor"
 import { libraryDraft } from "./libraryDraft"
 import type { Profile } from "./multiProfile"
 type Test = number[]
@@ -225,9 +225,7 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
               </span>
             </div>
             {!!w.request.length && (
-              <code dir="ltr" className="text-xs wrap-anywhere select-text max-h-20 overflow-y-auto">
-                {w.request.map(hex).join(" ")}
-              </code>
+              <ByteInput value={w.request} change={request=>change({...file,templates:{...file.templates,[key]:{...w,request}}})}/>
             )}
             {w.frames.map((frame, i) => (
               <div key={i} className="flex flex-col gap-3 border-t border-separator pt-3">

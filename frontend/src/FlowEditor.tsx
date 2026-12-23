@@ -51,6 +51,9 @@ type Step = {
   skipIf: Test[]
 }
 export type Flow = {
+  kind?:string
+  system?: {transport:string; product?:number[]; serial?:number[]; services?:string[]; audio?:{codec:string}; usages?:number[][]}
+  pages?:number[]
   aliases?:[string,string][]
   minInterval?:number
   interval?:number | null
@@ -67,14 +70,14 @@ const bytes = (b: number[]) => b.map(n => hex(n)).join(" ")
 const replace = <T,>(values: T[], i: number, patch: Partial<T>) =>
   values.map((v, j) => j === i ? { ...v, ...patch } : v)
 
-function ByteInput({ value, change }: {value: number[]; change: (next: number[]) => void}) {
+export function ByteInput({ value, change, fixed = true }: {value: number[]; fixed?: boolean; change: (next: number[]) => void}) {
   const [text, set] = useState(() => bytes(value))
   const parse = (s: string) => s.trim().split(/\s+/)
-  const valid = (words: string[]) => words.length === value.length && words.every(w => /^[\da-f]{2}$/i.test(w)) && parseInt(words[0], 16) === value[0]
+  const valid = (words: string[]) => words.length === value.length && words.every(w => /^[\da-f]{2}$/i.test(w)) && (!fixed || parseInt(words[0], 16) === value[0])
   return <TextField isRequired isInvalid={!valid(parse(text))} value={text}
-    validate={s => valid(parse(s)) || "ID " + hex(value[0]) + " · " + value.length + " B"}
+    validate={s => valid(parse(s)) || (fixed ? "ID " + hex(value[0]) + " · " : "") + value.length + " B"}
     onChange={s => { set(s); const words = parse(s); if (valid(words)) change(words.map(v => parseInt(v, 16))) }}>
-    <Label>{t("发送数据")} · HEX · ID {hex(value[0])} · {value.length} B</Label>
+    <Label>{t("发送数据")} · HEX {fixed && ("· ID "+hex(value[0]))} · {value.length} B</Label>
     <Input dir="ltr" spellCheck={false} className="w-full font-mono text-xs" />
   </TextField>
 }
@@ -105,34 +108,44 @@ function Filters({ name, tests, slots, change }: {name:string;tests:Test[];slots
 
 export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>void}) {
   return flows.map((flow,i) => {
+    const sys = flow.system
+    const audio = !!sys?.audio
+    const passive = !!sys && !sys.serial && !flow.steps.some(s=>s.request.length)
+    const slots = audio ? 1 : flow.steps.length
     const patch = (p:Partial<Flow>)=>change(replace(flows,i,p))
     return <details key={i} className="rounded-2xl bg-surface-secondary p-4">
       <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
-        {t("电量报告")} {i+1} · {flow.aliases?.length ? flow.aliases.map(a=>a[1]).join(" / ") : flow.name} · <bdi dir="ltr">{flow.page != null && hex(flow.page,4)+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
+        {t("电量报告")} {i+1} · {flow.aliases?.length ? flow.aliases.map(a=>a[1]).join(" / ") : flow.name} · <bdi dir="ltr">{sys?.transport}{(flow.page!=null || !!flow.pages?.length) && (flow.page!=null?hex(flow.page,4):flow.pages!.map(p=>hex(p,4)).join("/"))+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
       </summary>
       <div className="mt-3 flex flex-col gap-3">
+        {sys && <div dir="ltr" className="text-xs font-mono text-muted wrap-anywhere grid gap-1">
+          {[sys.product?.map(x=>hex(x,4)).join(":"),sys.serial?.[0] && sys.serial[0]+" baud",sys.audio?.codec].filter(Boolean).join(" · ")}
+          {sys.services?.map(id=><span key={id}>{id.toUpperCase()}</span>)}
+          {sys.usages?.map(row=><span key={row.join(":")}>{row.map(x=>hex(x,4)).join(":")}</span>)}
+          {audio && <span>RX #0 · {(flow.kind==="speaker"?[t("电池")]:["L","R","Case"]).map((v,i)=>v+" ["+2*i+":%, "+(2*i+1)+":"+t("充电中")+"]").join(" · ")}</span>}
+        </div>}
         {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={flow.minInterval||1} max={3600} set={interval=>patch({interval})}/>}
         {flow.steps.map((s,j)=>{
           const set=(v:Partial<Step>)=>patch({steps:replace(flow.steps,j,v)})
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
-            {s.request.length>0 && <ByteInput value={s.request} change={request=>set({request})}/>}
+            {s.request.length>0 && <ByteInput fixed={!sys || !!sys.serial || sys.transport==="gatt"} value={s.request} change={request=>set({request})}/>}
             {(["enter","leave"] as const).map((key,n)=>s[key]?.length?<div className="grid gap-1 text-xs" key={key}><span>{n===0?"↳":"↲"} {key.toUpperCase()}</span><ByteInput value={s[key]!} change={v=>set({[key]:v})}/></div>:null)}
             {!!s.waits?.length && <div className="grid grid-cols-3 gap-2">{s.waits.map((v,k)=><NumberBox key={k} label={"RX "+(k+1)+" · ms"} n={v} max={1000} set={n=>set({waits:s.waits!.map((old,i)=>i===k?n:old)})}/>)}</div>}
-            {s.sequence && <div className="grid grid-cols-3 gap-2">{s.sequence.map((v,k)=><NumberBox key={k} label={"SEQ · "+[t("字节位置"),"OR",t("掩码")][k]} n={v} min={k===0?1:0} max={k===0?s.request.length-1:65535} set={n=>set({sequence:s.sequence!.map((old,i)=>i===k?n:old)})}/>)}</div>}
+            {s.sequence && <div className="grid grid-cols-3 gap-2">{s.sequence.map((v,k)=><NumberBox key={k} label={"SEQ · "+[t("字节位置"),"OR",t("掩码")][k]} n={v} min={k===0&&v!==0?1:0} max={k===0?s.request.length-1:65535} set={n=>set({sequence:s.sequence!.map((old,i)=>i===k?n:old)})}/>)}</div>}
             {!!s.alternate?.length && <><span className="text-xs">↳ 2</span><ByteInput value={s.alternate} change={alternate=>set({alternate})}/></>}
             {s.retryQuery && <><span className="text-xs">↳ × {s.retryQuery[0]+1}</span><ByteInput value={s.retryQuery[1]} change={request=>set({retryQuery:[s.retryQuery![0],request]})}/></>}
             {s.retryDelay!=null && s.retryDelay>0 && <NumberBox label={"↻ · ms"} max={1000} n={s.retryDelay} set={retryDelay=>set({retryDelay})}/>}
             {s.fragments && <><span className="text-xs">↳ {t("电量报告")}</span><ByteInput value={s.fragments.next} change={next=>set({fragments:{...s.fragments!,next}})}/></>}
             <div className="grid grid-cols-3 gap-2">
-              {["output","input","burst","property","call","register"].includes(s.op)||s.op==="feature"&&!s.size ? <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/> : null}
-              {!s.fragments && !["burst","input"].includes(s.op) && <NumberBox label={t("发送")+" → ms"} max={1000} n={s.delay} set={delay=>set({delay})}/>}
+              {(!passive || audio) && (sys ? sys.transport!=="gatt" : ["output","input","burst","property","call","register"].includes(s.op)||s.op==="feature"&&!s.size) ? <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/> : null}
+              {(!sys || sys.transport==="accessory") && !s.fragments && !["burst","input"].includes(s.op) && <NumberBox label={t("发送")+" → ms"} max={1000} n={s.delay} set={delay=>set({delay})}/>}
               {s.reads!=null && <NumberBox label={"RX ×"} min={(s.discard||0)+1} max={64} n={s.reads} set={reads=>set({reads})}/>}
-              {s.op!=="send" && s.op!=="slots" && <NumberBox label={t("最大值")+" ×"} min={1} max={10} n={s.attempts} set={attempts=>set({attempts})}/>}
+              {!sys && s.op!=="send" && s.op!=="slots" && <NumberBox label={t("最大值")+" ×"} min={1} max={10} n={s.attempts} set={attempts=>set({attempts})}/>}
             </div>
             {s.op!=="send" && <><Filters name={"✓ "+t("匹配条件")} tests={s.accept} slots={1} change={accept=>set({accept})}/>
               <Filters name={"× "+t("匹配条件")} tests={s.reject??[]} slots={1} change={reject=>set({reject})}/></>}
-            {j>0 && <>
+            {j>0 && !audio && <>
               <Filters name={"IF · "+t("匹配条件")} tests={s.onlyIf} slots={j} change={onlyIf=>set({onlyIf})}/>
               <Filters name={"IF NOT · "+t("匹配条件")} tests={s.skipIf} slots={j} change={skipIf=>set({skipIf})}/>
               {s.request.length>1 && <details>
@@ -165,7 +178,7 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
                 <Label>{t("部件名称")}</Label><Input/>
               </TextField>
               <div className="grid grid-cols-3 gap-2">
-                <NumberBox label={t("电量报告")+" #"} n={f.from[0]} max={flow.steps.length-1} set={n=>set({from:[n,f.from[1]]})}/>
+                <NumberBox label={t("电量报告")+" #"} n={f.from[0]} max={slots-1} set={n=>set({from:[n,f.from[1]]})}/>
                 <NumberBox label={t("电量位置")} n={f.from[1]} max={1023} set={n=>set({from:[f.from[0],n]})}/>
                 <NumberBox label={t("电量掩码")} n={f.mask} min={1} set={mask=>set({mask})}/>
               </div>
@@ -180,9 +193,9 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
                 <label className="flex gap-2"><input type="checkbox" checked={!!f.voltage} onChange={e=>set({voltage:e.target.checked?[f.from[0],0,1]:null})}/>mV</label>
                 <label className="flex gap-2"><input type="checkbox" checked={!!f.chargeAlways} onChange={e=>set({chargeAlways:e.target.checked})}/>{t("充电中")} · 1</label>
               </div>
-              {f.divisor && <div className="grid grid-cols-2 gap-2">{f.divisor.map((v,k)=><NumberBox key={k} label={t("最大值")+(k===0?" · #":" · byte")} n={v} max={k===0?flow.steps.length-1:1023} set={n=>set({divisor:f.divisor!.map((old,i)=>i===k?n:old)})}/>)}</div>}
+              {f.divisor && <div className="grid grid-cols-2 gap-2">{f.divisor.map((v,k)=><NumberBox key={k} label={t("最大值")+(k===0?" · #":" · byte")} n={v} max={k===0?slots-1:1023} set={n=>set({divisor:f.divisor!.map((old,i)=>i===k?n:old)})}/>)}</div>}
               {f.voltage && <div className="grid grid-cols-3 gap-2">
-                {f.voltage.map((v,k)=><NumberBox key={k} label={["mV · #","mV · MSB","mV · LSB"][k]} n={v} max={k===0?flow.steps.length-1:1023} set={n=>set({voltage:f.voltage!.map((old,i)=>i===k?n:old)})}/>)}
+                {f.voltage.map((v,k)=><NumberBox key={k} label={["mV · #","mV · MSB","mV · LSB"][k]} n={v} max={k===0?slots-1:1023} set={n=>set({voltage:f.voltage!.map((old,i)=>i===k?n:old)})}/>)}
               </div>}
               {(["curve","mvSteps"] as const).map(key=>f[key]?.length?<details key={key}>
                 <summary className="cursor-pointer text-sm">mV → % · {f[key]!.length}</summary>
@@ -199,9 +212,9 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
                 </div>
               </details>}
             </>}
-            {f.unless?.length ? <Filters name={"IF NOT · "+t("匹配条件")} tests={f.unless} slots={flow.steps.length} change={unless=>set({unless})}/> : null}
+            {f.unless?.length ? <Filters name={"IF NOT · "+t("匹配条件")} tests={f.unless} slots={slots} change={unless=>set({unless})}/> : null}
             {(["when","charging","full"] as const).map((key,k)=>f.offline&&k!==0?null:
-              <Filters key={key} name={[t("匹配条件"),t("充电中"),t("已充满")][k]} slots={flow.steps.length}
+              <Filters key={key} name={[t("匹配条件"),t("充电中"),t("已充满")][k]} slots={slots}
                 tests={f[key]} change={v=>set({[key]:v})}/>)}
           </section>
         })}
@@ -209,6 +222,12 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
           onPress={()=>{
             const next=flow.fields.filter(f=>!f.offline).map((f,j)=>({...f,label:f.label||t("电池")+" "+(j+1)}))
             const part={...next[0],label:t("电池")+" "+(next.length+1)}
+            if (audio) {
+              const at = [0,2,4].find(o=>!next.some(f=>f.from[1]===o)) ?? 0
+              part.from=[0,at]
+              part.when=[[0,at,0,100,255]]
+              part.charging=[[0,at+1,1,1,255]]
+            }
             patch({fields:[...next,part,...flow.fields.filter(f=>f.offline)]})
           }}><Plus size={14}/>{t("添加")} · {t("电池")}</Button>
       </div>

@@ -94,6 +94,8 @@ pub(super) struct Adapter {
 pub(super) struct Snapshot {
     pub adapters: BTreeMap<String, Adapter>,
     pub configs: BTreeMap<String, Config>,
+    pub serial_index: BTreeMap<u16, String>,
+    pub audio_index: BTreeMap<u8, String>,
     pub shared: BTreeMap<String, String>,
     // Fallback for discovery probes without a known hardware ID.
     pub protocols: Protocols,
@@ -116,6 +118,14 @@ impl Snapshot {
     pub fn insert(&mut self, id: &str, c: Config, shared: Option<String>) -> Result<(), String> {
         if let Some(f) = shared {
             self.shared.insert(id.to_string(), f);
+        }
+        for f in &c.flows {
+            if let Some([_, pid]) = f.serial_product() {
+                self.serial_index.entry(pid).or_insert_with(|| id.into());
+            }
+            if let Some(a) = f.source().and_then(|s| s.audio.as_ref()) {
+                self.audio_index.insert(a.rank, id.into());
+            }
         }
         if !c.valid() || self.configs.insert(id.to_string(), c).is_some() {
             return Err(format!("设备库规则无效 {id}"));

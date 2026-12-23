@@ -80,6 +80,7 @@ pub fn galaxy(data: &[u8], legacy: bool) -> Option<Parts> {
         ])
     })
 }
+#[cfg(test)]
 pub fn huawei_query() -> Vec<u8> {
     let mut v = vec![0x5a, 0, 9, 0, 1, 8, 1, 0, 2, 0, 3, 0];
     v.extend(crc16(&v, false).to_be_bytes());
@@ -115,6 +116,7 @@ pub fn huawei(data: &[u8]) -> Option<Parts> {
         }))
     })
 }
+#[cfg(test)]
 pub fn nothing_query() -> Vec<u8> {
     let mut v = vec![0x55, 0x60, 1, 7, 0xc0, 0, 0, 1];
     v.extend(crc16(&v, true).to_le_bytes());
@@ -142,6 +144,7 @@ pub fn nothing(data: &[u8]) -> Option<Parts> {
         Parts::buds(levels)
     })
 }
+#[cfg(test)]
 pub fn moto_query() -> Vec<u8> {
     let mut v = b"HEAD\x08\x00\x00\x05\x80\x00\x00\x00\x01\x00".to_vec();
     v.extend(crc32(&v).to_le_bytes());
@@ -231,6 +234,7 @@ pub fn jbl(mut bytes: &[u8], expected: u64, advertised: u64) -> Option<Parts> {
     }
     Some(Parts::single(battery?, true))
 }
+#[cfg(test)]
 pub fn soundcore_request(id: u8) -> Vec<u8> {
     let mut packet = vec![8, 0xee, 0, 0, 0, 1, id, 10, 0];
     packet.push(sum(&packet));
@@ -248,30 +252,41 @@ pub fn soundcore_body(data: &[u8], id: u8) -> Option<Vec<u8>> {
         Some(f[9..n - 1].to_vec())
     })
 }
-#[derive(Default, Clone, Copy)]
+#[derive(Clone)]
 pub struct Scale {
     factor: u8,
     offset: u8,
     dual: bool,
+    config: crate::hid::system::Audio,
+}
+#[cfg(test)]
+impl Default for Scale {
+    fn default() -> Self {
+        Self::by_name("")
+    }
 }
 impl Scale {
+    #[cfg(test)]
     pub fn by_name(name: &str) -> Self {
-        let (factor, offset) = if ["space one pro", "liberty 5", "aeroclip"]
+        Self::configured(
+            name,
+            &crate::hid::system::source("soundcore")
+                .unwrap()
+                .audio
+                .unwrap(),
+        )
+    }
+    pub fn configured(name: &str, a: &crate::hid::system::Audio) -> Self {
+        let (factor, offset) = a
+            .scales
             .iter()
-            .any(|s| name.contains(s))
-        {
-            (10, 1)
-        } else if name.contains("liberty 4 pro") {
-            (1, 0)
-        } else if name.contains("p30i") || name.contains("r50i nc") {
-            (10, 0)
-        } else {
-            (0, 0)
-        };
+            .find(|(names, _, _)| names.iter().any(|n| name.contains(n)))
+            .map_or((0, 0), |(_, f, o)| (*f, *o));
         Self {
             factor,
             offset,
             dual: false,
+            config: a.clone(),
         }
     }
     pub fn identify(&mut self, body: &[u8]) {
@@ -297,15 +312,17 @@ impl Scale {
             return;
         };
         let code = &serial[..4];
-        (self.factor, self.offset) = match code {
-            b"3005" | b"3062" | b"3388" | b"3876" | b"3957" => (10, 1),
-            b"3959" => (10, 0),
-            b"3954" => (1, 0),
-            _ => (20, 0),
-        };
-        self.dual = code[1] == b'9' || matches!(code, b"3031" | b"3330" | b"3388" | b"3876");
+        if let Some((_, factor, offset)) =
+            self.config.codes.iter().find(|(codes, _, _)| {
+                codes.is_empty() || codes.iter().any(|n| n.as_bytes() == code)
+            })
+        {
+            self.factor = *factor;
+            self.offset = *offset;
+        }
+        self.dual = code[1] == b'9' || self.config.dual.iter().any(|v| v.as_bytes() == code);
     }
-    pub fn decode(self, values: &[u8], charging: &[u8]) -> Option<Parts> {
+    pub fn decode(&self, values: &[u8], charging: &[u8]) -> Option<Parts> {
         let level = |i: usize| {
             let v = *values.get(i)?;
             let factor = match (self.factor, v) {
@@ -316,7 +333,9 @@ impl Scale {
                 (f, _) => f,
             };
             Level::new(
-                (v + self.offset).saturating_mul(factor).min(100),
+                v.saturating_add(self.offset)
+                    .saturating_mul(factor)
+                    .min(100),
                 charging.get(i) == Some(&1),
             )
         };

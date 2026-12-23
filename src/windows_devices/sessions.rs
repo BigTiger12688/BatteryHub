@@ -42,9 +42,10 @@ enum Policy {
 impl Job {
     fn policy(&self) -> Policy {
         match self {
-            Self::Audio(Model::Apple(_)) => Policy::Aap,
-            Self::Audio(Model::Marshall) | Self::Cyclone(_) => Policy::Le,
-            Self::Audio(Model::Jbl) => Policy::Speaker,
+            Self::Audio(m) if m.transport == "accessory" => Policy::Aap,
+            Self::Audio(m) if m.codec == "fastPairGatt" => Policy::Le,
+            Self::Cyclone(_) => Policy::Le,
+            Self::Audio(m) if m.transport == "gatt" => Policy::Speaker,
             Self::Audio(_) => Policy::Classic,
             Self::Armor => Policy::Armor,
             Self::Serial(_) => Policy::Serial,
@@ -57,33 +58,17 @@ impl Job {
                 rfcomm::read(addr, m).map(Reading::Split)
             }
             (Self::Cyclone(dongle), Key::Cyclone(id, addr)) => {
-                let (percent, charging) = gatt::gamesir(addr)?;
-                Some(Reading::Whole(Box::new(Device {
-                    key: format!("bt:{id}"),
-                    library_id: Some("gamesir".into()),
-                    name: "GameSir Cyclone Pro".into(),
-                    kind: "gamepad".into(),
-                    via: if dongle {
-                        crate::hid::WIRELESS
-                    } else {
-                        "Bluetooth LE"
-                    }
-                    .into(),
-                    grace_sec: 600,
-                    percent,
-                    charging,
-                    ..Device::default()
-                })))
+                let mut d = gatt::gamesir(addr)?;
+                d.key = format!("bt:{id}");
+                d.library_id = Some("gamesir".into());
+                if dongle {
+                    d.via = crate::hid::WIRELESS.into()
+                }
+                Some(Reading::Whole(Box::new(d)))
             }
-            (Self::Armor, Key::Armor) => Some(Reading::Whole(Box::new(Device {
-                key: "armorx".into(),
-                name: "Armor X Pro".into(),
-                kind: "gamepad".into(),
-                via: "Bluetooth".into(),
-                percent: gatt::armor()?.into(),
-                grace_sec: 1800,
-                ..Device::default()
-            }))),
+            (Self::Armor, Key::Armor) => Some(Reading::Whole(Box::new(
+                crate::hid::system::decode("armorx", &[gatt::armor()?])?,
+            ))),
             (Self::Serial(path), Key::Serial(pid)) => atk_serial::read(pid, &path)
                 .map(Box::new)
                 .map(Reading::Whole),
@@ -241,17 +226,16 @@ fn targets(groups: &Groups, Receivers { armor, cyclone }: Receivers) -> BTreeMap
     let mut jobs = BTreeMap::new();
     if armor
         && !crate::hid::custom::native::deleted("armorx")
-        && !crate::hid::ignored(0x045e, 0x0b12)
+        && crate::hid::system::source("armorx")
+            .and_then(|v| v.product)
+            .is_some_and(|[v, p]| !crate::hid::ignored(v, p))
     {
         jobs.insert(Key::Armor, Job::Armor);
     }
     for (pid, path) in atk_serial::enumerate() {
-        let driver = match pid {
-            0x0e53 => "inzone",
-            0x052c => "razer",
-            _ => "atk-serial",
-        };
-        if !crate::hid::custom::native::deleted(driver) {
+        if let Some((driver, _)) = crate::hid::system::serial(pid)
+            && !crate::hid::custom::native::deleted(&driver)
+        {
             jobs.insert(Key::Serial(pid), Job::Serial(path));
         }
     }
@@ -263,12 +247,16 @@ fn targets(groups: &Groups, Receivers { armor, cyclone }: Receivers) -> BTreeMap
             jobs.insert(Key::Classic(id.clone(), addr), Job::Audio(model));
         }
         if let Some(addr) = group.ble_addr
-            && group
-                .name
-                .to_ascii_lowercase()
-                .starts_with("gamesir-cyclone")
+            && group.name.to_ascii_lowercase().starts_with(
+                crate::hid::system::source("gamesir")
+                    .map(|v| v.prefix)
+                    .as_deref()
+                    .unwrap_or("\0"),
+            )
             && !crate::hid::custom::native::deleted("gamesir")
-            && !crate::hid::ignored(0x3537, 0x1015)
+            && crate::hid::system::source("gamesir")
+                .and_then(|v| v.product)
+                .is_some_and(|[v, p]| !crate::hid::ignored(v, p))
         {
             jobs.insert(Key::Cyclone(id.clone(), addr), Job::Cyclone(cyclone));
         }

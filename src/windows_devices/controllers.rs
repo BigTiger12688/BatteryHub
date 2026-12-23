@@ -6,14 +6,13 @@ use windows::{Gaming::Input::RawGameController, System::Power::BatteryStatus};
 use windows_sys::Win32::UI::Input::XboxController::*;
 
 fn reports_capacity(vid: u16, pid: u16) -> bool {
-    match vid {
-        0x045e => !matches!(pid, 0x028e | 0x0719 | 0x02a1),
-        0x3537 => true,
-        0x2dc8 => pid == 0x2072,
-        _ => false,
-    }
+    crate::hid::system::source("xbox").is_some_and(|s| {
+        !s.exclude.contains(&[vid, pid])
+            && s.products
+                .iter()
+                .any(|&(v, p, _)| vid == v && (p == 0 || p == pid))
+    })
 }
-
 fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)> {
     let vid = controller.HardwareVendorId().ok()?;
     let pid = controller.HardwareProductId().ok()?;
@@ -42,15 +41,24 @@ fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)>
         .ok()
         .filter(|s| !s.is_empty())
         .map_or_else(|| index.to_string(), |id| opaque_id(&id.to_string_lossy()));
-    let name = match vid {
-        0x3537 => "GameSir controller".into(),
-        0x2dc8 => "8BitDo Ultimate 3 Controller for Xbox".into(),
-        _ => controller
-            .DisplayName()
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map_or_else(|| "Xbox controller".into(), |s| s.to_string_lossy()),
-    };
+    let cfg = crate::hid::system::source("xbox")?;
+    let name = cfg
+        .products
+        .into_iter()
+        .find(|(v, p, n)| *v == vid && (*p == 0 || *p == pid) && !n.is_empty())
+        .map(|(_, _, n)| n)
+        .or_else(|| {
+            controller
+                .DisplayName()
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.to_string_lossy())
+        })
+        .unwrap_or_else(|| "Xbox controller".into());
+    let sample = crate::hid::system::decode(
+        "xbox",
+        &[percent as u8, u8::from(status == BatteryStatus::Charging)],
+    )?;
     Some((
         vid,
         Device {
@@ -58,14 +66,15 @@ fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)>
             kind: "gamepad".into(),
             name,
             via: "Xbox Wireless / Bluetooth".into(),
-            percent,
+            percent: sample.percent,
+            batteries: sample.batteries,
             full_mwh: full as u32,
             design_mwh: report
                 .DesignCapacityInMilliwattHours()
                 .and_then(|v| v.Value())
                 .unwrap_or_default()
                 .max(0) as u32,
-            charging: status == BatteryStatus::Charging,
+            charging: sample.charging,
             ..Device::default()
         },
     ))
@@ -106,24 +115,21 @@ fn query(user: u32, part: BATTERY_DEVTYPE) -> Option<Battery> {
 fn coarse(user: u32, part: BATTERY_DEVTYPE, level: BATTERY_LEVEL) -> Device {
     // These percentages match upstream's bar fills. The label, not the
     // synthetic number, is the human-readable reading.
-    let (percent, label) = match level {
-        BATTERY_LEVEL_EMPTY => (5, "Empty"),
-        BATTERY_LEVEL_LOW => (25, "Low"),
-        BATTERY_LEVEL_MEDIUM => (60, "Medium"),
-        _ => (100, "Full"),
-    };
-    let (name, kind) = if part == BATTERY_DEVTYPE_GAMEPAD {
-        ("Xbox controller", "gamepad")
-    } else {
-        ("Xbox headset", "headset")
-    };
+    let sample = crate::hid::system::decode("xinput", &[level]).unwrap_or_default();
+    let gamepad = part == BATTERY_DEVTYPE_GAMEPAD;
+    let name = crate::hid::system::source("xinput")
+        .and_then(|v| v.names.get(usize::from(!gamepad)).cloned())
+        .unwrap_or_else(|| sample.name.clone());
+    let kind = if gamepad { "gamepad" } else { "headset" };
     Device {
         key: format!("xinput:{user}:{part}"),
         name: format!("{name} {}", user + 1),
         via: "Xbox Wireless".into(),
         kind: kind.into(),
-        level: label.into(),
-        percent,
+        level: sample.level,
+        percent: sample.percent,
+        batteries: sample.batteries,
+        charging: sample.charging,
         ..Device::default()
     }
 }

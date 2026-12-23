@@ -73,6 +73,7 @@ impl Collection {
 
     fn battery(&self, vid: u16) -> Option<(i32, bool)> {
         let caps = &self.caps;
+        let usages = crate::hid::system::source("hid")?.usages;
         for (ty, mut count, len) in [
             (
                 HidP_Feature,
@@ -96,10 +97,9 @@ impl Collection {
             }
             values.truncate(count as usize);
             for cap in &values {
-                let usage = match cap.UsagePage {
-                    0x06 => 0x20, // Generic Device Controls / Battery Strength
-                    0x85 => 0x65, // Battery System / Absolute State of Charge
-                    _ => continue,
+                let Some([_, usage]) = usages.iter().copied().find(|v| v[0] == cap.UsagePage)
+                else {
+                    continue;
                 };
                 if !contains_usage(cap, usage) {
                     continue;
@@ -165,7 +165,11 @@ fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
 
 fn scale(vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
     // Apple accessories declare a byte but already report percentages.
-    if vid == 0x05ac || min >= max {
+    if crate::hid::system::source("hid")?
+        .values
+        .contains(&u32::from(vid))
+        || min >= max
+    {
         return (raw <= 100).then_some(raw as i32);
     }
     let (raw, min, max) = (i64::from(raw), i64::from(min), i64::from(max));
@@ -325,7 +329,10 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
             if digitizers.contains(&(vid, pid)) || crate::hid::matched(vid, pid) {
                 continue;
             }
-            if let Some((percent, charging)) = item.battery(vid) {
+            if let Some((percent, charging)) = item.battery(vid)
+                && let Some(value) =
+                    crate::hid::system::decode("hid", &[percent as u8, u8::from(charging)])
+            {
                 let name = item.name();
                 let bt = bluetooth.remove(&id).is_some();
                 let device = Device {
@@ -337,8 +344,10 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
                     kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
                     name,
                     via: if bt { "Bluetooth" } else { "HID" }.into(),
-                    percent,
-                    charging,
+                    percent: value.percent,
+                    charging: value.charging,
+                    batteries: value.batteries,
+                    library_id: Some("hid".into()),
                     ..Device::default()
                 };
                 found.insert(id, device);
@@ -359,9 +368,9 @@ fn ignored_path(path: &str) -> bool {
 
 fn battery_class(path: &str, id: &str) -> Option<Device> {
     // Restrict the battery class to known USB peripherals, excluding PCs and UPSes.
-    if !path.to_ascii_lowercase().contains("vid_3654&pid_4a55")
-        || crate::hid::ignored(0x3654, 0x4a55)
-    {
+    let source = crate::hid::system::source("hidbatt")?;
+    let [vid, pid] = source.product?;
+    if !path.to_ascii_uppercase().contains(&source.hardware()?) || crate::hid::ignored(vid, pid) {
         return None;
     }
     let handle = open(path, GENERIC_READ)?;
@@ -399,14 +408,15 @@ fn battery_class(path: &str, id: &str) -> Option<Device> {
     Some(Device {
         design_mwh: mwh(info.DesignedCapacity),
         full_mwh: mwh(info.FullChargedCapacity),
-        key: format!("hidbatt:3654:4a55:{id}"),
-        name: "QCY H3 Pro".into(),
-        kind: "headset".into(),
-        via: "USB cable".into(),
-        percent: percent.min(100) as i32,
-        charging: status.PowerState & BATTERY_CHARGING != 0,
+        key: format!("hidbatt:{vid:04x}:{pid:04x}:{id}"),
         millivolts: i32::try_from(status.Voltage).unwrap_or(0),
-        ..Device::default()
+        ..crate::hid::system::decode(
+            "hidbatt",
+            &[
+                percent.min(100) as u8,
+                u8::from(status.PowerState & BATTERY_CHARGING != 0),
+            ],
+        )?
     })
 }
 
