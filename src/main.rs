@@ -229,6 +229,17 @@ fn main() -> ExitCode {
     ) {
         return ExitCode::from(desktop::setup::run(&args).unwrap_or(12));
     }
+    if !args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--demo" | "--version" | "--help" | "--quit"))
+        && let Err(e) = batteryhub::library_files::verify()
+    {
+        console();
+        eprintln!(
+            "BatteryHub: device-library is incomplete or modified. Restore the original directory. ({e})"
+        );
+        return ExitCode::FAILURE;
+    }
     if args.first().is_some_and(|arg| arg == "profile-lab") {
         console();
         if let Err(error) = profile_lab(&args[1..]) {

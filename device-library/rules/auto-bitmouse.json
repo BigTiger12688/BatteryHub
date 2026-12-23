@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:bitmouse",
+  "name": "BITMOUSE",
+  "config": {
+    "icon": "mouse"
+  }
+}

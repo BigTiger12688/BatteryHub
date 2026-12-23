@@ -8,6 +8,8 @@ import { call } from "./model"
 
 const labels: Record<string, string> = {
   ...helpLabels,
+  "请核对接口、查询和回包位置，必要时补充握手和校验。": "Check the interface, query and reply offsets. Add handshake and checksum steps if needed.",
+  "保存为个人规则，试读并启用后生效。": "Save as a personal rule. Test and enable it to apply.",
   "每页": "Per page",
   "页码": "Page number",
   "跳转": "Go to page",

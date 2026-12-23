@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:xiberia",
+  "name": "XIBERIA",
+  "config": {
+    "icon": "headset"
+  }
+}

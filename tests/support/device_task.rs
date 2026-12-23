@@ -47,7 +47,12 @@ pub fn isolated(test: &str) -> Option<PathBuf> {
         }
         // Remove only this test's own files.
         let store = dir.join("BatteryHub-Rust");
-        for name in ["profiles.json", "pending-device.json", "ai.json"] {
+        for name in [
+            "profiles.json",
+            "pending-device.json",
+            "ai.json",
+            "device-library.bin",
+        ] {
             let path = store.join(name);
             if path.exists() {
                 fs::remove_file(path).unwrap();

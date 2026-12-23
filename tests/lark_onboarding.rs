@@ -183,7 +183,7 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
     assert!(assist::invoke(token, "inspect", json!({})).is_err());
     let mut review = json!({"confirm":true,"profile":profile,"percent":read["percent"],"batteries":read["batteries"]});
     assert!(assist::command("approve", review.clone(), "zh-CN").is_err());
-    std::thread::sleep(hid::LARK_INTERVAL);
+    std::thread::sleep(hid::receiver_interval());
     review["confirmQuery"] = json!(true);
     let saved = desktop("approve", review);
     assert_eq!(saved["enabled"], true);
@@ -193,8 +193,8 @@ fn run_profile_test(dir: PathBuf, store: PathBuf) {
     assert_eq!(records.as_array().unwrap().len(), 1);
     assert_eq!(records[0]["profile"], profile);
 
-    std::thread::sleep(hid::LARK_INTERVAL);
-    let list = hid::poll_lark();
+    std::thread::sleep(hid::receiver_interval());
+    let list = hid::poll_scheduled();
     assert_eq!(list.len(), 1);
     assert!(list[0].key.starts_with("lark:a2:"));
     assert_eq!(list[0].via, "2.4 GHz");

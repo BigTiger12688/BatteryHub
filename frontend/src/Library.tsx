@@ -445,6 +445,13 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
       {native && (
         <RuleDialog
           rule={native}
+          advanced={(profile) => {
+            const existing =
+              personal.find((row) => row.profile.source.libraryRule === native.id && row.enabled) ??
+              personal.find((row) => row.profile.source.libraryRule === native.id)
+            setEditing(existing ?? { id: "", enabled: false, profile })
+            setNative(undefined)
+          }}
           close={() => setNative(undefined)}
           done={() => {
             setNative(undefined)

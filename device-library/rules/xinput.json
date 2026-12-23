@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "xinput",
+  "name": "XInput",
+  "config": {
+    "icon": "gamepad"
+  }
+}

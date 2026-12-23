@@ -1,0 +1,55 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1AB0",
+  "name": "ROG Strix Scope II 96",
+  "config": {
+    "icon": "keyboard",
+    "reports": [
+      "OmniKeyboard2_6x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Strix Scope II 96",
+      "kind": "keyboard",
+      "canonical": "1AB0",
+      "report": 2,
+      "interface": 2,
+      "scale": 1,
+      "template": "OmniKeyboard2_6x1"
+    }
+  ],
+  "templates": {
+    "OmniKeyboard2_6x1": {
+      "collection": "FF00:0001",
+      "request": [
+        2,
+        18,
+        1
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "charging": [
+            [
+              8,
+              1
+            ]
+          ],
+          "percent": 5,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

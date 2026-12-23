@@ -1,0 +1,13 @@
+{
+  "driver": {
+    "canonical": "3057:1002",
+    "protocol": "Vaxee",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "VAXEE wireless mouse",
+  "product": "3057:1002",
+  "config": {
+    "icon": "mouse"
+  }
+}

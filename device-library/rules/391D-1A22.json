@@ -1,0 +1,58 @@
+{
+  "driver": {
+    "family": "Kc2",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "Dragonfly F1 V5 Turbo",
+  "product": "391D:1A22",
+  "config": {
+    "reports": [
+      "Kc2"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Kc2": {
+      "collection": "FFC1:0001",
+      "frames": [
+        {
+          "charging": [],
+          "length": 21,
+          "mask": 127,
+          "percent": 20,
+          "when": [
+            [
+              0,
+              179
+            ],
+            [
+              1,
+              6
+            ]
+          ]
+        },
+        {
+          "charging": [],
+          "length": 21,
+          "mask": 127,
+          "percent": 20,
+          "when": [
+            [
+              0,
+              181
+            ],
+            [
+              1,
+              6
+            ]
+          ]
+        }
+      ],
+      "request": [
+        179,
+        6
+      ]
+    }
+  }
+}

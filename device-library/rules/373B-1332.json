@@ -1,0 +1,9 @@
+{
+  "adapter": "Shared",
+  "id": "373B:1332",
+  "name": "BitMouse",
+  "shared": "BitMouse",
+  "config": {
+    "icon": "mouse"
+  }
+}

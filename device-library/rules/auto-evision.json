@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:evision",
+  "name": "EVISION",
+  "config": {
+    "icon": "mouse"
+  }
+}

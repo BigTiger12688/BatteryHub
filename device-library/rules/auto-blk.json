@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:blk",
+  "name": "BLK",
+  "config": {
+    "icon": "mouse"
+  }
+}

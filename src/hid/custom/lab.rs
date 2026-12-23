@@ -346,7 +346,11 @@ mod tests {
         let replay = run(data.clone()).unwrap();
         assert_eq!(
             replay["profile"]["source"]["query"]["bytes"],
-            json!(super::super::super::lark::HEART_GET.as_slice())
+            json!(
+                super::super::super::profile_policy::shared((0x3547, 0x0411))
+                    .unwrap()
+                    .output
+            )
         );
         assert_eq!(replay["levels"], json!([96, 18, 0, -1]));
         assert_eq!(replay["isolated"], true);

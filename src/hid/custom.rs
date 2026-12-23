@@ -63,6 +63,10 @@ enum Source {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Layout {
+    // An explicit, exact library identity is required to supersede a shipped
+    // binding. It never carries approval for the command or enables the rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_rule: Option<String>,
     #[serde(deserialize_with = "portable::number")]
     vid: u16,
     #[serde(deserialize_with = "portable::number")]
@@ -209,7 +213,7 @@ impl Profile {
             ..Default::default()
         };
         if let Some(driver) = f.shared_input()
-            && !matches!(packets, [p] if (driver.valid_frame)(p.as_ref()))
+            && !matches!(packets, [p] if driver.valid_frame(p.as_ref()))
         {
             return Err("报告长度、报告 ID 或固定前缀不匹配".into());
         }
@@ -300,9 +304,37 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     let mut guard = STATE.lock().map_err(|_| "配置暂不可用")?;
     if guard.is_none() {
-        *guard = Some(load()?);
+        let initial = load()?;
+        publish_overrides(&initial.records);
+        *guard = Some(initial);
     }
     f(guard.as_mut().ok_or("无法访问自定义设备配置")?)
+}
+
+static OWNED: std::sync::RwLock<Option<BTreeSet<Product>>> = std::sync::RwLock::new(None);
+
+fn publish_overrides(records: &[Record]) {
+    native::invalidate();
+    *OWNED.write().unwrap_or_else(|e| e.into_inner()) = Some(
+        records
+            .iter()
+            .filter(|r| r.enabled && r.profile.layout().library_rule.is_some())
+            .map(|r| r.profile.ids())
+            .collect(),
+    );
+}
+// This index is kept separate from STATE: polling a USB interface must never
+// acquire the profile store lock while a transaction is in progress.
+pub(super) fn replaced(pair: Product) -> bool {
+    if SAMPLING.lock().is_ok_and(|s| *s == Some(pair)) {
+        return true;
+    }
+    let selected = || OWNED.read().ok()?.as_ref().map(|ids| ids.contains(&pair));
+    if let Some(active) = selected() {
+        return active;
+    }
+    let _ = with_state(|_| Ok(()));
+    selected().unwrap_or(false)
 }
 
 fn check_records(records: &[Record]) -> Result<()> {
@@ -769,11 +801,14 @@ fn vendor_only(usages: &[(u8, u16)]) -> Vec<u8> {
 }
 
 fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
+    candidates_for(api, None)
+}
+fn candidates_for(api: &HidApi, binding: Option<Product>) -> Vec<&DeviceInfo> {
     let excluded: BTreeSet<_> = api
         .device_list()
         .filter(|c| {
             blocked(c)
-                || keychron::candidate(c)
+                || (keychron::candidate(c) && binding != Some((c.vendor_id(), c.product_id())))
                 || !matches!(c.bus_type(), hidapi::BusType::Usb)
                 || matches!(c.usage_page(), 0x0d | 0x84 | 0x85)
         })
@@ -783,11 +818,18 @@ fn candidates(api: &HidApi) -> Vec<&DeviceInfo> {
         .filter(|c| {
             let (vid, pid) = (c.vendor_id(), c.product_id());
             c.usage_page() >= 0xff00
-                && c.usage() != 0
+                && (c.usage() != 0
+                    || (binding == Some((vid, pid))
+                        && native::declares_collection(
+                            &super::engine::key((vid, pid)),
+                            (c.usage_page(), 0),
+                        )))
                 && !excluded.contains(&(vid, pid))
-                && (accepts_product(vid, pid)
-                    || profile_policy::shared((vid, pid))
-                        .is_some_and(|d| d.collection == (c.usage_page(), c.usage())))
+                && (binding == Some((vid, pid))
+                    || (binding.is_none()
+                        && (accepts_product(vid, pid)
+                            || profile_policy::shared((vid, pid))
+                                .is_some_and(|d| d.collection == (c.usage_page(), c.usage())))))
         })
         .collect()
 }
@@ -796,9 +838,9 @@ fn identity(c: &DeviceInfo) -> (u16, u16, u16, u16) {
     (c.vendor_id(), c.product_id(), c.usage_page(), c.usage())
 }
 
-fn list_candidates(api: &HidApi) -> Value {
+fn list_candidates(api: &HidApi, binding: Option<Product>) -> Value {
     let mut out = Vec::new();
-    let candidates = candidates(api);
+    let candidates = candidates_for(api, binding);
     let mut seen = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
     for c in &candidates {
@@ -846,9 +888,15 @@ fn open_report<'a>(api: &'a HidApi, layout: &Layout) -> Result<(&'a DeviceInfo, 
     if super::ignored(layout.vid, layout.pid) {
         return Err("设备已被忽略，请先在设置中恢复读取".into());
     }
-    let mut matches = candidates(api)
-        .into_iter()
-        .filter(|c| identity(c) == (layout.vid, layout.pid, layout.usage_page, layout.usage));
+    let mut matches = candidates_for(
+        api,
+        layout
+            .library_rule
+            .as_ref()
+            .map(|_| (layout.vid, layout.pid)),
+    )
+    .into_iter()
+    .filter(|c| identity(c) == (layout.vid, layout.pid, layout.usage_page, layout.usage));
     let c = matches
         .next()
         .ok_or("未找到对应的 USB 接口，请重新连接并查找设备")?;
@@ -1090,7 +1138,13 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             Ok(json!(p.decode_set("preview", &frames)?))
         }
         "list" => with_state(|s| Ok(json!(s.records))),
-        "candidates" => bounded(|api| Ok(list_candidates(api))),
+        "candidates" => {
+            let binding = data
+                .get("rule")
+                .map(|id| native::target(id.as_str().unwrap_or_default()))
+                .transpose()?;
+            bounded(move |api| Ok(list_candidates(api, binding)))
+        }
         "read" => {
             if data["confirm"] != true {
                 return Err("请先确认设备及读取协议".into());
@@ -1110,13 +1164,23 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             })?;
             let current = record.clone();
             let deadline = Instant::now() + Duration::from_millis(1650);
-            let d = bounded(move |api| read_one(api, &current, deadline, false))?;
+            let d = bounded(move |api| {
+                let _pause = current
+                    .profile
+                    .layout()
+                    .library_rule
+                    .as_ref()
+                    .map(|_| Sampling::start(current.profile.ids()))
+                    .transpose()?;
+                read_one(api, &current, deadline, false)
+            })?;
             with_state(|s| s.verify_read(&record, &d))?;
             Ok(json!(d))
         }
         "save" | "personalize" | "delete" | "toggle" => {
             let result = with_state(|s| {
                 let value = s.apply(action, &data, persist)?;
+                publish_overrides(&s.records);
                 catalog::reconcile(&s.records);
                 Ok(value)
             })?;

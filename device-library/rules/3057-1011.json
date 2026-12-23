@@ -1,0 +1,13 @@
+{
+  "driver": {
+    "canonical": "3057:1011",
+    "protocol": "Vaxee",
+    "type": "Mouse",
+    "wired": true
+  },
+  "name": "ZYGEN NP-01S V2 Wireless",
+  "product": "3057:1011",
+  "config": {
+    "icon": "mouse"
+  }
+}

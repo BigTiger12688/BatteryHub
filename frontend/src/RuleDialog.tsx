@@ -5,8 +5,12 @@ import { localizeMessage, t } from "./i18n"
 import { Feedback } from "./Feedback"
 import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
+import { SlidersHorizontal } from "lucide-react"
+import { libraryDraft } from "./libraryDraft"
+import type { Profile } from "./multiProfile"
 type Test = number[]
-type Frame = {
+export type Frame = {
+  exact?: boolean
   length: number
   percent: number
   mask: number
@@ -18,7 +22,20 @@ type Frame = {
   muted: Test[]
   invertLast?: boolean
 }
-type Template = { collection: string; request: number[]; frames: Frame[] }
+type Template = {
+  transport?: {
+    type: "input" | "feature"
+    id: number
+    length: number
+    shift: number
+    output?: number
+    chargeReport?: string
+    echoEnd?: number
+  }
+  collection: string
+  request: number[]
+  frames: Frame[]
+}
 type Settings = {
   reports: string[]
   transactions: number[]
@@ -31,7 +48,7 @@ type Settings = {
   rawMax: number | null
   chargingValue: number | null
 }
-type FileRule = { config: Settings; templates: Record<string, Template>; source: unknown }
+export type FileRule = { config: Settings; templates: Record<string, Template>; source: unknown }
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
 function Numeric({
   label,
@@ -288,7 +305,19 @@ export type NativeRule = {
   issue?: number
 }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
-export function RuleDialog({ rule, close, done }: { rule: NativeRule; close: () => void; done: () => void }) {
+export function RuleDialog({
+  rule,
+  close,
+  done,
+  advanced,
+}: {
+  rule: NativeRule
+  close: () => void
+  done: () => void
+  advanced: (p: Profile) => void
+}) {
+  const [choice, pick] = useState("")
+  const exact = /^[\dA-F]{4}:[\dA-F]{4}$/.test(rule.id)
   const [name, setName] = useState(rule.name)
   const [icon, setIcon] = useState(rule.icon ?? undefined)
   const [params, setParams] = useState<FileRule>()
@@ -362,6 +391,34 @@ export function RuleDialog({ rule, close, done }: { rule: NativeRule; close: () 
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
+              {exact && params && (
+                <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
+                  {params.config.reports.length > 1 && (
+                    <div className="flex-1 min-w-32">
+                      <RuleChoice
+                        label={t("电量报告")}
+                        value={choice || params.config.reports[0]}
+                        options={params.config.reports.map((k) => [k, k])}
+                        change={pick}
+                      />
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    isDisabled={busy || !name.trim()}
+                    onPress={() => {
+                      advanced(libraryDraft(rule, params, choice || params.config.reports[0], name.trim(), icon))
+                    }}
+                  >
+                    <SlidersHorizontal size={16} />
+                    {t("高级设置")}
+                  </Button>
+                  <p className="basis-full text-xs leading-5 text-muted">
+                    {t("保存为个人规则，试读并启用后生效。")}
+                  </p>
+                </div>
+              )}
               {params && <Parameters file={params} change={setParams} />}
             </form>
             <Feedback message={error} />

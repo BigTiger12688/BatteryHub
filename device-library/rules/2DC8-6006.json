@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Pro 2",
+  "product": "2DC8:6006",
+  "config": {
+    "icon": "gamepad"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "driver": {
+    "canonical": "3057:2002",
+    "protocol": "Vaxee",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "VAXEE 8K Wireless",
+  "product": "3057:2002",
+  "config": {
+    "icon": "mouse"
+  }
+}

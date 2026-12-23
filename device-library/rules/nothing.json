@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "nothing",
+  "name": "Nothing Ear",
+  "config": {
+    "icon": "headset"
+  }
+}

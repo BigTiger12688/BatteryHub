@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Ultimate 2.4G",
+  "product": "2DC8:3012",
+  "config": {
+    "icon": "gamepad"
+  }
+}

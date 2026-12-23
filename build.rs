@@ -1,3 +1,45 @@
+#[path = "scripts/library_files.rs"]
+mod files;
+fn prepare_library() -> std::io::Result<()> {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+    println!("cargo:rerun-if-changed=device-library");
+    println!("cargo:rerun-if-changed=scripts/library_files.rs");
+    let root = Path::new("device-library");
+    let paths = files::paths(root)?;
+    let bytes = files::assemble(root, &paths)?;
+    let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let rules = doc["rules"].as_array().unwrap();
+    assert!(bytes.len() <= 2 * 1024 * 1024 && rules.len() <= 2048);
+    for (r, path) in rules
+        .iter()
+        .zip(paths.iter().filter(|p| p.starts_with("rules/")))
+    {
+        let key = r["product"].as_str().or(r["id"].as_str()).unwrap();
+        assert_eq!(
+            path,
+            &format!("rules/{}.json", key.replace(':', "-").replace('*', "any"))
+        );
+    }
+    println!(
+        "cargo:rustc-env=BATTERYHUB_CATALOG_HASH={}",
+        files::digest(&bytes)
+    );
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("library.index"), paths.join("\n"))?;
+    let stage = out.ancestors().nth(3).unwrap().join("device-library");
+    fs::create_dir_all(stage.join("rules"))?;
+    for p in paths {
+        let dest = stage.join(&p);
+        let data = fs::read(root.join(p))?;
+        if fs::read(&dest).ok().as_ref() != Some(&data) {
+            fs::write(dest, data)?;
+        }
+    }
+    Ok(())
+}
 fn main() {
     assert_eq!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
@@ -24,5 +66,6 @@ fn main() {
             println!("cargo:rustc-env={name}={key}");
         }
     }
+    prepare_library().expect("invalid device library");
     tauri_build::build()
 }

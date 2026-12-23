@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "inzone",
+  "name": "Sony INZONE",
+  "config": {
+    "icon": "headset"
+  }
+}

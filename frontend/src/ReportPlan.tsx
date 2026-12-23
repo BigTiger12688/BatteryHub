@@ -316,7 +316,8 @@ function CommandFields({ value, change, channel, busy, slot }: {
   )
 }
 
-export function ReportPlan({ report, plan, prefix, change, parts, available, channel, busy }: {
+export function ReportPlan({ report, plan, prefix, change, parts, available, channel, busy, expanded }: {
+  expanded?:boolean
   report: Report
   plan: Plan
   prefix: string
@@ -341,7 +342,7 @@ export function ReportPlan({ report, plan, prefix, change, parts, available, cha
     }] }, prefix)
   }
   return (
-    <details className="min-w-0 text-sm">
+    <details open={expanded || undefined} className="min-w-0 text-sm">
       <summary className="cursor-pointer font-medium">
         {heading()}
         {(query || reports.some((r) => r.query)) && " · " + local("需授权", "需授權", "Approval required")}

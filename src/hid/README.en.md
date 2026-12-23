@@ -12,7 +12,7 @@ The Rust drivers in this directory are based on the [upstream device protocols a
 
 ### Why can the percentage differ from the vendor app?
 
-One receiver reported 75% and 65% at the same 3995 mV. The matching [library](../../device-library/library.json) curve yields about 74%. The [shared decision logic](../battery.rs) uses observations to confirm changes. See [development and diagnostics](../../docs/development.en.md).
+One receiver reported 75% and 65% at the same 3995 mV. The matching [library](../../device-library/rules/) curve yields about 74%. The [shared decision logic](../battery.rs) uses observations to confirm changes. See [development and diagnostics](../../docs/development.en.md).
 
 On unambiguous DA and compatible Compx status channels the [desktop app](power.rs) listens for valid replies. After about five seconds without a new sample, it checks the active endpoint separately. A responding receiver may report sleep and power-off identically. In that case the device can appear asleep for up to 30 minutes after its last reading. When the receiver disappears, subsequent scans confirm disconnection.
 

@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "KeychronMouse"
+  },
+  "name": "Keychron M3 mini",
+  "product": "3434:D036",
+  "config": {
+    "icon": "mouse"
+  }
+}

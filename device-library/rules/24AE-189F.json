@@ -1,0 +1,45 @@
+{
+  "adapter": "Rapoo",
+  "id": "24AE:189F",
+  "name": "Rapoo VT3SE",
+  "config": {
+    "reports": [
+      "VT"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "VT": {
+      "collection": "FF01:0001",
+      "request": [
+        0,
+        128,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        126
+      ],
+      "frames": [
+        {
+          "length": 3,
+          "percent": 2,
+          "when": [
+            [
+              0,
+              6
+            ],
+            [
+              1,
+              86
+            ]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

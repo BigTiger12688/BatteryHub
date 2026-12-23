@@ -300,13 +300,13 @@ impl Cache {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feed {
     Standard,
-    Lark,
+    Scheduled,
     Custom,
 }
 impl Feed {
     pub fn of(key: &str) -> Self {
-        if key.starts_with("lark:a2:") {
-            Self::Lark
+        if crate::hid::scheduled_key(key) {
+            Self::Scheduled
         } else if key.starts_with("custom:") {
             Self::Custom
         } else {
@@ -1444,7 +1444,7 @@ mod tests {
         ];
         m.receive(Feed::Standard, slow, now);
         assert_eq!(m.minimum(), Some(4));
-        m.receive(Feed::Lark, vec![row("lark:a2:a", 29)], now + 3);
+        m.receive(Feed::Scheduled, vec![row("lark:a2:a", 29)], now + 3);
         assert_eq!(m.minimum(), Some(4));
         m.receive(Feed::Standard, vec![], now + 7);
         assert_eq!(m.minimum(), Some(29));
@@ -1684,7 +1684,7 @@ mod tests {
     #[test]
     fn receiver_offline_reports_keep_only_the_last_real_reading() {
         for (feed, key, level) in [
-            (Feed::Lark, "lark:a2:rx", ""),
+            (Feed::Scheduled, "lark:a2:rx", ""),
             (Feed::Standard, "mouse", ""),
             (Feed::Custom, "custom:case", "Low"),
         ] {
@@ -1752,7 +1752,7 @@ mod tests {
         };
         let mut m = Monitor::from_dir(dir.clone()).unwrap();
         m.settings.record = true;
-        m.receive(Feed::Lark, vec![row.clone()], now);
+        m.receive(Feed::Scheduled, vec![row.clone()], now);
         save(&dir.join("known.json"), &vec![offline.clone()]).unwrap();
         let mut m = Monitor::from_dir(dir.clone()).unwrap();
         assert_eq!(m.devices[0].percent, 94);
@@ -1760,7 +1760,7 @@ mod tests {
             key: "lark:a2:two".into(),
             ..offline.clone()
         };
-        m.receive(Feed::Lark, vec![offline, other], now + 3);
+        m.receive(Feed::Scheduled, vec![offline, other], now + 3);
         assert_eq!(m.history.summary(&row, now + 3, 1).count, 1);
         m.clear(None);
         let m = Monitor::from_dir(dir.clone()).unwrap();

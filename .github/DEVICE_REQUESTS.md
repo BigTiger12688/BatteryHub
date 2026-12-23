@@ -116,11 +116,12 @@ cargo run --locked --example device_trial -- stage 123 profile.json feedback.md
 
 ```powershell
 cargo run --locked --example device_trial -- include 123 profile.json feedback.md REVIEW_SHA256
-git diff -- device-library/library.json
+git status --short -- device-library/
+git diff -- device-library/
 ```
 
-`include` 重新验证申请、配置、反馈和当前库，再与暂存文件逐字节核对。校验通过才替换本地[设备库源码](../device-library/library.json)。文件变更或日期改变后请重新暂存并审核。公开库只保存规则、申请编号、样本数及配置指纹。不要提交原始反馈或抓包。提交审核后的差异，再按[设备库更新流程](../docs/update.md)验证、离线签名和发布。SONiX 的候选补丁只添加匹配项，实测后还需更新版本、日期和中英文说明。
+`include` 重新验证申请、配置、反馈和当前库，再与暂存文件逐字节核对。校验通过才替换本地[设备库源码](../device-library/)。文件变更或日期改变后请重新暂存并审核。公开库只保存规则、申请编号、样本数及配置指纹。不要提交原始反馈或抓包。提交审核后的差异，再按[设备库更新流程](../docs/update.md)验证、离线签名和发布。SONiX 的候选补丁只添加匹配项，实测后还需更新版本、日期和中英文说明。
 
 Save the JSON block from the reply as `feedback.md`. Stage the original profile with the matching issue number. Each component needs two distinct levels and both states of each configured online, charging, full or mute flag. Check every mapped status. Offline and sleeping samples verify state only. Resolve any mismatches before continuing.
 
-Review the read-only purpose of every vendor command, all branches, reconnects and the owner's observations. The digest checks file consistency and cannot independently verify physical results. Replace `REVIEW_SHA256` with the full review digest printed by `stage`. The `include` command rebuilds the candidate, compares it with the staged file and updates only the local [library source](../device-library/library.json). Restage and review when the files or date change. Keep raw feedback and captures private. For a SONiX patch, update the version, date and bilingual notes after hardware testing. Inspect the diff, commit it and follow the [signed update procedure](../docs/update.en.md).
+Review the read-only purpose of every vendor command, all branches, reconnects and the owner's observations. The digest checks file consistency and cannot independently verify physical results. Replace `REVIEW_SHA256` with the full review digest printed by `stage`. The `include` command rebuilds the candidate, compares it with the staged file and updates only the local [library source](../device-library/). Restage and review when the files or date change. Keep raw feedback and captures private. For a SONiX patch, update the version, date and bilingual notes after hardware testing. Inspect the diff, commit it and follow the [signed update procedure](../docs/update.en.md).

@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "gamesir",
+  "name": "GameSir Cyclone Pro",
+  "config": {
+    "icon": "gamepad"
+  }
+}

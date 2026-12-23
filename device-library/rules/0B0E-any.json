@@ -1,0 +1,8 @@
+{
+  "adapter": "Vendor",
+  "id": "0B0E:*",
+  "name": "Jabra GNP",
+  "config": {
+    "icon": "headset"
+  }
+}

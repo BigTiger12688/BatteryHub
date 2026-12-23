@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:compx",
+  "name": "COMPX",
+  "config": {
+    "icon": "mouse"
+  }
+}

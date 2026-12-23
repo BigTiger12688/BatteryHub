@@ -1,0 +1,66 @@
+{
+  "driver": {
+    "family": "Rongyuan",
+    "receiver": false,
+    "type": "Vgn"
+  },
+  "name": "VGN Neon75",
+  "product": "3151:502F",
+  "config": {
+    "reports": [
+      "Rongyuan"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "Rongyuan": {
+      "collection": "FFFF:0002",
+      "request": [
+        0,
+        130,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        125
+      ],
+      "frames": [
+        {
+          "length": 3,
+          "percent": 2,
+          "when": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              130
+            ]
+          ],
+          "charging": [],
+          "mask": 255
+        },
+        {
+          "length": 2,
+          "percent": 1,
+          "when": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              1,
+              100
+            ]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

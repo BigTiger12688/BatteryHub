@@ -1,3 +1,4 @@
+import {document as deviceLibrary} from "./library.mjs"
 // Read one public issue as data. Never run issue text or copy free text into comments.
 import {execFileSync} from "node:child_process"
 import {readFileSync, writeFileSync} from "node:fs"
@@ -139,13 +140,14 @@ function nativeConflict(data,binding,kind) {
   return modelConflict(data,kind,generic ? null : binding.name)
 }
 
+let cachedRules
 function protocol(body) {
   const data = parse(body)
   const {key, vid, pid, layouts, bluetooth, incomplete} = data
   if (bluetooth) return {key:"",status:"bluetooth",drivers:[]}
   if (!key || !layouts.length) return {key,status:"needs-info",drivers:[]}
   if (data.ambiguous) return {key,status:"needs-review",drivers:[]}
-  const rules=JSON.parse(readFileSync("device-library/library.json","utf8")).rules
+  const rules = cachedRules ??= JSON.parse(deviceLibrary()).rules
   const profileStatus = libraryStatus(data,rules)
   const {kind,...result} = JSON.parse(execFileSync("target/debug/examples/device_request.exe",[],{
     input:JSON.stringify({vid,pid,layouts}),encoding:"utf8",timeout:10000
@@ -184,7 +186,12 @@ export function candidatePatch(body) {
   const id=key.split(":").map(v=>"0x"+v).join(", ")
   const driver=drivers[0]
   const {iface,page,sizes}=parse(body).layouts.find(c=>candidate(driver,c))
-  const file=driver==="SONiX" ? "device-library/library.json" : "src/hid/receivers.rs"
+  if(driver==="SONiX"){
+    const path="device-library/rules/"+key.replace(":","-")+".json"
+    const row=JSON.stringify({driver:{interface:iface,type:"Sonix"},name:"SONiX",product:key,config:{icon:"keyboard"}},null,2).split("\n")
+    return ["--- /dev/null","+++ b/"+path,"@@ -0,0 +1,"+row.length+" @@",...row.map(line=>"+"+line),""].join("\n")
+  }
+  const file="src/hid/receivers.rs"
   const lines=readFileSync(file,"utf8").split(/\r?\n/)
   const diff=["--- a/"+file,"+++ b/"+file]
   let added=0
@@ -196,12 +203,7 @@ export function candidatePatch(body) {
       ...lines.slice(at-3,at).map(x=>" "+x),...extra.map(x=>"+"+x),...lines.slice(at,at+3).map(x=>" "+x))
     added+=extra.length
   }
-  if (driver==="SONiX") {
-    const row = {driver:{interface:iface,type:"Sonix"},name:"SONiX",product:key}
-    const anchor = lines.find(line=>line.includes('"product":') && JSON.parse(line.trim().replace(/,$/,"")).product>key)
-    if (!anchor) throw Error("Check library insertion point")
-    before(anchor,["    "+JSON.stringify(row)+","])
-  } else {
+  {
     before("            | (0x38A6, 1)",["            | ("+id+")"])
     before("        (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2))",[
       "        ("+id+", (0x"+page.toString(16).toUpperCase()+", 2))",

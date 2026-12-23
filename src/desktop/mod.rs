@@ -200,7 +200,7 @@ fn poller(app: AppHandle, feed: Feed) {
             }
             let query = match feed {
                 Feed::Standard => batteryhub::scan_slow,
-                Feed::Lark => batteryhub::hid::poll_lark,
+                Feed::Scheduled => batteryhub::hid::poll_scheduled,
                 Feed::Custom => batteryhub::hid::custom::poll,
             };
             let result = std::panic::catch_unwind(query);
@@ -230,7 +230,7 @@ fn poller(app: AppHandle, feed: Feed) {
                     };
                     Instant::now() + Duration::from_secs(seconds)
                 }
-                Feed::Lark => start + batteryhub::hid::receiver_interval(),
+                Feed::Scheduled => start + batteryhub::hid::receiver_interval(),
                 Feed::Custom => batteryhub::hid::custom::next_due(start + Duration::from_secs(3)),
             };
         }
@@ -825,7 +825,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
-                for feed in [Feed::Lark, Feed::Custom, Feed::Standard] {
+                for feed in [Feed::Scheduled, Feed::Custom, Feed::Standard] {
                     poller(handle.clone(), feed)
                 }
                 updates::schedule(handle.clone());

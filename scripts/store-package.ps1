@@ -35,6 +35,7 @@ try {
     $stage = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'stage')
     $assets = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'Assets')
     Copy-Item -LiteralPath "target/$target/release/BatteryHub.exe",'LICENSE' -Destination $stage.FullName
+    & "$PSScriptRoot/stage-library.ps1" -Bundle $stage.FullName
     [xml]$manifest = Get-Content -Raw store/AppxManifest.xml
     $manifest.Package.Identity.Version = $storeVersion
     # Rust's translation table has English keys, a separate zh-CN source and locale=value columns.

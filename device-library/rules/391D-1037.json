@@ -1,0 +1,72 @@
+{
+  "driver": {
+    "family": "LdMs",
+    "receiver": false,
+    "type": "Vgn"
+  },
+  "name": "Falcon3 Extreme+",
+  "product": "391D:1037",
+  "config": {
+    "reports": [
+      "LdMs"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "LdMs": {
+      "collection": "FFA0:0002",
+      "frames": [
+        {
+          "charging": [],
+          "length": 4,
+          "mask": 255,
+          "percent": 3,
+          "when": [
+            [
+              0,
+              160
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              2,
+              37
+            ]
+          ]
+        },
+        {
+          "charging": [
+            [
+              2,
+              0
+            ],
+            [
+              3,
+              0
+            ]
+          ],
+          "length": 9,
+          "mask": 255,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              160
+            ],
+            [
+              1,
+              80
+            ]
+          ]
+        }
+      ],
+      "request": [
+        160,
+        2,
+        37
+      ]
+    }
+  }
+}

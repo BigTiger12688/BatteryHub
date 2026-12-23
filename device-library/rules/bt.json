@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "bt",
+  "name": "Windows Bluetooth",
+  "config": {
+    "icon": "battery"
+  }
+}

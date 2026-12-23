@@ -10,10 +10,10 @@ use std::{
 
 type Pair = (u16, u16);
 type Index = BTreeMap<Pair, Arc<Binding>>;
-pub(super) type Curves = BTreeMap<String, [u16; 21]>;
+
 pub(super) type Protocols = BTreeMap<String, Wire>;
 
-fn pair(s: &str) -> Option<Pair> {
+pub(super) fn pair(s: &str) -> Option<Pair> {
     let (a, b) = s.split_once(':')?;
     let p = (
         u16::from_str_radix(a, 16).ok()?,
@@ -59,7 +59,9 @@ pub(super) struct Binding {
     pub name: String,
     pub driver: Driver,
     #[serde(default)]
-    pub curve: Option<String>,
+    pub curve: Option<[u16; 21]>,
+    #[serde(default)]
+    pub templates: Protocols,
     #[serde(default, deserialize_with = "read_power")]
     power: Arc<Profile>,
 }
@@ -67,13 +69,15 @@ fn read_power<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Profile>, D::Error>
     Profile::deserialize(d).map(Arc::new)
 }
 impl Binding {
-    pub(super) fn resolve(&mut self, curves: &Curves) -> Result<(), String> {
+    pub(super) fn resolve(&mut self) -> Result<(), String> {
         if !self.power.valid() {
             return Err(format!("设备库电量参数无效 {}", self.product));
         }
-        if let Some(name) = &self.curve {
-            Arc::make_mut(&mut self.power).discharge =
-                Some(*curves.get(name).ok_or("设备库缺少电压曲线")?);
+        if let Some(values) = self.curve {
+            if values[0] < 500 || values[20] > 20000 || !values.windows(2).all(|w| w[0] < w[1]) {
+                return Err("设备库电压曲线不匹配".into());
+            }
+            Arc::make_mut(&mut self.power).discharge = Some(values);
         }
         Ok(())
     }
@@ -104,10 +108,27 @@ fn pair_text<S: serde::Serializer>(pair: &Pair, s: S) -> Result<S::Ok, S::Error>
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Wire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<Transport>,
     #[serde(deserialize_with = "hex_pair", serialize_with = "pair_text")]
     pub collection: Pair,
     pub request: Vec<u8>,
     pub frames: Vec<Frame>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Transport {
+    #[serde(rename = "type")]
+    mode: String,
+    id: u8,
+    length: u16,
+    shift: u8,
+    #[serde(default)]
+    output: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    echo_end: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    charge_report: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -165,7 +186,17 @@ impl Frame {
                         })
                 })
     }
+    pub fn raw(&self, r: &[u8]) -> Option<u8> {
+        Some(*r.get(self.percent as usize)? & self.mask)
+    }
+    pub fn accepts(&self, r: &[u8]) -> bool {
+        self.checked(r).is_some()
+    }
     pub fn decode(&self, r: &[u8]) -> Option<Reading> {
+        self.checked(r)?;
+        self.fields(r)
+    }
+    fn checked(&self, r: &[u8]) -> Option<()> {
         let n = self.length as usize;
         let bytes = r.get(..n)?;
         let sum = |b: &[u8]| b.iter().copied().fold(0u8, u8::wrapping_add);
@@ -179,7 +210,7 @@ impl Frame {
         {
             return None;
         }
-        self.fields(r)
+        Some(())
     }
     pub fn fields(&self, r: &[u8]) -> Option<Reading> {
         let charging =
@@ -187,7 +218,7 @@ impl Frame {
                 && self.charging.iter().enumerate().all(|(i, t)| {
                     t.matches(r) != (self.invert_last && i + 1 == self.charging.len())
                 });
-        let mut value = Reading::new(*r.get(self.percent as usize)? & self.mask, charging)?;
+        let mut value = Reading::new(self.raw(r)?, charging)?;
         if let Some([h, l]) = self.voltage {
             let mv = u16::from_be_bytes([*r.get(h as usize)?, *r.get(l as usize)?]);
             if mv != 0 && self.millivolts.is_some_and(|[a, b]| !(a..=b).contains(&mv)) {
@@ -221,8 +252,9 @@ impl Wire {
     pub fn compatible(&self, base: &Self) -> bool {
         self.request == base.request && self.same_layout(base)
     }
-    fn same_layout(&self, base: &Self) -> bool {
-        self.collection == base.collection
+    pub(super) fn same_layout(&self, base: &Self) -> bool {
+        self.transport == base.transport
+            && self.collection == base.collection
             && self.request.len() == base.request.len()
             && self.request.first() == base.request.first()
             && self.frames.len() == base.frames.len()
@@ -242,31 +274,24 @@ impl Wire {
 
 #[derive(Deserialize)]
 struct Embedded {
-    curves: Curves,
-    protocols: Protocols,
     rules: Vec<serde_json::Value>,
 }
 // Independent of the update cache and profile preferences. Looking up a
 // product must work during validation, discovery, and offline CLI scans.
-static BASE: LazyLock<(Index, Protocols, Curves)> = LazyLock::new(|| {
-    let doc: Embedded = serde_json::from_slice(include_bytes!("../../device-library/library.json"))
-        .expect("embedded library");
+static BASE: LazyLock<Index> = LazyLock::new(|| {
+    let doc: Embedded =
+        serde_json::from_slice(crate::library_files::bundled()).expect("embedded library");
     let mut index = Index::new();
     for row in doc.rules.into_iter().filter(|r| r.get("driver").is_some()) {
         let mut b: Binding = serde_json::from_value(row).expect("embedded binding");
-        b.resolve(&doc.curves).expect("embedded calibration");
+        b.resolve().expect("embedded calibration");
         assert!(
             index
                 .insert(b.ids().expect("hardware ID"), Arc::new(b))
                 .is_none()
         );
     }
-    assert!(
-        doc.curves
-            .values()
-            .all(|c| c.windows(2).all(|w| w[0] < w[1]))
-    );
-    (index, doc.protocols, doc.curves)
+    index
 });
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
@@ -295,61 +320,38 @@ pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
         .read()
         .ok()
         .and_then(|e| e.get(&(v, p)).cloned())
-        .or_else(|| BASE.0.get(&(v, p)).cloned())
+        .or_else(|| BASE.get(&(v, p)).cloned())
 }
 pub(super) fn sonix_vendor(vid: u16) -> bool {
-    BASE.0
-        .range((vid, 0)..=(vid, u16::MAX))
+    BASE.range((vid, 0)..=(vid, u16::MAX))
         .any(|(_, b)| matches!(b.driver, Driver::Sonix { .. }))
 }
 
 // Signed extensions may add IDs to an existing supplier/engine combination.
 // The shipped command bytes, identity merges and polling routes are pinned.
-pub(super) fn validate(
-    index: &Index,
-    protocols: &Protocols,
-    curves: &Curves,
-) -> Result<(), String> {
-    if index.is_empty() && protocols.is_empty() && curves.is_empty() {
+pub(super) fn validate(index: &Index) -> Result<(), String> {
+    if index.is_empty() {
         return Ok(());
     }
-    if curves.len() > 128
-        || curves.iter().any(|(k, c)| {
-            k.is_empty()
-                || k.len() > 64
-                || c[0] < 500
-                || c[20] > 20000
-                || !c.windows(2).all(|w| w[0] < w[1])
-        })
-        || !BASE.2.keys().all(|k| curves.contains_key(k))
-        || protocols.len() != BASE.1.len()
-        || !BASE
-            .1
-            .iter()
-            .all(|(k, w)| protocols.get(k).is_some_and(|p| p.same_layout(w)))
-        || !BASE
-            .0
-            .iter()
-            .all(|(p, b)| index.get(p).is_some_and(|n| n.driver == b.driver))
+    if !BASE
+        .iter()
+        .all(|(p, b)| index.get(p).is_some_and(|n| n.driver == b.driver))
     {
         return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
     }
     for (&(v, p), b) in index {
-        if let Some(curve) = &b.curve
-            && BASE.2.contains_key(curve)
+        if b.curve.is_some()
             && !BASE
-                .0
                 .range((v, 0)..=(v, u16::MAX))
-                .any(|(_, old)| old.curve == b.curve && old.engine() == b.engine())
+                .any(|(_, old)| old.curve.is_some() && old.engine() == b.engine())
         {
             return Err(format!("设备库电压曲线不匹配 {}", b.product));
         }
-        if BASE.0.contains_key(&(v, p)) {
+        if BASE.contains_key(&(v, p)) {
             continue;
         }
         let supported =
-            BASE.0
-                .range((v, 0)..=(v, u16::MAX))
+            BASE.range((v, 0)..=(v, u16::MAX))
                 .any(|(_, other)| match (b.driver, other.driver) {
                     (
                         Driver::Mouse {
@@ -387,8 +389,8 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
 // These are driver entry points, not proof that a collection can be read.
 pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
     use super::{
-        boards, controllers, dareu, gaming, headsets, keyboards, keychron, lark, logitech, mice,
-        playstation, rapoo, receivers, shared, sound_pad, special, vendor, vgn,
+        boards, controllers, dareu, gaming, headsets, keyboards, keychron, logitech, mice,
+        playstation, rapoo, receivers, scheduled, shared, sound_pad, special, vendor, vgn,
     };
     let targets = [
         ("Vgn", vgn::model(v, p).is_some()),
@@ -411,7 +413,7 @@ pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
         ("Special", special::matched(v, p)),
         ("Rapoo", rapoo::matched(v, p)),
         ("Dareu", dareu::matched(v, p)),
-        ("Lark", lark::reserved(v, p)),
+        ("Scheduled", scheduled::reserved(v, p)),
     ];
     targets
         .iter()
@@ -427,7 +429,7 @@ fn request_triage_never_confirms_a_binding_from_a_generic_keyboard_collection() 
         usage: 6,
         sizes: (9, 2, 0),
     };
-    for &(vid, pid) in BASE.0.keys() {
+    for &(vid, pid) in BASE.keys() {
         let (status, drivers) = super::request_match(vid, pid, std::slice::from_ref(&keyboard));
         assert!(drivers.is_empty());
         if polling_routes(vid, pid).len() > 1 {
@@ -448,7 +450,7 @@ fn request_triage_never_confirms_a_binding_from_a_generic_keyboard_collection() 
 // family can otherwise hide an unrelated binding before poll() sees its interface.
 #[test]
 fn bundled_bindings_have_a_reviewed_polling_route() {
-    for (&(v, p), binding) in &BASE.0 {
+    for (&(v, p), binding) in BASE.iter() {
         let hits = polling_routes(v, p);
         let expected = match binding.driver {
             Driver::Vgn { .. } => "Vgn",

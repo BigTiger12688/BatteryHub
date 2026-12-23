@@ -1,0 +1,55 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1B06",
+  "name": "ROG Falchion RX Low Profile",
+  "config": {
+    "icon": "keyboard",
+    "reports": [
+      "OmniKeyboard2_11x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Falchion RX Low Profile",
+      "kind": "keyboard",
+      "canonical": "1B06",
+      "report": 2,
+      "interface": 2,
+      "scale": 1,
+      "template": "OmniKeyboard2_11x1"
+    }
+  ],
+  "templates": {
+    "OmniKeyboard2_11x1": {
+      "collection": "FF00:0001",
+      "request": [
+        2,
+        18,
+        1
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "charging": [
+            [
+              8,
+              1
+            ]
+          ],
+          "percent": 10,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

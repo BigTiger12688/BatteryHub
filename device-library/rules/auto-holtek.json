@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:holtek",
+  "name": "HOLTEK",
+  "config": {
+    "icon": "mouse"
+  }
+}

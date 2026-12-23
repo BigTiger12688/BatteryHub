@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Ultimate 2 Wireless",
+  "product": "2DC8:6013",
+  "config": {
+    "icon": "gamepad"
+  }
+}

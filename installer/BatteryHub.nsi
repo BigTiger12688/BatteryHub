@@ -312,6 +312,36 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!include "..\dist\${BUNDLE}-library.nsh"
+!macro verify_dir base rel fail
+  StrCpy $0 "${base}\${rel}"
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r1 ?e'
+  Pop $2
+  ${If} $1 == -1
+    ${If} $2 != 2
+    ${AndIf} $2 != 3
+      Goto ${fail}
+    ${EndIf}
+  ${Else}
+    IntOp $1 $1 & 0x410
+    ${If} $1 != 0x10
+      Goto ${fail}
+    ${EndIf}
+  ${EndIf}
+!macroend
+!macro verify_library base fail
+  !insertmacro verify_dir "${base}" "device-library" ${fail}
+  !insertmacro verify_dir "${base}" "device-library\rules" ${fail}
+!macroend
+!macro cleanup_library base
+  !insertmacro verify_library "${base}" keep_library
+  !insertmacro remove_library_files "${base}"
+  RMDir "${base}\device-library\rules"
+  RMDir "${base}\device-library"
+  keep_library:
+  ClearErrors
+!macroend
+
 Section "BatteryHub" SecApp
   ; Perform the same preflight for silent and interactive installs, before
   ; closing the monitor or changing any files, shortcuts or registry values.
@@ -331,6 +361,8 @@ Section "BatteryHub" SecApp
     StrCpy $3 1
   ${EndIf}
   !insertmacro check_payload "BatteryHub.exe"
+  !insertmacro verify_library "$INSTDIR" conflict
+  !insertmacro check_library
   !insertmacro check_payload "LICENSE"
   !insertmacro check_payload "README.md"
   !insertmacro check_payload "USBPcap-source.zip"
@@ -345,6 +377,9 @@ Section "BatteryHub" SecApp
   ClearErrors
   SetOutPath "$INSTDIR"
   File "..\dist\${BUNDLE}\BatteryHub.exe"
+  SetOutPath "$INSTDIR\device-library"
+  File /r "..\dist\${BUNDLE}\device-library\*.*"
+  SetOutPath "$INSTDIR"
   File "..\LICENSE"
   File "..\README.md"
   File "..\third_party\usbpcap\USBPcap-source.zip"
@@ -406,6 +441,7 @@ Section "BatteryHub" SecApp
   ${If} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub-Rust"
   ${AndIf} $OldPath != $INSTDIR
   ${AndIf} ${FileExists} "$OldPath\Uninstall-BatteryHub-Rust.exe"
+    !insertmacro cleanup_library "$OldPath"
     Delete "$OldPath\BatteryHub.exe"
     Delete "$OldPath\Uninstall-BatteryHub-Rust.exe"
     Delete "$OldPath\LICENSE"
@@ -456,6 +492,8 @@ Function un.delete_user_data
   Delete "$R0\known.json"
   Delete "$R0\status.json"
   Delete "$R0\profiles.json"
+  Delete "$R0\device-library.bin"
+  Delete "$R0\library-overrides.json"
   Delete "$R0\official-disabled.json"
   Delete "$R0\pending-device.json"
   Delete "$R0\hid-families.tsv"
@@ -550,6 +588,7 @@ Section "Uninstall"
   Delete "$INSTDIR\USBPcap-source.zip"
   Delete "$INSTDIR\USBPcap-NOTICE.txt"
   IfErrors remove_failed
+  !insertmacro cleanup_library "$INSTDIR"
   Delete "$INSTDIR\Uninstall-BatteryHub.exe"
   IfErrors remove_failed
   ReadRegStr $1 HKCU "${ARP}" "InstallLocation"

@@ -133,6 +133,9 @@ impl Layout {
     }
 
     pub(super) fn shared_input(&self) -> Option<&'static profile_policy::SharedInput> {
+        if self.library_rule.is_some() {
+            return None;
+        }
         let driver = profile_policy::shared((self.vid, self.pid))?;
         let q = self.query.as_ref()?;
         ((self.usage_page, self.usage) == driver.collection
@@ -143,7 +146,7 @@ impl Layout {
                 .iter()
                 .take(driver.prefix.len())
                 .all(|&m| m == 255)
-            && self.prefix.starts_with(driver.prefix)
+            && self.prefix.starts_with(&driver.prefix)
             && q.sequence.is_none()
             && q.branch.is_none()
             && q.stream.is_none()
@@ -881,6 +884,35 @@ mod tests {
             Instant::now() + Duration::from_secs(1),
             || true,
         )
+    }
+    #[test]
+    fn library_override_uses_the_personal_query_and_parts_without_touching_hardware() {
+        let mut doc = queried();
+        let source = &mut doc["source"];
+        source["libraryRule"] = json!("3434:D030");
+        source["vid"] = json!(0x3434);
+        source["pid"] = json!(0xd030);
+        source["query"]["bytes"][1] = json!(67);
+        source["reports"][0]["query"]["bytes"][1] = json!(67);
+        source["batteries"][0]["name"] = json!("Desk");
+        let rule = profile(&doc.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([status(), reply()]),
+            ..Default::default()
+        };
+        let read = run(&rule, &mut io).unwrap();
+        assert_eq!(io.sends, vec![vec![7, 67, 0, 0]]);
+        assert_eq!(read.batteries[0].name, "Desk");
+        assert_eq!(read.batteries[1].percent, 33);
+        let mut state = State::default();
+        state
+            .apply("save", &json!({"profile":doc,"confirmQuery":true}), |_| {
+                Ok(())
+            })
+            .unwrap();
+        assert!(!state.records[0].enabled);
+        doc["source"]["pid"] = json!(1);
+        assert!(parse_profile(&json!({"profile":doc})).is_err());
     }
     #[test]
     fn one_query_matches_out_of_order_duplicates_and_ignores_unrelated_reports() {

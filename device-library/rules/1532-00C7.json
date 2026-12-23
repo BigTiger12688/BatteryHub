@@ -1,0 +1,93 @@
+{
+  "driver": {
+    "type": "RazerMouse"
+  },
+  "name": "Razer",
+  "product": "1532:00C7",
+  "config": {
+    "transactions": [31, 63, 255, 8, 159],
+    "rawMax": 255,
+    "chargingValue": 1,
+    "icon": "mouse",
+    "reports": [
+      "Level",
+      "Charge",
+      "Pairing"
+    ]
+  },
+  "templates": {
+    "Level": {
+      "collection": "0000:0000",
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 91,
+        "shift": 0,
+        "output": 91,
+        "echoEnd": 9,
+        "chargeReport": "Charge"
+      },
+      "request": [0, 0, 31, 0, 0, 0, 2, 7, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 133, 0],
+      "frames": [
+        {
+          "length": 91,
+          "percent": 10,
+          "when": [
+            [1, 2]
+          ],
+          "mask": 255,
+          "charging": [],
+          "exact": true
+        }
+      ]
+    },
+    "Charge": {
+      "collection": "0000:0000",
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 91,
+        "shift": 0,
+        "output": 91,
+        "echoEnd": 9
+      },
+      "request": [0, 0, 31, 0, 0, 0, 2, 7, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 129, 0],
+      "frames": [
+        {
+          "length": 91,
+          "percent": 10,
+          "when": [
+            [1, 2]
+          ],
+          "mask": 255,
+          "charging": [],
+          "exact": true
+        }
+      ]
+    },
+    "Pairing": {
+      "collection": "0000:0000",
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 91,
+        "shift": 0,
+        "output": 91,
+        "echoEnd": 9
+      },
+      "request": [0, 0, 31, 0, 0, 0, 49, 0, 191, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 158, 0],
+      "frames": [
+        {
+          "length": 91,
+          "percent": 9,
+          "when": [
+            [1, 2]
+          ],
+          "mask": 255,
+          "charging": [],
+          "exact": true
+        }
+      ]
+    }
+  }
+}

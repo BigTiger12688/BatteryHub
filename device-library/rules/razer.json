@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "razer",
+  "name": "Razer Kraken V3 Pro",
+  "config": {
+    "icon": "headset"
+  }
+}

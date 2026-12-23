@@ -179,6 +179,7 @@ pub mod alerts;
 pub mod assist;
 pub mod hid;
 pub mod history;
+pub mod library_files;
 pub mod update;
 pub mod windows_devices;
 
@@ -381,7 +382,7 @@ fn collect(all: bool) -> Vec<Device> {
     let hid = std::thread::spawn(hid::scan);
     let mut devices = windows_devices::scan();
     if all {
-        devices.extend(crate::hid::poll_lark());
+        devices.extend(crate::hid::poll_scheduled());
         devices.extend(crate::hid::custom::poll());
     }
     devices.extend(hid.join().unwrap_or_default());

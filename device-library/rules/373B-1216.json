@@ -1,0 +1,14 @@
+{
+  "driver": {
+    "canonical": "373B:1216",
+    "protocol": "BitMouse",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "ATK / VXE NK mouse",
+  "product": "373B:1216",
+  "shared": "BitMouse",
+  "config": {
+    "icon": "mouse"
+  }
+}

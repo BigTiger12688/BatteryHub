@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Ultimate 3-mode",
+  "product": "2DC8:202F",
+  "config": {
+    "icon": "gamepad"
+  }
+}

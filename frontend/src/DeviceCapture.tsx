@@ -18,14 +18,11 @@ function channel(e: Channel) {
     " · ",
   )
 }
-function header(p: Packet) {
-  return [
-    p.ms + " ms",
-    p.interface === 255 ? "HID" : "IF " + p.interface,
-    p.incoming ? "USB → PC" : "PC → USB",
-    p.kind,
-  ].join(" · ")
+function packetInfo(p: Packet) {
+  return [p.ms + " ms", p.interface === 255 ? "HID" : "IF " + p.interface].join(" · ")
 }
+const direction = (p: Packet) => (p.incoming ? "USB → PC" : "PC → USB")
+const header = (p: Packet) => [packetInfo(p), direction(p), p.kind].join(" · ")
 function parse(text: string) {
   const s = text.trim().replace(/\s/g, "")
   if (!/^(?:[0-9a-f]{2})+$/i.test(s)) return []
@@ -269,12 +266,21 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
               follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
             }}
             dir="ltr"
-            className="space-y-2 select-text rounded-xl bg-surface-secondary p-2 h-[min(34vh,360px)] overflow-y-auto shrink-0"
+            className="usb-trace space-y-2 select-text rounded-xl bg-surface-secondary p-2 h-[min(34vh,360px)] overflow-y-auto shrink-0"
           >
             {packets.map((p, i) => (
-              <li key={count - packets.length + i} className="p-1.5 min-w-0">
+              <li
+                key={count - packets.length + i}
+                data-flow={p.incoming ? "in" : "out"}
+                className="usb-packet min-w-0"
+              >
                 <div className="flex gap-2 items-center justify-between text-xs text-muted">
-                  #{count - packets.length + i + 1} · {header(p)}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <strong className="usb-direction">{direction(p)}</strong>
+                    <span className="tabular-nums">
+                      #{count - packets.length + i + 1} · {packetInfo(p)} · {p.kind}
+                    </span>
+                  </div>
                   {!p.incoming && (
                     <Button
                       variant="ghost"

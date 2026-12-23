@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:nuphy",
+  "name": "NUPHY",
+  "config": {
+    "icon": "keyboard"
+  }
+}

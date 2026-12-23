@@ -5,7 +5,7 @@ use super::*;
 use crate::hid::{engine, models};
 use std::sync::Arc;
 
-const BUNDLED: &[u8] = include_bytes!("../../../device-library/library.json");
+use crate::library_files::bundled;
 const PREFERENCES: &str = "official-disabled.json";
 
 #[derive(Deserialize)]
@@ -17,10 +17,6 @@ struct Document {
     updated: Option<String>,
     #[serde(default)]
     changes: Option<Changes>,
-    #[serde(default)]
-    protocols: models::Protocols,
-    #[serde(default)]
-    curves: models::Curves,
     rules: Vec<Entry>,
 }
 
@@ -82,7 +78,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
         return Err("设备库更新说明无效".into());
     }
     let mut details = Details {
-        meta: json!({"version":doc.version,"updated":doc.updated,"changes":doc.changes,"bundled":bytes==BUNDLED,"protocols":doc.protocols.len()}),
+        meta: json!({"version":doc.version,"updated":doc.updated,"changes":doc.changes,"bundled":bytes==bundled()}),
         ..Default::default()
     };
     let mut rules = Vec::new();
@@ -91,7 +87,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     let mut snapshot = engine::Snapshot::default();
     for row in doc.rules {
         let mut rule = match row {
-            Entry::Adapter(a) => {
+            Entry::Adapter(mut a) => {
+                snapshot.register(&a.id, std::mem::take(&mut a.templates));
                 snapshot.insert(&a.id, a.config.clone(), a.shared.clone())?;
                 snapshot.adapters.insert(a.id.clone(), *a);
                 continue;
@@ -99,7 +96,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
             Entry::Binding(b) => {
                 let mut b = *b;
                 snapshot.insert(&b.product, b.config.clone(), b.shared.clone())?;
-                b.resolve(&doc.curves)?;
+                snapshot.register(&b.product, std::mem::take(&mut b.templates));
+                b.resolve()?;
                 if !valid_label(&b.name, 128)
                     || details.models.insert(b.ids()?, Arc::new(b)).is_some()
                 {
@@ -110,7 +108,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
             Entry::Profile(r) => *r,
         };
         rule.profile.validate()?;
-        if rule.profile.layout().shared_input().is_some() {
+        if rule.profile.layout().library_rule.is_some()
+            || rule.profile.layout().shared_input().is_some()
+        {
             return Err("设备已有专用驱动".into());
         }
         if let Some(review) = &rule.review {
@@ -144,8 +144,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     {
         return Err("设备库目标冲突".into());
     }
-    models::validate(&details.models, &doc.protocols, &doc.curves)?;
-    snapshot.protocols = doc.protocols;
+    models::validate(&details.models)?;
+    details.meta["protocols"] = json!(snapshot.protocols.len());
     if (!snapshot.configs.is_empty() || !details.models.is_empty()) && !snapshot.check() {
         return Err("设备库配置与接口不匹配".into());
     }
@@ -183,7 +183,7 @@ impl Catalog {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
             Err(e) => return Err(e.to_string()),
         };
-        let (rules, details) = parse(BUNDLED)?;
+        let (rules, details) = parse(bundled())?;
         Ok(Self {
             rules,
             details,
@@ -235,6 +235,7 @@ pub fn activate_library(bytes: &[u8]) -> Result<usize> {
             models::activate(&details.models, &owned);
             engine::install(details.snapshot.clone());
             lib.details = details;
+            native::invalidate();
             lib.rules = parsed;
             lib.sessions.clear();
             lib.cache.clear();
@@ -312,6 +313,7 @@ pub(super) fn toggle(data: &Value) -> Result<Value> {
         }
         atomic_write(PREFERENCES, &bytes)?;
         lib.disabled = disabled;
+        native::invalidate();
         lib.cache.remove(id);
         lib.attempted.remove(id);
         lib.sessions.remove(id);
@@ -521,18 +523,28 @@ mod tests {
     }
     #[test]
     fn signed_extensions_cannot_retarget_or_remove_native_bindings() {
-        let mut d: Value = serde_json::from_slice(BUNDLED).unwrap();
-        let n = validate_snapshot(BUNDLED).unwrap();
+        let mut d: Value = serde_json::from_slice(bundled()).unwrap();
+        let n = validate_snapshot(bundled()).unwrap();
         assert!(n >= 671);
         assert!(validate_snapshot(&doc(json!([]))).is_err());
         let mut damaged = d.clone();
         damaged["rules"].as_array_mut().unwrap().remove(0);
         assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
         let mut damaged = d.clone();
-        damaged["curves"]["vgnHub"][0] = json!(4200);
+        damaged["rules"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["curve"].is_array())
+            .unwrap()["curve"][0] = json!(4200);
         assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
         let mut damaged = d.clone();
-        damaged["protocols"]["King"]["request"][0] = json!(0);
+        damaged["rules"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|r| r["templates"]["King"].is_object())
+            .unwrap()["templates"]["King"]["request"][0] = json!(0);
         assert!(validate_snapshot(&serde_json::to_vec(&damaged).unwrap()).is_err());
         let rows = d["rules"].as_array_mut().unwrap();
         rows.push(
@@ -548,24 +560,52 @@ mod tests {
 
     #[test]
     fn signed_library_updates_decoder_fields_with_bounds_checks() {
-        let mut doc: Value = serde_json::from_slice(BUNDLED).unwrap();
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
         let validate = |d: &Value| validate_snapshot(&serde_json::to_vec(d).unwrap());
-        doc["protocols"]["QMK"]["frames"][0]["percent"] = json!(5);
+        let i = doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|r| r["templates"]["QMK"].is_object())
+            .unwrap();
+        doc["rules"][i]["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         assert_eq!(
             validate(&doc).unwrap(),
             doc["rules"].as_array().unwrap().len()
         );
-        doc["protocols"]["QMK"]["frames"][0]["mask"] = json!(0);
+        let (_, details) = parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let id = doc["rules"][i]["id"]
+            .as_str()
+            .or(doc["rules"][i]["product"].as_str())
+            .unwrap();
+        let same = details
+            .snapshot
+            .per_device
+            .iter()
+            .find(|(k, w)| k.as_str() != id && w.contains_key("QMK"))
+            .unwrap();
+        assert_eq!(
+            details.snapshot.wire(id, "QMK").unwrap().frames[0].percent,
+            5
+        );
+        assert_eq!(same.1["QMK"].frames[0].percent, 1);
+        doc["rules"][i]["templates"]["QMK"]["frames"][0]["mask"] = json!(0);
         assert!(validate(&doc).is_err());
-        doc["protocols"]["QMK"]["frames"][0]["mask"] = json!(255);
-        doc["protocols"]["QMK"]["collection"] = json!("FF00:0001");
+        doc["rules"][i]["templates"]["QMK"]["frames"][0]["mask"] = json!(255);
+        doc["rules"][i]["templates"]["QMK"]["collection"] = json!("FF00:0001");
         assert!(validate(&doc).is_err());
     }
     #[test]
     fn signed_data_can_tune_readings_but_not_the_polling_route() {
-        let mut doc: Value = serde_json::from_slice(BUNDLED).unwrap();
+        let mut doc: Value = serde_json::from_slice(bundled()).unwrap();
+        let binding = doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|r| r["driver"]["type"] == "Mouse" && r["driver"]["wired"] == false)
+            .unwrap();
         let profile = json!({"stepPercent":5,"sampleSeconds":20,"chargeSignal":false});
-        doc["rules"][0]["power"] = profile;
+        doc["rules"][binding]["power"] = profile;
         let validate = |d: &Value| validate_snapshot(&serde_json::to_vec(d).unwrap());
         assert!(validate(&doc).is_ok());
         for bad in [
@@ -575,16 +615,16 @@ mod tests {
             json!({"chargeSignal":"yes"}),
             json!({"command":[1]}),
         ] {
-            doc["rules"][0]["power"] = bad;
+            doc["rules"][binding]["power"] = bad;
             assert!(validate(&doc).is_err());
         }
-        doc["rules"][0]["power"] = json!({});
-        doc["rules"][0]["driver"]["wired"] = json!(true);
+        doc["rules"][binding]["power"] = json!({});
+        doc["rules"][binding]["driver"]["wired"] = json!(true);
         assert!(validate(&doc).is_err());
     }
     #[test]
     fn empty_library_and_exact_targets() {
-        validate_library(BUNDLED).unwrap();
+        validate_library(bundled()).unwrap();
         assert_eq!(validate_library(&doc(json!([]))).unwrap(), 0);
         assert_eq!(validate_library(&doc(json!([rule()]))).unwrap(), 1);
         let mut other = rule();

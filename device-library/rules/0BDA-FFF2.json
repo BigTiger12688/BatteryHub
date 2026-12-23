@@ -1,0 +1,41 @@
+{
+  "adapter": "Shared",
+  "id": "0BDA:FFF2",
+  "name": "Shared · 0BDA:FFF2",
+  "config": {
+    "reports": [
+      "Motospeed"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Motospeed": {
+      "collection": "FF00:0001",
+      "request": [
+        181,
+        6
+      ],
+      "frames": [
+        {
+          "length": 21,
+          "percent": 20,
+          "when": [
+            [
+              0,
+              180
+            ]
+          ],
+          "charging": [
+            [
+              20,
+              128,
+              128,
+              128
+            ]
+          ],
+          "mask": 127
+        }
+      ]
+    }
+  }
+}

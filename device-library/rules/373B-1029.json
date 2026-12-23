@@ -1,0 +1,53 @@
+{
+  "driver": {
+    "family": "Weisheng",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "VGN S87",
+  "product": "373B:1029",
+  "config": {
+    "reports": [
+      "Weisheng"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "Weisheng": {
+      "collection": "FF1C:0092",
+      "frames": [
+        {
+          "charging": [],
+          "length": 10,
+          "mask": 255,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              4
+            ],
+            [
+              3,
+              26
+            ],
+            [
+              4,
+              0,
+              254
+            ]
+          ]
+        }
+      ],
+      "request": [
+        4,
+        0,
+        0,
+        26,
+        6,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

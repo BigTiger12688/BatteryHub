@@ -1,0 +1,60 @@
+{
+  "driver": {
+    "family": "Beiying",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "VGN V108",
+  "product": "391D:2A02",
+  "config": {
+    "reports": [
+      "Beiying"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "Beiying": {
+      "collection": "FF02:0002",
+      "frames": [
+        {
+          "charging": [],
+          "length": 6,
+          "mask": 255,
+          "percent": 5,
+          "when": [
+            [
+              0,
+              19
+            ],
+            [
+              1,
+              74
+            ]
+          ]
+        }
+      ],
+      "request": [
+        19,
+        74,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        94
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:icarus",
+  "name": "ICARUS",
+  "config": {
+    "icon": "mouse"
+  }
+}

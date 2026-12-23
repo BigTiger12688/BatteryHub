@@ -1,0 +1,38 @@
+{
+  "driver": {
+    "type": "Logitech"
+  },
+  "name": "Logitech HID++",
+  "product": "046D:0A66",
+  "power": {
+    "voltageOnly": [
+      [
+        3330,
+        0
+      ],
+      [
+        3680,
+        50
+      ],
+      [
+        3750,
+        200
+      ],
+      [
+        3790,
+        300
+      ],
+      [
+        3850,
+        500
+      ],
+      [
+        4200,
+        1000
+      ]
+    ]
+  },
+  "config": {
+    "icon": "headset"
+  }
+}

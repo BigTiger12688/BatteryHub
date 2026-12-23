@@ -14,7 +14,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-const BUNDLED: &[u8] = include_bytes!("../../device-library/library.json");
+use crate::library_files::bundled;
 const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
 const MAX_DOCUMENT: usize = 2 * 1024 * 1024;
 const MAX_MANIFEST: usize = 2048;
@@ -65,7 +65,7 @@ fn document(bytes: &[u8]) -> Result<Status, String> {
 fn current() -> &'static Mutex<Status> {
     static ACTIVE: OnceLock<Mutex<Status>> = OnceLock::new();
     ACTIVE.get_or_init(|| {
-        Mutex::new(document(BUNDLED).unwrap_or(Status {
+        Mutex::new(document(bundled()).unwrap_or(Status {
             version: 0,
             count: 0,
             updated: false,
@@ -219,7 +219,7 @@ static WRITER: Mutex<()> = Mutex::new(());
 /// Load the built-in catalog or a newer authenticated cached copy, offline.
 pub fn load() -> Result<Status, String> {
     let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
-    let base = document(BUNDLED)?;
+    let base = document(bundled())?;
     let Some(key) = key() else {
         return Ok(base);
     };
@@ -344,10 +344,10 @@ fn remote(install: bool) -> Result<Status, String> {
     let cache = Cache::read(&dir, &key)?;
     let active = status();
     manifest.ensure_current(cache.floor.as_ref(), active.version)?;
-    if manifest.version == document(BUNDLED)?.version {
+    if manifest.version == document(bundled())?.version {
         // The preparation script normalizes CRLF checkouts before signing.
         // Treat a changed file reusing the bundled version as a conflict, too.
-        let canonical = std::str::from_utf8(BUNDLED)
+        let canonical = std::str::from_utf8(bundled())
             .map_err(|_| "内置设备库编码无效。")?
             .replace("\r\n", "\n");
         manifest
@@ -407,7 +407,7 @@ mod tests {
         (signer.verifying_key(), header(&raw, &signature))
     }
     fn fixture_document(version: u32) -> Vec<u8> {
-        let mut d: serde_json::Value = serde_json::from_slice(BUNDLED).unwrap();
+        let mut d: serde_json::Value = serde_json::from_slice(bundled()).unwrap();
         d["version"] = serde_json::json!(version);
         serde_json::to_vec(&d).unwrap()
     }

@@ -68,6 +68,8 @@ pub(super) struct Channel {
 #[serde(deny_unknown_fields)]
 pub(super) struct Adapter {
     #[serde(default)]
+    pub templates: Protocols,
+    #[serde(default)]
     pub channels: Vec<Channel>,
     pub id: String,
     pub name: String,
@@ -75,15 +77,32 @@ pub(super) struct Adapter {
     pub config: Config,
     pub shared: Option<String>,
     pub pair: Option<Pairing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<super::profile_policy::Schedule>,
 }
 #[derive(Default, Clone)]
 pub(super) struct Snapshot {
     pub adapters: BTreeMap<String, Adapter>,
     pub configs: BTreeMap<String, Config>,
     pub shared: BTreeMap<String, String>,
+    // Fallback for discovery probes without a known hardware ID.
     pub protocols: Protocols,
+    pub per_device: BTreeMap<String, Protocols>,
 }
 impl Snapshot {
+    pub fn register(&mut self, id: &str, templates: Protocols) {
+        for (name, wire) in &templates {
+            self.protocols
+                .entry(name.clone())
+                .or_insert_with(|| wire.clone());
+        }
+        if !templates.is_empty() {
+            self.per_device.insert(id.to_owned(), templates);
+        }
+    }
+    pub fn wire(&self, id: &str, name: &str) -> Option<&Wire> {
+        self.per_device.get(id)?.get(name)
+    }
     pub fn insert(&mut self, id: &str, c: Config, shared: Option<String>) -> Result<(), String> {
         if let Some(f) = shared {
             self.shared.insert(id.to_string(), f);
@@ -101,6 +120,7 @@ impl Snapshot {
                 self.adapters.get(id).is_some_and(|v| {
                     v.adapter == a.adapter
                         && v.pair == a.pair
+                        && v.poll == a.poll
                         && v.channels == a.channels
                         && !v.name.trim().is_empty()
                         && v.name.chars().count() <= 96
@@ -108,7 +128,12 @@ impl Snapshot {
                 })
             })
             && self.configs.iter().all(|(k, c)| {
-                c.reports.iter().all(|t| self.protocols.contains_key(t))
+                c.reports.len() == self.per_device.get(k).map_or(0, BTreeMap::len)
+                    && c.reports.iter().all(|t| {
+                        self.wire(k, t)
+                            .zip(base.wire(k, t))
+                            .is_some_and(|(w, b)| w.same_layout(b))
+                    })
                     && base
                         .configs
                         .get(k)
@@ -118,16 +143,17 @@ impl Snapshot {
             })
     }
 }
-static BASE: LazyLock<Arc<Snapshot>> = LazyLock::new(|| {
-    let doc: serde_json::Value =
-        serde_json::from_slice(include_bytes!("../../device-library/library.json")).unwrap();
-    let mut s = Snapshot {
-        protocols: serde_json::from_value(doc["protocols"].clone()).unwrap(),
-        ..Default::default()
-    };
+pub(super) static BASE: LazyLock<Arc<Snapshot>> = LazyLock::new(|| {
+    let doc: serde_json::Value = serde_json::from_slice(crate::library_files::bundled()).unwrap();
+    let mut s = Snapshot::default();
     for row in doc["rules"].as_array().unwrap() {
+        if let Some(w) = row.get("templates") {
+            let id = row["id"].as_str().or(row["product"].as_str()).unwrap();
+            s.register(id, serde_json::from_value(w.clone()).unwrap());
+        }
         if row.get("adapter").is_some() {
-            let a: Adapter = serde_json::from_value(row.clone()).unwrap();
+            let mut a: Adapter = serde_json::from_value(row.clone()).unwrap();
+            a.templates.clear();
             s.insert(&a.id, a.config.clone(), a.shared.clone()).unwrap();
             s.adapters.insert(a.id.clone(), a);
         } else if let Some(id) = row["product"].as_str() {
@@ -162,7 +188,9 @@ pub(super) fn config(id: &str) -> Config {
 }
 pub(super) fn report(pair: (u16, u16), name: &str) -> Wire {
     let snapshot = snapshot();
-    let base = &snapshot.protocols[name];
+    let base = snapshot
+        .wire(&key(pair), name)
+        .unwrap_or_else(|| &snapshot.protocols[name]);
     native::report(&key(pair), name)
         .filter(|w| w.compatible(base))
         .unwrap_or_else(|| base.clone())

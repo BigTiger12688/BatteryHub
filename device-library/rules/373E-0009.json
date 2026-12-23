@@ -1,0 +1,44 @@
+{
+  "driver": {
+    "canonical": "373E:000A",
+    "protocol": "DriverCore",
+    "type": "Mouse",
+    "wired": true
+  },
+  "name": "Arbiter Studio Akitsu",
+  "product": "373E:0009",
+  "config": {
+    "reports": [
+      "Core"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Core": {
+      "collection": "FFFF:0000",
+      "request": [0, 0, 0, 2, 2, 0, 131],
+      "frames": [
+        {
+          "length": 8,
+          "percent": 7,
+          "when": [
+            [0, 161, 162],
+            [3, 2],
+            [5, 131]
+          ],
+          "charging": [
+            [6, 1]
+          ],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 65,
+        "shift": 1,
+        "output": 65
+      }
+    }
+  }
+}

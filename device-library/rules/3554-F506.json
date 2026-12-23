@@ -1,0 +1,108 @@
+{
+  "curve": [
+    3050,
+    3420,
+    3480,
+    3540,
+    3600,
+    3660,
+    3720,
+    3760,
+    3800,
+    3840,
+    3880,
+    3920,
+    3940,
+    3960,
+    3980,
+    4000,
+    4020,
+    4040,
+    4060,
+    4080,
+    4110
+  ],
+  "driver": {
+    "canonical": "3554:F505",
+    "protocol": "Compx",
+    "type": "Mouse",
+    "wired": true
+  },
+  "name": "VXE Dragonfly R1 4K",
+  "product": "3554:F506",
+  "config": {
+    "reports": [
+      "Compx"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Compx": {
+      "collection": "FF02:0002",
+      "request": [
+        8,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        73
+      ],
+      "frames": [
+        {
+          "length": 17,
+          "percent": 6,
+          "when": [
+            [
+              0,
+              8
+            ],
+            [
+              1,
+              4
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              5,
+              1,
+              255
+            ]
+          ],
+          "charging": [
+            [
+              7,
+              1,
+              255
+            ]
+          ],
+          "mask": 255,
+          "sum": 85,
+          "voltage": [
+            8,
+            9
+          ]
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 8,
+        "length": 17,
+        "shift": 0,
+        "output": 17
+      }
+    }
+  }
+}

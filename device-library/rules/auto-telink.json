@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:telink",
+  "name": "TELINK",
+  "config": {
+    "icon": "mouse"
+  }
+}

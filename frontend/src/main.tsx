@@ -234,7 +234,7 @@ function App() {
     void action("refresh").finally(() => setTimeout(() => setBusy(false), 520))
   }
   return (
-    <div className="shell">
+    <div className="shell" data-page={page}>
       <aside className="sidebar" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region>
           <img className="mark" src="./batteryhub.svg" alt="" draggable={false} />

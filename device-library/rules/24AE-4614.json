@@ -1,0 +1,73 @@
+{
+  "adapter": "Rapoo",
+  "id": "24AE:4614",
+  "name": "Rapoo VT9 (Gen 2)",
+  "pair": {
+    "receiver": "1414",
+    "cable": "4614",
+    "legacy": false
+  },
+  "config": {
+    "reports": [
+      "Push"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Push": {
+      "collection": "FF00:0002",
+      "request": [],
+      "frames": [
+        {
+          "length": 9,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              7
+            ],
+            [
+              7,
+              1,
+              2
+            ]
+          ],
+          "charging": [
+            [
+              7,
+              2
+            ]
+          ],
+          "mask": 255
+        },
+        {
+          "length": 7,
+          "percent": 6,
+          "when": [
+            [
+              0,
+              187
+            ],
+            [
+              1,
+              176
+            ],
+            [
+              5,
+              1,
+              2
+            ]
+          ],
+          "charging": [
+            [
+              5,
+              2
+            ]
+          ],
+          "mask": 255,
+          "exact": true
+        }
+      ]
+    }
+  }
+}

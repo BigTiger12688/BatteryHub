@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1B18",
+  "name": "ROG Keris II Ace",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "OmniMouse3_5x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Keris II Ace",
+      "kind": "mouse",
+      "canonical": "1B1A",
+      "report": 3,
+      "interface": 2,
+      "scale": 1,
+      "template": "OmniMouse3_5x1"
+    }
+  ],
+  "templates": {
+    "OmniMouse3_5x1": {
+      "collection": "FF00:0001",
+      "request": [
+        3,
+        18,
+        7
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "charging": [
+            [
+              9,
+              1,
+              255
+            ]
+          ],
+          "percent": 4,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

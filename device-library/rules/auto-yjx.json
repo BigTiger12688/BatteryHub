@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:yjx",
+  "name": "YJX",
+  "config": {
+    "icon": "mouse"
+  }
+}

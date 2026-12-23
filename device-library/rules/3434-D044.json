@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "KeychronMouse"
+  },
+  "name": "Keychron M7",
+  "product": "3434:D044",
+  "config": {
+    "icon": "mouse"
+  }
+}

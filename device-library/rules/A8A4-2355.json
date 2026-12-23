@@ -1,0 +1,59 @@
+{
+  "driver": {
+    "family": "Tjx",
+    "receiver": false,
+    "type": "Vgn"
+  },
+  "name": "VGN N87",
+  "product": "A8A4:2355",
+  "config": {
+    "reports": [
+      "Tjx"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "Tjx": {
+      "collection": "FF01:0010",
+      "frames": [
+        {
+          "charging": [
+            [
+              9,
+              1
+            ]
+          ],
+          "length": 10,
+          "mask": 255,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              240
+            ],
+            [
+              1,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              4,
+              2,
+              254
+            ]
+          ]
+        }
+      ],
+      "request": [
+        240,
+        48,
+        2,
+        0,
+        2
+      ]
+    }
+  }
+}

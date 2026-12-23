@@ -44,7 +44,7 @@ pub(super) const NOT_COMPX: &[u32] = &[
 ];
 
 fn never(id: Id) -> bool {
-    super::lark::reserved(id.0, id.1)
+    super::scheduled::reserved(id.0, id.1)
         || matches!(
             id,
             (0 | 0x054C | 0x045E | 0x057E | 0x046D, _)

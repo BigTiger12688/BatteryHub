@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo controller",
+  "product": "2DC8:3106",
+  "config": {
+    "icon": "gamepad"
+  }
+}

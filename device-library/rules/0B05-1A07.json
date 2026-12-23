@@ -1,0 +1,55 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1A07",
+  "name": "ROG Strix Scope RX TKL",
+  "config": {
+    "icon": "keyboard",
+    "reports": [
+      "OmniKeyboard0_6x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Strix Scope RX TKL",
+      "kind": "keyboard",
+      "canonical": "1A07",
+      "report": 0,
+      "interface": -1,
+      "scale": 1,
+      "template": "OmniKeyboard0_6x1"
+    }
+  ],
+  "templates": {
+    "OmniKeyboard0_6x1": {
+      "collection": "FF00:0001",
+      "request": [
+        0,
+        18,
+        1
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "charging": [
+            [
+              8,
+              1
+            ]
+          ],
+          "percent": 5,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

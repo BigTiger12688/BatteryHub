@@ -2,7 +2,7 @@
 
 <p align="center"><a href="update.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/update.html">🌐 Online docs</a></p>
 
-BatteryHub updates the app and its [device library](../device-library/library.json) separately. The bundled library works offline. Verified library updates take effect without reinstalling the app. App installation still requires your confirmation.
+BatteryHub updates the app and its [device library](../device-library/rules/) separately. The bundled library works offline. Verified library updates take effect without reinstalling the app. App installation still requires your confirmation.
 
 Open **Device library** in the sidebar to search by name, `VID:PID` or protocol. The rule count includes hardware matches, shared receivers and system interfaces. A single model can use several rules. Library updates can revise existing report templates and battery parameters. New communication methods still require app support. Local edits leave the signed file intact.
 
@@ -17,6 +17,10 @@ Open **Device library** in the sidebar to search by name, `VID:PID` or protocol.
 BatteryHub checks both the app and the device library once at every launch. Reopening the window from the tray does not repeat the check. The two periodic switches control subsequent checks and share an interval of 1 to 168 hours, with a default of 24 hours. Launch checks, manual checks and download preferences remain in effect when periodic checks are off.
 
 BatteryHub requests static indexes from Cloudflare R2 (`update.tiger007.com`) and GitHub in parallel over HTTPS. It picks the newest verified version received within the response window. Either source can work alone. Conflicting valid entries for the same version stop the update. Requests omit device lists, battery history, serial numbers and GitHub credentials.
+
+Each bundled rule lives in `device-library/rules/` beside the executable. Look up a device by hardware ID, for example `3434-D030.json`. Import a single file in Device Library. To change a query, report or battery component, choose **Edit → Advanced**, test the reading and then enable the personal rule. Modifying installed files directly breaks the integrity check. Extract the entire folder when using the portable version.
+
+Library updates use one authenticated download. Personal rules are stored separately and survive updates. Complex handshakes and system interfaces still depend on the application.
 
 ## App updates
 

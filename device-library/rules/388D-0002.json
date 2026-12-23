@@ -1,0 +1,105 @@
+{
+  "driver": {
+    "interface": 2,
+    "type": "Sonix"
+  },
+  "name": "SONiX",
+  "product": "388D:0002",
+  "config": {
+    "reports": [
+      "Flow"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "Flow": {
+      "collection": "FF60:0061",
+      "request": [
+        0,
+        32,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        33
+      ],
+      "frames": [
+        {
+          "length": 32,
+          "percent": 3,
+          "when": [
+            [
+              0,
+              32
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              4,
+              1
+            ],
+            [
+              5,
+              76
+            ],
+            [
+              6,
+              70
+            ],
+            [
+              7,
+              50
+            ],
+            [
+              8,
+              1
+            ]
+          ],
+          "charging": [],
+          "mask": 255,
+          "exact": true,
+          "trailingSum": true
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 33,
+        "shift": 1,
+        "output": 33
+      }
+    }
+  }
+}

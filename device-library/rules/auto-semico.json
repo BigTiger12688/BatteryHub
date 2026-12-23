@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:semico",
+  "name": "SEMICO",
+  "config": {
+    "icon": "mouse"
+  }
+}

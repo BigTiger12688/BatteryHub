@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:nordic",
+  "name": "NORDIC",
+  "config": {
+    "icon": "mouse"
+  }
+}

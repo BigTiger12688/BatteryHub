@@ -25,16 +25,16 @@ if ($Product -eq 'library') {
     $fileName = 'library.json'
     $file = Join-Path $Directory $fileName
     $metadata = Join-Path $Directory 'manifest.json'
-    $source = Join-Path $root 'device-library/library.json'
+    $assembler = Join-Path $root 'scripts/library.mjs'
     if ($Action -eq 'prepare') {
-        # Normalize checkout line endings once, before hashing.
-        $document = [IO.File]::ReadAllText($source, $utf8).Replace("`r`n", "`n")
-        [IO.File]::WriteAllText($file, $document, $utf8)
+        & node $assembler $file
+        if ($LASTEXITCODE) { throw 'Library assembly failed' }
     }
     $size = (Get-Item -LiteralPath $file).Length
     if ($size -lt 1 -or $size -gt 2MB) { throw 'Invalid library size.' }
     $document = [IO.File]::ReadAllText($file, $utf8)
-    if ($document -cne [IO.File]::ReadAllText($source, $utf8).Replace("`r`n", "`n")) {
+    & node $assembler --check $file
+    if ($LASTEXITCODE) {
         throw 'Library does not match the checked-out version. Verify the source revision.'
     }
     $catalog = ConvertFrom-Json -AsHashtable -InputObject $document

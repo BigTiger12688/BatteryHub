@@ -1,0 +1,64 @@
+{
+  "adapter": "Receiver",
+  "id": "363C:FC1E",
+  "name": "Receiver · 363C:FC1E",
+  "config": {
+    "reports": [
+      "AJ"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "AJ": {
+      "collection": "FFA0:0002",
+      "request": [
+        11,
+        19,
+        0
+      ],
+      "frames": [
+        {
+          "length": 21,
+          "percent": 18,
+          "when": [
+            [
+              0,
+              10,
+              11
+            ],
+            [
+              1,
+              19
+            ],
+            [
+              2,
+              18,
+              255
+            ],
+            [
+              3,
+              0
+            ],
+            [
+              18,
+              1,
+              100
+            ]
+          ],
+          "charging": [
+            [
+              17,
+              1
+            ],
+            [
+              20,
+              1
+            ]
+          ],
+          "mask": 255,
+          "invertLast": true
+        }
+      ]
+    }
+  }
+}

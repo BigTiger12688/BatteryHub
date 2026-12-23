@@ -1,0 +1,8 @@
+{
+  "adapter": "Vendor",
+  "id": "03F0:0E90",
+  "name": "Cloud Flight",
+  "config": {
+    "icon": "headset"
+  }
+}

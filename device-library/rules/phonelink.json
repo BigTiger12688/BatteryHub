@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "phonelink",
+  "name": "Phone Link",
+  "config": {
+    "icon": "phone"
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "driver": {
+    "canonical": "379A:3319",
+    "protocol": "Compx",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "HATOR Quasar 3 Ultima",
+  "product": "379A:3319",
+  "config": {
+    "reports": [
+      "Compx"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Compx": {
+      "collection": "FF02:0002",
+      "request": [
+        8,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        73
+      ],
+      "frames": [
+        {
+          "length": 17,
+          "percent": 6,
+          "when": [
+            [
+              0,
+              8
+            ],
+            [
+              1,
+              4
+            ],
+            [
+              2,
+              0
+            ],
+            [
+              5,
+              1,
+              255
+            ]
+          ],
+          "charging": [
+            [
+              7,
+              1,
+              255
+            ]
+          ],
+          "mask": 255,
+          "sum": 85,
+          "voltage": [
+            8,
+            9
+          ]
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 8,
+        "length": 17,
+        "shift": 0,
+        "output": 17
+      }
+    }
+  }
+}

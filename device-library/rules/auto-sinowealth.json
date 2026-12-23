@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:sinowealth",
+  "name": "SINOWEALTH",
+  "config": {
+    "icon": "mouse"
+  }
+}

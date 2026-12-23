@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:cbmouse",
+  "name": "CBMOUSE",
+  "config": {
+    "icon": "mouse"
+  }
+}

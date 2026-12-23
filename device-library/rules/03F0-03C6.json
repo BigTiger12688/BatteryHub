@@ -1,0 +1,8 @@
+{
+  "adapter": "Vendor",
+  "id": "03F0:03C6",
+  "name": "Cloud Stinger 3 Wireless",
+  "config": {
+    "icon": "headset"
+  }
+}

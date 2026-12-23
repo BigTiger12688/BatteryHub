@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "huawei",
+  "name": "HUAWEI FreeBuds",
+  "config": {
+    "icon": "headset"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "hidbatt",
+  "name": "Windows Battery Class",
+  "config": {
+    "icon": "battery"
+  }
+}

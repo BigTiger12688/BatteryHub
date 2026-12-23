@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "armorx",
+  "name": "Armor X Pro",
+  "config": {
+    "icon": "gamepad"
+  }
+}

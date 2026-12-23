@@ -1,6 +1,7 @@
 param([Parameter(Mandatory)][string]$Bundle, [Parameter(Mandatory)][string]$Zip, [switch]$ZstdZip)
 $ErrorActionPreference = 'Stop'
 $items = @('BatteryHub.exe','LICENSE','README.md','icons/128x128.png','USBPcap-source.zip','USBPcap-NOTICE.txt')
+$items += 'device-library'
 $zipPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Zip)
 $stage = "$zipPath.$([guid]::NewGuid()).zip"
 try {
@@ -16,6 +17,11 @@ try {
         $paths[3] = Join-Path $Bundle 'icons'
         Compress-Archive -LiteralPath $paths -DestinationPath $stage -CompressionLevel Optimal
     }
+    $items = @($items | Where-Object { $_ -ne 'device-library' })
+    $base = (Resolve-Path -LiteralPath $Bundle).Path
+    $items += @(Get-ChildItem -LiteralPath "$base/device-library" -File -Recurse | ForEach-Object {
+        [IO.Path]::GetRelativePath($base,$_.FullName).Replace('\','/')
+    })
     $reader = [IO.Compression.ZipFile]::OpenRead($stage)
     try {
         if (@($reader.Entries | Where-Object { $_.Name }).Count -ne $items.Count) { throw 'Unexpected ZIP entries' }

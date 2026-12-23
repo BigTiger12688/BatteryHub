@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:drivercore",
+  "name": "DRIVERCORE",
+  "config": {
+    "icon": "mouse"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "Logitech"
+  },
+  "name": "Logitech HID++",
+  "product": "046D:C531",
+  "config": {
+    "icon": "battery"
+  }
+}

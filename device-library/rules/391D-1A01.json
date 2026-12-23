@@ -1,0 +1,48 @@
+{
+  "driver": {
+    "family": "Yongjiaxin",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "VGN Dragonfly3 SE",
+  "product": "391D:1A01",
+  "config": {
+    "reports": [
+      "Yongjiaxin"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Yongjiaxin": {
+      "collection": "FF01:0010",
+      "frames": [
+        {
+          "charging": [
+            [
+              9,
+              1
+            ]
+          ],
+          "length": 10,
+          "mask": 255,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              85
+            ],
+            [
+              1,
+              48
+            ]
+          ]
+        }
+      ],
+      "request": [
+        0,
+        85,
+        48
+      ]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "galaxy",
+  "name": "Galaxy Buds",
+  "config": {
+    "icon": "headset"
+  }
+}

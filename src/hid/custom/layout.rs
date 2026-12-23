@@ -534,10 +534,19 @@ impl Layout {
     }
 
     fn validated(&self) -> Result<Cow<'_, [Battery]>> {
-        if !accepts_product(self.vid, self.pid) && self.shared_input().is_none() {
+        if let Some(id) = &self.library_rule {
+            if native::target(id)? != (self.vid, self.pid) {
+                return Err("设备型号、版本或规则状态已变化".into());
+            }
+        } else if !accepts_product(self.vid, self.pid) && self.shared_input().is_none() {
             return Err("标识无效、属于固件接口或已由内置驱动管理".into());
         }
-        if self.usage_page < 0xff00 || self.usage == 0 {
+        if self.usage_page < 0xff00
+            || (self.usage == 0
+                && !self.library_rule.as_ref().is_some_and(|id| {
+                    native::declares_collection(id, (self.usage_page, self.usage))
+                }))
+        {
             return Err("只可读取厂商自定义用途页及非零用途".into());
         }
         self.validate_reports()?;

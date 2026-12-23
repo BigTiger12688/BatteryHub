@@ -1,0 +1,8 @@
+{
+  "adapter": "HID",
+  "id": "auto:raigor",
+  "name": "RAIGOR",
+  "config": {
+    "icon": "mouse"
+  }
+}

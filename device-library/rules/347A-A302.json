@@ -1,0 +1,46 @@
+{
+  "adapter": "Shared",
+  "id": "347A:A302",
+  "name": "Rongyuan",
+  "shared": "Rongyuan",
+  "config": {
+    "icon": "keyboard",
+    "reports": [
+      "Slots"
+    ]
+  },
+  "templates": {
+    "Slots": {
+      "collection": "FFFF:0002",
+      "request": [0, 247],
+      "frames": [
+        {
+          "length": 7,
+          "when": [
+            [2, 1, 100],
+            [4, 0]
+          ],
+          "charging": [],
+          "percent": 2,
+          "mask": 255
+        },
+        {
+          "length": 7,
+          "when": [
+            [3, 1, 100],
+            [5, 0]
+          ],
+          "charging": [],
+          "percent": 3,
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 0,
+        "shift": 0
+      }
+    }
+  }
+}

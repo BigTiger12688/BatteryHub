@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "xbox",
+  "name": "Xbox",
+  "config": {
+    "icon": "gamepad"
+  }
+}

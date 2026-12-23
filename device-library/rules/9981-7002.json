@@ -1,0 +1,56 @@
+{
+  "driver": {
+    "family": "King",
+    "receiver": true,
+    "type": "Vgn"
+  },
+  "name": "VGN Dragonfly King",
+  "product": "9981:7002",
+  "config": {
+    "reports": [
+      "King"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "King": {
+      "collection": "FF10:0010",
+      "frames": [
+        {
+          "charging": [
+            [
+              16,
+              0,
+              0,
+              2
+            ]
+          ],
+          "length": 18,
+          "mask": 255,
+          "percent": 17,
+          "when": [
+            [
+              0,
+              32
+            ],
+            [
+              8,
+              8
+            ]
+          ]
+        }
+      ],
+      "request": [
+        32,
+        17,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        8
+      ]
+    }
+  }
+}

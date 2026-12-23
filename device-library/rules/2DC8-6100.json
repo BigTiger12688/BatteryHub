@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo SF30 Pro",
+  "product": "2DC8:6100",
+  "config": {
+    "icon": "gamepad"
+  }
+}

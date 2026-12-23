@@ -1,0 +1,8 @@
+{
+  "adapter": "Vendor",
+  "id": "0ECB:206B",
+  "name": "JBL Quantum 350",
+  "config": {
+    "icon": "battery"
+  }
+}

@@ -95,7 +95,13 @@ fn response<const N: usize>(req: &[u8; N], reply: &[u8; N]) -> Option<Reply> {
 }
 
 fn get<const N: usize>(d: &HidDevice, tid: u8, command: u8) -> Option<Reply> {
-    let req = request::<N>(tid, command);
+    exchange(d, request::<N>(tid, command), None)
+}
+fn exchange<const N: usize>(
+    d: &HidDevice,
+    req: [u8; N],
+    field: Option<&crate::hid::models::Frame>,
+) -> Option<Reply> {
     let mut send = true;
     for _ in 0..4 {
         if send {
@@ -110,6 +116,12 @@ fn get<const N: usize>(d: &HidDevice, tid: u8, command: u8) -> Option<Reply> {
         }
         match response(&req, &reply) {
             Some(Reply::Busy) => send = false,
+            Some(Reply::Value(_)) if field.is_some() => {
+                let field = field?;
+                if field.accepts(&reply) {
+                    return Some(Reply::Value(field.raw(&reply)?));
+                }
+            }
             Some(r) => return Some(r),
             None => {}
         }
@@ -127,11 +139,36 @@ fn slots(r: &[u8]) -> Option<[(u16, bool); 2]> {
     }
     Some([(mouse, a == 1), (keyboard, d == 1)])
 }
-fn slot_query(d: &HidDevice) -> Option<[(u16, bool); 2]> {
-    let mut req = [0u8; 91];
-    req[2] = 0x1f;
-    req[6..10].copy_from_slice(&[0x31, 0, 0xbf, 0x10]);
-    req[89] = xor(&req[3..89]);
+struct Queries {
+    level: crate::hid::models::Wire,
+    charge: crate::hid::models::Wire,
+    pairing: crate::hid::models::Wire,
+}
+impl Queries {
+    fn load(pid: u16) -> Option<Self> {
+        let pair = (0x1532, pid);
+        let key = crate::hid::engine::key(pair);
+        let library = crate::hid::engine::snapshot();
+        let get = |name: &str| {
+            library
+                .wire(&key, name)
+                .map(|_| crate::hid::engine::report(pair, name))
+        };
+        Some(Self {
+            level: get("Level")?,
+            charge: get("Charge")?,
+            pairing: get("Pairing")?,
+        })
+    }
+}
+fn read_field(d: &HidDevice, tid: u8, wire: &crate::hid::models::Wire) -> Option<Reply> {
+    let mut req: [u8; 91] = wire.request.as_slice().try_into().ok()?;
+    req[2] = tid;
+    exchange(d, req, Some(wire.frames.first()?))
+}
+fn slot_query(d: &HidDevice, wire: &crate::hid::models::Wire) -> Option<[(u16, bool); 2]> {
+    let req: [u8; 91] = wire.request.as_slice().try_into().ok()?;
+    let field = wire.frames.first()?;
     let mut send = true;
     for _ in 0..4 {
         if send {
@@ -143,7 +180,9 @@ fn slot_query(d: &HidDevice) -> Option<[(u16, bool); 2]> {
             continue;
         }
         match response(&req, &r) {
-            Some(Reply::Value(_)) => return slots(&r[9..]),
+            Some(Reply::Value(_)) if field.accepts(&r) => {
+                return slots(r.get(usize::from(field.percent)..)?);
+            }
             Some(Reply::Busy) => send = false,
             Some(_) => return None,
             None => send = true,
@@ -152,7 +191,14 @@ fn slot_query(d: &HidDevice) -> Option<[(u16, bool); 2]> {
     None
 }
 
-fn child(d: &HidDevice, tid: u8, pid: u16, active: bool, name: String) -> Option<Device> {
+fn child(
+    q: &Queries,
+    d: &HidDevice,
+    tid: u8,
+    pid: u16,
+    active: bool,
+    name: String,
+) -> Option<Device> {
     let mut out = Device {
         key: format!("razer:{pid:04x}"),
         name,
@@ -165,11 +211,11 @@ fn child(d: &HidDevice, tid: u8, pid: u16, active: bool, name: String) -> Option
     if !active {
         return Some(out);
     }
-    match get::<91>(d, tid, 0x80)? {
+    match read_field(d, tid, &q.level)? {
         Reply::Value(raw) => {
             out.connected = true;
             out.percent = (i32::from(raw) * 100 + 127) / 255;
-            out.charging = get::<91>(d, tid, 0x84) == Some(Reply::Value(1));
+            out.charging = read_field(d, tid, &q.charge) == Some(Reply::Value(1));
         }
         Reply::Offline => {}
         _ => return None,
@@ -196,7 +242,10 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let Ok(d) = info.open_device(api) else {
             continue;
         };
-        if let Some(paired) = slot_query(&d) {
+        let Some(q) = Queries::load(pid) else {
+            continue;
+        };
+        if let Some(paired) = slot_query(&d, &q.pairing) {
             seen.insert(pid);
             for ((target, active), tid) in paired.into_iter().zip([0x1f, 0x9f]) {
                 if super::super::ignored(0x1532, target) {
@@ -214,7 +263,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                             if tid == 0x1f { "Mouse" } else { "Keyboard" }
                         ),
                     });
-                if let Some(s) = child(&d, tid, target, active, name)
+                if let Some(s) = child(&q, &d, tid, target, active, name)
                     && tx.send(s.with_product((info.vendor_id(), pid))).is_err()
                 {
                     return;
@@ -222,14 +271,14 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             }
             continue;
         }
-        if let Some(s) = peripheral(&d, info) {
+        if let Some(s) = peripheral(&q, &d, info) {
             seen.insert(pid);
             if tx.send(s.with_product((info.vendor_id(), pid))).is_err() {
                 return;
             }
             if keyboard_tid(pid) == Some(0x9f) && !other_mouse {
                 for tid in [0x1f, 0x3f] {
-                    let Some(mut m) = child(&d, tid, pid, true, "Razer mouse".into()) else {
+                    let Some(mut m) = child(&q, &d, tid, pid, true, "Razer mouse".into()) else {
                         continue;
                     };
                     if m.connected {
@@ -245,19 +294,19 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
     }
 }
 
-fn peripheral(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
+fn peripheral(q: &Queries, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
     let pid = info.product_id();
     let keyboard = keyboard_tid(pid);
     let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
     let max = u16::from(config.raw_max?);
     for &tid in &config.transactions {
-        let Some(Reply::Value(raw)) = get::<91>(d, tid, 0x80) else {
+        let Some(Reply::Value(raw)) = read_field(d, tid, &q.level) else {
             continue;
         };
         if u16::from(raw) > max {
             continue;
         }
-        let charging = get::<91>(d, tid, 0x84) == Some(Reply::Value(config.charging_value?));
+        let charging = read_field(d, tid, &q.charge) == Some(Reply::Value(config.charging_value?));
         let percent = ((u16::from(raw) * 100 + max / 2) / max) as u8;
         let name = product(info, "Razer device");
         let name = [
@@ -456,6 +505,29 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 mod tests {
     use super::*;
 
+    #[test]
+    fn feature_queries_reproduce_the_original_bytes_for_every_transaction() {
+        let lib = crate::hid::engine::snapshot();
+        let mut count = 0;
+        for (key, c) in &lib.configs {
+            if !c.reports.iter().any(|k| k == "Pairing") {
+                continue;
+            }
+            count += 1;
+            let q = Queries::load(crate::hid::models::pair(key).unwrap().1).unwrap();
+            for tid in &c.transactions {
+                for (wire, cmd) in [(&q.level, 0x80), (&q.charge, 0x84)] {
+                    let mut bytes = wire.request.clone();
+                    bytes[2] = *tid;
+                    assert_eq!(bytes, request::<91>(*tid, cmd));
+                }
+            }
+            let r = &q.pairing.request;
+            assert_eq!(&r[6..10], &[0x31, 0, 0xbf, 0x10]);
+            assert_eq!(r[89], xor(&r[3..89]));
+        }
+        assert!(count >= 247);
+    }
     #[test]
     fn exact_model_id_list() {
         assert_eq!(

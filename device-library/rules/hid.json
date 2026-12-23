@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "hid",
+  "name": "Windows HID",
+  "config": {
+    "icon": "battery"
+  }
+}

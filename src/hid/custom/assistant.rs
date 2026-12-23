@@ -48,6 +48,7 @@ impl Report {
     }
     fn layout(&self, offset: u16, mask: u8) -> Layout {
         Layout {
+            library_rule: None,
             vid: self.vid,
             pid: self.pid,
             usage_page: self.usage_page,
@@ -595,6 +596,7 @@ impl State {
         write(&records)?;
         self.sessions.retain(|_, session| session.product() != pair);
         self.records = records;
+        publish_overrides(&self.records);
         self.pending.remove(&pair);
         self.verified.remove(&id);
         let mut d = reading.clone();

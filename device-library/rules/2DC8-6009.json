@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Pro 3",
+  "product": "2DC8:6009",
+  "config": {
+    "icon": "gamepad"
+  }
+}

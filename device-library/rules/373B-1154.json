@@ -1,0 +1,14 @@
+{
+  "driver": {
+    "canonical": "373B:124F",
+    "protocol": "BitMouse",
+    "type": "Mouse",
+    "wired": true
+  },
+  "name": "ATK Zero",
+  "product": "373B:1154",
+  "shared": "BitMouse",
+  "config": {
+    "icon": "mouse"
+  }
+}

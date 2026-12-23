@@ -1,0 +1,8 @@
+{
+  "adapter": "Vendor",
+  "id": "0ECB:2088",
+  "name": "JBL Quantum 910",
+  "config": {
+    "icon": "battery"
+  }
+}

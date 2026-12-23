@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1908",
+  "name": "ROG Pugio II",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "OmniMouse0_5x25"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Pugio II",
+      "kind": "mouse",
+      "canonical": "1908",
+      "report": 0,
+      "interface": 0,
+      "scale": 25,
+      "template": "OmniMouse0_5x25"
+    }
+  ],
+  "templates": {
+    "OmniMouse0_5x25": {
+      "collection": "FF00:0001",
+      "request": [
+        0,
+        18,
+        7
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "charging": [
+            [
+              9,
+              1,
+              255
+            ]
+          ],
+          "percent": 4,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

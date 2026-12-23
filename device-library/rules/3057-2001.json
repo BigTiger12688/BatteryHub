@@ -1,0 +1,13 @@
+{
+  "driver": {
+    "canonical": "3057:2001",
+    "protocol": "Vaxee",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "VAXEE 4K Wireless",
+  "product": "3057:2001",
+  "config": {
+    "icon": "mouse"
+  }
+}

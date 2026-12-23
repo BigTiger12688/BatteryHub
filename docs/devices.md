@@ -58,7 +58,7 @@
 | **HATOR** | 3 | Quasar 3 PRO、Quasar 3 Ultima、Quasar 3 Ultra | [mice](../src/hid/mice.rs) |
 | **Havit** | 1 | H2039BG | [blk](../src/hid/sound_pad/blk.rs) |
 | **Hitscan** | 3 | Hyperlight、Hyperlight N、Hyperlight X | [mice](../src/hid/mice.rs) |
-| **Hollyland** | 1 | LARK A2 | [lark](../src/hid/lark.rs) |
+| **Hollyland** | 1 | LARK A2 | [3547:0411](../device-library/rules/3547-0411.json) |
 | **HyperX** | 20 | Cloud Alpha 2 Wireless、Cloud Alpha Wireless、Cloud Core Wireless、Cloud Flight、Cloud Flight for PS、Cloud Flight S、Cloud II Core Wireless、Cloud II Wireless、Cloud III S Wireless、Cloud III Wireless、Cloud Stinger 2 Wireless、Cloud Stinger 3 Wireless、Cloud Stinger Core Wireless、Cloud Stinger Core Wireless DTS、Pulsefire Dart、Pulsefire Haste 2 Core Wireless、Pulsefire Haste 2 Mini、Pulsefire Haste 2 Wireless、Pulsefire Haste Wireless、Pulsefire Saga Pro | [hyperx](../src/hid/vendor/hyperx.rs) |
 | **Inphic** | 2 | IN10 MAX、IN10R MAX | [shared](../src/hid/shared.rs) |
 | **IO** | 1 | Nova SE | [shared](../src/hid/shared.rs) |

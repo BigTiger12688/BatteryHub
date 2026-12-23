@@ -14,6 +14,29 @@ pub(crate) fn engine(pair: Product) -> Option<String> {
         .get(&library::key(pair))
         .map(|a| a.adapter.clone())
 }
+pub(super) fn declares_collection(id: &str, pair: Product) -> bool {
+    library::snapshot()
+        .per_device
+        .get(id)
+        .is_some_and(|w| w.values().any(|v| v.collection == pair))
+}
+pub(super) fn target(id: &str) -> Result<Product> {
+    let fail = "设备型号、版本或规则状态已变化";
+    let (v, p) = id.split_once(':').ok_or(fail)?;
+    let pair = (
+        u16::from_str_radix(v, 16).map_err(|_| fail)?,
+        u16::from_str_radix(p, 16).map_err(|_| fail)?,
+    );
+    if matches!(pair.0, 0 | 0xffff)
+        || matches!(pair.1, 0 | 0xffff)
+        || profile_policy::reserved(pair)
+        || library::key(pair) != id
+        || !library::snapshot().configs.contains_key(id)
+    {
+        return Err(fail.into());
+    }
+    Ok(pair)
+}
 pub(crate) fn registered(pair: Product) -> bool {
     library::snapshot()
         .adapters
@@ -92,7 +115,11 @@ pub fn rule_id(d: &Device) -> Option<&str> {
     library::snapshot().adapters.contains_key(id).then_some(id)
 }
 pub fn visible(d: &Device) -> bool {
-    !rule_id(d).is_some_and(deleted)
+    !rule_id(d).is_some_and(|id| {
+        deleted(id)
+            || (!d.key.starts_with("custom:")
+                && d.usb_id.or(d.input_id).is_some_and(super::replaced))
+    })
 }
 
 pub fn apply(d: &mut Device) {
@@ -124,6 +151,28 @@ pub fn apply(d: &mut Device) {
     }
 }
 
+// Cache only the lightweight view. Edits and activation invalidate it; opening
+// one rule never rebuilds or serializes the complete list of devices.
+type Summary = (u64, Vec<Value>, BTreeMap<String, usize>);
+static INDEX: Mutex<Option<Summary>> = Mutex::new(None);
+static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(super) fn invalidate() {
+    REV.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+fn summary<T>(read: impl FnOnce(&Summary) -> Result<T>) -> Result<T> {
+    let revision = REV.load(std::sync::atomic::Ordering::Acquire);
+    let mut cache = INDEX.lock().map_err(|_| "设备库暂不可用")?;
+    if let Some(v) = cache.as_ref().filter(|v| v.0 == revision) {
+        return read(v);
+    }
+    let list = rows()?;
+    let index = list
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| Some((r["id"].as_str()?.to_owned(), i)))
+        .collect();
+    read(cache.insert((revision, list, index)))
+}
 fn rows() -> Result<Vec<Value>> {
     let mut info = catalog::info()?;
     let Value::Array(mut rows) = info["rows"].take() else {
@@ -180,7 +229,7 @@ fn source(id: &str) -> Option<Value> {
     let s = library::snapshot();
     if let Some(a) = s.adapters.get(id) {
         return Some(
-            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels}),
+            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels,"poll":a.poll}),
         );
     }
     let (v, p) = id.split_once(':')?;
@@ -189,6 +238,51 @@ fn source(id: &str) -> Option<Value> {
         u16::from_str_radix(p, 16).ok()?,
     )?;
     Some(json!({"driver":b.driver,"shared":b.shared,"curve":b.curve}))
+}
+// A JSON file taken directly from device-library/rules has no UI wrapper.
+// Normalize it through the same strongly typed decoder used at activation.
+fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
+    if file.get("batteryhubRule").is_some() {
+        return serde_json::from_value(file.clone()).map_err(|_| "配置格式错误".into());
+    }
+    let (key, name, config, templates, origin) = if file.get("adapter").is_some() {
+        let a: library::Adapter =
+            serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
+        (
+            a.id,
+            a.name,
+            a.config,
+            a.templates,
+            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels,"poll":a.poll}),
+        )
+    } else {
+        let mut b: crate::hid::models::Binding =
+            serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
+        b.resolve()?;
+        (
+            b.product,
+            b.name,
+            b.config,
+            b.templates,
+            json!({"driver":b.driver,"shared":b.shared,"curve":b.curve}),
+        )
+    };
+    if id != key
+        || templates.len() != config.reports.len()
+        || !config.reports.iter().all(|k| templates.contains_key(k))
+    {
+        return Err("配置格式错误".into());
+    }
+    Ok(Portable {
+        batteryhub_rule: 1,
+        id: key,
+        engine: row["engine"].as_str().ok_or("配置格式错误")?.into(),
+        name,
+        icon: None,
+        config: Some(config),
+        templates,
+        source: Some(origin),
+    })
 }
 fn validate(row: &Value, file: Portable) -> Result<Patch> {
     if file.batteryhub_rule != 1
@@ -210,8 +304,7 @@ fn validate(row: &Value, file: Portable) -> Result<Patch> {
     let mut templates = BTreeMap::new();
     for (k, t) in file.templates {
         let w = snapshot
-            .protocols
-            .get(&k)
+            .wire(&file.id, &k)
             .filter(|w| base.reports.contains(&k) && t.compatible(w))
             .ok_or("配置格式错误")?;
         if &t != w {
@@ -228,20 +321,20 @@ fn validate(row: &Value, file: Portable) -> Result<Patch> {
     })
 }
 pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
-    let rows = rows()?;
     if action == "ruleIndex" {
-        return Ok(Value::Array(rows));
+        return summary(|(_, rows, _)| Ok(Value::Array(rows.clone())));
     }
     let id = data["rule"].as_str().ok_or("请选择设备库规则")?;
-    let row = rows
-        .into_iter()
-        .find(|r| r["id"] == id)
-        .ok_or("设备库规则不存在")?;
+    let row = summary(|(_, list, index)| {
+        index
+            .get(id)
+            .map(|i| list[*i].clone())
+            .ok_or_else(|| "设备库规则不存在".to_string())
+    })?;
     if action == "rulePreview" {
-        let patch = validate(
-            &row,
-            serde_json::from_value(data["file"].clone()).map_err(|_| "配置格式错误")?,
-        )?;
+        let normalized = normalize(&row, id, &data["file"])?;
+        let imported = json!(&normalized);
+        let patch = validate(&row, normalized)?;
         let mut preview = row;
         preview["name"] = patch
             .name
@@ -249,7 +342,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             .unwrap_or_else(|| preview["baseName"].clone());
         preview["icon"] = json!(patch.icon);
         preview["edited"] = false.into();
-        preview["imported"] = data["file"].clone();
+        preview["imported"] = imported;
         return Ok(preview);
     }
     if action == "ruleFile" {
@@ -263,8 +356,8 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
                     (
                         k.clone(),
                         report(id, k)
-                            .filter(|w| w.compatible(&snapshot.protocols[k]))
-                            .unwrap_or_else(|| snapshot.protocols[k].clone()),
+                            .filter(|w| w.compatible(snapshot.wire(id, k).unwrap()))
+                            .unwrap_or_else(|| snapshot.wire(id, k).unwrap().clone()),
                     )
                 })
                 .collect(),
@@ -310,6 +403,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         }
         atomic_write(FILE, &buf)?;
         *map = next;
+        invalidate();
     }
     super::super::notify_change();
     Ok(Value::Null)
@@ -338,6 +432,60 @@ mod tests {
             );
             assert_eq!(binding((v, p)), key);
         }
+    }
+    #[test]
+    fn individual_files_import_without_a_protocol_directory() {
+        let doc: Value = serde_json::from_slice(crate::library_files::bundled()).unwrap();
+        assert!(doc.get("protocols").is_none());
+        for row in doc["rules"].as_array().unwrap() {
+            if row.get("profile").is_some() {
+                continue;
+            }
+            let key = row["product"].as_str().or(row["id"].as_str()).unwrap();
+            let preview = command("rulePreview", &json!({"rule":key,"file":row}))
+                .unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert_eq!(preview["imported"]["id"], key);
+            if let Some(map) = row["templates"].as_object() {
+                for (name, wire) in map {
+                    assert_eq!(
+                        preview["imported"]["templates"][name]["request"],
+                        wire["request"]
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn rule_view_loads_only_one_full_profile() {
+        let begin = Instant::now();
+        let rows = command("ruleIndex", &json!({})).unwrap();
+        let first = begin.elapsed();
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r.get("templates").is_none())
+        );
+        let begin = Instant::now();
+        for _ in 0..10 {
+            assert_eq!(
+                command("ruleIndex", &json!({}))
+                    .unwrap()
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                rows.as_array().unwrap().len()
+            )
+        }
+        let reopen = begin.elapsed() / 10;
+        let begin = Instant::now();
+        for _ in 0..100 {
+            command("ruleFile", &json!({"rule":"3434:D030"})).unwrap();
+        }
+        eprintln!(
+            "summary cold {first:?}, warm {reopen:?}, single {:?}",
+            begin.elapsed() / 100
+        );
     }
     #[test]
     fn exported_template_changes_a_real_field_without_changing_shared_layout() {

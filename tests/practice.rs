@@ -65,6 +65,9 @@ fn practice_isolated_across_cli_mcp_and_desktop() {
         );
         let store = dir.join("BatteryHub-Rust");
         fs::remove_file(store.join("pending-device.json")).unwrap();
+        if store.join("device-library.bin").exists() {
+            fs::remove_file(store.join("device-library.bin")).unwrap();
+        }
         // Any unexpected profile, history or settings write fails the test.
         fs::remove_dir(&store).unwrap();
         fs::remove_dir(&dir).unwrap();

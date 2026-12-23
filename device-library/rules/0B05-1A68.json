@@ -1,0 +1,98 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:1A68",
+  "name": "ROG Keris Wireless Aimpoint",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "OmniMouse3_5x1",
+      "OmniMouse0_5x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Keris Wireless Aimpoint",
+      "kind": "mouse",
+      "canonical": "1A68",
+      "report": 3,
+      "interface": 2,
+      "scale": 1,
+      "template": "OmniMouse3_5x1"
+    },
+    {
+      "name": "ROG Keris Wireless Aimpoint",
+      "kind": "mouse",
+      "canonical": "1A68",
+      "report": 0,
+      "interface": 0,
+      "scale": 1,
+      "template": "OmniMouse0_5x1"
+    }
+  ],
+  "templates": {
+    "OmniMouse3_5x1": {
+      "collection": "FF00:0001",
+      "request": [
+        3,
+        18,
+        7
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "charging": [
+            [
+              9,
+              1,
+              255
+            ]
+          ],
+          "percent": 4,
+          "mask": 255
+        }
+      ]
+    },
+    "OmniMouse0_5x1": {
+      "collection": "FF00:0001",
+      "request": [
+        0,
+        18,
+        7
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "charging": [
+            [
+              9,
+              1,
+              255
+            ]
+          ],
+          "percent": 4,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

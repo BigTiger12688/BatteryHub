@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Ultimate Bluetooth",
+  "product": "2DC8:6007",
+  "config": {
+    "icon": "gamepad"
+  }
+}

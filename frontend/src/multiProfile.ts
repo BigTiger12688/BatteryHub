@@ -29,7 +29,7 @@ export const deviceStatuses = ["normal", "offline", "sleeping", "charging", "ful
 export type DeviceStatus = (typeof deviceStatuses)[number]
 export type Mode = "feature" | "input"
 export type Endpoint = { vid: number; pid: number; usagePage: number; usage: number }
-export type Report = Endpoint & { type: Mode; reportId: number; length: number }
+export type Report = Endpoint & { libraryRule?: string; type: Mode; reportId: number; length: number }
 export type Sequence = { offset: number; echo: number; checksum?: {type: "sum8" | "negSum8" | "xor8"; start: number; offset: number} }
 export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: number; sequence?: Sequence
   sessionPolls?: number

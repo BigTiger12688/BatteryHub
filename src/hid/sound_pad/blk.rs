@@ -111,7 +111,7 @@ fn get(d: &HidDevice, layout: Layout, len: u16) -> Option<Answer> {
 
 pub(super) fn probe(api: &HidApi, info: &DeviceInfo) -> Option<Reading> {
     // LARK A2 uses the same FF90 collection and report ID, but never BLK.
-    if crate::hid::lark::reserved(info.vendor_id(), info.product_id()) {
+    if crate::hid::scheduled::reserved(info.vendor_id(), info.product_id()) {
         return None;
     }
     let (i, o, f) = lengths(info)?;

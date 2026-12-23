@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:18B4",
+  "name": "ROG Strix Carry",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "OmniMouse0_7x25"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Strix Carry",
+      "kind": "mouse",
+      "canonical": "18B4",
+      "report": 0,
+      "interface": 1,
+      "scale": 25,
+      "template": "OmniMouse0_7x25"
+    }
+  ],
+  "templates": {
+    "OmniMouse0_7x25": {
+      "collection": "FF00:0001",
+      "request": [
+        0,
+        18,
+        7
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              7
+            ]
+          ],
+          "charging": [
+            [
+              9,
+              1,
+              255
+            ]
+          ],
+          "percent": 6,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

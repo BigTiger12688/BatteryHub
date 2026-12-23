@@ -1,4 +1,5 @@
 import { RuleDialog, type NativeRule } from "./RuleDialog"
+import { LibraryEndpoint } from "./LibraryEndpoint"
 import { IconPicker } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
@@ -188,6 +189,7 @@ function build(report: Report, d: Draft): Profile {
   const source = {
     vid,
     pid,
+    ...(report.libraryRule ? {libraryRule:report.libraryRule} : {}),
     type,
     usagePage,
     usage,
@@ -334,7 +336,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
   const [saved, setSaved] = useState<RecordRow[]>([])
   const [binding, setBinding] = useState(initialId ?? "")
   const current = saved.find((row) => row.id === binding)
-  const [step, setStep] = useState(initialId ? 2 : seed ? 1 : 0)
+  const [step, setStep] = useState(seed ? 1 : 0)
   const [draft, setDraft] = useState(() => fields(seed))
   const [candidates, setCandidates] = useState<Candidate[]>([])
   const [report, setReport] = useState<Report | undefined>(seed?.source)
@@ -356,6 +358,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
   useLayoutEffect(() => {
     wizard.current?.closest("main")?.scrollTo(0, 0)
   }, [step])
+  const libraryRule=report?.libraryRule
   const [dirty, setDirty] = useState(!!seed && !initialId)
   const channels = devices(candidates)
   const active = report && !simulated ? channels.find((c) => modelId(c) === modelId(report)) : undefined
@@ -366,7 +369,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
   const channel = report && candidates.find((c) => ids(c) === ids(report))
   // Only explicit lab and preset actions may seed example data.
   const [sampleId, setSampleId] = useState<Template | "custom" | undefined>(
-    !initialId && seed?.source.batteries ? presetKey || "custom" : undefined,
+    !initialId && !seed?.source.libraryRule && seed?.source.batteries ? presetKey || "custom" : undefined,
   )
   const availableReports = channels
     .filter((c) => !c.ambiguous)
@@ -399,11 +402,35 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
     if (locked) return
     let mounted = true
     setBusy(true)
-    Promise.allSettled([api<RecordRow[]>("list"), api<Candidate[]>("candidates")])
+    Promise.allSettled([api<RecordRow[]>("list"), api<Candidate[]>("candidates", libraryRule ? {rule:libraryRule} : {})])
       .then(([rows, c]) => {
         if (!mounted) return
         if (rows.status === "fulfilled") setSaved(rows.value)
-        if (c.status === "fulfilled") setCandidates(c.value)
+        if (c.status === "fulfilled") {
+          setCandidates(c.value)
+          // Resolve variable report sizes only for a new draft, never rewrite
+          // saved or manually edited packets when a device reconnects.
+          if (!initialId && libraryRule && seed?.source.libraryRule === libraryRule && report === seed.source) {
+            const source = seed.source
+            const matches = c.value.filter(candidate =>
+              !candidate.ambiguous && modelId(candidate) === libraryRule &&
+              (!source.usagePage || ids(candidate) === ids(source)) &&
+              reports(candidate).some(r => r.type === source.type && r.reportId === source.reportId))
+            if (matches.length === 1) {
+              const endpoint = matches[0]
+              const length = endpoint[source.type]
+              const q = source.query
+              const size = q?.type === "feature" ? endpoint.feature : endpoint.output
+              setReport(prev => prev === source ? {
+                ...prev, usagePage: endpoint.usagePage, usage: endpoint.usage, length
+              } : prev)
+              if (q && size && size <= 256 && q.bytes.length < size) {
+                const padded = [...q.bytes, ...Array(size - q.bytes.length).fill(0)]
+                setDraft(prev => ({ ...prev, plan: editPlan({ ...source, query: { ...q, bytes: padded } }) }))
+              }
+            }
+          }
+        }
         if (rows.status === "rejected") setError(errorMessage(rows.reason))
         else if (c.status === "rejected") setError(errorMessage(c.reason))
       })
@@ -413,7 +440,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
     return () => {
       mounted = false
     }
-  }, [locked])
+  }, [locked, libraryRule])
 
   function reset() {
     setError("")
@@ -912,6 +939,8 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                     </Button>
                   </div>
                 )}
+                {libraryRule && report && <LibraryEndpoint report={report} available={options} disabled={busy}
+                  change={r=>{setReport(r); change({});setPacket("")}}/>}
                 {multi && report ? (
                   <>
                     {sampleId && !locked && (
@@ -926,7 +955,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                         </span>
                       </div>
                     )}
-                    <details className="text-sm">
+                    <details hidden={!!libraryRule} className="text-sm">
                       <summary className="cursor-pointer text-muted">
                         {local("接收器与报告", "接收器與報告", "Receiver and report")} · {modelId(report)}
                       </summary>
@@ -1038,6 +1067,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
             {report && (
               <ReportPlan
                 report={report}
+                expanded={!!libraryRule}
                 plan={draft.plan}
                 prefix={draft.prefix}
                 change={(plan, prefix) => change({ plan, prefix })}
@@ -1324,7 +1354,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
               )}
               {step === 1 && !allowed ? null : step < 2 ? (
                 <Button
-                  isDisabled={busy || !chosen || active?.ambiguous || (step === 1 && !allowed)}
+                  isDisabled={busy || (!libraryRule && (!chosen || active?.ambiguous)) || (step === 1 && !allowed)}
                   onPress={next}
                 >
                   {t("下一步")}
@@ -1363,7 +1393,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
           </div>
         )}
       </Card>
-      {nativeRule && <RuleDialog rule={nativeRule} close={()=>setNativeRule(undefined)} done={()=>{setNativeRule(undefined); setNote(t("设备库")+" · "+nativeRule.name)}}/>}
+      {nativeRule && <RuleDialog advanced={p=>{setNativeRule(undefined);load(p)}} rule={nativeRule} close={()=>setNativeRule(undefined)} done={()=>{setNativeRule(undefined); setNote(t("设备库")+" · "+nativeRule.name)}}/>}
       <Modal.Backdrop
         isOpen={importing}
         onOpenChange={(v) => {
@@ -1456,8 +1486,8 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                     } catch {
                       // Let the existing profile decoder report precise format errors.
                     }
-                    if (file?.batteryhubRule===1) {
-                      const rule=await api<NativeRule>("rulePreview",{rule:file.id,file})
+                    if (file?.batteryhubRule === 1 || file?.adapter || file?.driver) {
+                      const rule = await api<NativeRule>("rulePreview", { rule: file.id ?? file.product, file })
                       setNativeRule(rule)
                       setImporting(false)
                       setRaw("")

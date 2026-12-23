@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "jbl",
+  "name": "JBL",
+  "config": {
+    "icon": "headset"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "soundcore",
+  "name": "Soundcore",
+  "config": {
+    "icon": "headset"
+  }
+}

@@ -255,16 +255,6 @@ fn encode(doc: &Value) -> Vec<u8> {
         .iter()
         .map(|(key, value)| {
             let text = match key.as_str() {
-                "protocols" => format!(
-                    "{{\n{}\n  }}",
-                    value
-                        .as_object()
-                        .unwrap()
-                        .iter()
-                        .map(|(name, wire)| format!("    {}: {wire}", json!(name)))
-                        .collect::<Vec<_>>()
-                        .join(",\n")
-                ),
                 "rules" => format!(
                     "[\n{}\n  ]",
                     value
@@ -323,20 +313,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|s| s.strip_suffix("```"))
             .unwrap_or(raw);
         let report: Report = serde_json::from_str(data)?;
-        let base = fs::read(&library)?;
+        let root = library.parent().unwrap();
+        let base = batteryhub::library_files::source(root)?;
         let out = stage(issue, &checked, &report, &base)?;
         let digest = approval(&out, input.as_bytes());
         let path = folder.join(format!("library-{issue}-{digest}.json"));
         if args[0] == "include" {
-            if args[4] != digest || fs::read(&path)? != out || fs::read(&library)? != base {
+            if args[4] != digest
+                || fs::read(&path)? != out
+                || batteryhub::library_files::source(root)? != base
+            {
                 return Err("Review is stale. Stage again and inspect the diff.".into());
             }
             let temp = library.with_extension(format!("{}.tmp", std::process::id()));
             let mut f = fs::File::create_new(&temp)?;
-            f.write_all(&out)?;
+            let mut meta: Value = serde_json::from_slice(&fs::read(&library)?)?;
+            let doc: Value = serde_json::from_slice(&out)?;
+            for key in ["changes", "version", "updated"] {
+                meta[key] = doc[key].clone();
+            }
+            let added = doc["rules"].as_array().unwrap().last().unwrap();
+            let dest = root
+                .join("rules")
+                .join(format!("{}.json", added["id"].as_str().unwrap()));
+            f.write_all(&serde_json::to_vec_pretty(&meta)?)?;
             f.sync_all()?;
             drop(f);
-            fs::rename(temp, library)?;
+            let mut rule = fs::File::create_new(&dest)?;
+            if let Err(e) = rule
+                .write_all(&serde_json::to_vec_pretty(added)?)
+                .and_then(|_| rule.sync_all())
+                .and_then(|_| fs::rename(&temp, &library))
+            {
+                drop(rule);
+                let _ = fs::remove_file(&dest);
+                let _ = fs::remove_file(&temp);
+                return Err(e.into());
+            }
             println!("Included issue #{issue} locally. Inspect git diff before committing.");
             return Ok(());
         }
@@ -439,7 +452,7 @@ mod tests {
         let candidate = command("trialProfile", json!({"json":p.to_string()})).unwrap();
         let sample = |v: &str, c: bool| json!({"reference":v,"release":258,"verdict":"match","cells":[{"online":true,"value":v,"charging":c}]});
         let r:Report=serde_json::from_value(json!({"trial":1,"issue":3,"version":"dev","device":"1234:ABCD","fingerprint":candidate["fingerprint"],"samples":[sample("72%",true),sample("76%",false)]})).unwrap();
-        let base = include_bytes!("../device-library/library.json");
+        let base = batteryhub::library_files::bundled();
         let bytes = stage(3, &candidate, &r, base).unwrap();
         assert_eq!(
             validate_library(&bytes).unwrap(),

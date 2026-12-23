@@ -1,0 +1,55 @@
+{
+  "adapter": "Vendor",
+  "id": "0B05:193E",
+  "name": "ROG Falchion",
+  "config": {
+    "icon": "keyboard",
+    "reports": [
+      "OmniKeyboard0_11x1"
+    ]
+  },
+  "channels": [
+    {
+      "name": "ROG Falchion",
+      "kind": "keyboard",
+      "canonical": "193E",
+      "report": 0,
+      "interface": 1,
+      "scale": 1,
+      "template": "OmniKeyboard0_11x1"
+    }
+  ],
+  "templates": {
+    "OmniKeyboard0_11x1": {
+      "collection": "FF00:0001",
+      "request": [
+        0,
+        18,
+        1
+      ],
+      "frames": [
+        {
+          "length": 11,
+          "when": [
+            [
+              0,
+              18
+            ],
+            [
+              1,
+              1
+            ]
+          ],
+          "charging": [
+            [
+              8,
+              1
+            ]
+          ],
+          "percent": 10,
+          "mask": 255
+        }
+      ]
+    }
+  }
+}

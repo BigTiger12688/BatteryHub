@@ -1,0 +1,111 @@
+{
+  "driver": {
+    "type": "KeychronKeyboard"
+  },
+  "name": "Keychron K8 Max",
+  "product": "3434:0A83",
+  "config": {
+    "reports": [
+      "QMK",
+      "ZMK"
+    ],
+    "icon": "keyboard"
+  },
+  "templates": {
+    "QMK": {
+      "collection": "FF60:0061",
+      "request": [
+        0,
+        164
+      ],
+      "frames": [
+        {
+          "length": 7,
+          "percent": 1,
+          "when": [
+            [
+              0,
+              164
+            ],
+            [
+              4,
+              0,
+              2
+            ]
+          ],
+          "charging": [
+            [
+              4,
+              1
+            ]
+          ],
+          "mask": 255,
+          "nonzero": 1,
+          "voltage": [
+            3,
+            2
+          ],
+          "millivolts": [
+            2000,
+            5000
+          ]
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 33,
+        "shift": 1,
+        "output": 33
+      }
+    },
+    "ZMK": {
+      "collection": "FF60:0061",
+      "request": [
+        0,
+        167,
+        49
+      ],
+      "frames": [
+        {
+          "length": 4,
+          "percent": 2,
+          "when": [
+            [
+              0,
+              167
+            ],
+            [
+              1,
+              49
+            ],
+            [
+              2,
+              1,
+              100
+            ],
+            [
+              3,
+              0,
+              1
+            ]
+          ],
+          "charging": [
+            [
+              3,
+              1
+            ]
+          ],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 33,
+        "shift": 1,
+        "output": 33
+      }
+    }
+  }
+}

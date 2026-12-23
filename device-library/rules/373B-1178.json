@@ -1,0 +1,57 @@
+{
+  "driver": {
+    "canonical": "373B:1178",
+    "protocol": "Holtek",
+    "type": "Mouse",
+    "wired": false
+  },
+  "name": "ATK 8K Nano mouse",
+  "product": "373B:1178",
+  "config": {
+    "reports": [
+      "Holtek"
+    ],
+    "icon": "mouse"
+  },
+  "templates": {
+    "Holtek": {
+      "collection": "FF10:0001",
+      "request": [
+        0,
+        130
+      ],
+      "frames": [
+        {
+          "length": 10,
+          "percent": 8,
+          "when": [
+            [
+              0,
+              130
+            ],
+            [
+              9,
+              1,
+              255
+            ],
+            [
+              8,
+              1,
+              127,
+              127
+            ]
+          ],
+          "charging": [
+            [
+              8,
+              128,
+              128,
+              128
+            ]
+          ],
+          "mask": 127
+        }
+      ]
+    }
+  }
+}

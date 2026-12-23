@@ -1,0 +1,8 @@
+{
+  "adapter": "Windows",
+  "id": "apple",
+  "name": "AirPods",
+  "config": {
+    "icon": "headset"
+  }
+}

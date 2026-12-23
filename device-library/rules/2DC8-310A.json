@@ -1,0 +1,10 @@
+{
+  "driver": {
+    "type": "EightBitDo"
+  },
+  "name": "8BitDo Ultimate 2C Wireless",
+  "product": "2DC8:310A",
+  "config": {
+    "icon": "gamepad"
+  }
+}
