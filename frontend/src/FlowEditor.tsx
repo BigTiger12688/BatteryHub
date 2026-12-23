@@ -13,6 +13,9 @@ type Field = {
   scale: number
   divide: number
   add: number
+  voltage?:number[] | null
+  levels?:number[]
+  word?:boolean
   offline?: boolean
   chargeAlways?: boolean
   unless?:Test[]
@@ -28,6 +31,9 @@ type Step = {
   min: number
   delay: number
   attempts: number
+  alternate?:number[]
+  retryQuery?:[number,number[]]
+  retryDelay?:number
   accept: Test[]
   copy: number[][]
   reject: Test[]
@@ -36,6 +42,7 @@ type Step = {
   skipIf: Test[]
 }
 export type Flow = {
+  aliases?:[string,string][]
   interval?:number | null
   page: number | null
   usages: number[]
@@ -91,7 +98,7 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
     const patch = (p:Partial<Flow>)=>change(replace(flows,i,p))
     return <details key={i} className="rounded-2xl bg-surface-secondary p-4">
       <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
-        {t("电量报告")} {i+1} · {flow.name} · <bdi dir="ltr">{flow.page != null && hex(flow.page,4)+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
+        {t("电量报告")} {i+1} · {flow.aliases?.length ? flow.aliases.map(a=>a[1]).join(" / ") : flow.name} · <bdi dir="ltr">{flow.page != null && hex(flow.page,4)+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
       </summary>
       <div className="mt-3 flex flex-col gap-3">
         {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={1} max={3600} set={interval=>patch({interval})}/>}
@@ -100,10 +107,13 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
             {s.request.length>0 && <ByteInput value={s.request} change={request=>set({request})}/>}
+            {!!s.alternate?.length && <><span className="text-xs">↳ 2</span><ByteInput value={s.alternate} change={alternate=>set({alternate})}/></>}
+            {s.retryQuery && <><span className="text-xs">↳ × {s.retryQuery[0]+1}</span><ByteInput value={s.retryQuery[1]} change={request=>set({retryQuery:[s.retryQuery![0],request]})}/></>}
+            {s.retryDelay!=null && s.retryDelay>0 && <NumberBox label={"↻ · ms"} max={1000} n={s.retryDelay} set={retryDelay=>set({retryDelay})}/>}
             {s.fragments && <><span className="text-xs">↳ {t("电量报告")}</span><ByteInput value={s.fragments.next} change={next=>set({fragments:{...s.fragments!,next}})}/></>}
             <div className="grid grid-cols-3 gap-2">
-              {["output","input","burst"].includes(s.op)||s.op==="feature"&&!s.size ? <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/> : null}
-              {!s.fragments && s.op!=="burst" && <NumberBox label={t("发送")+" → ms"} max={1000} n={s.delay} set={delay=>set({delay})}/>}
+              {["output","input","burst","property","call","register"].includes(s.op)||s.op==="feature"&&!s.size ? <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/> : null}
+              {!s.fragments && !["burst","input"].includes(s.op) && <NumberBox label={t("发送")+" → ms"} max={1000} n={s.delay} set={delay=>set({delay})}/>}
               {s.op!=="send" && <NumberBox label={t("最大值")+" ×"} min={1} max={10} n={s.attempts} set={attempts=>set({attempts})}/>}
             </div>
             {s.op!=="send" && <><Filters name={"✓ "+t("匹配条件")} tests={s.accept} slots={1} change={accept=>set({accept})}/>
@@ -151,6 +161,20 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
                 <NumberBox label="+" n={f.add} min={-32768} max={32767} set={add=>set({add})}/>
                 <NumberBox label="÷" n={f.divide} min={1} set={divide=>set({divide})}/>
               </div>
+              <div className="flex flex-wrap gap-3 text-xs">
+                <label className="flex gap-2"><input type="checkbox" checked={!!f.word} onChange={e=>set({word:e.target.checked})}/>16 bit · LE</label>
+                <label className="flex gap-2"><input type="checkbox" checked={!!f.voltage} onChange={e=>set({voltage:e.target.checked?[f.from[0],0,1]:null})}/>mV</label>
+                <label className="flex gap-2"><input type="checkbox" checked={!!f.chargeAlways} onChange={e=>set({chargeAlways:e.target.checked})}/>{t("充电中")} · 1</label>
+              </div>
+              {f.voltage && <div className="grid grid-cols-3 gap-2">
+                {f.voltage.map((v,k)=><NumberBox key={k} label={["mV · #","mV · MSB","mV · LSB"][k]} n={v} max={k===0?flow.steps.length-1:1023} set={n=>set({voltage:f.voltage!.map((old,i)=>i===k?n:old)})}/>)}
+              </div>}
+              {!!f.levels?.length && <details>
+                <summary className="cursor-pointer text-sm">{t("原始电量")} → % · {f.levels.length}</summary>
+                <div className="grid grid-cols-4 gap-2 pt-2">
+                  {f.levels.map((v,k)=><NumberBox key={k} label={hex(k)+" → %"} max={100} n={v} set={n=>set({levels:f.levels!.map((old,i)=>i===k?n:old)})}/>)}
+                </div>
+              </details>}
             </>}
             {f.unless?.length ? <Filters name={"IF NOT · "+t("匹配条件")} tests={f.unless} slots={flow.steps.length} change={unless=>set({unless})}/> : null}
             {(["when","charging","full"] as const).map((key,k)=>f.offline&&k!==0?null:

@@ -1,6 +1,5 @@
 //! Receiver-specific battery requests derived from the upstream SteelSeries and
 //! Razer drivers. Validating the HID interface is as important as the product ID.
-mod corsair;
 mod jabra_jbl;
 mod pa;
 mod razer;
@@ -8,7 +7,7 @@ mod rog;
 use super::lengths;
 use crate::Device;
 pub(super) fn poll_receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
-    corsair::poll_receivers(api, tx);
+    super::flow::bus::poll(api, tx);
     razer::receivers(api, tx);
 }
 use hidapi::{DeviceInfo, HidApi};
@@ -141,7 +140,7 @@ fn elite(api: &HidApi) -> Option<Device> {
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     match vid {
-        0x1b1c => corsair::matched(pid),
+        0x1b1c => super::flow::adapter(vid, pid, "Vendor"),
         0x03f0 | 0x0951 => super::flow::adapter(vid, pid, "Vendor"),
         0x1038 => super::flow::adapter(vid, pid, "Vendor"),
         0x1532 => razer::matched(pid),

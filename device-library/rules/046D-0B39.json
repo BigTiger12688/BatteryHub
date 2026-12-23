@@ -3,6 +3,40 @@
   "id": "046D:0B39",
   "name": "Logitech G321 LIGHTSPEED",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "headset:046D:0B39",
+        "name": "Logitech G321 LIGHTSPEED",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [530],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [36,43,0],
+            "min": 15,
+            "timeout": 800,
+            "accept": [
+              [0,0,39,39,255],
+              [0,1,43,43,255],
+              [0,2,0,0,255],
+              [0,3,11,11,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,14]
+          }
+        ],
+        "sizes": [
+          [0,15,65535],
+          [2,3,65535]
+        ],
+        "grace": 60,
+        "interface": 3
+      }
+    ]
   }
 }

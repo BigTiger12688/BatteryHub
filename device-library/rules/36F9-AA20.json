@@ -3,6 +3,54 @@
   "id": "36F9:AA20",
   "name": "CROCIRIS X7",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:36F9:AA20",
+        "name": "CROCIRIS X7",
+        "kind": "mouse",
+        "page": 65290,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,18,0,0],
+            "min": 6,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,18,18,255],
+              [0,2,2,255,255],
+              [0,4,0,1,255],
+              [0,5,1,100,255]
+            ],
+            "lengthCheck": [2,4]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "charging": [
+              [0,4,1,1,255]
+            ],
+            "full": [
+              [0,2,3,255,255],
+              [0,6,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,6,65535],
+          [1,5,65535]
+        ],
+        "productName": true,
+        "fullSignal": true,
+        "sleepOnTimeout": true,
+        "fullText": [
+          "Full",
+          "已充满"
+        ]
+      }
+    ]
   }
 }

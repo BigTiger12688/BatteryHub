@@ -11,7 +11,6 @@ mod flow;
 mod flow_stream;
 mod gaming;
 mod headsets;
-mod keyboards;
 mod keychron;
 mod logitech;
 mod mice;
@@ -178,8 +177,8 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || (vid == 0x046D && logitech::known(pid))
         || vendor::matched(vid, pid)
         || mice::matched(vid, pid)
-        || headsets::matched(vid, pid)
-        || keyboards::matched(vid, pid)
+        || flow::adapter(vid, pid, "Headset")
+        || flow::adapter(vid, pid, "Keyboard")
         || dareu::matched(vid, pid)
         || rapoo::matched(vid, pid)
         || receivers::matched(vid, pid)
@@ -239,12 +238,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
             .is_none_or(|key| key.split('+').any(|e| e == name))
             && predicate(vid, pid)
     };
-    if routes("Keyboard", keyboards::matched) {
-        return keyboards::poll(api, info, usage);
-    }
-    if routes("Headset", headsets::matched) {
-        return headsets::poll(api, info, usage);
-    }
     if routes("SoundPad", sound_pad::matched) {
         return sound_pad::poll(api, info, usage);
     }
@@ -281,7 +274,7 @@ fn poll(tx: mpsc::Sender<Device>) {
     events::sync_receivers(&api);
     power::sync(&api);
     gaming::sync_handles(&api);
-    keyboards::sync_receivers(&api);
+    flow::sync_receivers(&api);
     mice::track_vaxee(&api, &tx);
     mice::poll_families(&api, &tx);
     for info in api.device_list() {

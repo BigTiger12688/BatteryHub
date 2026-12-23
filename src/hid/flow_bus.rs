@@ -1,0 +1,224 @@
+//! Addressed HID collections. Discover a bitmap once, retain the detected
+//! report framing across queries, and evaluate the same steps for each slot.
+use super::*;
+use std::collections::BTreeSet;
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Bus {
+    base: u8,
+    slot_mask: u8,
+    fallback: u8,
+    address: usize,
+    header: Vec<u8>,
+    numbered_size: u16,
+    identity_step: usize,
+    level_step: usize,
+    range: [u32; 2],
+    root_via: String,
+    models: Vec<(u32, String, String)>,
+    category: (u32, String, String),
+}
+impl Bus {
+    pub(super) fn valid(&self, steps: &[Step]) -> bool {
+        self.address > 0
+            && self.header.len() <= 64
+            && self.identity_step < steps.len()
+            && self.level_step < steps.len()
+            && steps
+                .iter()
+                .all(|s| s.request.len() > self.address && s.op == Op::Property)
+    }
+    fn targets(&self, mask: Option<u8>) -> impl Iterator<Item = u8> + '_ {
+        let bits = mask
+            .filter(|v| v & self.slot_mask != 0)
+            .unwrap_or(self.fallback)
+            & self.slot_mask;
+        (0..8)
+            .filter(move |i| bits & (1 << i) != 0)
+            .map(|i| i | self.base)
+    }
+    fn parse(&self, r: &[u8], target: u8, prefix: bool) -> Option<Vec<u8>> {
+        let row = r.get(usize::from(prefix)..)?;
+        if row.first().copied() != Some(target & !self.base)
+            || !row.get(1..)?.starts_with(&self.header)
+        {
+            return None;
+        }
+        let pos = self.header.len() + 1;
+        Some(row.get(pos..pos + 4)?.to_vec())
+    }
+    fn identity(&self, d: &mut Device, child: u32, pid: u16, raw: String) {
+        let lower = raw.to_ascii_lowercase();
+        let (hi, kind, fallback) = &self.category;
+        if let Some((_, name, kind)) = self.models.iter().find(|m| m.0 == child) {
+            d.name = name.clone();
+            d.kind = kind.clone()
+        } else if child >> 8 == *hi
+            || child == 0 && u32::from(pid) >> 8 == *hi
+            || lower.contains(kind)
+        {
+            d.name = if lower.contains("receiver") {
+                fallback.clone()
+            } else {
+                raw
+            };
+            d.kind = kind.clone()
+        } else {
+            d.name = raw;
+            if let Some(kind) = ["keyboard", "mouse"].iter().find(|k| lower.contains(**k)) {
+                d.kind = (*kind).into()
+            }
+        }
+    }
+}
+fn number(data: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(data.try_into().ok()?))
+}
+struct Port<'a> {
+    bus: &'a Bus,
+    device: &'a HidDevice,
+    numbered: bool,
+    prefixed: Option<bool>,
+}
+impl Port<'_> {
+    fn get(&mut self, step: &Step, packet: &[u8], target: u8) -> Option<Vec<u8>> {
+        let mut q = packet.to_vec();
+        *q.get_mut(self.bus.address)? = target;
+        for prefix in [true, false] {
+            if self.prefixed.is_some_and(|v| v != prefix) {
+                continue;
+            }
+            let mut command = q.clone();
+            if !prefix {
+                command.remove(1);
+            } else if self.numbered {
+                command.remove(0);
+            }
+            if step.delay != 0 {
+                thread::sleep(Duration::from_millis(step.delay.into()))
+            }
+            if let Some(value) =
+                super::super::query(self.device, &command, step.timeout.into(), |r| {
+                    self.bus.parse(r, target, prefix)
+                })
+            {
+                self.prefixed = Some(prefix);
+                return Some(value);
+            }
+        }
+        None
+    }
+    fn scan(&mut self, flow: &Flow, info: &DeviceInfo, mut send: impl FnMut(Device)) {
+        let first = &flow.steps[0];
+        let slots = self
+            .get(first, &first.request, self.bus.base)
+            .filter(|v| first.accepts(v));
+        let mut found = false;
+        let pid = info.product_id();
+        let bus = self.bus;
+        for target in bus.targets(slots.as_ref().map(|v| v[0])).chain([bus.base]) {
+            if found && target == bus.base {
+                break;
+            }
+            let mut child = 0;
+            let Some(mut d) = flow.execute(|s, q, attempt, accept| {
+                let is = |n: usize| std::ptr::eq(s, &flow.steps[n]);
+                if is(0) {
+                    return slots.clone();
+                }
+                let v = if is(bus.identity_step) && target == bus.base {
+                    u32::from(pid).to_le_bytes().to_vec()
+                } else {
+                    self.get(s, q, target)?
+                };
+                let val = number(&v)?;
+                if is(bus.level_step)
+                    && (val > bus.range[1] || val < bus.range[0] && attempt + 1 < s.attempts)
+                {
+                    return None;
+                }
+                if !accept(&v) {
+                    return None;
+                }
+                if is(bus.identity_step) {
+                    child = val
+                }
+                Some(v)
+            }) else {
+                continue;
+            };
+            found = true;
+            d.key.push_str(&target.to_string());
+            bus.identity(&mut d, child, pid, super::super::product(info, &flow.name));
+            if target == bus.base {
+                d.via = bus.root_via.clone()
+            }
+            send(d)
+        }
+    }
+}
+pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    let snapshot = engine::snapshot();
+    let mut seen = BTreeSet::new();
+    for c in api.device_list() {
+        let id = (c.vendor_id(), c.product_id());
+        let key = engine::key(id);
+        if seen.contains(&id)
+            || !snapshot
+                .configs
+                .get(&key)
+                .is_some_and(|v| v.flows.iter().any(|x| x.bus.is_some()))
+            || super::super::blocked(c)
+        {
+            continue;
+        }
+        let cfg = engine::config(&key);
+        let Some((i, o, f)) = lengths(c) else {
+            continue;
+        };
+        for flow in &cfg.flows {
+            let Some(bus) = &flow.bus else { continue };
+            if !flow.accepts(api, c, [i, o, f]) {
+                continue;
+            }
+            let Ok(dev) = c.open_device(api) else {
+                continue;
+            };
+            let mut port = Port {
+                bus,
+                device: &dev,
+                numbered: o == bus.numbered_size,
+                prefixed: None,
+            };
+            port.scan(flow, c, |d| {
+                seen.insert(id);
+                let _ = tx.send(d.with_product(id));
+            });
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn slot_filter_framing_and_multi_byte_fields() {
+        let cfg = engine::config("1B1C:0A3D");
+        let f = &cfg.flows[0];
+        let b = f.bus.as_ref().unwrap();
+        assert_eq!(b.targets(Some(0x8a)).collect::<Vec<_>>(), [9, 11, 15]);
+        assert_eq!(b.targets(None).collect::<Vec<_>>(), [9, 10, 11]);
+        let r = [2, 3, 2, 0, 0x84, 3, 0, 0];
+        for (frame, prefix) in [(&r[..], true), (&r[1..], false)] {
+            assert!(b.parse(frame, 10, prefix).is_none());
+            assert!(b.parse(&frame[..frame.len() - 1], 11, prefix).is_none());
+            let v = b.parse(frame, 11, prefix).unwrap();
+            assert_eq!(number(&v), Some(900));
+            let mut answers = [vec![2, 0, 0, 0], v, vec![0; 4], vec![1, 0, 0, 0]].into_iter();
+            let d = f
+                .execute(|_, _, _, accept| answers.next().filter(|r| accept(r)))
+                .unwrap();
+            assert_eq!(d.percent, 90);
+            assert!(d.charging && !d.full);
+        }
+    }
+}

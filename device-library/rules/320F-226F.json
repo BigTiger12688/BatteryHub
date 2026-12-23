@@ -3,6 +3,52 @@
   "id": "320F:226F",
   "name": "Keyboard · 320F:226F",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "evision:226F",
+        "name": "Redragon wireless mouse",
+        "kind": "mouse",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26,2],
+            "min": 10,
+            "timeout": 1000,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,4,0,254,255],
+              [0,9,0,2,255]
+            ],
+            "sequence": [1,0,65535],
+            "nonzero": true,
+            "echo": [
+              [1,1,2]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,32,65535],
+          [1,32,65535]
+        ],
+        "sleepOnTimeout": false,
+        "wired": false,
+        "cableCharge": false,
+        "aliases": []
+      }
+    ]
   }
 }

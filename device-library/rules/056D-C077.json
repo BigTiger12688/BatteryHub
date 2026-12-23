@@ -3,6 +3,42 @@
   "id": "056D:C077",
   "name": "Keyboard · 056D:C077",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "ichip:C077",
+        "name": "I-CHIP wireless keyboard",
+        "kind": "keyboard",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [10,5],
+            "min": 16,
+            "timeout": 500,
+            "accept": [
+              [0,0,10,10,255],
+              [0,1,5,5,255],
+              [0,14,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,14],
+            "voltage": [0,15,15],
+            "mvUnit": 100
+          }
+        ],
+        "interface": 1,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ],
+        "detail": "Receiver-cached level"
+      }
+    ]
   }
 }

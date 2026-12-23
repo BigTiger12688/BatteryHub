@@ -7,7 +7,6 @@ use hidapi::{DeviceInfo, HidApi, HidDevice};
 mod audio;
 mod g435;
 mod input;
-mod race;
 mod sony;
 pub(super) use input::Control;
 use std::{
@@ -30,16 +29,11 @@ fn headset(key: &str, name: &str, grace_sec: u32) -> Device {
     }
 }
 
-pub(super) fn probe_race(api: &HidApi, info: &DeviceInfo) -> Option<Reading> {
-    race::probe(api, info)
-}
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     super::flow::adapter(vid, pid, "SoundPad")
         || g435::matched(vid, pid)
         || sony::model(vid, pid).is_some()
         || super::flow::adapter(vid, pid, "SoundPad+Receiver")
-        || race::matched(vid, pid)
         || audio::matched(vid, pid)
 }
 
@@ -51,9 +45,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     }
     if let Some(model) = sony::model(vid, pid) {
         return sony::poll(api, info, model, usage, caps);
-    }
-    if race::matched(vid, pid) {
-        return race::poll(api, info, usage, caps);
     }
     if audio::matched(vid, pid) {
         return audio::poll(api, info, usage, caps);

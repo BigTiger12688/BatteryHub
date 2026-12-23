@@ -21,22 +21,22 @@
 | --- | ---: | --- | --- |
 | **8BitDo** | 10 | Pro 2、Pro 3、Retro 87 Keyboard、SF30 Pro、SN30 Pro、Ultimate 2 Wireless、Ultimate 2.4G、Ultimate 2C Wireless、Ultimate 3-mode、Ultimate Bluetooth | [controllers](../src/hid/flow.rs) |
 | **AJAZZ** | 10 | AJ159 APEX、AJ159 PRO、AJ159NL P、AJ159P MC PRO、AJ179 APEX、AJ179 PRO、AJ179P MC PRO、AJ200 / AJ200P、AK820 Max Plus、AK992 | [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [shared](../src/hid/shared.rs) · [flow](../src/hid/flow.rs) |
-| **AKG** | 1 | N9 Hybrid | [race](../src/hid/sound_pad/race.rs) |
+| **AKG** | 1 | N9 Hybrid | [flow](../src/hid/flow.rs) |
 | **Akko** | 3 | Air 01、Dash V9 Ultra、V9 Dash Pro | [shared](../src/hid/shared.rs) · [flow](../src/hid/flow.rs) |
-| **Alienware** | 1 | AW920H | [race](../src/hid/sound_pad/race.rs) |
+| **Alienware** | 1 | AW920H | [flow](../src/hid/flow.rs) |
 | **Arbiter Studio** | 3 | Akitsu、Akitsu 3950、Akitsu Medium | [mice](../src/hid/mice.rs) |
 | **ARDOR GAMING** | 1 | Fury V2 | [shared](../src/hid/shared.rs) |
 | **ASTRO** | 6 | A20 Wireless、A20 X、A50 Gen 3、A50 Gen 4、A50 Gen 5、A50 X | [headsets](../src/hid/headsets.rs) · [flow](../src/hid/flow.rs) |
 | **ASUS** | 36 | ROG Azoth、ROG Azoth 96 HE、ROG Azoth Extreme、ROG Azoth Extreme SE、ROG Azoth X、ROG Cetra Open Wireless、ROG Chakram、ROG Chakram X、ROG Delta II、ROG Falchion、ROG Falchion RX Low Profile、ROG Gladius II Wireless、ROG Gladius III Aimpoint、ROG Gladius III Aimpoint EVA-02、ROG Gladius III Wireless、ROG Harpe Ace Aim Lab Edition、ROG Harpe Ace Extreme、ROG Harpe Ace Mini、ROG Harpe II Ace、ROG Keris II Ace、ROG Keris II Origin、ROG Keris II Origin KJP、ROG Keris Wireless、ROG Keris Wireless Aimpoint、ROG Keris Wireless EVA Edition、ROG Pelta、ROG Pugio II、ROG Spatha X、ROG Strix Carry、ROG Strix Impact II Wireless、ROG Strix Impact III Wireless、ROG Strix Scope II 96、ROG Strix Scope II 96 RX、ROG Strix Scope RX TKL、TUF Gaming M4 Wireless、TUF Gaming Mini Miku Edition | [rog](../src/hid/vendor/rog.rs) |
-| **ATK** | 7 | Mercury I / M1、N9 V2 PRO、N9 V2 Ultimate、N9 V2 Ultra、V100、V75X、Z87 | [keyboards](../src/hid/keyboards.rs) · [audio](../src/hid/sound_pad/audio.rs) · [flow](../src/hid/flow.rs) |
+| **ATK** | 7 | Mercury I / M1、N9 V2 PRO、N9 V2 Ultimate、N9 V2 Ultra、V100、V75X、Z87 | [flow](../src/hid/flow.rs) · [audio](../src/hid/sound_pad/audio.rs) · [flow](../src/hid/flow.rs) |
 | **Attack Shark** | 13 | R11 Ultra、R3、V3 Pro、V6、X11、X11 Pro、X11 SE、X3 Max、X6 / R1、X8 Plus、X8 Pro、X8 SE、X98 | [boards](../src/hid/boards.rs) · [mice](../src/hid/mice.rs) · [shared](../src/hid/shared.rs) |
-| **Audeze** | 2 | Maxwell、Maxwell 2 | [race](../src/hid/sound_pad/race.rs) |
+| **Audeze** | 2 | Maxwell、Maxwell 2 | [flow](../src/hid/flow.rs) |
 | **AULA** | 4 | A7Pro、F99 MAX、HERO 68 Air、SC580 | [receivers](../src/hid/receivers.rs) · [shared](../src/hid/shared.rs) · [flow](../src/hid/flow.rs) |
 | **BEITONG** | 3 | KP20、KP40D、KP70 | [flow](../src/hid/flow.rs) |
 | **Bloody** | 26 | R72 Pro、R72 Pro Duo、R72 Pro Duo3、R72 Pro+60E、R72 Pro3、R72 Ultra、R72 Ultra Duo、R72 Ultra Duo3、R72 Ultra+60E、R72 Ultra3、R72A2 Ultra、R73 Pro、R73 Pro Duo、R73 Pro Duo3、R73 Pro3、R73 Ultra、R73 Ultra Duo、R73 Ultra Duo3、R73 Ultra3、R73-61F Pro、R73-61F Ultra、R76 Pro Duo3、R76 Pro3、R76 Ultra Duo3、R76 Ultra3、R77 Ultra3 | [gaming](../src/hid/gaming.rs) |
-| **CHERRY** | 2 | MX 3.0S Wireless、MX-LP 2.1 Compact Wireless | [keyboards](../src/hid/keyboards.rs) |
+| **CHERRY** | 2 | MX 3.0S Wireless、MX-LP 2.1 Compact Wireless | [flow](../src/hid/flow.rs) |
 | **Cooler Master** | 2 | MM712、MM731 | [flow](../src/hid/flow.rs) |
-| **Corsair** | 3 | Dark Core RGB Pro SE、Sabre V2 Pro Ultralight、Sabre V2 Pro Wireless MG | [mice](../src/hid/mice.rs) · [corsair](../src/hid/vendor/corsair.rs) |
+| **Corsair** | 3 | Dark Core RGB Pro SE、Sabre V2 Pro Ultralight、Sabre V2 Pro Wireless MG | [mice](../src/hid/mice.rs) · [flow](../src/hid/flow.rs) |
 | **CROCIRIS** | 1 | X7 | [special](../src/hid/special.rs) |
 | **DAREU** | 5 | A84、A950 Wing、A980 Pro、EK75 Pro、EM901X | [dareu](../src/hid/dareu.rs) · [receivers](../src/hid/receivers.rs) |
 | **Dark Project** | 1 | HS5 V2 | [flow](../src/hid/flow.rs) |
@@ -45,7 +45,7 @@
 | **Delux** | 2 | M800 Pro、M900 Pro | [gaming](../src/hid/gaming.rs) · [shared](../src/hid/shared.rs) |
 | **DEXP** | 1 | GS Flare | [special](../src/hid/special.rs) |
 | **Endgame Gear** | 5 | OP1w 4k、OP1w 4k v2、XM2w 4k、XM2w 4k v2、XM2we | [special](../src/hid/special.rs) |
-| **ENDORFY** | 3 | Celeris 1800、LIV Plus Wireless、Viro Wireless | [keyboards](../src/hid/keyboards.rs) · [mice](../src/hid/mice.rs) · [race](../src/hid/sound_pad/race.rs) |
+| **ENDORFY** | 3 | Celeris 1800、LIV Plus Wireless、Viro Wireless | [flow](../src/hid/flow.rs) · [mice](../src/hid/mice.rs) · [flow](../src/hid/flow.rs) |
 | **EWEADN** | 5 | S9 Max、S9 Pro、S9 Ultra、S9 Ultra+、X23 Pro | [gaming](../src/hid/gaming.rs) · [shared](../src/hid/shared.rs) |
 | **Fantech** | 1 | Helios Go XD5 | [shared](../src/hid/shared.rs) |
 | **Finalmouse** | 2 | Starlight X、UltralightX | [special](../src/hid/special.rs) |
@@ -90,13 +90,13 @@
 | **Sprime** | 1 | PM1 | [special](../src/hid/special.rs) |
 | **SteelSeries** | 25 | Aerox 3 Wireless、Aerox 3 Wireless CS2 Dragon Lore、Aerox 3 Wireless Gen 2、Aerox 5 Wireless、Aerox 5 Wireless Destiny 2、Aerox 5 Wireless Diablo IV、Aerox 9 Wireless、Arctis 1 Wireless、Arctis 7、Arctis 7+、Arctis 9、Arctis GameBuds、Arctis GameBuds X、Arctis Nova 3P Wireless、Arctis Nova 5、Arctis Nova 7、Arctis Nova Elite、Arctis Nova Pro Omni、Arctis Nova Pro Wireless、Arctis Pro Wireless、Prime Mini Wireless、Prime Wireless、Rival 3 Wireless、Rival 3 Wireless Gen 2、Rival 650 Wireless | [vendor](../src/hid/vendor.rs) |
 | **Thunderobot** | 1 | ML903 | [mice](../src/hid/mice.rs) |
-| **Turtle Beach** | 1 | Stealth 700 Gen 3 | [race](../src/hid/sound_pad/race.rs) |
+| **Turtle Beach** | 1 | Stealth 700 Gen 3 | [flow](../src/hid/flow.rs) |
 | **Valve** | 1 | Steam Controller | [controllers](../src/hid/flow.rs) |
-| **VGN** | 51 | Dragonfly 3 Master、Dragonfly 3 MasterGT、Dragonfly 3 MINI SE+、Dragonfly 3 MINI Turbo、Dragonfly 3 MINI Turbo+、Dragonfly 3 RT+、Dragonfly 3 Turbo、Dragonfly 3 Turbo+、Dragonfly F1 V2 Extreme、Dragonfly F1 V2 Pro、Dragonfly F1 V2 SE、Dragonfly F1 V2 SE+、Dragonfly F1 V5 Air Turbo、Dragonfly F1 V5 Air Turbo+、Dragonfly F1 V5 Turbo、Dragonfly F1 V5 Turbo+、Dragonfly F2 MasterGT、Dragonfly F2 Turbo、Dragonfly F2 Turbo+、Dragonfly King、Dragonfly Y2 V2 MasterGT、Dragonfly Y2 V2 Plus、Dragonfly Y2 V2 Pro、Dragonfly3 Pro、Dragonfly3 SE、F1 SE、F2 Master、N75 PRO、N75 V2、N87、Neon68 Extreme、Neon75、Neon75 Air、Neon75 Extreme、Neon75 He、Neon75 Turbo、OMNISOUND (ZHOUTING)、S87、S99、V108、V87 V2、V98 PRO、V98pro V2、V98pro V3、V98Pro V4 1K、V98Pro V4 8K、VXE75、VXE75 V2、Y2 Master、Y2 Pro Max、Y2 Ultra | [keyboards](../src/hid/keyboards.rs) · [audio](../src/hid/sound_pad/audio.rs) · [vgn](../src/hid/vgn.rs) |
-| **VXE** | 8 | Dragonfly R1、Dragonfly R1 Pro、Dragonfly R1 SE+、Mad R、V1、V87、V87 RGB、V87pro | [keyboards](../src/hid/keyboards.rs) · [mice](../src/hid/mice.rs) · [flow](../src/hid/flow.rs) · [vgn](../src/hid/vgn.rs) |
+| **VGN** | 51 | Dragonfly 3 Master、Dragonfly 3 MasterGT、Dragonfly 3 MINI SE+、Dragonfly 3 MINI Turbo、Dragonfly 3 MINI Turbo+、Dragonfly 3 RT+、Dragonfly 3 Turbo、Dragonfly 3 Turbo+、Dragonfly F1 V2 Extreme、Dragonfly F1 V2 Pro、Dragonfly F1 V2 SE、Dragonfly F1 V2 SE+、Dragonfly F1 V5 Air Turbo、Dragonfly F1 V5 Air Turbo+、Dragonfly F1 V5 Turbo、Dragonfly F1 V5 Turbo+、Dragonfly F2 MasterGT、Dragonfly F2 Turbo、Dragonfly F2 Turbo+、Dragonfly King、Dragonfly Y2 V2 MasterGT、Dragonfly Y2 V2 Plus、Dragonfly Y2 V2 Pro、Dragonfly3 Pro、Dragonfly3 SE、F1 SE、F2 Master、N75 PRO、N75 V2、N87、Neon68 Extreme、Neon75、Neon75 Air、Neon75 Extreme、Neon75 He、Neon75 Turbo、OMNISOUND (ZHOUTING)、S87、S99、V108、V87 V2、V98 PRO、V98pro V2、V98pro V3、V98Pro V4 1K、V98Pro V4 8K、VXE75、VXE75 V2、Y2 Master、Y2 Pro Max、Y2 Ultra | [flow](../src/hid/flow.rs) · [audio](../src/hid/sound_pad/audio.rs) · [vgn](../src/hid/vgn.rs) |
+| **VXE** | 8 | Dragonfly R1、Dragonfly R1 Pro、Dragonfly R1 SE+、Mad R、V1、V87、V87 RGB、V87pro | [flow](../src/hid/flow.rs) · [mice](../src/hid/mice.rs) · [flow](../src/hid/flow.rs) · [vgn](../src/hid/vgn.rs) |
 | **Waizowl** | 1 | OGM Wireless | [shared](../src/hid/shared.rs) |
 | **WLMouse** | 9 | Beast G、Beast MAX、Beast X 8K、Beast X Mini、Beast X Mini Pro、Beast X Pro、Beast X V2、Sword X 8K、YING | [mice](../src/hid/mice.rs) |
-| **Wobkey** | 2 | Rainy 75、Rainy75 V2 | [boards](../src/hid/boards.rs) · [keyboards](../src/hid/keyboards.rs) |
+| **Wobkey** | 2 | Rainy 75、Rainy75 V2 | [boards](../src/hid/boards.rs) · [flow](../src/hid/flow.rs) |
 | **Wraith** | 2 | W1、W1 Freestyle | [gaming](../src/hid/gaming.rs) |
 | **XIBERIA** | 1 | K03S Wireless 7.1 | [flow](../src/hid/flow.rs) |
 | **Xtrfy** | 1 | M4 RGB Wireless | [shared](../src/hid/shared.rs) |

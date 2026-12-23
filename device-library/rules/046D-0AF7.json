@@ -3,6 +3,131 @@
   "id": "046D:0AF7",
   "name": "Logitech G PRO X 2 LIGHTSPEED",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "headset:046D:0AF7",
+        "name": "Logitech G PRO X 2 LIGHTSPEED",
+        "kind": "headset",
+        "page": 65440,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [81,5,0,0,1,0,3],
+            "min": 6,
+            "timeout": 1500,
+            "accept": [
+              [0,0,81,81,255],
+              [0,2,0,0,255],
+              [0,1,4,255,255],
+              [0,3,0,0,255],
+              [0,4,1,1,255],
+              [0,5,1,254,255]
+            ],
+            "lengthCheck": [1,2]
+          },
+          {
+            "op": "output",
+            "request": [81,10,0,0,17,0,5,0,0,1,1,4],
+            "min": 11,
+            "timeout": 1500,
+            "accept": [
+              [0,0,81,81,255],
+              [0,2,0,0,255],
+              [0,1,9,255,255],
+              [0,4,16,16,255],
+              [0,7,0,0,255],
+              [0,10,1,254,255]
+            ],
+            "optional": false,
+            "copy": [
+              [0,5,3,1]
+            ],
+            "echo": [
+              [3,3,1],
+              [8,8,2]
+            ],
+            "lengthCheck": [1,2],
+            "truncate": [1,2]
+          },
+          {
+            "op": "output",
+            "request": [81,8,0,0,17,0,3,0,0,1],
+            "min": 11,
+            "timeout": 1500,
+            "accept": [
+              [0,0,81,81,255],
+              [0,2,0,0,255],
+              [0,1,9,255,255],
+              [0,4,16,16,255],
+              [0,7,0,0,255]
+            ],
+            "optional": false,
+            "copy": [
+              [0,5,3,1],
+              [1,10,8,1]
+            ],
+            "echo": [
+              [3,3,1],
+              [8,8,2]
+            ],
+            "lengthCheck": [1,2],
+            "truncate": [1,2]
+          }
+        ],
+        "fields": [
+          {
+            "from": [2,10],
+            "charging": [
+              [2,12,1,2,255]
+            ],
+            "full": [
+              [2,12,3,3,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65535],
+          [1,64,65535]
+        ],
+        "grace": 60,
+        "fullSignal": true
+      },
+      {
+        "key": "headset:046D:0AF7",
+        "name": "Logitech G PRO X 2 LIGHTSPEED",
+        "kind": "headset",
+        "page": 65440,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [81,8,0,3,26,0,3,0,4,10],
+            "min": 13,
+            "timeout": 1500,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,11,11,255],
+              [0,8,4,4,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,10],
+            "charging": [
+              [0,12,2,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65535],
+          [1,64,65535]
+        ],
+        "grace": 60,
+        "fallback": true
+      }
+    ]
   }
 }

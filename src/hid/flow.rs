@@ -4,6 +4,10 @@ use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, engine, lengths, rea
 use serde::{Deserialize, Serialize};
 use std::{thread, time::Duration};
 
+#[path = "flow_bus.rs"]
+pub(super) mod bus;
+#[path = "flow_control.rs"]
+mod pipes;
 type Condition = [u16; 5]; // report, offset, min, max, mask
 type Replies = Vec<Vec<u8>>;
 fn matches(replies: &[Vec<u8>], tests: &[Condition]) -> bool {
@@ -32,6 +36,8 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    Pipe,
+    Property,
     Control,
     Call,
     Register,
@@ -48,9 +54,25 @@ enum Op {
 pub(super) struct Step {
     op: Op,
     #[serde(default)]
+    pipe: Option<pipes::Pipe>,
+    #[serde(default)]
     unix_seconds: Option<u16>,
     #[serde(default)]
     sequence: Option<[u16; 3]>,
+    #[serde(default)]
+    sequence_min: u16,
+    #[serde(default)]
+    vendor_at: Option<u16>,
+    #[serde(default)]
+    confirm: Option<(Vec<Condition>, Vec<u16>, u16, bool)>,
+    #[serde(default)]
+    request_sum: Option<[u16; 3]>,
+    #[serde(default)]
+    length_pair: Option<[u16; 3]>,
+    #[serde(default)]
+    truncate: Option<[u16; 2]>,
+    #[serde(default)]
+    nonzero: bool,
     #[serde(default)]
     echo: Vec<[u16; 3]>,
     #[serde(default)]
@@ -163,6 +185,8 @@ pub(super) struct Step {
 impl Step {
     fn valid(&self, index: usize) -> bool {
         self.request.len() <= 1024
+            && (self.op == Op::Pipe) == self.pipe.is_some()
+            && self.pipe.as_ref().is_none_or(|p| p.valid())
             && self
                 .unix_seconds
                 .is_none_or(|i| usize::from(i) + 8 <= self.request.len())
@@ -172,6 +196,12 @@ impl Step {
                 .is_none_or(|f| self.op == Op::Output && f.valid())
             && self.size <= 1024
             && self.min <= 1024
+            && self.confirm.as_ref().is_none_or(|(tests, delays, ms, _)| {
+                valid(tests, 1)
+                    && delays.len() <= 5
+                    && delays.iter().all(|v| *v <= 1000)
+                    && *ms <= 5000
+            })
             && self.enter_delay <= 1000
             && self.enter.len() <= 1024
             && self.leave.len() <= 1024
@@ -222,6 +252,7 @@ impl Step {
             use std::sync::atomic::{AtomicU16, Ordering};
             static COUNTER: AtomicU16 = AtomicU16::new(1);
             let value = base | (COUNTER.fetch_add(1, Ordering::Relaxed) & mask);
+            let value = value.max(self.nonzero as u16).max(self.sequence_min);
             let width = if base | mask > 255 { 2 } else { 1 };
             q.get_mut(pos as usize..pos as usize + width)?
                 .copy_from_slice(&value.to_le_bytes()[..width]);
@@ -234,6 +265,14 @@ impl Step {
         if let Some([a, b, out]) = self.request_xor {
             let value = q.get(a as usize..b as usize)?.iter().fold(0, |a, b| a ^ b);
             *q.get_mut(out as usize)? = value;
+        }
+        if let Some([start, end, out]) = self.request_sum {
+            let v = q
+                .get(start as usize..end as usize)?
+                .iter()
+                .copied()
+                .fold(0u8, u8::wrapping_add);
+            *q.get_mut(out as usize)? = v
         }
         Some(q)
     }
@@ -259,6 +298,14 @@ impl Step {
             && r.get(pos as usize).is_some_and(|v| u16::from(*v) == val)
             && r.get(index as usize)
                 .is_none_or(|v| usize::from(*v) + usize::from(base) > r.len())
+        {
+            return false;
+        }
+        if let Some([a, b, diff]) = self.length_pair
+            && !r
+                .get(a as usize)
+                .zip(r.get(b as usize))
+                .is_some_and(|(a, b)| u16::from(*a) == u16::from(*b).saturating_add(diff))
         {
             return false;
         }
@@ -325,6 +372,11 @@ impl Step {
             None => r,
         }
         .to_vec();
+        if let Some([pos, extra]) = self.truncate
+            && let Some(n) = v.get(pos as usize)
+        {
+            v.truncate(usize::from(*n) + usize::from(extra))
+        }
         if let Some(table) = &self.high_nibbles {
             for offset in &self.substitute {
                 if let Some(x) = v.get_mut(*offset as usize) {
@@ -418,6 +470,8 @@ pub(super) struct Field {
     labels: Vec<String>,
     #[serde(default)]
     levels: Vec<u8>,
+    #[serde(default)]
+    word: bool,
     from: [u16; 2],
     #[serde(default = "all")]
     mask: u8,
@@ -437,6 +491,10 @@ pub(super) struct Field {
     label: Option<String>,
     #[serde(default)]
     voltage: Option<[u16; 3]>,
+    #[serde(default)]
+    mv_unit: Option<u16>,
+    #[serde(default)]
+    mv_scale: Option<[u16; 2]>,
     #[serde(default)]
     voltage_range: Option<[u16; 2]>,
     #[serde(default)]
@@ -499,6 +557,11 @@ impl Field {
         } else {
             *self.levels.get(v as usize)?
         };
+        let raw = if self.word {
+            u16::from_le_bytes([raw, *frame.get(i as usize + 1)?])
+        } else {
+            u16::from(raw)
+        };
         let mut pct = i32::from(raw) * i32::from(self.scale) + i32::from(self.add);
         pct /= i32::from(self.divide);
         if self.clamp {
@@ -508,7 +571,18 @@ impl Field {
         let mut r = Reading::new(pct.try_into().ok()?, ch)?;
         if let Some([s, h, l]) = self.voltage {
             let frame = slots.get(s as usize)?;
-            let mv = u16::from_be_bytes([*frame.get(h as usize)?, *frame.get(l as usize)?]);
+            let mv = if let Some(unit) = self.mv_unit {
+                u16::from(*frame.get(l as usize)?).checked_mul(unit)?
+            } else {
+                u16::from_be_bytes([*frame.get(h as usize)?, *frame.get(l as usize)?])
+            };
+            let mv = match self.mv_scale {
+                Some([mul, div]) => (u32::from(mv) * u32::from(mul))
+                    .checked_div(u32::from(div))?
+                    .try_into()
+                    .ok()?,
+                None => mv,
+            };
             if self
                 .voltage_range
                 .is_none_or(|[a, b]| (a..=b).contains(&mv))
@@ -548,7 +622,23 @@ pub(super) struct Flow {
     #[serde(default)]
     product_name: bool,
     #[serde(default)]
+    buds: bool,
+    #[serde(default)]
+    listen: bool,
+    #[serde(default)]
+    power_peer: Option<[u16; 2]>,
+    #[serde(default)]
+    full_text: Option<[String; 2]>,
+    #[serde(default)]
+    fallback: bool,
+    #[serde(default)]
     require_name: Option<String>,
+    #[serde(default)]
+    aliases: Vec<[String; 2]>,
+    #[serde(default)]
+    strip_suffix: Option<String>,
+    #[serde(default)]
+    cache: Option<[u16; 2]>,
     #[serde(default)]
     sleep_on_timeout: bool,
     #[serde(default)]
@@ -609,6 +699,8 @@ pub(super) struct Flow {
     pages: Vec<u16>,
     #[serde(default)]
     busy_detail: Option<String>,
+    #[serde(default)]
+    bus: Option<bus::Bus>,
     steps: Vec<Step>,
     fields: Vec<Field>,
 }
@@ -616,6 +708,10 @@ impl Flow {
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
+            && self.bus.as_ref().map_or_else(
+                || self.steps.iter().all(|s| s.op != Op::Property),
+                |b| b.valid(&self.steps),
+            )
             && self.interval.is_none_or(|v| (1..=3600).contains(&v))
             && self.deadline_ms.is_none_or(|ms| (1..=5000).contains(&ms))
             && self.identity_from.is_none_or(|i| (i as usize) < n)
@@ -640,6 +736,18 @@ impl Flow {
             copy.interval = base.interval;
         }
         for (s, b) in copy.steps.iter_mut().zip(&base.steps) {
+            let restore = |dst: &mut Vec<u8>, src: &Vec<u8>| {
+                if dst.len() == src.len() && dst.first() == src.first() {
+                    dst.clone_from(src)
+                }
+            };
+            restore(&mut s.alternate, &b.alternate);
+            if let (Some((a, req)), Some((index, base_req))) = (&mut s.retry_query, &b.retry_query)
+                && a == index
+            {
+                restore(req, base_req)
+            }
+            s.retry_delay = b.retry_delay;
             s.timeout = b.timeout;
             s.delay = b.delay;
             s.attempts = b.attempts;
@@ -660,8 +768,21 @@ impl Flow {
         }
         copy == *base && self.valid()
     }
+    fn alias(&self, raw: &str) -> Option<&str> {
+        let name = raw.to_ascii_lowercase();
+        let name = self
+            .strip_suffix
+            .as_deref()
+            .and_then(|suffix| name.strip_suffix(suffix))
+            .unwrap_or(&name);
+        self.aliases
+            .iter()
+            .find(|[key, _]| key.eq_ignore_ascii_case(name))
+            .map(|[_, value]| value.as_str())
+    }
     fn accepts(&self, api: &HidApi, info: &DeviceInfo, sizes: [u16; 3]) -> bool {
-        if !self.pages.is_empty() && !self.pages.contains(&info.usage_page())
+        if !self.aliases.is_empty() && self.alias(&super::product(info, "")).is_none()
+            || !self.pages.is_empty() && !self.pages.contains(&info.usage_page())
             || self
                 .require_name
                 .as_ref()
@@ -782,7 +903,10 @@ impl Flow {
             let last = i + 1 == self.steps.len();
             let accept = |raw: &[u8]| {
                 let transformed;
-                let r = if step.strip_id.is_some() || step.high_nibbles.is_some() {
+                let r = if step.truncate.is_some()
+                    || step.strip_id.is_some()
+                    || step.high_nibbles.is_some()
+                {
                     transformed = step.normalize(raw);
                     &transformed[..]
                 } else {
@@ -838,7 +962,10 @@ impl Flow {
             } else {
                 r?
             };
-            let r = if step.strip_id.is_some() || step.high_nibbles.is_some() {
+            let r = if step.truncate.is_some()
+                || step.strip_id.is_some()
+                || step.high_nibbles.is_some()
+            {
                 step.normalize(&r)
             } else {
                 r
@@ -946,8 +1073,18 @@ impl Flow {
                 });
             }
         }
+        if d.full
+            && let Some([level, detail]) = &self.full_text
+        {
+            d.level.clone_from(level);
+            d.detail.clone_from(detail);
+        }
         if !d.batteries.is_empty() {
-            d.battery_summary = crate::BatterySummary::FirstLowest;
+            d.battery_summary = if self.buds {
+                crate::BatterySummary::Buds
+            } else {
+                crate::BatterySummary::FirstLowest
+            };
             d.summarize_batteries()
         }
         Some(d)
@@ -1005,7 +1142,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
     let (i, o, f) = lengths(info)?;
     let flow = flows
         .iter()
-        .find(|v| !v.external() && v.accepts(api, info, [i, o, f]))?;
+        .find(|v| v.bus.is_none() && !v.external() && v.accepts(api, info, [i, o, f]))?;
     if flow
         .interval
         .is_some_and(|n| !super::boards::due(info, n.into()))
@@ -1015,7 +1152,47 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
     if let Some(sec) = flow.backoff {
         return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
     }
-    run(api, info, flow, o, f)
+    if let Some([success, miss]) = flow.cache {
+        let path = super::opaque(info.path().to_bytes());
+        if let Some((t, saved, value)) = CACHE.lock().ok()?.get(&path)
+            && saved == flow
+            && t.elapsed().as_secs()
+                < u64::from(if value.as_ref().is_some_and(|d| d.percent >= 0) {
+                    success
+                } else {
+                    miss
+                })
+        {
+            return value.clone();
+        }
+        let value = run(api, info, flow, o, f);
+        CACHE.lock().ok()?.insert(
+            path,
+            (std::time::Instant::now(), flow.clone(), value.clone()),
+        );
+        return value;
+    }
+    run(api, info, flow, o, f).or_else(|| {
+        flows
+            .iter()
+            .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
+            .find_map(|other| run(api, info, other, o, f))
+    })
+}
+type Cached = (std::time::Instant, Flow, Option<Device>);
+static CACHE: std::sync::Mutex<std::collections::BTreeMap<String, Cached>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+pub(super) fn sync_receivers(api: &HidApi) {
+    if let Ok(mut cache) = CACHE.lock()
+        && !cache.is_empty()
+    {
+        let present: std::collections::BTreeSet<_> = api
+            .device_list()
+            .filter(|c| !super::blocked(c))
+            .map(|c| super::opaque(c.path().to_bytes()))
+            .collect();
+        cache.retain(|p, _| present.contains(p));
+    }
 }
 // Certain receivers temporarily forward commands. Never leave the route open on a timeout.
 struct RouteGuard<'a> {
@@ -1038,6 +1215,25 @@ impl Drop for RouteGuard<'_> {
     }
 }
 fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
+    if flow.listen {
+        let key = engine::key((info.vendor_id(), info.product_id()));
+        let mut d = super::events::sample(api, info, flow.steps[0].timeout.into(), move |r| {
+            let cfg = engine::config(&key);
+            cfg.flows
+                .iter()
+                .find(|f| f.listen)?
+                .execute(|_, _, _, accept| accept(r).then(|| r.to_vec()))
+        })?;
+        if let Some([v, p]) = flow.power_peer {
+            d.charging = api
+                .device_list()
+                .any(|dev| dev.vendor_id() == v && dev.product_id() == p);
+        }
+        return Some(d);
+    }
+    if flow.steps[0].op == Op::Pipe {
+        return pipes::read(api, info, flow);
+    }
     if flow.steps[0].op == Op::Control {
         return control(info, flow, f);
     }
@@ -1093,6 +1289,23 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
         .map(|ms| std::time::Instant::now() + Duration::from_millis(ms.into()));
     let mut d = flow
         .execute(|step, q, a, accept| {
+            if let Some((negative, delays, short, missing_ok)) = &step.confirm {
+                let send = |ms| super::query(&dev, q, ms, |r| accept(r).then(|| r.to_vec()));
+                let Some(first) = send(step.timeout.into()) else {
+                    return missing_ok.then(Vec::new);
+                };
+                let positive = |r: &Vec<u8>| !matches(std::slice::from_ref(r), negative);
+                if positive(&first) {
+                    return Some(first);
+                }
+                for delay in delays {
+                    thread::sleep(Duration::from_millis((*delay).into()));
+                    if let Some(v) = send((*short).into()).filter(positive) {
+                        return Some(v);
+                    }
+                }
+                return None;
+            }
             if let Some([id, len]) = step.priming {
                 let h = super::sound_pad::Control::open(api, info)?;
                 let _ = h.input(id.try_into().ok()?, len.into());
@@ -1141,6 +1354,10 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
             }
             step.transfer(&dev, q, f, a, |r| {
                 accept(r)
+                    && step.vendor_at.is_none_or(|n| {
+                        r.get(n as usize..n as usize + 2)
+                            == Some(info.vendor_id().to_le_bytes().as_slice())
+                    })
                     || a + 1 == step.attempts
                         && !step.stale.is_empty()
                         && matches(&[r.to_vec()], &step.stale)
@@ -1157,6 +1374,12 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
                 ..Device::default()
             })
         })?;
+    if d.asleep && flow.wired {
+        d.via = super::CABLE.into();
+    }
+    if !flow.aliases.is_empty() {
+        d.name = flow.alias(&super::product(info, ""))?.into();
+    }
     if flow.product_name {
         d.name = super::product(info, &d.name)
     }
@@ -1178,7 +1401,7 @@ pub(super) fn ambiguous(vid: u16, pid: u16) -> bool {
     engine::config(&engine::key((vid, pid)))
         .flows
         .iter()
-        .any(|v| v.keyboard.is_some() || v.require_name.is_some())
+        .any(|v| v.keyboard.is_some() || v.require_name.is_some() || !v.aliases.is_empty())
 }
 
 /// Accumulate fragments arriving on a sibling collection until the end marker.
@@ -1647,6 +1870,89 @@ mod tests {
         );
         assert!(replay(&f, &[&[176, 0]]).is_none());
         assert!(!replay(&f, &[&[176, 0, 0, 0, 0, 84, 30]]).unwrap().connected);
+    }
+    #[test]
+    fn product_matching_and_sequence_are_both_required() {
+        let f = route("320F:5088", 1);
+        assert_eq!(f.alias("VGN S99 2.4G Dongle"), Some("VGN S99"));
+        assert!(f.alias("Unknown keyboard").is_none());
+        assert!(route("373B:305F", 0).alias("VGN S99 2.4G Dongle").is_none());
+        let d = f
+            .execute(|_, q, _, accept| {
+                assert_eq!(q[4], 6);
+                let mut r = vec![4, q[1] ^ 1, q[2], 26, 2, 0, 0, 0, 97, 0];
+                assert!(!accept(&r));
+                r[1] = q[1];
+                r[4] = 255;
+                assert!(!accept(&r));
+                r[4] = 2;
+                accept(&r).then_some(r)
+            })
+            .unwrap();
+        assert_eq!(d.percent, 97);
+        let d = replay(&route("046A:00E3", 0), &[&[4, 0, 0, 26, 0, 0, 0, 0, 33, 0]]).unwrap();
+        assert_eq!(d.percent, 33);
+        assert!(!d.charging);
+    }
+    #[test]
+    fn bridged_session_forwards_the_discovered_index_and_filters_acknowledgements() {
+        let f = route("046D:0B21", 0);
+        let mut seen = Vec::new();
+        let d = f
+            .execute(|_, q, _, accept| {
+                seen.push(q.to_vec());
+                let prefix = [80, 35];
+                let data = match seen.len() {
+                    1 => vec![0, 1, 3],
+                    2 => vec![3, 16, 0, 6, 0, 0, 1, 7],
+                    3 => vec![3, 16, 0, 6, 0, 7, 1, 87, 0, 2],
+                    _ => vec![3, 16, 0, 6, 0, 7, 17, 15, 160],
+                };
+                let mut r = prefix.to_vec();
+                r.extend([data.len() as u8 + 1, 0]);
+                r.extend(data);
+                assert!(!accept(&r[..r.len() - 1]));
+                if seen.len() > 1 {
+                    assert_eq!(q[4], 3);
+                    let mut ack = r.clone();
+                    ack[5] = 17;
+                    assert!(!accept(&ack));
+                }
+                if seen.len() > 2 {
+                    assert_eq!(q[9], 7);
+                }
+                accept(&r).then_some(r)
+            })
+            .unwrap();
+        assert_eq!((d.percent, d.charging, d.millivolts), (87, true, 4000));
+    }
+    #[test]
+    fn transaction_checksum_and_buds_ignore_case_level() {
+        let d = route("054C:0FA8", 0)
+            .execute(|_, q, _, accept| {
+                let checksum = |s: &[u8]| s.iter().copied().fold(0u8, u8::wrapping_add);
+                assert_eq!(q[13], checksum(&q[6..13]));
+                let mut r = vec![
+                    2, 14, 4, 255, 11, 0, 150, 195, 20, 4, 16, q[11], q[12], 0, 50,
+                ];
+                r.push(checksum(&r[5..]));
+                assert!(accept(&r));
+                r[14] += 1;
+                assert!(!accept(&r));
+                r[14] -= 1;
+                Some(r)
+            })
+            .unwrap();
+        assert_eq!(d.percent, 50);
+        let d = replay(&route("0B05:1CAC", 0), &[&[204, 18, 18, 0, 0, 79, 65, 10]]).unwrap();
+        assert_eq!((d.percent, d.batteries.len()), (65, 3));
+        assert!(replay(&route("248A:FA02", 0), &[&[5, 0, 250, 72, 255, 255, 1]]).is_none());
+        assert!(
+            replay(&route("36F9:AA20", 0), &[&[85, 18, 3, 0, 1, 96, 1]])
+                .unwrap()
+                .full
+        );
+        assert!(replay(&route("36F9:AA20", 0), &[&[85, 18, 3, 0, 1, 96]]).is_none());
     }
     #[test]
     fn steps_echo_and_sleep() {

@@ -3,6 +3,66 @@
   "id": "413C:A515",
   "name": "SoundPad · 413C:A515",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "alienware:a515",
+        "name": "Alienware AW920H",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,192,10],
+            "min": 14,
+            "timeout": 20,
+            "accept": [
+              [0,0,7,7,255],
+              [0,1,192,192,255],
+              [0,2,10,10,255],
+              [0,3,9,9,255],
+              [0,6,1,255,255]
+            ],
+            "attempts": 3,
+            "delay": 15,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 10,
+              "output": true
+            },
+            "sum": [3,13,13],
+            "xor": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "when": [
+              [0,8,1,1,255]
+            ],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "unless": [
+              [0,8,1,1,255]
+            ],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 180,
+        "interface": 5
+      }
+    ]
   }
 }

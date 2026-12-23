@@ -3,6 +3,49 @@
   "id": "3329:4B1A",
   "name": "SoundPad · 3329:4B1A",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "audeze:maxwell",
+        "name": "Audeze Maxwell",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,7,128,5,90,3,0,214,12],
+            "min": 5,
+            "timeout": 700,
+            "accept": [
+              [0,4,0,100,255]
+            ],
+            "delay": 60,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 10,
+              "settle": 3,
+              "zeroDelay": 90,
+              "marker": [214,12,0,0],
+              "ignore": [91,3,0]
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "chargeAlways": true
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 300,
+        "wired": true,
+        "sleepOnTimeout": true
+      }
+    ]
   }
 }

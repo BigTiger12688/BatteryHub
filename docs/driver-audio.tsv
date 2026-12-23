@@ -1,15 +1,15 @@
 ajazz_ak992	src/hid/flow.rs	ported	黑爵 AK992 校验和与电量
-akg	src/hid/sound_pad/race.rs	ported	N9 Hybrid 分片应答和电量事件
+akg	src/hid/flow.rs	ported	N9 Hybrid 分片应答和电量事件
 akko	src/hid/flow.rs	ported	V9 Dash Pro 和 Dash V9 Ultra
-alienware	src/hid/sound_pad/race.rs	ported	AW920H 直读或中断回复，异或校验
+alienware	src/hid/flow.rs	ported	AW920H 直读或中断回复，异或校验
 astro	src/hid/flow.rs	ported	A20、A50 Gen 3 至 5、A50 X，含底座状态
 atk_mercury	src/hid/sound_pad/audio.rs	ported	Mercury I 与 M1 固件签名和电量字段校验
-audeze	src/hid/sound_pad/race.rs	ported	Maxwell 一二代有线及无线，过滤空包和开机零值
+audeze	src/hid/flow.rs	ported	Maxwell 一二代有线及无线，过滤空包和开机零值
 aula_headset	src/hid/flow.rs	ported	A7Pro 产品名和电源状态
 barracuda_pro	src/hid/vendor/pa.rs	ported	Barracuda Pro 临时查询路由和充电标志
 beitong	src/hid/flow.rs	ported	KP20、KP40D、KP70
 coolermaster	src/hid/flow.rs	ported	MM712、MM731 及接收器
-corsair	src/hid/vendor/corsair.rs	ported	VOID、Bragi 多设备接收器，Sabre V2 Pro 由键鼠模块处理
+corsair	src/hid/flow.rs	ported	VOID、Bragi 多设备接收器，Sabre V2 Pro 由键鼠模块处理
 eightbitdo	src/hid/flow.rs	ported	Ultimate、Retro 87 和 Pro 系列直读及接收器
 flydigi	src/hid/flow.rs	ported	Vader 5 Pro、Apex 5 和 6，校验型号和连接模式
 fractal	src/hid/sound_pad/audio.rs	ported	Scape 有线及无线，先检查接收器链路
@@ -46,6 +46,6 @@ steam_controller	src/hid/flow.rs	ported	初代与新版 Steam 手柄被动电量
 steelseries	src/hid/vendor.rs	ported	Arctis、Nova、GameBuds、Rival、Aerox 和 Prime
 steelseries_elite	src/hid/vendor.rs	ported	Nova Elite 跨集合电量及电源事件，Omni 电池状态
 switch_pro	src/hid/flow.rs	ported	Switch Pro 完整模式被动输入报告
-turtlebeach	src/hid/sound_pad/race.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
+turtlebeach	src/hid/flow.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
 vgn	src/hid/sound_pad/audio.rs	ported	ZHOU 接收器控制报告
 xiberia	src/hid/flow.rs	ported	K03S Wireless 7.1 充电时不虚报百分比

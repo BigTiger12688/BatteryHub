@@ -3,6 +3,48 @@
   "id": "auto:drivercore",
   "name": "DRIVERCORE",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:auto:drivercore",
+        "name": "DRIVERCORE",
+        "kind": "mouse",
+        "page": 65535,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,0,0,2,2,0,131],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,161,162,255],
+              [0,3,2,2,255],
+              [0,5,131,131,255],
+              [0,7,1,100,255]
+            ],
+            "stripId": 0,
+            "size": 65,
+            "sendOnce": true,
+            "attempts": 3,
+            "delay": 100,
+            "repeatDelay": 60
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,0,0],
+          [1,0,0],
+          [2,65,65]
+        ]
+      }
+    ]
   }
 }

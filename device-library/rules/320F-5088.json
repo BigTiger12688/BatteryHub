@@ -3,6 +3,150 @@
   "id": "320F:5088",
   "name": "Keyboard · 320F:5088",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "evision:5088",
+        "name": "ATK V75X",
+        "kind": "keyboard",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26,0],
+            "min": 10,
+            "timeout": 1000,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,4,0,254,255],
+              [0,9,0,2,255]
+            ],
+            "sequence": [1,0,65535],
+            "nonzero": true,
+            "echo": [
+              [1,1,2]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,32,65535],
+          [1,32,65535]
+        ],
+        "sleepOnTimeout": true,
+        "wired": false,
+        "cableCharge": false,
+        "aliases": [
+          [
+            "ATK V75X",
+            "ATK V75X"
+          ],
+          [
+            "Wireless Gaming Keyboard",
+            "Wireless Gaming Keyboard"
+          ],
+          [
+            "Rainy 75",
+            "Rainy 75"
+          ]
+        ],
+        "stripSuffix": " 2.4g dongle",
+        "cache": [600,30]
+      },
+      {
+        "key": "evision:5088",
+        "name": "VGN S99",
+        "kind": "keyboard",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26,6],
+            "min": 10,
+            "timeout": 2500,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,4,0,254,255],
+              [0,9,0,2,255]
+            ],
+            "sequence": [1,0,65535],
+            "nonzero": true,
+            "echo": [
+              [1,1,2]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,32,65535],
+          [1,32,65535]
+        ],
+        "sleepOnTimeout": true,
+        "wired": false,
+        "cableCharge": false,
+        "aliases": [
+          [
+            "VGN S99",
+            "VGN S99"
+          ],
+          [
+            "VGN V98pro V2",
+            "VGN V98pro V2"
+          ],
+          [
+            "VGN V98 PRO",
+            "VGN V98 PRO"
+          ],
+          [
+            "VGN V98pro",
+            "VGN V98pro"
+          ],
+          [
+            "VGN N75 PRO",
+            "VGN N75 PRO"
+          ],
+          [
+            "VGN VXE75 V2",
+            "VGN VXE75 V2"
+          ],
+          [
+            "VGN VXE75",
+            "VGN VXE75"
+          ],
+          [
+            "VXE V87",
+            "VXE V87"
+          ],
+          [
+            "VXE V87 RGB",
+            "VXE V87 RGB"
+          ]
+        ],
+        "stripSuffix": " 2.4g dongle",
+        "cache": [600,30]
+      }
+    ]
   }
 }

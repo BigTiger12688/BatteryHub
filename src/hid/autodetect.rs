@@ -1,9 +1,6 @@
 //! Opt-in USB family detection. A match requires the complete report layout,
 //! an ordinary USB product, and absence of a dedicated driver or exclusion.
-use super::{
-    Device, DeviceInfo, HidApi, Reading, keyboards, lengths, mice, product, query, safety, shared,
-    sound_pad, vgn,
-};
+use super::{Device, DeviceInfo, HidApi, Reading, lengths, mice, product, safety};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -96,25 +93,8 @@ pub(super) fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Opti
 
 fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
     let config = super::engine::config(&format!("auto:{family}"));
-    if !config.flows.is_empty() {
-        let d = super::flow::poll(api, c, &config.flows)?;
-        return Reading::new(u8::try_from(d.percent).ok()?, d.charging);
-    }
-    let open = || c.open_device(api).ok();
-    match family {
-        "compx" => {
-            let d = open()?;
-            if !vgn::da_link(&d, 400).allows_battery() {
-                return None;
-            }
-            query(&d, &vgn::da_request(4), 500, mice::compx_battery)
-        }
-        "telink" => shared::telink(&open()?, c.vendor_id(), None),
-        "evision" => keyboards::evision(&open()?, c, 0),
-        "race" => sound_pad::probe_race(api, c),
-        "drivercore" => mice::driver_core(&open()?, false),
-        _ => None,
-    }
+    let d = super::flow::poll(api, c, &config.flows)?;
+    Reading::new(u8::try_from(d.percent).ok()?, d.charging)
 }
 
 #[derive(Default)]

@@ -3,6 +3,104 @@
   "id": "1B1C:0A62",
   "name": "Corsair · 1B1C:0A62",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "corsair:0a62:",
+        "name": "Corsair wireless device",
+        "kind": "other",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "property",
+            "request": [0,2,8,2,54],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,15],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": false,
+            "attempts": 3
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,18],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          },
+          {
+            "op": "property",
+            "request": [0,2,8,2,16],
+            "min": 4,
+            "timeout": 300,
+            "accept": [],
+            "optional": true,
+            "attempts": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,0],
+            "word": true,
+            "add": 5,
+            "divide": 10,
+            "charging": [
+              [3,0,1,1,255],
+              [3,1,0,0,255],
+              [3,2,0,0,255],
+              [3,3,0,0,255]
+            ],
+            "full": [
+              [3,0,3,3,255],
+              [3,1,0,0,255],
+              [3,2,0,0,255],
+              [3,3,0,0,255]
+            ]
+          }
+        ],
+        "minPage": 65280,
+        "sizes": [
+          [0,64,65],
+          [1,64,65]
+        ],
+        "grace": 0,
+        "bus": {
+          "base": 8,
+          "slotMask": 254,
+          "fallback": 14,
+          "address": 2,
+          "header": [2,0],
+          "numberedSize": 64,
+          "identityStep": 2,
+          "levelStep": 1,
+          "range": [1,1000],
+          "rootVia": "USB / Bluetooth",
+          "models": [
+            [
+              7038,
+              "Corsair Dark Core RGB Pro SE",
+              "mouse"
+            ]
+          ],
+          "category": [
+            10,
+            "headset",
+            "Corsair wireless headset"
+          ]
+        },
+        "fullSignal": true
+      }
+    ]
   }
 }

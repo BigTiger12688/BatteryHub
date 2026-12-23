@@ -14,13 +14,7 @@ use std::{
 
 #[derive(Clone, Copy)]
 enum Dialect {
-    Glorious,
     Fnatic,
-    Niceboy,
-    Crociris,
-    Zenith,
-    Chimera,
-    Scyrox,
     Darkrim,
     Mchose,
     Finalmouse,
@@ -37,16 +31,7 @@ struct Model {
 }
 fn model(vid: u16, pid: u16) -> Option<Model> {
     let (dialect, name, rx) = match (vid, pid) {
-        (0x093A, 0x821D) => (Glorious, "Glorious Model I 2 Wireless", pid),
-        (0x093A, 0x822D | 0x822A) => (Glorious, "Glorious Model O 2 Wireless", pid),
-        (0x093A, 0x824D) => (Glorious, "Glorious Model D 2 Wireless", pid),
-        (0x093A, 0x826D) => (Glorious, "Glorious Model O 2 Mini Wireless", pid),
         (0x2F0E, 0x203 | 0x204) => (Fnatic, "FNATIC BOLT", 0x203),
-        (0x248A, 0xFA02) => (Niceboy, "Niceboy MW400", pid),
-        (0x36F9, 0xAA20) => (Crociris, "CROCIRIS X7", pid),
-        (0x260D, 0x1114 | 0x1143) => (Zenith, "Zenith Pro", 0x1114),
-        (0x3554, 0xF512) => (Chimera, "Chimera V2", pid),
-        (0x395A, 6) => (Scyrox, "Scyrox V12M", pid),
         (0x3654, 0x6901) => (Darkrim, "DARKRIM SHADOW", pid),
         (0x3837, 0x1001 | 0x1009..=0x100C | 0x1012) | (0x5253, 1..=0xfffe) => {
             (Mchose, "MCHOSE mouse", pid)
@@ -110,22 +95,6 @@ fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
     let mut value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
     value.full = Some(full);
     Some(if full { value.completed() } else { value })
-}
-
-fn niceboy(r: &[u8]) -> Option<Reading> {
-    if r.len() < 7 || r[0] != 5 || r[2..4] != [0xFA, 0x48] {
-        return None;
-    }
-    let mv = u32::from(u16::from_le_bytes([r[4], r[5]])) * 990 / 240;
-    if !(2500..=5000).contains(&mv) {
-        return None;
-    }
-    let pct = 10
-        + 10 * [3200, 3400, 3500, 3700, 3800, 3900, 4000, 4100, 4200]
-            .iter()
-            .filter(|&&v| mv >= v)
-            .count() as u8;
-    Some(Reading::new(pct, r[6] != 0)?.voltage(mv as u16))
 }
 
 pub(super) fn crc16(buf: &[u8]) -> u16 {
@@ -455,25 +424,6 @@ fn endgame(d: &HidDevice, size: usize, info: &DeviceInfo) -> Option<Device> {
     Some(s)
 }
 
-fn crociris(r: &[u8]) -> Option<(Reading, bool)> {
-    let [
-        0x55,
-        0x12,
-        len @ 2..=255,
-        _,
-        charge @ 0..=1,
-        pct @ 1..=100,
-        ..,
-    ] = *r
-    else {
-        return None;
-    };
-    if usize::from(len) + 4 > r.len() {
-        return None;
-    }
-    Some((Reading::new(pct, charge == 1)?, len > 2 && r[6] == 1))
-}
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
     let m = model(vid, pid)?;
@@ -495,23 +445,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         ..Device::default()
     };
     let level = match (m.dialect, usage) {
-        (Glorious, (0xFF00, 0xFF00)) if iface == 1 && i == 8 => {
-            let charge = pid == 0x821D
-                && api
-                    .device_list()
-                    .any(|x| x.vendor_id() == vid && x.product_id() == 0x821A);
-            let mut mouse = super::events::sample(api, info, 1300, move |r| match r {
-                [6, 0xFB, p, ..] => Some(Reading::new(*p, false)?.device(
-                    format!("hid:093A:{pid:04X}"),
-                    &name,
-                    "mouse",
-                    false,
-                )),
-                _ => None,
-            })?;
-            mouse.charging = charge;
-            return Some(mouse);
-        }
         (Fnatic, _) => {
             // The wired interface only indicates cable presence. Its reply is
             // not the BOLT receiver's battery page.
@@ -558,59 +491,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 grace_sec: 60,
                 ..Device::default()
             });
-        }
-        (Niceboy, (1, 0)) if iface == 0 && (i, o) == (33, 33) => {
-            approximate = true;
-            query(&open()?, &[5, 0x24, 0xFA, 0x48], 700, niceboy)?
-        }
-        (Crociris, (0xFF0A, 1)) if i >= 6 && o >= 5 => {
-            let Some((r, full)) = query(&open()?, &[0, 0xaa, 0x12, 0, 0], 1000, crociris) else {
-                return Some(unavailable(true));
-            };
-            let mut s = r.device(
-                "hid:36F9:AA20".into(),
-                &product(info, m.name),
-                "mouse",
-                false,
-            );
-            s.full_signal = true;
-            if full {
-                s.full = true;
-                s.level = "Full".into();
-                s.detail = "已充满".into();
-            }
-            return Some(s);
-        }
-        (Zenith | Chimera, (0xFF02, 2)) if (i, o) == (17, 17) && (vid == 0x3554 || iface == 1) => {
-            let d = open()?;
-            if vid == 0x3554 && vgn::da_link(&d, 800) != vgn::DaLink::Online {
-                return None;
-            }
-            query(&d, &vgn::da_request(4), 800, |r| {
-                if !vgn::valid_da_reply(r, 4) || (vid == 0x3554 && (r[5] != 2 || r[6] == 0)) {
-                    return None;
-                }
-                Some(Reading::new(r[6], r[7] != 0)?.voltage(u16::from_be_bytes([r[8], r[9]])))
-            })?
-        }
-        (Scyrox, (0xFF00, 2)) if (i, o) == (64, 64) => {
-            let mut req = [0; 64];
-            req[0] = 8;
-            req[1] = 1;
-            req[63] = 9;
-            query(&open()?, &req, 900, |r| {
-                if r.len() != 64
-                    || !r.starts_with(&[8, 1])
-                    || r[3] == 0
-                    || r[62] == 1
-                    || r[4] > 3
-                    || r[4] != r[5]
-                    || !(1..=5).contains(&r[7])
-                {
-                    return None;
-                }
-                Reading::new(r[20], false)
-            })?
         }
         (Darkrim, (0xFF02, 2)) if iface == 3 && (i, o) == (65, 65) => {
             kind = "headset";
@@ -716,11 +596,6 @@ mod tests {
             receiver_key("hid#vid_3367&pid_1961&col02#8&999&0&0002#x")
         );
         assert_eq!(
-            crociris(&[0x55, 0x12, 3, 0, 1, 96, 1]),
-            Some((Reading::new(96, true).unwrap(), true))
-        );
-        assert_eq!(crociris(&[0x55, 0x12, 3, 0, 1, 96]), None);
-        assert_eq!(
             [3000, 3620, 3740, 3880, 4380].map(final_level),
             [0, 5, 25, 50, 100]
         );
@@ -763,7 +638,6 @@ mod tests {
     }
     #[test]
     fn reject_bad_voltage() {
-        assert!(niceboy(&[5, 0, 0xFA, 0x48, 255, 255, 1]).is_none());
         assert_eq!(zowie(3890, 0, false).unwrap().percent, 50);
         assert_eq!(zowie(4100, 0, false).unwrap().percent, 88);
     }

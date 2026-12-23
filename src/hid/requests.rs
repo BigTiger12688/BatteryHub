@@ -214,7 +214,6 @@ fn known_request(
     // Count driver routes, not generic input collections. Name-gated
     // receivers can also share an ID within a single family.
     if routes.len() > 1
-        || super::keyboards::requires_product_name(vid, pid)
         || super::flow::ambiguous(vid, pid)
         // PMO/VIA bridge and the name-filtered AULA dongle in shared::poll.
         || matches!((vid, pid), (0x36B0, 0x3002) | (0x320F, 0x22A0))

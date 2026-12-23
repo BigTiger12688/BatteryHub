@@ -67,7 +67,8 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     model(vid, pid).is_some()
 }
 
-pub(super) fn compx_battery(r: &[u8]) -> Option<Reading> {
+#[cfg(test)]
+fn compx_battery(r: &[u8]) -> Option<Reading> {
     super::engine::report((0, 0), "Compx").decode(r)
 }
 
@@ -87,9 +88,6 @@ fn driver_core_reading(r: &[u8], wired: bool) -> Option<Reading> {
     let w = super::engine::report((0, 0), "Core");
     w.decode(r.strip_prefix(&[0]).unwrap_or(r))
         .filter(|v| v.percent > 0 || wired)
-}
-pub(super) fn driver_core(d: &HidDevice, wired: bool) -> Option<Reading> {
-    driver_core_for(d, wired, (0, 0))
 }
 pub(super) fn driver_core_for(d: &HidDevice, wired: bool, id: ProductId) -> Option<Reading> {
     let w = super::engine::report(id, "Core");

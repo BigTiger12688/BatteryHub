@@ -1,8 +1,8 @@
 //! ASUS ROG/TUF battery reports, including the two independent receiver
 //! channels. The model and layout table follows upstream rog.cpp.
-use super::super::{CABLE, WIRELESS, lengths, query};
+use super::super::{WIRELESS, lengths, query};
 use crate::Device;
-use hidapi::{DeviceInfo, HidApi, HidDevice};
+use hidapi::{DeviceInfo, HidApi};
 
 use crate::hid::engine;
 type Layout = (u16, engine::Channel);
@@ -14,7 +14,7 @@ fn layouts(pid: u16) -> Vec<Layout> {
         .unwrap_or_default()
 }
 pub(super) fn matched(pid: u16) -> bool {
-    matches!(pid, 0x1ace | 0x1b82 | 0x1b84 | 0x1afa | 0x1e6b | 0x1cac) || !layouts(pid).is_empty()
+    super::super::flow::adapter(0x0b05, pid, "Vendor") || !layouts(pid).is_empty()
 }
 
 fn parse_input(model: Layout, r: &[u8]) -> Option<Device> {
@@ -108,68 +108,10 @@ fn omni_layout(api: &HidApi, path: &str) -> Option<Layout> {
     None
 }
 
-fn headset_read(d: &HidDevice, cmd: u8) -> Option<[u8; 3]> {
-    query(d, &[0xcc, 0x12, cmd], 900, |r| {
-        if !r.starts_with(&[0xcc, 0x12, cmd]) || r.len() < 8 || r[5..7] == [0xff, 0xaa] {
-            return None;
-        }
-        Some([r[5], r[6], r[7]])
-    })
-}
-
-fn headset(d: &HidDevice, pid: u16) -> Option<Device> {
-    let (id, name) = match pid {
-        0x1b82 | 0x1b84 => (0x1b84, "ROG Pelta"),
-        0x1afa | 0x1e6b => (pid, "ROG Delta II"),
-        0x1cac => (pid, "ROG Cetra Open Wireless"),
-        _ => return None,
-    };
-    let cable = pid == 0x1b82;
-    let mut device = Device {
-        key: format!("rog:{id:04x}:hs"),
-        name: name.into(),
-        kind: "headset".into(),
-        via: if cable { CABLE } else { WIRELESS }.into(),
-        ..Device::default()
-    };
-    if pid == 0x1cac {
-        let levels = headset_read(d, 0x12)?;
-        device.batteries = ["Left", "Right", "Case"]
-            .into_iter()
-            .zip(levels)
-            .filter(|(_, n)| (1..=100).contains(n))
-            .map(|(name, n)| crate::Component {
-                name: name.into(),
-                percent: n.into(),
-                ..Default::default()
-            })
-            .collect();
-        device.battery_summary = crate::BatterySummary::Buds;
-        device.summarize_batteries();
-        if device.percent < 0 {
-            return None;
-        }
-    } else {
-        let pct = headset_read(d, 7)?[1];
-        if pct > 100 {
-            return None;
-        }
-        device.percent = pct.into();
-        device.charging = cable || headset_read(d, 8).is_some_and(|r| r[0] == 1);
-    }
-    Some(device)
-}
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let pid = info.product_id();
     let iface = info.interface_number();
     let (input, output, _) = lengths(info)?;
-    if matches!(pid, 0x1b82 | 0x1b84 | 0x1afa | 0x1e6b | 0x1cac) {
-        if iface != 3 || usage != (0xff00, 1) || input < 8 || output < 8 {
-            return None;
-        }
-        return headset(&info.open_device(api).ok()?, pid);
-    }
     if usage.0 < 0xff00 || output < 12 || input < 12 {
         return None;
     }

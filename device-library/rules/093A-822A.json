@@ -3,6 +3,37 @@
   "id": "093A:822A",
   "name": "Special · 093A:822A",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:093A:822A",
+        "name": "Glorious Model O 2 Wireless",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [65280],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 3,
+            "timeout": 1300,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,251,251,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2]
+          }
+        ],
+        "sizes": [
+          [0,8,8]
+        ],
+        "listen": true,
+        "interface": 1
+      }
+    ]
   }
 }

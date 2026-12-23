@@ -3,6 +3,59 @@
   "id": "248A:FA02",
   "name": "Niceboy MW400",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:248A:FA02",
+        "name": "Niceboy MW400",
+        "kind": "mouse",
+        "page": 1,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [5,36,250,72],
+            "min": 7,
+            "timeout": 700,
+            "accept": [
+              [0,0,5,5,255],
+              [0,2,250,250,255],
+              [0,3,72,72,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "scale": 0,
+            "charging": [
+              [0,6,1,255,255]
+            ],
+            "voltage": [0,5,4],
+            "mvScale": [990,240],
+            "voltageRange": [2500,5000],
+            "requireMv": true,
+            "mvSteps": [
+              [2500,10],
+              [3200,20],
+              [3400,30],
+              [3500,40],
+              [3700,50],
+              [3800,60],
+              [3900,70],
+              [4000,80],
+              [4100,90],
+              [4200,100]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "interface": 0,
+        "detail": "Estimated from receiver telemetry"
+      }
+    ]
   }
 }

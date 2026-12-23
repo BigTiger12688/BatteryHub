@@ -389,8 +389,8 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
 // These are driver entry points, not proof that a collection can be read.
 pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
     use super::{
-        boards, dareu, flow, gaming, headsets, keyboards, keychron, logitech, mice, rapoo,
-        receivers, scheduled, shared, sound_pad, special, vendor, vgn,
+        boards, dareu, flow, gaming, keychron, logitech, mice, rapoo, receivers, scheduled, shared,
+        sound_pad, special, vendor, vgn,
     };
     let targets = [
         ("Vgn", vgn::model(v, p).is_some()),
@@ -402,8 +402,8 @@ pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
             flow::adapter(v, p, "Controller")
                 || lookup(v, p).is_some_and(|b| b.driver == Driver::EightBitDo),
         ),
-        ("Keyboard", keyboards::matched(v, p)),
-        ("Headset", headsets::matched(v, p)),
+        ("Keyboard", flow::adapter(v, p, "Keyboard")),
+        ("Headset", flow::adapter(v, p, "Headset")),
         ("SoundPad", sound_pad::matched(v, p)),
         ("Vendor", vendor::matched(v, p)),
         ("Mouse", mice::matched(v, p)),
