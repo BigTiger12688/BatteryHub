@@ -48,3 +48,5 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 使用 calibration（无参数）查看当前 VID:PID 的本地分电池证据。共用 ID 可能匹配多个部件。用 library 传入完整校准选项可预览对应设备库文件，不会保存。个人配置在根级声明 calibration。用 calibration 传入 profile 和 frames（每项含递增秒数 time、hex 字符串或按报告顺序排列的字符串数组），离线回放。优先保留已有设置，禁止将模拟当实测。把电压映射到 source.voltage 或各 batteries[].voltage（offset、可选 report 和 bigEndian，16 位 mV）。仅电压时用 voltageOnly，单电池省略百分比字段，多部件 offset 与电压相同、mask 255、min 0、max 100。low 和 full 须为独立硬件标志。lowAt 仅填有依据的硬件阈值。记录曲线来源，持续偏差不能判定哪一方准确。不得用显示值验证自身。
 
 已在监测的设备可直接用 BatteryHub assist calibration offline:VID:PID --json，或 MCP calibration 传 task=offline:VID:PID。标识使用大写十六进制。离线模式只读本地记录、回放和预览文件，导入前核对桌面端设备库版本。
+
+没有独立充满或低电信号时，查看 adaptive.bands。raw 和 curve 分别统计每下降一个百分点的秒数和后续预测误差。tests 是预先固定修正后在后续区间上的回测次数。rawMae、curveMae、adjustedMae 仅以区间耗时为参照，不能证明实际容量。plateau 和 tail 是线索，禁止写入 full、low 或 lowAt。先检查 state 和 suggestedSettings。校准选项 validationRuns 为 3–12 次，maxCorrection 为 0–3 个百分点，0 仅观察局部修正，learnEndpoints 控制端点学习。用带 time 和 event 的帧代替 hex 可模拟 sleep 或 offline。对照同一批帧，保留未知字段，不得把个人学习记录写入共享配置。

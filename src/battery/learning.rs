@@ -1,4 +1,5 @@
 //! Compact, local observations. Decisions never feed back into the input statistics.
+mod adaptive;
 mod anchors;
 mod charge;
 mod curve;
@@ -39,6 +40,10 @@ pub(super) struct Sample {
     pub charging: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejected_curve: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_curve: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_delta: Option<i32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hardware_low: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -93,6 +98,7 @@ pub(super) struct Stats {
     voltage_changes: Window,
     voltage: curve::Voltage,
     anchors: anchors::Anchors,
+    adaptive: adaptive::Model,
     configured: crate::battery::options::Options,
     voltage_source: bool,
     samples: u64,
@@ -351,6 +357,7 @@ impl Stats {
         });
     }
     fn reset(&mut self) {
+        self.adaptive.pause(false);
         self.anchors.pause();
         self.voltage.pause();
         self.rates.pause();
@@ -439,6 +446,7 @@ impl Study {
         if let Some(parts) = self.0.get_mut(key) {
             for stats in parts.values_mut() {
                 if sleeping {
+                    stats.adaptive.pause(true);
                     stats.anchors.pause();
                     stats.run = None;
                     stats.asleep = true;
@@ -465,7 +473,22 @@ impl Study {
         }
         let stats = parts.entry(part.to_owned()).or_default();
         if stats.scale != scale || !(0..30 * 86400).contains(&now.saturating_sub(stats.last_seen)) {
+            let preserve = stats.scale == scale && stats.adaptive.current(now);
+            stats.adaptive.pause(true);
             *stats = Stats {
+                adaptive: if preserve {
+                    std::mem::take(&mut stats.adaptive)
+                } else {
+                    Default::default()
+                },
+                hardware: stats.hardware,
+                configured: stats.configured.clone(),
+                voltage_source: stats.voltage_source,
+                voltage: if preserve {
+                    stats.voltage.retire()
+                } else {
+                    Default::default()
+                },
                 scale: scale.into(),
                 ..Default::default()
             };
@@ -477,10 +500,14 @@ impl Study {
             for s in parts.values_mut() {
                 s.voltage.prune(now);
                 s.anchors.prune(now);
+                s.adaptive.prune(now);
                 s.recent
                     .retain(|v| (0..30 * 86400).contains(&now.saturating_sub(v.sample.time)));
             }
-            parts.retain(|_, s| (0..30 * 86400).contains(&now.saturating_sub(s.last_seen)));
+            parts.retain(|_, s| {
+                s.adaptive.current(now)
+                    || (0..30 * 86400).contains(&now.saturating_sub(s.last_seen))
+            });
             !parts.is_empty()
         });
     }
@@ -518,6 +545,13 @@ impl Study {
         }
         serde_json::json!(rows)
     }
+    pub(crate) fn replay_inputs(&self, key: &str, now: i64) -> Vec<serde_json::Value> {
+        self.0.get(key).into_iter().flat_map(|parts|parts.iter()).filter_map(|(name,stats)|{
+            let s=stats.previous.filter(|s|s.time==now)?;
+            Some(serde_json::json!({"part":name,"reported":(!s.voltage_only&&stats.numeric()).then_some(s.raw),
+                "baseCurve":s.base_curve,"localDelta":s.local_delta.unwrap_or(0),"candidate":s.candidate,"display":s.display,"reason":s.reason}))
+        }).collect()
+    }
     pub fn report(&self) -> serde_json::Value {
         self.select(None)
     }
@@ -528,6 +562,9 @@ impl Study {
                 continue;
             }
             for (part, s) in parts {
+                if s.recent.is_empty() && s.samples > 0 {
+                    continue;
+                }
                 let step = s.resolution();
                 let mut options = serde_json::json!(s.configured);
                 options.as_object_mut().unwrap().remove("curve");
@@ -552,7 +589,7 @@ impl Study {
                     "learning"
                 };
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
-                "voltage":s.voltage.report(),"calibration":options,"anchors":checks,"gauge":gauge,
+                "adaptive":s.adaptive_report(),"voltage":s.voltage.report(),"calibration":options,"anchors":checks,"gauge":gauge,
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
                 "drainSeconds":s.rates.drain_seconds(),"chargeSeconds":s.rates.charge_seconds(),
                 "rejectedDrops":s.rejected_drops,"sourceHolds":s.source_holds,

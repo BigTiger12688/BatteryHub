@@ -1130,6 +1130,13 @@ mod matching_tests {
         p["source"]["voltage"]["offset"] = json!(1);
         assert!(replay(&p).is_err());
         p["source"]["voltage"]["offset"] = json!(3);
+        p["calibration"]["validationRuns"] = json!(4);
+        p["calibration"]["maxCorrection"] = json!(1);
+        p["calibration"]["learnEndpoints"] = json!(false);
+        let r = replay(&p).unwrap();
+        assert_eq!(r["study"]["batteries"][0]["adaptive"]["validationRuns"], 4);
+        let run=custom::calibration_replay(&p,&json!([frame,{"time":1700000001,"event":"sleep"},{"time":1700000002,"event":"offline"},{"time":1700000003,"hex":"01 00 41 46 0F 00"}])).unwrap();
+        assert_eq!(run["results"][3]["reported"], 65);
         p["calibration"]["curve"][1] = json!(2900);
         assert!(replay(&p).is_err());
         assert!(t.test.is_null());

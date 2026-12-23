@@ -35,6 +35,8 @@ type Sample = {
   display: number
   phase: string
   reason: string
+  baseCurve?: number
+  localDelta?: number
   rejectedCurve?: number
   calibrated: boolean
   voltageOnly: boolean
@@ -43,7 +45,16 @@ type Sample = {
 }
 type Stat = number | null
 import {provenance,sourceLabel,type Calibration} from "./Calibration"
+type Dwell={n:number;secondsPerPoint:Stat;tests:number;maeSeconds:Stat}
+type Adaptive={
+  state:"off"|"ordinal"|"changed"|"disagreement"|"personalized"|"partial"|"learning"
+  observed:[number,number]|null
+  baseCurve:Stat;delta:number;changedAt:Stat;plateau:Stat;plateauCount:number;tail:Stat;tailCount:number
+  validationRuns:number;allowedCorrection:number;raw:boolean
+  bands:{from:number;to:number;raw:Dwell;curve:Dwell;passes:number;tests:number;rawMae:Stat;curveMae:Stat;adjustedMae:Stat;validatedDelta:number}[]
+}
 type Study = {
+  adaptive?:Adaptive
   calibration?:Calibration
   gauge?:string
   anchors?:{full:number;low:number;paired:number;rawError:number|null;curveError:number|null;priorError:number|null;winner?:string;events:{at:number;full:boolean;reference?:number;raw?:number;curve?:number;selectedRaw:boolean}[]}
@@ -133,6 +144,34 @@ function Metric({ name, value }: { name: string; value: string | number }) {
       <b>{value}</b>
     </div>
   )
+}
+function adaptiveLabel(state:Adaptive["state"]){
+  if(state==="disagreement")return t("原始电量")+" ≠ "+t("电压校准")
+  return t(({off:"已停用",ordinal:"分档百分比",changed:"特征变化，重新学习",personalized:"已验证局部修正",partial:"已覆盖部分区间",learning:"学习中"})[state])
+}
+function RangeEvidence({data:a}:{data:Adaptive}){
+  if(a.state==="off"||a.state==="ordinal")return null
+  const score=(value:Stat)=>value==null?t("样本不足"):value.toLocaleString(dateLocale())+" pp"
+  return <details className="range-evidence">
+    <summary>{t("分段学习")} · {t("滚动回测")} ({a.bands.length})</summary>
+    <p className="text-xs text-muted">{t("按耗时回测，不能证明实际容量")}</p>
+    {a.changedAt!=null && <Metric name={t("特征变化，重新学习")} value={timeText(a.changedAt)}/>}
+    {a.observed && <Metric name={t("观察范围")} value={a.observed.join("–")+"%"}/>}
+    {a.baseCurve!=null && <Metric name={t("电压校准")} value={a.baseCurve+"%"+(a.delta?" "+(a.delta>0?"+":"")+a.delta+" pp":"")}/>}
+    {a.plateauCount>0 && <Metric name={t("充电平台")+" ×"+a.plateauCount} value={a.plateau==null?t("学习中"):a.plateau+"%"}/>}
+    {a.tailCount>0 && <Metric name={t("疑似放电末段")+" ×"+a.tailCount} value={a.tail==null?t("学习中"):a.tail+"%"}/>}
+    {[...a.bands].reverse().map(b=><section key={b.from} className="mt-2 py-2 border-t border-separator">
+      <strong className="text-sm" dir="ltr">{b.from}–{b.to}%</strong>
+      {([b.raw,b.curve]).map((r,i)=>r.n>0 && <div key={i} className="mt-1 text-xs">
+        <b>{t(i===0&&a.raw?"原始电量":"电压校准")} · ×{r.n}</b>
+        <Metric name={t("秒 / 百分点")} value={r.secondsPerPoint?.toLocaleString(dateLocale())??t("学习中")}/>
+        {r.tests>0 && <Metric name={t("平均绝对偏差")+" ×"+r.tests} value={r.maeSeconds?.toLocaleString(dateLocale())+" s"}/>}
+      </div>)}
+      {b.passes>0 && <Metric name={t("后续验证次数")} value={b.tests+" · ≥ "+a.validationRuns}/>}
+      {b.tests>0 && [b.rawMae,b.curveMae,b.adjustedMae].map((v,i)=><Metric key={i} name={t("平均绝对偏差")+" · "+[t("原始电量"),t("电压校准"),t("分段学习")][i]} value={score(v)}/>)}
+      {b.validatedDelta!==0 && <Metric name={t("已验证局部修正")} value={score(b.validatedDelta)}/>}
+    </section>)}
+  </details>
 }
 function TrendStats({ trend: r }: { trend: NonNullable<Forecast["trend"]> }) {
   const number = (v: number) => v.toLocaleString(dateLocale(), { maximumFractionDigits: 2 })
@@ -478,7 +517,7 @@ export function Analysis({
                             {s.mv>0 && <div><Activity/><Metric name={t("曲线来源")} value={provenance(series.calibration.curveSource)}/></div>}
                           </>}
                           {series.anchors && <>
-                            <div><Activity/><Metric name={t("校准学习")} value={series.calibration?.learning===false?t("已停用"):series.anchors.winner?sourceLabel(series.anchors.winner):t("样本不足")}/></div>
+                            <div><Activity/><Metric name={t("校准学习")} value={series.calibration?.learning===false?t("已停用"):series.anchors.winner?sourceLabel(series.anchors.winner):series.adaptive?adaptiveLabel(series.adaptive.state):t("样本不足")}/></div>
                             <div><BatteryCharging/><Metric name={t("设备确认充满")} value={"×"+series.anchors.full}/></div>
                             <div><BatteryMedium/><Metric name={t("硬件低电信号")} value={"×"+series.anchors.low}/></div>
                             {series.anchors.paired>0 && [series.anchors.rawError,series.anchors.curveError,series.anchors.priorError].map((e,i)=>e==null?null:<div key={i}><Activity/><Metric name={t("平均绝对偏差")+" · "+[t("原始电量"),t("电压校准"),t("当时所选来源")][i]} value={e.toLocaleString(dateLocale())+" pp · ×"+series.anchors!.paired}/></div>)}
@@ -570,6 +609,7 @@ export function Analysis({
                             ),
                           )}
                         </details>
+                        {series.adaptive && <RangeEvidence data={series.adaptive}/>}
                         {!!series.anchors?.events.length && <details>
                           <summary>{t("校准学习")} · {t("采样记录")} ({series.anchors.events.length})</summary>
                           {[...series.anchors.events].reverse().map(a=><div key={a.at} className="py-2 border-b border-separator">

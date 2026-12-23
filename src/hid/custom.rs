@@ -310,6 +310,7 @@ pub(crate) fn calibration_replay(profile: &Value, frames: &Value) -> Result<Valu
     let mut tracker = crate::battery::Tracker::default();
     let mut previous = 0;
     let mut results = Vec::new();
+    let mut last_key = None::<String>;
     for frame in frames
         .as_array()
         .filter(|f| (1..=256).contains(&f.len()))
@@ -320,9 +321,24 @@ pub(crate) fn calibration_replay(profile: &Value, frames: &Value) -> Result<Valu
             .filter(|n| *n > previous && *n <= 4102444800)
             .ok_or("配置格式错误")?;
         previous = now;
+        if let Some(event) = frame.get("event") {
+            let key = last_key.as_deref().ok_or("配置格式错误")?;
+            if frame.get("hex").is_some() {
+                return Err("配置格式错误".into());
+            }
+            match event.as_str() {
+                Some("sleep") => tracker.study.pause(key, true),
+                Some("offline") => tracker.forget(key),
+                _ => return Err("配置格式错误".into()),
+            }
+            results.push(json!({"time":now,"event":event}));
+            continue;
+        }
         let mut d = p.decode_set("replay", &packets(&frame["hex"])?)?;
+        last_key = Some(d.key.clone());
+        let raw = (d.live() && d.level.is_empty() && !d.voltage_only).then_some(d.percent);
         tracker.adjust(&mut d, now);
-        results.push(json!({"time":now,"display":d.live().then_some(d.percent),"mv":d.millivolts}));
+        results.push(json!({"time":now,"reported":raw.filter(|_|!d.voltage_only),"parts":tracker.study.replay_inputs(&d.key,now),"display":d.live().then_some(d.percent),"mv":d.millivolts}));
     }
     Ok(json!({"hardwareRead":false,"saved":false,"results":results,"study":tracker.study.report()}))
 }

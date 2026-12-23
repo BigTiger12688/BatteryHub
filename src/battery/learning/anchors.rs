@@ -62,7 +62,7 @@ impl Anchors {
     }
     // Require replication at both ends. A low threshold alone says nothing
     // about the top of the range and a full flag alone says nothing about drain.
-    fn winner(&self, step: i32) -> Option<bool> {
+    pub(super) fn winner(&self, step: i32) -> Option<bool> {
         let mut wins = [[0; 2]; 2];
         let mut totals = [0; 2];
         for (full, raw, curve, _) in self.paired() {

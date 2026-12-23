@@ -16,6 +16,8 @@ To check your own device, right-click its card and open **Battery analysis → S
 
 **Which value should I trust?** A reported 65% and an estimated 91% differ by 26 percentage points. Repetition establishes a difference. Even a matching vendor app may use the same curve. Battery analysis keeps both readings and shows the median offset. ×6 means six distinct levels. Automatic selection changes only when independent full signals and known low triggers repeatedly favor the same input at both ends. Otherwise the configured preference stays in place. Mean absolute error in percentage points (pp) covers just these events. Leave the hardware trigger blank when unknown. Your notification preference is unrelated.
 
+**Can it learn if I recharge at 30%?** Yes. Open Battery analysis → Range learning to see discharge times and later prediction errors for the ranges you use. A percentage alone can teach timing. With voltage and a separate gauge, automatic mode compares passages where both inputs agree near the edges. After at least three passages through the same range, at least three later tests must support a small local correction, capped at two percentage points by default. Large disagreements retain the existing source. Plateaus and possible discharge tails do not confirm full or empty. There is no need to drain the battery.
+
 ### Why does the battery level go up when I’m not charging?
 
 **The estimate can rise without the battery gaining charge.** A mouse may draw more power while you move it, lowering its voltage slightly. When it sits idle, the load drops and the voltage can recover. A device or app that estimates charge from voltage may then revise its reading upward.

@@ -301,3 +301,226 @@ fn long_run_follows_measured_values_and_bounds_event_storage() {
     t.study.prune(32 * 86400);
     assert_eq!(t.study.report()["batteries"], serde_json::json!([]));
 }
+
+fn adaptive_read(t: &mut Tracker, time: i64, raw: i32, curve: i32, opt: options::Options) -> i32 {
+    let mut d = Device {
+        millivolts: 3000 + curve * 10,
+        calibration: Some(std::sync::Arc::new(options::Options {
+            curve: Some(std::array::from_fn(|i| 3000 + 50 * i as u16)),
+            ..opt
+        })),
+        ..device("partial", raw)
+    };
+    t.adjust(&mut d, time);
+    d.percent
+}
+
+#[test]
+fn partial_passes_without_flags_require_independent_later_improvements() {
+    let mut t = Tracker::default();
+    for pass in 0..7 {
+        t.forget("partial");
+        for raw in (70..=81).rev() {
+            let curve = if raw == 75 { 74 } else { raw };
+            for dt in [0, 15, 30] {
+                adaptive_read(
+                    &mut t,
+                    1000 + pass * 1000 + i64::from(81 - raw) * 60 + dt,
+                    raw,
+                    curve,
+                    Default::default(),
+                );
+            }
+            if raw == 75 {
+                let data = t.study.report();
+                let row = &data["batteries"][0];
+                assert_eq!(row["adaptive"]["delta"], i32::from(pass >= 6));
+                assert_eq!(
+                    row["recent"].as_array().unwrap().last().unwrap()["candidate"],
+                    if pass >= 6 { 75 } else { 74 }
+                );
+            }
+        }
+    }
+    let result = t.study.report();
+    let report = &result["batteries"][0]["adaptive"];
+    assert_eq!(report["state"], "personalized");
+    assert_eq!(report["bands"][0]["tests"], 4);
+    assert_eq!(report["bands"][0]["adjustedMae"], 0.);
+    assert_eq!(report["bands"][0]["curveMae"], 1.);
+    assert_eq!(report["hardwareFull"], false);
+    assert_eq!(report["hardwareLow"], false);
+    let persisted = serde_json::to_vec(&t.study).unwrap();
+    let mut fresh = Tracker {
+        study: serde_json::from_slice(&persisted).unwrap(),
+        ..Default::default()
+    };
+    assert_eq!(
+        fresh.study.report()["batteries"][0]["adaptive"]["baseCurve"],
+        70
+    );
+    let later = 120 * 86400;
+    fresh.study.prune(later);
+    assert!(
+        fresh.study.report()["batteries"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        adaptive_read(&mut fresh, later, 75, 74, Default::default()),
+        75
+    );
+    assert_eq!(
+        adaptive_read(
+            &mut fresh,
+            later + 60,
+            75,
+            74,
+            options::Options {
+                max_correction: Some(0),
+                ..Default::default()
+            }
+        ),
+        74
+    );
+    assert_eq!(
+        adaptive_read(
+            &mut fresh,
+            later + 120,
+            75,
+            74,
+            options::Options {
+                preferred_source: options::Preferred::VoltageCurve,
+                ..Default::default()
+            }
+        ),
+        74
+    );
+    assert_eq!(
+        adaptive_read(&mut fresh, later + 180, 65, 91, Default::default()),
+        91
+    );
+    assert_eq!(
+        fresh.study.report()["batteries"][0]["adaptive"]["state"],
+        "disagreement"
+    );
+    fresh.study.prune(900 * 86400);
+    assert_eq!(
+        adaptive_read(&mut fresh, 900 * 86400, 75, 74, Default::default()),
+        74
+    );
+}
+
+#[test]
+fn clock_tests_future_steps_and_excludes_sleep_and_stale_workloads() {
+    let mut t = Tracker::default();
+    let mut at = 1000;
+    for raw in (74..=81).rev() {
+        for dt in [0, 30] {
+            t.adjust(&mut device("one", raw), at + dt)
+        }
+        at += 60;
+    }
+    let r = t.study.report();
+    let b = &r["batteries"][0]["adaptive"]["bands"][0];
+    assert_eq!(b["raw"]["secondsPerPoint"], 60);
+    assert_eq!(b["raw"]["tests"], 3);
+    assert_eq!(b["curve"]["tests"], 0);
+    for raw in (71..=73).rev() {
+        at += 140;
+        for dt in [0, 30] {
+            t.adjust(&mut device("one", raw), at + dt)
+        }
+        at += 60;
+    }
+    assert_eq!(
+        t.study.report()["batteries"][0]["adaptive"]["state"],
+        "changed"
+    );
+    for raw in (30..70).rev() {
+        t.study.pause("one", true);
+        at += 60;
+        t.adjust(&mut device("one", raw), at);
+    }
+    assert_eq!(
+        t.study.report()["batteries"][0]["adaptive"]["bands"],
+        serde_json::json!([])
+    );
+}
+#[test]
+fn repeated_charge_plateaus_without_flags_are_only_hints() {
+    let mut t = Tracker::default();
+    for pass in 0..3 {
+        for i in 0..=14 {
+            let mut d = Device {
+                charging: i < 12,
+                ..device("c", 90 + i.min(7))
+            };
+            t.adjust(&mut d, 1000 + pass * 1200 + i64::from(i) * 60);
+            assert!(!d.full && !d.inferred_full);
+        }
+    }
+    let r = t.study.report();
+    let a = &r["batteries"][0]["adaptive"];
+    assert_eq!(a["plateau"], 97);
+    assert_eq!(a["hardwareFull"], false);
+    assert_eq!(a["tailCount"], 0);
+}
+#[test]
+fn adaptive_settings_reject_invalid_limits() {
+    for v in [
+        serde_json::json!({"validationRuns":2}),
+        serde_json::json!({"maxCorrection":4}),
+        serde_json::json!({"validationRuns":13}),
+    ] {
+        assert!(
+            !serde_json::from_value::<options::Options>(v)
+                .unwrap()
+                .valid()
+        )
+    }
+}
+
+#[test]
+fn accelerated_tail_needs_disconnect_and_real_recharge_without_assuming_zero() {
+    for sleep in [true, false] {
+        let mut t = Tracker::default();
+        for run in 0..3 {
+            let mut at = 10000 + run * 10000;
+            t.adjust(&mut device("cell", 73), at);
+            at += 500;
+            for raw in (23..=30).rev() {
+                for dt in [0, 15] {
+                    t.adjust(&mut device("cell", raw), at + dt)
+                }
+                at += if raw <= 25 { 30 } else { 100 };
+            }
+            if sleep {
+                t.study.pause("cell", true)
+            } else {
+                t.forget("cell")
+            }
+            for i in 0..=2 {
+                t.adjust(
+                    &mut Device {
+                        charging: true,
+                        ..device("cell", 23 + i)
+                    },
+                    at + i64::from(i) * 60,
+                )
+            }
+        }
+        let data = t.study.report();
+        let a = &data["batteries"][0]["adaptive"];
+        assert_eq!(
+            a["tail"],
+            if sleep {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(23)
+            }
+        );
+        assert_eq!(a["hardwareLow"], false);
+    }
+}

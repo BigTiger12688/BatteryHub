@@ -7,6 +7,9 @@ export type Calibration = {
   preferredSource?: string
   curveSource?: string
   learning?: boolean
+  maxCorrection?: number
+  validationRuns?: number
+  learnEndpoints?: boolean
   resolution?: number
   lowAt?: number
   curve?: number[]
@@ -61,6 +64,7 @@ export function CalibrationEditor({value,change,base,children,disabled}:{value?:
   const c=value??{}
   const set=(patch:Calibration)=>change({...c,...patch})
   const curve=c.curve??(Array.isArray(base)&&base.length===21?base:undefined)
+  const adjustable=curve && (c.preferredSource??"auto")==="auto" && !["voltageOnly","coarsePercentage","fuelGauge"].includes(c.reportedLevel??"") && (c.resolution??1)<=2
   const invalid=curve?.some((n,i)=>!Number.isInteger(n)||n<500||n>20000||(i>0 && n<=curve[i-1]))
   return <details className="cal-editor rounded-2xl bg-surface-secondary p-4 min-w-0 [overflow-wrap:anywhere]">
     <summary className="cursor-pointer text-sm font-semibold">{t("电压校准")} · {t("校准学习")}</summary>
@@ -74,6 +78,18 @@ export function CalibrationEditor({value,change,base,children,disabled}:{value?:
         <Field label={t("硬件低电信号")+" (%)"} min={0} max={50} value={c.lowAt} set={lowAt=>set({lowAt})}/>
       </div>
       <p className="text-xs text-muted leading-5">{t("只填设备触发低电信号的已知电量，未知请留空。")}</p>
+      {c.learning!==false && !["bars","statusOnly","voltageOnly"].includes(c.reportedLevel??"") && <div className="flex flex-col gap-2">
+        <strong className="text-sm">{t("分段学习")}</strong>
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(155px,100%),1fr))] gap-3">
+          {c.reportedLevel!=="voltageOnly" && <Choice label={t("学习充放电端点")} options={[["1",t("已启用")],["0",t("已停用")]]} value={c.learnEndpoints===false?"0":"1"} change={v=>set({learnEndpoints:v==="1"})}/>}
+          {adjustable && <>
+            <Choice label={t("修正上限")+" (pp)"} options={["0","1","2","3"].map(v=>[v,v])} value={String(c.maxCorrection??2)} change={v=>set({maxCorrection:+v})}/>
+            <Choice label={t("后续验证次数")} options={Array.from({length:10},(_,i)=>[String(i+3),String(i+3)])} value={String(c.validationRuns??3)} change={v=>set({validationRuns:+v})}/>
+          </>}
+        </div>
+        <p className="text-xs text-muted leading-5">{t("按耗时回测，不能证明实际容量")}</p>
+        {adjustable && <p className="text-xs text-muted leading-5">{t("设为 0 仅观察，不调整曲线")}</p>}
+      </div>}
       {children}
       <div className="flex flex-wrap items-center gap-2">
         <strong className="text-sm me-auto">0–100% · mV</strong>

@@ -57,6 +57,9 @@ fn calibration_schema() -> Value {
     "preferredSource":{"type":"string","enum":["auto","reported","voltageCurve"]},
     "learning":{"type":"boolean","default":true},
     "resolution":{"type":"integer","minimum":1,"maximum":50},
+    "validationRuns":{"type":"integer","minimum":3,"maximum":12,"description":"Required later passes, after at least 3 training passes. Never fit to display."},
+    "maxCorrection":{"type":"integer","minimum":0,"maximum":3,"description":"Local curve correction in percentage points. Zero for observation only."},
+    "learnEndpoints":{"type":"boolean","description":"Learn plateau and end-of-discharge hints. These are not hardware flags."},
     "lowAt":{"type":"integer","minimum":0,"maximum":50,"description":"Known hardware low flag trigger only. Never use the user alert threshold."},
     "curve":{"type":"array","minItems":21,"maxItems":21,"items":{"type":"integer","minimum":500,"maximum":20000},"description":"Strictly increasing mV values for 0 to 100 percent every 5 percent. Never infer from a single pair."}
     }})
@@ -239,8 +242,8 @@ fn definitions() -> Value {
     let hex = json!({"type":"string","maxLength":1024});
     add(
         "calibration",
-        "Read saved evidence for the target USB IDs (no args), preview a matching library file (library options), or simulate a validated personal profile with timestamped frames (time in seconds). No hardware access or writes. Shared IDs may return multiple batteries.",
-        json!({"library":calibration_schema(),"profile":profile,"frames":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","additionalProperties":false,"required":["time","hex"],"properties":{"time":{"type":"integer","minimum":1,"maximum":4102444800_i64},"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]}}}}}),
+        "Read saved evidence for the target USB IDs (no args), preview a matching library file (library options), or simulate a validated personal profile with timestamped frames (time in seconds). Read adaptive.bands for past-only time backtests, raw/curve/adjusted proxy errors, endpoint hints and suggestedSettings. No hardware access or writes. Shared IDs may return multiple batteries.",
+        json!({"library":calibration_schema(),"profile":profile,"frames":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","additionalProperties":false,"required":["time"],"oneOf":[{"required":["hex"]},{"required":["event"]}],"properties":{"event":{"enum":["sleep","offline"]},"time":{"type":"integer","minimum":1,"maximum":4102444800_i64},"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]}}}}}),
         &[],
     );
     add(

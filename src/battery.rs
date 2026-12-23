@@ -475,6 +475,8 @@ impl Source<'_> {
             mv: self.mv,
             charging: cell.charging,
             rejected_curve: None,
+            base_curve: None,
+            local_delta: None,
             hardware_low: cell.low_signal,
             rebased: false,
             candidate: cell.percent,
@@ -505,6 +507,14 @@ impl Source<'_> {
             cell.full_signal,
             !self.voltage_only && cell.level.is_empty(),
         );
+        stats.adapt(
+            &mut sample,
+            self.profile,
+            self.low,
+            cell.full,
+            cell.full_signal,
+        );
+        cell.percent = sample.candidate;
         cell.inferred_full = sample.phase == learning::Phase::Likely;
         let state = if let Some(o) = r {
             sample.reason = o.decide(cell, sample, stats.policy(self.profile), self.low);
@@ -645,7 +655,7 @@ impl Tracker {
         let state = self.sessions.entry(key.clone()).or_default();
         if state.profile.as_ref().is_some_and(|old| **old != *profile) {
             state.parts.clear();
-            self.study.clear(Some(key));
+            self.study.pause(key, true);
         }
         state.profile = Some(profile.clone());
         let single = d.batteries.is_empty();
@@ -688,7 +698,9 @@ impl Tracker {
             let stats = self
                 .study
                 .stats(key, &c.name, &format!("{:?}", unit(&c.level)), now);
-            stats.hardware = d.input_id.or(d.usb_id);
+            if let Some(id) = d.input_id.or(d.usb_id) {
+                stats.set_hardware(id);
+            }
             let part_source = Source {
                 mv: if single { source.mv } else { c.millivolts },
                 ..source

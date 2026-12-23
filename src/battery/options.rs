@@ -42,6 +42,12 @@ pub struct Options {
     pub curve_source: Origin,
     pub learning: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub validation_runs: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_correction: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub learn_endpoints: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low_at: Option<u8>,
@@ -55,6 +61,10 @@ impl Default for Options {
             preferred_source: Preferred::Auto,
             curve_source: Origin::Unknown,
             learning: true,
+            validation_runs: None,
+            max_correction: None,
+            learn_endpoints: None,
+
             resolution: None,
             low_at: None,
             curve: None,
@@ -63,7 +73,9 @@ impl Default for Options {
 }
 impl Options {
     pub(crate) fn valid(&self) -> bool {
-        !matches!(self.resolution, Some(0 | 51..))
+        !matches!(self.validation_runs, Some(0..=2 | 13..))
+            && !matches!(self.max_correction, Some(4..))
+            && !matches!(self.resolution, Some(0 | 51..))
             && !matches!(self.low_at, Some(51..))
             && self
                 .curve

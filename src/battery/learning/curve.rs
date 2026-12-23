@@ -62,6 +62,12 @@ fn median(mut values: Vec<i32>) -> Option<i32> {
 }
 
 impl Voltage {
+    pub(super) fn retire(&self) -> Self {
+        Self {
+            curve: self.curve,
+            ..Default::default()
+        }
+    }
     pub(super) fn pause(&mut self) {
         self.stable_since = None;
         self.pending.clear();
@@ -200,6 +206,14 @@ impl Stats {
             || self.voltage_source != s.voltage_only
             || self.voltage.curve != curve
         {
+            if self.voltage.curve != curve
+                || self.configured.reported_level != profile.settings.reported_level
+                || self.voltage_source != s.voltage_only
+                || self.configured.resolution != profile.settings.resolution
+                || !profile.settings.learning
+            {
+                self.adaptive = Default::default();
+            }
             self.configured = profile.settings.clone();
             self.voltage_source = s.voltage_only;
             self.anchors = Default::default();

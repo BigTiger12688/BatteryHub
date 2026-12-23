@@ -48,3 +48,5 @@ validate 後優先用 replay，傳 profile 和 observed="capture"（被動取樣
 使用 calibration（無參數）查看目前 VID:PID 的本機分電池證據。共用 ID 可能符合多個部件。用 library 傳入完整校準選項可預覽裝置庫檔案，不會儲存。個人設定在根層宣告 calibration。用 calibration 傳入 profile 和 frames（每項含遞增秒數 time、hex 字串或依報告順序排列的字串陣列）離線重播。保留已有設定，禁止將模擬當實測。把電壓對應到 source.voltage 或各 batteries[].voltage（offset、可選 report 和 bigEndian，16 位 mV）。僅電壓用 voltageOnly，單電池省略百分比欄位，多部件 offset 與電壓相同、mask 255、min 0、max 100。low 和 full 須為獨立硬體旗標。lowAt 僅填已知硬體門檻。記錄曲線來源，持續偏差無法判定何者準確。不得用顯示值驗證自身。
 
 已監測的裝置可使用 BatteryHub assist calibration offline:VID:PID --json，或在 MCP calibration 傳 task=offline:VID:PID。使用大寫十六進位。離線模式只讀本機記錄、重播及預覽檔案。匯入前核對桌面裝置庫版本。
+
+沒有獨立充滿或低電量訊號時，查看 adaptive.bands。raw 與 curve 分開記錄每下降一個百分點的秒數與後續預測誤差。tests 是事先固定修正後的後續驗證次數。rawMae、curveMae、adjustedMae 僅以耗時為參照，無法證明實際容量。plateau 與 tail 是線索，不得填入 full、low 或 lowAt。先檢查 state 與 suggestedSettings。validationRuns 為 3–12 次，maxCorrection 為 0–3 個百分點，0 僅觀察局部修正，learnEndpoints 控制端點學習。以帶 time 和 event 的影格取代 hex 可模擬 sleep 或 offline。請用相同資料比較，保留原有設定，切勿分享個人學習紀錄。
