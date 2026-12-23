@@ -2,17 +2,10 @@
 //! transport checks precede all HID traffic, including sibling collections.
 mod ajazz;
 use super::{
-    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, mice, product, query, read_until,
-    special::{feature, sibling},
-    vgn,
+    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, mice, product, query,
+    special::feature, vgn,
 };
-use std::{
-    collections::BTreeMap,
-    sync::Mutex,
-    sync::mpsc::Sender,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, sync::Mutex, sync::mpsc::Sender, thread, time::Duration};
 
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Family {
@@ -220,293 +213,6 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
     }
 }
 
-pub(super) fn telink(d: &HidDevice, vid: u16, model: Option<u16>) -> Option<Reading> {
-    let r = feature(d, 21, &[0x51, 6], 80)?;
-    if r.len() < 13
-        || !r.starts_with(&[0x51, 6, 1])
-        || u16::from_le_bytes([r[4], r[5]]) != vid
-        || model.is_some_and(|p| p != u16::from_le_bytes([r[6], r[7]]))
-        || r[12] > 1
-    {
-        return None;
-    }
-    if r[10] & 7 > 1 || (r[10] & 7 == 1 && r[10] & 8 == 0) {
-        return None;
-    }
-    Reading::new(r[11], r[12] == 1)
-}
-
-fn power_percent(r: &[u8]) -> Option<Reading> {
-    let plausible = |pos: usize| {
-        let level = *r.get(pos)?;
-        let charge = *r.get(pos + 1)?;
-        if level == 0 || charge > 1 {
-            return None;
-        }
-        Reading::new(level, charge == 1)
-    };
-    // Some unnumbered input reports lose the ID byte. An older variant
-    // also omits the byte immediately before the power field.
-    if r.first() == Some(&4)
-        && r.len() >= 7
-        && let Some(value) = plausible(5).or_else(|| plausible(4))
-    {
-        return Some(value);
-    }
-    if r.get(1) == Some(&4) {
-        plausible(6)
-    } else {
-        None
-    }
-}
-
-#[derive(Default)]
-struct PowerReply {
-    reading: Option<Reading>,
-    verified: bool,
-}
-impl PowerReply {
-    fn consider(&mut self, r: &[u8]) {
-        let Some(value) = power_percent(r) else {
-            return;
-        };
-        let verified = r.len() >= 17 && sum(&r[..17]) == 0x55;
-        if self.reading.is_none() || (verified && !self.verified) {
-            self.reading = Some(value);
-            self.verified = verified;
-        }
-    }
-    fn finish(self, pid: u16) -> Option<Reading> {
-        let mut reading = self.reading?;
-        if pid == 0xFA7E {
-            reading.percent = reading.percent.saturating_mul(10).min(100);
-        }
-        Some(reading)
-    }
-}
-
-// XD5 has several firmware layouts. Query the vendor feature endpoint
-// once, collect replies on the same handle and its FF01 sibling, then
-// check the feature itself. Never open keyboard or pointer input reports.
-fn fantech(api: &HidApi, c: &DeviceInfo, input: u16, feature: u16) -> Option<Reading> {
-    let ctrl = c.open_device(api).ok()?;
-    let sibling_reader = if (c.usage_page(), c.usage()) != (0xFF01, 0) {
-        sibling(api, c, 0xFF01, Some(0))
-            .filter(|s| {
-                s.interface_number() == c.interface_number()
-                    && lengths(s).is_some_and(|l| (7..=1024).contains(&l.0))
-            })
-            .and_then(|info| info.open_device(api).ok())
-    } else {
-        None
-    };
-    let readers = [
-        (7..=1024).contains(&input).then_some(&ctrl),
-        sibling_reader.as_ref(),
-    ];
-    let mut best = PowerReply::default();
-    ctrl.send_feature_report(&vgn::da_request(4)).ok()?;
-    let end = Instant::now() + Duration::from_millis(500);
-    if readers.iter().all(Option::is_none) {
-        thread::sleep(Duration::from_millis(40));
-    } else {
-        let mut buf = [0; 1024];
-        'listen: while !best.verified {
-            for reader in readers.into_iter().flatten() {
-                let Some(wait) = end.checked_duration_since(Instant::now()) else {
-                    break 'listen;
-                };
-                let Ok(n) = reader.read_timeout(&mut buf, wait.as_millis().clamp(1, 40) as i32)
-                else {
-                    break 'listen;
-                };
-                best.consider(&buf[..n]);
-            }
-        }
-    }
-    if !best.verified {
-        let mut buf = vec![0; usize::from(feature)];
-        buf[0] = 8;
-        if let Ok(n) = ctrl.get_feature_report(&mut buf)
-            && let Some(r) = buf.get(..n)
-        {
-            best.consider(r)
-        }
-    }
-    best.finish(c.product_id())
-}
-
-fn darmoshark(d: &HidDevice, model: u16) -> Option<Reading> {
-    let start = Instant::now();
-    let ask = |op: u8, limit: Instant| {
-        let end = limit.min(Instant::now() + Duration::from_millis(500));
-        if Instant::now() >= end {
-            return None;
-        }
-        d.send_feature_report(&[0x51, op]).ok()?;
-        while Instant::now() < end {
-            let mut event = [0; 33];
-            if d.read_timeout(&mut event, 20).is_ok_and(|n| n >= 3) && event[..3] == [0x54, 0xE4, 2]
-            {
-                return None;
-            }
-            let mut r = [0; 1001];
-            r[0] = 0x51;
-            if let Ok(n) = d.get_feature_report(&mut r)
-                && n >= 12
-                && r[..2] == [0x51, op]
-            {
-                return Some(r);
-            }
-        }
-        None
-    };
-    for ms in [300, 1000] {
-        let limit = start + Duration::from_millis(ms);
-        if let Some(b) = ask(3, limit)
-            && b[3..5] == [0x8A, 0x24]
-            && b[5..7] == model.to_le_bytes()
-            && b[7] != 0
-            && let Some(r) = ask(6, limit)
-            && r[2] == 1
-            && r[4..6] == [0x8A, 0x24]
-            && r[6..8] == model.to_le_bytes()
-            && let Some(reading) = Reading::new(r[11], false)
-        {
-            return Some(reading);
-        }
-    }
-    None
-}
-
-fn aula_x9(d: &HidDevice) -> Option<Reading> {
-    let mut down = false;
-    let mut ask = |op: u8, timeout| {
-        d.write(&[4, 0, 0, op]).ok()?;
-        read_until(d, timeout, |r| {
-            if r.starts_with(&[4, 0xAA, 0, 0xAA]) && matches!(r.get(8), Some(0 | 255)) {
-                down = r[8] == 0;
-            }
-            if !r.starts_with(&[4, 0, 0, op, 0, 0, 0, 0]) {
-                return None;
-            }
-            Some(r.to_vec())
-        })
-    };
-    let status = ask(1, 450).and_then(|_| ask(0x1A, 350));
-    ask(2, 200);
-    let r = status?;
-    if down || r.len() < 10 || r[8] == 0 || r[9] > 2 {
-        return None;
-    }
-    Reading::new(r[8], r[9] != 0)
-}
-
-fn xenta(r: &[u8], cable: bool) -> Option<Reading> {
-    match r {
-        [3, model, 0x40 | 0x41, state @ 1..=3, pct, ..] if *model != 0 => {
-            let level = if *state == 2 {
-                100
-            } else if matches!(model, 0x10 | 0xB3) {
-                pct.checked_mul(10)?
-            } else {
-                *pct
-            };
-            if level == 0 {
-                return None;
-            }
-            Reading::new(level, cable || *state == 3)
-        }
-        _ => None,
-    }
-}
-
-#[derive(Default)]
-struct XentaStatus {
-    previous: Option<[u8; 5]>,
-    candidate: Option<i32>,
-    confirmed: Option<(Instant, i32)>,
-}
-impl XentaStatus {
-    fn feed(&mut self, pid: u16, frame: &[u8]) -> Option<Device> {
-        let r: [u8; 5] = frame.get(..5)?.try_into().ok()?;
-        if r[0] != 3 || !matches!(r[2], 0x40 | 0x41) {
-            return None;
-        }
-        let agreed = self.previous.replace(r) == Some(r);
-        let cable = matches!(pid, 0xFA55 | 0x2155 | 0x2015);
-        let name = match r[1] {
-            0x73 => "Inphic IN10R MAX",
-            0x74 => "Inphic IN10 MAX",
-            0x3D | 0x30 | 0x50 => "Delux M900 Pro",
-            0x55 => "Attack Shark X11",
-            7 => "Attack Shark X11 SE",
-            0xBE => "Attack Shark X11 Pro",
-            2 => "Attack Shark X8 SE",
-            6 => "Attack Shark X8 Plus",
-            8 => "Attack Shark X8 Pro",
-            0x4E => "Attack Shark X3 Max",
-            0xE5 => "Attack Shark V3 Pro",
-            0x24 => "Attack Shark V6",
-            0x47 => "IO Nova SE",
-            0x10 => "Attack Shark X6 / R1",
-            0xB3 => "Press Play Atlas",
-            _ => "Wireless mouse",
-        };
-        let mut d = Device {
-            key: format!("xenta:{pid:04X}"),
-            name: name.into(),
-            kind: "mouse".into(),
-            via: if cable { super::CABLE } else { super::WIRELESS }.into(),
-            grace_sec: 1800,
-            ..Device::default()
-        };
-        if pid == 0xFA60 && r[..3] == [3, 0, 0x40] {
-            let pct = match r[3] {
-                0x13 => 25,
-                0x33 => 50,
-                0x73 => 75,
-                0xF3 => 100,
-                _ => return None,
-            };
-            if self.candidate.replace(pct) == Some(pct) {
-                self.confirmed = Some((Instant::now(), pct));
-            }
-            let (at, p) = self.confirmed?;
-            if at.elapsed() > Duration::from_secs(45) {
-                return None;
-            }
-            d.name = "ARDOR GAMING Fury V2".into();
-            d.percent = p;
-        } else if pid == 0xFA65 && matches!(r[1], 0x30 | 0x50) {
-            match r[3] {
-                2 => d.percent = 100,
-                3 => {
-                    d.charging = true;
-                    if r[4] <= 100 {
-                        d.percent = r[4].into();
-                    }
-                }
-                1 if agreed && (1..=100).contains(&r[4]) => d.percent = r[4].into(),
-                _ => return None,
-            }
-        } else if cable || matches!(r[3], 2 | 3) {
-            d.charging = true;
-            if !cable && r[3] == 2 {
-                d.percent = 100
-            }
-            if pid == 0x2015 && (1..=100).contains(&r[4]) {
-                d.percent = r[4].into()
-            }
-        } else if agreed {
-            d.percent = xenta(&r, cable)?.percent.into();
-        } else {
-            return None;
-        }
-        Some(d)
-    }
-}
-
 // A8A5:2255 is shared with keyboards. Only select a known mouse wire
 // format on positive identification, never by probing an unknown receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -552,54 +258,9 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
     let iface = c.interface_number();
     let open = || c.open_device(api).ok();
     let mut wired = false;
-    let mut key = format!("hid:{vid:04X}:{pid:04X}");
+    let key = format!("hid:{vid:04X}:{pid:04X}");
     let mut name = product(c, "Wireless mouse");
     let level = match (vid, pid, usage) {
-        (0x248A, 0xFF4C | 0xFF4E, (0x8C, 1))
-            if (i, o, f) == (33, 33, 1001) && iface == if pid == 0xFF4E { 2 } else { 1 } =>
-        {
-            wired = pid == 0xFF4E;
-            name = "Machenike L7".into();
-            key = "machenike:l7".into();
-            telink(&open()?, vid, Some(0xFF4E))?
-        }
-        (0x248A, 0xFF30 | 0xFF31, (0x8C, 1)) if (i, o, f) == (33, 33, 1001) && iface == 1 => {
-            let d = open()?;
-            let mouse: u16 = if pid == 0xFF30 { 0xFF12 } else { 0xFF18 };
-            name = if pid == 0xFF30 {
-                "Darmoshark M3"
-            } else {
-                "Darmoshark M3S"
-            }
-            .into();
-            darmoshark(&d, mouse)?
-        }
-        (0x25A7, 0xFA7B | 0xFA7C | 0xFA7E, (0xFF02, 2) | (0xFF01, 0))
-            if iface == 1 && (17..=1024).contains(&f) =>
-        {
-            wired = pid == 0xFA7B;
-            name = if pid == 0xFA7E {
-                "Redragon Invader Pro"
-            } else {
-                key = "fantech:xd5".into();
-                "Fantech Helios Go XD5"
-            }
-            .into();
-            fantech(api, c, i, f)?
-        }
-        (0x320F, 0x22A0, (0xFF1C, 0x92))
-            if (i, o) == (64, 64) && iface == 1 && name == "AULA-8K Dongle" =>
-        {
-            name = "AULA wireless mouse (X9 / V9)".into();
-            aula_x9(&open()?)?
-        }
-        (0x1D57, _, (page, u))
-            if (page == 10 && i >= 5)
-                || (pid == 0xFA65 && page == 0xFF00 && u == 1 && i == 5 && o == 0) =>
-        {
-            let mut status = XentaStatus::default();
-            return super::events::sample(api, c, 1400, move |r| status.feed(pid, r));
-        }
         (0xA8A5, 0x2255, (0xFF01, 16))
             if mouse_protocol(&name) == Some(MouseProtocol::Extended) =>
         {
@@ -623,16 +284,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             };
             ask(&[0, 0x55, 0x30, 0xA5, 0x2E, 0x2E])
                 .or_else(|| ask(&[0, 0x55, 0x30, 0xA5, 11, 0x2E, 1, 1]))?
-        }
-        (0x0BDA, 0xFFF1, _) if iface == 4 && o >= 21 => {
-            return Some(Device {
-                key,
-                name: "Motospeed X6".into(),
-                via: super::CABLE.into(),
-                kind: "mouse".into(),
-                charging: true,
-                ..Device::default()
-            });
         }
         (0x0BDA, _, (page, _)) if iface == 4 && page >= 0xFF00 && o >= 21 && i >= 21 => {
             name = "Motospeed X6".into();
@@ -688,43 +339,6 @@ mod tests {
         }
     }
     #[test]
-    fn xenta_charging_and_ardor_confirmation() {
-        let mut status = XentaStatus::default();
-        assert!(status.feed(0xFA60, &[3, 0, 0x40, 0x33, 7]).is_none());
-        assert_eq!(
-            status.feed(0xFA60, &[3, 0, 0x40, 0x33, 6]).unwrap().percent,
-            50
-        );
-        assert_eq!(
-            status.feed(0xFA60, &[3, 0, 0x40, 0x73, 8]).unwrap().percent,
-            50
-        );
-        assert_eq!(
-            status.feed(0xFA60, &[3, 0, 0x40, 0x73, 8]).unwrap().percent,
-            75
-        );
-        let d = status.feed(0xFA65, &[3, 0x30, 0x41, 3, 29]).unwrap();
-        assert_eq!((d.percent, d.charging), (29, true));
-        let d = status.feed(0xFA61, &[3, 0xBE, 0x41, 3, 29]).unwrap();
-        assert_eq!((d.percent, d.charging), (-1, true));
-    }
-    #[test]
-    fn fantech_prefers_checksum_and_scales_redragon_only() {
-        for (pid, pct) in [(0xFA7B, 8), (0xFA7C, 8), (0xFA7E, 80)] {
-            let mut best = PowerReply::default();
-            best.consider(&vgn::da_request(4));
-            assert!(best.reading.is_none());
-            best.consider(&[4, 0, 0, 0, 0, 96, 0]);
-            assert_eq!(best.reading, Reading::new(96, false));
-            let mut frame = [0; 17];
-            frame[..8].copy_from_slice(&[8, 4, 0, 0, 0, 0, 8, 1]);
-            frame[16] = 0x55u8.wrapping_sub(sum(&frame[..16]));
-            best.consider(&frame);
-            best.consider(&[4, 0, 0, 0, 0, 12, 0]);
-            assert_eq!(best.finish(pid), Reading::new(pct, true));
-        }
-    }
-    #[test]
     fn rongyuan_dual_slot_without_ghosts() {
         assert_eq!(
             slot_name(0x3151, 0x5007, "mouse", "AJAZZ 2.4G 8K", Some(1755), true),
@@ -756,10 +370,5 @@ mod tests {
             [Reading::new(44, false), Reading::new(66, false)]
         );
         assert_eq!(decode_slots(&[0, 0xF7, 44, 66, 1, 1, 1]), [None, None]);
-    }
-    #[test]
-    fn xenta_scaling() {
-        assert_eq!(xenta(&[3, 16, 0x40, 1, 9], false), Reading::new(90, false));
-        assert!(xenta(&[3, 16, 0x40, 1, 12], false).is_none());
     }
 }

@@ -1,8 +1,139 @@
 {
   "adapter": "Shared",
   "id": "1D57:2015",
-  "name": "Shared · 1D57:2015",
+  "name": "Wireless mouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "xenta:2015",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 10,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 5,
+            "timeout": 1400,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,64,65,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,1,100,255]
+            ],
+            "chargeAlways": true
+          },
+          {
+            "from": [0,4],
+            "scale": 0,
+            "unknown": true,
+            "chargeAlways": true
+          }
+        ],
+        "models": [
+          [
+            115,
+            "xenta:2015",
+            "Inphic IN10R MAX"
+          ],
+          [
+            116,
+            "xenta:2015",
+            "Inphic IN10 MAX"
+          ],
+          [
+            61,
+            "xenta:2015",
+            "Delux M900 Pro"
+          ],
+          [
+            48,
+            "xenta:2015",
+            "Delux M900 Pro"
+          ],
+          [
+            80,
+            "xenta:2015",
+            "Delux M900 Pro"
+          ],
+          [
+            85,
+            "xenta:2015",
+            "Attack Shark X11"
+          ],
+          [
+            7,
+            "xenta:2015",
+            "Attack Shark X11 SE"
+          ],
+          [
+            190,
+            "xenta:2015",
+            "Attack Shark X11 Pro"
+          ],
+          [
+            2,
+            "xenta:2015",
+            "Attack Shark X8 SE"
+          ],
+          [
+            6,
+            "xenta:2015",
+            "Attack Shark X8 Plus"
+          ],
+          [
+            8,
+            "xenta:2015",
+            "Attack Shark X8 Pro"
+          ],
+          [
+            78,
+            "xenta:2015",
+            "Attack Shark X3 Max"
+          ],
+          [
+            229,
+            "xenta:2015",
+            "Attack Shark V3 Pro"
+          ],
+          [
+            36,
+            "xenta:2015",
+            "Attack Shark V6"
+          ],
+          [
+            71,
+            "xenta:2015",
+            "IO Nova SE"
+          ],
+          [
+            16,
+            "xenta:2015",
+            "Attack Shark X6 / R1"
+          ],
+          [
+            179,
+            "xenta:2015",
+            "Press Play Atlas"
+          ]
+        ],
+        "modelAt": [0,1],
+        "listen": true,
+        "wired": true,
+        "grace": 1800,
+        "sizes": [
+          [0,5,65535]
+        ],
+        "stableInput": true
+      }
+    ]
   }
 }

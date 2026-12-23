@@ -1,8 +1,132 @@
 {
   "adapter": "Shared",
   "id": "1D57:FA55",
-  "name": "Shared · 1D57:FA55",
+  "name": "Wireless mouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "xenta:FA55",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 10,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 5,
+            "timeout": 1400,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,64,65,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "scale": 0,
+            "unknown": true,
+            "chargeAlways": true
+          }
+        ],
+        "models": [
+          [
+            115,
+            "xenta:FA55",
+            "Inphic IN10R MAX"
+          ],
+          [
+            116,
+            "xenta:FA55",
+            "Inphic IN10 MAX"
+          ],
+          [
+            61,
+            "xenta:FA55",
+            "Delux M900 Pro"
+          ],
+          [
+            48,
+            "xenta:FA55",
+            "Delux M900 Pro"
+          ],
+          [
+            80,
+            "xenta:FA55",
+            "Delux M900 Pro"
+          ],
+          [
+            85,
+            "xenta:FA55",
+            "Attack Shark X11"
+          ],
+          [
+            7,
+            "xenta:FA55",
+            "Attack Shark X11 SE"
+          ],
+          [
+            190,
+            "xenta:FA55",
+            "Attack Shark X11 Pro"
+          ],
+          [
+            2,
+            "xenta:FA55",
+            "Attack Shark X8 SE"
+          ],
+          [
+            6,
+            "xenta:FA55",
+            "Attack Shark X8 Plus"
+          ],
+          [
+            8,
+            "xenta:FA55",
+            "Attack Shark X8 Pro"
+          ],
+          [
+            78,
+            "xenta:FA55",
+            "Attack Shark X3 Max"
+          ],
+          [
+            229,
+            "xenta:FA55",
+            "Attack Shark V3 Pro"
+          ],
+          [
+            36,
+            "xenta:FA55",
+            "Attack Shark V6"
+          ],
+          [
+            71,
+            "xenta:FA55",
+            "IO Nova SE"
+          ],
+          [
+            16,
+            "xenta:FA55",
+            "Attack Shark X6 / R1"
+          ],
+          [
+            179,
+            "xenta:FA55",
+            "Press Play Atlas"
+          ]
+        ],
+        "modelAt": [0,1],
+        "listen": true,
+        "wired": true,
+        "grace": 1800,
+        "sizes": [
+          [0,5,65535]
+        ],
+        "stableInput": true
+      }
+    ]
   }
 }

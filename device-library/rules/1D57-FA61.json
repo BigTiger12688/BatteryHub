@@ -1,8 +1,193 @@
 {
   "adapter": "Shared",
   "id": "1D57:FA61",
-  "name": "Shared · 1D57:FA61",
+  "name": "Wireless mouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "xenta:FA61",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 10,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 5,
+            "timeout": 1400,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,64,65,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "scale": 0,
+            "add": 100,
+            "when": [
+              [0,3,2,2,255],
+              [0,1,1,255,255]
+            ],
+            "chargeAlways": true
+          },
+          {
+            "from": [0,4],
+            "scale": 0,
+            "unknown": true,
+            "when": [
+              [0,3,3,3,255],
+              [0,1,1,255,255]
+            ],
+            "chargeAlways": true
+          },
+          {
+            "from": [0,4],
+            "scale": 10,
+            "when": [
+              [0,1,16,16,255],
+              [0,3,1,1,255],
+              [0,4,1,10,255]
+            ],
+            "repeat": true
+          },
+          {
+            "from": [0,4],
+            "scale": 10,
+            "when": [
+              [0,1,179,179,255],
+              [0,3,1,1,255],
+              [0,4,1,10,255]
+            ],
+            "repeat": true
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,1,1,15,255],
+              [0,3,1,1,255],
+              [0,4,1,100,255]
+            ],
+            "repeat": true
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,1,17,178,255],
+              [0,3,1,1,255],
+              [0,4,1,100,255]
+            ],
+            "repeat": true
+          },
+          {
+            "from": [0,4],
+            "when": [
+              [0,1,180,255,255],
+              [0,3,1,1,255],
+              [0,4,1,100,255]
+            ],
+            "repeat": true
+          }
+        ],
+        "models": [
+          [
+            115,
+            "xenta:FA61",
+            "Inphic IN10R MAX"
+          ],
+          [
+            116,
+            "xenta:FA61",
+            "Inphic IN10 MAX"
+          ],
+          [
+            61,
+            "xenta:FA61",
+            "Delux M900 Pro"
+          ],
+          [
+            48,
+            "xenta:FA61",
+            "Delux M900 Pro"
+          ],
+          [
+            80,
+            "xenta:FA61",
+            "Delux M900 Pro"
+          ],
+          [
+            85,
+            "xenta:FA61",
+            "Attack Shark X11"
+          ],
+          [
+            7,
+            "xenta:FA61",
+            "Attack Shark X11 SE"
+          ],
+          [
+            190,
+            "xenta:FA61",
+            "Attack Shark X11 Pro"
+          ],
+          [
+            2,
+            "xenta:FA61",
+            "Attack Shark X8 SE"
+          ],
+          [
+            6,
+            "xenta:FA61",
+            "Attack Shark X8 Plus"
+          ],
+          [
+            8,
+            "xenta:FA61",
+            "Attack Shark X8 Pro"
+          ],
+          [
+            78,
+            "xenta:FA61",
+            "Attack Shark X3 Max"
+          ],
+          [
+            229,
+            "xenta:FA61",
+            "Attack Shark V3 Pro"
+          ],
+          [
+            36,
+            "xenta:FA61",
+            "Attack Shark V6"
+          ],
+          [
+            71,
+            "xenta:FA61",
+            "IO Nova SE"
+          ],
+          [
+            16,
+            "xenta:FA61",
+            "Attack Shark X6 / R1"
+          ],
+          [
+            179,
+            "xenta:FA61",
+            "Press Play Atlas"
+          ]
+        ],
+        "modelAt": [0,1],
+        "listen": true,
+        "wired": false,
+        "grace": 1800,
+        "sizes": [
+          [0,5,65535]
+        ],
+        "stableInput": true
+      }
+    ]
   }
 }

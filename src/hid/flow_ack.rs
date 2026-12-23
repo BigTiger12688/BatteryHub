@@ -1,0 +1,138 @@
+//! Send numbered fragments and acknowledge interleaved unsolicited input.
+use super::*;
+use std::time::Instant;
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Stream {
+    prefix: Vec<u8>,
+    copy: usize,
+    mask: u8,
+    checksum: [usize; 2],
+    data: Vec<Condition>,
+    end: Vec<Condition>,
+    first: Vec<Condition>,
+    primary: Vec<Condition>,
+    push: Vec<Condition>,
+}
+#[derive(Default)]
+struct State {
+    data: Option<Vec<u8>>,
+    reply: bool,
+    done: bool,
+}
+fn sum(r: &[u8]) -> u8 {
+    r.iter().copied().fold(0u8, u8::wrapping_add)
+}
+impl Stream {
+    fn ack(&self, r: &[u8]) -> Option<Vec<u8>> {
+        let mut a = vec![0; r.len()];
+        a.get_mut(..self.copy)?.copy_from_slice(r.get(..self.copy)?);
+        *a.get_mut(self.copy.checked_sub(1)?)? &= self.mask;
+        let value = sum(a.get(self.checksum[0]..self.copy)?);
+        *a.get_mut(self.copy)? = value;
+        Some(a)
+    }
+    fn feed(&self, state: &mut State, r: &[u8]) -> Option<Vec<u8>> {
+        if !r.starts_with(&self.prefix) {
+            return None;
+        }
+        let frames = [r.to_vec()];
+        let test = |v: &[Condition]| matches(&frames, v);
+        if test(&self.data) {
+            let [a, b] = self.checksum;
+            if sum(r.get(a..b)?) != *r.get(b)? {
+                return None;
+            }
+            if test(&self.first) {
+                state.reply = test(&self.primary);
+                if state.reply || (state.data.is_none() && test(&self.push)) {
+                    state.data = Some(r.to_vec())
+                }
+            }
+        } else if test(&self.end) {
+            state.done |= state.reply;
+            state.reply = false
+        } else {
+            return None;
+        }
+        self.ack(r)
+    }
+    pub(super) fn run(&self, f: &Flow, d: &HidDevice) -> Option<Device> {
+        let mut state = State::default();
+        let deadline = Instant::now() + Duration::from_millis(f.deadline_ms?.into());
+        let mut next = Instant::now();
+        let mut index = 0;
+        let mut buf = [0; 1024];
+        let size = f.steps[0].request.len();
+        while Instant::now() < deadline {
+            if let Some(s) = f.steps.get(index) {
+                if Instant::now() >= next {
+                    d.write(&s.request).ok()?;
+                    next = Instant::now() + Duration::from_millis(s.retry_delay.into())
+                }
+            } else if state.done {
+                break;
+            } else {
+                next = deadline
+            }
+            let wait = next.min(deadline).saturating_duration_since(Instant::now());
+            let n = d
+                .read_timeout(&mut buf, wait.as_millis().max(1) as i32)
+                .ok()?;
+            if n < size || !buf.starts_with(&self.prefix) {
+                continue;
+            }
+            let r = &buf[..size];
+            if let Some(s) = f.steps.get(index)
+                && r.get(..=self.copy) == self.ack(&s.request)?.get(..=self.copy)
+            {
+                index += 1;
+                next = Instant::now()
+            } else if let Some(ack) = self.feed(&mut state, r) {
+                d.write(&ack).ok()?;
+            }
+        }
+        if index != f.steps.len() {
+            return None;
+        }
+        let r = state.data?;
+        f.execute(|s, _, _, test| {
+            if s.op == Op::Send {
+                Some(vec![])
+            } else {
+                test(&r).then(|| r.clone())
+            }
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checksum_and_ack_prefer_solicited_reply() {
+        let cfg = engine::config("372E:106C");
+        let f = &cfg.flows[0];
+        let stream = f.stream.as_ref().unwrap();
+        let q = &f.steps[0].request;
+        assert_eq!(&q[..10], &[9, 102, 5, 1, 142, 9, 135, 0, 0, 1]);
+        assert_eq!(&stream.ack(q).unwrap()[..6], &[9, 102, 5, 1, 128, 236]);
+        assert_eq!(f.steps[4].request[12], 110);
+        let mut state = State::default();
+        let mut r = [0; 20];
+        r[..9].copy_from_slice(&[9, 102, 5, 1, 14, 254, 5, 23, 0]);
+        r[19] = sum(&r[1..19]);
+        stream.feed(&mut state, &r).unwrap();
+        assert_eq!(state.data.as_ref().unwrap()[7], 23);
+        r[5..13].copy_from_slice(&[135, 0, 0, 1, 0, 2, 71, 16]);
+        assert!(stream.feed(&mut state, &r).is_none());
+        r[19] = sum(&r[1..19]);
+        stream.feed(&mut state, &r).unwrap();
+        r[4] = 7;
+        stream.feed(&mut state, &r).unwrap();
+        assert!(state.done);
+        let mut frames = vec![vec![]; 4];
+        frames.push(state.data.unwrap());
+        let d = f.decode_samples(&frames).unwrap();
+        assert_eq!((d.percent, d.charging), (71, true));
+    }
+}

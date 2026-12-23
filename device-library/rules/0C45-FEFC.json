@@ -3,6 +3,39 @@
   "id": "0C45:FEFC",
   "name": "Receiver · 0C45:FEFC",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:0C45:FEFC",
+        "name": "Wireless keyboard",
+        "kind": "keyboard",
+        "page": 65408,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16],
+            "min": 26,
+            "timeout": 750,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,25,1,100,255]
+            ],
+            "attempts": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,25]
+          }
+        ],
+        "productName": true,
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ]
+      }
+    ]
   }
 }

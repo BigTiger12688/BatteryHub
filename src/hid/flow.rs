@@ -4,6 +4,8 @@ use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, engine, lengths, rea
 use serde::{Deserialize, Serialize};
 use std::{thread, time::Duration};
 
+#[path = "flow_ack.rs"]
+mod ack;
 #[path = "flow_audio.rs"]
 mod audio;
 #[path = "flow_bus.rs"]
@@ -14,6 +16,10 @@ mod merge;
 mod peer;
 #[path = "flow_probe.rs"]
 mod probe;
+#[path = "flow_sample.rs"]
+mod sample;
+#[path = "flow_signature.rs"]
+mod signature;
 type AckThen = (Vec<Vec<Condition>>, u16, u8, u16, u8, u16);
 #[path = "flow_packets.rs"]
 pub(super) mod packets;
@@ -51,6 +57,7 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    Present,
     Estimate,
     SetOutput,
     Slots,
@@ -89,6 +96,10 @@ pub(super) struct Step {
     status: Option<[u8; 3]>,
     #[serde(default)]
     seed: Option<u16>,
+    #[serde(default)]
+    interrupt: Vec<u8>,
+    #[serde(default)]
+    sum_bypass: Vec<Condition>,
     #[serde(default)]
     window: Option<(u16, Vec<Condition>)>,
     #[serde(default)]
@@ -315,7 +326,8 @@ impl Step {
             && self.sum.is_none_or(|[start, end, target]| {
                 (start < end || self.length_at.is_some()) && end <= 1024 && target <= 1279
             })
-            && (matches!(self.op, Op::Input | Op::Estimate) || !self.request.is_empty())
+            && (matches!(self.op, Op::Input | Op::Estimate | Op::Present)
+                || !self.request.is_empty())
     }
     fn build(&self, slots: &[Vec<u8>]) -> Option<Vec<u8>> {
         let mut q = self.request.clone();
@@ -470,6 +482,9 @@ impl Step {
             && test(&self.accept)
             && (self.reject.is_empty() || !test(&self.reject))
             && self.sum.is_none_or(|[a, b, to]| {
+                if !self.sum_bypass.is_empty() && test(&self.sum_bypass) {
+                    return true;
+                }
                 let end = b as usize
                     + match self.length_at {
                         Some(i) => match r.get(i as usize) {
@@ -686,6 +701,10 @@ pub(super) struct Field {
     curve: Vec<(u16, u8)>,
     #[serde(default)]
     layout: Option<u8>,
+    #[serde(default)]
+    repeat: bool,
+    #[serde(default)]
+    confirm_for: Option<u16>,
     #[serde(default)]
     floor_tenths: u8,
 }
@@ -934,6 +953,20 @@ pub(super) struct Flow {
     interval: Option<u16>,
     #[serde(default)]
     min_interval: u16,
+    #[serde(default)]
+    stable_input: bool,
+    #[serde(default)]
+    ranked: Option<[u16; 5]>,
+    #[serde(default)]
+    watch: Option<[Vec<Condition>; 2]>,
+    #[serde(default)]
+    budgets: Vec<u16>,
+    #[serde(default)]
+    stream: Option<ack::Stream>,
+    #[serde(default)]
+    signature: Option<signature::Signature>,
+    #[serde(default)]
+    cycles: u8,
     #[serde(default)]
     directory: Option<peer::Directory>,
     #[serde(default)]
@@ -1286,7 +1319,7 @@ impl Flow {
                 }
                 (0..step.attempts).find_map(|a| exchange(step, packet, a, &accept))
             };
-            let r = if step.alternate.is_empty() {
+            let r = if step.alternate.is_empty() || self.signature.is_some() {
                 send(&q)
             } else {
                 let mut value = None;
@@ -1543,6 +1576,12 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
                 && !v.external()
                 && v.accepts(api, info, [i, o, f])
         })?;
+    if let Some(v) = &flow.signature {
+        return v.run(api, info, flow);
+    }
+    if flow.cycles > 1 {
+        return (0..flow.cycles).find_map(|_| run(api, info, flow, o, f));
+    }
     if let Some(v) = &flow.directory {
         return v.run(api, info, flow);
     }
@@ -1734,7 +1773,11 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         }
         return Some(d);
     }
+    if flow.steps[0].op == Op::Present {
+        return flow.execute(|_, _, _, _| Some(vec![1]));
+    }
     if flow.listen {
+        let mut confirm = sample::Confirm::default();
         let mut symbols = sessions::Symbols::default();
         let key = engine::key((info.vendor_id(), info.product_id()));
         let index = engine::config(&key).flows.iter().position(|v| v == flow)?;
@@ -1747,6 +1790,9 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             move |r| {
                 let cfg = engine::config(&key);
                 let selected = cfg.flows.get(index).filter(|f| f.listen)?;
+                if selected.stable_input {
+                    return confirm.feed(selected, r);
+                }
                 let data;
                 let frame = if let Some(format) = selected.symbols {
                     data = symbols.consume(format, r)?;
@@ -1815,6 +1861,18 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             });
         }
     };
+    if !flow.budgets.is_empty() {
+        return sample::timed(&dev, flow);
+    }
+    if let Some(w) = &flow.watch {
+        return sample::watch(&dev, flow, w);
+    }
+    if let Some(params) = flow.ranked {
+        return sample::ranked(api, info, flow, &dev, f, params);
+    }
+    if let Some(stream) = &flow.stream {
+        return stream.run(flow, &dev);
+    }
     if let Some(queue) = &flow.queue {
         return queue.run(flow, &dev).or_else(|| {
             Some(Device {

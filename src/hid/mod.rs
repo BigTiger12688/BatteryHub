@@ -209,9 +209,17 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
         .get(&id)
         .is_some_and(|c| !c.flows.is_empty())
     {
-        let d = flow::poll(api, info, &engine::config(&id).flows)?;
-        mice::remember(info, &d);
-        return Some(d);
+        if let Some(d) = flow::poll(api, info, &engine::config(&id).flows) {
+            mice::remember(info, &d);
+            return Some(d);
+        }
+        if !engine::snapshot()
+            .configs
+            .get(&id)
+            .is_some_and(|c| !c.reports.is_empty())
+        {
+            return None;
+        }
     }
     if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
         let name = product(info, "").to_ascii_lowercase();

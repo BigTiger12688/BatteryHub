@@ -1,8 +1,56 @@
 {
   "adapter": "Shared",
   "id": "248A:FF4E",
-  "name": "Shared · 248A:FF4E",
+  "name": "Machenike L7",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "machenike:l7",
+        "name": "Machenike L7",
+        "kind": "mouse",
+        "page": 140,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [81,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,6,6,255],
+              [0,2,1,1,255],
+              [0,4,138,138,255],
+              [0,5,36,36,255],
+              [0,6,78,78,255],
+              [0,7,255,255,255],
+              [0,12,0,1,255],
+              [0,10,0,1,7]
+            ],
+            "size": 21,
+            "delay": 80,
+            "reject": [
+              [0,10,1,1,15]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "charging": [
+              [0,12,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "interface": 2,
+        "sizes": [
+          [0,33,33],
+          [1,33,33],
+          [2,1001,1001]
+        ]
+      }
+    ]
   }
 }

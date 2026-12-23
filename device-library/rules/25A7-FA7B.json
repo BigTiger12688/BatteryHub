@@ -1,8 +1,138 @@
 {
   "adapter": "Shared",
   "id": "25A7:FA7B",
-  "name": "Shared · 25A7:FA7B",
+  "name": "Fantech Helios Go XD5",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "fantech:xd5",
+        "name": "Fantech Helios Go XD5",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 7,
+            "timeout": 500,
+            "accept": [],
+            "delay": 40
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,0,4,4,255],
+              [0,5,1,100,255],
+              [0,6,0,1,255]
+            ],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,0,4,4,255],
+              [0,4,1,100,255],
+              [0,5,0,1,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,1,4,4,255],
+              [0,6,1,100,255],
+              [0,7,0,1,255]
+            ],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "interface": 1,
+        "sizes": [
+          [2,17,1024]
+        ],
+        "ranked": [65281,0,7,17,85]
+      },
+      {
+        "key": "fantech:xd5",
+        "name": "Fantech Helios Go XD5",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 7,
+            "timeout": 500,
+            "accept": [],
+            "delay": 40
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,0,4,4,255],
+              [0,5,1,100,255],
+              [0,6,0,1,255]
+            ],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          },
+          {
+            "from": [0,4],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,0,4,4,255],
+              [0,4,1,100,255],
+              [0,5,0,1,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "scale": 1,
+            "clamp": false,
+            "when": [
+              [0,1,4,4,255],
+              [0,6,1,100,255],
+              [0,7,0,1,255]
+            ],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "interface": 1,
+        "sizes": [
+          [2,17,1024]
+        ],
+        "ranked": [65281,0,7,17,85]
+      }
+    ]
   }
 }
