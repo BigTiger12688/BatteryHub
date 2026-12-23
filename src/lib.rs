@@ -106,6 +106,12 @@ pub struct Device {
     /// Physical HID product, independent of the logical model or slot ID.
     #[serde(skip)]
     pub input_id: Option<(u16, u16)>,
+    #[serde(skip)]
+    pub usb_id: Option<(u16, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_base: Option<(String, Option<DeviceIcon>)>,
     /// Receiver replied but cannot distinguish sleeping from powered off.
     #[serde(skip)]
     pub radio_silent: bool,
@@ -146,6 +152,9 @@ impl Default for Device {
             cached_at: None,
             replayed: false,
             input_id: None,
+            usb_id: None,
+            library_id: None,
+            library_base: None,
             radio_silent: false,
             sleep_hold_until: None,
             connected: true,
@@ -174,6 +183,8 @@ pub mod monitor;
 
 impl Device {
     pub(crate) fn with_product(mut self, id: (u16, u16)) -> Self {
+        self.usb_id = Some(id);
+        self.library_id = Some(hid::custom::native::binding(id));
         if matches!(self.kind.as_str(), "mouse" | "keyboard") {
             self.input_id = Some(id);
         }
@@ -183,6 +194,10 @@ impl Device {
     /// Internal snapshots and persisted device records keep it for sorting and the tray.
     pub fn external_reading(&self) -> serde_json::Value {
         let mut value = serde_json::json!(self);
+        if let Some(row) = value.as_object_mut() {
+            row.remove("library_base");
+            row.remove("library_id");
+        }
         if !self.level.is_empty() {
             value["percent"] = serde_json::Value::Null;
         }

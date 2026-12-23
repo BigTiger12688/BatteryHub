@@ -1,3 +1,4 @@
+import { DeviceLibrary } from "./Library"
 import { Analysis } from "./Analysis"
 import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
@@ -7,6 +8,7 @@ import { createRoot } from "react-dom/client"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import { MotionConfig, motion } from "motion/react"
 import {
+  Database,
   Moon,
   Sun,
   Lightbulb,
@@ -48,6 +50,7 @@ const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["history", "电量历史", ChartNoAxesCombined],
   ["profiles", "自定义设备", Cable],
+  ["library", "设备库", Database],
   ["help", "使用帮助", BookOpen],
   ["author", "关于作者", UserRound],
   ["settings", "设置", Cog],
@@ -303,10 +306,11 @@ function App() {
                 </p>
               </>
             )}
+            {page === "library" && <DeviceLibrary devices={snap.devices} demo={snap.demo} />}
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && <SettingsPage snap={snap} save={save} />}
+            {page === "settings" && <SettingsPage snap={snap} save={save} library={() => route("library")} />}
           </motion.div>
         </div>
       </main>

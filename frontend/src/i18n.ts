@@ -8,6 +8,14 @@ import { call } from "./model"
 
 const labels: Record<string, string> = {
   ...helpLabels,
+  "已删除": "Deleted rules",
+  "USB 抓包": "USB capture",
+  "开始抓包": "Start capture",
+  "此规则使用内置协议，修改仅在本机生效。": "This rule uses a built-in protocol. Changes apply only on this PC.",
+  "本机将停用此规则，可在已删除中恢复。": "This disables the rule on this PC. Restore it under Deleted rules.",
+  "仅读取此设备的厂商报告，不发送命令。": "Capture only listens for vendor reports from this device.",
+  "未捕获到匹配的报告，请延长抓包时间或在抓包时刷新设备。": "No matching reports. Try a longer capture or refresh while recording.",
+
   ...runtimeLabels,
   ...updateLabels,
   ...assistLabels,

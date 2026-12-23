@@ -1,4 +1,3 @@
-import { LibraryBrowser } from "./Library"
 import { microsoftStore } from "./distribution"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
@@ -565,7 +564,7 @@ function updateHint(row: UpdateResult | null | undefined, library = false) {
   return [message, checked].filter(Boolean).join(" · ")
 }
 
-function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pending: string }) {
+function Updates({ snap, change, run, pending, openLibrary }: GroupProps & { openLibrary: () => void; run: Run; pending: string }) {
   const s = snap.settings
   const info = snap.updates
   const { library, active } = info ?? {}
@@ -718,7 +717,7 @@ function Updates({ snap, change, run, pending }: GroupProps & { run: Run; pendin
           }
         >
           <div className="flex flex-wrap gap-2">
-            <LibraryBrowser version={active?.version} demo={snap.demo} />
+            <Button size="sm" variant="secondary" onPress={openLibrary}><Database size={15}/>{t("浏览设备库")}</Button>
             {checkButton("checkLibrary")}
           </div>
         </Row>
@@ -814,7 +813,9 @@ function About({ disabled, run }: { disabled: boolean; run: Run }) {
 export function SettingsPage({
   snap,
   save,
+  library,
 }: {
+  library: () => void
   snap: Snapshot
   save: (patch: Partial<Settings>) => Promise<void>
 }) {
@@ -859,7 +860,7 @@ export function SettingsPage({
       <Monitoring snap={snap} change={change} clear={() => void run("clear")} busy={!!pending} />,
     ],
     ["devices", t("设备识别"), <Identification snap={snap} change={change} />],
-    ["updates", t("更新"), <Updates snap={snap} change={change} run={run} pending={pending} />],
+    ["updates", t("更新"), <Updates openLibrary={library} snap={snap} change={change} run={run} pending={pending} />],
     ["about", t("关于"), <About disabled={!!pending || snap.demo} run={run} />],
   ]
   return (

@@ -29,6 +29,7 @@ VIAddVersionKey "FileDescription" "BatteryHub"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "BatteryHub contributors, GPLv3+"
 SetCompressor /SOLID lzma
+SetCompressorDictSize 32
 SetOverwrite on
 AutoCloseWindow true
 ShowInstDetails nevershow

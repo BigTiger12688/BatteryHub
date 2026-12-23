@@ -61,7 +61,7 @@
 
 ### 把实测成果分享给同款用户
 
-在 **自定义设备 → 个人规则** 中核对名称，移除个人信息和设备私有标识。点击 **分享**，BatteryHub 会复制单份配置并打开 GitHub 草稿。在附件栏按 **Ctrl+V**，或拖入导出的 JSON 文件，补充你验证过的部件和固件，再发布。
+在 **设备库 → 个人规则** 中核对名称，移除个人信息和设备私有标识。点击 **分享**，BatteryHub 会复制单份配置并打开 GitHub 草稿。在附件栏按 **Ctrl+V**，或拖入导出的 JSON 文件，补充你验证过的部件和固件，再发布。
 
 [分享我的配置 →](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell) · [查看导入与分享步骤](docs/custom-devices.md#配置分享中心)
 

@@ -116,6 +116,7 @@ fn personal_profile_roundtrip() {
         }
         let storage = dir.join("BatteryHub-Rust");
         std::fs::remove_file(storage.join("profiles.json")).unwrap();
+        std::fs::remove_file(storage.join("library-overrides.json")).unwrap();
         std::fs::remove_dir(storage).unwrap();
         std::fs::remove_dir(dir).unwrap();
         return;
@@ -130,6 +131,52 @@ fn personal_profile_roundtrip() {
             .starts_with("batteryhub-roundtrip-")
     );
     assert_eq!(batteryhub::monitor::data_dir(), dir.join("BatteryHub-Rust"));
+    let index = command("ruleIndex", json!({})).unwrap();
+    let rows = index.as_array().unwrap();
+    let ids: std::collections::BTreeSet<_> =
+        rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), rows.len());
+    assert!(ids.len() > 1500);
+    let mut d = batteryhub::Device {
+        key: "xinput:0:test".into(),
+        name: "Controller".into(),
+        ..Default::default()
+    };
+    use batteryhub::hid::custom::native;
+    let target = json!({"rule":"xinput"});
+    if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
+        let file = command("ruleFile", target.clone()).unwrap();
+        let mut rule: Value = serde_json::from_str(file["json"].as_str().unwrap()).unwrap();
+        rule["name"] = "Game night".into();
+        rule["icon"] = "gamepad".into();
+        let update = json!({"rule":"xinput","file":rule});
+        assert_eq!(
+            command("rulePreview", update.clone()).unwrap()["name"],
+            "Game night"
+        );
+        native::apply(&mut d);
+        assert_eq!(d.name, "Controller");
+        command("ruleEdit", update).unwrap();
+        native::apply(&mut d);
+        assert_eq!(d.name, "Game night");
+        assert_eq!(d.icon, Some(batteryhub::DeviceIcon::Gamepad));
+        command("ruleDelete", target.clone()).unwrap();
+        assert!(!native::visible(&d));
+        assert!(native::visible(&batteryhub::Device {
+            key: "bt:1".into(),
+            ..Default::default()
+        }));
+    } else {
+        assert!(!native::visible(&d));
+        command("ruleRestore", target.clone()).unwrap();
+        assert!(native::visible(&d));
+        native::apply(&mut d);
+        assert_eq!(d.name, "Game night");
+        command("ruleReset", target).unwrap();
+        native::apply(&mut d);
+        assert_eq!(d.name, "Controller");
+        assert_eq!(d.icon, None);
+    }
     if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
         for kind in ["earbuds", "dual-mic"] {
             let result = renamed_sample(kind);

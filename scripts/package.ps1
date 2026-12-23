@@ -1,4 +1,5 @@
 # Run with PowerShell 7 from a clean checkout on Windows.
+param([switch]$ZstdZip)
 $ErrorActionPreference = 'Stop'
 
 function Get-InstallerNumericVersion([string]$Version) {
@@ -51,7 +52,7 @@ try {
         throw "Packaged executable failed the JSON smoke test"
     }
     $zip = Join-Path 'dist' "$name.zip"
-    Compress-Archive -LiteralPath $exe,"$bundle/LICENSE","$bundle/README.md","$bundle/icons","$bundle/USBPcap-source.zip","$bundle/USBPcap-NOTICE.txt" -DestinationPath $zip -Force
+    & "$PSScriptRoot/portable.ps1" -Bundle $bundle -Zip $zip -ZstdZip:$ZstdZip
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     "$hash  $name.zip" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
     $nsis = @(Get-Command makensis.exe -ErrorAction Ignore | Select-Object -ExpandProperty Source)

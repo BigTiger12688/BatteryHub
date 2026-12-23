@@ -1,3 +1,4 @@
+import { RuleDialog, type NativeRule } from "./RuleDialog"
 import { IconPicker } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
@@ -347,6 +348,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
   const [verified, setVerified] = useState<Reading>()
   const [confirm, setConfirm] = useState<Request>()
   const [review, setReview] = useState<{ op: "test" | "enable"; profile: Profile }>()
+  const [nativeRule, setNativeRule] = useState<NativeRule>()
   const [importing, setImporting] = useState(importFirst)
   const [raw, setRaw] = useState("")
   const file = useRef<HTMLInputElement>(null)
@@ -722,7 +724,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
           </Button>
         )}
       </div>
-      {!!saved.length && (
+      {!!initialId && !!saved.length && (
         <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label={t("已保存的设备")}>
           {saved.map((row) => (
             <Button
@@ -1361,6 +1363,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
           </div>
         )}
       </Card>
+      {nativeRule && <RuleDialog rule={nativeRule} close={()=>setNativeRule(undefined)} done={()=>{setNativeRule(undefined); setNote(t("设备库")+" · "+nativeRule.name)}}/>}
       <Modal.Backdrop
         isOpen={importing}
         onOpenChange={(v) => {
@@ -1447,6 +1450,19 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                 isDisabled={busy || !desktop || !raw.trim()}
                 onPress={() =>
                   void run(async () => {
+                    let file
+                    try {
+                      file = JSON.parse(raw.trim().replace(/^\uFEFF/, ""))
+                    } catch {
+                      // Let the existing profile decoder report precise format errors.
+                    }
+                    if (file?.batteryhubRule===1) {
+                      const rule=await api<NativeRule>("rulePreview",{rule:file.id,file})
+                      setNativeRule(rule)
+                      setImporting(false)
+                      setRaw("")
+                      return
+                    }
                     const next = await api<Profile>("validate", { json: raw })
                     if (!types.includes(next.source.type))
                       throw Error(t("回包需使用 HID Input 或 Feature，配置最大 64 KiB。"))

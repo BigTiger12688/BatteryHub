@@ -145,11 +145,20 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
             sessions::collect(&mut bluetooth, &mut devices, stop, receivers);
         }
     }
-    devices.extend(
-        bluetooth
-            .into_iter()
-            .filter_map(|(id, group)| group.device(id)),
-    );
+    devices.extend(bluetooth.into_iter().filter_map(|(id, group)| {
+        let rule = if group
+            .name
+            .to_ascii_lowercase()
+            .starts_with("gamesir-cyclone")
+        {
+            "gamesir"
+        } else {
+            rfcomm::identify(&group).map_or("bt", |model| model.rule())
+        };
+        let mut d = group.device(id)?;
+        d.library_id = Some(rule.to_owned());
+        Some(d)
+    }));
     let n = devices.len();
     controllers::append(&mut devices, runtime.is_some());
     if diagnostic {

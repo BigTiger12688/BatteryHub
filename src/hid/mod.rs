@@ -34,7 +34,9 @@ use crate::Device;
 pub(crate) use headsets::{sony_body, sony_request};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 pub use lark::{LARK_INTERVAL, poll_lark, receiver_interval};
-use safety::blocked;
+fn blocked(info: &DeviceInfo) -> bool {
+    safety::blocked(info) || custom::native::disabled((info.vendor_id(), info.product_id()))
+}
 pub(crate) use safety::detached;
 pub use safety::{ignore, ignored, set_experimental, unsupported};
 use std::{
@@ -164,7 +166,9 @@ fn opaque(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn matched(vid: u16, pid: u16) -> bool {
-    lark::reserved(vid, pid)
+    custom::native::registered((vid, pid))
+        || models::lookup(vid, pid).is_some()
+        || lark::reserved(vid, pid)
         || vgn::model(vid, pid).is_some()
         || (vid == 0x3434 && keychron::known(pid))
         || (vid == 0x054C && playstation::model(pid).is_some())
@@ -214,42 +218,48 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if vid == 0x3434 {
         return keychron::poll(api, info, usage);
     }
-    if controllers::matched(vid, pid) {
+    // Exact bindings select their reviewed engine(s). Keep dynamic discovery
+    // and the signed model catalog on their existing layout-aware predicates.
+    let engine = custom::native::engine((vid, pid));
+    let routes = |name: &str, predicate: fn(u16, u16) -> bool| {
+        engine.is_none_or(|key| key.split('+').any(|e| e == name)) && predicate(vid, pid)
+    };
+    if routes("Controller", controllers::matched) {
         return controllers::poll(api, info, usage);
     }
-    if keyboards::matched(vid, pid) {
+    if routes("Keyboard", keyboards::matched) {
         return keyboards::poll(api, info, usage);
     }
-    if headsets::matched(vid, pid) {
+    if routes("Headset", headsets::matched) {
         return headsets::poll(api, info, usage);
     }
-    if sound_pad::matched(vid, pid) {
+    if routes("SoundPad", sound_pad::matched) {
         return sound_pad::poll(api, info, usage);
     }
     if vid == 0x054C {
         return playstation::poll(api, info);
     }
-    if vendor::matched(vid, pid) {
+    if routes("Vendor", vendor::matched) {
         return vendor::poll(api, info, usage);
     }
-    if mice::matched(vid, pid) {
+    if routes("Mouse", mice::matched) {
         return mice::poll(api, info, usage);
     }
-    if receivers::matched(vid, pid)
+    if routes("Receiver", receivers::matched)
         && let Some(d) = receivers::poll(api, info, usage)
     {
         return Some(d);
     }
-    if boards::matched(vid, pid) {
+    if routes("Board", boards::matched) {
         return boards::poll(api, info, usage);
     }
-    if shared::matched(vid, pid) {
+    if routes("Shared", shared::matched) {
         return shared::poll(api, info, usage);
     }
-    if gaming::matched(vid, pid) {
+    if routes("Gaming", gaming::matched) {
         return gaming::poll(api, info, usage);
     }
-    if special::matched(vid, pid) {
+    if routes("Special", special::matched) {
         return special::poll(api, info, usage);
     }
     None

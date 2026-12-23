@@ -60,6 +60,7 @@ impl Job {
                 let (percent, charging) = gatt::gamesir(addr)?;
                 Some(Reading::Whole(Box::new(Device {
                     key: format!("bt:{id}"),
+                    library_id: Some("gamesir".into()),
                     name: "GameSir Cyclone Pro".into(),
                     kind: "gamepad".into(),
                     via: if dongle {
@@ -238,15 +239,26 @@ impl Slot {
 
 fn targets(groups: &Groups, Receivers { armor, cyclone }: Receivers) -> BTreeMap<Key, Job> {
     let mut jobs = BTreeMap::new();
-    if armor && !crate::hid::ignored(0x045e, 0x0b12) {
+    if armor
+        && !crate::hid::custom::native::deleted("armorx")
+        && !crate::hid::ignored(0x045e, 0x0b12)
+    {
         jobs.insert(Key::Armor, Job::Armor);
     }
     for (pid, path) in atk_serial::enumerate() {
-        jobs.insert(Key::Serial(pid), Job::Serial(path));
+        let driver = match pid {
+            0x0e53 => "inzone",
+            0x052c => "razer",
+            _ => "atk-serial",
+        };
+        if !crate::hid::custom::native::deleted(driver) {
+            jobs.insert(Key::Serial(pid), Job::Serial(path));
+        }
     }
     for (id, group) in groups {
         if let Some(addr) = group.classic_addr
             && let Some(model) = rfcomm::identify(group)
+            && !crate::hid::custom::native::deleted(model.rule())
         {
             jobs.insert(Key::Classic(id.clone(), addr), Job::Audio(model));
         }
@@ -255,6 +267,7 @@ fn targets(groups: &Groups, Receivers { armor, cyclone }: Receivers) -> BTreeMap
                 .name
                 .to_ascii_lowercase()
                 .starts_with("gamesir-cyclone")
+            && !crate::hid::custom::native::deleted("gamesir")
             && !crate::hid::ignored(0x3537, 0x1015)
         {
             jobs.insert(Key::Cyclone(id.clone(), addr), Job::Cyclone(cyclone));

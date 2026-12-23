@@ -20,7 +20,6 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Terminal,
-  Trash2,
 } from "lucide-react"
 import { action, call, type Cell } from "./model"
 import { formatReading } from "./reading"
@@ -63,7 +62,6 @@ const id = (d: Pick<Device, "vid" | "pid">) => hex(d.vid) + ":" + hex(d.pid)
 
 export function Onboarding({ demo, help, request }: { demo: boolean; help: () => void; request: (ids: string) => void }) {
   const [mode, open] = useState<"auto" | "advanced" | "import" | "lab" | "template">("auto")
-  const [editing, setEditing] = useState<Row>()
   const [draft, setDraft] = useState<{ profile: unknown; packet: string }>()
   const [selection, setSelection] = useState<LabSelection>()
   function startLab(custom: boolean) {
@@ -72,8 +70,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
   }
   const [state, show] = useState<State>({ active: false })
   const [devices, list] = useState<Device[]>([])
-  const [personal, save] = useState<Row[]>([])
-  const [library, official] = useState<Row[]>([])
   const [scanning, scan] = useState(false)
   const [busy, work] = useState("")
   const [message, tell] = useState("")
@@ -96,10 +92,8 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
     const token = ++loaded.current
     scan(true)
     try {
-      const [user, rules] = await Promise.all([profiles<Row[]>("list"), profiles<Row[]>("official")])
+      const user = await profiles<Row[]>("list")
       if (token !== loaded.current) return
-      save(user)
-      official(rules)
       const all = await profiles<Device[]>("candidates")
       const found = new Map<string, Device>()
       for (const d of all) {
@@ -192,7 +186,6 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
             variant="ghost"
             size="sm"
             onPress={() => {
-              setEditing(undefined)
               open(mode === "template" ? "lab" : "auto")
               tell("")
             }}
@@ -209,8 +202,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
           demo={demo}
           importFirst={mode === "import"}
           onBuild={() => startLab(true)}
-          initialId={editing?.id}
-          initialProfile={mode === "template" ? draft?.profile : editing?.profile}
+          initialProfile={mode === "template" ? draft?.profile : undefined}
           initialPacket={mode === "template" ? draft?.packet : undefined}
         />
       </div>
@@ -373,80 +365,7 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
               </Button>
             </div>
           </details>
-          {[personal, library].map(
-            (rows, i) =>
-              rows.length > 0 && (
-                <Card key={i} className="bh-panel">
-                  <h2>{i ? t("设备库规则") : t("个人规则")}</h2>
-                  <div className="bh-rows">
-                    {rows.map((r) => (
-                      <div key={r.id} className="bh-bar" data-personal-rule={i ? undefined : r.profile.name}>
-                        {!i && <RuleIcon profile={r.profile} />}
-                        <div className="mr-auto flex-1 basis-44">
-                          <strong>{r.profile.name}</strong>
-                          <p>
-                            {id(r.profile.source)} · {r.enabled ? t("已启用") : t("已停用")}
-                            {!i && <> · {r.profile.intervalSec} s</>}
-                          </p>
-                        </div>
-                        {!i && <div className="bh-bar">
-                          <ProfileEditor profile={r.profile} disabled={blocked}
-                            advanced={() => { setEditing(r); open("advanced") }}
-                            onSave={async data => {
-                              const rows = await profiles<Row[]>("personalize", { id: r.id, ...data })
-                              save(rows)
-                              if (scanning) void refresh()
-                            }} />
-                          <Button data-rule-action="share" size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
-                            void run("share", async () => {
-                              const copied = await profiles<boolean>("share", { id: r.id, original: r.profile })
-                              tell(copied ? t("已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。") :
-                                t("请将配置文件拖到 GitHub 附件栏。"))
-                            })}>
-                            <Share2 size={14} aria-hidden />{t("分享")}
-                          </Button>
-                          <ExportProfile disabled={blocked} source={() => ({ id: r.id })} />
-                          <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() =>
-                            void run("export", async () => {
-                              await copy((await profiles<{json: string}>("portable", { profile: r.profile })).json)
-                              tell(t("已复制设备配置，可在另一台电脑上导入。"))
-                            })}>
-                            <Copy size={14} />{t("复制配置")}
-                          </Button>
-                          <ConfirmAction title={t("删除设备配置？")}
-                            description={r.profile.name + " · " + id(r.profile.source) + " — " + t("只删除本机的这份配置，此操作无法撤销。")}
-                            accept={t("确认删除")} disabled={blocked}
-                            onConfirm={() => void run("delete", async () => {
-                              const remaining = await profiles<Row[]>("delete", { id: r.id, confirm: true })
-                              save(remaining)
-                              tell(t("已删除设备配置"))
-                              await refresh()
-                            })}>
-                            <Button data-rule-action="delete" size="sm" variant="ghost" isDisabled={blocked} aria-label={t("删除") + " · " + r.profile.name}>
-                              <Trash2 size={14} aria-hidden />{t("删除")}
-                            </Button>
-                          </ConfirmAction>
-                        </div>}
-                        {!!i && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            isDisabled={blocked}
-                            onPress={() =>
-                              void run("toggle", async () =>
-                                official(await profiles("toggleOfficial", { id: r.id, enabled: !r.enabled })),
-                              )
-                            }
-                          >
-                            {r.enabled ? t("停用") : t("启用")}
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              ),
-          )}
+
         </>
       )}
     </div>

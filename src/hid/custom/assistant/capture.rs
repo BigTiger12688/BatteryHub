@@ -103,6 +103,182 @@ fn channel(api: &HidApi, pair: Product, collection: (u16, u16)) -> Result<&Devic
     Ok(info)
 }
 
+fn check_siblings(
+    api: &HidApi,
+    pair: Product,
+    info: &DeviceInfo,
+    permits: &[wire::Permit],
+) -> Result<()> {
+    for other in api.device_list().filter(|c| {
+        same(c, pair) && c.interface_number() == info.interface_number() && c.path() != info.path()
+    }) {
+        let sibling = Descriptor::open(other).ok_or(STALE)?;
+        for (kind, ty, len) in [
+            ("input", HidP_Input, sibling.caps.InputReportByteLength),
+            (
+                "feature",
+                HidP_Feature,
+                sibling.caps.FeatureReportByteLength,
+            ),
+            ("output", HidP_Output, sibling.caps.OutputReportByteLength),
+        ] {
+            if len == 0 {
+                continue;
+            }
+            let fields = sibling.fields(ty).ok_or(STALE)?;
+            if permits.iter().filter(|p| p.kind == kind).any(|p| {
+                fields
+                    .values
+                    .iter()
+                    .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
+                    || fields
+                        .buttons
+                        .iter()
+                        .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
+            }) {
+                return Err("同一 USB 接口有多个无法区分的报告，请使用普通采样。".into());
+            }
+        }
+    }
+    Ok(())
+}
+/// Device details can passively observe an already monitored product, including
+/// BatteryHub's own normal polling. No command is constructed or replayed here.
+#[derive(PartialEq, Eq)]
+struct DetailScope {
+    path: Vec<u8>,
+    release: u16,
+    interface: u8,
+    permits: Vec<wire::Permit>,
+}
+fn detail_scopes(api: &HidApi, pair: Product) -> Result<Vec<DetailScope>> {
+    let mut scopes = Vec::new();
+    for info in api.device_list().filter(|c| {
+        same(c, pair)
+            && matches!(c.bus_type(), hidapi::BusType::Usb)
+            && c.usage_page() >= 0xff00
+            && c.usage() != 0
+            && !blocked(c)
+    }) {
+        let interface = match info.interface_number() {
+            -1 => u8::MAX,
+            n @ 0..=254 => n as u8,
+            _ => continue,
+        };
+        let Some(desc) = Descriptor::open(info) else {
+            continue;
+        };
+        if desc.release != info.release_number() {
+            return Err(STALE.into());
+        }
+        let mut permits = vec![];
+        for (kind, ty, length) in [
+            ("input", HidP_Input, desc.caps.InputReportByteLength),
+            ("output", HidP_Output, desc.caps.OutputReportByteLength),
+            ("feature", HidP_Feature, desc.caps.FeatureReportByteLength),
+        ] {
+            if (2..=256).contains(&length) {
+                for id in desc.safe_ids(ty) {
+                    permits.push(wire::Permit { kind, id, length })
+                }
+            }
+        }
+        if permits.is_empty() || check_siblings(api, pair, info, &permits).is_err() {
+            continue;
+        }
+        scopes.push(DetailScope {
+            path: info.path().to_bytes().to_owned(),
+            release: desc.release,
+            interface,
+            permits,
+        });
+    }
+    if scopes.is_empty() {
+        return Err("无法唯一确认所选 USB HID 接口。".into());
+    }
+    scopes.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(scopes)
+}
+
+pub fn capture_device(pair: Product, ms: u32) -> Result<Value> {
+    use zeroize::Zeroizing;
+    if !matches!(ms, 5000 | 15000 | 30000) {
+        return Err("USB 采集参数无效。".into());
+    }
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return Err("正在抓取厂商通信，请稍后重试。".into());
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BUSY.store(false, Ordering::Release)
+        }
+    }
+    let _guard = Guard;
+    let scopes = detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)?;
+    let trace = transport::listen(pair.0, pair.1, ms, &AtomicBool::new(false), |_, _, _| {
+        Ok(false)
+    })?;
+    let data = Zeroizing::new(trace.pcap);
+    if scopes != detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)? {
+        return Err(STALE.into());
+    }
+    let mut events = vec![];
+    for scope in scopes {
+        let interface = scope.interface;
+        for p in wire::parse(
+            &data,
+            trace.address,
+            &trace.config,
+            interface,
+            &scope.permits,
+        )? {
+            let hex = p
+                .bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            events.push(json!({"ms":p.ms,"interface":interface,"kind":p.kind,"incoming":p.incoming,"hex":hex}));
+        }
+    }
+    events.sort_by_key(|p| p["ms"].as_u64());
+    events.truncate(128);
+    Ok(Value::Array(events))
+}
+
+#[test]
+#[ignore = "Requires a connected USB HID device and USBPcap"]
+fn attached_detail_capture() {
+    let product = std::env::var("BATTERYHUB_TEST_USB").expect("choose VID:PID");
+    let (vid, pid) = product.split_once(':').unwrap();
+    let pair = (
+        u16::from_str_radix(vid, 16).unwrap(),
+        u16::from_str_radix(pid, 16).unwrap(),
+    );
+    eprintln!("USBPcap {} {:04X}:{:04X}", usb_status(), pair.0, pair.1);
+    let poll = std::env::var_os("BATTERYHUB_TEST_POLL").map(|_| {
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                std::thread::sleep(Duration::from_secs(2));
+                let found = crate::hid::scan()
+                    .iter()
+                    .any(|d| d.usb_id == Some(pair) && d.live());
+                eprintln!("live battery reading: {found}");
+            }
+        })
+    });
+    let rows = capture_device(pair, 15000).unwrap();
+    if let Some(worker) = poll {
+        worker.join().unwrap()
+    }
+    let events = rows.as_array().unwrap();
+    let inbound = events.iter().filter(|p| p["incoming"] == true).count();
+    eprintln!("incoming {inbound}, outgoing {}", events.len() - inbound);
+    assert!(rows.as_array().is_some_and(|p| !p.is_empty()));
+}
+
 impl CaptureBinding {
     #[cfg(test)]
     pub(crate) fn offline_fixture() -> Self {
@@ -353,39 +529,7 @@ impl CaptureBinding {
                 }
             }
         }
-        for other in api.device_list().filter(|c| {
-            same(c, self.pair)
-                && c.interface_number() == info.interface_number()
-                && c.path() != info.path()
-        }) {
-            let sibling = Descriptor::open(other).ok_or(STALE)?;
-            for (kind, ty, len) in [
-                ("input", HidP_Input, sibling.caps.InputReportByteLength),
-                (
-                    "feature",
-                    HidP_Feature,
-                    sibling.caps.FeatureReportByteLength,
-                ),
-                ("output", HidP_Output, sibling.caps.OutputReportByteLength),
-            ] {
-                if len == 0 {
-                    continue;
-                }
-                let fields = sibling.fields(ty).ok_or(STALE)?;
-                if permits.iter().filter(|p| p.kind == kind).any(|p| {
-                    fields
-                        .values
-                        .iter()
-                        .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
-                        || fields
-                            .buttons
-                            .iter()
-                            .any(|c| c.ReportID == 0 || p.id == 0 || c.ReportID == p.id)
-                }) {
-                    return Err("同一 USB 接口有多个无法区分的报告，请使用普通采样。".into());
-                }
-            }
-        }
+        check_siblings(api, self.pair, info, &permits)?;
         Ok((interface, permits))
     }
 

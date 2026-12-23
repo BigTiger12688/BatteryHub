@@ -14,7 +14,7 @@ function icons() {
   ] as const
 }
 
-export function RuleIcon({ profile }: { profile: Profile }) {
+export function RuleIcon({ profile }: { profile: Pick<Profile,"kind"|"icon"> }) {
   const Icon = icons().find(([key]) => key === (profile.icon ?? profile.kind))?.[2] ?? Battery
   return <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-secondary">
     <Icon size={21} strokeWidth={1.75} aria-hidden />

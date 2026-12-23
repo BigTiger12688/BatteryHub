@@ -193,7 +193,9 @@ impl Catalog {
         )
     }
     fn active(&self, rule: &Rule) -> bool {
-        !self.disabled.contains(&rule.id) && self.rules.contains(rule)
+        !self.disabled.contains(&rule.id)
+            && !super::native::deleted(&rule.id)
+            && self.rules.contains(rule)
     }
 }
 
@@ -323,6 +325,7 @@ pub(super) fn enabled() -> Vec<Rule> {
             .filter(|r| {
                 let pair = r.profile.ids();
                 !lib.disabled.contains(&r.id)
+                    && !super::native::deleted(&r.id)
                     && !owned.contains(&pair)
                     && !super::super::ignored(pair.0, pair.1)
             })
@@ -471,6 +474,7 @@ pub(super) fn visible(started: Instant) -> Vec<Device> {
                 let pair = r.profile.ids();
                 let (at, device) = lib.cache.get(&r.id)?;
                 (!lib.disabled.contains(&r.id)
+                    && !super::native::deleted(&r.id)
                     && !owned.contains(&pair)
                     && !super::super::ignored(pair.0, pair.1)
                     && at.elapsed().as_secs() < u64::from(r.profile.interval_sec))

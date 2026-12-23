@@ -37,6 +37,21 @@ pub enum Model {
     Apple(u16),
 }
 
+impl Model {
+    pub(super) fn rule(&self) -> &'static str {
+        match self {
+            Self::Sony(_) => "sony",
+            Self::Galaxy => "galaxy",
+            Self::Huawei => "huawei",
+            Self::Nothing => "nothing",
+            Self::Moto => "moto",
+            Self::Soundcore(..) => "soundcore",
+            Self::Marshall => "marshall",
+            Self::Jbl => "jbl",
+            Self::Apple(_) => "apple",
+        }
+    }
+}
 pub fn identify(group: &Group) -> Option<Model> {
     let n = group.name.to_ascii_lowercase();
     let s = &group.services;

@@ -14,40 +14,33 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const RONGYUAN: &[u32] = &[
-    0x046A012F, 0x0DB0197E, 0x0DB08E9A, 0x145F0376, 0x145F038D, 0x14A5C045, 0x25AA2008, 0x25AA4008,
-    0x25AA4018, 0x31514011, 0x31514014, 0x31514017, 0x31514021, 0x31514027, 0x3151402D, 0x31514038,
-    0x31515006, 0x31515007, 0x31515008, 0x31515020, 0x31515026, 0x3151502B, 0x31515031, 0x31515037,
-    0x31515038, 0x3151503D, 0x3151503F, 0x31515040, 0x31515042, 0x31515045, 0x3151504B, 0x3151504E,
-    0x31515050, 0x31515052, 0x31515055, 0x3151505A, 0x342DE3E0, 0x342DE3E1, 0x342DE3E2, 0x342DE3E6,
-    0x342DE3E7, 0x342DE3E8, 0x342DE3F5, 0x342DE3F6, 0x342DE3F7, 0x342DE3FB, 0x342DE3FC, 0x342DE3FD,
-    0x347AA302, 0x347AA305, 0x374AA205, 0x374AA217, 0x374AA220, 0x374AA223, 0x374AA226, 0x374AA229,
-    0x374AA234, 0x374AA237, 0x374AA251, 0x374AA263, 0x374AA268, 0x374AA272, 0x374AA311, 0x374AA314,
-    0x374AA319, 0x374AA322, 0x374AA329, 0x374AA340, 0x374AA355, 0x379A1804, 0x379A1806, 0x379A1807,
-    0x38A90002, 0x38EE0000, 0x38EE0002, 0x38EE0004, 0x38EE0039, 0x391D1A04, 0x391D1A08, 0x391D1A0E,
-    0x391D1A13, 0x391D1A25, 0x391D1A2B, 0x391D1A34, 0x391D2017, 0x391D2A05,
-];
-const BITMOUSE: &[u16] = &[
-    0x1154, 0x1155, 0x11DB, 0x11DC, 0x1211, 0x1213, 0x1214, 0x1215, 0x1216, 0x1222, 0x1223, 0x1224,
-    0x123A, 0x124C, 0x124D, 0x124F, 0x1251, 0x1263, 0x1264, 0x1268, 0x127B, 0x1287, 0x1288, 0x128F,
-    0x1290, 0x1291, 0x1299, 0x129A, 0x129E, 0x12A3, 0x12B1, 0x12CD, 0x12CE, 0x12D0, 0x12D1, 0x12D2,
-    0x12D8, 0x12D9, 0x12DC, 0x12DE, 0x12E1, 0x12E3, 0x12EA, 0x12EC, 0x12F1, 0x12F5, 0x1300, 0x1301,
-    0x1302, 0x1304, 0x1305, 0x1306, 0x1307, 0x1308, 0x130B, 0x130E, 0x130F, 0x1310, 0x1311, 0x1312,
-    0x1314, 0x1315, 0x1324, 0x1331, 0x1332, 0x1337, 0x1338, 0x133C, 0x133D, 0x133E, 0x133F, 0x1343,
-    0x1344, 0x1345, 0x1346, 0x1347, 0x1348, 0x134B, 0x134C, 0x134D, 0x134E, 0x134F, 0x1350, 0x1357,
-    0x135B, 0x135C, 0x135D, 0x135E, 0x1366, 0x1367, 0x1368, 0x1369, 0x1371, 0x1374, 0x1375,
-];
-const DRIVERCORE: &[u32] = &[
-    0x33E40017, 0x33E42708, 0x33E42717, 0x33E43508, 0x33E43517, 0x33E43608, 0x33E43617, 0x33E43708,
-    0x33E43717, 0x33E43808, 0x33E43817, 0x33E43908, 0x33E43917, 0x33E45308, 0x33E45317, 0x33E45403,
-    0x33E45404, 0x33E45407, 0x33E45408, 0x33E45417, 0x33E45608, 0x33E45617, 0x33E45703, 0x33E45704,
-    0x33E45707, 0x33E45708, 0x33E45717, 0x33E45803, 0x33E45804, 0x33E45807, 0x33E45808, 0x33E45817,
-    0x33E45903, 0x33E45904, 0x33E45907, 0x33E45908, 0x33E45917, 0x33E46808, 0x33E46817, 0x33E47203,
-    0x33E47204, 0x33E47704, 0x33E47708, 0x33E47713, 0x33E47717, 0x33E47904, 0x33E47908, 0x33E47913,
-    0x33E47917, 0x37700136, 0x37700194, 0x37700300, 0x3770F101, 0x3770F301,
-];
-fn id(vid: u16, pid: u16) -> u32 {
-    (u32::from(vid) << 16) | u32::from(pid)
+use std::sync::LazyLock;
+
+#[derive(serde::Deserialize, PartialEq, Eq, Copy, Clone)]
+enum Family {
+    Rongyuan,
+    BitMouse,
+    DriverCore,
+}
+static FAMILIES: LazyLock<BTreeMap<(u16, u16), Family>> = LazyLock::new(|| {
+    let ids: BTreeMap<String, Family> =
+        serde_json::from_str(include_str!("../../device-library/shared.json"))
+            .expect("shared protocols");
+    ids.into_iter()
+        .map(|(k, f)| {
+            let (v, p) = k.split_once(':').unwrap();
+            (
+                (
+                    u16::from_str_radix(v, 16).unwrap(),
+                    u16::from_str_radix(p, 16).unwrap(),
+                ),
+                f,
+            )
+        })
+        .collect()
+});
+fn belongs(v: u16, p: u16, f: Family) -> bool {
+    FAMILIES.get(&(v, p)) == Some(&f)
 }
 
 fn rawm_receiver(pid: u16) -> Option<bool> {
@@ -63,9 +56,7 @@ fn rawm_receiver(pid: u16) -> Option<bool> {
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    RONGYUAN.contains(&id(vid, pid))
-        || DRIVERCORE.contains(&id(vid, pid))
-        || (vid == 0x373B && BITMOUSE.contains(&pid))
+    FAMILIES.contains_key(&(vid, pid))
         || (vid == 0x1915 && rawm_receiver(pid).is_some())
         || matches!((vid,pid),
             (0x1915,0x723|0x725|0x727|0x72D|0x734)
@@ -209,7 +200,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
     let mut seen = BTreeMap::new();
     for c in api.device_list() {
         let (v, p) = (c.vendor_id(), c.product_id());
-        if !RONGYUAN.contains(&id(v, p))
+        if !belongs(v, p, Family::Rongyuan)
             || vgn::model(v, p).is_some()
             || super::blocked(c)
             || (c.interface_number(), c.usage_page(), c.usage()) != (2, 0xFFFF, 2)
@@ -969,7 +960,7 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             .into();
             piao(&open()?, pid, !wired)?
         }
-        (0x373B, _, (0xFF05, 1)) if BITMOUSE.contains(&pid) && (i, o) == (64, 64) => {
+        (0x373B, _, (0xFF05, 1)) if belongs(vid, pid, Family::BitMouse) && (i, o) == (64, 64) => {
             mice::bitmouse(&open()?, 0x1216, false)?
         }
         (0x373B, 0x10D8 | 0x10EC | 0x10F0 | 0x10F1 | 0x112D, (0xFF10, 1))
@@ -1042,7 +1033,7 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
                 Reading::new(pct & 127, pct & 128 != 0)
             })?
         }
-        (_, _, (0xFFFF, 0)) if DRIVERCORE.contains(&id(vid, pid)) && f == 65 => {
+        (_, _, (0xFFFF, 0)) if belongs(vid, pid, Family::DriverCore) && f == 65 => {
             mice::driver_core(&open()?, false)?
         }
         _ => return None,
@@ -1167,7 +1158,14 @@ mod tests {
             slot_name(0x3151, 0x5038, "keyboard", "2.4G 8K", None, false),
             "MonsGeek keyboard"
         );
-        assert!(RONGYUAN.len() > 75);
+        assert_eq!(
+            FAMILIES
+                .values()
+                .filter(|&&f| f == Family::Rongyuan)
+                .count(),
+            86
+        );
+        assert_eq!(FAMILIES.len(), 235);
         assert_eq!(
             decode_slots(&[0, 0xF7, 44, 66, 0, 0, 1]),
             [Reading::new(44, false), Reading::new(66, false)]

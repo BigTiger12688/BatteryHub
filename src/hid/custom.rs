@@ -1,6 +1,6 @@
 //! Custom USB profiles. Discovery reads descriptors only. Complete vendor reports require a scoped capture binding.
 use super::profile_policy;
-use super::{Device, DeviceInfo, HidApi, blocked, keychron, matched, product};
+use super::{Device, DeviceInfo, HidApi, keychron, matched, product, safety::blocked};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -17,12 +17,13 @@ use std::{
 };
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
-pub use assistant::capture::usb_status;
 pub(crate) use assistant::capture::{CaptureBinding, USB_MAX_MS, UsbProgress, captured_test};
+pub use assistant::capture::{capture_device, usb_status};
 mod catalog;
 pub(crate) mod flow;
 mod lab;
 mod layout;
+pub mod native;
 mod portable;
 pub(crate) mod sequence;
 mod support_trial;
@@ -1057,6 +1058,8 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
     match action {
         "lab" => lab::run(data),
         "libraryInfo" => catalog::info(),
+        "ruleIndex" | "rulePreview" | "ruleEdit" | "ruleRestore" | "ruleDelete" | "ruleReset"
+        | "ruleFile" => native::command(action, &data),
         "official" => catalog::list(),
         "toggleOfficial" => catalog::toggle(&data),
         "export" => with_state(|s| {

@@ -185,3 +185,26 @@ fn backtest_local_history() {
     );
     assert!(errors.iter().all(|e| e.is_finite()));
 }
+
+#[test]
+fn transient_endpoints_cannot_bias_a_long_trend_in_either_direction() {
+    for (from, to) in [(92, 80), (88, 80), (90, 81), (90, 78)] {
+        let mut h = History::default();
+        let mut series: Vec<_> = (0..=20).map(|i| 90 - i / 2).collect();
+        series[0] = from;
+        series[20] = to;
+        let d = feed(&mut h, &series, 1800, NOW);
+        let f = h.forecast(&d, NOW);
+        assert!((f.rate.unwrap() - 1.).abs() < 0.15, "{from} {to} {f:?}");
+    }
+}
+
+#[test]
+fn sustained_reduction_in_load_is_not_hidden() {
+    let mut h = History::default();
+    feed(&mut h, &[99, 94, 89, 84, 79, 74, 69], 1800, NOW - 3 * HOUR);
+    let d = feed(&mut h, &[68, 67, 66, 65, 64, 63], 1800, NOW);
+    let f = h.forecast(&d, NOW);
+    assert_eq!(f.reason, "changed");
+    assert_eq!(f.rate, Some(2.));
+}

@@ -182,7 +182,8 @@ impl Settings {
             .unwrap_or(&device.name)
     }
     pub fn visible(&self, d: &Device) -> bool {
-        !self.devices.get(&d.key).is_some_and(|p| p.hidden)
+        crate::hid::custom::native::visible(d)
+            && !self.devices.get(&d.key).is_some_and(|p| p.hidden)
     }
 }
 
@@ -234,7 +235,8 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
     let mut seen = BTreeMap::<String, usize>::new();
     let mut out = Vec::<Device>::new();
     for mut d in devices {
-        if d.key.is_empty() {
+        crate::hid::custom::native::apply(&mut d);
+        if d.key.is_empty() || !crate::hid::custom::native::visible(&d) {
             continue;
         }
         if !(0..=100).contains(&d.percent) {
@@ -1872,13 +1874,14 @@ mod tests {
                 }
                 checked += 1;
                 println!(
-                    "round={} {} {}% charging={} reason={} hours={:?} to_full={:?} runs={} data_hours={:.1}",
+                    "round={} {} {}% charging={} reason={} hours={:?} range={:?} to_full={:?} runs={} data_hours={:.1}",
                     i + 1,
                     d.name,
                     d.percent,
                     d.charging,
                     f.reason,
                     f.hours,
+                    (f.low_hours, f.high_hours),
                     f.to_full,
                     f.runs,
                     f.observed_hours

@@ -1,3 +1,4 @@
+import { DeviceCapture } from "./DeviceCapture"
 import { RuntimeEstimate } from "./RuntimeEstimate"
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
@@ -503,6 +504,7 @@ export function Details({
             <Modal.Body>
               <div className="flex flex-col gap-4 text-sm py-1">
                 <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
+                {d.canCapture && <DeviceCapture key={d.key} device={d}/>}
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">

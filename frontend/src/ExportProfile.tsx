@@ -7,7 +7,7 @@ import { call } from "./model"
 
 // Read editor state at click time. A saved record only needs its ID.
 export function ExportProfile({ source, disabled }: {
-  source: () => { id: string } | { profile: unknown }
+  source: () => { rule: string } | { id: string } | { profile: unknown }
   disabled?: boolean
 }) {
   const [saving, setSaving] = useState(false)

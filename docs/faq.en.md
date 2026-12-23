@@ -82,9 +82,13 @@ Confirm that the level is current. Check notifications in Settings → Low batte
 
 Start with 20%, 10% and 5%. For a headset that drains quickly, try 30%, 15% and 8% just on that device. Values must decrease from top to bottom and stay between 1% and 100%. Select a level to see its icon and message. Use the monitor button to try a desktop card.
 
-### Can I use the app when the device library has zero rules?
+### Why do the library and update page show different counts?
 
-Yes. Windows battery data, built-in drivers and personal rules still work. The count covers supplementary rules only. If the dashboard already shows a valid level, you can skip importing a rule and using AI.
+Device library lists your rules first, followed by built-in protocols and installed model bindings. Updates counts only the independently updatable portion. One receiver can serve multiple devices, and a model can have several hardware revisions.
+
+### How do I capture traffic for one device?
+
+Connect its USB receiver, open **USB capture** in device details, choose a duration and select **Start capture**. For infrequent reports, select **Refresh devices** during capture. This requires USBPcap and administrator access. Only distinguishable USB HID vendor reports are shown. Results stay local. Check for private data before copying.
 
 ### Can I add a custom device without knowing how to capture USB traffic?
 
@@ -144,7 +148,7 @@ A successful test only proves that the rule returned a valid number. Compare it 
 
 ### How do I move a rule to another computer?
 
-In **Custom devices → My rules**, select **Export profile** and choose where to save the file. Each JSON file contains one rule. Restore it with **Import profile → Choose file**. Review names and queries before sharing.
+In **Device library → My rules**, select **Export profile** and choose where to save the file. Each JSON file contains one rule. Restore it with **Import profile → Choose file**. Review names and queries before sharing.
 
 ### Why is my imported configuration rejected?
 
@@ -164,7 +168,7 @@ The native driver monitors the LARK A2 PC receiver. Custom device sessions do no
 
 ### Why is a personal rule still active after a library update?
 
-Personal rules take priority. Pausing one allows Auto-detect to run again but still reserves the model against library use. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in advanced management, refresh and verify the reading.
+Personal rules take priority. Pausing one allows Auto-detect to run again but still reserves the model against library use. Copy it for backup and check that the library has an exact model and version match. To switch, remove that personal rule in **Device library**, refresh and verify the reading.
 
 ### Why does the Japanese interface copy an English prompt?
 

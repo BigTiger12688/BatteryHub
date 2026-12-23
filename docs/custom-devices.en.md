@@ -261,7 +261,9 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 ### Share a profile you tested
 
-1. In **Custom devices → My rules**, choose **Edit**. Check the device and part names, icon and interval. The same options appear on AI candidates before enrollment. For a saved rule, **Advanced** opens the report editor. Changing the protocol requires a new test.
+Search **Device library** by name or VID:PID. You can change a built-in rule’s name and icon locally or restore it under **Deleted rules**. Sharing a built-in rule requires the same protocol on the receiving PC. Review its name and ID when importing.
+
+1. In **Device library → My rules**, choose **Edit**. Check the device and part names, icon and interval. The same options appear on AI candidates before enrollment. For a saved rule, **Advanced** opens the report editor. Changing the protocol requires a new test.
 2. Remove personal names before sharing. Check the query bytes for private identifiers. Keep sensitive profiles, logs and the full `profiles.json` private.
 3. Select **Share** to copy a single file and open a GitHub discussion draft. Check the title, for example `[Profile] Example · 2.4 GHz · 1234:ABCD`. Press **Ctrl+V** in the attachment field. If your browser cannot paste files, drag in the .json saved with **Export profile**. Wait for the upload to finish and review before posting. Notes about tested parts or firmware are optional.
 

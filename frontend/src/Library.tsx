@@ -1,145 +1,398 @@
 import { useEffect, useState } from "react"
-import { Button, Input, Modal, Spinner, Switch } from "@heroui/react"
-import { ChevronLeft, ChevronRight, Database, Search } from "lucide-react"
-import { call } from "./model"
-import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
-import { Feedback } from "./Feedback"
+import { Button, Card, Input, Spinner } from "@heroui/react"
+import {
+  ArrowLeft,
+  FileInput,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Database,
+  Pencil,
+  RotateCcw,
+  Share2,
+  Trash2,
+} from "lucide-react"
+import { call, type Device } from "./model"
+import { localizeMessage, t } from "./i18n"
+import { ConfirmAction, Feedback } from "./Feedback"
+import { RuleDialog, type NativeRule } from "./RuleDialog"
+import { ProfileEditor, RuleIcon } from "./ProfileEditor"
+import { Profiles } from "./Profiles"
+import { ExportProfile } from "./ExportProfile"
+import { copy } from "./clipboard"
+import type { Profile } from "./multiProfile"
 
-type Entry = {
-  name: string
-  product: string
-  engine?: string
-  id?: string
-  enabled?: boolean
-  release?: string
-  issue?: number
-  query?: boolean
-  personal: boolean
-}
-type Library = {
-  version: number
-  bundled: boolean
-  changes?: { zh: string; en: string }
-  updated?: string
-  rows: Entry[]
-}
+type Row = { id: string; enabled: boolean; profile: Profile }
+const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
+const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
+const id = (d: { vid: number; pid: number }) => hex(d.vid) + ":" + hex(d.pid)
+const size = 8
 
-function fetchLibrary() {
-  return call<Library>("profiles", { action: "libraryInfo", data: {} })
-}
-
-const size = 7
-
-export function LibraryBrowser({ version, demo }: { version?: number; demo: boolean }) {
-  const [open, setOpen] = useState(false)
-  const [data, setData] = useState<Library>()
-  const [error, setError] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [query, setQuery] = useState("")
+export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?: Device[] }) {
+  const [personal, setPersonal] = useState<Row[]>([])
+  const [library, setLibrary] = useState<NativeRule[]>()
+  const [importing, setImporting] = useState(false)
+  const [editing, setEditing] = useState<Row>()
+  const [native, setNative] = useState<NativeRule>()
+  const [query, search] = useState("")
   const [page, setPage] = useState(0)
-
-  useEffect(() => {
-    if (!open) return
-    let stale = false
-    setError("")
-    setData(undefined)
-    fetchLibrary().then(result => {
-      if (!stale) setData(result)
-    }).catch(e => { if (!stale) setError(localizeMessage(e)) })
-    return () => { stale = true }
-  }, [open, version])
-
-  async function toggle(id: string, enabled: boolean) {
-    setBusy(true)
-    setError("")
+  const [view, show] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [message, tell] = useState("")
+  const blocked = busy || demo
+  async function refresh() {
     try {
-      await call("profiles", { action: "toggleOfficial", data: { id, enabled } })
-      setData(await fetchLibrary())
+      const [user, rules] = await Promise.all([profiles<Row[]>("list"), profiles<NativeRule[]>("ruleIndex")])
+      setPersonal(user)
+      setLibrary(rules)
     } catch (e) {
-      setError(localizeMessage(e))
+      tell(localizeMessage(e))
+    }
+  }
+  useEffect(() => {
+    void refresh()
+  }, [])
+  async function run(_name: string, job: () => Promise<void>) {
+    tell("")
+    setBusy(true)
+    try {
+      await job()
+    } catch (e) {
+      tell(localizeMessage(e))
     } finally {
       setBusy(false)
     }
   }
+  function mutate(action: string, rule: string) {
+    void run(action, async () => {
+      await profiles(action, { rule })
+      await refresh()
+    })
+  }
+  if (editing || importing)
+    return (
+      <div className="bh-stack">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="self-start"
+          onPress={() => {
+            setEditing(undefined)
+            setImporting(false)
+            void refresh()
+          }}
+        >
+          <ArrowLeft size={15} />
+          {t("设备库")}
+        </Button>
+        <Profiles demo={demo} importFirst={importing} initialId={editing?.id} initialProfile={editing?.profile} />
+      </div>
+    )
 
   const term = query.trim().toLowerCase()
-  const matches = data?.rows.filter(r =>
-    [r.name, r.product, r.product.replace(":", ""), r.engine, r.release, r.issue && "#" + r.issue]
-      .some(text => text && text.toLowerCase().includes(term))) ?? []
-  const last = Math.max(0, Math.ceil(matches.length / size) - 1)
+  const matches = (...fields: (string | undefined)[]) => fields.some((x) => x?.toLowerCase().includes(term))
+  const mine = personal.filter((r) =>
+    matches(r.profile.name, id(r.profile.source), id(r.profile.source).replace(":", "")),
+  )
+  const known = new Map(devices.filter((d) => d.libraryRule).map((d) => [d.libraryRule, d.name]))
+  const all = (library ?? []).filter((r) =>
+    matches(
+      known.get(r.id),
+      r.name,
+      r.baseName,
+      r.product,
+      r.product.replace(":", ""),
+      r.engine,
+      r.release,
+      r.issue ? "#" + r.issue : undefined,
+    ),
+  )
+  const active = all
+    .filter((r) => !r.deleted)
+    .sort(
+      (a, b) =>
+        Number(known.has(b.id)) - Number(known.has(a.id)) || Number(b.edited ?? false) - Number(a.edited ?? false),
+    )
+  const removed = all.filter((r) => r.deleted)
+  const list: (Row | NativeRule)[] = [
+    ...(view < 2 ? mine : []),
+    ...(view === 3 ? removed : view === 1 ? [] : active),
+  ]
+  const last = Math.max(0, Math.ceil(list.length / size) - 1)
   const current = Math.min(page, last)
   const start = current * size
-  const changes = data?.changes
-  const translated = changes && t(changes.zh)
-  const summary = changes && (translated === changes.zh && !localeCode().startsWith("zh") ? changes.en : translated)
-  return <>
-    <Button className="library-open" size="sm" variant="secondary" onPress={() => {
-      setQuery("")
-      setPage(0)
-      setOpen(true)
-    }}>
-      <Search size={14} aria-hidden />{t("浏览设备库")}
-    </Button>
-    {open && <Modal>
-      <Modal.Backdrop isOpen onOpenChange={setOpen}>
-        <Modal.Container scroll="inside">
-          <Modal.Dialog className="device-dialog library-dialog h-[min(670px,calc(100dvh-80px))] sm:max-w-[590px]">
-            <Modal.CloseTrigger />
-            <Modal.Header>
-              <Modal.Heading className="flex flex-wrap items-center gap-2 pe-7">
-                <Database size={19} />{t("设备库")}
-                {data && <span className="text-sm font-normal text-muted">v{data.version}</span>}
-              </Modal.Heading>
-              {data && <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                <span>{data.bundled ? t("随应用提供") : t("已验证更新签名")}</span>
-                {data.updated && <time dateTime={data.updated}>{new Date(data.updated + "T00:00:00").toLocaleDateString(dateLocale())}</time>}
-                <span>{data.rows.length} {t("条规则")}</span>
-              </div>}
-              {summary && <p className="max-h-20 overflow-y-auto text-sm leading-5 font-normal wrap-anywhere">{summary}</p>}
-              <Input aria-label={t("搜索设备")} placeholder={t("搜索设备") + " · VID:PID"}
-                value={query} className="mt-1 w-full" onChange={e => { setQuery(e.target.value); setPage(0) }} />
-            </Modal.Header>
-            <Modal.Body key={current + ":" + term} className="grow">
-              {error && <Feedback message={error} />}
-              {!data && !error && <Spinner size="sm" />}
-              {data && <ul className="divide-y divide-separator">
-                  {matches.slice(start, start + size).map(row =>
-                    <li key={row.id ?? row.product} className="flex min-h-12 min-w-0 items-center justify-between gap-3 py-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium wrap-anywhere">{row.name}</div>
-                        <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted">
-                          <span dir="ltr" className="font-mono">{row.product}{row.release && " · " + row.release}</span>
-                          {row.engine ?? (row.query ? t("厂商查询") : "HID")}
-                          {row.issue && <span>#{row.issue}</span>}
-                          {row.personal && <span>{t("个人规则")}</span>}
-                        </div>
-                      </div>
-                      {row.id && <Switch aria-label={row.name} isSelected={row.enabled}
-                        isDisabled={busy || demo || row.personal} onChange={enabled => void toggle(row.id!, enabled)}>
-                        <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
-                      </Switch>}
-                    </li>)}
-                  {!matches.length && <li className="py-8 text-center text-sm text-muted">{t("未找到设备")}</li>}
-              </ul>}
-            </Modal.Body>
-            {data && <Modal.Footer>
-              <div className="flex w-full items-center justify-between">
-                <span className="text-xs text-muted tabular-nums" dir="ltr">
-                  {matches.length ? start + 1 : 0}–{Math.min(matches.length, start + size)} / {matches.length}
-                </span>
-                <div className="flex gap-2">
-                  <Button isIconOnly size="sm" variant="secondary" aria-label={t("上一页")} isDisabled={!current} onPress={() => setPage(current - 1)}>
-                    <ChevronLeft size={16} />
-                  </Button>
-                  <Button isIconOnly size="sm" variant="secondary" aria-label={t("下一页")} isDisabled={current >= last} onPress={() => setPage(current + 1)}>
-                    <ChevronRight size={16} />
-                  </Button>
-                </div>
-              </div>
-            </Modal.Footer>}
-          </Modal.Dialog>
-        </Modal.Container>
-      </Modal.Backdrop>
-    </Modal>}
-  </>
+  return (
+    <div className="bh-stack">
+      <Feedback message={message} />
+      <div className="bh-bar">
+        <div className="flex flex-wrap gap-1 me-auto">
+          {[t("全部"), t("个人规则"), t("设备库规则"), t("已删除")].map((label, i) => (
+            <Button
+              size="sm"
+              key={i}
+              variant={view === i ? "secondary" : "ghost"}
+              aria-pressed={view === i}
+              onPress={() => {
+                show(i)
+                setPage(0)
+              }}
+            >
+              {label}{" "}
+              <span className="text-xs text-muted">
+                {[mine.length + active.length, mine.length, active.length, removed.length][i]}
+              </span>
+            </Button>
+          ))}
+        </div>
+        <div className="flex flex-1 basis-[320px] items-center gap-2">
+          <Input
+            aria-label={t("搜索设备")}
+            placeholder={t("搜索设备") + " · VID:PID"}
+            className="min-w-0 flex-1"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value)
+              setPage(0)
+            }}
+          />
+          <Button variant="secondary" size="sm" isDisabled={blocked} onPress={() => setImporting(true)}>
+            <FileInput size={15} />
+            {t("导入配置")}
+          </Button>
+        </div>
+      </div>
+      <Card className="bh-panel">
+        {!library && !message ? (
+          <Spinner size="sm" />
+        ) : (
+          <ul className="divide-y divide-separator">
+            {list.slice(start, start + size).map((r) =>
+              "profile" in r ? (
+                <li key={r.id} className="library-row" data-personal-rule={r.profile.name}>
+                  <RuleIcon profile={r.profile} />
+                  <div className="library-description">
+                    <strong>{r.profile.name}</strong>
+                    <p>
+                      {t("个人规则")} · <bdi dir="ltr">{id(r.profile.source)}</bdi> ·{" "}
+                      {r.enabled ? t("已启用") : t("已停用")} · {r.profile.intervalSec} s
+                    </p>
+                  </div>
+                  <div className="library-buttons">
+                    <ProfileEditor
+                      profile={r.profile}
+                      disabled={blocked}
+                      advanced={() => {
+                        setEditing(r)
+                      }}
+                      onSave={async (data) => {
+                        const rows = await profiles<Row[]>("personalize", { id: r.id, ...data })
+                        setPersonal(rows)
+                      }}
+                    />
+                    <Button
+                      data-rule-action="share"
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={blocked}
+                      onPress={() =>
+                        void run("share", async () => {
+                          const copied = await profiles<boolean>("share", { id: r.id, original: r.profile })
+                          tell(
+                            copied
+                              ? t("已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。")
+                              : t("请将配置文件拖到 GitHub 附件栏。"),
+                          )
+                        })
+                      }
+                    >
+                      <Share2 size={14} aria-hidden />
+                      {t("分享")}
+                    </Button>
+                    <ExportProfile disabled={blocked} source={() => ({ id: r.id })} />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={blocked}
+                      onPress={() =>
+                        void run("export", async () => {
+                          await copy((await profiles<{ json: string }>("portable", { profile: r.profile })).json)
+                          tell(t("已复制"))
+                        })
+                      }
+                    >
+                      <Copy size={14} />
+                      {t("复制配置")}
+                    </Button>
+                    <ConfirmAction
+                      title={t("删除设备配置？")}
+                      description={
+                        r.profile.name +
+                        " · " +
+                        id(r.profile.source) +
+                        " — " +
+                        t("只删除本机的这份配置，此操作无法撤销。")
+                      }
+                      accept={t("确认删除")}
+                      disabled={blocked}
+                      onConfirm={() =>
+                        void run("delete", async () => {
+                          const remaining = await profiles<Row[]>("delete", { id: r.id, confirm: true })
+                          setPersonal(remaining)
+                          tell(t("已删除设备配置"))
+                        })
+                      }
+                    >
+                      <Button
+                        data-rule-action="delete"
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={blocked}
+                        aria-label={t("删除") + " · " + r.profile.name}
+                      >
+                        <Trash2 size={14} aria-hidden />
+                        {t("删除")}
+                      </Button>
+                    </ConfirmAction>
+                  </div>
+                </li>
+              ) : (
+                <li key={r.id} className="library-row">
+                  {r.icon ? (
+                    <RuleIcon profile={{ kind: "other", icon: r.icon }} />
+                  ) : (
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-secondary">
+                      <Database size={19} strokeWidth={1.6} />
+                    </span>
+                  )}
+                  <div className="library-description">
+                    <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
+                    <p dir="ltr">
+                      {r.product} · {r.engine}
+                      {r.release && " · " + r.release}
+                      {r.issue && " · #" + r.issue}
+                    </p>
+                  </div>
+                  <div className="library-buttons">
+                    {r.deleted ? (
+                      <Button size="sm" isDisabled={blocked} onPress={() => mutate("ruleRestore", r.id)}>
+                        <RotateCcw size={14} />
+                        {t("恢复读取")}
+                      </Button>
+                    ) : (
+                      <>
+                        {r.enabled != null && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            isDisabled={blocked}
+                            onPress={() =>
+                              void run("toggle", async () => {
+                                await profiles("toggleOfficial", { id: r.id, enabled: !r.enabled })
+                                await refresh()
+                              })
+                            }
+                          >
+                            {r.enabled ? t("停用") : t("启用")}
+                          </Button>
+                        )}
+                        <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => setNative(r)}>
+                          <Pencil size={14} />
+                          {t("编辑")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          isDisabled={blocked}
+                          onPress={() =>
+                            void run("share", async () => {
+                              const copied = await profiles<boolean>("share", { rule: r.id })
+                              tell(
+                                copied
+                                  ? t("已复制配置文件，在 GitHub 附件栏按 Ctrl+V 上传。")
+                                  : t("请将配置文件拖到 GitHub 附件栏。"),
+                              )
+                            })
+                          }
+                        >
+                          <Share2 size={14} />
+                          {t("分享")}
+                        </Button>
+                        <ExportProfile disabled={blocked} source={() => ({ rule: r.id })} />
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          isDisabled={blocked}
+                          onPress={() =>
+                            void run("copy", async () => {
+                              await copy((await profiles<{ json: string }>("ruleFile", { rule: r.id })).json)
+                              tell(t("已复制"))
+                            })
+                          }
+                        >
+                          <Copy size={14} />
+                          {t("复制配置")}
+                        </Button>
+                        <ConfirmAction
+                          title={t("删除设备配置？")}
+                          description={
+                            r.name + " · " + r.product + " — " + t("本机将停用此规则，可在已删除中恢复。")
+                          }
+                          accept={t("确认删除")}
+                          disabled={blocked}
+                          onConfirm={() => mutate("ruleDelete", r.id)}
+                        >
+                          <Button size="sm" variant="ghost" isDisabled={blocked}>
+                            <Trash2 size={14} />
+                            {t("删除")}
+                          </Button>
+                        </ConfirmAction>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ),
+            )}
+            {!list.length && <li className="py-8 text-sm text-muted text-center">{t("未找到设备")}</li>}
+          </ul>
+        )}
+        <div className="flex items-center justify-between gap-2 pt-3">
+          <span dir="ltr" className="text-xs text-muted tabular-nums">
+            {list.length ? start + 1 : 0}–{Math.min(list.length, start + size)} / {list.length}
+          </span>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              isIconOnly
+              variant="secondary"
+              isDisabled={!current}
+              aria-label={t("上一页")}
+              onPress={() => setPage(current - 1)}
+            >
+              <ChevronLeft size={16} />
+            </Button>
+            <Button
+              size="sm"
+              isIconOnly
+              variant="secondary"
+              isDisabled={current >= last}
+              aria-label={t("下一页")}
+              onPress={() => setPage(current + 1)}
+            >
+              <ChevronRight size={16} />
+            </Button>
+          </div>
+        </div>
+      </Card>
+      {native && (
+        <RuleDialog
+          rule={native}
+          close={() => setNative(undefined)}
+          done={() => {
+            setNative(undefined)
+            void refresh()
+          }}
+        />
+      )}
+    </div>
+  )
 }

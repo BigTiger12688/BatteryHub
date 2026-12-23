@@ -86,6 +86,8 @@ export type Device = {
   designMwh?: number
   fullMwh?: number
   health: number | null
+  libraryRule?: string
+  canCapture?: boolean
   idleSupported: boolean
   live: boolean
   holding?: boolean

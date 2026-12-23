@@ -147,7 +147,7 @@ pub fn poll_lark() -> Vec<Device> {
                 None => decode(r, &key),
             })
         {
-            out.push(reading);
+            out.push(reading.with_product((VID, RX)));
         }
     }
     out

@@ -61,7 +61,7 @@ If your USB device or receiver reports battery data, select it in **Custom devic
 
 ### Share a profile you’ve tested
 
-Open **Custom devices → My rules** and remove personal names and private device identifiers. Select **Share** to copy a single profile and open a GitHub draft. Press **Ctrl+V** in the attachment field or drag in the exported JSON file. Mention the parts and firmware you tested, then publish.
+Open **Device library → My rules** and remove personal names and private device identifiers. Select **Share** to copy a single profile and open a GitHub draft. Press **Ctrl+V** in the attachment field or drag in the exported JSON file. Mention the parts and firmware you tested, then publish.
 
 [Share your profile →](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell) · [Import and sharing guide](docs/custom-devices.en.md#community-profiles)
 

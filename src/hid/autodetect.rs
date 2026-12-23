@@ -260,6 +260,9 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         {
             continue;
         }
+        if super::custom::native::deleted(&format!("auto:{f}")) {
+            continue;
+        }
         groups.entry(id).or_default().entry(f).or_default().push(c);
     }
     log.remove_absent(&present);
@@ -323,6 +326,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             false,
         );
         device = device.with_product(id);
+        device.library_id = Some(format!("auto:{f}"));
         device.detail = format!("Auto-detected ({f})");
         if f == "evision" {
             log.last.insert(id, device.clone());

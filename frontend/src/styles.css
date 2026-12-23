@@ -1259,3 +1259,9 @@
 @media (max-width: 490px) {
   .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)) }
 }
+
+.library-row { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding-block:14px; }
+.library-description { flex: 1 1 170px; min-width:0; font-size:14px; overflow-wrap:anywhere; }
+.library-description p { font-size:12px; color:var(--muted); margin-top:4px; }
+.library-buttons { display:flex; gap:5px; flex-wrap:wrap; margin-inline-start:auto; }
+.library-buttons button { font-size:12px; gap:5px; min-width:0; padding-inline:9px; }

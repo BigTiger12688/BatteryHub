@@ -115,13 +115,22 @@ pub(super) fn share_url(file: &serde_json::Value) -> Result<reqwest::Url, String
         Some("usb") => "USB",
         _ => "USB HID",
     };
-    let title = format!(
-        "[Profile] {} · {} · {}:{}",
-        profile["name"].as_str().unwrap().trim(),
-        transport,
-        source["vid"].as_str().unwrap(),
-        source["pid"].as_str().unwrap()
-    );
+    let title = if profile["batteryhubRule"] == 1 {
+        format!(
+            "[Profile] {} · {} · {}",
+            profile["name"].as_str().unwrap(),
+            profile["engine"].as_str().unwrap(),
+            profile["id"].as_str().unwrap()
+        )
+    } else {
+        format!(
+            "[Profile] {} · {} · {}:{}",
+            profile["name"].as_str().unwrap().trim(),
+            transport,
+            source["vid"].as_str().unwrap(),
+            source["pid"].as_str().unwrap()
+        )
+    };
     let mut url = reqwest::Url::parse(
         "https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell",
     )

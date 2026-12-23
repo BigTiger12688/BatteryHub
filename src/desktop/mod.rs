@@ -253,8 +253,11 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
     let devices: Vec<_> = m
         .devices
         .iter()
+        .filter(|d| batteryhub::hid::custom::native::visible(d))
         .map(|d| {
             let mut row = json!(d);
+            row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
+            row.as_object_mut().unwrap().remove("library_base");
             row["title"] = m.settings.name(d).into();
             row["health"] = d.health().into();
             if m.settings.record
@@ -266,6 +269,8 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["live"] = d.live().into();
             row["holding"] = d.holding().into();
             row["asleep"] = (d.asleep && !d.holding()).into();
+            row["canCapture"] =
+                (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
             row["pref"] = json!(m.settings.pref(&d.key));
             row
@@ -411,16 +416,21 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
         if state.guard().demo {
             match action.as_str() {
                 "list" | "official" | "candidates" => return Ok(json!([])),
-                "libraryInfo" | "validate" | "portable" | "preview" | "lab" => {}
+                "ruleIndex" | "ruleFile" | "libraryInfo" | "validate" | "portable" | "preview"
+                | "lab" => {}
                 _ => return Err("演示模式不访问硬件或写入配置".into()),
             }
         }
         if action == "share" {
-            let profile = batteryhub::hid::custom::command("export", data.clone())?;
-            if data["original"] != profile {
-                return Err("候选结果已变化，请重新核对。".into());
-            }
-            let file = batteryhub::hid::custom::portable_profile(&json!({"profile":profile}))?;
+            let file = if data["rule"].is_string() {
+                batteryhub::hid::custom::command("ruleFile", data)?
+            } else {
+                let profile = batteryhub::hid::custom::command("export", data.clone())?;
+                if data["original"] != profile {
+                    return Err("候选结果已变化，请重新核对。".into());
+                }
+                batteryhub::hid::custom::portable_profile(&json!({"profile":profile}))?
+            };
             let url = platform::share_url(&file)?;
             let main = app.get_webview_window("main").ok_or("BatteryHub")?;
             let copied = profile_export::prepare_attachment(
@@ -436,9 +446,23 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
             return profile_export::save(main.hwnd().map_err(|e| e.to_string())?.0, data);
         }
         let result = batteryhub::hid::custom::command(&action, data)?;
+        if matches!(action.as_str(), "ruleRestore" | "ruleReset" | "ruleEdit") {
+            for d in &mut state.guard().devices {
+                batteryhub::hid::custom::native::apply(d);
+            }
+        }
         if matches!(
             action.as_str(),
-            "save" | "personalize" | "delete" | "toggle" | "read" | "toggleOfficial"
+            "ruleDelete"
+                | "ruleRestore"
+                | "ruleEdit"
+                | "ruleReset"
+                | "save"
+                | "personalize"
+                | "delete"
+                | "toggle"
+                | "read"
+                | "toggleOfficial"
         ) {
             state.request();
             let _ = app.emit("changed", ());
@@ -485,6 +509,28 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
+    if name == "deviceCapture" {
+        let pair = {
+            let rt = app.state::<Runtime>();
+            let m = rt.guard();
+            let key = data["key"].as_str().ok_or("请选择设备")?;
+            if window.label() != "main" || m.demo {
+                return Err("USBPcap 不可用".into());
+            }
+            m.devices
+                .iter()
+                .find(|d| {
+                    d.key == key && d.connected && batteryhub::hid::custom::native::visible(d)
+                })
+                .and_then(|d| d.usb_id.or(d.input_id))
+                .ok_or("未找到设备")?
+        };
+        let ms = data["ms"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("USB 采集参数无效。")?;
+        return background(move || batteryhub::hid::custom::capture_device(pair, ms)).await;
+    }
     if name == "usbpcapStatus" {
         if window.label() != "main"
             || app.state::<Runtime>().guard().demo

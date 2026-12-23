@@ -7,12 +7,16 @@ use windows_sys::Win32::UI::Controls::Dialogs::{
 };
 
 pub(super) fn save(owner: *mut std::ffi::c_void, data: Value) -> Result<Value, String> {
-    let input = if data["id"].is_string() {
-        json!({"profile":batteryhub::hid::custom::command("export",data)?})
+    let file = if data["rule"].is_string() {
+        batteryhub::hid::custom::command("ruleFile", data)?
     } else {
-        json!({"profile":data["profile"]})
+        let input = if data["id"].is_string() {
+            json!({"profile":batteryhub::hid::custom::command("export",data)?})
+        } else {
+            json!({"profile":data["profile"]})
+        };
+        batteryhub::hid::custom::portable_profile(&input)?
     };
-    let file = batteryhub::hid::custom::portable_profile(&input)?;
     save_text(
         owner,
         file["filename"].as_str().unwrap(),

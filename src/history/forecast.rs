@@ -219,6 +219,31 @@ struct Run {
     hours: f64,
     end: i64,
 }
+// Long-baseline median slopes resist a transient high or low endpoint.
+// Bound the work for month-long traces. Keep flat and rising pairs in the
+// distribution: discarding them would systematically overstate discharge.
+fn slopes(samples: &[Point]) -> Vec<f64> {
+    let n = samples.len().min(32);
+    if n < 2 {
+        return Vec::new();
+    }
+    let point = |i: usize| samples[i * (samples.len() - 1) / (n - 1)];
+    let span = point(n - 1).time - point(0).time;
+    let mut result = Vec::new();
+    for i in 0..n - 1 {
+        let a = point(i);
+        for j in i + 1..n {
+            let b = point(j);
+            if (b.time - a.time) * 3 >= span && b.time > a.time {
+                result.push(
+                    f64::from(a.percent - b.percent) * HOUR as f64 / (b.time - a.time) as f64,
+                );
+            }
+        }
+    }
+    result
+}
+
 fn run(samples: &[Point]) -> Option<Run> {
     let (first, last) = (samples.first()?, samples.last()?);
     let hours = (last.time - first.time) as f64 / HOUR as f64;
@@ -231,7 +256,11 @@ fn run(samples: &[Point]) -> Option<Run> {
     if drops.clone().filter(|n| *n > 0).count() < 2 || drops.max().unwrap_or(0) * 4 > drop * 3 {
         return None;
     }
-    let rate = f64::from(drop) / hours;
+    let rate = if samples.len() >= 7 {
+        median(&mut slopes(samples))?
+    } else {
+        f64::from(drop) / hours
+    };
     (0.02..=100.).contains(&rate).then_some(Run {
         rate,
         hours,
@@ -446,7 +475,7 @@ impl Series {
         }
         let fast = &current[current.partition_point(|p| p.time < last.time - HOUR)..];
         if let Some(r) = run(fast)
-            && r.rate > 1.5 * rate
+            && !(2.0 / 3.0..=1.5).contains(&(r.rate / rate))
         {
             rate = r.rate;
             reason = "changed";
@@ -510,7 +539,21 @@ impl Series {
         f.rate = Some(rate);
         f.hours = Some(hours);
         f.reason = reason;
-        if f.confidence == 1 && evidence.len() >= 2 {
+        // A sparse gauge can take hours to move one tick. Use the middle
+        // half of measured slopes instead of reporting a precise single ETA.
+        if reason == "session" && drop <= 6. * coarse && current.len() >= 7 {
+            let mut measured = slopes(current);
+            measured.sort_unstable_by(f64::total_cmp);
+            let slow = measured[measured.len() / 4];
+            let fast = measured[measured.len() * 3 / 4];
+            if slow > 0. && fast > slow * 1.20 && f64::from(pct) / slow <= 90. * 24. {
+                f.confidence = 1;
+                f.low_hours = Some(f64::from(pct) / fast.max(rate));
+                f.high_hours = Some(f64::from(pct) / slow.min(rate));
+                return;
+            }
+        }
+        if f.confidence == 1 && evidence.len() >= 2 && reason != "changed" {
             // An empirical range, never a made-up +/- error band.
             let mut rates: Vec<_> = evidence
                 .into_iter()

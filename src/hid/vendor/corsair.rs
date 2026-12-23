@@ -165,7 +165,10 @@ pub(in crate::hid) fn poll_receivers(api: &HidApi, tx: &Sender<Device>) {
                 && let Some(device) = void(&d, info)
             {
                 seen.insert(pid);
-                if tx.send(device).is_err() {
+                if tx
+                    .send(device.with_product((info.vendor_id(), pid)))
+                    .is_err()
+                {
                     return;
                 }
             }
