@@ -6,6 +6,8 @@ use crate::Device;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
+mod forecast;
+pub use forecast::Forecast;
 const HOUR: i64 = 3_600;
 const DAY: i64 = 24 * HOUR;
 const RETENTION: i64 = 30 * DAY;
@@ -30,6 +32,14 @@ struct Series {
     capacity: VecDeque<Capacity>,
     #[serde(skip)]
     charge_start: Option<(i64, i32)>,
+    #[serde(skip)]
+    last_rise: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    interrupted: bool,
+    #[serde(skip)]
+    last_observed: Option<Point>,
+    #[serde(skip)]
+    learned: (Option<i64>, Option<i64>),
 }
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
@@ -53,6 +63,7 @@ pub struct Session {
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct Summary {
+    pub forecast: Forecast,
     pub points: Vec<Point>,
     pub count: usize,
     pub min: Option<i32>,
@@ -102,6 +113,9 @@ impl Series {
                 if d.percent < last.to || self.charge_start.is_none() {
                     self.charge_start = Some((now, d.percent));
                 }
+                if d.percent > last.to {
+                    self.last_rise = Some(now);
+                }
                 last.end = now;
                 last.to = d.percent;
                 last.completed |= completed;
@@ -115,6 +129,7 @@ impl Series {
         if !d.charging {
             self.charge_start = None;
         } else if !self.sessions.back().is_some_and(|s| s.active) {
+            self.last_rise = None;
             self.sessions.push_back(Session {
                 start: now,
                 end: now,
@@ -137,7 +152,7 @@ impl Series {
         let (time, level) = self.charge_start?;
         let elapsed = session.end - time;
         let rise = session.to - level;
-        if elapsed < 600 || rise < 3 {
+        if elapsed < 600 || rise < 3 || session.end - self.last_rise? > 1800 {
             return None;
         }
         let rate = f64::from(rise) * 60.0 / elapsed as f64;
@@ -160,14 +175,35 @@ impl History {
 
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
-        if !valid_key(&device.key) || !valid_time(now) || !device.live() || !device.level.is_empty()
+        if !valid_key(&device.key)
+            || !valid_time(now)
+            || !device.live()
+            || device.replayed
+            || !device.level.is_empty()
         {
             return false;
         }
-        let series = self.series.entry(device.key.clone()).or_default();
-        if now < series.last_seen() {
+        let changed = self.record_parts(device, now);
+        self.record_one(&device.key, device, now) || changed
+    }
+
+    fn record_one(&mut self, key: &str, device: &Device, now: i64) -> bool {
+        let series = self.series.entry(key.to_owned()).or_default();
+        if now < series.last_seen() || series.last_observed.is_some_and(|last| now < last.time) {
             return false;
         }
+        if series
+            .last_observed
+            .is_some_and(|last| now - last.time > MAX_GAP)
+        {
+            series.pause();
+        }
+        series.last_observed = Some(Point {
+            time: now,
+            percent: device.percent,
+            charging: device.charging,
+            gap: false,
+        });
         let mut capacity_changed = false;
         if let Some(health) = device.health()
             && series
@@ -186,18 +222,26 @@ impl History {
             }
             capacity_changed = true;
         }
+        // A short charge can start and end between two chart samples.
+        let ended_charge = !device.charging && series.sessions.back().is_some_and(|s| s.active);
         let charge_changed = series.observe_charge(device, now);
+        if ended_charge {
+            series.interrupted = true;
+        }
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
-            elapsed >= 1800 || (elapsed >= 60 && last.charging != device.charging)
+            elapsed >= 1800
+                || (!device.charging && elapsed >= 600 && last.percent - device.percent >= 3)
+                || (elapsed >= 60 && (series.interrupted || last.charging != device.charging))
         });
         if due {
             series.samples.push_back(Point {
                 time: now,
                 percent: device.percent,
                 charging: device.charging,
-                gap: false,
+                gap: series.interrupted,
             });
+            series.interrupted = false;
         }
         if due || charge_changed || capacity_changed {
             self.trim(now);
@@ -213,7 +257,7 @@ impl History {
         let upper = now.saturating_add(HOUR);
         let mut changed = false;
         self.series.retain(|key, series| {
-            if !valid_key(key) {
+            if !forecast::valid_series(key) {
                 changed = true;
                 return false;
             }
@@ -313,7 +357,9 @@ impl History {
     /// Clear one device, or the entire history when key is absent.
     pub fn clear(&mut self, key: Option<&str>) -> bool {
         if let Some(key) = key {
-            return self.series.remove(key).is_some();
+            let old = self.series.len();
+            self.series.retain(|id, _| forecast::owner(id) != key);
+            return self.series.len() != old;
         }
         let changed = !self.series.is_empty();
         self.series.clear();
@@ -321,9 +367,10 @@ impl History {
     }
 
     pub fn summary(&self, d: &Device, now: i64, days: i64) -> Summary {
-        let Some(series) = self.series.get(&d.key) else {
-            return Summary::default();
-        };
+        // Per-part history can outlive the aggregate (for example, on mixed
+        // numeric and coarse reports or after trimming the oldest charts).
+        let empty = Series::default();
+        let series = self.series.get(&d.key).unwrap_or(&empty);
         let since = now.saturating_sub(days.clamp(1, 30) * DAY);
         let retained = now.saturating_sub(RETENTION)..=now;
         let mut points: Vec<Point> = series
@@ -337,26 +384,15 @@ impl History {
         for i in 1..points.len() {
             let previous = points[i - 1];
             let current = &mut points[i];
-            current.gap = !(1..=MAX_GAP).contains(&(current.time - previous.time))
+            current.gap |= !(1..=MAX_GAP).contains(&(current.time - previous.time))
                 || (current.percent - previous.percent).abs() > 25;
         }
         let mut summary = Summary::default();
-        if d.level.is_empty() {
-            // Estimates are independent of the selected chart time span.
-            summary.estimate(&points, d, now);
-            if d.live()
-                && d.charging
-                && series
-                    .sessions
-                    .back()
-                    .is_some_and(|s| (0..=MAX_AGE).contains(&now.saturating_sub(s.end)))
-            {
-                // The UI renders zero minutes as "fully charged".
-                summary.minutes_to_full = series
-                    .minutes_to_full()
-                    .filter(|&m| m > 0 || crate::alerts::fully_charged(d));
-            }
-        }
+        summary.forecast = self.forecast(d, now);
+        summary.remaining_hours = summary.forecast.hours;
+        summary.full_hours = summary.forecast.full_hours;
+        summary.minutes_to_full = summary.forecast.to_full;
+        summary.percent_per_hour = summary.forecast.rate;
         points.retain(|p| p.time >= since);
         if let (Some(first), Some(last)) = (points.first(), points.last()) {
             summary.latest = Some(last.percent);
@@ -433,51 +469,6 @@ impl History {
             }
         }
         history
-    }
-}
-
-impl Summary {
-    fn estimate(&mut self, points: &[Point], device: &Device, now: i64) {
-        let mut sum = 0.0;
-        let mut count = 0;
-        // Split at charging, long gaps, sensor jumps and unobserved top-ups.
-        let segments = points
-            .chunk_by(|a, b| !a.charging && !b.charging && !b.gap && b.percent - a.percent <= 1);
-        for segment in segments {
-            if segment.len() < 4 {
-                continue;
-            }
-            let first = segment[0];
-            let last = segment[segment.len() - 1];
-            let hours = (last.time - first.time) as f64 / HOUR as f64;
-            let drop = first.percent - last.percent;
-            if hours < 2.0 || drop < 3 {
-                continue;
-            }
-            let rate = f64::from(drop) / hours;
-            if drop >= 4 && (0.05..=15.0).contains(&rate) {
-                sum += 100.0 / rate;
-                count += 1;
-            }
-            if points.last().is_some_and(|p| p.time == last.time)
-                && now - last.time <= MAX_AGE
-                && device.live()
-                && !device.charging
-                && (-25..=1).contains(&(device.percent - last.percent))
-                && (0.02..=12.0).contains(&rate)
-            {
-                let hours_left = f64::from(device.percent) / rate;
-                if hours_left <= 90.0 * 24.0 {
-                    self.percent_per_hour = Some(rate);
-                    self.remaining_hours = Some(hours_left);
-                }
-            }
-        }
-        if count > 0 {
-            self.full_hours = Some(sum / f64::from(count));
-        } else if let Some(rate) = self.percent_per_hour.filter(|&value| value >= 0.05) {
-            self.full_hours = Some(100.0 / rate);
-        }
     }
 }
 

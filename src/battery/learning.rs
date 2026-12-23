@@ -322,6 +322,14 @@ impl Stats {
 #[serde(transparent)]
 pub(crate) struct Study(BTreeMap<String, BTreeMap<String, Stats>>);
 impl Study {
+    // History uses learned transitions as corroboration, never as new observations.
+    pub(crate) fn runtime_hint(&self, key: &str, part: &str) -> (Option<i64>, Option<i64>) {
+        self.0
+            .get(key)
+            .and_then(|parts| parts.get(part))
+            .map(|s| (s.rates.drain_seconds(), s.steps.median(4)))
+            .unwrap_or_default()
+    }
     pub fn clear(&mut self, key: Option<&str>) {
         if let Some(k) = key {
             self.0.remove(k);

@@ -1,3 +1,4 @@
+import { RuntimeEstimate } from "./RuntimeEstimate"
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useState } from "react"
@@ -195,7 +196,7 @@ function MiniReading({ d, show }: { d: Device; show: boolean }) {
     </span>
   )
 }
-function CardReading({ d }: { d: Device }) {
+function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
   if (!d.live && !d.holding) {
     const last = d.percent >= 0 && d.percent <= 100
     const Icon = last ? HistoryIcon : !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
@@ -211,16 +212,19 @@ function CardReading({ d }: { d: Device }) {
   return (
     <span className="current" title={lastReadingTime(d)}>
       <span className="readout">
-        <strong className={approximate ? "label-value" : undefined}>
-          {approximate ? (
-            formatReading(d)
-          ) : (
-            <>
-              {d.percent}
-              <small>%</small>
-            </>
-          )}
-        </strong>
+        <span className="runtime-reading">
+          <strong className={approximate ? "label-value" : undefined}>
+            {approximate ? (
+              formatReading(d)
+            ) : (
+              <>
+                {d.percent}
+                <small>%</small>
+              </>
+            )}
+          </strong>
+          {estimate && <RuntimeEstimate d={d} part={cellName(d.forecast?.part ?? "", d.kind)} />}
+        </span>
         {d.batteries?.length ? (
           <Cells d={d} />
         ) : d.health != null ? (
@@ -274,7 +278,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
           </span>
           <ChevronRight className="open-detail" size={16} strokeWidth={1.8} aria-hidden />
         </span>
-        <CardReading d={d} />
+        <CardReading d={d} estimate={snap.settings.record && snap.settings.card_runtime} />
       </button>
     </Card>
   )
@@ -399,9 +403,16 @@ export function Hover({ snap }: { snap: Snapshot }) {
                 <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
                 <span className="text-xs text-muted truncate">
                   {d.batteries?.length && d.connected && !d.asleep ? (
-                    <Cells d={d} percent={hover_percent} compact />
+                    <>
+                      <Cells d={d} percent={hover_percent} compact />
+                      {snap.settings.record && snap.settings.hover_runtime &&
+                        <RuntimeEstimate d={d} part={cellName(d.forecast?.part ?? "", d.kind)} />}
+                    </>
                   ) : (
-                    status(d, deviceLevels(d, snap.settings), true)
+                    <span className="runtime-line">
+                      <span className="truncate">{status(d, deviceLevels(d, snap.settings), true)}</span>
+                      {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
+                    </span>
                   )}
                 </span>
               </span>

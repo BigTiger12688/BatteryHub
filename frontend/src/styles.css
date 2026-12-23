@@ -432,6 +432,57 @@
     font-size: 12px;
     color: var(--muted);
   }
+  .runtime-reading, .runtime-line, .runtime-estimate {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+  }
+  .runtime-reading {
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 3px 10px;
+  }
+  .runtime-estimate {
+    display: inline-flex;
+    flex: none;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .runtime-estimate bdi {
+    max-width: 7em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .peek .runtime-estimate {
+    font-size: 11px;
+  }
+  .peek .runtime-estimate bdi {
+    max-width: 3em;
+  }
+  .peek .cells + .runtime-estimate {
+    display: flex;
+    width: fit-content;
+  }
+  .runtime-line {
+    flex-wrap: wrap;
+    gap: 0 10px;
+  }
+  .runtime-line .truncate {
+    max-width: 100%;
+  }
+  .peek .runtime-estimate {
+    max-width: 100%;
+  }
+  .peek .runtime-estimate > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .readout strong {
     color: var(--foreground);
     font-size: 28px;

@@ -16,7 +16,8 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { type Device, action, call } from "./model"
+import { runtimeDuration, runtimeValue } from "./RuntimeEstimate"
+import { type Device, type Forecast, action, call } from "./model"
 
 // History timestamps are Unix seconds. The summary retains Rust's field names.
 type Point = { time: number; percent: number; charging: boolean; gap: boolean }
@@ -30,6 +31,7 @@ type Session = {
 }
 type Capacity = { time: number; design: number; full: number; health: number }
 type Summary = {
+  forecast: Forecast
   points: Point[]
   sessions: Session[]
   capacity: Capacity[]
@@ -75,7 +77,7 @@ function duration(minutes: number | null) {
     )
   return Math.floor(m / 60) + " " + t("小时") + (m % 60 ? " " + (m % 60) + " " + t("分") : "")
 }
-const hours = (value: number | null) => duration(value == null ? null : value * 60)
+
 const percent = (value: number | null) => (value == null ? "—" : value + "%")
 const errorText = localizeMessage
 
@@ -415,14 +417,10 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
       s.change == null || s.count < 2 ? "—" : (s.change > 0 ? "+" : "") + s.change + " " + t("个百分点"),
     ],
     [
-      s.minutes_to_full == null ? t("预计剩余") : t("预计充满"),
-      s.minutes_to_full === 0
-        ? t("已充满")
-        : s.minutes_to_full == null
-          ? hours(s.remaining_hours)
-          : duration(s.minutes_to_full),
+      [s.minutes_to_full == null ? t("预计剩余") : t("预计充满"), s.forecast.part].filter(Boolean).join(" · "),
+      runtimeValue(s.forecast) || "—",
     ],
-    [t("预计满电续航"), hours(s.full_hours)],
+    [t("预计满电续航"), s.full_hours == null ? "—" : runtimeDuration(s.full_hours)],
   ]
   return (
     <div className="min-w-0">
@@ -434,7 +432,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
       <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-x-2 gap-y-4">
         {metrics.map(([label, value]) => (
           <div key={label}>
-            <dt className="text-xs text-muted">{label}</dt>
+            <dt className="text-xs text-muted break-all">{label}</dt>
             <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">{value}</dd>
           </div>
         ))}

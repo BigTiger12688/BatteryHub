@@ -17,6 +17,8 @@ export type Settings = {
   system_notifications: boolean
   full: boolean
   record: boolean
+  card_runtime: boolean
+  hover_runtime: boolean
   dark: boolean | null
   hover: boolean
   pinned: boolean
@@ -45,7 +47,24 @@ export type Cell = {
   online: boolean
   muted: boolean
 }
+export type Forecast = {
+  part: string
+  hours: number | null
+  lowHours: number | null
+  highHours: number | null
+  fullHours: number | null
+  toFull: number | null
+  rate: number | null
+  weekRate: number | null
+  monthRate: number | null
+  observedHours: number
+  runs: number
+  updated: number | null
+  confidence: number
+  reason: string
+}
 export type Device = {
+  forecast?: Forecast
   key: string
   name: string
   title: string

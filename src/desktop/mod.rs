@@ -245,6 +245,11 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
     };
     let m = state.guard();
     let locale = language(&m.settings);
+    let now = if m.demo {
+        m.updated
+    } else {
+        chrono::Utc::now().timestamp()
+    };
     let devices: Vec<_> = m
         .devices
         .iter()
@@ -252,6 +257,12 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             let mut row = json!(d);
             row["title"] = m.settings.name(d).into();
             row["health"] = d.health().into();
+            if m.settings.record
+                && (m.settings.card_runtime || m.settings.hover_runtime)
+                && d.live()
+            {
+                row["forecast"] = json!(m.forecast(d, now));
+            }
             row["live"] = d.live().into();
             row["holding"] = d.holding().into();
             row["asleep"] = (d.asleep && !d.holding()).into();
@@ -285,7 +296,20 @@ fn history(state: State<'_, Runtime>, key: String, days: i64) -> Result<Value, S
         .iter()
         .find(|d| d.key == key)
         .ok_or("设备已移除")?;
-    Ok(json!(m.history.summary(d, m.updated, days.clamp(1, 30))))
+    let now = if m.demo {
+        m.updated
+    } else {
+        chrono::Utc::now().timestamp()
+    };
+    let mut stats = m.history.summary(d, now, days.clamp(1, 30));
+    if !m.settings.record {
+        stats.forecast = Default::default();
+        stats.remaining_hours = None;
+        stats.minutes_to_full = None;
+        stats.percent_per_hour = None;
+        stats.full_hours = None;
+    }
+    Ok(json!(stats))
 }
 #[tauri::command]
 fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {

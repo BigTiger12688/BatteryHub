@@ -18,7 +18,8 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react"
-import { action, type Device } from "./model"
+import { runtimeDuration, runtimeValue } from "./RuntimeEstimate"
+import { action, type Device, type Forecast } from "./model"
 import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
 import { formatReading } from "./reading"
 import { copy } from "./clipboard"
@@ -41,6 +42,7 @@ type Sample = {
 }
 type Stat = number | null
 type Study = {
+  forecast?: Forecast
   device?: string
   held: number
   medianRebound: Stat
@@ -116,6 +118,38 @@ function Metric({ name, value }: { name: string; value: string | number }) {
       <span>{name}</span>
       <b>{value}</b>
     </div>
+  )
+}
+function Prediction({ forecast: f, record }: { forecast?: Forecast; record: boolean }) {
+  const value = runtimeValue(f)
+  const info = !record ? t("需先开启电量记录。")
+    : f?.reason === "scale" ? t("仅有电量档位，无法估算时间")
+    : f?.reason === "offline" ? t("暂无读数")
+    : f?.reason === "full" ? t("已充满")
+    : f?.reason === "changed" ? t("近期耗电速度已变化")
+    : !value ? t("样本不足")
+    : f?.confidence === 2 ? t("可信度高") : t("可信度中等")
+  const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
+  return (
+    <>
+      <div className="an-line an-title">
+        <h3>{t("续航预测")}</h3>
+        {value && f?.toFull !== 0 && <b>{(f?.toFull != null ? t("预计充满") : t("预计剩余")) + " · " + value}</b>}
+      </div>
+      {f?.updated && record ? (
+        <details className="an-forecast">
+          <summary><span>{info} · {t("上次更新")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
+          {value && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
+          {f.rate != null && <Metric name={t("放电速度")} value={speed(f.rate)} />}
+          {f.weekRate != null && <Metric name={t("放电速度") + " · " + t("7 天")} value={speed(f.weekRate)} />}
+          {f.monthRate != null && <Metric name={t("放电速度") + " · " + t("30 天")} value={speed(f.monthRate)} />}
+          {f.fullHours != null && <Metric name={t("预计满电续航")} value={runtimeDuration(f.fullHours)} />}
+          <Metric name={t("有效放电时长")} value={f.observedHours ? runtimeDuration(f.observedHours) : "—"} />
+          <Metric name={t("有效放电区间")} value={f.runs.toLocaleString(dateLocale())} />
+          <p className="text-muted">{t("续航根据实际放电记录估算，使用强度变化会影响结果。")}</p>
+        </details>
+      ) : <p className="text-muted">{info}</p>}
+    </>
   )
 }
 function Amount({ text }: { text: string }) {
@@ -330,6 +364,7 @@ export function Analysis({
                             </div>
                           </div>
                         </div>
+                        {!pinned && <Prediction forecast={series.forecast} record={record} />}
                         <div className="an-line an-title">
                           <h3>{t("自动学习")}</h3>
                           <span>

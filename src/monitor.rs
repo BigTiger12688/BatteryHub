@@ -89,6 +89,8 @@ pub struct Settings {
     pub hover: bool,
     pub pinned: bool,
     pub hover_percent: bool,
+    pub card_runtime: bool,
+    pub hover_runtime: bool,
     pub experimental: bool,
     pub ignored: Vec<(u16, u16)>,
     pub warn_today: bool,
@@ -115,6 +117,8 @@ impl Default for Settings {
             hover: true,
             pinned: false,
             hover_percent: true,
+            card_runtime: true,
+            hover_runtime: true,
             experimental: false,
             ignored: vec![],
             warn_today: false,
@@ -730,9 +734,11 @@ impl Monitor {
             ) {
                 alerts.push(notice);
             }
-            if self.settings.record && d.live() && d.level.is_empty() {
-                self.dirty |= self.history.record(d, now);
-                if self.settings.warn_today
+            if self.settings.record {
+                self.dirty |= self.history.observe(d, now, &self.charge.study);
+                if d.live()
+                    && d.level.is_empty()
+                    && self.settings.warn_today
                     && !p.hidden
                     && !d.charging
                     && d.percent > levels[0]
@@ -743,8 +749,8 @@ impl Monitor {
                         .is_none_or(|last| now - last >= 86400)
                     && self
                         .history
-                        .summary(d, now, 1)
-                        .remaining_hours
+                        .forecast(d, now)
+                        .hours
                         .is_some_and(|h| h <= 8.0)
                     && !alerts.iter().any(|(x, _)| x.key == d.key)
                 {
@@ -912,9 +918,9 @@ impl Monitor {
                 item["live"] = d.live().into();
                 item["holding"] = d.holding().into();
                 item["healthPercent"] = d.health().into();
-                let stats = self.history.summary(d, self.updated, 7);
-                item["remainingHours"] = stats.remaining_hours.into();
-                item["minutesToFull"] = stats.minutes_to_full.into();
+                let stats = self.forecast(d, self.updated);
+                item["remainingHours"] = stats.hours.into();
+                item["minutesToFull"] = stats.to_full.into();
                 let limits = self.settings.display_levels(&d.key);
                 let low = if d.batteries.is_empty() {
                     !d.charging
@@ -939,12 +945,35 @@ impl Monitor {
             "devices":devices})
     }
 
+    pub fn forecast(&self, d: &Device, now: i64) -> crate::history::Forecast {
+        if !self.settings.record {
+            return Default::default();
+        }
+        self.history.forecast(d, now)
+    }
+
     pub fn analysis(&self, key: &str) -> serde_json::Value {
-        self.charge.study.select(Some(key))
+        let mut report = self.charge.study.select(Some(key));
+        let now = if self.demo || self.dir.is_none() {
+            self.updated
+        } else {
+            Utc::now().timestamp()
+        };
+        if self.settings.record
+            && let Some(d) = self.devices.iter().find(|d| d.key == key)
+            && let Some(parts) = report["batteries"].as_array_mut()
+        {
+            for p in parts {
+                let name = p["part"].as_str().unwrap_or("");
+                p["forecast"] = serde_json::json!(self.history.part_forecast(d, name, now));
+            }
+        }
+        report
     }
 
     pub fn reset_learning(&mut self, key: &str) {
         self.charge.reset_learning(key);
+        self.history.forget_hints(key);
         if let Some(d) = self.devices.iter_mut().find(|d| d.key == key) {
             d.inferred_full = false;
             for part in &mut d.batteries {
@@ -971,6 +1000,7 @@ impl Monitor {
         let Some(dir) = &self.dir else { return };
         let now = Utc::now().timestamp();
         if !self.settings.record && settings_changed {
+            self.dirty |= self.history.pause_all();
             self.charge.study.clear(None);
             self.study_saved = 0;
         }
@@ -1811,6 +1841,54 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Polls attached devices against a read-only copy of local history"]
+    fn attached_runtime_forecast() {
+        let mut m = Monitor::from_dir(data_dir()).unwrap();
+        m.dir = None;
+        assert!(m.settings.record);
+        let mut checked = 0;
+        for i in 0..4 {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+            }
+            let rows = crate::scan_slow();
+            let now = Utc::now().timestamp();
+            m.accept(rows, now);
+            for d in &m.devices {
+                let f = m.forecast(d, now);
+                let history = m.history.summary(d, now, 1);
+                assert_eq!(history.remaining_hours, f.hours);
+                assert_eq!(history.minutes_to_full, f.to_full);
+                if !d.live() || d.replayed {
+                    assert!(f.hours.is_none() && f.to_full.is_none());
+                    continue;
+                }
+                let report = m.analysis(&d.key);
+                if let Some(row) = report["batteries"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|b| b["part"] == f.part))
+                {
+                    assert_eq!(row["forecast"], serde_json::json!(f));
+                }
+                checked += 1;
+                println!(
+                    "round={} {} {}% charging={} reason={} hours={:?} to_full={:?} runs={} data_hours={:.1}",
+                    i + 1,
+                    d.name,
+                    d.percent,
+                    d.charging,
+                    f.reason,
+                    f.hours,
+                    f.to_full,
+                    f.runs,
+                    f.observed_hours
+                );
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
     #[ignore = "Polls connected devices, isolated history and learning profile"]
     fn attached_battery_study() {
         let dir = std::env::temp_dir().join(format!(
@@ -1867,6 +1945,30 @@ mod tests {
         );
         assert_eq!(m.charge.study.report(), data);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn runtime_controls_default_on_and_follow_history() {
+        let old: Settings = serde_json::from_str(r#"{"record":true}"#).unwrap();
+        assert!(old.card_runtime && old.hover_runtime);
+        let mut m = Monitor::default();
+        let mut d = Device {
+            key: "generic".into(),
+            ..Default::default()
+        };
+        for i in 0..=4 {
+            d.percent = 80 - i * 5;
+            m.updated = 1_800_000_000 + i64::from(i) * 3600;
+            m.history.record(&d, m.updated);
+        }
+        m.devices.push(d.clone());
+        m.settings.card_runtime = false;
+        let saved: Settings = serde_json::from_value(serde_json::json!(m.settings)).unwrap();
+        assert!(!saved.card_runtime && saved.hover_runtime);
+        assert_eq!(m.status()["devices"][0]["remainingHours"], 12.);
+        m.settings.record = false;
+        assert!(m.status()["devices"][0]["remainingHours"].is_null());
+        assert!(m.forecast(&d, m.updated).hours.is_none());
     }
 
     #[test]

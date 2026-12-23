@@ -1,0 +1,531 @@
+//! Runtime is an extrapolation of observed discharge, never a countdown.
+use super::*;
+use crate::{BatterySummary, Component};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Forecast {
+    pub part: String,
+    pub hours: Option<f64>,
+    pub low_hours: Option<f64>,
+    pub high_hours: Option<f64>,
+    pub full_hours: Option<f64>,
+    pub to_full: Option<i32>,
+    pub rate: Option<f64>,
+    pub week_rate: Option<f64>,
+    pub month_rate: Option<f64>,
+    pub observed_hours: f64,
+    pub runs: usize,
+    pub updated: Option<i64>,
+    pub confidence: u8,
+    pub reason: &'static str,
+}
+
+// NUL cannot occur in an external key. Keep all series under the same
+// retention and size limits, without changing the identity of old charts.
+pub(super) fn owner(id: &str) -> &str {
+    id.split_once('\0').map_or(id, |(key, _)| key)
+}
+pub(super) fn valid_series(id: &str) -> bool {
+    id.split_once('\0').map_or_else(
+        || valid_key(id),
+        |(key, name)| valid_key(key) && valid_key(name),
+    )
+}
+fn part_id(key: &str, part: &str) -> String {
+    if part.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{key}\0{part}")
+    }
+}
+fn usable(d: &Device, c: &Component) -> bool {
+    c.online
+        && valid_key(&c.name)
+        && (0..=100).contains(&c.percent)
+        && c.level.is_empty()
+        && !matches!(
+            c.status.as_str(),
+            "unknown" | "sleeping" | "error" | "offline"
+        )
+        && d.batteries
+            .iter()
+            .filter(|other| other.name == c.name)
+            .count()
+            == 1
+}
+
+impl History {
+    pub(super) fn record_parts(&mut self, d: &Device, now: i64) -> bool {
+        let mut changed = false;
+        for c in d.batteries.iter().filter(|c| usable(d, c)) {
+            let cell = Device {
+                percent: c.percent,
+                charging: c.charging,
+                full: c.full,
+                full_signal: c.full_signal,
+                inferred_full: c.inferred_full,
+                ..Default::default()
+            };
+            changed |= self.record_one(&part_id(&d.key, &c.name), &cell, now);
+        }
+        changed
+    }
+
+    pub(crate) fn forget_hints(&mut self, key: &str) {
+        for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            series.learned = Default::default();
+        }
+    }
+
+    pub(crate) fn pause_all(&mut self) -> bool {
+        let mut dirty = false;
+        for s in self.series.values_mut() {
+            dirty |= s.pause();
+        }
+        dirty
+    }
+
+    pub(crate) fn observe(&mut self, d: &Device, now: i64, study: &crate::battery::Study) -> bool {
+        if d.replayed {
+            return false;
+        }
+        let mut changed = false;
+        for (id, s) in self.series.iter_mut().filter(|(k, _)| owner(k) == d.key) {
+            let part = id.split_once('\0').map_or("", |(_, p)| p);
+            let valid = if part.is_empty() {
+                d.level.is_empty()
+            } else {
+                d.batteries.iter().any(|c| c.name == part && usable(d, c))
+            };
+            if !d.live()
+                || !valid
+                || now.saturating_sub(s.last_observed.map_or_else(|| s.last_seen(), |p| p.time))
+                    > HOUR
+            {
+                changed |= s.pause();
+            }
+        }
+        if !d.live() || !valid_key(&d.key) || !valid_time(now) {
+            return changed;
+        }
+        changed |= if d.level.is_empty() {
+            self.record(d, now)
+        } else {
+            self.record_parts(d, now)
+        };
+        for name in std::iter::once("").chain(d.batteries.iter().map(|c| c.name.as_str())) {
+            if let Some(s) = self.series.get_mut(&part_id(&d.key, name)) {
+                s.learned = study.runtime_hint(&d.key, name);
+            }
+        }
+        changed
+    }
+
+    pub fn part_forecast(&self, d: &Device, part: &str, now: i64) -> Forecast {
+        let mut f = Forecast {
+            part: part.into(),
+            reason: "samples",
+            ..Default::default()
+        };
+        if !d.live() || d.replayed || d.holding() {
+            f.reason = "offline";
+            return f;
+        }
+        let (pct, charging, full) = if part.is_empty() {
+            if !d.level.is_empty() || !d.batteries.is_empty() {
+                f.reason = "scale";
+                return f;
+            }
+            (d.percent, d.charging, crate::alerts::fully_charged(d))
+        } else {
+            let Some(cell) = d.batteries.iter().find(|c| c.name == part && c.online) else {
+                f.reason = "offline";
+                return f;
+            };
+            if !usable(d, cell) {
+                f.reason = "scale";
+                return f;
+            }
+            (cell.percent, cell.charging, cell.full)
+        };
+        if full {
+            f.to_full = Some(0);
+            f.reason = "full";
+            return f;
+        }
+        if let Some(s) = self.series.get(&part_id(&d.key, part)) {
+            s.estimate(&mut f, now, pct, charging);
+        }
+        f
+    }
+
+    pub fn forecast(&self, d: &Device, now: i64) -> Forecast {
+        if d.batteries.is_empty() {
+            return self.part_forecast(d, "", now);
+        }
+        // A minimum percentage may come from a different cell to the shortest
+        // remaining time. Never run the predictor on a switching minimum.
+        let eligible = |c: &&Component| {
+            c.online
+                && !c.full
+                && !(matches!(
+                    d.battery_summary,
+                    BatterySummary::Buds | BatterySummary::DischargingBuds
+                ) && c.name == "Case")
+        };
+        let charging = d.batteries.iter().filter(eligible).all(|c| c.charging);
+        let mut result: Option<Forecast> = None;
+        for c in d
+            .batteries
+            .iter()
+            .filter(eligible)
+            .filter(|c| c.charging == charging)
+        {
+            if !usable(d, c) {
+                return Forecast {
+                    reason: "scale",
+                    ..Default::default()
+                };
+            }
+            let value = self.part_forecast(d, &c.name, now);
+            // Missing evidence for one active part cannot establish the
+            // shortest runtime (or the time until all cells finish charging).
+            if value.hours.is_none() && value.to_full.is_none() {
+                return value;
+            }
+            if result.as_ref().is_none_or(|r| {
+                if charging {
+                    value.to_full > r.to_full
+                } else {
+                    value.hours < r.hours
+                }
+            }) {
+                result = Some(value);
+            }
+        }
+        result.unwrap_or(Forecast {
+            reason: "offline",
+            ..Default::default()
+        })
+    }
+}
+#[derive(Clone, Copy)]
+struct Run {
+    rate: f64,
+    hours: f64,
+    end: i64,
+}
+fn run(samples: &[Point]) -> Option<Run> {
+    let (first, last) = (samples.first()?, samples.last()?);
+    let hours = (last.time - first.time) as f64 / HOUR as f64;
+    let drop = first.percent - last.percent;
+    if samples.len() < 4 || hours < 0.5 || (hours < 2. && drop < 9) || drop < 3 || first.charging {
+        return None;
+    }
+    // A single step (including a recalibration) is not a measured slope.
+    let drops = samples.windows(2).map(|p| p[0].percent - p[1].percent);
+    if drops.clone().filter(|n| *n > 0).count() < 2 || drops.max().unwrap_or(0) * 4 > drop * 3 {
+        return None;
+    }
+    let rate = f64::from(drop) / hours;
+    (0.02..=100.).contains(&rate).then_some(Run {
+        rate,
+        hours,
+        end: last.time,
+    })
+}
+fn median(values: &mut [f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable_by(f64::total_cmp);
+    let mid = values.len() / 2;
+    Some((values[(values.len() - 1) / 2] + values[mid]) / 2.)
+}
+fn broken(a: &Point, b: &Point) -> bool {
+    a.charging
+        || b.charging
+        || b.gap
+        || !(1..=MAX_GAP).contains(&(b.time - a.time))
+        || !(-25..=1).contains(&(b.percent - a.percent))
+}
+// A frequently sleeping device may never sustain one two-hour run.
+// Pool measured awake intervals from the current discharge only. Neither
+// elapsed sleep nor a change first observed on waking counts as consumption.
+fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
+    let last = current.last()?;
+    if last.time - current.first()?.time < 600 {
+        return None;
+    }
+    let mut seconds = 0;
+    let mut drop = 0;
+    let mut changes = 0;
+    let mut largest = 0;
+    let mut count = 1;
+    for pair in points.windows(2).rev() {
+        let (a, b) = (pair[0], pair[1]);
+        let delta = a.percent - b.percent;
+        if a.charging
+            || b.charging
+            || last.time - a.time > 7 * DAY
+            || !(1..=MAX_GAP).contains(&(b.time - a.time))
+            || !(-1..=25).contains(&delta)
+        {
+            break;
+        }
+        if b.gap {
+            if delta != 0 {
+                break;
+            }
+            count += 1;
+            continue;
+        }
+        seconds += b.time - a.time;
+        drop += delta;
+        changes += i32::from(delta > 0);
+        largest = largest.max(delta);
+        if seconds >= 6 * HOUR {
+            break;
+        }
+    }
+    if count < 3 || seconds < 2 * HOUR || drop < 3 || changes < 3 || largest * 2 > drop {
+        return None;
+    }
+    let hours = seconds as f64 / HOUR as f64;
+    let rate = f64::from(drop) / hours;
+    let since = last.time - current[0].time;
+    let recent_drop = f64::from(current[0].percent - last.percent);
+    let expected = rate * since as f64 / HOUR as f64;
+    if (recent_drop - expected).abs() > 2.0 || !(0.02..=100.).contains(&rate) {
+        return None;
+    }
+    Some((
+        Run {
+            rate,
+            hours,
+            end: last.time,
+        },
+        count,
+    ))
+}
+
+impl Series {
+    pub(super) fn pause(&mut self) -> bool {
+        if let (Some(last), Some(p)) = (self.samples.back(), self.last_observed.take())
+            && !p.charging
+            && !last.charging
+            && !self.interrupted
+            && p.time - last.time >= 300
+        {
+            self.samples.push_back(p);
+        }
+        self.charge_start = None;
+        if let Some(last) = self.sessions.back_mut() {
+            last.active = false;
+        }
+        !std::mem::replace(&mut self.interrupted, true)
+    }
+    fn estimate(&self, f: &mut Forecast, now: i64, pct: i32, charging: bool) {
+        let mut points: Vec<_> = self
+            .samples
+            .iter()
+            .copied()
+            .filter(|p| (now.saturating_sub(RETENTION)..=now).contains(&p.time))
+            .collect();
+        // Use an actual new reading between chart writes, never the wall clock.
+        if let (Some(actual), Some(p)) = (self.last_observed, points.last())
+            && !charging
+            && !p.charging
+            && !self.interrupted
+            && !actual.charging
+            && actual.time <= now
+            && actual.time - p.time >= 60
+            && actual.percent == pct
+            && pct != p.percent
+        {
+            points.push(actual);
+        }
+        let Some(last) = points.last() else { return };
+        f.updated = Some(self.last_observed.map_or(last.time, |p| p.time));
+        let mut runs = Vec::new();
+        let mut weekly = Vec::new();
+        let mut current = &[][..];
+        for segment in points.chunk_by(|a, b| !broken(a, b)) {
+            current = segment;
+            if let Some(r) = run(segment) {
+                runs.push(r);
+                let start = segment.partition_point(|p| p.time < now - 7 * DAY);
+                if let Some(week) = run(&segment[start..]) {
+                    weekly.push(week.rate);
+                }
+            }
+        }
+        f.observed_hours = runs.iter().map(|r| r.hours).sum();
+        f.runs = runs.len();
+        f.month_rate = median(&mut runs.iter().map(|r| r.rate).collect::<Vec<_>>());
+        f.week_rate = median(&mut weekly);
+        f.full_hours = f.month_rate.filter(|&r| r >= 0.05).map(|r| 100. / r);
+        if self.interrupted || now < self.last_seen() {
+            f.reason = "gap";
+            return;
+        }
+        if charging {
+            if self
+                .sessions
+                .back()
+                .is_some_and(|s| s.active && (0..=MAX_AGE).contains(&(now - s.end)) && s.to == pct)
+            {
+                f.to_full = self.minutes_to_full().filter(|m| *m > 0);
+            }
+            f.reason = if f.to_full.is_some() {
+                "charging"
+            } else {
+                "samples"
+            };
+            if f.to_full.is_some() {
+                f.confidence = 1;
+            }
+            return;
+        }
+        if now - last.time > MAX_AGE || last.charging || !(-25..=1).contains(&(pct - last.percent))
+        {
+            f.reason = "gap";
+            return;
+        }
+        let Some(session) = run(current) else {
+            // Do not double-count complete sessions in the short-period fallback.
+            let since = runs
+                .last()
+                .map_or(0, |r| points.partition_point(|p| p.time <= r.end));
+            if let Some((pooled, count)) = awake_periods(&points[since..], current) {
+                let hours = f64::from(pct) / pooled.rate;
+                if pct > 0 && hours <= 90. * 24. {
+                    f.observed_hours += pooled.hours;
+                    f.runs += count;
+                    f.hours = Some(hours);
+                    f.rate = Some(pooled.rate);
+                    f.reason = "awake";
+                    f.confidence = 1;
+                }
+            }
+            return;
+        };
+        // Prefer a measured recent slope over an average across old workloads.
+        // No trailing window may bridge a charge, an interruption or a reset.
+        let short = &current[current.partition_point(|p| p.time < last.time - 3 * HOUR)..];
+        let recent = run(short);
+        let (learned, step) = self.learned;
+        let coarse = step.unwrap_or(1).max(1) as f64;
+        let flat_hours = current
+            .iter()
+            .rev()
+            .take_while(|p| p.percent == pct)
+            .last()
+            .map_or(0., |p| (last.time - p.time) as f64 / HOUR as f64);
+        if flat_hours * session.rate > 3. * coarse && flat_hours >= 2. {
+            // A prolonged plateau contradicts the observed rate. No countdown.
+            return;
+        }
+        let mut rate = session.rate;
+        let mut reason = "session";
+        if let Some(r) = recent
+            && r.hours < session.hours
+        {
+            let ratio = r.rate / session.rate;
+            if !(0.7..=1.4).contains(&ratio) {
+                rate = r.rate;
+                reason = "changed";
+            } else {
+                let weight = (r.hours / session.hours).sqrt();
+                rate = weight * r.rate + (1. - weight) * session.rate;
+            }
+        }
+        let fast = &current[current.partition_point(|p| p.time < last.time - HOUR)..];
+        if let Some(r) = run(fast)
+            && r.rate > 1.5 * rate
+        {
+            rate = r.rate;
+            reason = "changed";
+        }
+        let mut evidence = Vec::new();
+        // A learned rate can corroborate but cannot supply a missing session.
+        if let Some(sec) = learned.filter(|s| *s > 0) {
+            evidence.push(3600. / sec as f64);
+        }
+        let mut references: Vec<_> = runs.iter().filter(|r| r.end < last.time).collect();
+        references.sort_by_key(|r| r.end);
+        for r in references.iter().rev().take(12) {
+            evidence.push(r.rate);
+        }
+        // Independent, non-overlapping intervals within a long discharge.
+        let mut end = current.len();
+        while end >= 4 {
+            let start =
+                current[..end].partition_point(|p| p.time < current[end - 1].time - 3 * HOUR);
+            if let Some(window) = run(&current[start..end]) {
+                evidence.push(window.rate);
+            }
+            if start == 0 || start + 1 >= end {
+                break;
+            }
+            end = start + 1;
+        }
+        let drop = (current[0].percent - last.percent) as f64;
+        let agree = evidence
+            .iter()
+            .filter(|&&r| (0.8..=1.25).contains(&(r / rate)))
+            .count();
+        if reason != "changed" {
+            // Blend only compatible prior observations. More observed drop
+            // reduces dependence on historical baselines and coarse steps.
+            let mut sum = rate * (drop / coarse).max(1.);
+            let mut weight = (drop / coarse).max(1.);
+            for r in references.iter().rev().take(12) {
+                if (0.8..=1.25).contains(&(r.rate / rate)) {
+                    let w = (r.hours / session.hours).min(1.)
+                        / (1. + (now - r.end) as f64 / (7 * DAY) as f64);
+                    sum += w * r.rate;
+                    weight += w;
+                }
+            }
+            rate = sum / weight;
+        }
+        let hours = f64::from(pct) / rate;
+        if pct == 0 || hours > 90. * 24. || !hours.is_finite() {
+            return;
+        }
+        f.confidence = if agree >= 3
+            && agree * 4 >= evidence.len() * 3
+            && drop >= coarse * 2.
+            && reason != "changed"
+        {
+            2
+        } else {
+            1
+        };
+        f.rate = Some(rate);
+        f.hours = Some(hours);
+        f.reason = reason;
+        if f.confidence == 1 && evidence.len() >= 2 {
+            // An empirical range, never a made-up +/- error band.
+            let mut rates: Vec<_> = evidence
+                .into_iter()
+                .filter(|r| (0.5..=2.).contains(&(r / rate)))
+                .collect();
+            if rates.len() >= 2 {
+                rates.push(rate);
+                rates.sort_unstable_by(f64::total_cmp);
+                let lo = f64::from(pct) / rates[rates.len() - 1];
+                let hi = f64::from(pct) / rates[0];
+                if hi - lo >= 0.25 {
+                    f.low_hours = Some(lo);
+                    f.high_hours = Some(hi);
+                }
+            }
+        }
+    }
+}

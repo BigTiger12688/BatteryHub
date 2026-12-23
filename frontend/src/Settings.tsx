@@ -382,6 +382,20 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
           value={s.record}
           set={(record) => change({ record })}
         />
+        <Toggle
+          title={t("总览卡片显示预估时间")}
+          hint={s.record ? t("续航根据实际放电记录估算，使用强度变化会影响结果。") : t("需先开启电量记录。")}
+          value={s.card_runtime}
+          disabled={!s.record}
+          set={(card_runtime) => change({ card_runtime })}
+        />
+        <Toggle
+          title={t("浮窗显示预估时间")}
+          hint={s.record ? t("连续放电记录不足时，不估算剩余使用时间。") : t("需先开启电量记录。")}
+          value={s.hover_runtime}
+          disabled={!s.record}
+          set={(hover_runtime) => change({ hover_runtime })}
+        />
         <Row title={t("清除所有历史")} hint={t("保留设备名称和提醒设置。")}>
           <Confirm
             danger
