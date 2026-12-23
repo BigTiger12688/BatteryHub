@@ -12,7 +12,7 @@ pub fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 pub fn paths(root: &Path) -> io::Result<Vec<String>> {
-    let mut paths = vec!["library.json".to_owned()];
+    let mut paths = vec!["metadata.json".to_owned()];
     {
         let kind = "rules";
         let mut files = Vec::new();
@@ -30,6 +30,9 @@ pub fn paths(root: &Path) -> io::Result<Vec<String>> {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if files.len() >= 2048 {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             files.push(format!("{kind}/{name}"));

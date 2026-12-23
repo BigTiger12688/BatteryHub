@@ -1,11 +1,11 @@
 //! The executable embeds a filename index and digest, not a second device library.
-//! A signed-update payload and the first-run cache use exactly the same encoding.
+//! Read the rule files once per process. Only the in-memory image is shared.
 #[path = "../scripts/library_files.rs"]
-mod files;
+pub(crate) mod files;
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 const INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/library.index"));
 const HASH: &str = env!("BATTERYHUB_CATALOG_HASH");
@@ -33,38 +33,22 @@ fn root() -> io::Result<PathBuf> {
     };
     Ok(dir.join("device-library"))
 }
-fn load(dir: &Path, cache: &Path) -> io::Result<Vec<u8>> {
-    let valid = |bytes: &[u8]| files::digest(bytes) == HASH;
-    if cache.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024)
-        && let Ok(bytes) = fs::read(cache)
-        && valid(&bytes)
-    {
-        return Ok(bytes);
-    }
+fn load(dir: &Path) -> io::Result<Vec<u8>> {
     let paths = INDEX.lines().map(str::to_owned).collect::<Vec<_>>();
     let bytes = files::assemble(dir, &paths)?;
-    if !valid(&bytes) {
+    if files::digest(&bytes) != HASH {
         return Err(io::ErrorKind::InvalidData.into());
-    }
-    // Read-only CLI tools and tests must never create a user's application profile.
-    // The monitor creates it when it saves its own settings.
-    if cache.parent().is_some_and(Path::is_dir) {
-        use std::io::Write;
-        let stage = cache.with_extension(format!("{}.tmp", std::process::id()));
-        if let Ok(mut f) = fs::File::create_new(&stage) {
-            let ok = f.write_all(&bytes).is_ok();
-            drop(f);
-            if !ok || fs::rename(&stage, cache).is_err() {
-                let _ = fs::remove_file(&stage);
-            }
-        }
     }
     Ok(bytes)
 }
 pub fn verify() -> io::Result<()> {
+    static READER: Mutex<()> = Mutex::new(());
+    if BUNDLED.get().is_some() {
+        return Ok(());
+    }
+    let _guard = READER.lock().unwrap_or_else(|e| e.into_inner());
     if BUNDLED.get().is_none() {
-        let cache = crate::monitor::data_dir().join("device-library.bin");
-        let bytes = load(&root()?, &cache)?;
+        let bytes = load(&root()?)?;
         let _ = BUNDLED.set(bytes);
     }
     Ok(())
@@ -91,28 +75,17 @@ fn cargo_layouts_share_the_profile_resource_directory() {
 }
 
 #[test]
-fn installed_files_and_warm_cache_match_the_binary_index() {
-    let dir = root().unwrap();
-    let cache = std::env::temp_dir().join(format!("batteryhub-index-{}.bin", std::process::id()));
-    let _ = fs::remove_file(&cache);
+fn installed_files_and_memory_image_match_the_binary_index() {
     let start = std::time::Instant::now();
-    let one = load(&dir, &cache).unwrap();
+    let one = load(&root().unwrap()).unwrap();
     let cold = start.elapsed();
-    let missing = cache.with_extension("absent");
-    assert_eq!(load(&dir, &missing.join("cache.bin")).unwrap(), one);
-    assert!(!missing.exists());
+    assert_eq!(bundled(), one);
     let start = std::time::Instant::now();
-    assert_eq!(
-        load(&dir.join("deliberately-unavailable"), &cache).unwrap(),
-        one
-    );
+    assert!(std::ptr::eq(bundled(), bundled()));
     eprintln!(
-        "{} files | cold {:?} | cache {:?}",
+        "{} files | cold {:?} | memory {:?}",
         INDEX.lines().count(),
         cold,
         start.elapsed()
     );
-    fs::write(&cache, b"invalid").unwrap();
-    assert_eq!(load(&dir, &cache).unwrap(), one);
-    fs::remove_file(&cache).unwrap();
 }

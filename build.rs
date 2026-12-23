@@ -33,6 +33,11 @@ fn prepare_library() -> std::io::Result<()> {
         .expect("Cargo build directory")
         .join("device-library");
     fs::create_dir_all(stage.join("rules"))?;
+    // An incremental build may still have the previous metadata filename.
+    let old = stage.join("library.json");
+    if old.is_file() && fs::read(&old)? == fs::read(root.join("metadata.json"))? {
+        fs::remove_file(old)?;
+    }
     for p in paths {
         let dest = stage.join(&p);
         let data = fs::read(root.join(p))?;

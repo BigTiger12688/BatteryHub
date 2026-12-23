@@ -16,7 +16,7 @@ export function document() {
     if((row.product??row.id).replace(":","-").replace("*","any")!==name)throw Error("Wrong device library ID in "+name)
     return text
   })
-  const text=read(join(base,"library.json")).slice(0,-1)+',"rules":['+rules.join(",")+']}\n'
+  const text=read(join(base,"metadata.json")).slice(0,-1)+',"rules":['+rules.join(",")+']}\n'
   JSON.parse(text)
   return text
 }

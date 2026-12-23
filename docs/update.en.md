@@ -48,13 +48,13 @@ The library index at `/device-library/latest.json` and its GitHub copy on the `d
 | --- | --- |
 | `manifest.json` | UTF-8 manifest of up to 2 KiB containing `schema`, `version`, `length`, `count` and `sha256` |
 | `manifest.json.sig` | A 64-byte Ed25519 signature over the original bytes of the manifest |
-| `library.json` | Up to 2 MiB and 2,048 device rules. The version and rule count must match the manifest. |
+| `library.json` | Up to 8 MiB and 2,048 device rules. The version and rule count must match the manifest. |
 
 If no manifest is available, BatteryHub continues using the bundled library. The app and library have separate public keys.
 
 | Rule | How it works |
 | --- | --- |
-| Hardware binding | An uppercase hexadecimal `VID:PID` selects an existing protocol. The native poller keeps the same device identity and history. Fixed layouts live in `protocols`. Rust handles complex checksums, pairing, interface selection and sleep detection. |
+| Hardware binding | Each rule contains its matching criteria, report templates and query parameters. An uppercase hexadecimal ID such as `1234:ABCD` corresponds to `rules/1234-ABCD.json`. |
 | Protocol adapter | An `adapter` entry connects a hardware ID or Windows provider to the installed transport code. A shared receiver can use different channels for its paired devices. |
 | Per-rule settings | `config.reports` selects report templates. A frame defines the battery byte, bit mask and state tests. Other rules can define raw scales, transaction IDs or battery learning parameters. |
 | Tested profile | Uses the [custom device engine](custom-devices.en.md) with an exact hardware revision, collection and report match. You can disable individual profiles. A personal rule reserves the device even when disabled, preventing duplicate queries. |
@@ -65,7 +65,9 @@ Increment `version` and update `updated`, `changes.zh` and `changes.en` for each
 
 BatteryHub checks the signature, length, digest, rule structure and version order. If any check fails, it never uses the downloaded content to read devices. A different signed library cannot replace an existing one with the same version number.
 
-The cache at `%LOCALAPPDATA%\BatteryHub-Rust\updates\device-library` contains two signed copies and a separate version record. BatteryHub writes each file to a temporary file in the same directory before replacing it. It loads only a copy of the highest valid signed version. If one copy is damaged, it can use the other. If both copies are damaged but the version record is intact, BatteryHub can download that version or a newer one again. If all signed records are damaged, it stops using the cache and keeps the rules currently available. Rollback protection depends on the local records and the bundled version. Someone with local write access could delete or restore all records together.
+The update service sends one `library.json` payload. BatteryHub writes each rule to a staging directory, reads the files back and verifies the signed digest before switching versions. An interrupted transfer leaves the loaded rules in use.
+
+Both the installed `device-library/` and the local update folder `%LOCALAPPDATA%\BatteryHub-Rust\updates\device-library\v<version>-<digest>` store version information and release notes in `metadata.json` and one configuration per JSON file under `rules/`. Two small signed records protect the offline version check. Download the same or a newer version to repair damaged rules. Personal rules are stored separately.
 
 ## Local preparation for maintainers
 

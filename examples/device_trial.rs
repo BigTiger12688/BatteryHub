@@ -294,7 +294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let checked = command("trialProfile", json!({"json":profile}))?;
     let hash = checked["fingerprint"].as_str().unwrap();
     let folder = PathBuf::from("target/device-trials");
-    let library = PathBuf::from("device-library/library.json");
+    let library = PathBuf::from("device-library/metadata.json");
     let mut review = None;
     let (name, bytes) = if args[0] == "prepare" {
         (

@@ -7,7 +7,7 @@ from pathlib import Path
 def build(folder: Path, archive: Path) -> None:
     files = ["BatteryHub.exe", "LICENSE", "README.md", "icons/128x128.png",
              "USBPcap-source.zip", "USBPcap-NOTICE.txt"]
-    files.append("device-library/library.json")
+    files.append("device-library/metadata.json")
     files.extend(sorted(p.relative_to(folder).as_posix() for p in (folder / "device-library/rules").glob("*.json")))
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_ZSTANDARD, compresslevel=22) as out:
         for name in files:

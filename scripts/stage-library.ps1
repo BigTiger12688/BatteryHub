@@ -11,7 +11,7 @@ foreach ($sub in @('', 'rules')) {
     if (Test-Path -LiteralPath $directory) {
         if ((Get-Item -LiteralPath $directory -Force).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected junction in bundle' }
     } else { [void][IO.Directory]::CreateDirectory($directory) }
-    $files = if ($sub) { Get-ChildItem -LiteralPath (Join-Path $source $sub) -Filter '*.json' -File } else { Get-Item -LiteralPath (Join-Path $source 'library.json') }
+    $files = if ($sub) { Get-ChildItem -LiteralPath (Join-Path $source $sub) -Filter '*.json' -File } else { Get-Item -LiteralPath (Join-Path $source 'metadata.json') }
     foreach ($file in $files) {
         if ($file.Name -cnotmatch '^[A-Za-z0-9._-]+\.json$') {throw "Unexpected filename $file"}
         $name = if ($sub) { "device-library\$sub\$($file.Name)" } else { "device-library\$($file.Name)" }

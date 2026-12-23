@@ -19,8 +19,8 @@ const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
 const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 const MAX_MANIFEST: usize = 2048;
 const HEADER: usize = 4 + 64;
-const COPIES: [&str; 2] = ["library.bin", "library.mirror"];
-const FLOOR: &str = "library.version";
+mod cache;
+use cache::Cache;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct Status {
@@ -108,12 +108,17 @@ impl Manifest {
         Ok(m)
     }
 
-    fn verify(&self, bytes: &[u8]) -> Result<Status, String> {
+    fn check_digest(&self, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() != self.length
             || Some(<[u8; 32]>::from(Sha256::digest(bytes))) != unhex(&self.sha256)
         {
             return Err("设备库文件长度或 SHA-256 校验失败。".into());
         }
+        Ok(())
+    }
+
+    fn verify(&self, bytes: &[u8]) -> Result<Status, String> {
+        self.check_digest(bytes)?;
         let result = document(bytes)?;
         if result.version != self.version || result.count != self.count {
             return Err("设备库内容与已签名清单不匹配。".into());
@@ -133,7 +138,7 @@ impl Manifest {
 }
 
 // One little-endian manifest length, 64-byte detached signature, raw manifest
-// and (except for the version floor) raw library. No JSON reserialization.
+// and, for migration only, the legacy payload. No JSON reserialization.
 fn header(manifest: &[u8], signature: &[u8]) -> Vec<u8> {
     [
         &(manifest.len() as u32).to_le_bytes()[..],
@@ -153,61 +158,6 @@ fn unpack<'a>(packet: &'a [u8], key: &VerifyingKey) -> Option<(Manifest, &'a [u8
     Some((manifest, &packet[HEADER + size..]))
 }
 
-#[derive(Default)]
-struct Cache {
-    floor: Option<Manifest>,
-    document: Option<Vec<u8>>,
-}
-
-impl Cache {
-    fn read(dir: &Path, key: &VerifyingKey) -> Result<Self, String> {
-        let mut seen = false;
-        let mut cache = Self::default();
-        for file in [FLOOR, COPIES[0], COPIES[1]] {
-            let f = match File::open(dir.join(file)) {
-                Ok(f) => f,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(io_error(e)),
-            };
-            seen = true;
-            let limit = HEADER + MAX_MANIFEST + if file == FLOOR { 0 } else { MAX_DOCUMENT };
-            let mut raw = Vec::new();
-            f.take((limit + 1) as u64)
-                .read_to_end(&mut raw)
-                .map_err(io_error)?;
-            let Some((manifest, bytes)) = unpack(&raw, key) else {
-                continue;
-            };
-            if let Some(m) = &cache.floor {
-                if m.version > manifest.version {
-                    continue;
-                }
-                manifest.ensure_current(Some(m), 0)?;
-                if m.version < manifest.version {
-                    cache.document = None;
-                }
-            }
-            if file != FLOOR && cache.document.is_none() && manifest.verify(bytes).is_ok() {
-                cache.document = Some(bytes.to_vec());
-            }
-            cache.floor = Some(manifest);
-        }
-        if seen && cache.floor.is_none() {
-            return Err("设备库缓存的签名记录均已损坏，无法确认已安装版本。".into());
-        }
-        Ok(cache)
-    }
-
-    fn store(dir: &Path, proof: &[u8], bytes: &[u8]) -> Result<(), String> {
-        // A crash between replacements cannot lower the watermark. On load,
-        // select only copies matching the highest valid signed version.
-        let packet = [proof, bytes].concat();
-        replace(&dir.join(COPIES[0]), &packet)?;
-        replace(&dir.join(FLOOR), proof)?;
-        replace(&dir.join(COPIES[1]), &packet)
-    }
-}
-
 fn directory() -> PathBuf {
     crate::monitor::data_dir().join("updates/device-library")
 }
@@ -223,8 +173,9 @@ pub fn load() -> Result<Status, String> {
     let Some(key) = key() else {
         return Ok(base);
     };
-    let cache = Cache::read(&directory(), &key)?;
-    let Some(m) = cache.floor else {
+    let dir = directory();
+    let cache = Cache::read(&dir, &key)?;
+    let Some(m) = cache.floor.as_ref() else {
         return Ok(status());
     };
     if m.version <= base.version {
@@ -232,7 +183,7 @@ pub fn load() -> Result<Status, String> {
     }
     m.ensure_current(None, status().version)?;
     let bytes = cache
-        .document
+        .document(&dir)
         .ok_or("设备库缓存已损坏，请重新下载已签名的设备库。")?;
     let next = m.verify(&bytes)?;
     activate(&bytes, next)?;
@@ -324,7 +275,7 @@ pub fn check() -> Result<Status, String> {
     remote(false)
 }
 
-/// Install the new library as a single validated document and hot reload it.
+/// Verify one download, commit independent rule files and hot reload them.
 pub fn refresh() -> Result<Status, String> {
     remote(true)
 }
@@ -364,7 +315,7 @@ fn remote(install: bool) -> Result<Status, String> {
         });
     }
     if cache.floor.as_ref() == Some(&manifest)
-        && let Some(bytes) = cache.document
+        && let Some(bytes) = cache.document(&dir)
     {
         if manifest.version == active.version {
             return Ok(active);
@@ -382,7 +333,7 @@ fn remote(install: bool) -> Result<Status, String> {
         };
         data.ok_or_else(|| "缺少设备库文件。".to_string())
     })?;
-    Cache::store(&dir, &proof, &bytes)?;
+    cache.store(&dir, &manifest, &proof, &bytes)?;
     activate(&bytes, next)
 }
 
@@ -407,9 +358,14 @@ mod tests {
         (signer.verifying_key(), header(&raw, &signature))
     }
     fn fixture_document(version: u32) -> Vec<u8> {
-        let mut d: serde_json::Value = serde_json::from_slice(bundled()).unwrap();
-        d["version"] = serde_json::json!(version);
-        serde_json::to_vec(&d).unwrap()
+        let data = std::str::from_utf8(bundled()).unwrap();
+        let v = serde_json::from_str::<Version>(data).unwrap().version;
+        data.replacen(
+            &format!("\"version\": {v}"),
+            &format!("\"version\": {version}"),
+            1,
+        )
+        .into_bytes()
     }
     static TEST_DOC: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| fixture_document(7));
@@ -491,8 +447,9 @@ mod tests {
     }
 
     #[test]
-    fn recover_from_one_corrupt_copy_without_downgrading() {
+    fn single_transfer_installs_only_independent_files_and_survives_restart() {
         let (key, proof) = fixture(7, TEST_DOC.as_slice());
+        let m = unpack(&proof, &key).unwrap().0;
         let dir = std::env::temp_dir().join(format!(
             "batteryhub-library-{}-{}",
             std::process::id(),
@@ -501,24 +458,77 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        fs::create_dir(&dir).unwrap();
-        Cache::store(&dir, &proof, TEST_DOC.as_slice()).unwrap();
-        replace(&dir.join(COPIES[0]), b"corrupt").unwrap();
-        let c = Cache::read(&dir, &key).unwrap();
-        assert_eq!(c.document.as_deref(), Some(TEST_DOC.as_slice()));
-        let prior = fixture_document(5);
-        let old = prior.as_slice();
-        let (_, older) = fixture(5, old);
-        replace(&dir.join(COPIES[1]), &[older.as_slice(), old].concat()).unwrap();
-        let c = Cache::read(&dir, &key).unwrap();
-        assert!(c.document.is_none());
-        assert_eq!(c.floor.unwrap().version, 7);
-        replace(&dir.join(COPIES[1]), b"corrupt").unwrap();
-        replace(&dir.join(FLOOR), b"corrupt").unwrap();
-        assert!(Cache::read(&dir, &key).is_err());
-        for file in [FLOOR, COPIES[0], COPIES[1]] {
-            fs::remove_file(dir.join(file)).unwrap();
+        let mut calls = 0;
+        let (data, _) = download_document(&m, |_| {
+            calls += 1;
+            Ok(TEST_DOC.clone())
+        })
+        .unwrap();
+        assert_eq!(calls, 1);
+        Cache::default().store(&dir, &m, &proof, &data).unwrap();
+        let root = m.folder(&dir);
+        assert_eq!(fs::read_dir(root.join("rules")).unwrap().count(), m.count);
+        for name in ["library.bin", "library.mirror", "library.json"] {
+            assert!(!dir.join(name).exists() && !root.join(name).exists());
         }
-        fs::remove_dir(dir).unwrap();
+        assert_eq!(crate::library_files::source(&root).unwrap(), data);
+        replace(&dir.join("library.proof"), b"corrupt").unwrap();
+        let c = Cache::read(&dir, &key).unwrap();
+        assert_eq!(c.document(&dir).unwrap(), data);
+        // A noncanonical payload must not advance the version pointer.
+        let mut newer = fixture_document(8);
+        newer.push(b' ');
+        let (_, proof8) = fixture(8, &newer);
+        let m8 = unpack(&proof8, &key).unwrap().0;
+        assert!(c.store(&dir, &m8, &proof8, &newer).is_err());
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir).unwrap(),
+            data
+        );
+        let path = fs::read_dir(root.join("rules"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        replace(&path, b"{}").unwrap();
+        assert!(c.document(&dir).is_none());
+        assert_eq!(c.floor.as_ref().unwrap().version, 7);
+        c.store(&dir, &m, &proof, &data).unwrap();
+        assert_eq!(c.document(&dir).unwrap(), data);
+
+        let newer = fixture_document(8);
+        let (_, proof8) = fixture(8, &newer);
+        let m8 = unpack(&proof8, &key).unwrap().0;
+        c.store(&dir, &m8, &proof8, &newer).unwrap();
+        assert!(!root.exists());
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir).unwrap(),
+            newer
+        );
+        replace(&dir.join("library.proof"), b"corrupt").unwrap();
+        replace(&dir.join("library.version"), b"corrupt").unwrap();
+        assert!(Cache::read(&dir, &key).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn verified_legacy_cache_is_split_offline() {
+        let (key, proof) = fixture(7, &TEST_DOC);
+        let dir =
+            std::env::temp_dir().join(format!("batteryhub-migrate-{}", getrandom::u64().unwrap()));
+        replace(
+            &dir.join("library.mirror"),
+            &[proof.as_slice(), TEST_DOC.as_slice()].concat(),
+        )
+        .unwrap();
+        let c = Cache::read(&dir, &key).unwrap();
+        assert_eq!(c.document(&dir).as_deref(), Some(TEST_DOC.as_slice()));
+        assert!(!dir.join("library.mirror").exists());
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir).as_deref(),
+            Some(TEST_DOC.as_slice())
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

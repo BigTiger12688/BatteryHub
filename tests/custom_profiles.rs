@@ -117,7 +117,7 @@ fn personal_profile_roundtrip() {
         let storage = dir.join("BatteryHub-Rust");
         std::fs::remove_file(storage.join("profiles.json")).unwrap();
         std::fs::remove_file(storage.join("library-overrides.json")).unwrap();
-        std::fs::remove_file(storage.join("device-library.bin")).unwrap();
+        assert!(!storage.join("device-library.bin").exists());
         std::fs::remove_dir(storage).unwrap();
         std::fs::remove_dir(dir).unwrap();
         return;

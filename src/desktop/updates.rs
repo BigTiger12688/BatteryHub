@@ -25,6 +25,11 @@ impl Checks {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
         state.cache_error = library::load().err();
+        // The old startup accelerator duplicated all shipped rules on disk.
+        // Retire it only after a successful load, never from read-only CLI tools.
+        if state.cache_error.is_none() {
+            let _ = std::fs::remove_file(data_dir().join("device-library.bin"));
+        }
         state
     }
     pub fn view(&self) -> Value {
