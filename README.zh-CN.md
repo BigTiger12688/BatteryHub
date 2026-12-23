@@ -3,7 +3,7 @@
 
 <p align="center">
   鼠标移到 Windows 托盘，就能看到哪些蓝牙和 2.4 GHz 外设该充电了。<br>
-  BatteryHub 会学习每块电池的充放电规律。<a href="#-自动学习智能校准与电量分析"><strong>打开电量分析，看懂每次校准。</strong></a><br>
+  BatteryHub 会学习每块电池的充放电规律，<a href="#-自动学习智能校准与电量分析"><strong>解释电量变化</strong></a>，并<a href="#-提醒与续航"><strong>预估剩余可用时间</strong></a>。<br>
   <strong>型号没收录？导入社区配置，或自己添加设备，把配置分享给同款用户。</strong>
 </p>
 
@@ -85,6 +85,7 @@
 | 🧠 **自动学习** | BatteryHub 在本机学习每块电池的上报间隔、常见变化幅度和充放电速度。左右耳分别上报电量时，也能单独查看各自的规律。 |
 | 🎯 **智能校准** | 有匹配的电压曲线和有效读数时，结合电压估算电量。电压回升时等待后续读数确认，设备直接上报低电量时优先显示。 |
 | 🔍 **电量分析** | 并排查看原始电量、校准值和最终显示值。点开一条采样，就能看到当时的电压、充电状态和采用该读数的原因。 |
+| ⏳ **[预估可用时间](#-提醒与续航)** | 在「电量历史」查看按近期耗电速度还能用多久，以及充满一次预计能用多久。 |
 
 <p align="center">
   <a href="docs/analysis.png"><img src="docs/analysis.png" width="49%" alt="浅色电量分析，原始电量 65%，电压校准 70%，最终显示 65%，下方是自动学习结果"></a>
@@ -107,7 +108,8 @@
 - 🖱️ **悬停查看全部设备**　鼠标移到托盘图标上就能展开列表。已连接的设备排在前面，休眠和离线设备保留上次读数。
 - 🎧 **多电池分开显示**　部分耳机能同时查看左耳、右耳和充电盒的电量。猛玛 [LARK A2](docs/lark-a2.md) 的两支麦克风也各有读数。
 - 🔔 **三档低电提醒**　默认在 20%、10%、5% 提醒。可以让鼠标提前提醒，单独关闭耳机的低电通知，或设置充电目标。
-- 📈 **最长 30 天电量历史**　查看充电记录，对比两台设备的耗电曲线。积累足够数据后，还能估算剩余续航。
+- ⏳ **[预估可用时间](#-提醒与续航)**　根据实际放电记录估算剩余续航，可开启预计续航不足 8 小时提醒。
+- 📈 **最长 30 天电量历史**　查看充电记录，对比两台设备的耗电曲线。
 - 🔒 **本地记录，离线可用**　查看电量、历史和帮助都无需注册。软件与设备库独立更新，新增规则可以单独获取。
 
 ## 🖥️ 哪台设备最需要充电？
@@ -166,7 +168,11 @@
   <a href="docs/levels-dark.png"><img src="docs/levels-dark.png" width="49%" alt="深色低电提醒，三档阈值和通知样式"></a>
 </p>
 
-**一次充电能用多久？** 在「电量历史」切换 24 小时、7 天或 30 天，查看充电前后的变化，也可以添加另一台设备一起对比。
+**还剩 40%，够用一整天吗？** 假设耳机在过去 4 小时里从 60% 降到 40%，平均每小时消耗 5 个百分点。按这个速度，剩余电量预计还能用 **8 小时**。如果接下来开启降噪或调高音量，实际续航可能会缩短。
+
+在 **设置 → 本地历史** 中开启「记录电量变化」，就能在 **电量历史** 中查看「预计剩余」和「预计满电续航」。设备在线、未充电且近期有足够的连续放电记录时，才会显示剩余时间。也可以在 **设置 → 低电提醒** 中开启「预计续航不足 8 小时提醒」。
+
+切换 24 小时、7 天或 30 天，查看充电前后的变化，或添加另一台设备对比耗电曲线。
 
 <p align="center">
   <a href="docs/history.png"><img src="docs/history.png" width="49%" alt="浅色电量历史，24 小时耗电趋势与充电记录"></a>
@@ -195,8 +201,7 @@
 
 如果 BatteryHub 帮你少开了几个厂商软件，欢迎在 [GitHub](https://github.com/BigTiger12688/BatteryHub) 点亮 **Star**，让更多人发现它。
 
-<details>
-<summary>推荐给朋友或社区</summary>
+### 推荐给朋友或社区
 
 <p align="center" class="share-links">
   <strong>觉得 BatteryHub 好用？帮我们推荐给更多使用无线外设的朋友吧！</strong><br>
@@ -247,11 +252,9 @@
   <a href="https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fbigtiger12688.github.io%2FBatteryHub%2Fzh%2F%3Fshare%3Dtray" target="_blank" rel="noopener noreferrer" title="分享到 Facebook · 按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/Facebook-1764CB?style=flat&amp;logo=facebook&amp;logoColor=white" alt="分享到 Facebook"></a>
 </p>
 
-</details>
-
 <!-- github-badges:start -->
-<details>
-<summary>项目动态、构建状态与技术栈</summary>
+
+### 项目动态、构建状态与技术栈
 
 <p align="center">
   <a href="docs/devices.md" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/%E5%9E%8B%E5%8F%B7%E4%B8%8E%E7%89%88%E6%9C%AC-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="型号与版本 · 500+"></a>
@@ -280,7 +283,6 @@
   <a href="frontend/package.json" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/Motion-292929?style=flat" alt="Motion"></a>
 </p>
 
-</details>
 <!-- github-badges:end -->
 
 ## 🙏 致谢与许可

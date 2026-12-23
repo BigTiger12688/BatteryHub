@@ -3,7 +3,7 @@
 
 <p align="center">
   See which Bluetooth or 2.4 GHz device needs charging right from the Windows tray.<br>
-  BatteryHub learns how each battery charges and drains. <a href="#-battery-analysis-adaptive-learning-and-smart-calibration"><strong>See how it calculates each reading.</strong></a><br>
+  BatteryHub learns how each battery charges and drains. See <a href="#-battery-analysis-adaptive-learning-and-smart-calibration"><strong>why the level changed</strong></a> and <a href="#-alerts-and-battery-life"><strong>how much time you have left</strong></a>.<br>
   <strong>Can’t find your model? Import a community profile or create and share your own.</strong>
 </p>
 
@@ -85,6 +85,7 @@ Explore the [keyboard and mouse example](docs/custom-device.multi-report.json) o
 | 🧠 **Adaptive learning** | BatteryHub learns how often each battery reports, how much the reading usually changes and how fast it charges or drains. It keeps these patterns on your PC, tracking each earbud separately when both report their levels. |
 | 🎯 **Smart calibration** | When a matching curve and a valid voltage reading are available, BatteryHub can estimate the charge from voltage. It checks fresh samples before accepting a rebound and gives direct low readings priority. |
 | 🔍 **Battery analysis** | Compare the raw level, voltage estimate and displayed percentage side by side. Select a sample to see the voltage, charging status and why BatteryHub chose that reading. |
+| ⏳ **[Estimated runtime](#-alerts-and-battery-life)** | Open Battery history to see how long your device could last at its recent drain rate and how much runtime to expect from a full charge. |
 
 <p align="center">
   <a href="docs/screenshots-en/analysis.png"><img src="docs/screenshots-en/analysis.png" width="49%" alt="Battery analysis in light mode showing a raw level of 65%, a voltage estimate of 70%, a displayed level of 65% and learned patterns"></a>
@@ -107,7 +108,8 @@ The screenshots illustrate a voltage rebound from a [replay test](src/battery/sm
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
 - 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
 - 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
-- 📈 **Up to 30 days of history**　Review charging sessions, compare two devices and estimate remaining runtime from your discharge history.
+- ⏳ **[Estimated runtime](#-alerts-and-battery-life)**　See how much time you have left based on discharge history. Get an optional alert when runtime falls below eight hours.
+- 📈 **Up to 30 days of history**　Review charging sessions and compare discharge curves for two devices.
 - 🔒 **Works offline**　Monitor devices, check your history and read the guide without an account. The app and device library update independently.
 
 ## 🖥️ Which device needs charging?
@@ -166,7 +168,11 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
   <a href="docs/screenshots-en/levels-dark.png"><img src="docs/screenshots-en/levels-dark.png" width="49%" alt="Low battery settings in dark mode"></a>
 </p>
 
-**How long does a charge last?** Open Battery history to review 24 hours, 7 days or 30 days. Add a second device to compare their discharge curves.
+**Will 40% last through the workday?** Say your headphones dropped from 60% to 40% over the last four hours. At five percentage points per hour, that leaves about **eight hours** of listening. Turning on noise cancellation or raising the volume could shorten that estimate.
+
+Turn on **Record battery history** under **Settings → Local history**, then open **Battery history** to see **Estimated remaining** and **Full-charge runtime**. BatteryHub shows time remaining when the device is online, isn’t charging and has enough recent, continuous discharge data. For an earlier warning, turn on **Warn below 8 hours remaining** under **Settings → Low battery alert**.
+
+Switch between 24 hours, 7 days and 30 days to review charging sessions or add a second device to compare discharge curves.
 
 <p align="center">
   <a href="docs/screenshots-en/history.png"><img src="docs/screenshots-en/history.png" width="49%" alt="24-hour discharge curve and charging sessions"></a>
@@ -195,8 +201,7 @@ In Settings → Low battery alert, choose a threshold or Fully charged, then cli
 
 If BatteryHub saves you a trip to a vendor app, give it a **Star** on [GitHub](https://github.com/BigTiger12688/BatteryHub) to help others find it.
 
-<details>
-<summary>Recommend BatteryHub to a friend or community</summary>
+### Recommend BatteryHub to a friend or community
 
 <p align="center" class="share-links">
   <strong>Finding BatteryHub useful? Help us spread the word by sharing it with a friend!</strong><br>
@@ -247,11 +252,9 @@ If BatteryHub saves you a trip to a vendor app, give it a **Star** on [GitHub](h
   <a href="https://bigtiger12688.github.io/BatteryHub/en/share/baijiahao.html" target="_blank" rel="noopener noreferrer" title="Prepare a draft for Baijiahao · Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/Baijiahao-2256D7?style=flat&amp;logo=baidu&amp;logoColor=white" alt="Prepare a draft for Baijiahao"></a>
 </p>
 
-</details>
-
 <!-- github-badges:start -->
-<details>
-<summary>Project activity, build status and tech stack</summary>
+
+### Project activity, build status and tech stack
 
 <p align="center">
   <a href="docs/devices.en.md" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/models%20%26%20variants-500%2B-087e65?style=flat&amp;logo=bluetooth&amp;logoColor=white" alt="models & variants · 500+"></a>
@@ -280,7 +283,6 @@ If BatteryHub saves you a trip to a vendor app, give it a **Star** on [GitHub](h
   <a href="frontend/package.json" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/Motion-292929?style=flat" alt="Motion"></a>
 </p>
 
-</details>
 <!-- github-badges:end -->
 
 ## 🙏 Credits and license
