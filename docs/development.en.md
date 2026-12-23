@@ -71,6 +71,21 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 See the [device library calibration reference](../device-library/POWER.md). Tables originate from existing drivers and reference implementations. Hardware verification is still required for specific devices.
 
+## Editing and verifying a device rule
+
+In **Device library**, choose **Edit** and expand the battery report. Export a copy first and record readings during normal use, charging and disconnection. Changes apply to the selected rule and can be reset. Check the hardware ID, interface and outgoing bytes before importing a shared file. Different firmware can share a VID/PID.
+
+| What to check | Where to look |
+| --- | --- |
+| Interface and reply format | Compare usage page, usage, interface number, report length and report ID. Simple queries and reply layouts live in the same file under `templates`. |
+| Handshakes and dynamic requests | In `config.flows`, steps start at zero. Conditions can refer to earlier replies. Each `copy` entry gives the source step, reply offset, destination offset and byte count. Skipped steps retain an empty slot. [Multi-step HID example](../device-library/rules/2DC8-6012.json) |
+| Negotiation and fallback | The [audio example](../device-library/rules/sony.json) picks the first matching reply length. Device capabilities take priority over the fallback order. The runtime fills in `XX` in the editor. |
+| Multiple batteries | `fields` defines offsets, masks, conversions and charging conditions. Audio codecs convert left, right and case readings into three pairs of level and charging bytes. Missing values use 255. These offsets refer to the decoded report and can differ from raw USB offsets. |
+
+The app ships each [device file](../device-library/rules/) separately. Windows battery providers can supply readings without a device query. Rust handles hardware access, transport, framing, validation and rule execution. A new transport or frame encoding may require a new runtime capability.
+
+Run `cargo test --locked --lib individual_files_import_without_a_protocol_directory` to check that every file exports and imports. On the actual hardware, check that the query works, the charging state changes on cable removal and the last reading survives disconnection.
+
 ## Driver index
 
 The four tables below cover **143 driver source files** in the [pinned upstream revision](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). Each row lists the upstream filename, the Rust file path relative to the repository root, the porting status and the scope of the implementation. Compatibility also depends on the production batch, interface and firmware.

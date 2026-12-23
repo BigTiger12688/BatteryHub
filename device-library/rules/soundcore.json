@@ -180,7 +180,15 @@
               "3330",
               "3388",
               "3876"
-            ]
+            ],
+            "reading": {
+              "identity": 0,
+              "levels": 1,
+              "charging": 2,
+              "fallback": 3,
+              "passive": 4,
+              "commandAt": 6
+            }
           }
         }
       }

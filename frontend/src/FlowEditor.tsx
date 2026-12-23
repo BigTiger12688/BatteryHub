@@ -50,9 +50,21 @@ type Step = {
   onlyIf: Test[]
   skipIf: Test[]
 }
+type Branch = {
+  minBytes: number
+  capabilities: number | null
+  query: number
+  variants: [number, number | null][]
+  preferPair: boolean
+}
+type AudioPlan = {
+  codec: string
+  negotiation?: { probe:number; budgetMs:number; branches:Branch[] }
+  reading?: { identity:number; levels:number; charging:number; fallback:number; passive:number; commandAt:number }
+}
 export type Flow = {
   kind?:string
-  system?: {transport:string; product?:number[]; serial?:number[]; services?:string[]; audio?:{codec:string}; usages?:number[][]}
+  system?: {transport:string; product?:number[]; serial?:number[]; services?:string[]; audio?:AudioPlan; usages?:number[][]}
   pages?:number[]
   aliases?:[string,string][]
   minInterval?:number
@@ -106,6 +118,51 @@ function Filters({ name, tests, slots, change }: {name:string;tests:Test[];slots
   </details>
 }
 
+function AudioRoutes({plan, steps, change}:{plan:AudioPlan;steps:Step[];change:(plan:AudioPlan)=>void}) {
+  const {negotiation,reading} = plan
+  if (!reading && !negotiation) return null
+  const last = steps.length - 1
+  return <details className="rounded-xl bg-surface p-3">
+    <summary className="cursor-pointer font-medium text-sm">{t("匹配条件")} · {plan.codec.toUpperCase()}</summary>
+    {negotiation && <>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <NumberBox label={"TX # → RX"} n={negotiation.probe} max={last}
+          set={probe=>change({...plan,negotiation:{...negotiation,probe}})}/>
+        <NumberBox label={t("响应超时")+" · ms"} n={negotiation.budgetMs} min={1} max={11000}
+          set={budgetMs=>change({...plan,negotiation:{...negotiation,budgetMs}})}/>
+      </div>
+      {negotiation.branches.map((b,i)=>{
+        const set = (patch:Partial<Branch>)=>change({...plan,negotiation:{...negotiation,branches:replace(negotiation.branches,i,patch)}})
+        const variant=(j:number,x:[number,number|null])=>set({variants:b.variants.map((v,k)=>k===j?x:v)})
+        return <div className="grid gap-2 border-t border-separator mt-3 pt-3" key={i}>
+          <div className="grid grid-cols-3 gap-2">
+            <NumberBox label={"RX #"+negotiation.probe+" ≥ B"} n={b.minBytes}
+              min={i+1<negotiation.branches.length?negotiation.branches[i+1].minBytes+1:0}
+              max={i?negotiation.branches[i-1].minBytes-1:8192} set={minBytes=>set({minBytes})}/>
+            {b.capabilities!=null && <NumberBox label="→ CAP #" n={b.capabilities} max={last} set={capabilities=>set({capabilities})}/>}
+            <NumberBox label={"→ "+t("电量报告")+" #"} n={b.query} max={last} set={query=>set({query})}/>
+          </div>
+          <div dir="ltr" className="text-xs text-muted font-mono">TX #{b.query} · {steps[b.query]?.request?.length ? hex(steps[b.query].request[0]):"??"} XX</div>
+          {b.variants.map(([tx,box],j)=><div key={j} className="flex items-end gap-2">
+            <NumberBox label={"XX · "+t("电池")} n={tx} set={n=>variant(j,[n,box])}/>
+            <label className="flex gap-1 items-center mb-2 text-xs"><input type="checkbox" checked={box!=null} onChange={e=>variant(j,[tx,e.target.checked?0:null])}/>{t("充电盒")}</label>
+            {box!=null && <NumberBox label={"XX · "+t("充电盒")} n={box} set={n=>variant(j,[tx,n])}/>}
+            <Button size="sm" type="button" variant="ghost" isIconOnly aria-label={t("删除")} isDisabled={b.variants.length===1}
+              onPress={()=>set({variants:b.variants.filter((_,k)=>k!==j)})}><Trash2 size={14}/></Button>
+          </div>)}
+          <Button type="button" variant="secondary" size="sm" isDisabled={b.variants.length>=16}
+            onPress={()=>set({variants:[...b.variants,[0,null]]})}><Plus size={14}/>{t("添加")}</Button>
+        </div>
+      })}
+    </>}
+    {reading && <div className="grid grid-cols-2 gap-2 mt-3">
+      {(["identity","levels","charging","fallback","passive","commandAt"] as const).map((key,i)=>
+        <NumberBox key={key} label={["ID #",t("电池")+" #",t("充电中")+" #","↳ #","RX #","ID · "+t("字节位置")][i]}
+          n={reading[key]} max={key==="commandAt"?1023:last} set={v=>change({...plan,reading:{...reading,[key]:v}})}/>)}
+    </div>}
+  </details>
+}
+
 export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>void}) {
   return flows.map((flow,i) => {
     const sys = flow.system
@@ -122,14 +179,17 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
           {[sys.product?.map(x=>hex(x,4)).join(":"),sys.serial?.[0] && sys.serial[0]+" baud",sys.audio?.codec].filter(Boolean).join(" · ")}
           {sys.services?.map(id=><span key={id}>{id.toUpperCase()}</span>)}
           {sys.usages?.map(row=><span key={row.join(":")}>{row.map(x=>hex(x,4)).join(":")}</span>)}
-          {audio && <span>RX #0 · {(flow.kind==="speaker"?[t("电池")]:["L","R","Case"]).map((v,i)=>v+" ["+2*i+":%, "+(2*i+1)+":"+t("充电中")+"]").join(" · ")}</span>}
+          {audio && <span>RX #0 · {(flow.kind==="speaker"?[t("电池")]:["L","R",t("充电盒")]).map((v,i)=>v+" ["+2*i+":%, "+(2*i+1)+":"+t("充电中")+"]").join(" · ")}</span>}
         </div>}
+        {sys?.audio && <AudioRoutes plan={sys.audio} steps={flow.steps} change={audio=>patch({system:{...sys,audio}})}/>}
         {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={flow.minInterval||1} max={3600} set={interval=>patch({interval})}/>}
         {flow.steps.map((s,j)=>{
           const set=(v:Partial<Step>)=>patch({steps:replace(flow.steps,j,v)})
+          const variant = sys?.audio?.negotiation?.branches.some(b=>b.query===j)
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
-            {s.request.length>0 && <ByteInput fixed={!sys || !!sys.serial || sys.transport==="gatt"} value={s.request} change={request=>set({request})}/>}
+            {variant && <div className="flex items-end gap-2"><ByteInput key="command" fixed={false} value={s.request.slice(0,1)} change={([v])=>set({request:[v,s.request[1]]})}/><span className="font-mono p-2">XX</span></div>}
+            {!variant && s.request.length>0 && <ByteInput fixed={!sys || !!sys.serial || sys.transport==="gatt"} value={s.request} change={request=>set({request})}/>}
             {(["enter","leave"] as const).map((key,n)=>s[key]?.length?<div className="grid gap-1 text-xs" key={key}><span>{n===0?"↳":"↲"} {key.toUpperCase()}</span><ByteInput value={s[key]!} change={v=>set({[key]:v})}/></div>:null)}
             {!!s.waits?.length && <div className="grid grid-cols-3 gap-2">{s.waits.map((v,k)=><NumberBox key={k} label={"RX "+(k+1)+" · ms"} n={v} max={1000} set={n=>set({waits:s.waits!.map((old,i)=>i===k?n:old)})}/>)}</div>}
             {s.sequence && <div className="grid grid-cols-3 gap-2">{s.sequence.map((v,k)=><NumberBox key={k} label={"SEQ · "+[t("字节位置"),"OR",t("掩码")][k]} n={v} min={k===0&&v!==0?1:0} max={k===0?s.request.length-1:65535} set={n=>set({sequence:s.sequence!.map((old,i)=>i===k?n:old)})}/>)}</div>}

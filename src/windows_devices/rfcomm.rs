@@ -283,65 +283,64 @@ impl Socket {
             self.receive(end)?;
         }
     }
-    fn negotiated(&mut self, single: bool, src: &Source, steps: &[Command]) -> Option<Parts> {
-        let a = src.audio.as_ref()?;
-        self.deadline = self.until((*src.values.get(1)?).into());
-        let size = *src.values.first()? as usize;
-        let v2 = self
-            .ask(steps.first()?, None)
-            .is_some_and(|p| p.len() >= size);
-        let cmd = steps.get(if v2 { 2 } else { 3 })?;
-        let mut types = a.variants.get(usize::from(!v2))?.clone();
-        if v2 {
-            if let Some(caps) = self
-                .ask(steps.get(1)?, None)
-                .and_then(|v| codec::sony_caps(&v))
-            {
-                types = caps
-            } else if !single {
-                types.sort_by_key(|v| v.1.is_none());
-            }
-        }
-        for (ty, case) in types {
-            if let Some(mut result) = self
-                .ask(cmd, Some(ty))
-                .and_then(|p| codec::sony_battery(&p))
-            {
-                if let Some(level) = case
-                    .and_then(|c| self.ask(cmd, Some(c)))
-                    .and_then(|p| codec::sony_battery(&p))
-                {
-                    result.levels[2] = level.levels[2];
-                }
-                return Some(result);
-            }
-        }
-        None
-    }
     fn scaled(&mut self, name: &str, src: &Source, steps: &[Command]) -> Option<Parts> {
+        let plan = src.audio.as_ref()?.reading.as_ref()?;
         let mut ask = |i: usize| {
             let (q, ms, _) = steps.get(i)?;
-            let id = *q.get(6)?;
+            let id = *q.get(plan.command_at)?;
             self.query(q, *ms, |d| codec::soundcore_body(d, id))
         };
         let mut scale = codec::Scale::configured(name, src.audio.as_ref()?);
-        if let Some(id) = ask(0) {
+        if let Some(id) = ask(plan.identity) {
             scale.identify(&id)
         }
-        if let Some(levels) = ask(1)
-            && let Some(result) = scale.decode(&levels, &ask(2).unwrap_or_default())
+        if let Some(levels) = ask(plan.levels)
+            && let Some(result) = scale.decode(&levels, &ask(plan.charging).unwrap_or_default())
         {
             return Some(result);
         }
-        scale.state(&ask(3)?)
+        scale.state(&ask(plan.fallback)?)
     }
 }
 type Command = (Vec<u8>, u64, u64);
+fn negotiated(
+    single: bool,
+    plan: &system::Negotiation,
+    mut ask: impl FnMut(usize, Option<u8>) -> Option<Vec<u8>>,
+) -> Option<Parts> {
+    let size = ask(plan.probe, None).map_or(0, |p| p.len());
+    let branch = plan.branches.iter().find(|b| size >= b.min_bytes)?;
+    let types = branch
+        .capabilities
+        .and_then(|i| ask(i, None))
+        .and_then(|v| codec::sony_caps(&v))
+        .unwrap_or_else(|| {
+            let mut variants = branch.variants.clone();
+            if branch.prefer_pair && !single {
+                variants.sort_by_key(|v| v.1.is_none());
+            }
+            variants
+        });
+    for (ty, case) in types {
+        if let Some(mut result) = ask(branch.query, Some(ty)).and_then(|p| codec::sony_battery(&p))
+        {
+            if let Some(level) = case
+                .and_then(|c| ask(branch.query, Some(c)))
+                .and_then(|p| codec::sony_battery(&p))
+            {
+                result.levels[2] = level.levels[2];
+            }
+            return Some(result);
+        }
+    }
+    None
+}
 pub fn read(address: u64, model: Model) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(11);
-    let src = system::source(&model.id)?;
+    let flow = system::routes(&model.id).into_iter().next()?;
+    let src = flow.source()?;
     let a = src.audio.as_ref()?;
-    let steps = system::commands(&model.id)?;
+    let steps = flow.commands()?;
     let (q, ms, _) = steps.first()?;
     match model.transport.as_str() {
         "accessory" => return super::aap::read(address, model.product?, &steps),
@@ -364,12 +363,16 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
             "crc32" => socket.query(q, *ms, codec::moto),
             "tlv" => socket.query(q, *ms, codec::huawei),
             "modbus" => socket.query(q, *ms, codec::nothing),
-            "mdr" => socket.negotiated(model.single, &src, &steps),
+            "mdr" => {
+                let plan = a.negotiation.as_ref()?;
+                socket.deadline = socket.until(plan.budget_ms.into());
+                negotiated(model.single, plan, |i, v| socket.ask(steps.get(i)?, v))
+            }
             "scaled" if service.first() == Some(&id) => {
-                let (req, timeout, _) = steps.get(4)?;
+                let (req, timeout, _) = steps.get(a.reading.as_ref()?.passive)?;
                 socket.query(req, *timeout, |p| codec::stream(p).battery)
             }
-            "scaled" => socket.scaled(&model.name, &src, &steps),
+            "scaled" => socket.scaled(&model.name, src, &steps),
             "fastPairGatt" => {
                 let le = socket.query(q, *ms, |bytes| {
                     let info = codec::stream(bytes);
@@ -385,6 +388,38 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn negotiation_follows_profile_branch_and_capabilities() {
+        let mut plan = system::source("sony")
+            .unwrap()
+            .audio
+            .unwrap()
+            .negotiation
+            .unwrap();
+        let run = |plan: &system::Negotiation, size: usize| {
+            let mut calls = Vec::new();
+            let parts = negotiated(false, plan, |i, v| {
+                calls.push((i, v));
+                match (i, v) {
+                    (0, _) => Some(vec![0; size]),
+                    (1, _) => Some(vec![7, 0, 2, 0x29, 0, 0x2a, 0]),
+                    (_, Some(0)) => Some(vec![0x11, 0, 67, 0]),
+                    (_, Some(9)) => Some(vec![0x23, 9, 44, 1, 81, 0]),
+                    (_, Some(10)) => Some(vec![0x23, 10, 90, 0]),
+                    _ => None,
+                }
+            })
+            .unwrap();
+            (calls, parts)
+        };
+        let (calls, p) = run(&plan, 8);
+        assert_eq!(calls, [(0, None), (1, None), (2, Some(9)), (2, Some(10))]);
+        assert_eq!(p.levels.map(|v| v.unwrap().percent), [44, 81, 90]);
+        assert_eq!(run(&plan, 7).0, [(0, None), (3, Some(0))]);
+        plan.branches[0].min_bytes = 10;
+        plan.branches[1].query = 2;
+        assert_eq!(run(&plan, 8).0, [(0, None), (2, Some(0))]);
+    }
     #[test]
     fn configured_selection_and_channels() {
         let mut g = Group::default();

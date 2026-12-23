@@ -86,7 +86,6 @@
             "linkbuds",
             "ult wear"
           ],
-          "values": [8,4000],
           "audio": {
             "rank": 2,
             "codec": "mdr",
@@ -98,29 +97,43 @@
               "wh-",
               "ult"
             ],
-            "variants": [
-              [
-                [
-                  0,
-                  null
-                ],
-                [
-                  8,
-                  null
-                ],
-                [1,10],
-                [9,10]
-              ],
-              [
-                [
-                  0,
-                  null
-                ],
-                [1,10]
-              ]
-            ],
             "allowAudio": true,
-            "matchServices": [0,1]
+            "matchServices": [0,1],
+            "negotiation": {
+              "probe": 0,
+              "budgetMs": 4000,
+              "branches": [
+                {
+                  "minBytes": 8,
+                  "capabilities": 1,
+                  "query": 2,
+                  "variants": [
+                    [
+                      0,
+                      null
+                    ],
+                    [
+                      8,
+                      null
+                    ],
+                    [1,10],
+                    [9,10]
+                  ],
+                  "preferPair": true
+                },
+                {
+                  "minBytes": 0,
+                  "query": 3,
+                  "variants": [
+                    [
+                      0,
+                      null
+                    ],
+                    [1,10]
+                  ]
+                }
+              ]
+            }
           }
         }
       }

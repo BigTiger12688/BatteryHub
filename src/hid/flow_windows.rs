@@ -27,7 +27,8 @@ pub(crate) struct Audio {
     pub needs_product: bool,
     pub vendor_tags: Vec<String>,
     pub single: Vec<String>,
-    pub variants: Vec<Vec<(u8, Option<u8>)>>,
+    pub negotiation: Option<Negotiation>,
+    pub reading: Option<ReadPlan>,
     pub allow_audio: bool,
     pub exact: bool,
     pub all_names: Vec<Vec<String>>,
@@ -41,6 +42,58 @@ pub(crate) struct Audio {
     pub dual: Vec<String>,
     pub must_contain: String,
     pub legacy: Option<usize>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Negotiation {
+    pub probe: usize,
+    pub budget_ms: u32,
+    pub branches: Vec<Branch>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Branch {
+    pub min_bytes: usize,
+    pub capabilities: Option<usize>,
+    pub query: usize,
+    pub variants: Vec<(u8, Option<u8>)>,
+    #[serde(default)]
+    pub prefer_pair: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct ReadPlan {
+    pub identity: usize,
+    pub levels: usize,
+    pub charging: usize,
+    pub fallback: usize,
+    pub passive: usize,
+    pub command_at: usize,
+}
+impl Audio {
+    pub(super) fn valid(&self, steps: &[Step]) -> bool {
+        let pair = |i: usize| steps.get(i).is_some_and(|s| s.request.len() == 2);
+        self.negotiation.as_ref().is_none_or(|plan| {
+            (1..=11000).contains(&plan.budget_ms)
+                && pair(plan.probe)
+                && (1..=8).contains(&plan.branches.len())
+                && plan
+                    .branches
+                    .windows(2)
+                    .all(|x| x[0].min_bytes > x[1].min_bytes)
+                && plan.branches.iter().all(|b| {
+                    b.min_bytes <= 8192
+                        && pair(b.query)
+                        && b.capabilities.is_none_or(pair)
+                        && (1..=16).contains(&b.variants.len())
+                })
+        }) && self.reading.as_ref().is_none_or(|r| {
+            [r.identity, r.levels, r.charging, r.fallback]
+                .iter()
+                .all(|&i| steps.get(i).is_some_and(|s| s.request.len() > r.command_at))
+                && steps.get(r.passive).is_some_and(|s| s.request.is_empty())
+        })
+    }
 }
 pub(crate) fn find_audio<T>(mut test: impl FnMut(&String, &Source) -> Option<T>) -> Option<T> {
     let db = engine::snapshot();
@@ -59,13 +112,17 @@ pub(crate) fn vendor_tags() -> Vec<(String, Vec<String>)> {
     });
     out
 }
+#[cfg(test)]
 pub(crate) fn commands(id: &str) -> Option<Vec<(Vec<u8>, u64, u64)>> {
-    routes(id)
-        .first()?
-        .steps
-        .iter()
-        .map(|s| Some((s.build(&[])?, s.timeout.into(), s.delay.into())))
-        .collect()
+    routes(id).first()?.commands()
+}
+impl Flow {
+    pub(crate) fn commands(&self) -> Option<Vec<(Vec<u8>, u64, u64)>> {
+        self.steps
+            .iter()
+            .map(|s| Some((s.build(&[])?, s.timeout.into(), s.delay.into())))
+            .collect()
+    }
 }
 pub(crate) fn routes(id: &str) -> Vec<Flow> {
     engine::config(id).flows

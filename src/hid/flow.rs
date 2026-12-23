@@ -1029,6 +1029,10 @@ impl Flow {
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
+            && self
+                .source()
+                .and_then(|s| s.audio.as_ref())
+                .is_none_or(|a| a.valid(&self.steps))
             && self.bus.as_ref().map_or_else(
                 || self.steps.iter().all(|s| s.op != Op::Property),
                 |b| b.valid(&self.steps),
@@ -1054,6 +1058,17 @@ impl Flow {
     pub fn compatible(&self, base: &Self) -> bool {
         let mut copy = self.clone();
         copy.fields.clone_from(&base.fields);
+        if let (Some(audio), Some(original)) = (
+            copy.system.as_mut().and_then(|s| s.audio.as_mut()),
+            base.source().and_then(|s| s.audio.as_ref()),
+        ) {
+            if audio.negotiation.is_some() && original.negotiation.is_some() {
+                audio.negotiation.clone_from(&original.negotiation);
+            }
+            if audio.reading.is_some() && original.reading.is_some() {
+                audio.reading.clone_from(&original.reading);
+            }
+        }
         if self.interval.is_some() && base.interval.is_some() {
             copy.interval = base.interval;
         }
