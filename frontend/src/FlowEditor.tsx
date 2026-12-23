@@ -16,6 +16,8 @@ type Field = {
   voltage?:number[] | null
   levels?:number[]
   divisor?:number[] | null
+  curve?:number[][]
+  mvSteps?:number[][]
   word?:boolean
   offline?: boolean
   chargeAlways?: boolean
@@ -34,6 +36,10 @@ type Step = {
   reads?:number | null
   discard?:number
   attempts: number
+  waits?:number[]
+  enter?:number[]
+  leave?:number[]
+  sequence?:number[]
   alternate?:number[]
   retryQuery?:[number,number[]]
   retryDelay?:number
@@ -111,6 +117,9 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
             {s.request.length>0 && <ByteInput value={s.request} change={request=>set({request})}/>}
+            {(["enter","leave"] as const).map((key,n)=>s[key]?.length?<div className="grid gap-1 text-xs" key={key}><span>{n===0?"↳":"↲"} {key.toUpperCase()}</span><ByteInput value={s[key]!} change={v=>set({[key]:v})}/></div>:null)}
+            {!!s.waits?.length && <div className="grid grid-cols-3 gap-2">{s.waits.map((v,k)=><NumberBox key={k} label={"RX "+(k+1)+" · ms"} n={v} max={1000} set={n=>set({waits:s.waits!.map((old,i)=>i===k?n:old)})}/>)}</div>}
+            {s.sequence && <div className="grid grid-cols-3 gap-2">{s.sequence.map((v,k)=><NumberBox key={k} label={"SEQ · "+[t("字节位置"),"OR",t("掩码")][k]} n={v} min={k===0?1:0} max={k===0?s.request.length-1:65535} set={n=>set({sequence:s.sequence!.map((old,i)=>i===k?n:old)})}/>)}</div>}
             {!!s.alternate?.length && <><span className="text-xs">↳ 2</span><ByteInput value={s.alternate} change={alternate=>set({alternate})}/></>}
             {s.retryQuery && <><span className="text-xs">↳ × {s.retryQuery[0]+1}</span><ByteInput value={s.retryQuery[1]} change={request=>set({retryQuery:[s.retryQuery![0],request]})}/></>}
             {s.retryDelay!=null && s.retryDelay>0 && <NumberBox label={"↻ · ms"} max={1000} n={s.retryDelay} set={retryDelay=>set({retryDelay})}/>}
@@ -175,6 +184,14 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
               {f.voltage && <div className="grid grid-cols-3 gap-2">
                 {f.voltage.map((v,k)=><NumberBox key={k} label={["mV · #","mV · MSB","mV · LSB"][k]} n={v} max={k===0?flow.steps.length-1:1023} set={n=>set({voltage:f.voltage!.map((old,i)=>i===k?n:old)})}/>)}
               </div>}
+              {(["curve","mvSteps"] as const).map(key=>f[key]?.length?<details key={key}>
+                <summary className="cursor-pointer text-sm">mV → % · {f[key]!.length}</summary>
+                {f[key]!.map((row,k)=><div key={k} className="grid grid-cols-2 gap-2 mt-1">
+                  {row.map((v,h)=><NumberBox key={h} label={h===0?"mV":"%"} n={v} min={h===0&&k>0?f[key]![k-1][0]+1:0}
+                    max={h===0?(k+1<f[key]!.length?f[key]![k+1][0]-1:65535):100}
+                    set={n=>set({[key]:f[key]!.map((old,i)=>i===k?old.map((x,j)=>h===j?n:x):old)})}/>)}
+                </div>)}
+              </details>:null)}
               {!!f.levels?.length && <details>
                 <summary className="cursor-pointer text-sm">{t("原始电量")} → % · {f.levels.length}</summary>
                 <div className="grid grid-cols-4 gap-2 pt-2">

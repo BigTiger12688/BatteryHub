@@ -62,10 +62,10 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 | **HyperX** | 20 | Cloud Alpha 2 Wireless, Cloud Alpha Wireless, Cloud Core Wireless, Cloud Flight, Cloud Flight for PS, Cloud Flight S, Cloud II Core Wireless, Cloud II Wireless, Cloud III S Wireless, Cloud III Wireless, Cloud Stinger 2 Wireless, Cloud Stinger 3 Wireless, Cloud Stinger Core Wireless, Cloud Stinger Core Wireless DTS, Pulsefire Dart, Pulsefire Haste 2 Core Wireless, Pulsefire Haste 2 Mini, Pulsefire Haste 2 Wireless, Pulsefire Haste Wireless, Pulsefire Saga Pro | [flow](../src/hid/flow.rs) |
 | **Inphic** | 2 | IN10 MAX, IN10R MAX | [shared](../src/hid/shared.rs) |
 | **IO** | 1 | Nova SE | [shared](../src/hid/shared.rs) |
-| **JBL** | 14 | Quantum 350, Quantum 360, Quantum 520, Quantum 520X, Quantum 600, Quantum 610, Quantum 650, Quantum 650X, Quantum 800, Quantum 810, Quantum 850, Quantum 910, Quantum 950, Quantum 950X | [jabra_jbl](../src/hid/vendor/jabra_jbl.rs) |
+| **JBL** | 14 | Quantum 350, Quantum 360, Quantum 520, Quantum 520X, Quantum 600, Quantum 610, Quantum 650, Quantum 650X, Quantum 800, Quantum 810, Quantum 850, Quantum 910, Quantum 950, Quantum 950X | [flow](../src/hid/flow.rs) |
 | **Keychron** | 19 | BM25, G6 HE 8K, K5 Max, K8 Max, M1, M2, M2 mini, M3, M3 4K, M3 mini, M3 mini 4K, M4 4K, M5, M6, M6 4K, M7, Nape Pro, Q10 Max, Q6 Ultra 8K | [keychron](../src/hid/keychron.rs) |
 | **LAMZU** | 13 | Atlantis Mini, Atlantis OG Champion, Inca, Maya, Maya M, Maya X, Maya X V2, Orcus, Paro, Tachi, Tachi Lite, Thorn, Thorn V2 | [mice](../src/hid/mice.rs) |
-| **Logitech** | 6 | G PRO X 2 LIGHTSPEED, G321 LIGHTSPEED, G325 LIGHTSPEED, G435, G522 LIGHTSPEED, G735 | [headsets](../src/hid/headsets.rs) · [g435](../src/hid/sound_pad/g435.rs) |
+| **Logitech** | 6 | G PRO X 2 LIGHTSPEED, G321 LIGHTSPEED, G325 LIGHTSPEED, G435, G522 LIGHTSPEED, G735 | [headsets](../src/hid/headsets.rs) · [flow](../src/hid/flow.rs) |
 | **MACHENIKE** | 2 | L7, L9 X1 | [shared](../src/hid/shared.rs) |
 | **MAONO** | 1 | PD200W | [flow](../src/hid/flow.rs) |
 | **MCHOSE** | 29 | A5 Pro / Pro Max, A5 Ultra, G3 V2, G7 (`A8A5:2255`), G75 Pro, G75 V2, G87, G87 V2, G98, G98 Pro, G98 V2, GX87, GX87 V2, K87, K87 V3, K99, K99 V2, KX75, Mix 87-III, UT98, V9 PRO, V9 Pro 2, V9 Turbo, V9 Turbo+, X75, X75 V2, X9, Z75, Z75S | [shared](../src/hid/shared.rs) · [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [flow](../src/hid/flow.rs) · [special](../src/hid/special.rs) · [flow](../src/hid/flow.rs) |
@@ -86,7 +86,7 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 | **Royal Kludge (RK)** | 2 | M3, MG6 Pro | [shared](../src/hid/shared.rs) · [special](../src/hid/special.rs) |
 | **Scyrox** | 1 | V12M | [special](../src/hid/special.rs) |
 | **Solakaka** | 1 | SM809 Pro | [gaming](../src/hid/gaming.rs) |
-| **Sony** | 10 | DualSense, DualSense Edge, DualShock 4, Gold Wireless, INZONE Buds, INZONE H5, INZONE H9 II, Platinum Wireless, PULSE 3D, PULSE Explore | [headsets](../src/hid/headsets.rs) · [playstation](../src/hid/flow.rs) · [sony](../src/hid/sound_pad/sony.rs) |
+| **Sony** | 10 | DualSense, DualSense Edge, DualShock 4, Gold Wireless, INZONE Buds, INZONE H5, INZONE H9 II, Platinum Wireless, PULSE 3D, PULSE Explore | [headsets](../src/hid/headsets.rs) · [playstation](../src/hid/flow.rs) · [flow](../src/hid/flow.rs) |
 | **Sprime** | 1 | PM1 | [special](../src/hid/special.rs) |
 | **SteelSeries** | 25 | Aerox 3 Wireless, Aerox 3 Wireless CS2 Dragon Lore, Aerox 3 Wireless Gen 2, Aerox 5 Wireless, Aerox 5 Wireless Destiny 2, Aerox 5 Wireless Diablo IV, Aerox 9 Wireless, Arctis 1 Wireless, Arctis 7, Arctis 7+, Arctis 9, Arctis GameBuds, Arctis GameBuds X, Arctis Nova 3P Wireless, Arctis Nova 5, Arctis Nova 7, Arctis Nova Elite, Arctis Nova Pro Omni, Arctis Nova Pro Wireless, Arctis Pro Wireless, Prime Mini Wireless, Prime Wireless, Rival 3 Wireless, Rival 3 Wireless Gen 2, Rival 650 Wireless | [vendor](../src/hid/vendor.rs) |
 | **Thunderobot** | 1 | ML903 | [mice](../src/hid/mice.rs) |

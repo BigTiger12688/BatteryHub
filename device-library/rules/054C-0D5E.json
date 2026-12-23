@@ -3,6 +3,53 @@
   "id": "054C:0D5E",
   "name": "Sony PULSE 3D",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "sony:pulse3d",
+        "name": "Sony PULSE 3D",
+        "kind": "headset",
+        "page": 65281,
+        "usages": [32],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,176,176,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "when": [
+              [0,3,0,100,255]
+            ]
+          },
+          {
+            "from": [0,3],
+            "scale": 0,
+            "unknown": true,
+            "charging": [
+              [0,3,128,128,255]
+            ]
+          }
+        ],
+        "grace": 3600,
+        "listen": true,
+        "listenMs": 0,
+        "initialInput": 176,
+        "retainLevel": true,
+        "connectedIf": [
+          [0,4,8,8,8]
+        ],
+        "sizes": [
+          [0,8,1024]
+        ]
+      }
+    ]
   }
 }

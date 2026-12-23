@@ -39,15 +39,15 @@
 | Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 分别读取 HyperSpeed 的键盘和鼠标槽位。[flow.rs](flow.rs) 仅在查询耳机时启用转发，读取结束时关闭。 |
 | HyperX | Cloud II / III、III S、Stinger Core、Flight、Alpha、Pulsefire Haste、Dart 等的部分版本 | [flow.rs](flow.rs) 区分 HP 和 Kingston 型号。0951:1718 先在同一控制通道预读，03F0:0D93 首次识别后等待 15 秒再开始查询，连续失败时延长间隔。 |
 | Corsair | 部分 VOID 耳机和使用 Bragi 协议的 Slipstream 接收器 | [flow.rs](flow.rs) 可分开读取接收器中的多个子设备。 |
-| Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E | [jabra_jbl.rs](vendor/jabra_jbl.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。排除 DECT 基站。 |
-| JBL | Quantum 350、360、520、600、610、650、800、810、850、910、950 及部分 X 版 | [jabra_jbl.rs](vendor/jabra_jbl.rs) 区分 HIDv1、FF12 特征报告，部分型号仅上报电量。 |
+| Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E | [flow.rs](flow.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。排除 DECT 基站。 |
+| JBL | Quantum 350、360、520、600、610、650、800、810、850、910、950 及部分 X 版 | [flow.rs](flow.rs) 区分 HIDv1、FF12 特征报告，部分型号仅上报电量。 |
 | ASUS ROG / TUF | 部分 Azoth、Falchion、Strix Scope、Harpe、Keris、Gladius、Pelta、Delta II、Cetra Open 等 | [rog.rs](vendor/rog.rs) 按接口、报告编号及型号区分读数位置。Omni 接收器先查询配对表，空通道不显示设备。 |
 | Cooler Master / NZXT / Akko / AJAZZ / MCHOSE | MM712、MM731、Lift Elite、V9 Dash Pro、Dash V9 Ultra、AK992、G3 V2 | [flow.rs](flow.rs) 按 VID、PID 和接口匹配。Lift Elite 同时解析毫伏值，G3 V2 的接收器和线缆共用历史。 |
 | PlayStation | DualShock 4、DualSense、DualSense Edge | [flow.rs](flow.rs) 只监听手柄输入报告中的电量字段。蓝牙精简报告不含电量，需 Steam 或游戏已开启完整报告。 |
 | Switch Pro / Steam / 8BitDo | Switch 模式的 057E:2009、部分 Valve Steam Controller、8BitDo Ultimate、Pro、SN30、SF30、Retro 87 键盘 | [flow.rs](flow.rs) Switch 和 Steam 只被动读取。8BitDo 分别处理游戏手柄状态和接收器查询。 |
 | GameSir、飞智、北通、墨将 | Nova、Cyclone、G7、SAPJOY、Vader 5 Pro、Apex 5 / 6 及 KP 系列 | [flow.rs](flow.rs) 检查型号、接口和应答格式。只返回充电标志时保留未知电量。 |
-| Logitech G435 | 046D:0ACB、046D:0ADF、4C4A:4155 | [g435.rs](sound_pad/g435.rs) 前两种使用电压估算，后者根据蓝牙校准和音频时长估算。0ACB 必须开启实验性查询，检查到音频活动时暂缓读取。查询本身可能短暂中断音频和麦克风。 |
-| Sony PULSE、ASTRO | PULSE Explore、3D、Gold、Platinum，A20、A50 各代 | [sony.rs](sound_pad/sony.rs) 监听状态，PULSE Explore 分开显示两耳电量。[flow.rs](flow.rs) 支持多种底座。 |
+| Logitech G435 | 046D:0ACB、046D:0ADF、4C4A:4155 | [flow.rs](flow.rs) 前两种使用电压估算，后者根据蓝牙校准和音频时长估算。0ACB 必须开启实验性查询，检查到音频活动时暂缓读取。查询本身可能短暂中断音频和麦克风。 |
+| Sony PULSE、ASTRO | PULSE Explore、3D、Gold、Platinum，A20、A50 各代 | [flow.rs](flow.rs) 监听状态，PULSE Explore 分开显示两耳电量。[flow.rs](flow.rs) 支持多种底座。 |
 | AKG、Alienware、Audeze、ENDORFY、Turtle Beach | N9 Hybrid、AW920H、Maxwell、Viro Wireless、Stealth 700 Gen 3 | [flow.rs](flow.rs) 使用原生 USB 控制报告并重组分片。 |
 | 其他耳机与麦克风 | AULA、MCHOSE、XIBERIA、ATK、VGN、Poly、MAONO、Fractal、ROCCAT、MOONDROP 等 | [flow.rs](flow.rs) 和 [flow.rs](flow.rs) 校验产品、报告与应答。个别型号只能显示充电状态或分档电量。 |
 

@@ -49,65 +49,6 @@ fn parse_input(model: Layout, r: &[u8]) -> Option<Device> {
     })
 }
 
-fn omni_instance(path: &str) -> Option<&str> {
-    let (_, tail) = path.split_once("&mi_02&col")?;
-    let (col, tail) = tail.split_once('#')?;
-    if col.len() != 2 {
-        return None;
-    }
-    let (instance, _) = tail.split_once('#')?;
-    if instance.is_empty() {
-        return None;
-    }
-    if let Some((base, last)) = instance.rsplit_once('&')
-        && last.len() == 4
-        && last.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        Some(base)
-    } else {
-        Some(instance)
-    }
-}
-
-fn omni_layout(api: &HidApi, path: &str) -> Option<Layout> {
-    // Ask only the matching receiver's collection 01 for its paired PIDs.
-    let instance = omni_instance(path)?;
-    let rid = if path.contains("&col02#") {
-        2
-    } else if path.contains("&col03#") {
-        3
-    } else {
-        return None;
-    };
-    let control = api.device_list().find(|i| {
-        if i.vendor_id() != 0x0b05
-            || i.product_id() != 0x1ace
-            || i.interface_number() != 2
-            || super::super::blocked(i)
-        {
-            return false;
-        }
-        let p = i.path().to_string_lossy().to_ascii_lowercase();
-        p.contains("&col01#")
-            && omni_instance(&p) == Some(instance)
-            && lengths(i).is_some_and(|(input, output, _)| input >= 12 && output >= 12)
-    })?;
-    let d = control.open_device(api).ok()?;
-    let paired = query(&d, &[1, 0xa0, 0], 500, |r| {
-        (r.len() >= 12 && r.starts_with(&[1, 0xa0, 0])).then(|| r.to_vec())
-    })?;
-    for pair in paired[5..].chunks(4) {
-        let pid = u16::from_le_bytes([*pair.first()?, *pair.get(1)?]);
-        if pid == 0 {
-            break;
-        }
-        if let Some(layout) = layouts(pid).into_iter().find(|m| m.1.report == rid) {
-            return Some(layout);
-        }
-    }
-    None
-}
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let pid = info.product_id();
     let iface = info.interface_number();
@@ -116,15 +57,11 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         return None;
     }
     let path = info.path().to_string_lossy().to_ascii_lowercase();
-    let model = if pid == 0x1ace && iface == 2 {
-        omni_layout(api, &path)?
-    } else {
-        layouts(pid).into_iter().find(|m| {
-            let ch = &m.1;
-            (ch.interface < 0 || ch.interface == iface)
-                && (ch.report == 0 || path.contains(&format!("&col{:02}#", ch.report)))
-        })?
-    };
+    let model = layouts(pid).into_iter().find(|m| {
+        let ch = &m.1;
+        (ch.interface < 0 || ch.interface == iface)
+            && (ch.report == 0 || path.contains(&format!("&col{:02}#", ch.report)))
+    })?;
     let id = (0x0b05, model.0);
     let w = engine::report(id, &model.1.template);
     let d = info.open_device(api).ok()?;
@@ -161,14 +98,5 @@ mod tests {
         assert!(parse_input(m.clone(), &r).is_none());
         r[4] = 255;
         assert!(parse_input(m.clone(), &r).is_none());
-    }
-
-    #[test]
-    fn omni_matches_siblings_on_one_receiver() {
-        let a = omni_instance("a&mi_02&col02#7&test&0002#suffix");
-        let b = omni_instance("a&mi_02&col01#7&test&0001#suffix");
-        assert_eq!(a, Some("7&test"));
-        assert_eq!(a, b);
-        assert_ne!(a, omni_instance("a&mi_02&col01#7&other&0001#suffix"));
     }
 }

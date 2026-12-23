@@ -3,6 +3,68 @@
   "id": "04A5:8006",
   "name": "Special · 04A5:8006",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:04A5:8006",
+        "name": "ZOWIE EC-CW",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,165,3],
+            "min": 3,
+            "timeout": 1000,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "scale": 0,
+            "offline": true,
+            "when": [
+              [0,1,0,0,255],
+              [0,0,0,0,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,2,1,100,255]
+            ],
+            "voltage": [0,1,0],
+            "voltageRange": [3000,4500],
+            "mvScale": [1,1],
+            "requireMv": true
+          },
+          {
+            "from": [0,0],
+            "scale": 0,
+            "curve": [
+              [3500,0],
+              [3680,10],
+              [3760,25],
+              [3890,50],
+              [4000,75],
+              [4200,100]
+            ],
+            "voltage": [0,1,0],
+            "voltageRange": [3000,4500],
+            "mvScale": [1,1],
+            "requireMv": true
+          }
+        ],
+        "wired": false,
+        "sizes": [
+          [0,3,65535],
+          [1,65,65]
+        ],
+        "minPage": 65280,
+        "extraPage": 255
+      }
+    ]
   }
 }

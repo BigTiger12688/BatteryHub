@@ -32,6 +32,7 @@ fn hidpp(r: &[u8]) -> Option<(u8, bool)> {
 fn start(
     api: &HidApi,
     c: &DeviceInfo,
+    initial: Option<u8>,
     mut decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Arc<Listener>> {
     if blocked(c) {
@@ -47,11 +48,19 @@ fn start(
     let (v, p) = (c.vendor_id(), c.product_id());
     let d = c.open_device(api).ok()?;
     let watcher = Arc::new(Listener::default());
+    if let Some(id) = initial
+        && let Some((n, _, _)) = super::lengths(c)
+        && n <= 1024
+        && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
+        && let Some(d) = decode(&r)
+    {
+        *watcher.sample.lock().ok()? = Some((Instant::now(), d))
+    }
     let worker = watcher.clone();
     thread::Builder::new()
         .name("battery-input".into())
         .spawn(move || {
-            let mut frame = [0; 128];
+            let mut frame = [0; 1024];
             while !worker.stop.load(Ordering::Acquire) && !ignored(v, p) {
                 let n = match d.read_timeout(&mut frame, 300) {
                     Ok(0) => continue,
@@ -82,7 +91,17 @@ pub(super) fn sample(
     first_ms: u64,
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
-    let w = start(api, c, decode)?;
+    configured(api, c, first_ms, None, decode)
+}
+pub(super) fn configured(
+    api: &HidApi,
+    c: &DeviceInfo,
+    first_ms: u64,
+    initial: Option<u8>,
+    decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
+) -> Option<Device> {
+    let ttl = if initial.is_some() { u64::MAX } else { 35 };
+    let w = start(api, c, initial, decode)?;
     let sample = w.sample.lock().ok()?;
     let (sample, _) = w
         .changed
@@ -90,12 +109,12 @@ pub(super) fn sample(
             !w.stop.load(Ordering::Acquire)
                 && value
                     .as_ref()
-                    .is_none_or(|(t, _)| t.elapsed().as_secs() > 35)
+                    .is_none_or(|(t, _)| t.elapsed().as_secs() > ttl)
         })
         .ok()?;
     sample
         .as_ref()
-        .filter(|(t, _)| t.elapsed().as_secs() <= 35)
+        .filter(|(t, _)| t.elapsed().as_secs() <= ttl)
         .map(|(_, d)| d.clone())
 }
 
@@ -125,7 +144,7 @@ pub(super) fn sync_receivers(api: &HidApi) {
             continue;
         }
         let mut slots = [None; 7];
-        start(api, c, move |r| {
+        start(api, c, None, move |r| {
             let (idx, up) = hidpp(r)?;
             if slots[idx as usize].replace(up) != Some(up) {
                 notify_change();

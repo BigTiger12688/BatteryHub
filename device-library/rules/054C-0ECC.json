@@ -3,6 +3,86 @@
   "id": "054C:0ECC",
   "name": "PULSE Explore",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "pslink:0ecc",
+        "name": "PULSE Explore",
+        "kind": "headset",
+        "page": 65281,
+        "usages": [32],
+        "steps": [
+          {
+            "op": "get",
+            "request": [130],
+            "min": 2,
+            "timeout": 700,
+            "accept": [
+              [0,0,130,130,255]
+            ]
+          },
+          {
+            "op": "get",
+            "request": [160],
+            "min": 2,
+            "timeout": 700,
+            "accept": [
+              [0,0,160,160,255]
+            ],
+            "ascii": [
+              1,
+              "PULSE Explore"
+            ],
+            "skipIf": [
+              [0,1,0,0,255]
+            ]
+          },
+          {
+            "op": "get",
+            "request": [176],
+            "min": 56,
+            "timeout": 700,
+            "accept": [
+              [0,0,176,176,255]
+            ],
+            "skipIf": [
+              [0,1,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "offline": true,
+            "when": [
+              [0,1,0,0,255]
+            ]
+          },
+          {
+            "from": [2,55],
+            "mask": 15,
+            "shift": 0,
+            "scale": 100,
+            "add": 7,
+            "divide": 15,
+            "label": "L"
+          },
+          {
+            "from": [2,55],
+            "mask": 240,
+            "shift": 4,
+            "scale": 100,
+            "add": 7,
+            "divide": 15,
+            "label": "R"
+          }
+        ],
+        "pair": true,
+        "grace": 3600,
+        "sizes": [
+          [2,64,1024]
+        ]
+      }
+    ]
   }
 }

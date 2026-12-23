@@ -3,6 +3,35 @@
   "id": "2F0E:0204",
   "name": "Special · 2F0E:0204",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "fnatic:bolt",
+        "name": "FNATIC BOLT",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,12],
+            "min": 64,
+            "timeout": 1200,
+            "accept": [
+              [0,0,12,12,255],
+              [0,1,0,100,255]
+            ],
+            "exact": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1]
+          }
+        ],
+        "presence": [515,516,1,255,1,65,65,900],
+        "grace": 60
+      }
+    ]
   }
 }

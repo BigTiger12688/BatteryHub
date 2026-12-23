@@ -59,7 +59,7 @@ impl Packets {
         Some(())
     }
 }
-pub(super) fn crc(data: &[u8], init: u16) -> u16 {
+pub(in crate::hid) fn crc(data: &[u8], init: u16) -> u16 {
     data.iter().fold(init, |mut crc, b| {
         crc ^= u16::from(*b) << 8;
         for _ in 0..8 {

@@ -241,10 +241,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
             .is_none_or(|key| key.split('+').any(|e| e == name))
             && predicate(vid, pid)
     };
-    if routes("SoundPad", sound_pad::matched) {
-        return sound_pad::poll(api, info, usage);
-    }
-
     if routes("Vendor", vendor::matched) {
         return vendor::poll(api, info, usage);
     }
@@ -261,12 +257,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     }
     if routes("Shared", shared::matched) {
         return shared::poll(api, info, usage);
-    }
-    if routes("Gaming", gaming::matched) {
-        return gaming::poll(api, info, usage);
-    }
-    if routes("Special", special::matched) {
-        return special::poll(api, info, usage);
     }
     None
 }

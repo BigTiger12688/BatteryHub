@@ -3,6 +3,35 @@
   "id": "4C4A:4155",
   "name": "SoundPad · 4C4A:4155",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "g435:jieli",
+        "name": "Logitech G435",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "estimate",
+            "request": [],
+            "min": 1,
+            "timeout": 700,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0]
+          }
+        ],
+        "audioEstimate": [
+          "G435",
+          "g435-estimate",
+          2
+        ],
+        "grace": 1800
+      }
+    ]
   }
 }

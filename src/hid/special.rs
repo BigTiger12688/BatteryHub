@@ -1,49 +1,8 @@
-//! Receivers with a single model-specific status page. Model selection is by
-//! the pair of vendor and product IDs. Each reader additionally checks the
-//! interface or usage and report sizes before issuing a battery command.
-use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, query, read_until, vgn};
-use std::{
-    collections::BTreeMap,
-    sync::Mutex,
-    sync::atomic::{AtomicU8, Ordering},
-    thread,
-    time::Duration,
-};
-
-#[derive(Clone, Copy)]
-enum Dialect {
-    Fnatic,
-    Darkrim,
-    Finalmouse,
-    ZowieCw,
-    ZowieDw,
-    Endgame,
-    Endpoint,
-}
-use Dialect::*;
-struct Model {
-    dialect: Dialect,
-    name: &'static str,
-    rx: u16,
-}
-fn model(vid: u16, pid: u16) -> Option<Model> {
-    let (dialect, name, rx) = match (vid, pid) {
-        (0x2F0E, 0x203 | 0x204) => (Fnatic, "FNATIC BOLT", 0x203),
-        (0x3654, 0x6901) => (Darkrim, "DARKRIM SHADOW", pid),
-        (0x361D, 0x100) => (Finalmouse, "Finalmouse UltralightX", pid),
-        (0x361D, 0x300 | 0x301) => (Finalmouse, "Finalmouse Starlight X", pid),
-        (0x04A5, 0x8005 | 0x8006) => (ZowieCw, "ZOWIE EC-CW", 0x8006),
-        (0x04A5, 0x8008) => (ZowieDw, "ZOWIE U2", pid),
-        (0x04A5, 0x800A) => (ZowieDw, "ZOWIE DW", pid),
-        (0x3367, 0x1970) => (Endgame, "Endgame Gear 4K", pid),
-        (0x3367, 0x1960 | 0x1961) => (Endpoint, "Endgame Gear XM2we", pid),
-        _ => return None,
-    };
-    Some(Model { dialect, name, rx })
-}
+//! HID collection selection, calibration and checksums used by rule transactions.
+use super::{DeviceInfo, HidApi, HidDevice};
+use std::{thread, time::Duration};
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    model(vid, pid).is_some()
-        || super::flow::adapter(vid, pid, "Special")
+    super::flow::adapter(vid, pid, "Special")
         || ((1..=65534).contains(&pid)
             && super::engine::snapshot()
                 .adapters
@@ -85,62 +44,9 @@ pub(super) fn sibling<'a>(
     set.next().is_none().then_some(s)
 }
 
-#[cfg(test)]
-fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
-    if r.len() < 13 || !r.starts_with(&[5, 0x15]) || r[9] > 100 || (!cable && r[12] == 0) {
-        return None;
-    }
-    let full = if sora { r[9] == 0 } else { r[11] != 0 };
-    let mut value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
-    value.full = Some(full);
-    Some(if full { value.completed() } else { value })
+pub(super) fn crc16(buf: &[u8], init: u16) -> u16 {
+    super::flow::packets::crc(buf, init)
 }
-
-pub(super) fn crc16(buf: &[u8]) -> u16 {
-    let mut crc = 0xFFFFu16;
-    for &b in buf {
-        crc ^= u16::from(b) << 8;
-        for _ in 0..8 {
-            crc = (crc << 1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 };
-        }
-    }
-    crc
-}
-
-fn darkrim_decode(r: &[u8], seq: u8) -> Option<Reading> {
-    if r.len() < 11 || !r.starts_with(&[0xFE, seq, 16, 0, 2, 0]) || r[6] > 1 {
-        return None;
-    }
-    let end = 9 + usize::from(u16::from_le_bytes([r[7], r[8]]));
-    if end > 62 || end + 2 > r.len() || crc16(&r[..end]).to_be_bytes() != r[end..end + 2] {
-        return None;
-    }
-    let mut payload = &r[9..end];
-    let mut value = None;
-    while !payload.is_empty() {
-        let ty = payload[0];
-        let len = usize::from(*payload.get(1)?);
-        let data = payload.get(2..2 + len)?;
-        if ty == 1 {
-            if value.is_some() || len != 1 {
-                return None;
-            }
-            value = Some(data[0]);
-        }
-        payload = &payload[2 + len..];
-    }
-    Reading::new(value? & 127, value? & 128 != 0)
-}
-
-fn darkrim(d: &HidDevice) -> Option<Reading> {
-    static SEQ: AtomicU8 = AtomicU8::new(0);
-    let seq = 1 + SEQ.fetch_add(1, Ordering::Relaxed) % 15;
-    let mut req = [0, 0xFE, seq, 16, 0, 1, 0, 1, 2, 0, 1, 0, 0, 0];
-    let crc = crc16(&req[1..12]);
-    req[12..].copy_from_slice(&crc.to_be_bytes());
-    query(d, &req, 800, |r| darkrim_decode(r, seq))
-}
-
 pub(super) fn interpolate(mv: u16, table: &[(u16, u8)]) -> u8 {
     for pair in table.windows(2) {
         let [(lo, a), (hi, b)] = [pair[0], pair[1]];
@@ -155,116 +61,30 @@ pub(super) fn interpolate(mv: u16, table: &[(u16, u8)]) -> u8 {
     table.last().map_or(0, |x| x.1)
 }
 
-fn final_level(mv: u16) -> u8 {
-    if mv <= 3000 {
-        return 0;
-    }
-    if mv < 3620 {
-        return (0.2 + 4.8 * f64::from(mv - 3000) / 620.).round() as u8;
-    }
-    interpolate(
-        mv,
-        &[
-            (3620, 5),
-            (3660, 10),
-            (3740, 25),
-            (3880, 50),
-            (4170, 75),
-            (4380, 100),
-        ],
-    )
-}
-
-fn finalmouse(d: &HidDevice, ulx: bool) -> Option<Option<(Reading, bool)>> {
-    let (out, input, first) = if ulx { (4, 5, 21) } else { (1, 2, 57) };
-    for command in [first, 96] {
-        d.write(&[out, 2, 0x80 | command, 0]).ok()?;
-    }
-    let mut mv = 0;
-    let mut soc = None;
-    let mut charge = None;
-    let mut linked = None;
-    let _: Option<()> = read_until(d, 1000, |r| {
-        if r.len() < 5 || r[0] != input || r[1] < 3 || r[3] == 0 {
-            return None;
-        }
-        let data = r.get(4..(4 + usize::from(r[3].min(r[1] - 2))).min(r.len()))?;
-        let voltage = |raw: [u8; 2]| {
-            let n = u16::from_le_bytes(raw);
-            if (1..5000).contains(&n) {
-                Some(n)
-            } else {
-                None
-            }
-        };
-        match r[2] {
-            5 if data.len() >= 2 => mv = voltage([data[0], data[1]]).unwrap_or(mv),
-            38 if data.len() >= 3 && data[0] <= 100 => {
-                soc = Some(data[0]);
-                mv = voltage([data[1], data[2]]).unwrap_or(mv);
-            }
-            37 => charge = Some(data[0] == 1),
-            36 => linked = Some(data[0] != 0),
-            _ => (),
-        }
-        (charge.is_some() && (soc.is_some() || (ulx && mv > 0))).then_some(())
-    });
-    if soc.is_none() && mv == 0 {
-        return (linked == Some(false)).then_some(None);
-    }
-    let level = soc.unwrap_or_else(|| final_level(mv));
-    Some(Some((
-        Reading::new(level, charge.unwrap_or_default())?.voltage(mv),
-        soc.is_none(),
-    )))
-}
-
 #[derive(Default)]
-struct Trend {
+pub(super) struct Trend {
     point: Option<u16>,
     charging: bool,
 }
 impl Trend {
-    fn update(&mut self, mv: u16) -> bool {
+    pub(super) fn update(&mut self, mv: u16, [start, rise, fall]: [u16; 3]) -> bool {
         let Some(last) = self.point else {
-            self.charging = mv >= 4250;
+            self.charging = mv >= start;
             self.point = Some(mv);
             return self.charging;
         };
         if self.charging {
-            self.charging = mv.saturating_add(20) > last;
+            self.charging = mv.saturating_add(fall) > last;
             self.point = Some(if self.charging { last.max(mv) } else { mv });
         } else {
-            self.charging = mv >= last.saturating_add(50);
+            self.charging = mv >= last.saturating_add(rise);
             self.point = Some(if self.charging { mv } else { last.min(mv) });
         }
         self.charging
     }
 }
 
-fn zowie(mv: u16, pct: u8, cable: bool) -> Option<Reading> {
-    if !(3000..=4500).contains(&mv) {
-        return None;
-    }
-    let level = if (1..=100).contains(&pct) {
-        pct
-    } else {
-        interpolate(
-            mv,
-            &[
-                (3500, 0),
-                (3680, 10),
-                (3760, 25),
-                (3890, 50),
-                (4000, 75),
-                (4200, 100),
-            ],
-        )
-    };
-    Some(Reading::new(level, cable)?.voltage(mv))
-}
-
-fn receiver_key(path: &str) -> Option<String> {
+pub(super) fn receiver_key(path: &str) -> Option<String> {
     let path = path.to_ascii_lowercase();
     let mut fields = path.split('#');
     let hw = fields.nth(1)?;
@@ -272,236 +92,6 @@ fn receiver_key(path: &str) -> Option<String> {
     let instance = fields.next()?.rsplit_once('&')?.0;
     Some(format!("{hw}#{instance}"))
 }
-fn endpoint(api: &HidApi, info: &DeviceInfo) -> Option<Option<Reading>> {
-    let key = receiver_key(info.path().to_str().ok()?)?;
-    let tx = api.device_list().find(|i| {
-        i.vendor_id() == info.vendor_id()
-            && i.product_id() == info.product_id()
-            && i.usage_page() == 0xff02
-            && i.usage() == 2
-            && !super::blocked(i)
-            && lengths(i).is_some_and(|v| v.2 >= 17)
-            && i.path().to_str().ok().and_then(receiver_key).as_ref() == Some(&key)
-    })?;
-    let rx = info.open_device(api).ok()?;
-    let tx = tx.open_device(api).ok()?;
-    let ask = |op| {
-        tx.send_feature_report(&vgn::da_request(op)).ok()?;
-        read_until(&rx, 500, |r| {
-            if r.len() < 17
-                || !r.starts_with(&[9, op, 0, 0, 0])
-                || !(1..=10).contains(&r[5])
-                || r[..17].iter().copied().fold(0u8, u8::wrapping_add) != 0x55
-            {
-                return None;
-            }
-            Some((r[6], r[5] > 1 && r[7] == 1))
-        })
-    };
-    let (level, charging) = ask(4)?;
-    let linked = ask(3).is_some_and(|r| r.0 == 1);
-    let reading = Reading::new(level, charging)?;
-    Some((linked || charging).then_some(reading))
-}
-
-fn endgame(d: &HidDevice, size: usize, info: &DeviceInfo) -> Option<Device> {
-    static NAMES: Mutex<BTreeMap<String, &'static str>> = Mutex::new(BTreeMap::new());
-    let key = super::opaque(info.path().to_bytes());
-    let get = |cmd, target| {
-        d.send_feature_report(&[0xa1, cmd, target]).ok()?;
-        for ms in [150, 250, 350] {
-            thread::sleep(Duration::from_millis(ms));
-            let mut b = vec![0; size];
-            b[0] = 0xa1;
-            if d.get_feature_report(&mut b).ok()? < 20 || b[0] != 0xa1 {
-                return None;
-            }
-            if b[1] != 3 {
-                return Some(b);
-            }
-        }
-        None
-    };
-    let mut battery = get(0xb4, 0);
-    if !battery.as_ref().is_some_and(|r| r[1] == 1) {
-        // The 4K bridge needs this read-only status probe after a failed
-        // command. Sending it unconditionally would keep the mouse awake.
-        if !get(15, 15).is_some_and(|v| v[1] == 1) {
-            get(15, 1);
-        }
-        battery = get(0xb4, 0);
-    }
-    let b = battery?;
-    let mut s = Device {
-        key: "endgame:1970".into(),
-        kind: "mouse".into(),
-        via: super::WIRELESS.into(),
-        grace_sec: 1800,
-        ..Device::default()
-    };
-    match b[1] {
-        1 if b[16] <= 100 => {
-            s.percent = b[16].into();
-            if let Some(id) = get(14, 0).filter(|v| v[1] == 1 && v[16..18] == [0x67, 0x33]) {
-                let model = match u16::from_le_bytes([id[18], id[19]]) {
-                    0x1972 => Some("Endgame Gear OP1w 4k"),
-                    0x1984 => Some("Endgame Gear OP1w 4k v2"),
-                    0x1968 => Some("Endgame Gear XM2w 4k"),
-                    0x1982 => Some("Endgame Gear XM2w 4k v2"),
-                    _ => None,
-                };
-                if let Some(model) = model {
-                    NAMES.lock().ok()?.insert(key.clone(), model);
-                }
-            }
-        }
-        8 | 17 => s.asleep = true,
-        _ => return None,
-    }
-    s.name = NAMES
-        .lock()
-        .ok()?
-        .get(&key)
-        .copied()
-        .unwrap_or("Endgame Gear 4k wireless mouse")
-        .into();
-    Some(s)
-}
-
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let (vid, pid) = (info.vendor_id(), info.product_id());
-    let m = model(vid, pid)?;
-    let (i, o, f) = lengths(info)?;
-    let iface = info.interface_number();
-    let open = || info.open_device(api).ok();
-    let cable = m.rx != pid;
-    let mut kind = "mouse";
-    let mut approximate = false;
-    let name = m.name.to_owned();
-    let unavailable = |asleep| Device {
-        key: format!("hid:{vid:04X}:{:04X}", m.rx),
-        name: m.name.into(),
-        kind: "mouse".into(),
-        via: super::WIRELESS.into(),
-        grace_sec: 1800,
-        connected: asleep,
-        asleep,
-        ..Device::default()
-    };
-    let level = match (m.dialect, usage) {
-        (Fnatic, _) => {
-            // The wired interface only indicates cable presence. Its reply is
-            // not the BOLT receiver's battery page.
-            static LAST: Mutex<Option<(std::time::Instant, u8)>> = Mutex::new(None);
-            let available = |p| {
-                api.device_list().filter(move |x| {
-                    x.vendor_id() == vid && x.product_id() == p && !super::blocked(x)
-                })
-            };
-            let receiver = available(0x203).find(|x| {
-                (x.interface_number(), x.usage_page(), x.usage()) == (1, 0xff, 1)
-                    && matches!(lengths(x), Some((65, 65, _)))
-            });
-            let wire = available(0x204).next();
-            if receiver.or(wire)?.path() != info.path() {
-                return None;
-            }
-            let valid = receiver.and_then(|_| {
-                query(&open()?, &[0, 12], 1200, |r| {
-                    (r.len() == 64 && r[0] == 12 && r[1] <= 100).then(|| r[1])
-                })
-            });
-            let mut last = LAST.lock().ok()?;
-            if let Some(percent) = valid {
-                *last = Some((std::time::Instant::now(), percent));
-            }
-            let pct = valid.or_else(|| {
-                last.filter(|(at, _)| wire.is_some() && at.elapsed() < Duration::from_secs(900))
-                    .map(|(_, v)| v)
-            });
-            return Some(Device {
-                key: "fnatic:bolt".into(),
-                name,
-                kind: "mouse".into(),
-                via: if wire.is_some() {
-                    super::CABLE
-                } else {
-                    super::WIRELESS
-                }
-                .into(),
-                charging: wire.is_some() && pct != Some(100),
-                connected: wire.is_some() || valid.is_some(),
-                percent: pct.map_or(-1, i32::from),
-                grace_sec: 60,
-                ..Device::default()
-            });
-        }
-        (Darkrim, (0xFF02, 2)) if iface == 3 && (i, o) == (65, 65) => {
-            kind = "headset";
-            darkrim(&open()?)?
-        }
-        (Finalmouse, (0xFF00, u)) if i >= 4 && o >= 4 && (pid != 0x100 || u == 1) => {
-            let Some((value, estimated)) = finalmouse(&open()?, pid == 0x100)? else {
-                return Some(unavailable(true));
-            };
-            approximate = estimated;
-            value
-        }
-        (ZowieCw, (0xFF00..=0xFFFF | 0xFF, _)) if o == 65 && i >= 3 => {
-            let value = query(&open()?, &[0, 0xA5, 3], 1000, |r| {
-                let [lo, hi, pct, ..] = r else { return None };
-                if (*lo, *hi) == (0, 0) {
-                    return Some(None);
-                }
-                Some(Some(zowie(u16::from_le_bytes([*lo, *hi]), *pct, cable)?))
-            })?;
-            let Some(value) = value else {
-                return Some(unavailable(false));
-            };
-            value
-        }
-        (ZowieDw, (0xFF04, _)) if i == 16 => {
-            let tx = sibling(api, info, 0xFF03, None)?;
-            if lengths(tx)?.1 != 16 {
-                return None;
-            }
-            let rx = open()?;
-            tx.open_device(api).ok()?.write(&[8, 0xB4, 0x15]).ok()?;
-            approximate = true;
-            let sample = read_until(&rx, 1500, |r| match r {
-                [9, 0, 0, _, 0xc8, ..] => Some(None),
-                [9, hi, lo, _, 0xC8, ..] if *hi != 0xE6 => Some(Some(zowie(
-                    u16::from_be_bytes([*hi, *lo]).checked_mul(10)?,
-                    0,
-                    false,
-                )?)),
-                _ => None,
-            })?;
-            let Some(mut value) = sample else {
-                return Some(unavailable(false));
-            };
-            static TRENDS: Mutex<BTreeMap<u16, Trend>> = Mutex::new(BTreeMap::new());
-            value.charging = TRENDS.lock().ok()?.entry(pid).or_default().update(value.mv);
-            value
-        }
-        (Endgame, (0xff01, 2)) if (64..=1024).contains(&f) => {
-            return endgame(&open()?, f.into(), info);
-        }
-        (Endpoint, (0xFF01, 0)) if i >= 17 => {
-            let Some(v) = endpoint(api, info)? else {
-                return Some(unavailable(true));
-            };
-            v
-        }
-        _ => return None,
-    };
-    let mut result = level.device(format!("hid:{vid:04X}:{:04X}", m.rx), &name, kind, cable);
-    if approximate {
-        result.detail = "Estimated from receiver telemetry".into();
-    }
-    Some(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,10 +99,10 @@ mod tests {
     fn trend_tracks_both_dock_thresholds() {
         let mut state = Trend::default();
         assert_eq!(
-            [3800, 3790, 3839, 3840, 3900, 3881, 3880].map(|v| state.update(v)),
+            [3800, 3790, 3839, 3840, 3900, 3881, 3880].map(|v| state.update(v, [4250, 50, 20])),
             [false, false, false, true, true, true, false]
         );
-        assert!(Trend::default().update(4250));
+        assert!(Trend::default().update(4250, [4250, 50, 20]));
     }
     #[test]
     fn receiver_and_status_checks() {
@@ -520,39 +110,44 @@ mod tests {
             receiver_key("hid#vid_3367&pid_1961&col01#8&999&0&0001#x"),
             receiver_key("hid#vid_3367&pid_1961&col02#8&999&0&0002#x")
         );
+        let cfg = super::super::engine::config("361D:0100");
+        let flow = &cfg.flows[0];
         assert_eq!(
-            [3000, 3620, 3740, 3880, 4380].map(final_level),
+            [3000u16, 3620, 3740, 3880, 4380].map(|mv| {
+                let [lo, hi] = mv.to_le_bytes();
+                flow.decode_samples(&[vec![], vec![lo, hi, 255, 0, 1]])
+                    .unwrap()
+                    .percent
+            }),
             [0, 5, 25, 50, 100]
         );
     }
     #[test]
-    fn darkrim_crc_and_sequence() {
-        let mut r = [0xFE, 7, 16, 0, 2, 0, 1, 3, 0, 1, 1, 0x97, 0, 0];
-        let crc = crc16(&r[..12]);
-        r[12..].copy_from_slice(&crc.to_be_bytes());
-        assert_eq!(darkrim_decode(&r, 7), Reading::new(23, true));
-        assert!(darkrim_decode(&r, 8).is_none());
-        r[11] = 1;
-        assert!(darkrim_decode(&r, 7).is_none());
-    }
-    #[test]
-    fn distinguish_sora_and_pm1_full_flags() {
-        let mut r = [5, 0x15, 0, 0, 0, 0, 0, 0, 0, 15, 1, 1, 1];
-        assert_eq!(
-            nordic_status(&r, false, false),
-            Reading::new(100, false).map(Reading::completed)
-        );
+    fn tagged_frames_reject_corruption() {
+        let cfg = super::super::engine::config("3654:6901");
+        let f = &cfg.flows[0];
+        let d = f
+            .decode_echo(|q| {
+                assert_eq!(crc16(&q[1..12], 65535).to_be_bytes(), q[12..]);
+                let mut r = vec![254, q[2], 16, 0, 2, 0, 1, 3, 0, 1, 1, 151];
+                r.extend(crc16(&r, 65535).to_be_bytes());
+                r
+            })
+            .unwrap();
+        assert_eq!((d.percent, d.charging), (23, true));
         assert!(
-            nordic_status(&r, true, false)
-                .is_some_and(|v| v.percent == 15 && v.charging && v.full == Some(false))
+            f.decode_echo(|q| vec![254, q[2], 16, 0, 2, 0, 1, 3, 0, 1, 1, 151, 0, 0])
+                .is_none()
         );
-        r[12] = 0;
-        assert!(nordic_status(&r, true, false).is_none());
         assert!(!matched(0x1915, 0xAC0B));
     }
     #[test]
     fn reject_bad_voltage() {
-        assert_eq!(zowie(3890, 0, false).unwrap().percent, 50);
-        assert_eq!(zowie(4100, 0, false).unwrap().percent, 88);
+        let cfg = super::super::engine::config("04A5:8006");
+        for (mv, p) in [(3890u16, 50), (4100, 88)] {
+            let [lo, hi] = mv.to_le_bytes();
+            assert_eq!(cfg.flows[0].simulate(&[lo, hi, 0]).unwrap().1.percent, p)
+        }
+        assert!(cfg.flows[0].simulate(&[1, 0, 50]).is_none());
     }
 }

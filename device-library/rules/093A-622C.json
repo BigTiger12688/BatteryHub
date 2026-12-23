@@ -3,6 +3,275 @@
   "id": "093A:622C",
   "name": "Gaming · 093A:622C",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "pixart:Incott mouse",
+        "name": "Incott mouse",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,143],
+            "min": 5,
+            "timeout": 700,
+            "accept": [
+              [0,0,9,9,255],
+              [0,1,143,143,255]
+            ],
+            "delay": 50,
+            "reads": 10
+          },
+          {
+            "op": "feature",
+            "request": [9,137],
+            "min": 5,
+            "timeout": 700,
+            "accept": [
+              [0,0,9,9,255],
+              [0,1,137,137,255]
+            ],
+            "delay": 50,
+            "reads": 10,
+            "reject": [
+              [0,2,0,0,255],
+              [0,3,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,2],
+            "mask": 127,
+            "charging": [
+              [1,2,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "sizes": [
+          [2,9,128]
+        ],
+        "probe": {
+          "page": 65285,
+          "minInput": 2,
+          "slow": [],
+          "wait": [100,1000],
+          "poll": [],
+          "stale": []
+        }
+      },
+      {
+        "key": "pixart:Wraith W1",
+        "name": "Wraith W1",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,134,0],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,1],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,2],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,4],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,3],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 400,
+            "accept": [
+              [0,0,9,9,255]
+            ],
+            "delay": 200,
+            "attempts": 5,
+            "retryDelay": 550
+          }
+        ],
+        "fields": [
+          {
+            "from": [5,1],
+            "mask": 127,
+            "charging": [
+              [5,1,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "branch": [
+          [0,3,18,18,255]
+        ]
+      },
+      {
+        "key": "pixart:Wraith W1 Freestyle",
+        "name": "Wraith W1 Freestyle",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [9,134,0],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,1],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,2],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,4],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "feature",
+            "request": [9,134,3],
+            "min": 0,
+            "timeout": 700,
+            "accept": [],
+            "delay": 150
+          },
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 400,
+            "accept": [
+              [0,0,9,9,255]
+            ],
+            "delay": 200,
+            "attempts": 5,
+            "retryDelay": 550
+          }
+        ],
+        "fields": [
+          {
+            "from": [5,1],
+            "mask": 127,
+            "charging": [
+              [5,1,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "branch": [
+          [0,3,20,20,255]
+        ]
+      },
+      {
+        "key": "pixart:Incott mouse",
+        "name": "Incott mouse",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,9,9,255]
+            ],
+            "reject": [
+              [0,1,0,0,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,4,0,0,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,7,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "layout": 0,
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          },
+          {
+            "from": [0,1],
+            "layout": 1,
+            "mask": 127,
+            "charging": [
+              [0,1,128,128,128]
+            ]
+          }
+        ],
+        "wired": true,
+        "layouts": [
+          [
+            [0,1,0,1,255],
+            [0,2,0,100,255],
+            [0,3,0,5,255],
+            [0,4,0,6,255],
+            [0,6,0,0,255],
+            [0,7,0,0,255]
+          ],
+          [
+            [0,1,0,100,127],
+            [0,2,0,6,15],
+            [0,2,0,80,240],
+            [0,3,0,30,63]
+          ]
+        ]
+      }
+    ]
   }
 }

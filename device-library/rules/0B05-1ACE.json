@@ -3,6 +3,227 @@
   "id": "0B05:1ACE",
   "name": "ASUS · 0B05:1ACE",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "rog:1ace:kb",
+        "name": "ROG keyboard",
+        "kind": "keyboard",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [1,160,0],
+            "min": 12,
+            "timeout": 500,
+            "accept": [
+              [0,0,1,1,255],
+              [0,1,160,160,255],
+              [0,2,0,0,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [2,18,1],
+            "min": 12,
+            "timeout": 500,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,18,18,255],
+              [0,2,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,11],
+            "when": [
+              [0,0,6,6,255],
+              [0,1,27,27,255]
+            ],
+            "charging": [
+              [1,9,1,1,255]
+            ]
+          },
+          {
+            "from": [1,6],
+            "charging": [
+              [1,9,1,1,255]
+            ]
+          }
+        ],
+        "directory": {
+          "collection": 2,
+          "control": 1,
+          "start": 5,
+          "stride": 4,
+          "entries": [
+            [
+              6789,
+              "rog:1a85:kb",
+              "ROG Azoth"
+            ],
+            [
+              6832,
+              "rog:1ab0:kb",
+              "ROG Strix Scope II 96"
+            ],
+            [
+              6864,
+              "rog:1c10:kb",
+              "ROG Azoth 96 HE"
+            ],
+            [
+              6918,
+              "rog:1b06:kb",
+              "ROG Falchion RX Low Profile"
+            ],
+            [
+              6978,
+              "rog:1b42:kb",
+              "ROG Azoth Extreme"
+            ],
+            [
+              7034,
+              "rog:1b7a:kb",
+              "ROG Strix Scope II 96 RX"
+            ],
+            [
+              7409,
+              "rog:1cf1:kb",
+              "ROG Azoth Extreme SE"
+            ]
+          ]
+        },
+        "grace": 1800,
+        "minPage": 65280,
+        "interface": 2,
+        "sizes": [
+          [0,12,65535],
+          [1,12,65535]
+        ]
+      },
+      {
+        "key": "rog:1ace:ms",
+        "name": "ROG mouse",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [1,160,0],
+            "min": 12,
+            "timeout": 500,
+            "accept": [
+              [0,0,1,1,255],
+              [0,1,160,160,255],
+              [0,2,0,0,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [3,18,7],
+            "min": 12,
+            "timeout": 500,
+            "accept": [
+              [0,0,3,3,255],
+              [0,1,18,18,255],
+              [0,2,7,7,255],
+              [0,5,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,5],
+            "charging": [
+              [1,10,1,1,255]
+            ]
+          }
+        ],
+        "directory": {
+          "collection": 3,
+          "control": 1,
+          "start": 5,
+          "stride": 4,
+          "entries": [
+            [
+              6760,
+              "rog:1a68:ms",
+              "ROG Keris Wireless Aimpoint"
+            ],
+            [
+              6762,
+              "rog:1a68:ms",
+              "ROG Keris Wireless Aimpoint"
+            ],
+            [
+              6770,
+              "rog:1a72:ms",
+              "ROG Gladius III Aimpoint"
+            ],
+            [
+              6804,
+              "rog:1a94:ms",
+              "ROG Harpe Ace Aim Lab Edition"
+            ],
+            [
+              6864,
+              "rog:1ad0:ms",
+              "ROG Harpe II Ace"
+            ],
+            [
+              6871,
+              "rog:1ad7:ms",
+              "ROG Strix Impact III Wireless"
+            ],
+            [
+              6936,
+              "rog:1b1a:ms",
+              "ROG Keris II Ace"
+            ],
+            [
+              6938,
+              "rog:1b1a:ms",
+              "ROG Keris II Ace"
+            ],
+            [
+              7013,
+              "rog:1b65:ms",
+              "ROG Harpe Ace Mini"
+            ],
+            [
+              7016,
+              "rog:1b68:ms",
+              "ROG Harpe Ace Extreme"
+            ],
+            [
+              7017,
+              "rog:1b68:ms",
+              "ROG Harpe Ace Extreme"
+            ],
+            [
+              7182,
+              "rog:1c0e:ms",
+              "ROG Keris II Origin"
+            ],
+            [
+              7502,
+              "rog:1d4e:ms",
+              "ROG Keris II Origin KJP"
+            ]
+          ]
+        },
+        "grace": 1800,
+        "minPage": 65280,
+        "interface": 2,
+        "sizes": [
+          [0,12,65535],
+          [1,12,65535]
+        ]
+      }
+    ]
   }
 }

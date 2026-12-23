@@ -1,48 +1,8 @@
-//! USB gamepads and headset receivers. Dispatch only after product and
-//! collection checks. Transport code is shared with optional family readers.
-use super::{WIRELESS, lengths, opaque, query, read_until};
-use crate::Device;
-use hidapi::{DeviceInfo, HidApi, HidDevice};
-
-mod g435;
+//! HID control endpoint transport.
+use hidapi::{DeviceInfo, HidApi};
 mod input;
-mod sony;
 pub(super) use input::Control;
-use std::{
-    thread::sleep,
-    time::{Duration, Instant},
-};
-
-fn wait(ms: u64) {
-    sleep(Duration::from_millis(ms));
-}
-
-fn headset(key: &str, name: &str, grace_sec: u32) -> Device {
-    Device {
-        key: key.into(),
-        name: name.into(),
-        kind: "headset".into(),
-        via: WIRELESS.into(),
-        grace_sec,
-        ..Device::default()
-    }
-}
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     super::flow::adapter(vid, pid, "SoundPad")
-        || g435::matched(vid, pid)
-        || sony::model(vid, pid).is_some()
         || super::flow::adapter(vid, pid, "SoundPad+Receiver")
-}
-
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let (vid, pid) = (info.vendor_id(), info.product_id());
-    let caps = lengths(info)?;
-    if g435::matched(vid, pid) {
-        return g435::poll(api, info, usage, caps);
-    }
-    if let Some(model) = sony::model(vid, pid) {
-        return sony::poll(api, info, model, usage, caps);
-    }
-    None
 }
