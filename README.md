@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**387 downloads / 次下载**　 · 　7 releases / 个正式版　 · 　2026-12-23 UTC
+**424 downloads / 次下载**　 · 　7 releases / 个正式版　 · 　2026-12-23 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,14 +8,14 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 131 | 2 | 52 | 81 | 133 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 167 | 2 | 65 | 104 | 169 |
 | [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 17 | 2 | 9 | 10 | 19 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 144 | 1 | 72 | 73 | 145 |
-| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 65 | 0 | 22 | 43 | 65 |
+| [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 66 | 0 | 22 | 44 | 66 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 8 | 0 | 5 | 3 | 8 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 8 | 0 | 4 | 4 | 8 |
-| **Total / 合计** | **382** | **5** | **170** | **217** | **387** |
+| **Total / 合计** | **419** | **5** | **183** | **241** | **424** |
 
 ## Daily activity / 每日下载量
 
@@ -23,7 +23,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-23 | 59 | 1 | 29 | 31 | 60 |
+| 2026-12-23 | 96 | 1 | 42 | 55 | 97 |
 | 2026-12-22 * | 148 | 4 | 78 | 74 | 152 |
 
 GitHub reports cumulative asset counts. Daily changes use the UTC date observed. * indicates partial coverage. The current day is still in progress.
