@@ -120,6 +120,34 @@ function Metric({ name, value }: { name: string; value: string | number }) {
     </div>
   )
 }
+function LearningStats({ data: l }: { data: NonNullable<Forecast["learning"]> }) {
+  const number = (n: number, digits = 1) => n.toLocaleString(dateLocale(), { maximumFractionDigits: digits })
+  const pct = (v: number) => number(v) + "%"
+  return (
+    <div className="an-learning">
+      <h4>{t("充电习惯")}</h4>
+      <Metric name={t("通常开始充电的电量")} value={l.target == null ? t("样本不足") : pct(l.target)} />
+      <Metric name={t("有效充电次数")} value={number(l.charges)} />
+      <Metric name={t("等效放电次数")} value={number(l.points / 100, 2) + " · " + number(l.points) + " " + t("个百分点")} />
+      {l.elapsedHours > 0 && <>
+        <Metric name={t("观测在线时长")} value={runtimeDuration(l.onlineHours)} />
+        <Metric name={t("含休眠的观测时长")} value={runtimeDuration(l.elapsedHours)} />
+        {l.elapsedHours >= 24 && <Metric name={t("日均耗电")} value={pct(24 * l.points / l.elapsedHours)} />}
+      </>}
+      {l.bands.length > 0 && <details>
+        <summary>{t("分段耗电速度")}<ChevronDown size={14} /></summary>
+        {l.bands.slice().reverse().map(([low, high, rate]) => (
+          <Metric key={low} name={"\u2066" + pct(high) + " → " + pct(low) + "\u2069"}
+            value={rate.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")} />
+        ))}
+      </details>}
+      <Metric name={t("历史回测次数")} value={number(l.tests)} />
+      {l.error != null && <Metric name={t("误差中位数")} value={pct(l.error)} />}
+      {l.bias != null && <Metric name={t("平均预测偏差")} value={(l.bias > 0 ? "+" : "") + pct(l.bias)} />}
+      {l.coverage != null && <Metric name={t("落在预测范围内的比例")} value={pct(l.coverage)} />}
+    </div>
+  )
+}
 function Prediction({ forecast: f, record }: { forecast?: Forecast; record: boolean }) {
   const value = runtimeValue(f)
   const info = !record ? t("需先开启电量记录。")
@@ -140,7 +168,8 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
       {f?.updated && record ? (
         <details className="an-forecast">
           <summary><span>{[info, t("上次更新")].filter(Boolean).join(" · ")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
-          {value && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
+          {f.learning && <LearningStats data={f.learning} />}
+          {value && f.toFull !== 0 && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
           {f.rate != null && <Metric name={t("放电速度")} value={speed(f.rate)} />}
           {f.weekRate != null && <Metric name={t("放电速度") + " · " + t("7 天")} value={speed(f.weekRate)} />}
           {f.monthRate != null && <Metric name={t("放电速度") + " · " + t("30 天")} value={speed(f.monthRate)} />}

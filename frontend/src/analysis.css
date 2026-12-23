@@ -174,7 +174,23 @@
   cursor: pointer;
   color: var(--muted);
 }
-.an-wrap details[open] summary svg {
+.an-learning {
+  margin-block: 6px 10px;
+  padding: 12px 14px;
+  background: var(--background);
+  border-radius: 12px;
+}
+.an-learning h4 {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.an-learning .an-metric {
+  padding-block: 5px;
+}
+.an-forecast summary svg {
+  flex: none;
+}
+.an-wrap details[open] > summary svg {
   transform: rotate(180deg);
 }
 .an-chips {

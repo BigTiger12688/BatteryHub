@@ -47,7 +47,22 @@ export type Cell = {
   online: boolean
   muted: boolean
 }
+export type ChargeLearning = {
+  charges: number
+  target: number | null
+  points: number
+  onlineHours: number
+  elapsedHours: number
+  bands: [number, number, number][]
+  tests: number
+  error: number | null
+  bias: number | null
+  coverage: number | null
+  next: [number, number] | null
+}
+
 export type Forecast = {
+  learning?: ChargeLearning | null
   part: string
   hours: number | null
   lowHours: number | null

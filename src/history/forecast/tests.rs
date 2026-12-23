@@ -339,6 +339,17 @@ fn backtest_local_history() {
     let mut errors = Vec::new();
     let mut tested = 0;
     for s in saved.series.values() {
+        let habits = habits::Habits::replay(&s.samples, &s.sessions);
+        if let Some(p) = s.samples.back() {
+            let l = habits.stats(p.time, p.percent, !p.charging);
+            println!(
+                "partial discharges={} tested={} observed points={} next={:?}",
+                l.charges, l.tests, l.points, l.next
+            );
+            if l.tests < 3 {
+                assert!(l.next.is_none());
+            }
+        }
         let mut series = Series::default();
         let mut compared = 0;
         for &p in &s.samples {
@@ -390,4 +401,315 @@ fn sustained_reduction_in_load_is_not_hidden() {
     let f = candidate(&h, &d, NOW);
     assert_eq!(f.reason, "changed");
     assert_eq!(f.rate, Some(2.));
+}
+
+fn partial(
+    h: &mut History,
+    clock: &mut i64,
+    top: i32,
+    stop: i32,
+    speed: i64,
+    plug: bool,
+) -> Forecast {
+    let mut d = reading(top);
+    for p in (stop..=top).rev().step_by(2) {
+        d.percent = p;
+        // Slower discharge at the bottom of the gauge.
+        *clock += if p < 50 { 2 * speed } else { speed };
+        h.record(&d, *clock);
+    }
+    let f = h.forecast(&d, *clock);
+    if plug {
+        d.charging = true;
+        d.percent = stop + 15;
+        *clock += 60;
+        h.record(&d, *clock);
+        d.percent += 3;
+        *clock += 1800;
+        h.record(&d, *clock);
+    }
+    f
+}
+
+#[test]
+fn partial_cycles_use_prior_episodes_not_the_plug_spike_or_an_empty_endpoint() {
+    for (top, stop) in [(80, 20), (90, 30), (100, 24)] {
+        let mut h = History::default();
+        let mut time = NOW;
+        for i in 0usize..6 {
+            let f = partial(&mut h, &mut time, top, stop, 1800, true);
+            let l = f.learning.unwrap();
+            assert_eq!(l.tests, i.saturating_sub(3));
+            assert!(l.next.is_none());
+            h = serde_json::from_slice(&serde_json::to_vec(&h).unwrap()).unwrap();
+            h.prune(time);
+        }
+        let f = partial(&mut h, &mut time, top, 60, 1800, false);
+        assert!(f.hours.is_none() && f.full_hours.is_none());
+        let l = f.learning.unwrap();
+        assert_eq!(l.target, Some(stop));
+        assert_eq!(l.tests, 3);
+        assert_eq!(l.coverage, Some(100.));
+        assert_eq!(l.charges, 6);
+        assert!(l.points >= 360);
+        let expected = 2.5 + f64::from(50 - stop) * 0.5;
+        let (lo, hi) = l.next.unwrap_or_else(|| panic!("{l:?}"));
+        assert!((lo..=hi).contains(&expected));
+        assert_eq!(
+            h.summary(&reading(60), time, 1)
+                .forecast
+                .learning
+                .unwrap()
+                .next,
+            Some((lo, hi))
+        );
+        assert!(
+            h.forecast(&reading(60), time + DAY)
+                .learning
+                .unwrap()
+                .next
+                .is_none()
+        );
+        h.forget_hints("sample");
+        h.record(&reading(60), time + 60);
+        assert_eq!(
+            h.forecast(&reading(60), time + 60)
+                .learning
+                .unwrap()
+                .charges,
+            0
+        );
+    }
+}
+
+#[test]
+fn insufficient_or_changed_history_never_projects_a_recharge() {
+    for case in 0..5 {
+        let mut h = History::default();
+        let mut time = NOW;
+        for i in 0..7 {
+            let stop = if case == 0 && i % 2 == 0 { 42 } else { 20 };
+            let speed = if case == 1 && i % 2 == 0 { 3600 } else { 1800 };
+            partial(&mut h, &mut time, 80, stop, speed, true);
+        }
+        if case == 4 {
+            time += 2 * DAY;
+        }
+        let f = partial(
+            &mut h,
+            &mut time,
+            80,
+            if case == 3 { 18 } else { 60 },
+            if case == 2 { 600 } else { 1800 },
+            false,
+        );
+        if case != 4 {
+            assert!(f.learning.unwrap().next.is_none(), "{case}");
+        } else {
+            let d = reading(60);
+            h.observe(
+                &Device {
+                    connected: false,
+                    ..d.clone()
+                },
+                time + 10,
+                &Default::default(),
+            );
+            assert!(h.forecast(&d, time + 10).learning.unwrap().next.is_none());
+        }
+    }
+}
+
+#[test]
+fn confirmed_sleep_counts_as_elapsed_not_online_and_unknown_gaps_break_learning() {
+    let mut h = History::default();
+    let mut time = NOW;
+    partial(&mut h, &mut time, 80, 60, 1800, false);
+    let mut d = reading(60);
+    d.asleep = true;
+    h.observe(&d, time + 60, &Default::default());
+    time += 8 * HOUR;
+    d.asleep = false;
+    h.observe(&d, time, &Default::default());
+    let f = partial(&mut h, &mut time, 58, 40, 1800, false);
+    let l = f.learning.unwrap();
+    assert_eq!(l.points, 40);
+    assert_eq!(l.elapsed_hours - l.online_hours, 8.);
+    h.record(&reading(39), time + 2 * DAY);
+    assert_eq!(
+        h.forecast(&reading(39), time + 2 * DAY)
+            .learning
+            .unwrap()
+            .points,
+        40
+    );
+}
+
+#[test]
+fn false_charging_flags_and_large_resets_never_count_as_sessions() {
+    let mut h = History::default();
+    let mut time = NOW;
+    for _ in 0..8 {
+        partial(&mut h, &mut time, 80, 60, 1800, false);
+        h.record(
+            &Device {
+                charging: true,
+                ..reading(90)
+            },
+            time + 5,
+        );
+        time += 1800;
+    }
+    let f = partial(&mut h, &mut time, 80, 60, 1800, false);
+    assert_eq!(f.learning.unwrap().charges, 0);
+}
+
+#[test]
+fn inconsistent_finish_or_changed_habits_revoke_the_range() {
+    let mut h = History::default();
+    let mut clock = NOW;
+    for stop in [24, 26, 24, 26, 24, 26, 24] {
+        partial(&mut h, &mut clock, 80, stop, 1800, true);
+    }
+    let f = partial(&mut h, &mut clock, 80, 60, 1800, false);
+    let l = f.learning.unwrap();
+    assert!(l.next.is_some(), "{l:?}");
+    let f = partial(&mut h, &mut clock, 58, 26, 900, true);
+    assert!(f.learning.unwrap().next.is_none());
+    let f = partial(&mut h, &mut clock, 80, 60, 1800, false);
+    let l = f.learning.unwrap();
+    assert!(l.coverage.unwrap() < 100. && l.next.is_none());
+}
+
+#[test]
+fn independent_batteries_and_old_chart_replay() {
+    let mut h = History::default();
+    let mut clock = NOW;
+    for _ in 0..7 {
+        partial(&mut h, &mut clock, 80, 20, 1800, true);
+    }
+    let f = partial(&mut h, &mut clock, 80, 60, 1800, false);
+    assert!(f.learning.unwrap().next.is_some());
+    let mut old = h.series.remove("sample").unwrap();
+    old.habits = None;
+    h.series.insert(part_id("sample", "one"), old);
+    let mut d = reading(60);
+    d.batteries = ["one", "two"]
+        .into_iter()
+        .map(|name| Component {
+            name: name.into(),
+            percent: 60,
+            ..Default::default()
+        })
+        .collect();
+    h.record(&d, clock + 1);
+    let first = h.part_forecast(&d, "one", clock + 1).learning.unwrap();
+    assert!(first.next.is_some(), "{first:?}");
+    assert_eq!(
+        h.part_forecast(&d, "two", clock + 1)
+            .learning
+            .unwrap()
+            .charges,
+        0
+    );
+    assert!(
+        h.forecast(&d, clock + 1)
+            .learning
+            .is_none_or(|l| l.next.is_none())
+    );
+    assert!(h.pause_all());
+    assert_eq!(
+        h.part_forecast(&d, "one", clock + 1)
+            .learning
+            .unwrap()
+            .charges,
+        0
+    );
+}
+
+#[test]
+fn full_cycles_use_measured_lower_bands_instead_of_a_straight_line() {
+    let mut h = History::default();
+    let mut clock = NOW;
+    for _ in 0..2 {
+        h.record(
+            &Device {
+                charging: true,
+                ..reading(10)
+            },
+            clock,
+        );
+        clock += HOUR;
+        h.record(
+            &Device {
+                full: true,
+                ..reading(100)
+            },
+            clock,
+        );
+        for level in (0..=95).rev().step_by(5) {
+            clock += if level >= 50 { HOUR } else { HOUR * 2 };
+            h.record(&reading(level), clock);
+        }
+        clock += HOUR;
+        h.record(&reading(0), clock);
+        h.record(
+            &Device {
+                charging: true,
+                ..reading(0)
+            },
+            clock + 60,
+        );
+        clock += 2 * HOUR;
+    }
+    let d = feed(&mut h, &[80, 75, 70, 65, 60], HOUR, clock + 5 * HOUR);
+    let f = h.forecast(&d, clock + 5 * HOUR);
+    assert!(f.hours.is_some_and(|v| (21.0..=24.0).contains(&v)), "{f:?}");
+}
+
+#[test]
+fn stopping_recording_while_offline_persists_the_reset() {
+    let mut h = History::default();
+    let mut time = NOW;
+    partial(&mut h, &mut time, 80, 24, 1800, true);
+    h.observe(
+        &Device {
+            connected: false,
+            ..reading(30)
+        },
+        time + 60,
+        &Default::default(),
+    );
+    assert_eq!(
+        h.forecast(&reading(30), time + 60)
+            .learning
+            .unwrap()
+            .charges,
+        1
+    );
+    assert!(h.pause_all());
+    let mut h: History = serde_json::from_slice(&serde_json::to_vec(&h).unwrap()).unwrap();
+    h.record(&reading(80), time + HOUR);
+    assert_eq!(
+        h.forecast(&reading(80), time + HOUR)
+            .learning
+            .unwrap()
+            .charges,
+        0
+    );
+}
+
+#[test]
+fn old_sessions_without_a_second_plugged_reading_do_not_count() {
+    let mut h = History::default();
+    let mut time = NOW;
+    for _ in 0..7 {
+        partial(&mut h, &mut time, 80, 20, 1800, true);
+    }
+    let s = h.series.get_mut("sample").unwrap();
+    s.habits = None;
+    s.samples
+        .retain(|p| !p.charging || s.sessions.iter().any(|session| session.start == p.time));
+    let f = partial(&mut h, &mut time, 80, 60, 1800, false);
+    assert_eq!(f.learning.unwrap().charges, 0);
 }

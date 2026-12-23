@@ -170,7 +170,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **Will 40% last through the workday?** BatteryHub compares recent drain with previous charge cycles. If the battery only reports a few large jumps, you’ll see “Not enough samples” until it has enough evidence.
 
-Turn on **Record battery history** in **Settings → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
+Turn on **Record battery history** in **Settings → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. If you normally recharge early, BatteryHub can learn the time to your next charge from partial discharges. Check past prediction errors in **Battery analysis**. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
 
 Switch between 24 hours, 7 days and 30 days to review charging sessions or add a second device to compare discharge curves.
 

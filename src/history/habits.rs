@@ -1,0 +1,503 @@
+//! Learn time to a voluntary recharge independently of time to depletion.
+//! A trace is one battery, never a rolling minimum of multiple batteries.
+use super::*;
+const KEEP: usize = 10;
+const TRAIN: usize = 3;
+const CHECKS: usize = 3;
+const WINDOW: i64 = 180 * DAY;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Habits {
+    recent: VecDeque<Episode>,
+    // A new charge with an unknown starting point temporarily suspends
+    // habit predictions until another forecast has been checked.
+    blocked: bool,
+    // Observed partial segments also count towards learning progress, but
+    // never vote on a charge threshold or count as a validation event.
+    fragments: VecDeque<Episode>,
+    current: Option<Trace>,
+    pending: Option<(i64, i32, Episode)>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Episode {
+    top: i32,
+    low: i32,
+    steps: u8,
+    largest: i32,
+    // Calendar seconds between successive new lows. Bins never include
+    // unobserved percentages above top or below low.
+    bands: [u32; 10],
+    online: u32,
+    tail: u32,
+    end: i64,
+    score: Option<(i32, bool)>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Trace {
+    data: Episode,
+    last: i64,
+    sleeping: bool,
+    // Predictions frozen at two distinct discharge depths, before the
+    // actual recharge time or level can be known.
+    checks: [Option<(i64, u32, u32)>; 2],
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Learning {
+    pub charges: usize,
+    pub target: Option<i32>,
+    pub points: i32,
+    pub online_hours: f64,
+    pub elapsed_hours: f64,
+    pub bands: Vec<(i32, i32, f64)>,
+    pub tests: usize,
+    pub error: Option<f64>,
+    pub bias: Option<f64>,
+    pub coverage: Option<f64>,
+    pub next: Option<(f64, f64)>,
+}
+
+fn middle(mut v: Vec<f64>) -> f64 {
+    v.sort_unstable_by(f64::total_cmp);
+    (v[(v.len() - 1) / 2] + v[v.len() / 2]) / 2.
+}
+
+fn overlap(lo: i32, hi: i32, i: usize) -> i32 {
+    let base = i as i32 * 10;
+    (hi.min(base + 10) - lo.max(base)).max(0)
+}
+
+impl Episode {
+    fn drop(&self) -> i32 {
+        self.top - self.low
+    }
+    fn seconds(&self) -> u32 {
+        self.bands.iter().sum::<u32>() + self.tail
+    }
+    fn valid(&self) -> bool {
+        (0..=100).contains(&self.top)
+            && (0..=self.top).contains(&self.low)
+            && (0..=100).contains(&self.largest)
+            && self.bands.iter().map(|&s| i64::from(s)).sum::<i64>() + i64::from(self.tail)
+                <= WINDOW
+            && self.online <= self.seconds()
+            && valid_time(self.end)
+    }
+    fn reliable(&self) -> bool {
+        self.steps >= 6
+            && self.drop() >= 12
+            && self.largest * 4 <= self.drop()
+            && self.seconds() >= 1800
+            && self.online >= 900
+            && self.tail * 4 <= self.seconds()
+    }
+    // Integrate only the observed portion of each band. No extension
+    // down to zero or across a missing band.
+    fn between(&self, lo: i32, hi: i32) -> Option<f64> {
+        if hi > self.top || lo < self.low || lo >= hi {
+            return None;
+        }
+        integrate(&self.bands, self.low, self.top, lo, hi)
+    }
+}
+
+impl Trace {
+    fn start(pct: i32, now: i64) -> Self {
+        Self {
+            last: now,
+            data: Episode {
+                top: pct,
+                low: pct,
+                end: now,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    fn push(&mut self, pct: i32, now: i64) -> bool {
+        let e = &mut self.data;
+        let dt = now.saturating_sub(self.last);
+        if !(0..=DAY).contains(&dt)
+            || (!self.sleeping && dt > HOUR)
+            || (self.sleeping && (e.low - pct).abs() > 1)
+            || pct > e.low + 2
+            || dt + i64::from(e.seconds()) > WINDOW
+        {
+            return false;
+        }
+        if !self.sleeping {
+            e.online += dt as u32;
+        }
+        self.sleeping = false;
+        self.last = now;
+        e.tail += dt as u32;
+        let diff = e.low - pct;
+        if diff > 0 {
+            if e.tail == 0 {
+                return false;
+            }
+            add_drop(&mut e.bands, e.low, pct, e.tail);
+            e.tail = 0;
+            e.end = now;
+            e.largest = e.largest.max(diff);
+            e.steps = e.steps.saturating_add(1);
+            e.low = pct;
+        }
+        true
+    }
+    fn finish(mut self, now: i64) -> Option<Episode> {
+        if self.sleeping || !(0..=1800).contains(&now.saturating_sub(self.last)) {
+            return None;
+        }
+        let e = &mut self.data;
+        e.tail += (now - self.last) as u32;
+        e.end = now;
+        if !e.valid() || !e.reliable() {
+            return None;
+        }
+        let mut worst = 0i32;
+        let mut covered = true;
+        for (time, lo, hi) in self.checks.into_iter().flatten() {
+            let actual = now.saturating_sub(time);
+            if actual <= 0 {
+                continue;
+            }
+            let error = (((f64::from(lo) + f64::from(hi)) / 2. / actual as f64 - 1.) * 100.)
+                .round()
+                .clamp(-100., 999.) as i32;
+            if error.abs() > worst.abs() {
+                worst = error;
+            }
+            covered &= (i64::from(lo)..=i64::from(hi)).contains(&actual);
+            e.score = Some((worst, covered));
+        }
+        Some(self.data)
+    }
+}
+
+fn target(history: &VecDeque<Episode>) -> Option<i32> {
+    if history.len() < TRAIN {
+        return None;
+    }
+    let threshold = middle(history.iter().map(|e| f64::from(e.low)).collect()).round() as i32;
+    let depth = middle(history.iter().map(|e| f64::from(e.drop())).collect());
+    let spread = middle(
+        history
+            .iter()
+            .map(|e| f64::from(e.drop()) / f64::from(e.steps))
+            .collect(),
+    );
+    let tolerance = (depth * 0.12).max(spread).min(10.);
+    (threshold > 0
+        && history
+            .iter()
+            .all(|e| f64::from((e.low - threshold).abs()) <= tolerance))
+    .then_some(threshold)
+}
+
+// The same candidate is used for shadow testing and for display. Reject
+// a workload change even when the battery has plenty of older history.
+fn candidate(history: &VecDeque<Episode>, t: &Trace) -> Option<(u32, u32)> {
+    let e = &t.data;
+    let cutoff = target(history)?;
+    if t.sleeping
+        || e.steps < 3
+        || e.drop() < 6
+        || e.largest * 3 > e.drop()
+        || e.low - cutoff < e.largest.max(3) * 2
+    {
+        return None;
+    }
+    let mut remaining = Vec::new();
+    let mut observed = Vec::new();
+    let mut recent = Vec::new();
+    // Compare at least two ticks of a coarser gauge.
+    let width = e.drop().min(10.max(2 * e.largest));
+    for old in history {
+        if let (Some(left), Some(past), Some(last)) = (
+            old.between(old.low, e.low),
+            old.between(e.low, e.top),
+            old.between(e.low, e.low + width),
+        ) {
+            remaining.push(left + f64::from(old.tail));
+            observed.push(past);
+            recent.push(last);
+        }
+    }
+    if remaining.len() < TRAIN || remaining.len() * 4 < history.len() * 3 {
+        return None;
+    }
+    // Reject an unrepresentative mix of awake and sleeping time.
+    let reference = middle(
+        history
+            .iter()
+            .map(|old| f64::from(old.online) / f64::from(old.seconds()))
+            .collect(),
+    );
+    if (f64::from(e.online) / f64::from(e.seconds()) - reference).abs() > 0.25 {
+        return None;
+    }
+    let past = middle(observed);
+    let last = middle(recent);
+    let elapsed = f64::from(e.seconds());
+    let tail = f64::from(e.tail);
+    if !(0.75..=1.25).contains(&(elapsed / past))
+        || !(0.7..=1.3).contains(&((e.between(e.low, e.low + width)? + tail) / last))
+    {
+        return None;
+    }
+    remaining.sort_unstable_by(f64::total_cmp);
+    let fast = remaining[0] - tail;
+    let slow = remaining.last()? - tail;
+    if fast < 900. || slow > fast * 1.45 || tail > fast * 0.2 {
+        return None;
+    }
+    Some(((fast * 0.9).floor() as u32, (slow * 1.1).ceil() as u32))
+}
+
+impl Habits {
+    // Old chart data can contribute only if it has a matching confirmed
+    // session boundary. Never interpolate through a break in recording.
+    pub(super) fn replay(points: &VecDeque<Point>, sessions: &VecDeque<Session>) -> Self {
+        let mut model = Self::default();
+        let mut charges = sessions.iter().peekable();
+        let mut through = 0;
+        for p in points {
+            while let Some(s) = charges.next_if(|s| s.start <= p.time) {
+                if p.gap && p.charging {
+                    model.interrupt(false);
+                }
+                through = s.end;
+                model.observe(s.from, true, s.start);
+            }
+            if p.charging && p.time > through {
+                model.interrupt(false);
+                continue;
+            }
+            if p.gap && !p.charging {
+                model.interrupt(false);
+            }
+            model.observe(p.percent, p.charging, p.time);
+        }
+        model
+    }
+
+    pub(super) fn sanitize(&mut self, now: i64) {
+        let valid = |e: &Episode| e.valid() && (0..=WINDOW).contains(&now.saturating_sub(e.end));
+        self.recent.retain(|e| {
+            valid(e) && e.reliable() && e.score.is_none_or(|(v, _)| (-100..=999).contains(&v))
+        });
+        self.recent.truncate(KEEP);
+        self.fragments.retain(|e| valid(e) && e.reliable());
+        self.fragments.truncate(KEEP);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|t| !valid(&t.data) || t.last < t.data.end || t.last > now)
+        {
+            self.current = None;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(time, _, e)| !valid(e) || !e.reliable() || *time != e.end)
+        {
+            self.pending = None;
+        }
+    }
+    fn keep_fragment(&mut self, mut e: Episode) {
+        if e.reliable() {
+            e.score = None;
+            self.fragments.push_back(e);
+            if self.fragments.len() > KEEP {
+                self.fragments.pop_front();
+            }
+        }
+    }
+    pub(super) fn interrupt(&mut self, sleep: bool) -> bool {
+        let pending = self.pending.take().is_some();
+        if !sleep && self.current.is_some() {
+            self.blocked = true;
+        }
+        if sleep && let Some(t) = &mut self.current {
+            return !std::mem::replace(&mut t.sleeping, true) || pending;
+        }
+        if let Some(t) = self.current.take() {
+            self.keep_fragment(t.data);
+            return true;
+        }
+        pending
+    }
+
+    pub(super) fn observe(&mut self, pct: i32, charging: bool, now: i64) -> bool {
+        if !(0..=100).contains(&pct) {
+            return self.interrupt(false);
+        }
+        while self
+            .fragments
+            .front()
+            .is_some_and(|e| now.saturating_sub(e.end) > WINDOW)
+        {
+            self.fragments.pop_front();
+        }
+        while self
+            .recent
+            .front()
+            .is_some_and(|e| now.saturating_sub(e.end) > WINDOW)
+        {
+            self.recent.pop_front();
+        }
+        if charging {
+            if let Some(t) = self.current.take() {
+                self.blocked = true;
+                self.pending = t.finish(now).map(|e| (now, pct, e));
+                return true;
+            }
+            if let Some((time, first, e)) = &self.pending {
+                let duration = now.saturating_sub(*time);
+                if duration > MAX_GAP {
+                    self.pending = None;
+                    return true;
+                }
+                // A jump on cable insertion is not charge evidence.
+                if duration >= 60 && pct > *first && pct > e.low + 1 {
+                    self.blocked = e.score.is_none();
+                    self.recent.push_back(self.pending.take().unwrap().2);
+                    if self.recent.len() > KEEP {
+                        self.recent.pop_front();
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+        self.pending = None;
+        let t = self.current.get_or_insert_with(|| Trace::start(pct, now));
+        let before = t.data.low;
+        if !t.push(pct, now) {
+            self.blocked = true;
+            let prior = std::mem::replace(t, Trace::start(pct, now));
+            if now.saturating_sub(prior.last) > HOUR {
+                self.keep_fragment(prior.data);
+            }
+            return true;
+        }
+        if before > pct
+            && let Some(level) = target(&self.recent)
+        {
+            let span = t.data.top - level;
+            for i in 0..2 {
+                let gate = t.data.top - span * (i as i32 + 1) / 3;
+                if before > gate
+                    && pct <= gate
+                    && let Some((lo, hi)) = candidate(&self.recent, t)
+                {
+                    t.checks[i] = Some((now, lo, hi));
+                }
+            }
+        }
+        false
+    }
+
+    pub(super) fn stats(&self, now: i64, pct: i32, allow: bool) -> Learning {
+        let mut l = Learning {
+            charges: self.recent.len(),
+            target: target(&self.recent),
+            ..Default::default()
+        };
+        let mut sums = [(0., 0, 100, 0); 10];
+        let mut errors = Vec::new();
+        let mut hits = 0;
+        for e in self.recent.iter().chain(&self.fragments).chain(
+            self.current
+                .iter()
+                .map(|t| &t.data)
+                .filter(|e| e.reliable()),
+        ) {
+            l.points += e.drop();
+            l.online_hours += f64::from(e.online) / 3600.;
+            l.elapsed_hours += f64::from(e.seconds()) / 3600.;
+            for (i, (seconds, n, lo, hi)) in sums.iter_mut().enumerate() {
+                if overlap(e.low, e.top, i) > 0 {
+                    *lo = (*lo).min(e.low.max(i as i32 * 10));
+                    *hi = (*hi).max(e.top.min(i as i32 * 10 + 10));
+                }
+                *n += overlap(e.low, e.top, i);
+                *seconds += f64::from(e.bands[i]);
+            }
+            if let Some((v, hit)) = e.score {
+                errors.push(f64::from(v));
+                hits += usize::from(hit);
+            }
+        }
+        for (seconds, n, lo, hi) in sums {
+            if n > 0 && seconds > 0. {
+                l.bands.push((lo, hi, f64::from(n) * 3600. / seconds));
+            }
+        }
+        l.tests = errors.len();
+        if !errors.is_empty() {
+            l.error = Some(middle(errors.iter().map(|v| v.abs()).collect()));
+            l.bias = Some(errors.iter().sum::<f64>() / errors.len() as f64);
+            l.coverage = Some(100. * hits as f64 / errors.len() as f64);
+        }
+        if allow
+            && !self.blocked
+            && self.recent.len() >= TRAIN + CHECKS
+            && self.recent.iter().map(Episode::drop).sum::<i32>() >= 150
+            && errors.len() >= CHECKS
+            && l.error.is_some_and(|v| v <= 20.)
+            && l.bias.is_some_and(|v| v.abs() <= 12.)
+            && hits * 4 >= errors.len() * 3
+            && errors.iter().all(|v| v.abs() <= 35.)
+            && self
+                .recent
+                .iter()
+                .rev()
+                .take(2)
+                .all(|e| e.score.is_some_and(|(v, hit)| hit && v.abs() <= 20))
+            && let Some(t) = &self.current
+            && t.data.low == pct
+            && (0..=HOUR).contains(&now.saturating_sub(t.last))
+            && let Some((lo, hi)) = candidate(&self.recent, t)
+        {
+            l.next = Some((f64::from(lo) / 3600., f64::from(hi) / 3600.));
+        }
+        l
+    }
+}
+
+pub(super) fn integrate(bands: &[u32; 10], bottom: i32, top: i32, lo: i32, hi: i32) -> Option<f64> {
+    if lo < bottom || hi > top || lo >= hi {
+        return None;
+    }
+    let mut total = 0.;
+    for (i, &seconds) in bands.iter().enumerate() {
+        let n = overlap(lo, hi, i);
+        if n > 0 {
+            if seconds == 0 {
+                return None;
+            }
+            total += f64::from(seconds) * f64::from(n) / f64::from(overlap(bottom, top, i));
+        }
+    }
+    Some(total)
+}
+
+pub(super) fn add_drop(bands: &mut [u32; 10], low: i32, pct: i32, elapsed: u32) {
+    let diff = low - pct;
+    let mut assigned = 0;
+    for (i, seconds) in bands.iter_mut().enumerate() {
+        let used = overlap(pct, low, i) as u32;
+        if used > 0 {
+            let amount = elapsed * used / diff as u32;
+            *seconds = seconds.saturating_add(amount);
+            assigned += amount;
+        }
+    }
+    let bucket = &mut bands[pct as usize / 10];
+    *bucket = bucket.saturating_add(elapsed - assigned);
+}

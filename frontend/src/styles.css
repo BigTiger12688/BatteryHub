@@ -530,6 +530,17 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
+  .runtime-reading .runtime-estimate {
+    max-width: 100%;
+  }
+  .runtime-estimate > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .runtime-estimate svg {
+    flex: none;
+  }
   .runtime-estimate bdi {
     max-width: 7em;
     overflow: hidden;

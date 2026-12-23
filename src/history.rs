@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 mod cycles;
 mod forecast;
+mod habits;
 pub use forecast::Forecast;
 const HOUR: i64 = 3_600;
 const DAY: i64 = 24 * HOUR;
@@ -16,8 +17,7 @@ const MAX_GAP: i64 = 4 * HOUR;
 const MAX_AGE: i64 = 3 * HOUR;
 const MAX_SAMPLES: usize = 16_000;
 const MAX_SESSIONS: usize = 500;
-// Also cap the number and length of JSON keys. Together with the two limits
-// above this keeps the compact history file below 2 MiB even for escaped keys.
+// Cap JSON keys and the number of per-battery summaries as well.
 const MAX_DEVICES: usize = 256;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -29,6 +29,8 @@ pub struct History {
 struct Series {
     #[serde(default, skip_serializing_if = "cycles::Cycles::empty")]
     cycles: cycles::Cycles,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    habits: Option<habits::Habits>,
     samples: VecDeque<Point>,
     sessions: VecDeque<Session>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -201,6 +203,14 @@ impl History {
         {
             series.pause();
         }
+        let habit_changed = if device.batteries.is_empty() {
+            let habits = series
+                .habits
+                .get_or_insert_with(|| habits::Habits::replay(&series.samples, &series.sessions));
+            habits.observe(device.percent, device.charging, now)
+        } else {
+            series.habits.take().is_some()
+        };
         let cycles_changed = series.cycles.observe(
             device,
             series
@@ -254,7 +264,7 @@ impl History {
             });
             series.interrupted = false;
         }
-        if due || charge_changed || capacity_changed || cycles_changed {
+        if due || habit_changed || charge_changed || capacity_changed || cycles_changed {
             self.trim(now);
             return true;
         }
@@ -271,6 +281,9 @@ impl History {
             if !forecast::valid_series(key) {
                 changed = true;
                 return false;
+            }
+            if let Some(h) = &mut series.habits {
+                h.sanitize(now);
             }
             let old = series.capacity.len();
             series.capacity.retain(|c| {

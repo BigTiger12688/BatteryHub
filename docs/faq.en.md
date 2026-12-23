@@ -194,6 +194,10 @@ Even related keyboards may use different controllers, pin assignments and radios
 
 Check history recording under Settings → Monitoring and alerts. Gaps can occur when a device disconnects, the computer sleeps or the app exits. Let the device discharge normally for a while. A freshly charged battery or a short or flat series of readings may not yield an estimate.
 
+**Time to next charge** learns when you usually plug in. If you regularly use a device from 80% to 25%, BatteryHub can learn that interval without guessing how long the last 25% lasts. Elapsed time includes observed sleep. Time online measures connectivity only. Long gaps, abrupt jumps and spikes when plugging in cannot establish a trend.
+
+Expand **Battery analysis → Runtime forecast** to see the evidence. A cumulative drop of 150 percentage points counts as 1.5 equivalent discharge cycles. This measures the amount of data collected. BatteryHub learns separate rates for different battery levels, makes predictions from earlier observations and checks them at the next recharge. It needs at least six valid recharges, 150 percentage points of discharge and three independently tested episodes. Estimates are withheld if median absolute error exceeds 20%, forecasts consistently run high or low, fewer than 75% of episodes fall in range or recent usage changes substantially.
+
 **Full-charge runtime** uses observed cycles for each battery. A single 100% reading cannot confirm a full charge. For a device that reports 0%, BatteryHub needs at least two cycles from a confirmed or learned full charge to 0% followed by recharging. You do not need to drain the battery on purpose.
 
 Some devices disconnect while still showing a charge. After three similar disconnects followed by charging, BatteryHub checks the endpoints against the observed gauge step and shows **Full charge to disconnect** with the observed percentage. Manually turning off a device can look the same. This measures the time until disconnection. Sleep followed by more use and early top-ups while still connected do not establish an empty battery.

@@ -972,7 +972,7 @@ impl Monitor {
             if let Some(parts) = report["batteries"].as_array_mut() {
                 for p in parts {
                     let name = p["part"].as_str().unwrap_or("");
-                    p["forecast"] = if name == forecast.part {
+                    p["forecast"] = if name.is_empty() && forecast.part.is_empty() {
                         serde_json::json!(forecast)
                     } else {
                         serde_json::json!(self.history.part_forecast(d, name, now))
@@ -1879,14 +1879,15 @@ mod tests {
                 let report = m.analysis(&d.key);
                 assert_eq!(report["forecast"], serde_json::json!(history.forecast));
                 println!(
-                    "history and analysis: cycles={}, full_hours={:?}, current_hours={:?}",
-                    f.cycles, history.full_hours, f.hours
+                    "{} {}% learning={:?} cycles={}, full_hours={:?}, current_hours={:?}",
+                    d.name, d.percent, f.learning, f.cycles, history.full_hours, f.hours
                 );
                 if let Some(row) = report["batteries"]
                     .as_array()
                     .and_then(|a| a.iter().find(|b| b["part"] == f.part))
                 {
-                    assert_eq!(row["forecast"], serde_json::json!(f));
+                    let expected = m.history.part_forecast(d, &f.part, now);
+                    assert_eq!(row["forecast"], serde_json::json!(expected));
                 }
                 checked += 1;
                 println!(

@@ -7,6 +7,10 @@ struct Cycle {
     seconds: u32,
     end: u8,
     step: u8,
+    #[serde(default)]
+    top: u8,
+    #[serde(default)]
+    bands: [u32; 10],
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -23,6 +27,10 @@ struct Trace {
     steps: u8,
     largest: u8,
     offline: Option<i64>,
+    #[serde(default)]
+    bands: [u32; 10],
+    #[serde(default)]
+    last_drop: i64,
 }
 
 impl Cycles {
@@ -72,6 +80,8 @@ impl Cycles {
             seconds: elapsed as u32,
             end: t.low as u8,
             step: step as u8,
+            top: t.top as u8,
+            bands: t.bands,
         };
     }
 
@@ -102,6 +112,10 @@ impl Cycles {
             } else if pct < t.low {
                 t.largest = t.largest.max((t.low - pct) as u8);
                 t.steps = t.steps.saturating_add(1);
+                if (t.start..now).contains(&t.last_drop) {
+                    habits::add_drop(&mut t.bands, t.low, pct, (now - t.last_drop) as u32);
+                }
+                t.last_drop = now;
                 t.low = pct;
             }
         } else if let Some(s) = charge
@@ -120,11 +134,13 @@ impl Cycles {
                 steps: 0,
                 largest: 0,
                 offline: None,
+                bands: [0; 10],
+                last_drop: now,
             });
         }
         // Evidence of operation below an inferred endpoint invalidates it.
         if !device.charging
-            && self.recent[0].seconds > 0
+            && self.recent[2].seconds > 0
             && self
                 .recent
                 .iter()
@@ -163,6 +179,34 @@ impl Cycles {
         Some((f64::from(fast) / 3600., f64::from(slow) / 3600., high))
     }
 
+    fn remaining(&self, pct: i32, rate: f64, end: u8) -> Option<(f64, f64)> {
+        let n = if end == 0 { 2 } else { 3 };
+        let mut low = f64::INFINITY;
+        let mut high = 0_f64;
+        for c in &self.recent[3 - n..] {
+            let (floor, top) = (i32::from(c.end), i32::from(c.top));
+            let from = (pct + 10).min(top);
+            if top > 100 || from <= pct || pct <= i32::from(end) || pct - floor < i32::from(c.step)
+            {
+                return None;
+            }
+            let observed = habits::integrate(&c.bands, floor, top, pct, from)?;
+            let ratio = rate * observed / 3600. / f64::from(from - pct);
+            if !(0.75..=1.3).contains(&ratio) {
+                return None;
+            }
+            let total = habits::integrate(&c.bands, floor, top, floor, top)?;
+            let tail = f64::from(c.seconds) - total;
+            let left = habits::integrate(&c.bands, floor, top, floor, pct)?;
+            if tail < 0. || tail > left * 0.25 {
+                return None;
+            }
+            low = low.min(left / 3600.);
+            high = high.max((left + tail) / 3600.);
+        }
+        (high <= low * 1.35).then_some((low, high))
+    }
+
     pub(super) fn qualify(&self, f: &mut Forecast, pct: i32) {
         f.cycles = self.recent.iter().filter(|c| c.seconds > 0).count();
         if let Some((fast, slow, end)) = self.baseline() {
@@ -170,28 +214,25 @@ impl Cycles {
             f.full_hours = Some((fast + slow) / 2.);
             f.full_low_hours = Some(fast);
             f.full_high_hours = Some(slow);
-            let usable = f64::from(pct - i32::from(end));
+            // A short recent slope is a consistency check, not a license
+            // to extrapolate through the unobserved lower part of the gauge.
             if f.hours.is_none() {
                 return;
             }
-            if usable > 0. && pct > 0 {
-                let scale = usable / f64::from(pct);
-                let left = usable / f64::from(100 - end);
-                if f.hours.is_some_and(|h| {
-                    (0.8 * fast * left..=1.25 * slow * left).contains(&(h * scale))
-                }) {
-                    for value in [&mut f.hours, &mut f.low_hours, &mut f.high_hours]
-                        .into_iter()
-                        .flatten()
-                    {
-                        *value *= scale;
-                    }
-                    return;
-                }
+            if f.reason != "changed"
+                && let Some(rate) = f.rate
+                && let Some((low, high)) = self.remaining(pct, rate, end)
+            {
+                f.hours = Some((low + high) / 2.);
+                f.low_hours = Some(low);
+                f.high_hours = Some(high);
+                return;
             }
         }
         if f.hours.take().is_some() {
-            f.reason = "samples";
+            if f.reason != "changed" {
+                f.reason = "samples";
+            }
             f.low_hours = None;
             f.high_hours = None;
             f.confidence = 0;

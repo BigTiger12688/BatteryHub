@@ -9,6 +9,7 @@ mod tests;
 #[serde(rename_all = "camelCase")]
 pub struct Forecast {
     pub part: String,
+    pub learning: Option<habits::Learning>,
     pub hours: Option<f64>,
     pub low_hours: Option<f64>,
     pub high_hours: Option<f64>,
@@ -84,17 +85,19 @@ impl History {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
             series.learned = Default::default();
             series.cycles = Default::default();
+            series.habits = Some(Default::default());
         }
     }
 
     pub(crate) fn pause_all(&mut self) -> bool {
-        let mut dirty = false;
+        // Persist the reset even if all devices are already paused. An
+        // explicit empty model also prevents replay after recording resumes.
         for s in self.series.values_mut() {
-            dirty |= s.pause();
-            dirty |= !s.cycles.empty();
+            s.pause();
             s.cycles = Default::default();
+            s.habits = Some(Default::default());
         }
-        dirty
+        !self.series.is_empty()
     }
 
     pub(crate) fn observe(&mut self, d: &Device, now: i64, study: &crate::battery::Study) -> bool {
@@ -124,6 +127,18 @@ impl History {
                 || now.saturating_sub(s.last_observed.map_or_else(|| s.last_seen(), |p| p.time))
                     > HOUR
             {
+                if (!d.live() || !valid)
+                    && let Some(h) = &mut s.habits
+                {
+                    let sleeping = d.asleep
+                        || d.holding()
+                        || (!part.is_empty()
+                            && d.live()
+                            && d.batteries
+                                .iter()
+                                .any(|c| c.name == part && c.status == "sleeping"));
+                    changed |= h.interrupt(sleeping);
+                }
                 changed |= s.pause();
             }
         }
@@ -171,14 +186,26 @@ impl History {
             (cell.percent, cell.charging, cell.full)
         };
         f.charging = charging;
+        let series = self.series.get(&part_id(&d.key, part));
+        if let Some(s) = series
+            && let Some(h) = &s.habits
+        {
+            f.learning = Some(h.stats(now, pct, !s.interrupted && !charging && !full));
+            f.updated = s.last_observed.map(|p| p.time);
+        }
         if full {
             f.to_full = Some(0);
             f.reason = "full";
             return f;
         }
-        if let Some(s) = self.series.get(&part_id(&d.key, part)) {
+        if let Some(s) = series {
             s.estimate(&mut f, now, pct, charging);
             s.cycles.qualify(&mut f, pct);
+            if (f.reason == "changed" || f.reason == "gap")
+                && let Some(l) = &mut f.learning
+            {
+                l.next = None;
+            }
         }
         f
     }
@@ -198,6 +225,13 @@ impl History {
                 ) && c.name == "Case")
         };
         let charging = d.batteries.iter().filter(eligible).all(|c| c.charging);
+        let multiple = d
+            .batteries
+            .iter()
+            .filter(eligible)
+            .filter(|c| c.charging == charging)
+            .nth(1)
+            .is_some();
         let mut result: Option<Forecast> = None;
         for c in d
             .batteries
@@ -211,7 +245,11 @@ impl History {
                     ..Default::default()
                 };
             }
-            let value = self.part_forecast(d, &c.name, now);
+            let mut value = self.part_forecast(d, &c.name, now);
+            // A voluntary charge of one component is not a device-wide event.
+            if multiple && let Some(l) = &mut value.learning {
+                l.next = None;
+            }
             // Missing evidence for one active part cannot establish the
             // shortest runtime (or the time until all cells finish charging).
             if value.hours.is_none() && value.to_full.is_none() {
