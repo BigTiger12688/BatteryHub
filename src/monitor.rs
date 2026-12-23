@@ -1909,6 +1909,21 @@ mod tests {
                     .as_array()
                     .and_then(|a| a.iter().find(|b| b["part"] == f.part))
                 {
+                    if let Some(s) = row["recent"].as_array().and_then(|a| a.last()) {
+                        println!(
+                            "reading {} raw={} mv={} candidate={} display={} rejected={} voltage={}",
+                            d.name,
+                            s["raw"],
+                            s["mv"],
+                            s["candidate"],
+                            s["display"],
+                            s["rejectedCurve"],
+                            row["voltage"]
+                        );
+                        if d.batteries.is_empty() {
+                            assert_eq!(s["display"], d.percent);
+                        }
+                    }
                     let expected = m.history.part_forecast(d, &f.part, now);
                     assert_eq!(row["forecast"], serde_json::json!(expected));
                 }

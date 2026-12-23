@@ -198,6 +198,20 @@ impl History {
         if self.series.len() > MAX_DEVICES {
             changed |= self.trim(now);
         }
+        // A change of measurement source is not energy consumed or restored.
+        if study.rebased(&d.key, now)
+            && let Some(s) = self.series.get_mut(&d.key)
+        {
+            if let Some(t) = &mut s.trend {
+                t.pause(false);
+            }
+            if let Some(h) = &mut s.habits {
+                h.interrupt(false);
+            }
+            s.cycles.break_trace();
+            s.interrupted = true;
+            changed = true;
+        }
         changed |= if d.level.is_empty() {
             // A voltage correction alone is not evidence of a battery swap.
             self.record_gauge(d, now, study.gauge(&d.key, now).unwrap_or(d.percent))

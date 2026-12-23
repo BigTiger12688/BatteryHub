@@ -110,7 +110,13 @@ impl Stats {
         };
         // Compare against this battery's noise and relative voltage scale,
         // never a fixed full-charge voltage shared by unrelated cells.
-        let noise = self.voltage_changes.median(4).unwrap_or(0).clamp(0, 50) as i32;
+        let noise = self
+            .voltage
+            .charging
+            .median(4)
+            .or_else(|| self.voltage_changes.median(4))
+            .unwrap_or(0)
+            .clamp(0, 50) as i32;
         let drop_limit = (run.last_mv / 100).max(3 * noise).max(10);
         let voltage_drop = run.last_mv > 0 && s.mv > 0 && run.last_mv - s.mv > drop_limit;
         let stop = *run.stop.get_or_insert(s.time);

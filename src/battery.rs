@@ -4,6 +4,8 @@ pub(crate) mod calibration;
 #[cfg(test)]
 mod charging_tests;
 #[cfg(test)]
+mod curve_tests;
+#[cfg(test)]
 mod evidence_tests;
 mod learning;
 #[cfg(test)]
@@ -464,6 +466,8 @@ impl Source<'_> {
             raw,
             mv: self.mv,
             charging: cell.charging,
+            rejected_curve: None,
+            rebased: false,
             candidate: cell.percent,
             display: cell.percent,
             reason: Reason::Initial,
@@ -471,6 +475,17 @@ impl Source<'_> {
             voltage_only: self.voltage_only,
             phase: Default::default(),
         };
+        if stats.observe_voltage(sample, self.profile, !cell.full && raw > self.low)
+            && calibrated
+            && !self.voltage_only
+            && !cell.charging
+        {
+            sample.rejected_curve = Some(sample.candidate);
+            sample.calibrated = false;
+            sample.candidate = raw;
+            sample.display = raw;
+            cell.percent = raw;
+        }
         sample.phase = stats.observe_charge(
             sample,
             cell.full,
@@ -490,6 +505,13 @@ impl Source<'_> {
             sample.phase = learning::Phase::Settling;
         }
         if sample.display == sample.candidate || sample.reason == Reason::Reacquired {
+            sample.rebased = state.accepted.is_some_and(|base| {
+                !sample.charging
+                    && !base.charging
+                    && !cell.full
+                    && base.calibrated != sample.calibrated
+                    && base.display != sample.display
+            });
             state.accepted = Some(sample);
         }
         state.previous = Some(sample);

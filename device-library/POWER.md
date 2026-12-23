@@ -47,6 +47,15 @@ Each battery tracks its own evidence. A sudden drop, source change or drop after
 
 Charge and drain rates use the median seconds per percentage point across the last 3–17 valid intervals between confirmed raw gauge changes. Sleep, disconnects and cable changes break the interval. Rates help identify unexpected jumps. They never advance the displayed level on a timer or create intermediate bars.
 
+## 独立读数与曲线复核 / Checking a discharge curve
+
+同一硬件版本的配置只提供换算表。每块电池在本机独立学习，曲线偏差按「电压换算值减去硬件上报值」计算。充电、刚唤醒、插拔过渡、直接低电量和只有电压的样本不参与曲线判定。平稳期指电压和原始档位持续平稳，不能证明设备空闲。判断的是两路读数能否互相印证，不能代替实际容量测试。
+
+- A comparison uses three stable estimates at the same gauge level at least one minute apart. Refreshing the same level replaces its point. Keep at most 12 points for 30 days, bound to the exact discharge table. A restart discards incomplete triplets.
+- Evaluate a descending sequence of at least six levels over at least 30 minutes. Require a typical step of at most five points and a span consistent with the steps. The uncertainty band accounts for the gauge step, observed voltage variation at the local curve slope and variation within a triplet.
+- Prefer the independent gauge when at least 80% of the sequence, including its last point, disagree in the same direction by at least twice the band and at least eight points. Resume the curve only after 80% agree within the narrower band, including the last point. A verdict expires after 30 days without renewed evidence. These are conservative decision rules, not capacity accuracy guarantees.
+- The analysis CSV keeps the unused estimate in `rejected_curve`. A `source_break` separates a change in measurement source from a real change in discharge rate. Explicit charge signals and direct low readings retain priority.
+
 ## 校准来源与复核 / Provenance and checks
 
 - The original fixed-step discharge table is retained from the prior library. Keep its existing hardware references when comparing old and new results. The data comes from the VGN HUB reference implementation. Only a subset of the hardware has been tested locally.

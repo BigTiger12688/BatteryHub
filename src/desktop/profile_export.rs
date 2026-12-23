@@ -35,7 +35,7 @@ pub(super) fn analysis_csv(report: &Value, part: &str) -> Result<String, String>
         .filter(|r| !r.is_empty())
         .ok_or("暂无读数")?;
     let mut text = String::from(
-        "\u{feff}unix_time,raw,voltage_mV,charging,calibrated,display,phase,reason\r\n",
+        "\u{feff}unix_time,raw,voltage_mV,charging,calibrated,display,phase,reason,rejected_curve,source_break\r\n",
     );
     for r in rows {
         let val = |key: &str| r[key].as_i64().map(|v| v.to_string()).unwrap_or_default();
@@ -77,6 +77,8 @@ pub(super) fn analysis_csv(report: &Value, part: &str) -> Result<String, String>
                 label("level", "display"),
                 label("phase", ""),
                 label("reason", ""),
+                val("rejectedCurve"),
+                (r["rebased"] == true).to_string(),
             ]
             .join(","),
         );
@@ -246,11 +248,13 @@ fn charge_export_is_scoped_and_preserves_units() {
     let report = json!({"batteries":[{"part":"=SUM(A1)","device":"private-id","recent":[
         {"time":12,"raw":75,"rawLevel":"3/4","level":"3/4","display":75,"charging":true,"phase":"charging","reason":"report"},
         {"time":17,"raw":65,"mv":3990,"charging":false,"calibrated":true,"candidate":73,"display":72,"phase":"idle","reason":"confirmRise"},
+        {"time":20,"raw":51,"mv":3990,"charging":false,"rejectedCurve":73,"display":51,"phase":"idle","reason":"report","rebased":true},
         {"time":22,"raw":88,"mv":4110,"voltageOnly":true,"charging":false,"display":88,"phase":"idle","reason":"report"}
     ]}]});
     assert!(analysis_csv(&report, "another").is_err());
     let csv = analysis_csv(&report, "=SUM(A1)").unwrap();
-    assert_eq!(csv.lines().count(), 4);
+    assert_eq!(csv.lines().count(), 5);
+    assert!(csv.contains("20,51,3990,false,,51,\"idle\",\"report\",73,true"));
     assert!(!csv.contains("SUM") && !csv.contains("private-id"));
     assert!(csv.contains("12,\"3/4\",,true,,\"3/4\""));
     assert!(csv.contains("17,65,3990,false,73,72"));

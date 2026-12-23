@@ -36,6 +36,9 @@ struct Trace {
 }
 
 impl Cycles {
+    pub(super) fn break_trace(&mut self) {
+        self.trace = None;
+    }
     pub(super) fn expire(&mut self, now: i64) {
         for c in &mut self.recent {
             if c.seconds > 0

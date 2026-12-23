@@ -1,5 +1,6 @@
 //! Compact, local observations. Decisions never feed back into the input statistics.
 mod charge;
+mod curve;
 mod rate;
 use super::{SESSION, calibration::Profile};
 use charge::ChargeRun;
@@ -35,6 +36,10 @@ pub(super) struct Sample {
     pub raw: i32,
     pub mv: i32,
     pub charging: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_curve: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebased: bool,
     pub candidate: i32,
     pub display: i32,
     pub reason: Reason,
@@ -82,6 +87,7 @@ pub(super) struct Stats {
     wake_rises: Window,
     plug_jumps: Window,
     voltage_changes: Window,
+    voltage: curve::Voltage,
     samples: u64,
     raw_rises: u64,
     candidate_rises: u64,
@@ -185,7 +191,12 @@ impl Stats {
             noise: estimate(&self.rebounds)
                 .max(estimate(&self.wake_rises))
                 .clamp(0, 4),
-            voltage_noise: estimate(&self.voltage_changes).clamp(0, 50),
+            voltage_noise: self
+                .voltage
+                .discharging
+                .median(4)
+                .unwrap_or_else(|| i64::from(estimate(&self.voltage_changes)))
+                .clamp(0, 50) as i32,
             plug_jump: estimate(&self.plug_jumps).clamp(0, 25),
             unplug_jump: self.charge_stops.median(4).unwrap_or(10).clamp(4, 10) as i32,
             drain_seconds: self.rates.drain_seconds(),
@@ -329,6 +340,7 @@ impl Stats {
         });
     }
     fn reset(&mut self) {
+        self.voltage.pause();
         self.rates.pause();
         self.run = None;
         self.previous = None;
@@ -378,6 +390,13 @@ impl Study {
                         && s.candidate > display
                         && s.candidate <= 100)
             })
+    }
+    pub(crate) fn rebased(&self, key: &str, now: i64) -> bool {
+        self.0
+            .get(key)
+            .and_then(|parts| parts.get(""))
+            .and_then(|s| s.recent.back())
+            .is_some_and(|e| e.sample.time == now && e.sample.rebased)
     }
     pub(crate) fn gauge(&self, key: &str, now: i64) -> Option<i32> {
         let sample = self.0.get(key)?.get("")?.recent.back()?.sample;
@@ -443,6 +462,7 @@ impl Study {
     pub fn prune(&mut self, now: i64) {
         self.0.retain(|_, parts| {
             for s in parts.values_mut() {
+                s.voltage.prune(now);
                 s.recent
                     .retain(|v| (0..30 * 86400).contains(&now.saturating_sub(v.sample.time)));
             }
@@ -461,6 +481,7 @@ impl Study {
             }
             for (part, s) in parts {
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
+                "voltage":s.voltage.report(),
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
                 "drainSeconds":s.rates.drain_seconds(),"chargeSeconds":s.rates.charge_seconds(),
                 "rejectedDrops":s.rejected_drops,"sourceHolds":s.source_holds,

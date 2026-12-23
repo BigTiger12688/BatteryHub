@@ -14,6 +14,8 @@ Some devices report a percentage. Others provide only a few bars or a voltage re
 
 To check your own device, right-click its card and open **Battery analysis → Sample log**. Compare **Raw level**, **Voltage calibration** and **Displayed**. BatteryHub uses a voltage estimate only when it has a matching curve and a valid reading. When comparing apps, check the sample times and connection types too.
 
+**What does “Median curve offset” mean?** A value of +8 percentage points means the curve typically reads eight points higher than the device. ×6 counts six level comparisons, regardless of how often BatteryHub polls. Repeated readings at one level cannot establish a bias. When the curve consistently diverges in one direction across a series of small downward steps, BatteryHub uses the device reading and keeps the unused estimate for inspection. Sustained agreement restores the curve. A steady signal alone does not indicate sleep.
+
 ### Why does the battery level go up when I’m not charging?
 
 **The estimate can rise without the battery gaining charge.** A mouse may draw more power while you move it, lowering its voltage slightly. When it sits idle, the load drops and the voltage can recover. A device or app that estimates charge from voltage may then revise its reading upward.

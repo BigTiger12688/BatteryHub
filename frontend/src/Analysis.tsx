@@ -35,6 +35,7 @@ type Sample = {
   display: number
   phase: string
   reason: string
+  rejectedCurve?: number
   calibrated: boolean
   voltageOnly: boolean
   rawLevel?: string
@@ -48,6 +49,14 @@ type Study = {
   medianRebound: Stat
   part: string
   scale: string
+  voltage?: {
+    fit: "learning" | "consistent" | "fallback" | null
+    levels: number
+    bias: Stat
+    chargingMv: Stat
+    dischargingMv: Stat
+    quietMv: Stat
+  }
   samples: number
   recent: Sample[]
   medianSampleSec: Stat
@@ -93,6 +102,7 @@ function explanation(s: Sample) {
   if (s.reason === "unplugTransition") return t("正在核对拔线后的变化")
   if (s.reason === "voltageRecovery") return t("电压回升，原始电量未变")
   if (s.reason === "plugTransition") return t("正在核对充电时的跳变")
+  if (s.rejectedCurve != null) return t("曲线持续偏离，采用设备上报值")
   if (s.reason === "reacquired") return t("采用新的稳定读数")
   if (s.calibrated || s.voltageOnly || s.reason === "calibration") return t("按电压曲线换算")
   return t("采用设备上报值")
@@ -106,10 +116,10 @@ function values(s: Sample, scale: string) {
     fmt(s.display, s.level),
   ]
 }
-const adjusted = (s: Sample) => s.calibrated || s.raw !== s.candidate || s.candidate !== s.display
+const adjusted = (s: Sample) => s.rejectedCurve != null || s.calibrated || s.raw !== s.candidate || s.candidate !== s.display
 const changed = (s: Sample, i: number, a: Sample[]) =>
   !i ||
-  (["raw", "display", "candidate", "charging", "phase", "reason", "level", "rawLevel", "calibrated", "voltageOnly"] as const).some(
+  (["raw", "display", "candidate", "charging", "phase", "reason", "rejectedCurve", "level", "rawLevel", "calibrated", "voltageOnly"] as const).some(
     (k) => a[i - 1][k] !== s[k],
   )
 function Metric({ name, value }: { name: string; value: string | number }) {
@@ -298,6 +308,7 @@ export function Analysis({
       ? (3600 / seconds).toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
       : t("样本不足")
   const fields = [t("原始电量"), t("电压校准"), t("最终显示")]
+  const voltage = series?.voltage
   const numeric = series?.scale === "Percent"
   const rows = samples.filter(filter === 1 ? changed : filter === 2 ? adjusted : () => true).reverse()
   const reset = () =>
@@ -406,6 +417,9 @@ export function Analysis({
                           </div>
                           <div className="an-evidence">
                             <Metric name={t("读数来源")} value={s.calibrated || s.voltageOnly ? t("电压校准") : t("实机读数")} />
+                            {s.rejectedCurve != null && (
+                              <Metric name={t("电压校准") + " · " + t("未使用")} value={s.rejectedCurve + "%"} />
+                            )}
                             {s.display !== s.candidate && (
                               <Metric name={t("本次目标值")} value={numeric ? s.candidate + "%" : values(s, series.scale)[0]} />
                             )}
@@ -451,7 +465,32 @@ export function Analysis({
                             <Timer />
                             <Metric name={t("采样间隔")} value={sec(series.medianSampleSec)} />
                           </div>
-                          {s.mv > 0 && (
+                          {voltage?.fit && (
+                            <>
+                              <div>
+                                <Activity />
+                                <Metric name={t("电压校准")} value={voltage.fit === "fallback"
+                                  ? t("曲线持续偏离，采用设备上报值")
+                                  : voltage.fit === "consistent" ? t("曲线与上报值相符") : t("样本不足")} />
+                              </div>
+                              <div>
+                                <TrendingUp />
+                                <Metric name={t("曲线偏差中位数") + " · ×" + voltage.levels}
+                                  value={voltage.bias == null ? t("样本不足") : (voltage.bias > 0 ? "+" : "") + pct(voltage.bias)} />
+                              </div>
+                            </>
+                          )}
+                          {s.mv > 0 && voltage && ([
+                            [t("充电中"), voltage.chargingMv],
+                            [t("未充电"), voltage.dischargingMv],
+                            [t("平稳期"), voltage.quietMv],
+                          ] as const).map(([label, mv]) => mv == null ? null : (
+                            <div key={label}>
+                              <Activity />
+                              <Metric name={t("电压波动") + " · " + label} value={mv + " mV"} />
+                            </div>
+                          ))}
+                          {s.mv > 0 && (!voltage || [voltage.chargingMv, voltage.dischargingMv, voltage.quietMv].every(v => v == null)) && (
                             <div>
                               <Activity />
                               <Metric
