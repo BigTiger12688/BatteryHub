@@ -3,6 +3,7 @@
 
 <p align="center">
   See which Bluetooth or 2.4 GHz device needs charging right from the Windows tray.<br>
+  BatteryHub learns how each battery charges and drains. <a href="#-battery-analysis-adaptive-learning-and-smart-calibration"><strong>See how it calculates each reading.</strong></a><br>
   <strong>Can’t find your model? Import a community profile or create and share your own.</strong>
 </p>
 
@@ -64,10 +65,6 @@ Open **Custom devices → My rules** and remove personal names and private devic
 
 [Share your profile →](https://github.com/BigTiger12688/BatteryHub/discussions/new?category=show-and-tell) · [Import and sharing guide](docs/custom-devices.en.md#community-profiles)
 
-<p align="center">
-  <img src="docs/custom-device-notice.en.svg" width="748" alt="Custom devices get frequent updates. Other features work as usual. Enable automatic updates or watch this repository.">
-</p>
-
 ### Build your own · Keyboard and mouse / Four microphones
 
 Under **Custom devices → Build your own**, add **one to eight parts** to a receiver. Name and reorder them, then configure battery and status fields for each one. BatteryHub can combine separate reports for charge level and charging state. The tray shows the lowest valid reading among online parts.
@@ -79,16 +76,37 @@ Under **Custom devices → Build your own**, add **one to eight parts** to a rec
 
 Explore the [keyboard and mouse example](docs/custom-device.multi-report.json) or the [LARK A2 PC receiver profile](docs/custom-device.lark-a2.json). Importing a profile and replaying samples send no commands to the device. Review any queries before testing on hardware.
 
+## 🔍 Battery analysis, adaptive learning and smart calibration
+
+**How can a mouse jump from 65% to 70% without charging?** Look at the 06:00:35 sample below. The mouse kept reporting 65%, but its voltage briefly rose from 3.960 V to 3.980 V. On this model’s calibration curve, that translates to 70%. BatteryHub kept showing **65%**. Five seconds later, the voltage was back to 3.960 V.
+
+| Feature | How it works |
+| --- | --- |
+| 🧠 **Adaptive learning** | BatteryHub learns how often each battery reports, how much the reading usually changes and how fast it charges or drains. It keeps these patterns on your PC, tracking each earbud separately when both report their levels. |
+| 🎯 **Smart calibration** | When a matching curve and a valid voltage reading are available, BatteryHub can estimate the charge from voltage. It checks fresh samples before accepting a rebound and gives direct low readings priority. |
+| 🔍 **Battery analysis** | Compare the raw level, voltage estimate and displayed percentage side by side. Select a sample to see the voltage, charging status and why BatteryHub chose that reading. |
+
+<p align="center">
+  <a href="docs/screenshots-en/analysis.png"><img src="docs/screenshots-en/analysis.png" width="49%" alt="Battery analysis in light mode showing a raw level of 65%, a voltage estimate of 70%, a displayed level of 65% and learned patterns"></a>
+  <a href="docs/screenshots-en/analysis-log-dark.png"><img src="docs/screenshots-en/analysis-log-dark.png" width="49%" alt="Sample log in dark mode showing voltage rising to 3980 mV at 06:00:35 and returning to 3960 mV five seconds later"></a>
+</p>
+
+The screenshots illustrate a voltage rebound from a [replay test](src/battery/smoothing_tests.rs). While charging, BatteryHub never adds percentage points just because time has passed. Even at 100%, it checks whether charging has actually stopped.
+
+**Check your own readings**　Right-click a device card and choose **Battery analysis → Sample log**. Filter the log to show only changes or export your samples as CSV.
+
+[Why does the level differ from the manufacturer’s app?](docs/faq.en.md#why-does-the-battery-level-differ-from-the-manufacturers-app) · [Why does the level rise without charging?](docs/faq.en.md#why-does-the-battery-level-go-up-when-im-not-charging)
+
 ## 🌟 Highlights
 
 - 🧩 **[Custom devices](docs/custom-devices.en.md)**　Track the battery, charging state and connection of each device on a shared receiver.
 - 🤝 **[Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)**　Find a profile by model, try it on your hardware and share individual rules that work.
+- 🔍 **[Adaptive learning and smart calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)**　BatteryHub checks sudden jumps against each battery’s usual behavior. Open Battery analysis to see which readings it adjusted and why.
 - 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
 - 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
 - 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
-- 🔍 **Battery analysis**　Right-click a device to compare raw, calibrated and displayed values. BatteryHub learns each battery’s charge and discharge patterns and checks for charge completion separately from the percentage.
 - 📈 **Up to 30 days of history**　Review charging sessions, compare two devices and estimate remaining runtime from your discharge history.
 - 🔒 **Works offline**　Monitor devices, check your history and read the guide without an account. The app and device library update independently.
 

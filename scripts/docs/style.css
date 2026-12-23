@@ -148,6 +148,8 @@ footer { display:flex; flex-wrap:wrap; gap:8px 14px; justify-content:space-betwe
   .home a:has(img) { width:100% }
   .home a:has(img[width="40%"]) { width:85% }
   .scroll table { min-width:460px }
+  .home .scroll table:has(th:nth-child(2):last-child) { min-width:0 }
+  .home .scroll td:first-child { min-width:7.3em }
   th,td { padding:.65em .8em }
 }
 
