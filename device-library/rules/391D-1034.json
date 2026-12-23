@@ -8,6 +8,7 @@
   "name": "Dragonfly Y2 V2 MasterGT",
   "product": "391D:1034",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

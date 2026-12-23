@@ -97,6 +97,7 @@ In groups, request and reply are [trace sequence, zero-based event index]. const
 | `diff` | Match candidate positions in the last two filtered observations and show which percentages changed. |
 | `template` | Build a draft for 1–8 independently named parts in the chosen order, each with a documented byte position. For multiple reports, supply one `reportIndices` entry per offset. Optional per-part `fields` specify units, masks, status codes and flags such as charging. |
 | `compose` | Pair names with independently identified candidate positions across reports on the same interface and combine them into one profile. |
+| `calibration` | Read calibration evidence for the task. Supply `profile` with ordered `frames` (seconds in `time`, entire reports in `hex`) to replay locally. Pass `library` to preview an edited library file. For monitored devices use `BatteryHub assist calibration offline:VID:PID --json` or MCP with `task=offline:VID:PID`. Substitute four uppercase hex digits per ID. This reads local records without hardware access. Check groups individually when devices share IDs. |
 | `replay` | Check session records with `observed=capture` or `observed=usb`. Review `incompleteReasons` and discrepancies. Alternatively pass up to eight examples in `frames`. |
 | `cycleLab` | Get synthetic samples with `{}`, then grade with `{profile}`. No device I/O or saved profile. |
 | `audit` | Review tested parts, units and connectivity. This does not establish field semantics. |

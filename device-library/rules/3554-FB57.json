@@ -8,6 +8,7 @@
   "name": "VGN F2 Master",
   "product": "3554:FB57",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

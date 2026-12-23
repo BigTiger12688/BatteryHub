@@ -8,6 +8,7 @@
   "name": "VGN Y2 Ultra",
   "product": "3554:FB3D",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

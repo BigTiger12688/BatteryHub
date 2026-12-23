@@ -147,6 +147,10 @@ pub(super) struct Frame {
     mask: u8,
     when: Vec<Test>,
     charging: Vec<Test>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    low: Vec<Test>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    full: Vec<Test>,
     #[serde(default)]
     online: Vec<Test>,
     #[serde(default)]
@@ -164,6 +168,12 @@ pub(super) struct Frame {
     millivolts: Option<[u16; 2]>,
 }
 impl Frame {
+    pub fn low(&self, r: &[u8]) -> bool {
+        !self.low.is_empty() && self.low.iter().all(|t| t.matches(r))
+    }
+    pub fn full(&self, r: &[u8]) -> Option<bool> {
+        (!self.full.is_empty()).then(|| self.full.iter().all(|t| t.matches(r)))
+    }
     pub fn online(&self, r: &[u8]) -> bool {
         self.online.iter().all(|t| t.matches(r))
     }
@@ -184,16 +194,31 @@ impl Frame {
             && self.label.as_ref().is_none_or(|v| {
                 !v.trim().is_empty() && v.chars().count() <= 40 && !v.chars().any(char::is_control)
             })
-            && [&self.when, &self.charging, &self.online, &self.muted]
-                .iter()
-                .all(|a| {
-                    a.len() <= 32
-                        && a.iter().all(|t| match *t {
-                            Test::Equal(i, _) => i < n,
-                            Test::Range(i, a, b) => i < n && a <= b,
-                            Test::Mask(i, a, b, m) => i < n && a <= b && m != 0,
-                        })
-                })
+            && self.low.iter().chain(&self.full).all(|t| {
+                let (i, mask) = match *t {
+                    Test::Equal(i, _) | Test::Range(i, ..) => (i, 255),
+                    Test::Mask(i, _, _, m) => (i, m),
+                };
+                (i != self.percent || mask & self.mask == 0)
+                    && !self.voltage.is_some_and(|v| v.contains(&i))
+            })
+            && [
+                &self.when,
+                &self.charging,
+                &self.online,
+                &self.muted,
+                &self.low,
+                &self.full,
+            ]
+            .iter()
+            .all(|a| {
+                a.len() <= 32
+                    && a.iter().all(|t| match *t {
+                        Test::Equal(i, _) => i < n,
+                        Test::Range(i, a, b) => i < n && a <= b,
+                        Test::Mask(i, a, b, m) => i < n && a <= b && m != 0,
+                    })
+            })
     }
     pub fn raw(&self, r: &[u8]) -> Option<u8> {
         Some(*r.get(self.percent as usize)? & self.mask)
@@ -240,7 +265,10 @@ impl Frame {
         Some(0)
     }
     pub fn fields(&self, r: &[u8]) -> Option<Reading> {
-        Some(Reading::new(self.raw(r)?, self.charging(r))?.voltage(self.voltage(r)?))
+        let mut reading = Reading::new(self.raw(r)?, self.charging(r))?.voltage(self.voltage(r)?);
+        reading.low = self.low(r);
+        reading.full = self.full(r);
+        Some(reading)
     }
 }
 /// [offset, value], [offset, min, max], or [offset, min, max, mask].
@@ -320,11 +348,23 @@ pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
 pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
     // An independently decoded personal profile can share a receiver ID
     // with a native binding. Its own units and conversion take precedence.
+    if let Some(settings) = &d.calibration {
+        let mut profile = Profile::default();
+        settings.apply(&mut profile);
+        return Arc::new(profile);
+    }
     let binding = d.input_id.filter(|_| !d.key.starts_with("custom:"));
     let mut profile = crate::battery::calibration::lookup(binding);
-    if let Some(id) = super::custom::native::rule_id(d) {
+    let id = super::custom::native::rule_id(d);
+    let fallback = if id.is_none() {
+        binding.map(super::engine::key)
+    } else {
+        None
+    };
+    if let Some(id) = id.or(fallback.as_deref()) {
         super::engine::with_config(id, |cfg| {
-            if cfg.step_percent.is_some()
+            if cfg.calibration.is_some()
+                || cfg.step_percent.is_some()
                 || cfg.sample_seconds.is_some()
                 || cfg.charge_signal.is_some()
             {
@@ -332,6 +372,9 @@ pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
                 p.step_percent = cfg.step_percent.or(p.step_percent);
                 p.sample_seconds = cfg.sample_seconds.or(p.sample_seconds);
                 p.charge_signal = cfg.charge_signal.or(p.charge_signal);
+                if let Some(settings) = &cfg.calibration {
+                    settings.apply(p);
+                }
             }
         });
     }

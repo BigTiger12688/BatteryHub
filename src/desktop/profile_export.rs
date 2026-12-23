@@ -35,7 +35,7 @@ pub(super) fn analysis_csv(report: &Value, part: &str) -> Result<String, String>
         .filter(|r| !r.is_empty())
         .ok_or("暂无读数")?;
     let mut text = String::from(
-        "\u{feff}unix_time,raw,voltage_mV,charging,calibrated,display,phase,reason,rejected_curve,source_break\r\n",
+        "\u{feff}unix_time,raw,voltage_mV,charging,calibrated,display,phase,reason,rejected_curve,source_break,hardware_low\r\n",
     );
     for r in rows {
         let val = |key: &str| r[key].as_i64().map(|v| v.to_string()).unwrap_or_default();
@@ -79,6 +79,7 @@ pub(super) fn analysis_csv(report: &Value, part: &str) -> Result<String, String>
                 label("reason", ""),
                 val("rejectedCurve"),
                 (r["rebased"] == true).to_string(),
+                (r["hardwareLow"] == true).to_string(),
             ]
             .join(","),
         );

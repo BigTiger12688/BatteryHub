@@ -64,6 +64,9 @@ impl Report {
             query: None,
             reports: vec![],
             charge: None,
+            low: None,
+            full: None,
+            voltage: None,
             batteries: None,
             connection: None,
         }
@@ -269,7 +272,7 @@ impl Inventory {
 
 fn reading_json(device: &Device) -> Value {
     let mut reading = json!({
-        "percent": device.percent,
+        "millivolts": device.millivolts,"lowSignal":device.low_signal,"percent": device.percent,
         "charging": device.charging,
         "batteries": device.batteries
     });

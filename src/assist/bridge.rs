@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist calibration offline:VID:PID [--stdin] [--json]\nBatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|calibration|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -101,6 +101,34 @@ pub(super) fn start(token: String) -> Result<()> {
     Ok(())
 }
 fn request(token: &str, name: &str, args: Value) -> Result<Value> {
+    // Only this explicitly offline tool works with an already monitored device.
+    // No live session, HID operation, rule activation or file write is involved.
+    if name == "calibration"
+        && let Some(id) = token.strip_prefix("offline:")
+    {
+        let error = "Expected offline:VID:PID";
+        let (v, p) = id.split_once(':').ok_or(error)?;
+        let pair = (
+            u16::from_str_radix(v, 16).map_err(|_| error)?,
+            u16::from_str_radix(p, 16).map_err(|_| error)?,
+        );
+        if matches!(pair.0, 0 | 65535)
+            || matches!(pair.1, 0 | 65535)
+            || format!("{:04X}:{:04X}", pair.0, pair.1) != id
+            || !super::tools::tool_args(name, &args)
+            || args.to_string().len() > super::MAX_TOOL_ARGS
+        {
+            return Err(error.into());
+        }
+        if let Some(p) = args.get("profile") {
+            let profile = crate::hid::custom::command("validate", json!({"profile":p}))?;
+            if profile["source"]["vid"] != pair.0 || profile["source"]["pid"] != pair.1 {
+                return Err(error.into());
+            }
+            return crate::hid::custom::calibration_replay(&profile, &args["frames"]);
+        }
+        return super::calibration_evidence(pair, &args);
+    }
     let path = pipe(token)?;
     let value = runtime()?
         .block_on(async {
@@ -147,6 +175,9 @@ fn mcp_tools() -> Value {
         let f = &tool["function"];
         let mut schema = f["parameters"].clone();
         schema["properties"]["task"] = json!({"type":"string","description":"Temporary task from the BatteryHub desktop prompt","pattern":"^[0-9a-f]{48}$"});
+        if f["name"] == "calibration" {
+            schema["properties"]["task"] = json!({"type":"string","description":"Task code, or offline:VID:PID for read-only local analysis of an existing device. Use uppercase four-digit hex IDs.","pattern":"^([0-9a-f]{48}|offline:[0-9A-F]{4}:[0-9A-F]{4})$"});
+        }
         schema["required"]
             .as_array_mut()
             .unwrap()
@@ -289,7 +320,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 17);
+        assert_eq!(exposed.len(), 18);
         for tool in exposed {
             assert!(!matches!(
                 tool["name"].as_str(),
@@ -304,6 +335,18 @@ mod tests {
         }
         assert!(pipe("..").is_err());
         assert!(dispatch(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
+    }
+    #[test]
+    fn local_calibration_only_previews_the_specified_rule() {
+        let key = "offline:1038:230A";
+        assert!(request(key, "sample", json!({})).is_err());
+        assert!(request("offline:1038:230a", "calibration", json!({})).is_err());
+        assert!(request(key, "calibration", json!({"enable":true})).is_err());
+        let r = request(key, "calibration", json!({"library":{"resolution":3}})).unwrap();
+        assert_eq!(r["file"]["config"]["calibration"]["resolution"], 3);
+        assert_eq!(r["file"]["id"], "1038:230A");
+        assert_eq!(r["saved"], false);
+        assert_eq!(r["hardwareRead"], false);
     }
     #[test]
     fn scoped_pipe_connects_and_rejects_mutations() {

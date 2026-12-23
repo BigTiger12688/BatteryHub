@@ -74,6 +74,7 @@ struct Reading {
     percent: u8,
     charging: bool,
     full: Option<bool>,
+    low: bool,
     mv: u16,
 }
 
@@ -83,6 +84,7 @@ impl Reading {
             percent,
             charging,
             full: None,
+            low: false,
             mv: 0,
         })
     }
@@ -107,6 +109,7 @@ impl Reading {
             percent: self.percent.into(),
             millivolts: self.mv.into(),
             charging: self.charging,
+            low_signal: self.low,
             full_signal: self.full.is_some(),
             full: self.full.unwrap_or(false),
             grace_sec: if wired { 60 } else { 1800 },

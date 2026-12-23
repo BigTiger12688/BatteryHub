@@ -8,6 +8,7 @@ mod curve_tests;
 #[cfg(test)]
 mod evidence_tests;
 mod learning;
+pub(crate) mod options;
 #[cfg(test)]
 mod smoothing_tests;
 #[cfg(test)]
@@ -204,8 +205,8 @@ impl Reading {
         let prev = self.previous;
         let change = cell.percent - self.value.percent;
         let coarse = matches!(unit(&cell.level), Unit::Bars(_) | Unit::State);
-        let low = s.raw <= limit;
-        let normal = if s.candidate == s.raw {
+        let low = s.raw <= limit || s.hardware_low;
+        let normal = if !s.calibrated || s.candidate == s.raw {
             Report
         } else {
             Calibration
@@ -433,7 +434,14 @@ impl Source<'_> {
         } else {
             0
         };
-        if !cell.full && cell.level.is_empty() && self.mv > 0 {
+        if !cell.full
+            && cell.level.is_empty()
+            && self.mv > 0
+            && !matches!(
+                self.profile.settings.reported_level,
+                options::GaugeKind::StatusOnly | options::GaugeKind::Bars
+            )
+        {
             let estimate = if cell.charging {
                 if self.voltage_only {
                     self.profile.charging(self.mv, peak)
@@ -467,6 +475,7 @@ impl Source<'_> {
             mv: self.mv,
             charging: cell.charging,
             rejected_curve: None,
+            hardware_low: cell.low_signal,
             rebased: false,
             candidate: cell.percent,
             display: cell.percent,
@@ -475,8 +484,12 @@ impl Source<'_> {
             voltage_only: self.voltage_only,
             phase: Default::default(),
         };
-        if stats.observe_voltage(sample, self.profile, !cell.full && raw > self.low)
-            && calibrated
+        if stats.observe_voltage(
+            sample,
+            self.profile,
+            !cell.full && raw > self.low,
+            cell.full && cell.full_signal,
+        ) && calibrated
             && !self.voltage_only
             && !cell.charging
         {
@@ -601,6 +614,33 @@ impl Tracker {
             return;
         }
         let profile = crate::hid::models::device_power(d);
+        if !d.replayed && profile.settings.reported_level == options::GaugeKind::VoltageOnly {
+            // Never compare a percentage derived from mV to the same voltage.
+            // Existing voltage-only decoders may use an irregular table.
+            let from_mv = |mv| {
+                profile
+                    .estimate(mv)
+                    .or_else(|| profile.voltage(mv))
+                    .unwrap_or(-1)
+            };
+            if d.batteries.is_empty() {
+                if !d.voltage_only || profile.settings.curve.is_some() {
+                    d.percent = from_mv(d.millivolts);
+                }
+            } else {
+                for c in &mut d.batteries {
+                    if c.online && c.percent >= 0 && c.level.is_empty() {
+                        c.percent = from_mv(c.millivolts);
+                    }
+                }
+                d.summarize_batteries();
+            }
+            d.voltage_only = true;
+            if !d.live() {
+                self.study.pause(&d.key, false);
+                return;
+            }
+        }
         let key = &d.key;
         let state = self.sessions.entry(key.clone()).or_default();
         if state.profile.as_ref().is_some_and(|old| **old != *profile) {
@@ -648,7 +688,12 @@ impl Tracker {
             let stats = self
                 .study
                 .stats(key, &c.name, &format!("{:?}", unit(&c.level)), now);
-            source.process(state.parts.entry(c.name.clone()).or_default(), c, stats);
+            stats.hardware = d.input_id.or(d.usb_id);
+            let part_source = Source {
+                mv: if single { source.mv } else { c.millivolts },
+                ..source
+            };
+            part_source.process(state.parts.entry(c.name.clone()).or_default(), c, stats);
         };
         if single {
             let mut cell = Component {
@@ -656,6 +701,7 @@ impl Tracker {
                 charging: d.charging,
                 full: d.full,
                 full_signal: d.full_signal,
+                low_signal: d.low_signal,
                 level: std::mem::take(&mut d.level),
                 ..Default::default()
             };

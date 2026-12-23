@@ -39,7 +39,8 @@ export function IconPicker({ value, kind, change, disabled }: {
   </fieldset>
 }
 
-type Settings = { original: Profile; name: string; icon: string | null; intervalSec: number; parts: string[] }
+import {CalibrationEditor, type Calibration} from "./Calibration"
+type Settings = { calibration: Calibration|null; original: Profile; name: string; icon: string | null; intervalSec: number; parts: string[] }
 type Props = {
   profile: Profile; disabled: boolean
   onSave: (settings: Settings) => Promise<void>
@@ -60,6 +61,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
   const src = profile.source
   const hex = (n: number, width = 4) => n.toString(16).toUpperCase().padStart(width, "0")
   const [name, rename] = useState(profile.name)
+  const [calibration,setCalibration]=useState(profile.calibration)
   const [icon, choose] = useState(profile.icon)
   const [interval, setInterval] = useState(String(profile.intervalSec))
   const [parts, setParts] = useState(() => profile.source.batteries?.map(p => p.name) ?? [])
@@ -70,13 +72,13 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
     new Set(trimmed.map(p => p.toLowerCase())).size !== parts.length
   const invalidInterval = !/^\d{1,4}$/.test(interval) || +interval < 3 || +interval > 3600
   const invalidName = !name.trim() || Array.from(name.trim()).length > 64
-  const dirty = name !== profile.name || icon !== profile.icon || +interval !== profile.intervalSec ||
+  const dirty = JSON.stringify(calibration)!==JSON.stringify(profile.calibration) || name !== profile.name || icon !== profile.icon || +interval !== profile.intervalSec ||
     parts.some((p,i) => p !== profile.source.batteries?.[i].name)
   async function save() {
     if (busy || disabled || invalidName || invalidInterval || invalidParts) return
     setBusy(true)
     try {
-      await onSave({ original: profile, name: name.trim(), icon: icon ?? null, intervalSec: +interval, parts: trimmed })
+      await onSave({ original: profile, calibration:calibration??null, name: name.trim(), icon: icon ?? null, intervalSec: +interval, parts: trimmed })
       close()
     } catch (e) {
       show(localizeMessage(e))
@@ -84,7 +86,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
     }
   }
   return <Modal.Backdrop isOpen onOpenChange={v => { if (!v && !busy) close() }}>
-    <Modal.Container>
+    <Modal.Container scroll="inside">
       <Modal.Dialog className="sm:max-w-[520px]" dir="auto">
         <Modal.Header><Modal.Heading>{t("编辑")} · {t("个人规则")}</Modal.Heading></Modal.Header>
         <Modal.Body className="flex flex-col gap-4">
@@ -95,6 +97,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
             <Label>{t("设备名称")}</Label><Input autoFocus />
           </TextField>
           <IconPicker kind={profile.kind} value={icon} change={choose} disabled={busy} />
+          <CalibrationEditor value={calibration} change={setCalibration} disabled={busy}/>
           {!!parts.length && <fieldset className="min-w-0">
             <legend className="mb-2 text-sm font-medium">{t("部件名称")}</legend>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,190px),1fr))] gap-2">

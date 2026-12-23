@@ -19,6 +19,10 @@ pub struct Component {
     pub inferred_full: bool,
     pub online: bool,
     pub muted: bool,
+    #[serde(default, skip_serializing_if = "is_zero_mv")]
+    pub millivolts: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub low_signal: bool,
 }
 
 impl Default for Component {
@@ -34,8 +38,13 @@ impl Default for Component {
             inferred_full: false,
             online: true,
             muted: false,
+            millivolts: 0,
+            low_signal: false,
         }
     }
+}
+fn is_zero_mv(n: &i32) -> bool {
+    *n == 0
 }
 fn zero(n: &u32) -> bool {
     *n == 0
@@ -124,6 +133,10 @@ pub struct Device {
     pub millivolts: i32,
     #[serde(skip)]
     pub voltage_only: bool,
+    #[serde(skip)]
+    pub calibration: Option<std::sync::Arc<battery::options::Options>>,
+    #[serde(skip)]
+    pub low_signal: bool,
     pub grace_sec: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batteries: Vec<Component>,
@@ -163,6 +176,8 @@ impl Default for Device {
             connected: true,
             millivolts: 0,
             voltage_only: false,
+            calibration: None,
+            low_signal: false,
             grace_sec: 0,
             batteries: Vec::new(),
             battery_summary: BatterySummary::default(),

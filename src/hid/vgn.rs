@@ -369,6 +369,7 @@ mod tests {
                 percent: 64,
                 charging: false,
                 full: None,
+                low: false,
                 mv: 3900
             })
         );
@@ -396,6 +397,7 @@ mod tests {
                 percent: 87,
                 charging: true,
                 full: None,
+                low: false,
                 mv: 4000
             })
         );

@@ -164,6 +164,15 @@ pub(super) struct Flag {
     pub(super) inverted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Voltage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    report: Option<u8>,
+    offset: u16,
+    #[serde(default)]
+    big_endian: bool,
+}
 impl Flag {
     fn read(self, packet: &[u8]) -> bool {
         (packet[usize::from(self.offset)] & self.mask != 0) ^ self.inverted
@@ -243,6 +252,10 @@ pub(super) struct Battery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     full: Option<Flag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    voltage: Option<Voltage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    low: Option<Flag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     mute: Option<Flag>,
 }
 
@@ -283,6 +296,10 @@ impl Battery {
 
     // Validate the whole layout before reading any bytes. Bit-disjoint fields
     // may share a byte, including bits unused by an adjacent 16-bit reading.
+    fn voltage_word(&self) -> bool {
+        self.voltage
+            .is_some_and(|v| v.offset == self.offset && self.slot(v.report) == self.slot(None))
+    }
     fn validate(&self, used: &mut [UsedBits]) -> Result<()> {
         if self.mask == 0 || self.min >= self.max {
             return Err("掩码不能为零，最小值须小于最大值".into());
@@ -328,7 +345,18 @@ impl Battery {
         };
         let pos = usize::from(self.offset);
         let [lo, hi] = self.mask.to_le_bytes();
+        if self.voltage_word()
+            && (self.mask != 255
+                || self.min != 0
+                || self.max != 100
+                || self.encoding != Encoding::U8
+                || self.scale != Scale::Percent
+                || self.inverted)
+        {
+            return Err("配置格式错误".into());
+        }
         match self.encoding {
+            _ if self.voltage_word() => (),
             Encoding::U8 => claim(None, pos, lo)?,
             Encoding::U16Le => {
                 claim(None, pos, lo)?;
@@ -351,7 +379,11 @@ impl Battery {
             validate_states(&status.states, 0, bits)?;
             claim(status.report, usize::from(status.offset), status.mask)?;
         }
-        for f in [self.online, self.charge, self.full, self.mute]
+        if let Some(v) = self.voltage {
+            claim(v.report, usize::from(v.offset), 255)?;
+            claim(v.report, usize::from(v.offset) + 1, 255)?;
+        }
+        for f in [self.online, self.charge, self.full, self.mute, self.low]
             .into_iter()
             .flatten()
         {
@@ -421,6 +453,24 @@ impl Battery {
         ) {
             return cell;
         }
+        if let Some(v) = self.voltage {
+            let bytes = packet(v.report);
+            let i = usize::from(v.offset);
+            let word = [bytes[i], bytes[i + 1]];
+            let mv = if v.big_endian {
+                u16::from_be_bytes(word)
+            } else {
+                u16::from_le_bytes(word)
+            };
+            if (500..=20000).contains(&mv) {
+                cell.millivolts = mv.into();
+            }
+        }
+        cell.low_signal = self.low.is_some_and(flag);
+        // Voltage-only fields are converted by the validated profile, never treated as a gauge.
+        if self.voltage_word() {
+            return cell;
+        }
         let raw = self.raw(packet(None));
         if !(self.min..=self.max).contains(&raw) {
             return cell;
@@ -463,6 +513,24 @@ impl Battery {
 }
 
 impl Layout {
+    pub(super) fn voltage_field_only(&self) -> bool {
+        self.batteries.as_ref().map_or_else(
+            || {
+                self.voltage
+                    .is_some_and(|v| self.offset.is_none_or(|n| v.offset == n))
+            },
+            |b| b.iter().all(Battery::voltage_word),
+        )
+    }
+    pub(super) fn has_voltage(&self) -> bool {
+        self.batteries
+            .as_ref()
+            .map_or(self.voltage.is_some(), |cells| {
+                cells
+                    .iter()
+                    .all(|c| c.voltage.is_some() && c.scale == Scale::Percent)
+            })
+    }
     fn headers(&self) -> impl Iterator<Item = (u8, u16, &[u8], &[u8])> {
         std::iter::once((
             self.report_id,
@@ -488,6 +556,9 @@ impl Layout {
                 || self.min.is_some()
                 || self.max.is_some()
                 || self.charge.is_some()
+                || self.voltage.is_some()
+                || self.low.is_some()
+                || self.full.is_some()
             {
                 return Err(invalid.into());
             }
@@ -513,14 +584,28 @@ impl Layout {
         if !self.reports.is_empty() {
             return Err("多份报告请使用 batteries 指定每个部件的电量和状态".into());
         }
+        let word = self.voltage.filter(|_| {
+            self.offset.is_none() && self.mask.is_none() && self.min.is_none() && self.max.is_none()
+        });
         Ok(Cow::Owned(vec![Battery {
             name: String::new(),
             report: None,
             role: None,
-            offset: self.offset.ok_or(invalid)?,
-            mask: self.mask.ok_or(invalid)?.into(),
-            min: self.min.ok_or(invalid)?.into(),
-            max: self.max.ok_or(invalid)?.into(),
+            offset: self
+                .offset
+                .or_else(|| word.map(|v| v.offset))
+                .ok_or(invalid)?,
+            mask: self
+                .mask
+                .or_else(|| word.map(|_| 255))
+                .ok_or(invalid)?
+                .into(),
+            min: self.min.or_else(|| word.map(|_| 0)).ok_or(invalid)?.into(),
+            max: self
+                .max
+                .or_else(|| word.map(|_| 100))
+                .ok_or(invalid)?
+                .into(),
             encoding: Encoding::U8,
             scale: Scale::Percent,
             states: None,
@@ -528,7 +613,9 @@ impl Layout {
             inverted: false,
             online: None,
             charge: self.charge,
-            full: None,
+            full: self.full,
+            low: self.low,
+            voltage: self.voltage,
             mute: None,
         }]))
     }
@@ -551,6 +638,9 @@ impl Layout {
         }
         self.validate_reports()?;
         let fields = self.fields()?;
+        if fields.iter().any(Battery::voltage_word) && !fields.iter().all(Battery::voltage_word) {
+            return Err("配置格式错误".into());
+        }
         let mut used = self
             .headers()
             .map(|(_, length, prefix, _)| UsedBits {
@@ -639,11 +729,15 @@ impl Layout {
         let packets = &joined;
         if self.batteries.is_none() {
             let cell = fields[0].read(packets);
-            if cell.percent < 0 {
+            if cell.percent < 0 && !fields[0].voltage_word() {
                 return Err("原始电量超出量程，已丢弃读数".into());
             }
             device.percent = cell.percent;
             device.charging = cell.charging;
+            device.millivolts = cell.millivolts;
+            device.full = cell.full;
+            device.full_signal = cell.full_signal;
+            device.low_signal = cell.low_signal;
             return Ok(());
         }
         device.batteries = fields.iter().map(|f| f.read(packets)).collect();
@@ -674,6 +768,27 @@ mod tests {
 
     fn part(name: &str, offset: u16) -> Value {
         json!({"name":name,"offset":offset,"mask":255,"min":0,"max":100})
+    }
+
+    #[test]
+    fn independent_voltage_and_flags_across_reports() {
+        let mut v = split_profile();
+        v["source"]["reports"][0]["length"] = json!(8);
+        let b = &mut v["source"]["batteries"][0];
+        b["voltage"] = json!({"report":1,"offset":4,"bigEndian":true});
+        b["low"] = json!({"report":1,"offset":6,"mask":128});
+        let p = parse_profile(&json!({"profile":v})).unwrap();
+        let mut a = vec![1, 170, 70, 0];
+        let mut b = vec![2, 187, 25, 1, 15, 70, 128];
+        a.resize(v["source"]["length"].as_u64().unwrap() as usize, 0);
+        b.resize(
+            v["source"]["reports"][0]["length"].as_u64().unwrap() as usize,
+            0,
+        );
+        let d = p.decode_set("a", &[a, b]).unwrap();
+        assert_eq!(d.batteries[0].millivolts, 3910);
+        assert!(d.batteries[0].low_signal);
+        assert_eq!(d.batteries[1].millivolts, 0);
     }
 
     fn profile(parts: Value) -> Profile {

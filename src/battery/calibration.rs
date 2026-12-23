@@ -19,6 +19,8 @@ pub(crate) struct Profile {
     pub charge_curve: Option<ChargeCurve>,
     #[serde(skip)]
     pub discharge: Option<[u16; 21]>,
+    #[serde(skip)]
+    pub settings: super::options::Options,
 }
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

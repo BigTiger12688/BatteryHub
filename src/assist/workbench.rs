@@ -435,7 +435,7 @@ impl Task {
                         .get("expect")
                         .map(|e| compare_expected(&d, e))
                         .transpose()?;
-                    let mut row = json!({"decoded":true,"matches":matches,"charging":d["charging"],
+                    let mut row = json!({"decoded":true,"matches":matches,"charging":d["charging"],"millivolts":d["millivolts"],"lowSignal":d["low_signal"],
                         "batteries":d.get("batteries").cloned().unwrap_or_else(||json!([]))});
                     if has_label(&d) {
                         row["level"] = d["level"].clone();

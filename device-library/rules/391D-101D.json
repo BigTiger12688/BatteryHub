@@ -8,6 +8,7 @@
   "name": "Dragonfly 3 MasterGT",
   "product": "391D:101D",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

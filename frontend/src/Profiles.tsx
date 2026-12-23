@@ -1,5 +1,6 @@
 import { RuleDialog, type NativeRule } from "./RuleDialog"
 import { LibraryEndpoint } from "./LibraryEndpoint"
+import {CalibrationEditor, SensorFields} from "./Calibration"
 import { IconPicker } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { Feedback } from "./Feedback"
@@ -155,6 +156,7 @@ function example(type: Mode): Profile {
 function fields(p?: Profile) {
   const s = p && !p.source.batteries ? p.source : undefined
   return {
+    calibration:p?.calibration, voltage:s?.voltage, low:s?.low, full:s?.full,
     batteries: p?.source.batteries ? editParts(p.source.batteries) : undefined,
     connection: p?.source.connection,
     plan: editPlan(p?.source),
@@ -162,7 +164,7 @@ function fields(p?: Profile) {
     kind: p?.kind ?? "other",
     icon: p?.icon,
     interval: String(p?.intervalSec ?? 60),
-    offset: s ? String(s.offset) : "",
+    offset: s?.offset!=null ? String(s.offset) : "",
     mask: hex(s?.mask ?? 255),
     min: String(s?.min ?? 0),
     max: String(s?.max ?? 100),
@@ -200,18 +202,21 @@ function build(report: Report, d: Draft): Profile {
     ...(d.connection ? { connection: d.connection } : {}),
   }
   return {
+    calibration:d.calibration,
     name: d.name.trim(),
     kind: d.kind,
     ...(d.icon ? { icon: d.icon } : {}),
     intervalSec,
     source: d.batteries
-      ? { ...source, batteries: buildParts(d.batteries) }
+      ? { ...source, batteries: buildParts(d.calibration?.reportedLevel==="voltageOnly"?d.batteries.map(b=>({...b,offset:String(b.voltage?.offset??""),mask:"FF",min:"0",max:"100",encoding:"u8" as const})):d.batteries) }
       : {
           ...source,
+          voltage:d.voltage,low:d.low,full:d.full,
+          ...(d.calibration?.reportedLevel==="voltageOnly"?{offset:d.voltage?.offset??0,mask:255,min:0,max:100}:{
           offset: integer(d.offset, t("电量位置")),
           mask: integer(d.mask, t("电量掩码"), 16),
           min: integer(d.min, t("最小值")),
-          max: integer(d.max, t("最大值")),
+          max: integer(d.max, t("最大值"))}),
           ...(d.charging
             ? {
                 charge: {
@@ -459,6 +464,8 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
     // status byte. Keep the user's existing byte and charge flag when switching.
     const part = {
       name: local("电池", "電池", "Battery"),
+      voltage:draft.voltage,low:draft.low,
+      full:draft.full && {...draft.full,offset:String(draft.full.offset),mask:hex(draft.full.mask)},
       offset: draft.offset,
       mask: draft.mask,
       min: draft.min,
@@ -1064,6 +1071,12 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                 )}
               </>
             )}
+            {report && <CalibrationEditor disabled={busy} value={draft.calibration} change={calibration=>change({calibration})}>
+              {multi ? multi.map((b,i)=><div key={i} className="flex flex-col gap-2 border-t border-separator pt-2">
+                <strong className="text-sm">{b.name||"#"+(i+1)}</strong>
+                <SensorFields value={{voltage:b.voltage,low:b.low}} change={diff=>change({batteries:multi.map((part,j)=>i===j?{...part,...("low" in diff?{low:diff.low}:{voltage:diff.voltage})}:part)})}/>
+              </div>):<SensorFields value={draft} single change={diff=>change(diff)}/>}
+            </CalibrationEditor>}
             {report && (
               <ReportPlan
                 report={report}
@@ -1154,12 +1167,12 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                   {t("填入包含报告 ID 的十六进制字节，检查下方规则能否得到预期电量。此操作不会读取设备。")}
                 </p>
                 {preview && <Result kind={draft.kind} r={preview} simulated charging={draft.charging} />}
-                <div className="grid grid-cols-2 gap-4 border-t border-separator pt-4 @3xl:grid-cols-4">
+                {draft.calibration?.reportedLevel!=="voltageOnly" && <div className="grid grid-cols-2 gap-4 border-t border-separator pt-4 @3xl:grid-cols-4">
                   {field("offset", t("电量位置"), t("从 1 开始数，第 0 字节是报告 ID。"), "1", 3)}
                   {field("mask", t("电量掩码"), t("十六进制。FF 读取整个字节。"), "FF")}
                   {field("min", t("最小值"), t("对应 0% 的原始数值。"), "0", 3)}
                   {field("max", t("最大值"), t("对应 100% 的原始数值。"), "100", 3)}
-                </div>
+                </div>}
                 {!draft.plan.query && field(
                   "prefix",
                   t("固定前缀（可选）"),

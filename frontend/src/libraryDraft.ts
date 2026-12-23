@@ -20,6 +20,10 @@ function battery(frame: Frame, shift: number, i: number): MultiLayout["batteries
     mask: frame.mask,
     min: 0,
     max: Math.min(100, frame.mask),
+    voltage: frame.voltage && Math.abs(frame.voltage[1]-frame.voltage[0])===1
+      ? {offset:Math.min(...frame.voltage)+shift,bigEndian:frame.voltage[0]<frame.voltage[1]} : undefined,
+    low: flag(frame.low,shift),
+    full: flag(frame.full,shift),
     online: flag(frame.online, shift),
     charge: flag(frame.charging, shift),
     mute: flag(frame.muted, shift),
@@ -81,6 +85,8 @@ export function libraryDraft(
     }
   }
   return {
+    calibration: file.config.calibration || (file.source as {curve?:number[]})?.curve
+      ? {curve:(file.source as {curve?:number[]})?.curve??undefined, ...file.config.calibration} : undefined,
     name: name.slice(0, 64),
     kind: ["mouse", "keyboard", "headset", "gamepad", "microphone", "speaker", "phone"].includes(kind)
       ? kind

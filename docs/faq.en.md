@@ -14,7 +14,7 @@ Some devices report a percentage. Others provide only a few bars or a voltage re
 
 To check your own device, right-click its card and open **Battery analysis → Sample log**. Compare **Raw level**, **Voltage calibration** and **Displayed**. BatteryHub uses a voltage estimate only when it has a matching curve and a valid reading. When comparing apps, check the sample times and connection types too.
 
-**What does “Median curve offset” mean?** A value of +8 percentage points means the curve typically reads eight points higher than the device. ×6 counts six level comparisons, regardless of how often BatteryHub polls. Repeated readings at one level cannot establish a bias. When the curve consistently diverges in one direction across a series of small downward steps, BatteryHub uses the device reading and keeps the unused estimate for inspection. Sustained agreement restores the curve. A steady signal alone does not indicate sleep.
+**Which value should I trust?** A reported 65% and an estimated 91% differ by 26 percentage points. Repetition establishes a difference. Even a matching vendor app may use the same curve. Battery analysis keeps both readings and shows the median offset. ×6 means six distinct levels. Automatic selection changes only when independent full signals and known low triggers repeatedly favor the same input at both ends. Otherwise the configured preference stays in place. Mean absolute error in percentage points (pp) covers just these events. Leave the hardware trigger blank when unknown. Your notification preference is unrelated.
 
 ### Why does the battery level go up when I’m not charging?
 

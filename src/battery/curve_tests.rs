@@ -62,40 +62,27 @@ impl Replay {
 }
 
 #[test]
-fn either_sign_of_sustained_bias_falls_back_and_interrupts_runtime_learning() {
-    for bias in [-15, 15] {
+fn disagreement_alone_never_selects_a_source_even_after_restart() {
+    for bias in [-15, 15, 26] {
         let mut r = Replay::default();
-        for raw in (66..=70).rev() {
-            assert!(r.level(raw, raw + bias).calibrated);
+        for raw in (65..=70).rev() {
+            let s = r.level(raw, raw + bias);
+            assert_eq!(s.display, raw + bias);
+            assert!(s.calibrated && s.rejected_curve.is_none());
         }
-        assert_eq!(r.evidence()["fit"], "learning");
-        let s = r.level(65, 65 + bias);
-        assert_eq!(s.rejected_curve, Some(65 + bias));
-        assert_eq!(s.display, 65);
-        assert!(!s.calibrated);
-        assert_eq!(r.evidence()["fit"], "fallback");
+        assert_eq!(r.evidence()["fit"], "divergent");
         assert_eq!(r.evidence()["bias"], bias);
-        let history = serde_json::to_value(&r.history).unwrap();
-        let series = &history["series"]["test"];
-        assert!(
-            series["samples"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["percent"] == 65 && p["gap"] == true)
-        );
-        assert_eq!(series["sessions"], serde_json::json!([]));
-        // Reboot does not erase the comparison or count a new charge.
         r.study = serde_json::from_slice(&serde_json::to_vec(&r.study).unwrap()).unwrap();
         r.reading = None;
-        assert_eq!(r.level(64, 64 + bias).display, 64);
-        assert_eq!(r.level(63, 64).rejected_curve, Some(64));
+        assert_eq!(r.level(64, 64 + bias).display, 64 + bias);
         for raw in (48..63).rev() {
             r.level(raw, raw + 1);
         }
-        assert_eq!(r.evidence()["levels"], 12);
         assert_eq!(r.evidence()["fit"], "consistent");
-        assert!(r.level(47, 48).calibrated);
+    }
+    let mut r = Replay::default();
+    for raw in (40..=65).rev().step_by(5) {
+        assert_eq!(r.level(raw, raw + 26).display, raw + 26);
     }
 }
 
@@ -162,7 +149,7 @@ fn changed_curves_expiration_low_and_charge_never_inherit_a_veto() {
         for raw in (50..60).rev() {
             r.level(raw, raw + 15);
         }
-        assert_eq!(r.evidence()["fit"], "fallback");
+        assert_eq!(r.evidence()["fit"], "divergent");
         assert_eq!(r.tick(&profile(), 10, 3700, false).display, 10);
         let plugged = r.tick(&profile(), 12, 3850, true);
         assert_eq!(plugged.rejected_curve, None);
@@ -187,7 +174,7 @@ fn evidence_is_local_and_stale_verdicts_expire_even_with_new_samples() {
     for raw in (60..=65).rev() {
         r.level(raw, raw + 16);
     }
-    assert_eq!(r.evidence()["fit"], "fallback");
+    assert_eq!(r.evidence()["fit"], "divergent");
     // Alternating codes cannot validate a previous verdict indefinitely.
     for i in 0..17 {
         r.now += 2 * 86400;
@@ -212,4 +199,91 @@ fn short_staircase_and_an_opposite_final_outlier_do_not_trigger_fallback() {
     assert!(r.level(63, 51).calibrated);
     assert_eq!(r.evidence()["fit"], "learning");
     assert_eq!(r.evidence()["levels"], 8);
+}
+
+#[test]
+fn signals_compare_raw_and_curve_symmetrically_and_only_once_per_cycle() {
+    for raw_better in [true, false] {
+        let mut p = profile();
+        p.settings.low_at = Some(12);
+        let mut stats = Stats::default();
+        let mut state = None;
+        let mut now = START;
+        let mut feed =
+            |charge: bool, full: bool, low: bool, raw: i32, curve: i32, stats: &mut Stats| {
+                now += 60;
+                let mut c = Component {
+                    charging: charge,
+                    full,
+                    full_signal: true,
+                    low_signal: low,
+                    percent: raw,
+                    ..Default::default()
+                };
+                Source {
+                    now,
+                    mv: 3000 + curve * 10,
+                    voltage_only: false,
+                    profile: &p,
+                    low: 20,
+                }
+                .process(&mut state, &mut c, stats);
+                state.as_ref().unwrap().previous.unwrap()
+            };
+        for cycle in 0..2 {
+            for _ in 0..5 {
+                feed(true, false, false, 80, 90, &mut stats);
+            }
+            for _ in 0..12 {
+                feed(
+                    false,
+                    true,
+                    false,
+                    if raw_better { 100 } else { 75 },
+                    if raw_better { 75 } else { 100 },
+                    &mut stats,
+                );
+            }
+            for _ in 0..3 {
+                feed(false, false, false, 55, 70, &mut stats);
+            }
+            for _ in 0..8 {
+                feed(
+                    false,
+                    false,
+                    true,
+                    if raw_better { 12 } else { 35 },
+                    if raw_better { 35 } else { 12 },
+                    &mut stats,
+                );
+            }
+            let s = feed(false, false, false, 51, 73, &mut stats);
+            assert_eq!(s.calibrated, !(cycle == 1 && raw_better));
+            stats = serde_json::from_slice(&serde_json::to_vec(&stats).unwrap()).unwrap();
+        }
+        let check = serde_json::to_value(&stats).unwrap();
+        assert_eq!(check["anchors"]["checks"].as_array().unwrap().len(), 4);
+        assert_eq!(check["anchors"]["checks"][3]["selectedRaw"], false);
+    }
+}
+
+#[test]
+fn preferences_and_learning_switch_do_not_fabricate_evidence() {
+    use options::Preferred;
+    let mut r = Replay::default();
+    let mut p = profile();
+    p.settings.preferred_source = Preferred::Reported;
+    p.settings.learning = false;
+    for raw in (60..=70).rev() {
+        for _ in 0..8 {
+            let s = r.tick(&p, raw, 3000 + 10 * (raw + 20), false);
+            assert_eq!(s.candidate, raw);
+            assert_eq!(s.rejected_curve, Some(raw + 20));
+        }
+    }
+    assert_eq!(r.evidence()["levels"], 0);
+    p.settings.preferred_source = Preferred::VoltageCurve;
+    assert_eq!(r.tick(&p, 60, 3800, false).candidate, 80);
+    assert_eq!(r.tick(&p, 60, 4400, false).candidate, 60);
+    assert_eq!(r.tick(&p, 8, 3900, false).display, 8);
 }

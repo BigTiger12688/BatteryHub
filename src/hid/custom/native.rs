@@ -499,6 +499,23 @@ mod tests {
         }
     }
     #[test]
+    fn calibration_overlay_survives_preview_without_mutating_the_original() {
+        let key = "1038:230A";
+        let original = command("ruleFile", &json!({"rule":key})).unwrap();
+        let mut file: Value = serde_json::from_str(original["json"].as_str().unwrap()).unwrap();
+        file["config"]["calibration"] = json!({"reportedLevel":"fuelGauge","curveSource":"measured","lowAt":8,"resolution":3,"preferredSource":"reported","learning":false});
+        let preview = |file: &Value| command("rulePreview", &json!({"rule":key,"file":file}));
+        let imported = preview(&file).unwrap()["imported"].clone();
+        assert_eq!(
+            imported["config"]["calibration"],
+            file["config"]["calibration"]
+        );
+        assert!(preview(&imported).is_ok());
+        file["config"]["calibration"]["lowAt"] = json!(75);
+        assert!(preview(&file).is_err());
+        assert_eq!(original, command("ruleFile", &json!({"rule":key})).unwrap());
+    }
+    #[test]
     fn export_validates_calibration_and_reads_older_wrappers() {
         let key = "046D:0AAA";
         let exported = command("ruleFile", &json!({"rule":key})).unwrap();

@@ -41,7 +41,8 @@ export type Query = { type: "output" | "feature"; bytes: number[]; timeoutMs?: n
 export type Reply = Pick<Report, "type" | "reportId" | "length"> & { prefix: number[]; prefixMask?: number[]; query?: Query }
 type Flag<T> = { report?: number; offset: T; mask: T; inverted?: boolean }
 type Encoding = "u8" | "u16le" | "u16be"
-type Level<T> = { offset: T; mask: T; min: T; max: T; charge?: Flag<T> }
+import type {Calibration,Telemetry,Signal} from "./Calibration"
+type Level<T> = Telemetry & { offset: T; mask: T; min: T; max: T; charge?: Flag<T> }
 type Part<T> = Level<T> & {
   report?: number
   name: string
@@ -58,8 +59,8 @@ type Part<T> = Level<T> & {
 export type PartDraft = Part<string> & { suspendedStatus?: Part<string>["status"] }
 type Source = Report & Reply & { reports?: Reply[]; connection?: "usb" | "2.4g" }
 export type MultiLayout = Source & { batteries: Part<number>[] }
-export type Layout = Source & Level<number> & { batteries?: undefined }
-export type Profile = { name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
+export type Layout = Source & Level<number> & { full?:Signal; batteries?: undefined }
+export type Profile = { calibration?:Calibration; name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
 
 // Only bundled fixtures enter here. All external files use the Rust import validator.
 export function exampleProfile(data: unknown): Profile {
@@ -133,6 +134,7 @@ const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
 export function editParts(parts: Part<number>[]): PartDraft[] {
   return parts.map((p) => {
     const next: PartDraft = {
+      voltage:p.voltage, low:p.low,
       name: p.name,
       role: p.role,
       report: p.report,
@@ -196,6 +198,7 @@ export function buildParts(parts: PartDraft[]): Part<number>[] {
       return parseInt(value, radix)
     }
     const next: Part<number> = {
+      voltage:p.voltage, low:p.low,
       name: p.name.trim(),
       role: p.role,
       report: p.report,
@@ -337,7 +340,12 @@ export function checkParts(source: MultiLayout) {
         seen.add(state.raw)
       }
     }
-    claim(p.offset, be ? p.mask >>> 8 : p.mask & 255, t("电量位置"))
+    if(p.voltage){
+      claim(p.voltage.offset,255,"mV",p.voltage.report)
+      claim(p.voltage.offset+1,255,"mV",p.voltage.report)
+    }
+    if(p.low) claim(p.low.offset,p.low.mask,t("硬件低电信号"),p.low.report)
+    if(!p.voltage || p.voltage.offset!==p.offset || (p.voltage.report??p.report??0)!==(p.report??0)) claim(p.offset, be ? p.mask >>> 8 : p.mask & 255, t("电量位置"))
     if (wide) claim(p.offset + 1, be ? p.mask & 255 : p.mask >>> 8, t("电量位置"))
     if (p.status) {
       const { offset, mask, states } = p.status

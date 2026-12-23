@@ -30,6 +30,8 @@ pub(super) struct Config {
     pub raw_max: Option<u8>,
     pub charging_value: Option<u8>,
     pub grace_sec: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<crate::battery::options::Options>,
     pub step_percent: Option<u8>,
     pub sample_seconds: Option<u16>,
     pub charge_signal: Option<bool>,
@@ -38,7 +40,8 @@ pub(super) struct Config {
 }
 impl Config {
     pub fn valid(&self) -> bool {
-        !matches!(self.raw_max, Some(0))
+        self.calibration.as_ref().is_none_or(|p| p.valid())
+            && !matches!(self.raw_max, Some(0))
             && !matches!(self.grace_sec, Some(86401..))
             && !matches!(self.step_percent, Some(0 | 51..))
             && !matches!(self.sample_seconds, Some(0 | 1800..))

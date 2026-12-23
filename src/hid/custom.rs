@@ -49,6 +49,8 @@ struct Profile {
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icon: Option<crate::DeviceIcon>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    calibration: Option<crate::battery::options::Options>,
     interval_sec: u32,
     source: Source,
 }
@@ -105,6 +107,12 @@ struct Layout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charge: Option<Flag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    voltage: Option<layout::Voltage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    low: Option<Flag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    full: Option<Flag>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     batteries: Option<Vec<Battery>>,
 }
 
@@ -156,6 +164,23 @@ impl Profile {
         if !(3..=3600).contains(&self.interval_sec) {
             return Err("轮询间隔应为 3 至 3600 秒".into());
         }
+        let voltage_only = self
+            .calibration
+            .as_ref()
+            .is_some_and(|o| o.reported_level == crate::battery::options::GaugeKind::VoltageOnly);
+        if let Some(opt) = &self.calibration
+            && (!opt.valid()
+                || (matches!(
+                    opt.preferred_source,
+                    crate::battery::options::Preferred::VoltageCurve
+                ) || opt.reported_level == crate::battery::options::GaugeKind::VoltageOnly)
+                    && (opt.curve.is_none() || !self.layout().has_voltage()))
+        {
+            return Err("配置格式错误".into());
+        }
+        if self.layout().voltage_field_only() != voltage_only {
+            return Err("配置格式错误".into());
+        }
         self.layout().validate()?;
         self.validate_plan()
     }
@@ -166,6 +191,9 @@ impl Profile {
             return Err("候选结果已变化，请重新核对。".into());
         }
         let mut next = self.clone();
+        if let Some(opt) = data.get("calibration") {
+            next.calibration = serde_json::from_value(opt.clone()).map_err(|_| "配置格式错误")?;
+        }
         next.name = data["name"].as_str().unwrap_or_default().trim().into();
         next.icon = serde_json::from_value(data["icon"].clone()).map_err(|_| "设备图标无效")?;
         next.interval_sec = serde_json::from_value(data["intervalSec"].clone())
@@ -204,6 +232,7 @@ impl Profile {
         let f = self.layout();
         let mut device = Device {
             key: format!("custom:{id}"),
+            calibration: self.calibration.clone().map(std::sync::Arc::new),
             kind: self.kind.clone(),
             input_id: Some(self.ids()),
             icon: self.icon,
@@ -221,6 +250,26 @@ impl Profile {
             f.decode(packet.as_ref(), &mut device)?;
         } else {
             f.decode_set(packets, &mut device)?;
+        }
+        if self
+            .calibration
+            .as_ref()
+            .is_some_and(|o| o.reported_level == crate::battery::options::GaugeKind::VoltageOnly)
+        {
+            let p = crate::hid::models::device_power(&device);
+            device.voltage_only = true;
+            if device.batteries.is_empty() {
+                device.percent = p
+                    .estimate(device.millivolts)
+                    .ok_or("原始电量超出量程，已丢弃读数")?;
+            } else {
+                for c in &mut device.batteries {
+                    if c.online && c.millivolts > 0 {
+                        c.percent = p.estimate(c.millivolts).unwrap_or(-1);
+                    }
+                }
+                device.summarize_batteries();
+            }
         }
         Ok(device)
     }
@@ -254,6 +303,28 @@ fn accepts_product(vid: u16, pid: u16) -> bool {
         && !matches!(pid, 0 | 0xffff)
         && !profile_policy::reserved((vid, pid))
         && !matched(vid, pid)
+}
+
+pub(crate) fn calibration_replay(profile: &Value, frames: &Value) -> Result<Value> {
+    let p = parse_profile(&json!({"profile":profile}))?;
+    let mut tracker = crate::battery::Tracker::default();
+    let mut previous = 0;
+    let mut results = Vec::new();
+    for frame in frames
+        .as_array()
+        .filter(|f| (1..=256).contains(&f.len()))
+        .ok_or("配置格式错误")?
+    {
+        let now = frame["time"]
+            .as_i64()
+            .filter(|n| *n > previous && *n <= 4102444800)
+            .ok_or("配置格式错误")?;
+        previous = now;
+        let mut d = p.decode_set("replay", &packets(&frame["hex"])?)?;
+        tracker.adjust(&mut d, now);
+        results.push(json!({"time":now,"display":d.live().then_some(d.percent),"mv":d.millivolts}));
+    }
+    Ok(json!({"hardwareRead":false,"saved":false,"results":results,"study":tracker.study.report()}))
 }
 
 fn packets(value: &Value) -> Result<Vec<Vec<u8>>> {

@@ -13,7 +13,8 @@ enum Fit {
     #[default]
     Learning,
     Consistent,
-    Fallback,
+    #[serde(alias = "fallback")]
+    Divergent,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -133,7 +134,7 @@ impl Voltage {
         if (above * 5 >= n * 4 && end.bias() >= large)
             || (below * 5 >= n * 4 && end.bias() <= -large)
         {
-            self.fit = Fit::Fallback;
+            self.fit = Fit::Divergent;
             self.assessed_at = end.at;
         } else if close * 5 >= n * 4 && end.bias().abs() <= band {
             self.fit = Fit::Consistent;
@@ -192,28 +193,55 @@ impl Stats {
         s: Sample,
         profile: &Profile,
         eligible: bool,
+        hardware_full: bool,
     ) -> bool {
-        if s.mv <= 0 && profile.discharge.is_none() && self.voltage.curve.is_none() {
-            self.voltage.pause();
-            return false;
-        }
         let curve = (!s.voltage_only).then_some(profile.discharge).flatten();
-        if self.voltage.curve != curve {
+        if self.configured != profile.settings
+            || self.voltage_source != s.voltage_only
+            || self.voltage.curve != curve
+        {
+            self.configured = profile.settings.clone();
+            self.voltage_source = s.voltage_only;
+            self.anchors = Default::default();
             self.voltage = Voltage {
                 curve,
                 ..Default::default()
             };
         }
+        let step = self
+            .resolution()
+            .max(i32::from(profile.step_percent.unwrap_or(1)));
+        if profile.settings.learning
+            && matches!(self.scale.as_str(), "" | "Percent")
+            && !matches!(
+                profile.settings.reported_level,
+                crate::battery::options::GaugeKind::Bars
+                    | crate::battery::options::GaugeKind::StatusOnly
+            )
+        {
+            self.anchors.prune(s.time);
+            self.anchors
+                .observe(s, profile, hardware_full, s.hardware_low, step);
+        }
+        let prefer_raw = self.anchors.prefer_raw(profile, step);
+        if !profile.settings.learning {
+            return prefer_raw;
+        }
+        if s.mv <= 0 && profile.discharge.is_none() && self.voltage.curve.is_none() {
+            self.voltage.pause();
+            return false;
+        }
+
         let v = &mut self.voltage;
         v.prune(s.time);
-        let fallback = v.fit == Fit::Fallback;
+
         if s.mv <= 0 || self.scale != "Percent" {
             v.pause();
-            return fallback;
+            return prefer_raw;
         }
         let max_gap = (self.intervals.median(5).unwrap_or(60) * 4).clamp(180, 1200);
         if self.previous.is_some_and(|o| o.time == s.time) {
-            return fallback;
+            return prefer_raw;
         }
         let prev = self.previous.filter(|o| {
             !self.asleep
@@ -225,7 +253,7 @@ impl Stats {
         let Some(o) = prev else {
             v.pause();
             v.settling = Some(s.time);
-            return fallback;
+            return prefer_raw;
         };
         let change = o.mv.abs_diff(s.mv).min(500) as u16;
         let steady = s.raw == o.raw;
@@ -272,7 +300,7 @@ impl Stats {
                 && v.settling.is_none_or(|at| s.time.saturating_sub(at) >= 120)
         }) else {
             v.pending.clear();
-            return fallback;
+            return prefer_raw;
         };
         // Convert measured voltage jitter using the local slope of this table.
         let noise = if v.quiet_now {
@@ -296,6 +324,6 @@ impl Stats {
             },
             profile.step_percent,
         );
-        v.fit == Fit::Fallback
+        prefer_raw
     }
 }

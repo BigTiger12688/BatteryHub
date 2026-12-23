@@ -541,6 +541,25 @@ pub(crate) fn practice_tools(locale: &str) -> (Value, impl FnMut(&str, Value) ->
     })
 }
 
+fn calibration_evidence(pair: (u16, u16), args: &Value) -> Result<Value> {
+    let rule = format!("{:04X}:{:04X}", pair.0, pair.1);
+    let file = || -> Result<Value> {
+        let r = custom::command("ruleFile", json!({"rule":rule}))?;
+        serde_json::from_str(r["json"].as_str().ok_or("配置格式错误")?)
+            .map_err(|_| "配置格式错误".into())
+    };
+    if let Some(opt) = args.get("library") {
+        let mut draft = file()?;
+        draft["config"]["calibration"] = opt.clone();
+        let preview = custom::command("rulePreview", json!({"rule":rule,"file":draft}))?;
+        return Ok(json!({"hardwareRead":false,"saved":false,"file":preview["imported"]}));
+    }
+    let current = file().unwrap_or_default();
+    Ok(
+        json!({"hardwareRead":false,"rule":rule,"library":current["config"]["calibration"],"curve":current["source"]["curve"],"evidence":crate::monitor::read_study(&data_dir()).measurements(pair)}),
+    )
+}
+
 fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
     if args.to_string().len() > MAX_TOOL_ARGS
         || !(tool_args(name, &args) || (name == "open" && args == json!({})))
@@ -602,6 +621,19 @@ fn dispatch_tool(t: &mut Task, name: &str, args: Value) -> Result<Value> {
         "schema" => return Ok(tools::schema(t.guide)),
         "template" => return t.template(&args),
         "compose" => return t.compose(&args),
+        "calibration" => {
+            if args.get("profile").is_some() {
+                return custom::calibration_replay(&t.validated(&args)?, &args["frames"]);
+            }
+            let id = |k: &str| {
+                t.draft.target[k]
+                    .as_u64()
+                    .and_then(|v| u16::try_from(v).ok())
+                    .ok_or("配置格式错误")
+            };
+            let pair = (id("vid")?, id("pid")?);
+            return calibration_evidence(pair, &args);
+        }
         "replay" => return t.replay(&args),
         "validate" => return t.validated(&args),
         "test" if t.practice.is_some() => return t.grade(),
@@ -1064,6 +1096,43 @@ mod matching_tests {
             );
         }
         assert!(unique(&[frame(88, vec![original]), frame(87, vec![source(3, 255)])]).is_none());
+    }
+
+    #[test]
+    fn calibration_uses_the_same_readings_without_authorizing_live_queries() {
+        let mut src = json!({"type":"input","vid":4660,"pid":43981,"usagePage":65280,"usage":1,"reportId":1,"length":6});
+        let mut t = Task::new(Draft {
+            target: json!({"vid":4660,"pid":43981,"name":"USB","reports":[src]}),
+            ..Default::default()
+        })
+        .unwrap();
+        src["voltage"] = json!({"offset":3});
+        src["full"] = json!({"offset":5,"mask":1});
+        src["low"] = json!({"offset":5,"mask":2});
+        let mut p = json!({"name":"Example","kind":"other","intervalSec":5,"source":src,
+          "calibration":{"reportedLevel":"voltageOnly","curve":(0..=20).map(|i|3000+i*50).collect::<Vec<_>>()}});
+        let frame = json!({"hex":"01 00 41 46 0F 00","time":1700000000});
+        let mut replay =
+            |p: &Value| dispatch_tool(&mut t, "calibration", json!({"profile":p,"frames":[frame]}));
+        let r = replay(&p).unwrap();
+        assert_eq!(r["results"][0]["display"], 91);
+        assert_eq!(r["study"]["batteries"][0]["gauge"], "voltageOnly");
+        p["calibration"]["reportedLevel"] = json!("percentage");
+        assert!(replay(&p).is_err());
+        for (k, v) in [("offset", 2), ("mask", 255), ("min", 0), ("max", 100)] {
+            p["source"][k] = json!(v);
+        }
+        assert_eq!(replay(&p).unwrap()["results"][0]["display"], 91);
+        p["calibration"]["preferredSource"] = json!("reported");
+        let r = replay(&p).unwrap();
+        assert_eq!(r["results"][0]["display"], 65);
+        assert_eq!(r["hardwareRead"], false);
+        p["source"]["voltage"]["offset"] = json!(1);
+        assert!(replay(&p).is_err());
+        p["source"]["voltage"]["offset"] = json!(3);
+        p["calibration"]["curve"][1] = json!(2900);
+        assert!(replay(&p).is_err());
+        assert!(t.test.is_null());
     }
 
     #[test]

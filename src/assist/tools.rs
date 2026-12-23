@@ -50,6 +50,17 @@ fn state_map(labels: &[&str], max_raw: u16) -> Value {
             "properties":{"raw":{"type":"integer","minimum":0,"maximum":max_raw},"label":{"type":"string","enum":labels}}}})
 }
 
+fn calibration_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"properties":{
+    "reportedLevel":{"type":"string","enum":["unknown","percentage","coarsePercentage","fuelGauge","voltageOnly","bars","statusOnly"]},
+    "curveSource":{"type":"string","enum":["unknown","manufacturer","manufacturerReference","measured","community","generic","learned"]},
+    "preferredSource":{"type":"string","enum":["auto","reported","voltageCurve"]},
+    "learning":{"type":"boolean","default":true},
+    "resolution":{"type":"integer","minimum":1,"maximum":50},
+    "lowAt":{"type":"integer","minimum":0,"maximum":50,"description":"Known hardware low flag trigger only. Never use the user alert threshold."},
+    "curve":{"type":"array","minItems":21,"maxItems":21,"items":{"type":"integer","minimum":500,"maximum":20000},"description":"Strictly increasing mV values for 0 to 100 percent every 5 percent. Never infer from a single pair."}
+    }})
+}
 fn profile_schema() -> Value {
     let byte = json!({"type":"integer","minimum":0,"maximum":255});
     let offset = json!({"type":"integer","minimum":1,"maximum":255});
@@ -96,6 +107,7 @@ fn profile_schema() -> Value {
         "type":"object","additionalProperties":false,"required":["offset","mask"],
         "properties":{"report":report,"offset":offset,"mask":{"type":"integer","enum":[1,2,4,8,16,32,64,128]},"inverted":{"type":"boolean"}}
     });
+    let voltage = json!({"type":"object","required":["offset"],"additionalProperties":false,"description":"unsigned 16-bit mV, little endian by default","properties":{"report":report,"offset":offset,"bigEndian":{"type":"boolean"}}});
     let cell = json!({
         "type":"object","additionalProperties":false,"required":["name","offset","mask","min","max"],
         "properties":{
@@ -109,7 +121,7 @@ fn profile_schema() -> Value {
                 "description":"Independent device status code. Use a contiguous mask. Excludes online, charge and full flags. May coexist with mute.",
                 "properties":{"report":report,"offset":offset,"mask":{"type":"integer","minimum":1,"maximum":255},
                     "states":state_map(&STATUS_LABELS, 255)}},
-            "online":flag,"charge":flag,"full":flag,"mute":flag
+            "online":flag,"charge":flag,"full":flag,"mute":flag,"voltage":voltage,"low":flag
         }
     });
     let source = json!({
@@ -117,12 +129,12 @@ fn profile_schema() -> Value {
         "description":"Copy primary report 0 without metadata. Append up to 7 reports on the same collection. Multiple reports require batteries. Set report on each part (default 0). Flags and status inherit it unless overridden. Offset 0 is the ID.",
         "required":["type","vid","pid","usagePage","usage","reportId","length"],
         "properties":{
-            "type":response,
+            "type":response,"libraryRule":{"type":"string","pattern":"^[0-9A-F]{4}:[0-9A-F]{4}$"},
             "vid":word,"pid":word,"usagePage":word,"usage":word,
             "reportId":byte,"length":length,"prefix":prefix,"prefixMask":prefix_mask,"query":query,
             "reports":{"type":"array","items":extra,"maxItems":7},
             "connection":{"type":"string","enum":["usb","2.4g"]},
-            "offset":offset,"mask":byte,"min":byte,"max":byte,"charge":flag,
+            "offset":offset,"mask":byte,"min":byte,"max":byte,"charge":flag,"full":flag,"low":flag,"voltage":voltage,
             "batteries":{"type":"array","items":cell,"minItems":1,"maxItems":8}
         }
     });
@@ -134,7 +146,7 @@ fn profile_schema() -> Value {
             "kind":{"type":"string","enum":KINDS},
             "icon":{"type":"string","enum":["mouse","keyboard","headset","microphone","speaker","gamepad","phone","laptop","tablet","battery"]},
             "intervalSec":{"type":"integer","minimum":3,"maximum":3600},
-            "source":source
+            "source":source,"calibration":calibration_schema()
         }
     })
 }
@@ -225,6 +237,12 @@ fn definitions() -> Value {
             "status":{"type":"string","enum":STATUS_LABELS},"charging":boolean,"online":boolean,"full":boolean,"muted":boolean}}}
     }});
     let hex = json!({"type":"string","maxLength":1024});
+    add(
+        "calibration",
+        "Read saved evidence for the target USB IDs (no args), preview a matching library file (library options), or simulate a validated personal profile with timestamped frames (time in seconds). No hardware access or writes. Shared IDs may return multiple batteries.",
+        json!({"library":calibration_schema(),"profile":profile,"frames":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","additionalProperties":false,"required":["time","hex"],"properties":{"time":{"type":"integer","minimum":1,"maximum":4102444800_i64},"hex":{"anyOf":[hex,{"type":"array","minItems":1,"maxItems":8,"items":hex}]}}}}}),
+        &[],
+    );
     add(
         "replay",
         "Offline only. Prefer observed=capture or usb to decode session records. USB replays consecutive queries in profile order, grouping shared replies. Check incompleteReasons and conflicts. Otherwise supply frames (up to eight ordered reply sets). Never combine the two. No commands.",
@@ -457,6 +475,15 @@ pub fn tool_args(name: &str, args: &Value) -> bool {
                                 })
                         })
                 })
+        }
+        "calibration" => {
+            map.is_empty()
+                || (map.len() == 1 && args["library"].is_object())
+                || (map.len() == 2
+                    && args["profile"].is_object()
+                    && args["frames"]
+                        .as_array()
+                        .is_some_and(|v| (1..=256).contains(&v.len())))
         }
         "compose" => args["components"]
             .as_array()

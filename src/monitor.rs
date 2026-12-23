@@ -213,7 +213,7 @@ fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
 }
 
 const STUDY: &str = "battery-study.json";
-fn read_study(dir: &Path) -> crate::battery::Study {
+pub(crate) fn read_study(dir: &Path) -> crate::battery::Study {
     let path = dir.join(STUDY);
     if !path.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024) {
         return Default::default();
@@ -1911,13 +1911,16 @@ mod tests {
                 {
                     if let Some(s) = row["recent"].as_array().and_then(|a| a.last()) {
                         println!(
-                            "reading {} raw={} mv={} candidate={} display={} rejected={} voltage={}",
+                            "reading {} raw={} mv={} candidate={} display={} rejected={} reason={} gauge={} calibration={} voltage={}",
                             d.name,
                             s["raw"],
                             s["mv"],
                             s["candidate"],
                             s["display"],
                             s["rejectedCurve"],
+                            s["reason"],
+                            row["gauge"],
+                            row["calibration"],
                             row["voltage"]
                         );
                         if d.batteries.is_empty() {

@@ -564,6 +564,9 @@ impl Route {
         let mut d = Device {
             charging: charging && (!asleep || self.ignore_sleeping_charge != Some(true)),
             asleep,
+            low_signal: !asleep && frame.low(data),
+            full_signal: frame.full(data).is_some(),
+            full: !asleep && frame.full(data) == Some(true),
             millivolts: frame.voltage(data)?.into(),
             ..Device::default()
         };
@@ -1154,6 +1157,7 @@ mod tests {
                 percent: 95,
                 charging: false,
                 full: None,
+                low: false,
                 mv: 4084
             })
         );

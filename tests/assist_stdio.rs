@@ -142,6 +142,7 @@ fn initialize_and_list_match_local_tool_contract() {
             "compose",
             "schema",
             "diff",
+            "calibration",
             "replay",
             "audit",
         ])

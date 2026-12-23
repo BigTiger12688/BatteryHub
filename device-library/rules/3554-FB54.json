@@ -8,6 +8,7 @@
   "name": "VGN Y2 Pro Max",
   "product": "3554:FB54",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

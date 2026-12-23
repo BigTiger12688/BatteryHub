@@ -8,6 +8,7 @@
   "name": "VGN Y2 Master",
   "product": "3554:FB53",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

@@ -8,6 +8,7 @@
   "name": "Dragonfly 3 MINI SE+",
   "product": "391D:1A33",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

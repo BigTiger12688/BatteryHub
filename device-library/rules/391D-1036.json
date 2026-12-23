@@ -8,6 +8,7 @@
   "name": "Dragonfly F2 Turbo+",
   "product": "391D:1036",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

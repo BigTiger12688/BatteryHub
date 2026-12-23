@@ -42,7 +42,11 @@ type Sample = {
   level?: string
 }
 type Stat = number | null
+import {provenance,sourceLabel,type Calibration} from "./Calibration"
 type Study = {
+  calibration?:Calibration
+  gauge?:string
+  anchors?:{full:number;low:number;paired:number;rawError:number|null;curveError:number|null;priorError:number|null;winner?:string;events:{at:number;full:boolean;reference?:number;raw?:number;curve?:number;selectedRaw:boolean}[]}
   forecast?: Forecast
   device?: string
   held: number
@@ -50,7 +54,7 @@ type Study = {
   part: string
   scale: string
   voltage?: {
-    fit: "learning" | "consistent" | "fallback" | null
+    fit: "learning" | "consistent" | "divergent" | null
     levels: number
     bias: Stat
     chargingMv: Stat
@@ -102,7 +106,7 @@ function explanation(s: Sample) {
   if (s.reason === "unplugTransition") return t("正在核对拔线后的变化")
   if (s.reason === "voltageRecovery") return t("电压回升，原始电量未变")
   if (s.reason === "plugTransition") return t("正在核对充电时的跳变")
-  if (s.rejectedCurve != null) return t("曲线持续偏离，采用设备上报值")
+  if (s.rejectedCurve != null) return t("采用设备上报值")
   if (s.reason === "reacquired") return t("采用新的稳定读数")
   if (s.calibrated || s.voltageOnly || s.reason === "calibration") return t("按电压曲线换算")
   return t("采用设备上报值")
@@ -465,12 +469,26 @@ export function Analysis({
                             <Timer />
                             <Metric name={t("采样间隔")} value={sec(series.medianSampleSec)} />
                           </div>
+                          {series.gauge && <div><Activity/><Metric name={t("原始电量")} value={({
+                            voltageOnly:t("仅电压"),ordinal:t("格数")+" / "+t("状态码"),coarse:t("分档百分比"),
+                            unstable:t("波动较大"),supported:t("原始电量")+" ✓",conflict:t("电压校准")+" ✓"
+                          } as Record<string,string>)[series.gauge]??t("样本不足")}/></div>}
+                          {series.calibration && <>
+                            <div><Activity/><Metric name={t("优先来源")} value={sourceLabel(series.calibration.preferredSource)}/></div>
+                            {s.mv>0 && <div><Activity/><Metric name={t("曲线来源")} value={provenance(series.calibration.curveSource)}/></div>}
+                          </>}
+                          {series.anchors && <>
+                            <div><Activity/><Metric name={t("校准学习")} value={series.calibration?.learning===false?t("已停用"):series.anchors.winner?sourceLabel(series.anchors.winner):t("样本不足")}/></div>
+                            <div><BatteryCharging/><Metric name={t("设备确认充满")} value={"×"+series.anchors.full}/></div>
+                            <div><BatteryMedium/><Metric name={t("硬件低电信号")} value={"×"+series.anchors.low}/></div>
+                            {series.anchors.paired>0 && [series.anchors.rawError,series.anchors.curveError,series.anchors.priorError].map((e,i)=>e==null?null:<div key={i}><Activity/><Metric name={t("平均绝对偏差")+" · "+[t("原始电量"),t("电压校准"),t("当时所选来源")][i]} value={e.toLocaleString(dateLocale())+" pp · ×"+series.anchors!.paired}/></div>)}
+                          </>}
                           {voltage?.fit && (
                             <>
                               <div>
                                 <Activity />
-                                <Metric name={t("电压校准")} value={voltage.fit === "fallback"
-                                  ? t("曲线持续偏离，采用设备上报值")
+                                <Metric name={t("电压校准")} value={voltage.fit === "divergent"
+                                  ? t("曲线与上报值持续偏离")
                                   : voltage.fit === "consistent" ? t("曲线与上报值相符") : t("样本不足")} />
                               </div>
                               <div>
@@ -552,6 +570,16 @@ export function Analysis({
                             ),
                           )}
                         </details>
+                        {!!series.anchors?.events.length && <details>
+                          <summary>{t("校准学习")} · {t("采样记录")} ({series.anchors.events.length})</summary>
+                          {[...series.anchors.events].reverse().map(a=><div key={a.at} className="py-2 border-b border-separator">
+                            <div className="text-xs text-muted">{timeText(a.at)}</div>
+                            <Metric name={a.full?t("设备确认充满"):t("硬件低电信号")} value={a.reference==null?t("未知"):a.reference+"%"} />
+                            <Metric name={t("原始电量")} value={a.raw==null?t("未使用"):a.raw+"%"}/>
+                            <Metric name={t("电压校准")} value={a.curve==null?t("未使用"):a.curve+"%"}/>
+                            {a.raw!=null && a.curve!=null && <Metric name={t("当时所选来源")} value={a.selectedRaw?t("原始电量"):t("电压校准")}/>}
+                          </div>)}
+                        </details>}
                       </>
                     )}
                   </Tabs.Panel>

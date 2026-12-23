@@ -8,6 +8,7 @@
   "name": "UFO Pro",
   "product": "3554:FB4A",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

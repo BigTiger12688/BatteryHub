@@ -8,6 +8,7 @@
   "name": "VGN mouse",
   "product": "3554:F502",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

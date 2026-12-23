@@ -8,6 +8,7 @@
   "name": "Dragonfly F1 V2 SE+",
   "product": "391D:1A32",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

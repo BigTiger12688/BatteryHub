@@ -52,6 +52,8 @@ impl SharedInput {
             let percent = if online { i32::from(level) } else { -1 };
             d.batteries.push(Component {
                 name: part.label.clone()?,
+                low_signal: online && value.low,
+                millivolts: if online { value.mv.into() } else { 0 },
                 percent,
                 level: String::new(),
                 status: String::new(),
@@ -59,8 +61,8 @@ impl SharedInput {
                 muted,
                 online,
                 inferred_full: false,
-                full_signal: false,
-                full: false, // The report only provides a percentage and a charging bit.
+                full_signal: value.full.is_some(),
+                full: online && value.full == Some(true),
             });
         }
         d.battery_summary = crate::BatterySummary::FirstLowest;

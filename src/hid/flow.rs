@@ -682,6 +682,8 @@ pub(super) struct Field {
     #[serde(default)]
     full: Vec<Condition>,
     #[serde(default)]
+    low: Vec<Condition>,
+    #[serde(default)]
     charge_always: bool,
     #[serde(default)]
     unknown: bool,
@@ -778,7 +780,12 @@ impl Field {
             && self.label.as_ref().is_none_or(|s| {
                 !s.trim().is_empty() && s.chars().count() <= 40 && !s.chars().any(char::is_control)
             })
-            && [&self.when, &self.charging, &self.full]
+            && self.low.iter().all(|&[s, i, _, _, m]| {
+                s != self.from[0]
+                    || (i != self.from[1] || m & u16::from(self.mask) == 0)
+                        && !(self.word && i == self.from[1].saturating_add(1))
+            })
+            && [&self.when, &self.charging, &self.full, &self.low]
                 .iter()
                 .all(|v| valid(v, n))
     }
@@ -831,6 +838,7 @@ impl Field {
         }
         let ch = self.charge_always || !self.charging.is_empty() && matches(slots, &self.charging);
         let mut r = Reading::new(pct.try_into().ok()?, ch)?;
+        r.low = !self.low.is_empty() && matches(slots, &self.low);
         if let Some([s, h, l]) = self.voltage {
             let frame = slots.get(s as usize)?;
             let mv = if let Some(unit) = self.mv_unit {
@@ -1625,6 +1633,8 @@ impl Flow {
             {
                 d.batteries.push(crate::Component {
                     name: name.clone(),
+                    low_signal: battery.low,
+                    millivolts: battery.mv.into(),
                     level,
                     percent: battery.percent.into(),
                     charging: battery.charging,

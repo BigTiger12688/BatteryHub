@@ -20,6 +20,8 @@ export type Frame = {
   voltage?: number[]
   when: Test[]
   charging: Test[]
+  low?: Test[]
+  full?: Test[]
   online: Test[]
   muted: Test[]
   invertLast?: boolean
@@ -38,7 +40,9 @@ type Template = {
   request: number[]
   frames: Frame[]
 }
+import {CalibrationEditor, type Calibration} from "./Calibration"
 type Settings = {
+  calibration?: Calibration
   flows?: Flow[]
   reports: string[]
   transactions: number[]
@@ -203,6 +207,7 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
           </div>
         )}
       </div>
+      <CalibrationEditor base={(file.source as {curve?:number[]})?.curve} value={c.calibration} change={calibration=>set({calibration})} />
       <ProtocolEditor
         data={c}
         keys={["endpoints", "wireless", "radio", "notification", "transactions"]}
@@ -303,6 +308,7 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
                     min={1}
                     change={(mask) => update(i, { mask })}
                   />
+                  <Button type="button" size="sm" variant="secondary" onPress={()=>update(i,{voltage:frame.voltage?undefined:[1,2]})}>{frame.voltage?t("删除"):"+ "} mV</Button>
                   {frame.voltage?.map((v, j) => (
                     <Numeric
                       key={j}
@@ -313,13 +319,13 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
                     />
                   ))}
                 </div>
-                {(["when", "charging", "online", "muted"] as const).map((prop, index) => {
-                  if (!frame[prop] || (index > 1 && frame.label == null)) return null
+                {(["when", "charging", "online", "muted", "low", "full"] as const).map((prop, index) => {
+                  if (index < 4 && (!frame[prop] || (index > 1 && frame.label == null))) return null
                   return (
                     <Conditions
                       key={prop}
-                      name={[t("匹配条件"), t("充电中"), t("已连接"), t("已静音")][index]}
-                      tests={frame[prop]}
+                      name={[t("匹配条件"), t("充电中"), t("已连接"), t("已静音"), t("硬件低电信号"), t("设备确认充满")][index]}
+                      tests={frame[prop]??[]}
                       length={frame.length}
                       invert={prop === "charging" && frame.invertLast}
                       change={(v) => update(i, { [prop]: v })}

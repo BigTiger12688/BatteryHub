@@ -8,6 +8,7 @@
   "name": "VGN F1 SE",
   "product": "3554:FB51",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

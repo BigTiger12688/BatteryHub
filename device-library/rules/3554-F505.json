@@ -9,6 +9,7 @@
   "name": "VXE Dragonfly R1 4K",
   "product": "3554:F505",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Compx"
     ],

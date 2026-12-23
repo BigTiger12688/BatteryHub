@@ -1,4 +1,5 @@
 //! Compact, local observations. Decisions never feed back into the input statistics.
+mod anchors;
 mod charge;
 mod curve;
 mod rate;
@@ -38,6 +39,8 @@ pub(super) struct Sample {
     pub charging: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejected_curve: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hardware_low: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rebased: bool,
     pub candidate: i32,
@@ -80,6 +83,7 @@ pub(super) enum Reason {
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Stats {
     last_seen: i64,
+    pub(super) hardware: Option<(u16, u16)>,
     scale: String,
     intervals: Window,
     steps: Window,
@@ -88,6 +92,9 @@ pub(super) struct Stats {
     plug_jumps: Window,
     voltage_changes: Window,
     voltage: curve::Voltage,
+    anchors: anchors::Anchors,
+    configured: crate::battery::options::Options,
+    voltage_source: bool,
     samples: u64,
     raw_rises: u64,
     candidate_rises: u64,
@@ -173,6 +180,10 @@ impl Policy {
     }
 }
 impl Stats {
+    fn resolution(&self) -> i32 {
+        (self.steps.median(4).unwrap_or(1).clamp(1, 50) as i32)
+            .max(i32::from(self.configured.resolution.unwrap_or(1)))
+    }
     pub fn policy(&self, p: &Profile) -> Policy {
         let estimate = |w: &Window| w.median(4).unwrap_or(0) as i32;
         Policy {
@@ -340,6 +351,7 @@ impl Stats {
         });
     }
     fn reset(&mut self) {
+        self.anchors.pause();
         self.voltage.pause();
         self.rates.pause();
         self.run = None;
@@ -427,6 +439,7 @@ impl Study {
         if let Some(parts) = self.0.get_mut(key) {
             for stats in parts.values_mut() {
                 if sleeping {
+                    stats.anchors.pause();
                     stats.run = None;
                     stats.asleep = true;
                 } else {
@@ -463,12 +476,47 @@ impl Study {
         self.0.retain(|_, parts| {
             for s in parts.values_mut() {
                 s.voltage.prune(now);
+                s.anchors.prune(now);
                 s.recent
                     .retain(|v| (0..30 * 86400).contains(&now.saturating_sub(v.sample.time)));
             }
             parts.retain(|_, s| (0..30 * 86400).contains(&now.saturating_sub(s.last_seen)));
             !parts.is_empty()
         });
+    }
+    pub(crate) fn measurements(&self, pair: (u16, u16)) -> serde_json::Value {
+        let mut rows = Vec::new();
+        let mut group = 0;
+        for (key, parts) in &self.0 {
+            if !parts.values().any(|p| p.hardware == Some(pair)) {
+                continue;
+            }
+            group += 1;
+            for row in self.select(Some(key))["batteries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                let Some(part) = row["part"].as_str().and_then(|n| parts.get(n)) else {
+                    continue;
+                };
+                if part.hardware != Some(pair) {
+                    continue;
+                }
+                let mut row = row.clone();
+                row["group"] = serde_json::json!(group);
+                row.as_object_mut().unwrap().remove("device");
+                row.as_object_mut().unwrap().remove("part");
+                rows.push(row);
+                if rows.len() == 16 {
+                    break;
+                }
+            }
+            if rows.len() == 16 {
+                break;
+            }
+        }
+        serde_json::json!(rows)
     }
     pub fn report(&self) -> serde_json::Value {
         self.select(None)
@@ -480,8 +528,31 @@ impl Study {
                 continue;
             }
             for (part, s) in parts {
+                let step = s.resolution();
+                let mut options = serde_json::json!(s.configured);
+                options.as_object_mut().unwrap().remove("curve");
+                let checks = s.anchors.report(step);
+                let gauge = if s.voltage_source {
+                    "voltageOnly"
+                } else if s.scale != "Percent" {
+                    "ordinal"
+                } else if checks["winner"] == "reported" {
+                    "supported"
+                } else if checks["winner"] == "voltageCurve" {
+                    "conflict"
+                } else if step >= 5
+                    || s.configured.reported_level == super::options::GaugeKind::CoarsePercentage
+                {
+                    "coarse"
+                } else if s.rebounds.median(4).is_some_and(|m| m >= 3)
+                    || s.plug_jumps.median(4).is_some_and(|m| m >= 10)
+                {
+                    "unstable"
+                } else {
+                    "learning"
+                };
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
-                "voltage":s.voltage.report(),
+                "voltage":s.voltage.report(),"calibration":options,"anchors":checks,"gauge":gauge,
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
                 "drainSeconds":s.rates.drain_seconds(),"chargeSeconds":s.rates.charge_seconds(),
                 "rejectedDrops":s.rejected_drops,"sourceHolds":s.source_holds,

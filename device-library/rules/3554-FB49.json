@@ -8,6 +8,7 @@
   "name": "VGN USB Receiver",
   "product": "3554:FB49",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],

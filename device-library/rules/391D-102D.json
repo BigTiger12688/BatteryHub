@@ -8,6 +8,7 @@
   "name": "Dragonfly F2 MasterGT",
   "product": "391D:102D",
   "config": {
+    "calibration": { "curveSource": "manufacturerReference" },
     "reports": [
       "Da"
     ],
