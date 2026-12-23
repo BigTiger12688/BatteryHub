@@ -192,7 +192,10 @@ fn rows() -> Result<Vec<Value>> {
     for row in &mut rows {
         let cfg = snapshot.configs.get(row["id"].as_str().unwrap());
         row["defaultIcon"] = json!(cfg.and_then(|c| c.icon));
-        row["formats"] = json!(cfg.map(|c| c.reports.len()).unwrap_or_default());
+        row["formats"] = json!(
+            cfg.map(|c| c.reports.len() + c.flows.len())
+                .unwrap_or_default()
+        );
         row["baseName"] = row["name"].clone();
         if let Some(p) = map.get(row["id"].as_str().unwrap()) {
             if let Some(n) = &p.name {

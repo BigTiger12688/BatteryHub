@@ -1,8 +1,8 @@
 //! Opt-in USB family detection. A match requires the complete report layout,
 //! an ordinary USB product, and absence of a dedicated driver or exclusion.
 use super::{
-    Device, DeviceInfo, HidApi, Reading, boards, keyboards, lengths, mice, product, query,
-    read_until, safety, shared, sound_pad, special, vgn,
+    Device, DeviceInfo, HidApi, Reading, keyboards, lengths, mice, product, query, safety, shared,
+    sound_pad, vgn,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -95,6 +95,11 @@ pub(super) fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Opti
 }
 
 fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
+    let config = super::engine::config(&format!("auto:{family}"));
+    if !config.flows.is_empty() {
+        let d = super::flow::poll(api, c, &config.flows)?;
+        return Reading::new(u8::try_from(d.percent).ok()?, d.charging);
+    }
     let open = || c.open_device(api).ok();
     match family {
         "compx" => {
@@ -104,53 +109,12 @@ fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
             }
             query(&d, &vgn::da_request(4), 500, mice::compx_battery)
         }
-        "bitmouse" => mice::bitmouse(&open()?, 0x1216, false),
-        "semico" => boards::semico(&open()?),
         "telink" => shared::telink(&open()?, c.vendor_id(), None),
-        "sinowealth" => special::sino(&open()?),
         "evision" => keyboards::evision(&open()?, c, 0),
-        "nuphy" => boards::nuphy(&open()?),
-        "launcher" => shared::launcher(&open()?, 0x41),
-        "icarus" => shared::icarus(&open()?),
-        "cbmouse" => shared::cbmouse(&open()?, 0x30),
         "blk" => sound_pad::probe_blk(api, c),
         "xiberia" => sound_pad::probe_xiberia(api, c),
         "race" => sound_pad::probe_race(api, c),
-        "raigor" => special::raigor(&open()?),
         "drivercore" => mice::driver_core(&open()?, false),
-        "nordic" => special::nordic(&open()?, false, false),
-        "yjx" => query(
-            &open()?,
-            &[0, 0x55, 0x30, 0xA5, 11, 0x2E, 1, 1, 1],
-            800,
-            |r| match r {
-                [
-                    0xAA,
-                    0x30,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    pct @ 1..=100,
-                    charge @ 0..=1,
-                    ..,
-                ] => Reading::new(*pct, *charge == 1),
-                _ => None,
-            },
-        ),
-        "holtek" => {
-            let d = open()?;
-            d.send_feature_report(&[0, 0x82, 0, 0, 0, 0, 0, 0, 0])
-                .ok()?;
-            read_until(&d, 600, |r| {
-                if r.len() < 10 || r[0] != 0x82 || r[9] == 0 {
-                    return None;
-                }
-                Reading::new(r[8] & 127, r[8] & 128 != 0)
-            })
-        }
         _ => None,
     }
 }

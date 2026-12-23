@@ -3,6 +3,105 @@
   "id": "054C:05C4",
   "name": "Sony · 054C:05C4",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "ps:05C4:",
+        "name": "DualShock 4",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 31,
+            "timeout": 500,
+            "accept": [
+              [0,0,1,1,255],
+              [0,30,0,11,15],
+              [0,30,16,16,16]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,30],
+            "mask": 15,
+            "scale": 10,
+            "clamp": true,
+            "when": [
+              [0,30,16,16,16]
+            ],
+            "chargeAlways": true,
+            "full": [
+              [0,30,11,11,15]
+            ]
+          },
+          {
+            "from": [0,30],
+            "mask": 15,
+            "scale": 10,
+            "add": 5,
+            "clamp": true
+          }
+        ],
+        "bluetooth": false,
+        "wired": true,
+        "via": "USB cable",
+        "path": true,
+        "fullSignal": true,
+        "grace": 10,
+        "detail": "10% steps"
+      },
+      {
+        "key": "ps:05C4:",
+        "name": "DualShock 4",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 33,
+            "timeout": 500,
+            "accept": [
+              [0,0,17,17,255],
+              [0,32,0,11,15]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,32],
+            "mask": 15,
+            "scale": 10,
+            "clamp": true,
+            "when": [
+              [0,32,16,16,16]
+            ],
+            "chargeAlways": true,
+            "full": [
+              [0,32,11,11,15]
+            ]
+          },
+          {
+            "from": [0,32],
+            "mask": 15,
+            "scale": 10,
+            "add": 5,
+            "clamp": true
+          }
+        ],
+        "bluetooth": true,
+        "wired": false,
+        "via": "Bluetooth",
+        "path": true,
+        "fullSignal": true,
+        "grace": 10,
+        "detail": "10% steps"
+      }
+    ]
   }
 }

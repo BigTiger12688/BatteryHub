@@ -3,6 +3,78 @@
   "id": "1038:2270",
   "name": "SteelSeries · 1038:2270",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:2270",
+        "name": "SteelSeries Arctis Nova Pro Omni",
+        "kind": "headset",
+        "page": 65472,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [1,176],
+            "min": 17,
+            "timeout": 800,
+            "accept": [
+              [0,0,1,1,255],
+              [0,1,176,176,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,14,0,7,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,0],
+            "when": [
+              [0,14,9,255,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,0],
+            "when": [
+              [0,15,1,1,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,6],
+            "when": [
+              [0,6,99,99,255]
+            ],
+            "scale": 0,
+            "add": 100,
+            "charging": [
+              [0,15,2,2,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "charging": [
+              [0,15,2,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": null,
+        "via": "Base station",
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

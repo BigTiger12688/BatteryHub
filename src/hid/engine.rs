@@ -14,6 +14,8 @@ use std::{
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Config {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub flows: Vec<super::flow::Flow>,
     pub icon: Option<DeviceIcon>,
     pub reports: Vec<String>,
     pub transactions: Vec<u8>,
@@ -34,11 +36,19 @@ impl Config {
             && !matches!(self.sample_seconds, Some(0 | 1800..))
             && !matches!(self.interval_sec, Some(0 | 3601..))
             && !matches!(self.timeout_ms, Some(0..=49 | 5001..))
+            && self.flows.len() <= 8
+            && self.flows.iter().all(super::flow::Flow::valid)
             && self.transactions.len() <= 8
             && self.reports.len() <= 8
     }
     pub fn compatible(&self, b: &Self) -> bool {
         self.valid()
+            && self.flows.len() == b.flows.len()
+            && self
+                .flows
+                .iter()
+                .zip(&b.flows)
+                .all(|(v, base)| v.compatible(base))
             && self.reports == b.reports
             && self.raw_max.is_some() == b.raw_max.is_some()
             && self.charging_value.is_some() == b.charging_value.is_some()
@@ -134,12 +144,10 @@ impl Snapshot {
                             .zip(base.wire(k, t))
                             .is_some_and(|(w, b)| w.same_layout(b))
                     })
-                    && base
-                        .configs
-                        .get(k)
-                        .map_or(c.reports.is_empty() && c.transactions.is_empty(), |b| {
-                            c.compatible(b)
-                        })
+                    && base.configs.get(k).map_or(
+                        c.flows.is_empty() && c.reports.is_empty() && c.transactions.is_empty(),
+                        |b| c.compatible(b),
+                    )
             })
     }
 }
@@ -159,7 +167,7 @@ pub(super) static BASE: LazyLock<Arc<Snapshot>> = LazyLock::new(|| {
         } else if let Some(id) = row["product"].as_str() {
             s.insert(
                 id,
-                serde_json::from_value(row["config"].clone()).unwrap_or_default(),
+                serde_json::from_value(row["config"].clone()).expect("binding config"),
                 row["shared"].as_str().map(str::to_owned),
             )
             .unwrap();
@@ -183,6 +191,13 @@ pub(super) fn config(id: &str) -> Config {
         return Config::default();
     };
     native::options(id)
+        .map(|mut c| {
+            // Existing display and timing overrides predate per-product transactions.
+            if c.flows.is_empty() {
+                c.flows.clone_from(&base.flows);
+            }
+            c
+        })
         .filter(|c| c.compatible(base))
         .unwrap_or_else(|| base.clone())
 }

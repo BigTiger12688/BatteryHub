@@ -4,6 +4,65 @@
   "name": "BitMouse",
   "shared": "BitMouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:1306",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,125,114,2,0,1,7,1],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,114,114,255],
+              [0,5,7,7,255],
+              [0,2,0,254,255]
+            ],
+            "optional": false,
+            "abort": [
+              [0,7,101,255,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [8,133,114,2,0,1,15,1],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,114,114,255],
+              [0,5,15,15,255],
+              [0,2,0,254,255]
+            ],
+            "optional": true,
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,7,1,100,255]
+            ],
+            "chargeAlways": false,
+            "charging": [
+              [1,7,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "wired": false,
+        "productName": true
+      }
+    ]
   }
 }

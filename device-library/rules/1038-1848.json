@@ -3,6 +3,50 @@
   "id": "1038:1848",
   "name": "SteelSeries Prime Mini Wireless",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:1848",
+        "name": "SteelSeries Prime Mini Wireless",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,210],
+            "min": 2,
+            "timeout": 100,
+            "accept": [
+              [0,0,210,210,255]
+            ],
+            "attempts": 5,
+            "stop": [
+              [0,0,64,64,255],
+              [0,1,255,255,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "mask": 127,
+            "scale": 5,
+            "add": -5,
+            "charging": [
+              [0,1,128,255,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "via": null,
+        "grace": 1800,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

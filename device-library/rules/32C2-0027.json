@@ -3,6 +3,42 @@
   "id": "32C2:0027",
   "name": "DEXP GS Flare",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:32C2:0027",
+        "name": "DEXP GS Flare",
+        "kind": "mouse",
+        "page": 65295,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [14,32],
+            "min": 10,
+            "timeout": 700,
+            "accept": [
+              [0,0,14,14,255],
+              [0,1,32,32,255],
+              [0,9,128,255,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "mask": 127,
+            "charging": [
+              [0,8,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,32,32],
+          [1,16,16]
+        ],
+        "wired": false
+      }
+    ]
   }
 }

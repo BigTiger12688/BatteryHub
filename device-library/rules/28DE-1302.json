@@ -3,6 +3,41 @@
   "id": "28DE:1302",
   "name": "Controller · 28DE:1302",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "steam:1302:",
+        "name": "Steam Controller",
+        "kind": "gamepad",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 15,
+            "timeout": 800,
+            "accept": [
+              [0,0,67,67,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,1,2,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,15,65535]
+        ],
+        "path": true,
+        "wired": true,
+        "via": "USB cable",
+        "grace": 180
+      }
+    ]
   }
 }

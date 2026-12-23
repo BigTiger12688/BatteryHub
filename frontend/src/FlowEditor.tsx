@@ -1,0 +1,140 @@
+import { Button, Input, Label, TextField } from "@heroui/react"
+import { Plus, Trash2 } from "lucide-react"
+import { useState } from "react"
+import { t } from "./i18n"
+import { risk } from "./ReportPlan"
+
+type Test = [number, number, number, number, number]
+type Field = {
+  from: [number, number]
+  label?: string | null
+  mask: number
+  shift: number
+  scale: number
+  divide: number
+  add: number
+  offline?: boolean
+  chargeAlways?: boolean
+  when: Test[]
+  charging: Test[]
+  full: Test[]
+}
+type Step = {
+  op: string
+  request: number[]
+  timeout: number
+  min: number
+  delay: number
+  attempts: number
+  accept: Test[]
+  copy: number[][]
+  onlyIf: Test[]
+  skipIf: Test[]
+}
+export type Flow = {
+  page: number | null
+  usages: number[]
+  interface: number | null
+  bluetooth?: boolean | null
+  name: string
+  steps: Step[]
+  fields: Field[]
+}
+const hex = (n: number, digits = 2) => n.toString(16).toUpperCase().padStart(digits, "0")
+const bytes = (b: number[]) => b.map(n => hex(n)).join(" ")
+const replace = <T,>(values: T[], i: number, patch: Partial<T>) =>
+  values.map((v, j) => j === i ? { ...v, ...patch } : v)
+
+function ByteInput({ value, change }: {value: number[]; change: (next: number[]) => void}) {
+  const [text, set] = useState(() => bytes(value))
+  const parse = (s: string) => s.trim().split(/\s+/)
+  const valid = (words: string[]) => words.length === value.length && words.every(w => /^[\da-f]{2}$/i.test(w)) && parseInt(words[0], 16) === value[0]
+  return <TextField isRequired isInvalid={!valid(parse(text))} value={text}
+    validate={s => valid(parse(s)) || "ID " + hex(value[0]) + " · " + value.length + " B"}
+    onChange={s => { set(s); const words = parse(s); if (valid(words)) change(words.map(v => parseInt(v, 16))) }}>
+    <Label>{t("发送数据")} · HEX · ID {hex(value[0])} · {value.length} B</Label>
+    <Input dir="ltr" spellCheck={false} className="w-full font-mono text-xs" />
+  </TextField>
+}
+
+function NumberBox({ label, n, min = 0, max = 255, set }: {label: string; n: number; min?: number; max?: number; set: (n: number) => void}) {
+  return <label className="flex min-w-0 flex-col justify-end gap-1 text-xs text-muted wrap-anywhere">
+    {label}
+    <Input dir="ltr" className="w-full min-w-0 tabular-nums text-foreground" type="number"
+      value={Number.isFinite(n) ? n : ""} min={min} max={max} required step={1}
+      onChange={e => set(e.target.valueAsNumber)} />
+  </label>
+}
+function Filters({ name, tests, slots, change }: {name:string;tests:Test[];slots:number;change:(v:Test[])=>void}) {
+  return <details className="rounded-xl bg-surface px-3 py-2">
+    <summary className="cursor-pointer text-sm">{name} · {tests.length}</summary>
+    {tests.map((row,i) => <div key={i} className="mt-2 flex items-end gap-1">
+      <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-5">
+        {row.map((n,j) => <NumberBox key={j} label={["#",t("字节位置"),t("最小值"),t("最大值"),t("掩码")][j]}
+          n={n} min={j===4?1:0} max={j===0?slots-1:j===1?1023:255}
+          set={next=>change(tests.map((r,k)=>k!==i?r:r.map((v,m)=>m===j?next:v) as Test))} />)}
+      </div>
+      <Button type="button" variant="ghost" size="sm" isIconOnly aria-label={t("删除")} onPress={()=>change(tests.filter((_,k)=>k!==i))}><Trash2 size={14}/></Button>
+    </div>)}
+    <Button type="button" className="mt-2" size="sm" variant="ghost" isDisabled={tests.length>=48}
+      onPress={()=>change([...tests,[0,0,1,1,255]])}><Plus size={14}/>{t("添加")}</Button>
+  </details>
+}
+
+export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>void}) {
+  return flows.map((flow,i) => {
+    const patch = (p:Partial<Flow>)=>change(replace(flows,i,p))
+    return <details key={i} className="rounded-2xl bg-surface-secondary p-4">
+      <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
+        {t("电量报告")} {i+1} · {flow.name} · <bdi dir="ltr">{flow.page != null && hex(flow.page,4)+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">
+        {flow.steps.map((s,j)=>{
+          const set=(v:Partial<Step>)=>patch({steps:replace(flow.steps,j,v)})
+          return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
+            <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
+            {s.request.length>0 && <ByteInput value={s.request} change={request=>set({request})}/>}
+            {s.op!=="send" && <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/>}
+            {s.accept.length>0 && <div className="text-xs text-muted">{t("匹配条件")} · <bdi dir="ltr">{s.accept.map(([,off,lo,hi,mask])=>"["+off+"] & "+hex(mask)+" = "+hex(lo)+(hi===lo?"":"…"+hex(hi))).join(" · ")}</bdi></div>}
+          </section>
+        })}
+        {flow.steps.some(s=>s.request.length>0) && <p className="text-xs text-muted">{risk()}</p>}
+        {flow.fields.map((f,j)=>{
+          const set = (p:Partial<Field>)=>patch({fields:replace(flow.fields,j,p)})
+          return <section key={j} className="flex flex-col gap-2 border-t border-separator pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <strong className="text-sm">{f.offline?t("未连接"):t("电池")} {j+1}</strong>
+              <Button type="button" size="sm" variant="ghost" isDisabled={flow.fields.length===1}
+                onPress={()=>patch({fields:flow.fields.filter((_,k)=>k!==j)})}><Trash2 size={14}/>{t("删除")}</Button>
+            </div>
+            {!f.offline && <>
+              <TextField value={f.label??""} onChange={s=>set({label:s||null})} maxLength={40}>
+                <Label>{t("部件名称")}</Label><Input/>
+              </TextField>
+              <div className="grid grid-cols-3 gap-2">
+                <NumberBox label={t("电量报告")+" #"} n={f.from[0]} max={flow.steps.length-1} set={n=>set({from:[n,f.from[1]]})}/>
+                <NumberBox label={t("电量位置")} n={f.from[1]} max={1023} set={n=>set({from:[f.from[0],n]})}/>
+                <NumberBox label={t("电量掩码")} n={f.mask} min={1} set={mask=>set({mask})}/>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                <NumberBox label=">>" n={f.shift} max={7} set={shift=>set({shift})}/>
+                <NumberBox label="×" n={f.scale} set={scale=>set({scale})}/>
+                <NumberBox label="+" n={f.add} min={-32768} max={32767} set={add=>set({add})}/>
+                <NumberBox label="÷" n={f.divide} min={1} set={divide=>set({divide})}/>
+              </div>
+            </>}
+            {(["when","charging","full"] as const).map((key,k)=>f.offline&&k!==0?null:
+              <Filters key={key} name={[t("匹配条件"),t("充电中"),t("已充满")][k]} slots={flow.steps.length}
+                tests={f[key]} change={v=>set({[key]:v})}/>)}
+          </section>
+        })}
+        <Button type="button" size="sm" variant="secondary" isDisabled={flow.fields.length>=24}
+          onPress={()=>{
+            const next=flow.fields.filter(f=>!f.offline).map((f,j)=>({...f,label:f.label||t("电池")+" "+(j+1)}))
+            const part={...next[0],label:t("电池")+" "+(next.length+1)}
+            patch({fields:[...next,part,...flow.fields.filter(f=>f.offline)]})
+          }}><Plus size={14}/>{t("添加")} · {t("电池")}</Button>
+      </div>
+    </details>
+  })
+}

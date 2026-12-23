@@ -8,6 +8,64 @@
   "name": "VAXEE 8K Wireless",
   "product": "3057:2002",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:3057:2002",
+        "name": "VAXEE 8K Wireless",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [14,165,11,1,1],
+            "min": 6,
+            "timeout": 700,
+            "accept": [
+              [0,0,14,14,255],
+              [0,1,165,165,255],
+              [0,2,11,11,255],
+              [0,4,1,1,255],
+              [0,5,0,20,255]
+            ],
+            "delay": 100,
+            "size": 64,
+            "optional": false,
+            "attempts": 2
+          },
+          {
+            "op": "feature",
+            "request": [14,165,16,1,1],
+            "min": 6,
+            "timeout": 700,
+            "accept": [
+              [0,0,14,14,255],
+              [0,1,165,165,255],
+              [0,2,16,16,255],
+              [0,4,1,1,255]
+            ],
+            "delay": 100,
+            "size": 64,
+            "optional": true,
+            "attempts": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "scale": 5,
+            "charging": [
+              [1,5,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [2,64,64]
+        ],
+        "wired": false,
+        "grace": 1800
+      }
+    ]
   }
 }

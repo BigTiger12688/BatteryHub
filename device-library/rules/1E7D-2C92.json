@@ -3,6 +3,41 @@
   "id": "1E7D:2C92",
   "name": "Special · 1E7D:2C92",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:1E7D:2C8E",
+        "name": "ROCCAT Kone Pro Air",
+        "kind": "mouse",
+        "page": 65299,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,144,10],
+            "min": 6,
+            "timeout": 800,
+            "accept": [
+              [0,0,144,144,255],
+              [0,1,10,10,255],
+              [0,2,4,4,255],
+              [0,5,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "chargeAlways": true
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "wired": true,
+        "interface": 1
+      }
+    ]
   }
 }

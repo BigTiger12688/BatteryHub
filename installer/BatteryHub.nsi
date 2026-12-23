@@ -324,9 +324,8 @@ FunctionEnd
     ${EndIf}
   ${Else}
     IntOp $1 $1 & 0x410
-    ${If} $1 != 0x10
-      Goto ${fail}
-    ${EndIf}
+    ; Compare the numeric attribute mask (16), not its textual spelling.
+    IntCmp $1 0x10 +1 ${fail} ${fail}
   ${EndIf}
 !macroend
 !macro verify_library base fail

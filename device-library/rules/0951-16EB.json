@@ -3,6 +3,58 @@
   "id": "0951:16EB",
   "name": "HyperX Cloud Flight S",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hyperx:16eb",
+        "name": "HyperX Cloud Flight S",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,0,2,0,154,0,0,104,74,142,10,0,0,0,187,2,0],
+            "min": 8,
+            "timeout": 800,
+            "accept": [
+              [0,0,11,11,255],
+              [0,1,0,0,255],
+              [0,2,187,187,255],
+              [0,3,2,2,255]
+            ],
+            "optional": false
+          },
+          {
+            "op": "output",
+            "request": [6,0,2,0,154,0,0,104,74,142,10,0,0,0,187,3,0],
+            "min": 8,
+            "timeout": 800,
+            "accept": [
+              [0,0,11,11,255],
+              [0,1,0,0,255],
+              [0,2,187,187,255],
+              [0,3,3,3,255]
+            ],
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "charging": [
+              [1,4,1,1,255]
+            ],
+            "voltage": null
+          }
+        ],
+        "minPage": 65280,
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 0
+      }
+    ]
   }
 }

@@ -3,6 +3,48 @@
   "id": "1038:2253",
   "name": "SteelSeries · 1038:2253",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:2253",
+        "name": "SteelSeries Arctis Nova 5",
+        "kind": "headset",
+        "page": 65472,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,176],
+            "min": 7,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,1,2,2,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,3],
+            "charging": [
+              [0,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": null,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

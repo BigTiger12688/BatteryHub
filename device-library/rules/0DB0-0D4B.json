@@ -3,6 +3,41 @@
   "id": "0DB0:0D4B",
   "name": "Special · 0DB0:0D4B",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:0DB0:0D4C",
+        "name": "MSI Clutch GM41",
+        "kind": "mouse",
+        "page": 65296,
+        "usages": [6],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 7,
+            "timeout": 1000,
+            "accept": [
+              [0,0,160,160,255],
+              [0,2,7,7,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "scale": 51,
+            "add": 1810,
+            "divide": 100,
+            "clamp": true
+          }
+        ],
+        "sizes": [
+          [0,7,65535]
+        ],
+        "wired": true,
+        "detail": "Estimated from receiver telemetry"
+      }
+    ]
   }
 }

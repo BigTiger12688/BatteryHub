@@ -1,6 +1,6 @@
 //! Jabra GNP (Link and USB) and JBL Quantum wired/wireless headsets.
 //! Query and reply layouts are based on upstream jabra.cpp and jbl.cpp.
-use super::super::{CABLE, Reading, lengths, product, query, read_until};
+use super::super::{CABLE, lengths, product, query};
 use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -29,88 +29,9 @@ struct Peer {
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     match vid {
         0x0b0e => !matches!(pid, 0 | 0xffff) && !dect(pid),
-        0x0ecb => jbl_model(pid).is_some(),
+        0x0ecb => super::super::flow::adapter(vid, pid, "Vendor"),
         _ => false,
     }
-}
-
-fn jbl_model(pid: u16) -> Option<(u16, &'static str, i32)> {
-    // The first field is the receiver PID, also used for the USB cable.
-    // A nonnegative interface number selects the older HIDv1 protocol.
-    Some(match pid {
-        0x2125 | 0x2126 => (0x2125, "650", -1),
-        0x213b | 0x213d => (0x213b, "650X", -1),
-        0x2127 | 0x2128 => (0x2127, "950", -1),
-        0x213e | 0x2140 => (0x213e, "950X", -1),
-        0x218d | 0x218e => (0x218d, "520", -1),
-        0x21a7 | 0x21a9 => (0x21a7, "520X", -1),
-        0x219a | 0x219b => (0x219a, "850", -1),
-        0x206b => (pid, "350", 3),
-        0x205c => (pid, "610", 5),
-        0x2115 => (pid, "360", 5),
-        0x2069 => (pid, "810", 5),
-        0x2088 => (pid, "910", 5),
-        0x203e => (pid, "800", 5),
-        0x203c => (pid, "600", 5),
-        _ => return None,
-    })
-}
-
-fn quantum_reply(r: &[u8]) -> Option<Reading> {
-    if r.len() < 16
-        || !r.starts_with(&[0x86, 0, 0xdd, 1, 0, 1])
-        || r[10] & 128 != 0
-        || r[11..13] != [0x0d, 0]
-        || r[13..15] == [0, 0]
-    {
-        return None;
-    }
-    Reading::new(r[15] & 127, r[15] & 128 != 0)
-}
-
-fn jbl(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    let (id, name, iface) = jbl_model(pid)?;
-    let (input, _, feature) = lengths(info)?;
-    let reading = if iface < 0 {
-        if usage.0 != 0xff12 || feature < 11 || input < 16 {
-            return None;
-        }
-        let d = info.open_device(api).ok()?;
-        d.send_feature_report(&[0x88, 0, 0xdd, 1, 0, 1, 0, 2, 0, 0x0d, 0])
-            .ok()?;
-        read_until(&d, 800, quantum_reply)?
-    } else {
-        if info.interface_number() != iface
-            || feature < 2
-            || (matches!(pid, 0x206b | 0x2115) && usage != (1, 0))
-        {
-            return None;
-        }
-        let d = info.open_device(api).ok()?;
-        let get = |id| {
-            for size in [2, feature] {
-                let mut r = vec![0; usize::from(size)];
-                r[0] = id;
-                if d.get_feature_report(&mut r).is_ok_and(|n| n >= 2) && r[0] == id {
-                    return Some(r[1]);
-                }
-            }
-            None
-        };
-        if get(0x68)? != 1 {
-            return None;
-        }
-        Reading::new(get(0x49)?, false)?
-    };
-    let mut device = reading.device(
-        format!("jbl:{id:04x}"),
-        &format!("JBL Quantum {name}"),
-        "headset",
-        id != pid,
-    );
-    device.grace_sec = 0;
-    Some(device)
 }
 
 #[derive(Debug, PartialEq)]
@@ -238,7 +159,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     if info.vendor_id() == 0x0b0e {
         jabra(api, info, usage)
     } else {
-        jbl(api, info, usage)
+        None
     }
 }
 
@@ -258,15 +179,5 @@ mod tests {
         packet[6] = 0xf3;
         assert_eq!(gnp_reply(&packet, 4, 0x20, 0x12, 2), Some(Reply::Nak(0xf3)));
         assert!(!matched(0x0b0e, 0x111d));
-    }
-
-    #[test]
-    fn jbl_matches_feature_and_rejects_error_status() {
-        let mut r = [0x86, 0, 0xdd, 1, 0, 1, 0, 0, 0, 0, 0, 13, 0, 1, 0, 128 | 56];
-        assert_eq!(quantum_reply(&r), Reading::new(56, true));
-        r[10] = 128;
-        assert!(quantum_reply(&r).is_none());
-        assert_eq!(jbl_model(0x218d), jbl_model(0x218e));
-        assert!(!matched(0x0ecb, 0xffff));
     }
 }

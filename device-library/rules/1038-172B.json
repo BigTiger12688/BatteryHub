@@ -3,6 +3,40 @@
   "id": "1038:172B",
   "name": "SteelSeries · 1038:172B",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:172b",
+        "name": "SteelSeries Rival 650 Wireless",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,1],
+            "min": 3,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,2,1,255,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "interface": 0,
+        "via": null,
+        "grace": 1800,
+        "sizes": [
+          [0,1,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

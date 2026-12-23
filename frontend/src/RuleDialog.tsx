@@ -6,6 +6,7 @@ import { Feedback } from "./Feedback"
 import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
 import { SlidersHorizontal } from "lucide-react"
+import { FlowEditor, type Flow } from "./FlowEditor"
 import { libraryDraft } from "./libraryDraft"
 import type { Profile } from "./multiProfile"
 type Test = number[]
@@ -37,6 +38,7 @@ type Template = {
   frames: Frame[]
 }
 type Settings = {
+  flows?: Flow[]
   reports: string[]
   transactions: number[]
   graceSec: number | null
@@ -200,6 +202,7 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
           </div>
         )}
       </div>
+      {c.flows && <FlowEditor flows={c.flows} change={flows => set({flows})}/>}
       {names.map((key) => {
         const w = file.templates[key]
         function update(i: number, patch: Partial<Frame>) {
@@ -391,7 +394,7 @@ export function RuleDialog({
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
-              {exact && params && (
+              {exact && params && !params.config.flows?.length && (
                 <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                   {params.config.reports.length > 1 && (
                     <div className="flex-1 min-w-32">

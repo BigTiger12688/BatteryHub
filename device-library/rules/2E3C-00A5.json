@@ -3,6 +3,45 @@
   "id": "2E3C:00A5",
   "name": "Special · 2E3C:00A5",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:2E3C:00A6",
+        "name": "Royal Kludge MG6 Pro",
+        "kind": "mouse",
+        "page": 65522,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,1,1,2,1],
+            "min": 11,
+            "timeout": 800,
+            "accept": [
+              [0,0,1,1,31],
+              [0,1,1,1,15],
+              [0,2,2,2,255],
+              [0,3,16,16,16],
+              [0,7,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "chargeAlways": true,
+            "charging": [
+              [0,10,1,255,255]
+            ],
+            "voltage": [0,5,4]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "wired": true
+      }
+    ]
   }
 }

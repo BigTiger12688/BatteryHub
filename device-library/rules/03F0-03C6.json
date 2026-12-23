@@ -3,6 +3,90 @@
   "id": "03F0:03C6",
   "name": "Cloud Stinger 3 Wireless",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hyperx:03c6",
+        "name": "Cloud Stinger 3 Wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [12,2,3,1,0,2],
+            "min": 7,
+            "timeout": 800,
+            "accept": [
+              [0,0,12,12,255],
+              [0,5,2,2,255],
+              [0,6,0,254,255]
+            ],
+            "optional": false,
+            "onlyIf": []
+          },
+          {
+            "op": "output",
+            "request": [12,2,3,1,0,6],
+            "min": 7,
+            "timeout": 800,
+            "accept": [
+              [0,0,12,12,255],
+              [0,5,6,6,255],
+              [0,6,0,254,255]
+            ],
+            "optional": false,
+            "onlyIf": [
+              [0,6,2,2,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [12,2,3,1,0,72],
+            "min": 7,
+            "timeout": 800,
+            "accept": [
+              [0,0,12,12,255],
+              [0,5,72,72,255],
+              [0,6,0,254,255]
+            ],
+            "optional": true,
+            "onlyIf": [
+              [0,6,2,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,6,0,1,255]
+            ],
+            "offline": true,
+            "scale": 0
+          },
+          {
+            "from": [0,0],
+            "when": [
+              [0,6,3,254,255]
+            ],
+            "offline": true,
+            "scale": 0
+          },
+          {
+            "from": [1,6],
+            "charging": [
+              [2,6,1,2,255]
+            ]
+          }
+        ],
+        "minPage": 65280,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 0
+      }
+    ]
   }
 }

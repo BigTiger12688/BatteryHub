@@ -3,6 +3,63 @@
   "id": "1038:1290",
   "name": "SteelSeries · 1038:1290",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:1290",
+        "name": "SteelSeries Arctis Pro Wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,65,170],
+            "min": 1,
+            "timeout": 500,
+            "accept": [
+              [0,0,2,4,255]
+            ],
+            "reject": [
+              [0,0,3,3,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [0,64,170],
+            "min": 1,
+            "timeout": 500,
+            "accept": [
+              [0,0,0,4,255]
+            ],
+            "skipIf": [
+              [0,0,2,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,0,2,2,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [1,0],
+            "scale": 25
+          }
+        ],
+        "wired": false,
+        "interface": 0,
+        "via": "Base station",
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

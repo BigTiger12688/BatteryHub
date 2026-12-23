@@ -3,6 +3,112 @@
   "id": "054C:0DF2",
   "name": "Sony · 054C:0DF2",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "ps:0DF2:",
+        "name": "DualSense Edge",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 54,
+            "timeout": 500,
+            "accept": [
+              [0,0,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,53],
+            "mask": 15,
+            "scale": 10,
+            "add": 5,
+            "clamp": true,
+            "when": [
+              [0,53,0,16,240],
+              [0,53,0,10,15]
+            ],
+            "charging": [
+              [0,53,16,16,240]
+            ]
+          },
+          {
+            "from": [0,53],
+            "scale": 0,
+            "add": 100,
+            "when": [
+              [0,53,32,32,240]
+            ],
+            "full": [
+              [0,53,32,32,240]
+            ]
+          }
+        ],
+        "bluetooth": false,
+        "wired": true,
+        "via": "USB cable",
+        "path": true,
+        "fullSignal": true,
+        "grace": 10,
+        "detail": "10% steps"
+      },
+      {
+        "key": "ps:0DF2:",
+        "name": "DualSense Edge",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 55,
+            "timeout": 500,
+            "accept": [
+              [0,0,49,49,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,54],
+            "mask": 15,
+            "scale": 10,
+            "add": 5,
+            "clamp": true,
+            "when": [
+              [0,54,0,16,240],
+              [0,54,0,10,15]
+            ],
+            "charging": [
+              [0,54,16,16,240]
+            ]
+          },
+          {
+            "from": [0,54],
+            "scale": 0,
+            "add": 100,
+            "when": [
+              [0,54,32,32,240]
+            ],
+            "full": [
+              [0,54,32,32,240]
+            ]
+          }
+        ],
+        "bluetooth": true,
+        "wired": false,
+        "via": "Bluetooth",
+        "path": true,
+        "fullSignal": true,
+        "grace": 10,
+        "detail": "10% steps"
+      }
+    ]
   }
 }

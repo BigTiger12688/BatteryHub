@@ -3,6 +3,44 @@
   "id": "1038:12C2",
   "name": "SteelSeries · 1038:12C2",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:12c2",
+        "name": "SteelSeries Arctis 9",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,32],
+            "min": 5,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3],
+            "scale": 100,
+            "add": -10000,
+            "divide": 54,
+            "clamp": true,
+            "charging": [
+              [0,4,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 0,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

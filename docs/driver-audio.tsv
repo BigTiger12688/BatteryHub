@@ -10,7 +10,7 @@ barracuda_pro	src/hid/vendor/pa.rs	ported	Barracuda Pro 临时查询路由和充
 beitong	src/hid/sound_pad/pads.rs	ported	KP20、KP40D、KP70
 coolermaster	src/hid/vendor/peripherals.rs	ported	MM712、MM731 及接收器
 corsair	src/hid/vendor/corsair.rs	ported	VOID、Bragi 多设备接收器，Sabre V2 Pro 由键鼠模块处理
-eightbitdo	src/hid/controllers.rs	ported	Ultimate、Retro 87 和 Pro 系列直读及接收器
+eightbitdo	src/hid/flow.rs	ported	Ultimate、Retro 87 和 Pro 系列直读及接收器
 flydigi	src/hid/sound_pad/pads.rs	ported	Vader 5 Pro、Apex 5 和 6，校验型号和连接模式
 fractal	src/hid/sound_pad/audio.rs	ported	Scape 有线及无线，先检查接收器链路
 gamesir	src/hid/sound_pad/pads.rs	ported	Nova、Cyclone 2 和 3、G7 Pro 与 N3S
@@ -35,17 +35,17 @@ mchose_v9turbo	src/hid/sound_pad/blk.rs	ported	V9 Turbo 及 Turbo+ 电源状态
 moondrop	src/hid/sound_pad/audio.rs	ported	GM01 Pro 控制报告描述符校验与有线充电
 nzxt	src/hid/vendor/peripherals.rs	ported	Lift Elite 有线及无线
 plantronics	src/hid/sound_pad/audio.rs	ported	Poly 握手、应答地址及分档电量
-playstation	src/hid/playstation.rs	ported	DualShock 4、DualSense 与 Edge 的被动输入报告
+playstation	src/hid/flow.rs	ported	DualShock 4、DualSense 与 Edge 的被动输入报告
 playstation_link	src/hid/sound_pad/sony.rs	ported	PULSE Explore 配对名称与左右耳分档电量
 razer	src/hid/vendor/razer.rs	ported	独立鼠标、键盘通道，HyperSpeed 共享接收器槽位与子设备
 razer_headset	src/hid/vendor/razer.rs	ported	BlackShark、Nari、Barracuda X，含 PA 查询和易断连型号限频
 rog	src/hid/vendor/rog.rs	ported	ROG 外设、Omni 配对和 Pelta 耳机协议
 sony_inzone	src/hid/headsets.rs	ported	H5、H9 II 和 Buds，H7 与 H9 串口见 windows_devices/atk_serial.rs
 sony_pulse3d	src/hid/sound_pad/sony.rs	ported	PULSE 3D、Gold 和 Platinum 监听状态通知
-steam_controller	src/hid/controllers.rs	ported	初代与新版 Steam 手柄被动电量帧
+steam_controller	src/hid/flow.rs	ported	初代与新版 Steam 手柄被动电量帧
 steelseries	src/hid/vendor.rs	ported	Arctis、Nova、GameBuds、Rival、Aerox 和 Prime
 steelseries_elite	src/hid/vendor.rs	ported	Nova Elite 跨集合电量及电源事件，Omni 电池状态
-switch_pro	src/hid/controllers.rs	ported	Switch Pro 完整模式被动输入报告
+switch_pro	src/hid/flow.rs	ported	Switch Pro 完整模式被动输入报告
 turtlebeach	src/hid/sound_pad/race.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
 vgn	src/hid/sound_pad/audio.rs	ported	ZHOU 接收器控制报告
 xiberia	src/hid/sound_pad/blk.rs	ported	K03S Wireless 7.1 充电时不虚报百分比

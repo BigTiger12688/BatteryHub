@@ -3,6 +3,56 @@
   "id": "1915:2334",
   "name": "Nordic · 1915:2334",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "rawm:2334",
+        "name": "RAWM mouse",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,141,1,13,3,0,0,0,0,0,0,0,0,0,0],
+            "min": 2,
+            "timeout": 80,
+            "accept": [],
+            "unixSeconds": 7,
+            "fragments": {
+              "next": [0,132,14,4,0,0],
+              "prefix": [],
+              "lengthMask": 63,
+              "tag": 128,
+              "marker": [255,255,255,255],
+              "jsonType": 2,
+              "binaryType": 11,
+              "binaryPrefix": [23],
+              "fields": [
+                "battery",
+                "chr",
+                "pi",
+                "dn"
+              ]
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "wired": true,
+        "identityFrom": 0,
+        "deadlineMs": 1200
+      }
+    ]
   }
 }

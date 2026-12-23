@@ -3,6 +3,44 @@
   "id": "auto:cbmouse",
   "name": "CBMOUSE",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "auto:cbmouse",
+        "name": "CBMOUSE",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,48,0,1],
+            "min": 32,
+            "timeout": 700,
+            "accept": [
+              [0,0,48,48,255],
+              [0,1,0,0,255],
+              [0,14,1,255,255]
+            ],
+            "sum": [4,31,31]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13],
+            "charging": [
+              [0,12,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "wired": false,
+        "hideCharging": false,
+        "productName": false
+      }
+    ]
   }
 }

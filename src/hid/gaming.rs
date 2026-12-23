@@ -1,7 +1,7 @@
 //! Bloody E-Signal, Pulsar SONiX, PixArt and DELUX families.
 use super::{
     Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until,
-    special::{feature, sibling},
+    special::feature,
 };
 use std::{
     collections::BTreeMap,
@@ -53,99 +53,15 @@ pub(super) fn pooled<T>(
     result
 }
 
-const BLOODY: &[(u8, u16, &str)] = &[
-    (0x01, 0x3065, "Bloody R72 Ultra"),
-    (0x02, 0x3066, "Bloody R72 Pro"),
-    (0x03, 0x3067, "Bloody R73 Ultra"),
-    (0x04, 0x3068, "Bloody R73 Pro"),
-    (0x0B, 0x3046, "Bloody R72 Ultra Duo"),
-    (0x0C, 0x3047, "Bloody R72 Pro Duo"),
-    (0x0F, 0x3050, "Bloody R73 Ultra Duo"),
-    (0x10, 0x3051, "Bloody R73 Pro Duo"),
-    (0x15, 0x3078, "Bloody R72 Ultra Duo3"),
-    (0x16, 0x3079, "Bloody R72 Pro Duo3"),
-    (0x17, 0x3080, "Bloody R73 Ultra Duo3"),
-    (0x18, 0x3081, "Bloody R73 Pro Duo3"),
-    (0x19, 0x3117, "Bloody R76 Ultra Duo3"),
-    (0x1A, 0x3118, "Bloody R76 Pro Duo3"),
-    (0x1C, 0x3154, "Bloody R72A2 Ultra"),
-    (0x32, 0x3082, "Bloody R72 Ultra3"),
-    (0x33, 0x3083, "Bloody R72 Pro3"),
-    (0x34, 0x3084, "Bloody R73 Ultra3"),
-    (0x35, 0x3085, "Bloody R73 Pro3"),
-    (0x36, 0x3115, "Bloody R76 Ultra3"),
-    (0x37, 0x3116, "Bloody R76 Pro3"),
-    (0x38, 0x3139, "Bloody R77 Ultra3"),
-    (0x40, 0x2149, "Bloody R73-61F Ultra"),
-    (0x41, 0x2150, "Bloody R73-61F Pro"),
-    (0x42, 0x1149, "Bloody R72 Ultra+60E"),
-    (0x43, 0x1150, "Bloody R72 Pro+60E"),
-    (0x44, 0x3165, "Bloody R72 Ultra3"),
-    (0x45, 0x3172, "Bloody R72 Ultra Duo"),
-];
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     match vid {
-        0x1956 => {
-            matches!(pid, 0x3031 | 0x3064 | 0x3088 | 0x2088) || BLOODY.iter().any(|m| m.1 == pid)
-        }
+        0x1956 => super::flow::adapter(vid, pid, "Gaming"),
         0x3710 => matches!(pid, 0x3402 | 0x3406 | 0x5402..=0x5405 | 0x7401),
         0x248A => matches!(pid, 0x5B2E | 0x5B2F),
         0x093A => matches!(pid, 0x522C | 0x622C),
         0x04F3 => matches!(pid, 0x026E | 0x026F),
         _ => false,
     }
-}
-
-#[derive(Default)]
-struct Burst {
-    battery: Option<Reading>,
-    dock: bool,
-}
-impl Burst {
-    fn accept(&mut self, r: &[u8]) -> Option<()> {
-        match r {
-            [6, 0x56, pct, flag, ..] => self.battery = Reading::new(*pct, *flag != 0),
-            [6, 0x58, flag, ..] => self.dock = *flag != 0,
-            [6, 0x55, 0xBB, ..] if self.battery.is_some() => return Some(()),
-            _ => (),
-        }
-        None
-    }
-    fn level(self) -> Option<Reading> {
-        let mut reading = self.battery?;
-        reading.charging |= self.dock;
-        Some(reading)
-    }
-}
-fn bloody(api: &HidApi, c: &DeviceInfo) -> Option<Device> {
-    let pid = c.product_id();
-    let notify = sibling(api, c, 0xFF01, Some(1))?;
-    if lengths(notify)?.0 != 8 {
-        return None;
-    }
-    let cmd = c.open_device(api).ok()?;
-    let rx = notify.open_device(api).ok()?;
-    let mut model = BLOODY.iter().find(|m| m.1 == pid);
-    let cable = model.is_some();
-    if !cable {
-        cmd.send_feature_report(&[0, 0x80, 0, 0, 0, 0, 0, 0, 0x7F])
-            .ok()?;
-        let id = read_until(&cmd, 300, |r| match r {
-            [0x80, _, _, _, id, link, ..] if *link != 0 => Some(*id),
-            _ => None,
-        })?;
-        model = BLOODY.iter().find(|m| m.0 == id);
-    }
-    let (_, key, name) = model.copied().unwrap_or((0, pid, "Bloody wireless mouse"));
-    cmd.send_feature_report(&[0, 0x80, 255, 0, 0, 0, 0, 0, 0x80])
-        .ok()?;
-    let mut push = Burst::default();
-    read_until(&rx, 500, |r| push.accept(r));
-    Some(
-        push.level()?
-            .device(format!("bloody:{key:04X}"), name, "mouse", cable),
-    )
 }
 
 fn pulsar_request(register: u8) -> [u8; 65] {
@@ -441,7 +357,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
     let cable = matches!(pid, 0x5B2E | 0x3402 | 0x3406 | 0x7401 | 0x26E);
     let name = product(c, "Wireless mouse");
     match (vid, pid, usage) {
-        (0x1956, _, (0xFF02, 1)) if matches!(i, 64 | 65) && f == 9 => bloody(api, c),
         (0x3710, 0x5405 | 0x7401, (1, 0)) if (i, o) == (65, 65) => {
             let value = pooled(api, c, |d, _| {
                 query(d, &[0, 0xB4], 1000, |r| match r {
@@ -529,16 +444,6 @@ mod tests {
         let frame = [4, 0, 1, 1, 42, 1, 0, 0, 0, 0, 0, 0];
         assert!(elan(&frame, false, true, "SM809").unwrap().asleep);
         assert_eq!(elan(&frame, false, false, "X23").unwrap().percent, 42);
-    }
-    #[test]
-    fn bloody_accepts_dock_during_burst() {
-        let mut b = Burst::default();
-        assert!(b.accept(&[6, 0x55, 0xBB]).is_none());
-        b.accept(&[6, 0x56, 38, 0]);
-        b.accept(&[6, 0x58, 1]);
-        assert!(b.accept(&[6, 0x55, 0xBB]).is_some());
-        assert_eq!(b.level(), Reading::new(38, true));
-        assert_eq!(BLOODY.len(), 28);
     }
     #[test]
     fn pixart_packed_and_legacy() {

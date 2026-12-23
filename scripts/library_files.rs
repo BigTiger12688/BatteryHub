@@ -46,8 +46,13 @@ pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
         if !meta.is_file() || meta.len() > 128 * 1024 {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        // JSON strings cannot contain literal newlines. Drop indentation for
+        // the signed payload, without changing string contents or key order.
         Ok(fs::read_to_string(path)?
-            .replace("\r\n", "\n")
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join("\n")
             .trim()
             .to_owned())
     };

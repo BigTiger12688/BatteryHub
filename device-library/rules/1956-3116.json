@@ -3,6 +3,69 @@
   "id": "1956:3116",
   "name": "Gaming · 1956:3116",
   "config": {
-    "icon": "gamepad"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "bloody:3116",
+        "name": "Bloody R76 Pro3",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "burst",
+            "request": [0,128,255,0,0,0,0,0,128],
+            "min": 3,
+            "timeout": 500,
+            "accept": [
+              [0,0,0,100,255]
+            ],
+            "burst": {
+              "channel": [65281,1,8],
+              "seed": [255,0,0],
+              "fragments": [
+                [
+                  [6,86],
+                  [
+                    [2,0],
+                    [3,1]
+                  ]
+                ],
+                [
+                  [6,88],
+                  [
+                    [2,2]
+                  ]
+                ]
+              ],
+              "end": [6,85,187],
+              "ready": [
+                [0,0,0,100,255]
+              ]
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,2,1,255,255]
+            ],
+            "chargeAlways": true
+          },
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,255,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "sizes": [
+          [0,64,65],
+          [2,9,9]
+        ]
+      }
+    ]
   }
 }

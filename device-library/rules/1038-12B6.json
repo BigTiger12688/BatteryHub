@@ -3,6 +3,45 @@
   "id": "1038:12B6",
   "name": "SteelSeries · 1038:12B6",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:12b6",
+        "name": "SteelSeries Arctis 1 Wireless",
+        "kind": "headset",
+        "page": 65347,
+        "usages": [514],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,18],
+            "min": 4,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,2,1,1,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,3]
+          }
+        ],
+        "wired": false,
+        "interface": null,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

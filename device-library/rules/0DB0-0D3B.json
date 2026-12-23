@@ -3,6 +3,41 @@
   "id": "0DB0:0D3B",
   "name": "Special · 0DB0:0D3B",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:0DB0:0D3C",
+        "name": "MSI Clutch GM31",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,15,32],
+            "min": 15,
+            "timeout": 900,
+            "accept": [
+              [0,0,15,15,255],
+              [0,1,32,32,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,14],
+            "mask": 127,
+            "charging": [
+              [0,14,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "wired": true
+      }
+    ]
   }
 }

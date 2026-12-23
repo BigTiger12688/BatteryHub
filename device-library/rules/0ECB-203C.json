@@ -3,6 +3,55 @@
   "id": "0ECB:203C",
   "name": "JBL Quantum 600",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "jbl:203c",
+        "name": "JBL Quantum 600",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "get",
+            "request": [104],
+            "min": 2,
+            "timeout": 700,
+            "accept": [
+              [0,0,104,104,255],
+              [0,1,1,1,255]
+            ],
+            "size": 2,
+            "attempts": 2,
+            "abort": [
+              [0,1,0,0,255]
+            ]
+          },
+          {
+            "op": "get",
+            "request": [73],
+            "min": 2,
+            "timeout": 700,
+            "accept": [
+              [0,0,73,73,255]
+            ],
+            "size": 2,
+            "attempts": 2,
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,1]
+          }
+        ],
+        "grace": 0,
+        "wired": false,
+        "interface": 5,
+        "sizes": [
+          [2,2,65535]
+        ]
+      }
+    ]
   }
 }

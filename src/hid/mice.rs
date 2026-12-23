@@ -71,6 +71,7 @@ pub(super) fn compx_battery(r: &[u8]) -> Option<Reading> {
     super::engine::report((0, 0), "Compx").decode(r)
 }
 
+#[cfg(test)]
 fn bit_request(command: u8, zero: bool, cable: bool) -> [u8; 8] {
     let mut q = [8, 0, 0x72, 2, 0, u8::from(!zero || !cable), command, 1];
     q[1] = if zero {
@@ -79,30 +80,6 @@ fn bit_request(command: u8, zero: bool, cable: bool) -> [u8; 8] {
         q[2..].iter().copied().fold(0u8, u8::wrapping_add)
     };
     q
-}
-
-pub(super) fn bitmouse(d: &HidDevice, pid: u16, wired: bool) -> Option<Reading> {
-    let zero = !matches!(pid, 0x1216 | 0x124C);
-    let ask = |command| {
-        query(d, &bit_request(command, zero, wired), 700, |r| match r {
-            [8, 0x72, status, _, _, cmd, n, value, ..]
-                if *cmd == command && *status != 255 && (!zero || (*status == 0 && *n == 1)) =>
-            {
-                Some(*value)
-            }
-            _ => None,
-        })
-    };
-    let level = ask(7)?;
-    if level > 100 || (level == 0 && !zero) {
-        return None;
-    }
-    let charging = if zero {
-        wired && ask(8) == Some(2)
-    } else {
-        wired || ask(0x0F) == Some(1)
-    };
-    Reading::new(level, charging)
 }
 
 #[cfg(test)]
@@ -132,19 +109,14 @@ pub(super) fn driver_core_for(d: &HidDevice, wired: bool, id: ProductId) -> Opti
     None
 }
 
-fn vaxee(d: &HidDevice) -> Option<Reading> {
-    let ask = |command| {
-        d.send_feature_report(&[0x0E, 0xA5, command, 1, 1]).ok()?;
-        thread::sleep(Duration::from_millis(100));
-        let mut r = [0; 64];
-        r[0] = 0x0E;
-        let size = d.get_feature_report(&mut r).ok()?;
-        (size >= 6 && r[0..3] == [0x0E, 0xA5, command] && r[4] == 1).then_some(r[5])
-    };
-    let level = (0..2).find_map(|_| ask(0x0B).filter(|&v| v <= 20))?;
-    Reading::new(level * 5, ask(0x10).is_some_and(|state| state != 0))
+pub(super) fn remember(info: &DeviceInfo, d: &Device) {
+    let pid = info.product_id();
+    if model(info.vendor_id(), pid).is_some_and(|m| m.protocol == Vaxee)
+        && let Ok(mut last) = VAXEE.lock()
+    {
+        last.insert(pid, d.clone().with_product((info.vendor_id(), pid)));
+    }
 }
-
 type ProductId = (u16, u16);
 
 // CID 87, product names and numeric IDs from upstream pulsar_models.h.
@@ -614,12 +586,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 w.decode(r)
             })?
         }
-        (BitMouse, (0xFF05, 1))
-            if (input, output) == (64, 64)
-                || (matches!(pid, 0x1216 | 0x124C) && input >= 8 && output >= 64) =>
-        {
-            bitmouse(&open()?, pid, m.wired)?
-        }
         (Holtek, (0xFF10, 1)) if input >= 11 && (9..=128).contains(&feature) => {
             let d = open()?;
             let w = super::engine::report(id, "Holtek");
@@ -627,7 +593,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             read_until(&d, super::engine::timeout(id, 700), |r| w.decode(r))?
         }
         (DriverCore, (0xFFFF, 0)) if feature == 65 => driver_core_for(&open()?, m.wired, id)?,
-        (Vaxee, (0xFF05, 1)) if feature == 64 => vaxee(&open()?)?,
+
         (Thunderobot, (0xFFA0, 2)) if input == 64 && output == 64 => {
             let w = super::engine::report(id, "Thunderobot");
             query(
@@ -646,15 +612,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         "mouse",
         m.wired,
     );
-    if m.protocol == Vaxee {
-        device.grace_sec = 1800;
-        if let Ok(mut last) = VAXEE.lock() {
-            last.insert(pid, device.clone().with_product((info.vendor_id(), pid)));
-        }
-    }
-    if m.protocol == BitMouse && pid == 0x124C {
-        device.name = super::product(info, &m.name);
-    }
     if !m.wired && m.protocol == Thunderobot {
         device.via = "NearLink".into();
     }

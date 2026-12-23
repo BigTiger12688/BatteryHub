@@ -5,6 +5,203 @@
   "name": "8BitDo Ultimate 2.4G",
   "product": "2DC8:3012",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "8bitdo:3012",
+        "name": "8BitDo Ultimate 2.4G",
+        "kind": "gamepad",
+        "page": 65402,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [129,4,0,1,0,0,0],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,0,0,255],
+              [0,5,1,1,255]
+            ],
+            "optional": true,
+            "skipCable": false,
+            "abort": []
+          },
+          {
+            "op": "output",
+            "request": [129,4,32,1,0,0,0],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,32,32,255],
+              [0,5,1,1,255]
+            ],
+            "optional": true,
+            "skipCable": true,
+            "abort": [
+              [0,18,0,0,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [129,4,33,1,0,0,6],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,33,33,255],
+              [0,5,1,1,255]
+            ],
+            "optional": false,
+            "skipCable": false,
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [2,18],
+            "mask": 127,
+            "when": [
+              [2,18,1,100,127]
+            ],
+            "charging": [
+              [2,18,129,227,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65535],
+          [1,64,65535]
+        ],
+        "keyboard": null,
+        "cableIf": [
+          [0,23,0,255,255]
+        ],
+        "cableUnless": [
+          [0,22,24595],
+          [0,22,12553]
+        ]
+      },
+      {
+        "key": "8bitdo:3012",
+        "name": "8BitDo Ultimate 2.4G",
+        "kind": "gamepad",
+        "page": 65440,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [129,4,0,1,0,0,0],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,0,0,255],
+              [0,5,1,1,255]
+            ],
+            "optional": true,
+            "skipCable": false,
+            "abort": []
+          },
+          {
+            "op": "output",
+            "request": [129,4,32,1,0,0,0],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,32,32,255],
+              [0,5,1,1,255]
+            ],
+            "optional": true,
+            "skipCable": true,
+            "abort": [
+              [0,18,0,0,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [129,4,33,1,0,0,6],
+            "min": 19,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,4,33,33,255],
+              [0,5,1,1,255]
+            ],
+            "optional": false,
+            "skipCable": false,
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [2,18],
+            "mask": 127,
+            "when": [
+              [2,18,1,100,127]
+            ],
+            "charging": [
+              [2,18,129,227,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65535],
+          [1,64,65535]
+        ],
+        "keyboard": null,
+        "cableIf": [
+          [0,23,0,255,255]
+        ],
+        "cableUnless": [
+          [0,22,24595],
+          [0,22,12553]
+        ]
+      },
+      {
+        "key": "8bitdo:3012",
+        "name": "8BitDo Ultimate 2.4G",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [4,5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 15,
+            "timeout": 600,
+            "accept": [
+              [0,0,1,4,255]
+            ],
+            "reject": [
+              [0,0,2,3,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,14],
+            "mask": 127,
+            "charging": [
+              [0,14,128,227,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,15,65535]
+        ],
+        "via": "2.4 GHz / USB",
+        "grace": 180
+      }
+    ]
   }
 }

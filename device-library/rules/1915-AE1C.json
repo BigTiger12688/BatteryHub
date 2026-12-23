@@ -3,6 +3,56 @@
   "id": "1915:AE1C",
   "name": "Nordic · 1915:AE1C",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "hid:1915:AE1C",
+        "name": "Ninjutso Sora V2",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [5,21,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,5,5,255],
+              [0,1,21,21,255],
+              [0,9,0,100,255],
+              [0,12,1,255,255]
+            ],
+            "size": 32,
+            "delay": 60,
+            "attempts": 3
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,9],
+            "scale": 0,
+            "add": 100,
+            "when": [
+              [0,9,0,0,255]
+            ],
+            "full": [
+              [0,9,0,0,255]
+            ]
+          },
+          {
+            "from": [0,9],
+            "charging": [
+              [0,10,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [2,32,65535]
+        ],
+        "wired": false,
+        "fullSignal": true
+      }
+    ]
   }
 }

@@ -3,6 +3,40 @@
   "id": "1038:1880",
   "name": "SteelSeries · 1038:1880",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:1880",
+        "name": "SteelSeries Rival Pro",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,146],
+            "min": 3,
+            "timeout": 800,
+            "accept": [
+              [0,0,146,146,255],
+              [0,1,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2]
+          }
+        ],
+        "wired": false,
+        "interface": 2,
+        "via": "Base station",
+        "grace": 1800,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

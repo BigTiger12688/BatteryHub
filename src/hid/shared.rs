@@ -11,13 +11,12 @@ use std::{
     sync::Mutex,
     sync::mpsc::Sender,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Family {
     Rongyuan,
-    BitMouse,
     DriverCore,
 }
 fn belongs(v: u16, p: u16, f: Family) -> bool {
@@ -27,23 +26,11 @@ fn belongs(v: u16, p: u16, f: Family) -> bool {
         == Some(&format!("{f:?}"))
 }
 
-fn rawm_receiver(pid: u16) -> Option<bool> {
-    match pid {
-        0x232A | 0x232B | 0x2335 | 0x2336 | 0x233B | 0x233C | 0x2346 | 0x2347 | 0x234B => {
-            Some(true)
-        }
-        0x2328..=0x233C | 0x233E..=0x2341 | 0x2343 | 0x2344 | 0x2348..=0x234A | 0x2352 => {
-            Some(false)
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     super::engine::snapshot()
         .shared
         .contains_key(&super::engine::key((vid, pid)))
-        || (vid == 0x1915 && rawm_receiver(pid).is_some())
+        || super::flow::adapter(vid, pid, "Shared")
         || matches!((vid,pid),
             (0x1915,0x723|0x725|0x727|0x72D|0x734)
             | (0x248A,0xFF30|0xFF31|0xFF4C|0xFF4E)
@@ -233,25 +220,6 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
     }
 }
 
-pub(super) fn launcher(d: &HidDevice, op: u8) -> Option<Reading> {
-    let mut req = [0u8; 65];
-    req[1] = op;
-    req[3] = 0x81;
-    req[4] = 1;
-    req[64] = 0xA1u8.wrapping_sub(sum(&req[1..64]));
-    query(d, &req, 600, |r| {
-        if r.len() != 64
-            || r[0] != op
-            || r[2..4] != [0x8C, 1]
-            || (op == 0x41 && sum(r) != 0xA1)
-            || (op == 1 && r[6] == 0)
-        {
-            return None;
-        }
-        Reading::new(r[6], r[5] != 0)
-    })
-}
-
 pub(super) fn telink(d: &HidDevice, vid: u16, model: Option<u16>) -> Option<Reading> {
     let r = feature(d, 21, &[0x51, 6], 80)?;
     if r.len() < 13
@@ -266,24 +234,6 @@ pub(super) fn telink(d: &HidDevice, vid: u16, model: Option<u16>) -> Option<Read
         return None;
     }
     Reading::new(r[11], r[12] == 1)
-}
-
-pub(super) fn icarus(d: &HidDevice) -> Option<Reading> {
-    query(d, &[6, 5], 700, |r| {
-        if r.starts_with(&[6, 5, 0x26]) {
-            Reading::new(*r.get(13)?, false)
-        } else {
-            None
-        }
-    })
-}
-pub(super) fn cbmouse(d: &HidDevice, op: u8) -> Option<Reading> {
-    query(d, &[0, op, 0, u8::from(op == 0x30)], 700, |r| {
-        if r.len() < 32 || !r.starts_with(&[op, 0]) || r[31] != sum(&r[4..31]) || r[14] == 0 {
-            return None;
-        }
-        Reading::new(r[13], if op == 0x30 { r[12] == 1 } else { r[12] != 0 })
-    })
 }
 
 fn power_percent(r: &[u8]) -> Option<Reading> {
@@ -679,96 +629,6 @@ impl XentaStatus {
     }
 }
 
-// A receiver and its ESB child have distinct event streams. Discard partial
-// frames at the end of each bounded transaction, including any unrelated JSON.
-#[derive(Default)]
-struct Stream(Vec<u8>);
-impl Stream {
-    fn feed(&mut self, r: &[u8], child: bool) -> Option<serde_json::Value> {
-        let r = if child { r.strip_prefix(&[0xC0])? } else { r };
-        let size = *r.first()?;
-        if size & 0xC0 != 0x80 {
-            return None;
-        }
-        self.0.extend_from_slice(r.get(1..=usize::from(size & 63))?);
-        if self.0.len() > 8192 {
-            self.0.clear();
-            return None;
-        }
-        loop {
-            let index = self.0.windows(4).position(|p| p == [255; 4])?;
-            let h = index + 4;
-            let cmd = *self.0.get(h)?;
-            let len = (usize::from(cmd & 0xF0) << 4) | usize::from(*self.0.get(h + 1)?);
-            if len < 2 {
-                self.0.drain(..h);
-                continue;
-            }
-            let body = self.0.get(h + 2..h + len)?;
-            let value = match cmd & 15 {
-                2 => serde_json::from_slice(body.split(|b| *b == 0).next()?).ok(),
-                11 if body.len() >= 3 && body[0] == 0x17 => {
-                    Some(serde_json::json!({"battery":body[1],"chr":body[2]}))
-                }
-                _ => None,
-            };
-            self.0.drain(..h + len);
-            if value.is_some() {
-                return value;
-            }
-        }
-    }
-}
-fn rawm(d: &HidDevice, pid: u16, rx: bool) -> Option<Device> {
-    let end = Instant::now() + Duration::from_millis(1200);
-    let ask = |child: bool| {
-        let send = |event: &[u8]| {
-            let mut q = vec![0];
-            if child {
-                q.push(0xC0);
-            }
-            q.push(0x80 | event.len() as u8);
-            q.extend_from_slice(event);
-            d.write(&q).ok()
-        };
-        let mut info = vec![1, 13, 3, 0, 0];
-        info.extend_from_slice(
-            &SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_secs()
-                .to_le_bytes(),
-        );
-        send(&info)?;
-        let mut stream = Stream::default();
-        while Instant::now() < end {
-            send(&[14, 4, 0, 0])?;
-            if let Some(v) = read_until(d, 80, |r| stream.feed(r, child)) {
-                return Some(v);
-            }
-        }
-        None
-    };
-    let mut value = ask(false)?;
-    if rx {
-        value = ask(true)?;
-    }
-    let pct = u8::try_from(value.get("battery")?.as_u64()?).ok()?;
-    let id = value
-        .get("pi")
-        .and_then(|p| p.as_u64())
-        .and_then(|v| u16::try_from(v).ok())
-        .filter(|v| *v > 0)
-        .unwrap_or(pid);
-    let name = value
-        .get("dn")
-        .and_then(|n| n.as_str())
-        .filter(|s| !s.is_empty() && s.len() < 80 && !s.chars().any(char::is_control))
-        .unwrap_or("RAWM mouse");
-    let charge = value.get("chr").and_then(|v| v.as_u64()) == Some(1);
-    Some(Reading::new(pct, charge)?.device(format!("rawm:{id:04X}"), name, "mouse", !rx))
-}
-
 // A8A5:2255 is shared with keyboards. Only select a known mouse wire
 // format on positive identification, never by probing an unknown receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -817,26 +677,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
     let mut key = format!("hid:{vid:04X}:{pid:04X}");
     let mut name = product(c, "Wireless mouse");
     let level = match (vid, pid, usage) {
-        (0x1915, p, (0xFF00, 1)) if (i, o) == (65, 65) && rawm_receiver(p).is_some() => {
-            return rawm(&open()?, p, rawm_receiver(p)?);
-        }
-        (0x1915, 0x723 | 0x725 | 0x727 | 0x72D | 0x734, (0xFF0A, 1))
-            if (i, o) == (65, 65) && (!matches!(pid, 0x723 | 0x727) || iface == 3) =>
-        {
-            wired = pid == 0x72D;
-            name = match pid {
-                0x727 => "Waizowl OGM Wireless",
-                0x723 => "Darmoshark M3S Pro",
-                _ => {
-                    key = "darmoshark:m3pro".into();
-                    "Darmoshark M3 PRO"
-                }
-            }
-            .into();
-            let mut level = launcher(&open()?, if wired { 1 } else { 0x41 })?;
-            level.charging &= !matches!(pid, 0x723 | 0x727);
-            level
-        }
         (0x248A, 0xFF4C | 0xFF4E, (0x8C, 1))
             if (i, o, f) == (33, 33, 1001) && iface == if pid == 0xFF4E { 2 } else { 1 } =>
         {
@@ -855,35 +695,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             }
             .into();
             darmoshark(&d, mouse)?
-        }
-        (0x7768, 0x6434, (0xFFB2, 1)) if (i, o) == (64, 64) => {
-            name = "Press Play ICARUS V2".into();
-            icarus(&open()?)?
-        }
-        (0x7768, 0x6425, (0xFFB2, 1)) if iface == 1 && (i, o) == (64, 64) => {
-            name = "AJAZZ AJ159NL P".into();
-            let d = open()?;
-            for q in [
-                &[6, 5][..],
-                &[6, 5],
-                &[6, 7],
-                &[6, 17],
-                &[6, 0x31, 0x3B],
-                &[6, 0x31, 5, 0x3B],
-            ] {
-                d.write(q).ok()?;
-                thread::sleep(Duration::from_millis(15));
-            }
-            read_until(&d, 800, |r| match r {
-                [6, 0xFA, 3, _, _, 3, pct, ch @ 0..=1, ..] => Reading::new(*pct, *ch == 1),
-                _ => None,
-            })?
-        }
-        (0x088D | 0x089D, _, (0xFF02, 0)) if (i, o) == (33, 33) => {
-            wired = vid == 0x088D;
-            name = "AULA SC580".into();
-            key = "aula:sc580".into();
-            cbmouse(&open()?, 0x30)?
         }
         (0x25A7, 0xFA7B | 0xFA7C | 0xFA7E, (0xFF02, 2) | (0xFF01, 0))
             if iface == 1 && (17..=1024).contains(&f) =>
@@ -938,22 +749,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             }
             .into();
             piao(&open()?, pid, !wired)?
-        }
-        (0x373B, _, (0xFF05, 1)) if belongs(vid, pid, Family::BitMouse) && (i, o) == (64, 64) => {
-            mice::bitmouse(&open()?, 0x1216, false)?
-        }
-        (0x373B, 0x10D8 | 0x10EC | 0x10F0 | 0x10F1 | 0x112D, (0xFF10, 1))
-            if (i, o, f) == (65, 65, 9) =>
-        {
-            let d = open()?;
-            d.send_feature_report(&[0, 0x82, 0, 0, 0, 0, 0, 0, 0])
-                .ok()?;
-            read_until(&d, 700, |r| {
-                if r.len() < 10 || r[0] != 0x82 || r[9] == 0 || r[8] & 127 == 0 {
-                    return None;
-                }
-                Reading::new(r[8] & 127, r[8] & 128 != 0)
-            })?
         }
         (0x320F, 0x22A0, (0xFF1C, 0x92))
             if (i, o) == (64, 64) && iface == 1 && name == "AULA-8K Dongle" =>
@@ -1153,26 +948,7 @@ mod tests {
         assert_eq!(decode_slots(&[0, 0xF7, 44, 66, 1, 1, 1]), [None, None]);
     }
     #[test]
-    fn rawm_reassembles_json_only_on_target_channel() {
-        let mut buf = Stream::default();
-        assert!(
-            buf.feed(&[0xC0, 0x86, 255, 255, 255, 255, 2, 16], true)
-                .is_none()
-        );
-        let mut frame = vec![0xC0, 0x8E];
-        frame.extend_from_slice(br#"{"battery":52}"#);
-        assert!(buf.feed(&frame, false).is_none());
-        assert_eq!(buf.feed(&frame, true).unwrap()["battery"], 52);
-        assert!(buf.feed(&[0xC0, 0xBF, 255, 255], true).is_none());
-    }
-    #[test]
-    fn rawm_notification_and_xenta_scaling() {
-        let mut s = Stream::default();
-        assert_eq!(
-            s.feed(&[0x89, 255, 255, 255, 255, 11, 5, 23, 75, 1], false)
-                .unwrap()["chr"],
-            1
-        );
+    fn xenta_scaling() {
         assert_eq!(xenta(&[3, 16, 0x40, 1, 9], false), Reading::new(90, false));
         assert!(xenta(&[3, 16, 0x40, 1, 12], false).is_none());
     }

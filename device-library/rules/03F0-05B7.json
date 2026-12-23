@@ -3,6 +3,80 @@
   "id": "03F0:05B7",
   "name": "HyperX Cloud III Wireless",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "hyperx:05b7",
+        "name": "HyperX Cloud III Wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [102,130],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,0,102,102,255],
+              [0,1,130,130,255]
+            ],
+            "optional": false,
+            "onlyIf": []
+          },
+          {
+            "op": "output",
+            "request": [102,138],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,0,102,102,255],
+              [0,1,138,138,255]
+            ],
+            "optional": true,
+            "onlyIf": [
+              [0,2,1,255,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [102,137],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,0,102,102,255],
+              [0,1,137,137,255]
+            ],
+            "optional": false,
+            "onlyIf": [
+              [0,2,1,255,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,2,0,0,255]
+            ],
+            "offline": true,
+            "scale": 0
+          },
+          {
+            "from": [2,4],
+            "charging": [
+              [1,2,1,1,255]
+            ],
+            "voltage": [2,2,3]
+          }
+        ],
+        "minPage": 65280,
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 0
+      }
+    ]
   }
 }

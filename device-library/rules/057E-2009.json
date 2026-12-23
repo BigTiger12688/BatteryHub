@@ -3,6 +3,51 @@
   "id": "057E:2009",
   "name": "Controller · 057E:2009",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "switchpro:",
+        "name": "Nintendo Switch Pro Controller",
+        "kind": "gamepad",
+        "page": 1,
+        "usages": [4,5],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 13,
+            "timeout": 350,
+            "accept": [
+              [0,0,48,48,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "shift": 5,
+            "scale": 25,
+            "labels": [
+              "Empty",
+              "Critical",
+              "Low",
+              "Medium",
+              "Full"
+            ],
+            "charging": [
+              [0,2,16,16,16],
+              [0,2,0,127,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,13,65535]
+        ],
+        "path": true,
+        "productName": true,
+        "via": "Switch mode",
+        "grace": 300
+      }
+    ]
   }
 }

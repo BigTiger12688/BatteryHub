@@ -3,6 +3,37 @@
   "id": "3554:FC0A",
   "name": "Zebronics mouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:3554:FC0A",
+        "name": "Zebronics mouse",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "steps": [
+          {
+            "op": "get",
+            "request": [6],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,0,0,255],
+              [0,2,2,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5]
+          }
+        ],
+        "sizes": [
+          [2,8,65535]
+        ],
+        "wired": false
+      }
+    ]
   }
 }

@@ -3,11 +3,12 @@
 
 mod autodetect;
 mod boards;
-mod controllers;
 pub mod custom;
 mod dareu;
 mod engine;
 mod events;
+mod flow;
+mod flow_stream;
 mod gaming;
 mod headsets;
 mod keyboards;
@@ -15,7 +16,7 @@ mod keychron;
 mod logitech;
 mod mice;
 pub(crate) mod models;
-mod playstation;
+
 mod power;
 mod scheduled;
 pub use power::{enable_power_events, power_events};
@@ -174,13 +175,11 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || scheduled::reserved(vid, pid)
         || vgn::model(vid, pid).is_some()
         || (vid == 0x3434 && keychron::known(pid))
-        || (vid == 0x054C && playstation::model(pid).is_some())
         || (vid == 0x046D && logitech::known(pid))
         || vendor::matched(vid, pid)
         || mice::matched(vid, pid)
         || headsets::matched(vid, pid)
         || keyboards::matched(vid, pid)
-        || controllers::matched(vid, pid)
         || dareu::matched(vid, pid)
         || rapoo::matched(vid, pid)
         || receivers::matched(vid, pid)
@@ -196,6 +195,16 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     // Independent schedules and their exclusions never use the generic fallback.
     if scheduled::reserved(vid, pid) {
         return None;
+    }
+    let id = engine::key((vid, pid));
+    if engine::snapshot()
+        .configs
+        .get(&id)
+        .is_some_and(|c| !c.flows.is_empty())
+    {
+        let d = flow::poll(api, info, &engine::config(&id).flows)?;
+        mice::remember(info, &d);
+        return Some(d);
     }
     let usage = (info.usage_page(), info.usage());
     if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
@@ -229,9 +238,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
             .is_none_or(|key| key.split('+').any(|e| e == name))
             && predicate(vid, pid)
     };
-    if routes("Controller", controllers::matched) {
-        return controllers::poll(api, info, usage);
-    }
     if routes("Keyboard", keyboards::matched) {
         return keyboards::poll(api, info, usage);
     }
@@ -241,9 +247,7 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if routes("SoundPad", sound_pad::matched) {
         return sound_pad::poll(api, info, usage);
     }
-    if vid == 0x054C {
-        return playstation::poll(api, info);
-    }
+
     if routes("Vendor", vendor::matched) {
         return vendor::poll(api, info, usage);
     }

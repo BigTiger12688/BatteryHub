@@ -16,75 +16,13 @@ fn sonix_interface(vid: u16, pid: u16) -> Option<i32> {
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    sonix_interface(vid, pid).is_some()
-        || matches!(
-            (vid, pid),
-            (0x19F5, 0xA011 | 0x3247)
-                | (0x3837, 0x300D | 0x3033 | 0x1015)
-                | (0x1A2C, 0x8FFF | 0xA034 | 0xA036)
-                | (
-                    0x36B0,
-                    0x3071 | 0x3075 | 0x3002 | 0x3009 | 0x3004 | 0x302B | 0x3012
-                )
-        )
+    sonix_interface(vid, pid).is_some() || super::flow::adapter(vid, pid, "Board")
 }
 
+#[cfg(test)]
 fn sum(r: &[u8]) -> u8 {
     r.iter().copied().fold(0, u8::wrapping_add)
 }
-fn flagged(v: u8) -> Option<Reading> {
-    Reading::new(v & 127, v & 128 != 0)
-}
-
-pub(super) fn nuphy(d: &HidDevice) -> Option<Reading> {
-    query(d, &[0, 0x55, 5, 0, 0x21, 1, 0x20], 500, |r| {
-        if r.len() != 64
-            || !r.starts_with(&[0xAA, 5, 0])
-            || r[4..8] != [1, 0x20, 0, 0]
-            || sum(&r[4..]) != r[3]
-        {
-            return None;
-        }
-        flagged(r[8])
-    })
-}
-
-fn mchose(r: &[u8]) -> Option<Reading> {
-    if r.len() < 41
-        || !r.starts_with(&[0xAA, 5])
-        || r[4] < 33
-        || r[5..7] != [0, 0]
-        || sum(r.get(4..8 + usize::from(r[4]))?) != r[3]
-    {
-        return None;
-    }
-    flagged(r[40])
-}
-
-fn k87(r: &[u8]) -> Option<Reading> {
-    if r.len() < 29
-        || r[..2] != [0x4D, 1]
-        || r[3] < 20
-        || r[4..6] != [0, 9]
-        || r[8..12] != [0x37, 0x38, 0x23, 0x20]
-        || r[18] == 0
-    {
-        return None;
-    }
-    let end = 8 + usize::from(r[3]);
-    if *r.get(end)? != r[2..end].iter().fold(0, |a, b| a ^ b) {
-        return None;
-    }
-    Reading::new(r[20], r[19] == 1)
-}
-
-pub(super) fn semico(d: &HidDevice) -> Option<Reading> {
-    query(d, &[0, 0xAA, 0x55, 0xCC, 0x33, 14], 750, |r| match r {
-        [0xAA, 0x55, 0xCC, 0x33, 14, pct, 1..=3, ..] => Reading::new(*pct, false),
-        _ => None,
-    })
-}
-
 #[cfg(test)]
 fn sonix_reply(r: &[u8], flow: bool) -> Option<Reading> {
     super::engine::report((0, 0), if flow { "Flow" } else { "Sonix" }).decode(r)
@@ -322,11 +260,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let mut key = format!("keyboard:{vid:04X}:{pid:04X}");
     let mut cable = false;
     let level = match (vid, pid, usage, i, o) {
-        (0x19F5, 0xA011, (1, 0), 65, 65) if iface == 1 => {
-            cable = true;
-            name = "NuPhy WH80".into();
-            nuphy(&open()?)?
-        }
         (0x19F5, 0x3247, (12, 1), 3, _) if iface == 1 => {
             name = "NuPhy Halo96 V2".into();
             let mut halo = Halo::default();
@@ -336,31 +269,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                         .device(key.clone(), &name, "keyboard", false),
                 )
             });
-        }
-        (0x3837, 0x300D | 0x3033, (1, 0) | (0xFF31, 0x74), 65, 65) if due(info, 600) => {
-            if pid == 0x300D {
-                name = "MCHOSE Mix 87-III".into();
-            }
-            let d = open()?;
-            let ask = || query(&d, &[0, 0x55, 5, 0, 56, 56], 500, mchose);
-            ask().or_else(ask)?
-        }
-        (0x3837, 0x1015, (0xFF80, 1), 64, 64) if due(info, 180) => {
-            name = "MCHOSE K87 V3".into();
-            query(&open()?, &[0x4D, 1, 1, 0, 0, 9, 0, 0, 8], 500, k87)?
-        }
-        (0x1A2C, _, (0xFF02, 2), 65, 65) if iface == 0 => {
-            cable = pid != 0x8FFF;
-            key = "semico:8FFF".into();
-            if cable {
-                name = if pid == 0xA034 {
-                    "Attack Shark X98"
-                } else {
-                    "AJAZZ AK820 Max Plus"
-                }
-                .into();
-            }
-            semico(&open()?)?
         }
         (0x36B0, 0x3071 | 0x3075, (0xFF60, 0x61), 256.., 256..) => {
             cable = pid == 0x3075;
@@ -460,17 +368,6 @@ mod tests {
         }
         assert_eq!(h.consume(&[3, 0, 0]), Reading::new(82, true));
         assert!(h.consume(&[3, 0, 0]).is_none());
-    }
-    #[test]
-    fn mchose_bounds_and_checksum() {
-        let mut r = [0; 64];
-        r[..5].copy_from_slice(&[0xAA, 5, 0, 0, 56]);
-        r[40] = 132;
-        assert!(mchose(&r).is_none());
-        r[3] = sum(&r[4..]);
-        assert_eq!(mchose(&r), Reading::new(4, true));
-        r[4] = 255;
-        assert!(mchose(&r).is_none());
     }
     #[test]
     fn flow2_needs_custom_signature() {

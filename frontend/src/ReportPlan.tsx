@@ -43,7 +43,7 @@ const dump = (bytes: number[] = []) => bytes.map((b) => hex(b)).join(" ")
 const reportText = (r: Pick<Report, "type" | "reportId" | "length">) =>
   (r.type === "input" ? "Input" : "Feature") + " · ID " + hex(r.reportId) + " · " + r.length + " B"
 const heading = () => local("厂商查询与多份报告", "廠商查詢與多份報告", "Vendor queries and multiple reports")
-const risk = () => local(
+export const risk = () => local(
   "错误的命令可能更改设备设置。请对照厂商协议核实每条命令仅查询状态，无法确认时请取消。",
   "錯誤的指令可能更改裝置設定。請依廠商協定確認每條指令僅查詢狀態，無法確認時請取消。",
   "An incorrect command can change device settings. Verify each status query against the vendor protocol. Cancel if unsure.",

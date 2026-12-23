@@ -14,26 +14,15 @@ use std::{
 
 #[derive(Clone, Copy)]
 enum Dialect {
-    Raigor,
-    Sino,
-    Ten,
-    Nordic,
     Glorious,
     Fnatic,
     Niceboy,
-    Dexp,
     Crociris,
     Zenith,
     Chimera,
     Scyrox,
-    Rk,
-    KonePro,
-    KoneXp,
     Darkrim,
-    Msi,
-    Gm41,
     Mchose,
-    Zebronics,
     Finalmouse,
     ZowieCw,
     ZowieDw,
@@ -48,36 +37,21 @@ struct Model {
 }
 fn model(vid: u16, pid: u16) -> Option<Model> {
     let (dialect, name, rx) = match (vid, pid) {
-        (0x1EA7 | 0x32C2, 0x64 | 0x66) => (Raigor, "Raigor wireless mouse", pid),
-        (0x258A, 0x2F) => (Sino, "Sinowealth wireless mouse", pid),
-        (0x093A, 0xEB01 | 0xE020) => (Ten, "Ninjutso Ten / Ten Air", 0xEB01),
-        (0x1915, 0xAE1C | 0xAE11) => (Nordic, "Ninjutso Sora V2", 0xAE1C),
-        (0x1915, 0xAC1C | 0xAC11..=0xAC13) => (Nordic, "Sprime PM1", 0xAC1C),
-        (0x1915, 0xAD8C) => (Nordic, "Sprime PM1", pid),
         (0x093A, 0x821D) => (Glorious, "Glorious Model I 2 Wireless", pid),
         (0x093A, 0x822D | 0x822A) => (Glorious, "Glorious Model O 2 Wireless", pid),
         (0x093A, 0x824D) => (Glorious, "Glorious Model D 2 Wireless", pid),
         (0x093A, 0x826D) => (Glorious, "Glorious Model O 2 Mini Wireless", pid),
         (0x2F0E, 0x203 | 0x204) => (Fnatic, "FNATIC BOLT", 0x203),
         (0x248A, 0xFA02) => (Niceboy, "Niceboy MW400", pid),
-        (0x32C2, 0x27) => (Dexp, "DEXP GS Flare", pid),
         (0x36F9, 0xAA20) => (Crociris, "CROCIRIS X7", pid),
         (0x260D, 0x1114 | 0x1143) => (Zenith, "Zenith Pro", 0x1114),
         (0x3554, 0xF512) => (Chimera, "Chimera V2", pid),
         (0x395A, 6) => (Scyrox, "Scyrox V12M", pid),
-        (0x2E3C, 0xA5 | 0xA6) => (Rk, "Royal Kludge MG6 Pro", 0xA6),
-        (0x2E3C, 0xE5 | 0xE6) => (Rk, "Royal Kludge MG6 Pro", 0xE6),
-        (0x1E7D, 0x2C8E | 0x2C92) => (KonePro, "ROCCAT Kone Pro Air", 0x2C8E),
-        (0x1E7D, 0x2CB2 | 0x2CB6) => (KoneXp, "ROCCAT Kone XP Air", 0x2CB6),
         (0x3654, 0x6901) => (Darkrim, "DARKRIM SHADOW", pid),
-        (0x0DB0, 0x9E22) => (Msi, "MSI VERSA 300 Elite Wireless", pid),
-        (0x0DB0, 0x0D3B | 0x0D3C) => (Msi, "MSI Clutch GM31", 0x0D3C),
-        (0x0DB0, 0x0D4B | 0x0D4C) => (Gm41, "MSI Clutch GM41", 0x0D4C),
         (0x3837, 0x1001 | 0x1009..=0x100C | 0x1012) | (0x5253, 1..=0xfffe) => {
             (Mchose, "MCHOSE mouse", pid)
         }
         (0x0BDA, 0x4762) => (Mchose, "MCHOSE A5 Ultra", pid),
-        (0x3554, 0xFC0A) => (Zebronics, "Zebronics mouse", pid),
         (0x361D, 0x100) => (Finalmouse, "Finalmouse UltralightX", pid),
         (0x361D, 0x300 | 0x301) => (Finalmouse, "Finalmouse Starlight X", pid),
         (0x04A5, 0x8005 | 0x8006) => (ZowieCw, "ZOWIE EC-CW", 0x8006),
@@ -90,7 +64,7 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
     Some(Model { dialect, name, rx })
 }
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    model(vid, pid).is_some()
+    model(vid, pid).is_some() || super::flow::adapter(vid, pid, "Special")
 }
 
 pub(super) fn feature(d: &HidDevice, len: usize, req: &[u8], wait: u64) -> Option<Vec<u8>> {
@@ -127,37 +101,7 @@ pub(super) fn sibling<'a>(
     set.next().is_none().then_some(s)
 }
 
-pub(super) fn raigor(d: &HidDevice) -> Option<Reading> {
-    query(d, &[0xB5, 5, 0, 0, 0, 0, 0, 0], 800, |r| match r {
-        [0xB5, 5, 0x94, 4, _, _, pct, _] | [0xB5, 0x67, _, _, _, _, _, pct] => {
-            Reading::new(*pct, false)
-        }
-        _ => None,
-    })
-}
-
-pub(super) fn sino(d: &HidDevice) -> Option<Reading> {
-    if !feature(d, 8, &[5, 0x80], 100)?.starts_with(&[5, 0x80, 1]) {
-        return None;
-    }
-    let r = feature(d, 8, &[5, 0x90], 100)?;
-    if r.len() != 8 || !r.starts_with(&[5, 0x90, 0x11]) {
-        return None;
-    }
-    Reading::new(r[3], false)
-}
-
-fn ten(d: &HidDevice) -> Option<Reading> {
-    let ask = |cmd| {
-        let r = feature(d, 16, &[6, cmd, 0, 0, 1], 60)?;
-        (r.len() == 16 && r[1] == cmd).then(|| r[8])
-    };
-    if ask(0x13)? != 1 {
-        return None;
-    }
-    Reading::new(ask(0x12)?, ask(0x11)? != 0)
-}
-
+#[cfg(test)]
 fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
     if r.len() < 13 || !r.starts_with(&[5, 0x15]) || r[9] > 100 || (!cable && r[12] == 0) {
         return None;
@@ -166,16 +110,6 @@ fn nordic_status(r: &[u8], sora: bool, cable: bool) -> Option<Reading> {
     let mut value = Reading::new(if full { 100 } else { r[9] }, r[10] != 0)?;
     value.full = Some(full);
     Some(if full { value.completed() } else { value })
-}
-
-pub(super) fn nordic(d: &HidDevice, sora: bool, cable: bool) -> Option<Reading> {
-    for _ in 0..3 {
-        let b = feature(d, 32, &[5, 0x15, 0, 0, 1], 60)?;
-        if let Some(level) = nordic_status(&b, sora, cable) {
-            return Some(level);
-        }
-    }
-    None
 }
 
 fn niceboy(r: &[u8]) -> Option<Reading> {
@@ -192,25 +126,6 @@ fn niceboy(r: &[u8]) -> Option<Reading> {
             .filter(|&&v| mv >= v)
             .count() as u8;
     Some(Reading::new(pct, r[6] != 0)?.voltage(mv as u16))
-}
-
-fn roccat(d: &HidDevice, cable: bool) -> Option<Reading> {
-    if !cable {
-        for op in [4, 5] {
-            let r = (0..6).find_map(|_| {
-                let r = feature(d, 30, &[6, 0, 0, op], 90)?;
-                (r.len() > 13 && r[3] != 0).then_some(r)
-            })?;
-            if r[3] != 8 || (op == 5 && r[13] != 1) {
-                return None;
-            }
-        }
-    }
-    let r = feature(d, 30, &[6, u8::from(!cable), 0x44, 7], 90)?;
-    if r.len() < 8 || r[2..4] != [0x44, 8] || r[6] > 1 {
-        return None;
-    }
-    Reading::new(r[7], r[6] == 0)
 }
 
 pub(super) fn crc16(buf: &[u8]) -> u16 {
@@ -580,10 +495,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         ..Device::default()
     };
     let level = match (m.dialect, usage) {
-        (Raigor, (0xFFB5, 1)) if (i, o) == (8, 8) => raigor(&open()?)?,
-        (Sino, (0xFF00, 1)) if iface == 1 && (i, o, f) == (0, 0, 8) => sino(&open()?)?,
-        (Ten, (0xFF01, 1)) if f == 16 => ten(&open()?)?,
-        (Nordic, (0xFFA0, 1)) if f >= 32 => nordic(&open()?, m.rx == 0xAE1C, cable)?,
         (Glorious, (0xFF00, 0xFF00)) if iface == 1 && i == 8 => {
             let charge = pid == 0x821D
                 && api
@@ -652,12 +563,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             approximate = true;
             query(&open()?, &[5, 0x24, 0xFA, 0x48], 700, niceboy)?
         }
-        (Dexp, (0xFF0F, 1)) if (i, o) == (32, 16) => query(&open()?, &[14, 0x20], 700, |r| {
-            if !r.starts_with(&[14, 0x20]) || r.get(9)? & 128 == 0 {
-                return None;
-            }
-            Reading::new(r[8] & 127, r[8] & 128 != 0)
-        })?,
         (Crociris, (0xFF0A, 1)) if i >= 6 && o >= 5 => {
             let Some((r, full)) = query(&open()?, &[0, 0xaa, 0x12, 0, 0], 1000, crociris) else {
                 return Some(unavailable(true));
@@ -707,60 +612,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 Reading::new(r[20], false)
             })?
         }
-        (Rk, (p, 1)) if (i, o) == (65, 65) && p == if cable { 0xFFF2 } else { 0xFF00 } => {
-            query(&open()?, &[0, 1, 1, 2, 1], 800, |r| {
-                if r.len() < 11
-                    || r[0] & 31 != 1
-                    || r[1] & 15 != 1
-                    || r[2] != 2
-                    || r[3] & 16 == 0
-                    || r[7] != 0
-                {
-                    return None;
-                }
-                Some(
-                    Reading::new(r[6], cable || r[10] != 0)?
-                        .voltage(u16::from_le_bytes([r[4], r[5]])),
-                )
-            })?
-        }
-        (KonePro, (p, _))
-            if (i, o) == (65, 65)
-                && ((!cable && p == 0xFF00) || (cable && p == 0xFF13 && iface == 1)) =>
-        {
-            query(&open()?, &[0, 0x90, 10], 800, |r| match r {
-                [0x90, 10, 4, _, _, pct @ 1..=100, ..] => Reading::new(*pct, cable),
-                _ => None,
-            })?
-        }
-        (KoneXp, (0xFF03, 0xFF00)) if iface == 2 && f == 30 => roccat(&open()?, cable)?,
         (Darkrim, (0xFF02, 2)) if iface == 3 && (i, o) == (65, 65) => {
             kind = "headset";
             darkrim(&open()?)?
-        }
-        (Msi, u)
-            if (i, o) == (65, 65)
-                && u == if pid == 0x9E22 {
-                    (0xFF0D, 0xB0)
-                } else {
-                    (0xFF00, 1)
-                } =>
-        {
-            query(&open()?, &[0, 15, 32], 900, |r| {
-                if !r.starts_with(&[15, 32]) {
-                    return None;
-                }
-                Reading::new(r.get(14)? & 127, r[14] & 128 != 0)
-            })?
-        }
-        (Gm41, (0xFF10, 6)) if i >= 7 => {
-            approximate = true;
-            read_until(&open()?, 1000, |r| match r {
-                [0xA0, raw, 7, _, _, _, _, ..] => {
-                    Reading::new(((u16::from(*raw) * 51 + 1810) / 100).min(100) as u8, false)
-                }
-                _ => None,
-            })?
         }
         (Mchose, (0xFF01, 1)) if (65..=1024).contains(&f) => {
             let raw = product(info, "");
@@ -780,14 +634,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             };
             cable = wired;
             level
-        }
-        (Zebronics, (0xFF02, 2)) if f >= 8 => {
-            let mut r = vec![0; usize::from(f)];
-            r[0] = 6;
-            if open()?.get_feature_report(&mut r).ok()? < 8 || !r.starts_with(&[6, 0, 2]) {
-                return None;
-            }
-            Reading::new(r[5], false)?
         }
         (Finalmouse, (0xFF00, u)) if i >= 4 && o >= 4 && (pid != 0x100 || u == 1) => {
             let Some((value, estimated)) = finalmouse(&open()?, pid == 0x100)? else {

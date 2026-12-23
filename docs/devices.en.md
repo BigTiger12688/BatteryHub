@@ -19,7 +19,7 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 
 | Brand | Count | Models and variants | Driver |
 | --- | ---: | --- | --- |
-| **8BitDo** | 10 | Pro 2, Pro 3, Retro 87 Keyboard, SF30 Pro, SN30 Pro, Ultimate 2 Wireless, Ultimate 2.4G, Ultimate 2C Wireless, Ultimate 3-mode, Ultimate Bluetooth | [controllers](../src/hid/controllers.rs) |
+| **8BitDo** | 10 | Pro 2, Pro 3, Retro 87 Keyboard, SF30 Pro, SN30 Pro, Ultimate 2 Wireless, Ultimate 2.4G, Ultimate 2C Wireless, Ultimate 3-mode, Ultimate Bluetooth | [controllers](../src/hid/flow.rs) |
 | **AJAZZ** | 10 | AJ159 APEX, AJ159 PRO, AJ159NL P, AJ159P MC PRO, AJ179 APEX, AJ179 PRO, AJ179P MC PRO, AJ200 / AJ200P, AK820 Max Plus, AK992 | [boards](../src/hid/boards.rs) · [receivers](../src/hid/receivers.rs) · [shared](../src/hid/shared.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
 | **AKG** | 1 | N9 Hybrid | [race](../src/hid/sound_pad/race.rs) |
 | **Akko** | 3 | Air 01, Dash V9 Ultra, V9 Dash Pro | [shared](../src/hid/shared.rs) · [peripherals](../src/hid/vendor/peripherals.rs) |
@@ -74,7 +74,7 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 | **MSI** | 3 | Clutch GM31, Clutch GM41, VERSA 300 Elite Wireless | [special](../src/hid/special.rs) |
 | **Niceboy** | 1 | MW400 | [special](../src/hid/special.rs) |
 | **Ninjutso** | 3 | Sora, Sora V2, Ten / Ten Air | [gaming](../src/hid/gaming.rs) · [special](../src/hid/special.rs) |
-| **Nintendo** | 1 | Switch Pro Controller | [controllers](../src/hid/controllers.rs) |
+| **Nintendo** | 1 | Switch Pro Controller | [controllers](../src/hid/flow.rs) |
 | **NuPhy** | 2 | Halo96 V2, WH80 | [boards](../src/hid/boards.rs) |
 | **NZXT** | 1 | Lift Elite | [peripherals](../src/hid/vendor/peripherals.rs) |
 | **Press Play** | 2 | Atlas, ICARUS V2 | [shared](../src/hid/shared.rs) |
@@ -86,12 +86,12 @@ Some drivers use the product name reported by the device. For example, **Dragonf
 | **Royal Kludge (RK)** | 2 | M3, MG6 Pro | [shared](../src/hid/shared.rs) · [special](../src/hid/special.rs) |
 | **Scyrox** | 1 | V12M | [special](../src/hid/special.rs) |
 | **Solakaka** | 1 | SM809 Pro | [gaming](../src/hid/gaming.rs) |
-| **Sony** | 10 | DualSense, DualSense Edge, DualShock 4, Gold Wireless, INZONE Buds, INZONE H5, INZONE H9 II, Platinum Wireless, PULSE 3D, PULSE Explore | [headsets](../src/hid/headsets.rs) · [playstation](../src/hid/playstation.rs) · [sony](../src/hid/sound_pad/sony.rs) |
+| **Sony** | 10 | DualSense, DualSense Edge, DualShock 4, Gold Wireless, INZONE Buds, INZONE H5, INZONE H9 II, Platinum Wireless, PULSE 3D, PULSE Explore | [headsets](../src/hid/headsets.rs) · [playstation](../src/hid/flow.rs) · [sony](../src/hid/sound_pad/sony.rs) |
 | **Sprime** | 1 | PM1 | [special](../src/hid/special.rs) |
 | **SteelSeries** | 25 | Aerox 3 Wireless, Aerox 3 Wireless CS2 Dragon Lore, Aerox 3 Wireless Gen 2, Aerox 5 Wireless, Aerox 5 Wireless Destiny 2, Aerox 5 Wireless Diablo IV, Aerox 9 Wireless, Arctis 1 Wireless, Arctis 7, Arctis 7+, Arctis 9, Arctis GameBuds, Arctis GameBuds X, Arctis Nova 3P Wireless, Arctis Nova 5, Arctis Nova 7, Arctis Nova Elite, Arctis Nova Pro Omni, Arctis Nova Pro Wireless, Arctis Pro Wireless, Prime Mini Wireless, Prime Wireless, Rival 3 Wireless, Rival 3 Wireless Gen 2, Rival 650 Wireless | [vendor](../src/hid/vendor.rs) |
 | **Thunderobot** | 1 | ML903 | [mice](../src/hid/mice.rs) |
 | **Turtle Beach** | 1 | Stealth 700 Gen 3 | [race](../src/hid/sound_pad/race.rs) |
-| **Valve** | 1 | Steam Controller | [controllers](../src/hid/controllers.rs) |
+| **Valve** | 1 | Steam Controller | [controllers](../src/hid/flow.rs) |
 | **VGN** | 51 | Dragonfly 3 Master, Dragonfly 3 MasterGT, Dragonfly 3 MINI SE+, Dragonfly 3 MINI Turbo, Dragonfly 3 MINI Turbo+, Dragonfly 3 RT+, Dragonfly 3 Turbo, Dragonfly 3 Turbo+, Dragonfly F1 V2 Extreme, Dragonfly F1 V2 Pro, Dragonfly F1 V2 SE, Dragonfly F1 V2 SE+, Dragonfly F1 V5 Air Turbo, Dragonfly F1 V5 Air Turbo+, Dragonfly F1 V5 Turbo, Dragonfly F1 V5 Turbo+, Dragonfly F2 MasterGT, Dragonfly F2 Turbo, Dragonfly F2 Turbo+, Dragonfly King, Dragonfly Y2 V2 MasterGT, Dragonfly Y2 V2 Plus, Dragonfly Y2 V2 Pro, Dragonfly3 Pro, Dragonfly3 SE, F1 SE, F2 Master, N75 PRO, N75 V2, N87, Neon68 Extreme, Neon75, Neon75 Air, Neon75 Extreme, Neon75 He, Neon75 Turbo, OMNISOUND (ZHOUTING), S87, S99, V108, V87 V2, V98 PRO, V98pro V2, V98pro V3, V98Pro V4 1K, V98Pro V4 8K, VXE75, VXE75 V2, Y2 Master, Y2 Pro Max, Y2 Ultra | [keyboards](../src/hid/keyboards.rs) · [audio](../src/hid/sound_pad/audio.rs) · [vgn](../src/hid/vgn.rs) |
 | **VXE** | 8 | Dragonfly R1, Dragonfly R1 Pro, Dragonfly R1 SE+, Mad R, V1, V87, V87 RGB, V87pro | [keyboards](../src/hid/keyboards.rs) · [mice](../src/hid/mice.rs) · [blk](../src/hid/sound_pad/blk.rs) · [vgn](../src/hid/vgn.rs) |
 | **Waizowl** | 1 | OGM Wireless | [shared](../src/hid/shared.rs) |

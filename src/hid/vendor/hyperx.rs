@@ -90,27 +90,6 @@ fn reply(d: &HidDevice, cmd: &[u8], prefix: &[u8], min: usize) -> Option<Vec<u8>
     })
 }
 
-fn cloud2(d: &HidDevice, kingston: bool, status: &mut Device) -> Option<()> {
-    let get = |cmd| {
-        if kingston {
-            let req = [
-                6, 0, 2, 0, 0x9a, 0, 0, 0x68, 0x4a, 0x8e, 0x0a, 0, 0, 0, 0xbb, cmd, 0,
-            ];
-            reply(d, &req, &[0x0b, 0, 0xbb, cmd], 8)
-        } else {
-            let req = [6, 0xff, 0xbb, cmd];
-            reply(d, &req, &req, 8)
-        }
-    };
-    let r = get(2)?;
-    status.percent = level(r[7])?;
-    if !kingston {
-        status.millivolts = u16::from_be_bytes([r[5], r[6]]).into();
-    }
-    status.charging = get(3).is_some_and(|r| r[4] == 1);
-    Some(())
-}
-
 fn haste_heartbeat(r: &[u8], dart: bool) -> Option<(i32, bool)> {
     if r.len() < 6 || r[0] != 0x51 {
         return None;
@@ -264,32 +243,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         ..Device::default()
     };
     match protocol {
-        Cloud3 => {
-            let get = |cmd| reply(&d, &[0x66, cmd], &[0x66, cmd], 5);
-            s.connected = get(0x82)?[2] != 0;
-            if s.connected {
-                s.charging = get(0x8a).is_some_and(|r| r[2] == 1);
-                let r = get(0x89)?;
-                s.percent = level(r[4])?;
-                s.millivolts = u16::from_be_bytes([r[2], r[3]]).into();
-            }
-        }
-        Cloud3S => {
-            let get = |cmd| {
-                query(&d, &[0x0c, 2, 3, 1, 0, cmd], 800, |r| {
-                    if r.len() >= 7 && r[0] == 12 && r[5] == cmd && r[6] != 255 {
-                        Some(r[6])
-                    } else {
-                        None
-                    }
-                })
-            };
-            s.connected = get(2)? == 2;
-            if s.connected {
-                s.percent = level(get(6)?)?;
-                s.charging = matches!(get(0x48), Some(1 | 2));
-            }
-        }
         Kingston if pid == 0x1718 => {
             // Exactly one write per primed handle. The interrupt handle is
             // already open when the control handle sends the level request.
@@ -322,23 +275,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 Some(s)
             });
         }
-        Cloud2 | Kingston => cloud2(&d, protocol == Kingston, &mut s)?,
-        Alpha => {
-            let get = |cmd| {
-                query(&d, &[0x21, 0xbb, cmd], 800, |r| {
-                    if r.len() >= 4 && r[0] == 0x21 && r[2] == cmd {
-                        Some(r[3])
-                    } else {
-                        None
-                    }
-                })
-            };
-            s.connected = get(3)? != 1;
-            if s.connected {
-                s.charging = get(12) == Some(1);
-                s.percent = level(get(11)?)?;
-            }
-        }
+        Cloud2 | Kingston | Cloud3 | Cloud3S | Alpha | Alpha2 => return None,
         Haste | Dart => {
             let r = reply(&d, &[0, 0x51], &[0x51], 6)?;
             if let Some((percent, charging)) = haste_heartbeat(&r, protocol == Dart) {
@@ -348,7 +285,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 s.asleep = true;
             }
         }
-        Alpha2 | Haste2 => next_gen(&d, mouse, &mut s)?,
+        Haste2 => next_gen(&d, mouse, &mut s)?,
         Stinger => stinger(&d, caps.2, &mut s)?,
         Flight => {
             let r = reply(&d, &[0x21, 0xff, 5], &[0x21], 5)?;

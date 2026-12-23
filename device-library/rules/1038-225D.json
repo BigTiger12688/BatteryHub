@@ -3,6 +3,50 @@
   "id": "1038:225D",
   "name": "SteelSeries · 1038:225D",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:225d",
+        "name": "SteelSeries Arctis Nova Pro Wireless",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,176],
+            "min": 16,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "when": [
+              [0,15,1,1,255]
+            ],
+            "scale": 0,
+            "offline": true
+          },
+          {
+            "from": [0,6],
+            "scale": 100,
+            "divide": 8,
+            "charging": [
+              [0,15,2,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 4,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

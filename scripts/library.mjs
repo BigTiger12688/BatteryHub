@@ -3,7 +3,7 @@ import {readFileSync,readdirSync,writeFileSync} from "node:fs"
 import {pathToFileURL,fileURLToPath} from "node:url"
 import {join} from "node:path"
 const base=fileURLToPath(new URL("../device-library/",import.meta.url))
-const read=file=>readFileSync(file,"utf8").replace(/\r\n/g,"\n").trim()
+const read=file=>readFileSync(file,"utf8").split(/\r?\n/).map(line=>line.trim()).join("\n").trim()
 function files(folder) {
   return readdirSync(join(base,folder)).filter(f=>f.endsWith(".json")).sort().map(name=>{
     if(!/^[a-z0-9_.-]+\.json$/i.test(name))throw Error("Invalid device library filename")

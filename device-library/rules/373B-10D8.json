@@ -3,6 +3,43 @@
   "id": "373B:10D8",
   "name": "ATK · 373B:10D8",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:373B:10D8",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 65296,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,130,0,0,0,0,0,0,0],
+            "min": 10,
+            "timeout": 700,
+            "accept": [
+              [0,0,130,130,255],
+              [0,9,1,255,255],
+              [0,8,1,100,127]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "mask": 127,
+            "charging": [
+              [0,8,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,9,9]
+        ],
+        "productName": true
+      }
+    ]
   }
 }

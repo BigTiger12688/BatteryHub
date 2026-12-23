@@ -3,6 +3,54 @@
   "id": "1038:2317",
   "name": "SteelSeries · 1038:2317",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:2317",
+        "name": "SteelSeries Arctis GameBuds X",
+        "kind": "headset",
+        "page": 65472,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,176],
+            "min": 7,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5],
+            "when": [
+              [0,3,3,3,255]
+            ],
+            "label": "L"
+          },
+          {
+            "from": [0,6],
+            "when": [
+              [0,4,3,3,255]
+            ],
+            "label": "R"
+          },
+          {
+            "from": [0,0],
+            "when": [],
+            "scale": 0,
+            "offline": true
+          }
+        ],
+        "wired": false,
+        "interface": null,
+        "via": null,
+        "grace": 0,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

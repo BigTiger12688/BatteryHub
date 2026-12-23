@@ -3,6 +3,37 @@
   "id": "7768:6434",
   "name": "Shared · 7768:6434",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:7768:6434",
+        "name": "Press Play ICARUS V2",
+        "kind": "mouse",
+        "page": 65458,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [6,5],
+            "min": 14,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,5,5,255],
+              [0,2,38,38,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
   }
 }

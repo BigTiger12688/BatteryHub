@@ -3,6 +3,44 @@
   "id": "2DC8:2028",
   "name": "8BitDo · 2DC8:2028",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "8bitdo:retro87",
+        "name": "8BitDo Retro 87 Keyboard",
+        "kind": "keyboard",
+        "page": 65440,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [129,4,10],
+            "min": 11,
+            "timeout": 300,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,4,4,255],
+              [0,2,3,3,255],
+              [0,3,10,10,255]
+            ],
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,10],
+            "charging": [
+              [0,10,0,99,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65535],
+          [1,64,65535]
+        ],
+        "keyboard": true,
+        "wired": true
+      }
+    ]
   }
 }

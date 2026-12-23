@@ -9,6 +9,50 @@
   "product": "373B:124F",
   "shared": "BitMouse",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "mouse:373B:124F",
+        "name": "ATK Zero",
+        "kind": "mouse",
+        "page": 65285,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,125,114,2,0,1,7,1],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,114,114,255],
+              [0,5,7,7,255],
+              [0,2,0,0,255],
+              [0,6,1,1,255]
+            ],
+            "optional": false,
+            "abort": [
+              [0,7,101,255,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,7,0,100,255]
+            ],
+            "chargeAlways": false,
+            "charging": []
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "wired": false,
+        "productName": false
+      }
+    ]
   }
 }

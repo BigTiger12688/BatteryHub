@@ -3,6 +3,52 @@
   "id": "1038:1890",
   "name": "SteelSeries Aerox 3 Wireless Gen 2",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "steelseries:1890",
+        "name": "SteelSeries Aerox 3 Wireless Gen 2",
+        "kind": "mouse",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,210],
+            "min": 3,
+            "timeout": 100,
+            "accept": [
+              [0,0,210,210,255],
+              [0,1,0,2,255]
+            ],
+            "attempts": 5,
+            "stop": [
+              [0,0,64,64,255],
+              [0,1,255,255,255]
+            ],
+            "reject": [
+              [0,1,0,0,255],
+              [0,2,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,1,1,2,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "interface": 3,
+        "via": null,
+        "grace": 1800,
+        "sizes": [
+          [0,1,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

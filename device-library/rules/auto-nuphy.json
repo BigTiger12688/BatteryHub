@@ -3,6 +3,49 @@
   "id": "auto:nuphy",
   "name": "NUPHY",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "auto:nuphy",
+        "name": "NuPhy",
+        "kind": "keyboard",
+        "page": 1,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,5,0,33,1,32],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,5,5,255],
+              [0,2,0,0,255],
+              [0,4,1,1,255],
+              [0,5,32,32,255],
+              [0,6,0,0,255],
+              [0,7,0,0,255]
+            ],
+            "exact": true,
+            "sum": [4,64,3]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "mask": 127,
+            "charging": [
+              [0,8,128,255,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "interface": null
+      }
+    ]
   }
 }
