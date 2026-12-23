@@ -3,6 +3,38 @@
   "id": "19F5:3247",
   "name": "Board · 19F5:3247",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "keyboard:19F5:3247",
+        "name": "NuPhy Halo96 V2",
+        "kind": "keyboard",
+        "page": 12,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "input",
+            "request": [],
+            "min": 2,
+            "timeout": 800,
+            "accept": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "listen": true,
+        "symbols": [3,0,15,7,8,14,16,31,0,500],
+        "interface": 1,
+        "sizes": [
+          [0,3,3]
+        ]
+      }
+    ]
   }
 }

@@ -3,6 +3,77 @@
   "id": "35D8:0133",
   "name": "SoundPad · 35D8:0133",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "moondrop:0133",
+        "name": "MOONDROP GM01 Pro",
+        "kind": "headset",
+        "page": 12,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [75,128,49,0],
+            "min": 5,
+            "timeout": 400,
+            "accept": [
+              [0,0,75,75,255],
+              [0,1,128,128,255],
+              [0,2,49,49,255],
+              [0,3,1,255,255]
+            ],
+            "lengthCheck": [3,4],
+            "optional": true,
+            "skipIf": []
+          },
+          {
+            "op": "output",
+            "request": [75,128,39,0],
+            "min": 10,
+            "timeout": 400,
+            "accept": [
+              [0,0,75,75,255],
+              [0,1,128,128,255],
+              [0,2,39,39,255],
+              [0,3,6,255,255]
+            ],
+            "lengthCheck": [3,4],
+            "optional": true,
+            "skipIf": [
+              [0,4,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,0,0,255]
+            ],
+            "offline": true
+          },
+          {
+            "from": [1,9],
+            "when": [
+              [1,8,1,255,255]
+            ]
+          },
+          {
+            "from": [1,0],
+            "scale": 0,
+            "asleep": true
+          },
+          {
+            "from": [1,0],
+            "missing": true,
+            "asleep": true
+          }
+        ],
+        "sizes": [],
+        "interface": 3,
+        "descriptor": [75,10,4]
+      }
+    ]
   }
 }

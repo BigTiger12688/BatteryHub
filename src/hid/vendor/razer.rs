@@ -1,18 +1,9 @@
 //! Razer battery-only commands. Protocol and PID tables from upstream
 //! razer.cpp / razer_headset.cpp and the OpenRazer drivers referenced there.
-//! PA receiver sessions are released on every return path (see pa.rs).
-use super::super::{CABLE, Reading, WIRELESS, lengths, product};
+use super::super::{CABLE, WIRELESS, lengths, product};
 use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
-use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicU8, Ordering},
-    },
-    thread::sleep,
-    time::{Duration, Instant},
-};
-
+use std::{thread::sleep, time::Duration};
 // Mouse entries from OpenRazer via upstream. The exact feature length is a
 // second guard. Wired models without a battery can reject the GET command.
 fn mouse(pid: u16) -> bool {
@@ -28,28 +19,11 @@ fn keyboard_tid(pid: u16) -> Option<u8> {
     let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
     (config.transactions.len() == 1 && is_keyboard(pid)).then(|| config.transactions[0])
 }
-fn headset(pid: u16) -> Option<&'static str> {
-    match pid {
-        0x051c => Some("Razer Nari"),
-        0x0528 => Some("Razer BlackShark V2 Pro (2020)"),
-        0x0536 => Some("Razer Barracuda X (2021)"),
-        0x053a => Some("Razer Barracuda Pro"),
-        0x0555 => Some("Razer BlackShark V2 Pro (2023)"),
-        0x0a49 => Some("Razer BlackShark V2 Pro (Xbox)"),
-        0x054e | 0x0550 | 0x0552 => Some("Razer Barracuda X (2022)"),
-        0x0576 | 0x0577 => Some("Razer BlackShark V3 Pro"),
-        0x0579 | 0x057a => Some("Razer BlackShark V3"),
-        0x0a4e | 0x0a55 => Some("Razer BlackShark V3 Pro for Xbox"),
-        0x101b => Some("Razer BlackShark V3 Pro for PlayStation"),
-        0x0565 => Some("Razer BlackShark V2 HyperSpeed"),
-        0x0574 => Some("Razer Barracuda X Chroma"),
-        0x057c | 0x057d => Some("Razer BlackShark V3 X"),
-        _ => None,
-    }
+fn headset(pid: u16) -> bool {
+    crate::hid::flow::adapter(0x1532, pid, "Vendor")
 }
-
 pub(super) fn matched(pid: u16) -> bool {
-    mouse(pid) || is_keyboard(pid) || headset(pid).is_some()
+    mouse(pid) || is_keyboard(pid) || headset(pid)
 }
 
 fn xor(bytes: &[u8]) -> u8 {
@@ -66,6 +40,7 @@ enum Reply {
 
 // Mice/keyboards use a 90-byte payload behind report ID zero. V3 X uses
 // report ID 7, a shorter payload and a different checksum range.
+#[cfg(test)]
 fn request<const N: usize>(tid: u8, command: u8) -> [u8; N] {
     let mut data = [0; N];
     data[0] = if N == 64 { 7 } else { 0 };
@@ -94,9 +69,6 @@ fn response<const N: usize>(req: &[u8; N], reply: &[u8; N]) -> Option<Reply> {
     })
 }
 
-fn get<const N: usize>(d: &HidDevice, tid: u8, command: u8) -> Option<Reply> {
-    exchange(d, request::<N>(tid, command), None)
-}
 fn exchange<const N: usize>(
     d: &HidDevice,
     req: [u8; N],
@@ -232,7 +204,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let pid = info.product_id();
         if info.vendor_id() != 0x1532
             || !matched(pid)
-            || headset(pid).is_some()
+            || headset(pid)
             || seen.contains(&pid)
             || super::super::blocked(info)
             || !matches!(lengths(info), Some((_, _, 91)))
@@ -344,52 +316,6 @@ fn peripheral(q: &Queries, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
         });
     }
     None
-}
-
-fn v3x(d: &HidDevice, wired: bool) -> Option<Reading> {
-    // Polling these headsets repeatedly can interrupt the radio link. Enforce
-    // a five-minute minimum even after a timeout or repeated manual refreshes.
-    static LAST: Mutex<[Option<Instant>; 2]> = Mutex::new([None; 2]);
-    static TID: AtomicU8 = AtomicU8::new(0x41);
-    {
-        let mut slots = LAST.lock().ok()?;
-        let last = &mut slots[usize::from(wired)];
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(300)) {
-            return None;
-        }
-        *last = Some(Instant::now());
-    }
-    let read = |cmd| get::<64>(d, TID.fetch_add(1, Ordering::Relaxed), cmd);
-    let Reply::Value(level) = read(0x80)? else {
-        return None;
-    };
-    Reading::new(level, read(0x84) == Some(Reply::Value(1)))
-}
-
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    let iface = info.interface_number();
-    let (input, output, feature) = lengths(info)?;
-    let name = headset(pid)?;
-    let wired = matches!(pid, 0x057c | 0x0576 | 0x0579 | 0x0a4e);
-    let make = |r: Reading| r.device(format!("razer:{pid:04x}"), name, "headset", wired);
-    let reading = match pid {
-        0x054e | 0x0550 | 0x0552
-            if usage == (0xff00, u16::from(pid != 0x0552))
-                && (64..=1024).contains(&input)
-                && output == 64 =>
-        {
-            return super::scheduled(info, 60, || {
-                super::pa::barracuda(api, info, input.into()).map(make)
-            });
-        }
-        0x057c | 0x057d if feature == 64 && iface == 0 => v3x(&info.open_device(api).ok()?, wired)?,
-        _ => return None,
-    };
-    let id = if wired { 0x057d } else { pid };
-    let mut device = reading.device(format!("razer:{id:04x}"), name, "headset", wired);
-    device.grace_sec = if id == 0x057d { 360 } else { 0 };
-    Some(device)
 }
 
 #[cfg(test)]

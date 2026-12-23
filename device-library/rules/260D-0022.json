@@ -3,6 +3,42 @@
   "id": "260D:0022",
   "name": "Dareu · 260D:0022",
   "config": {
-    "icon": "mouse"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "dareu:260D:0022",
+        "name": "DAREU A84",
+        "kind": "keyboard",
+        "page": 1,
+        "usages": [6],
+        "steps": [
+          {
+            "op": "slots",
+            "request": [0,4,246],
+            "min": 16,
+            "timeout": 700,
+            "accept": [
+              [0,15,1,255,255]
+            ],
+            "delay": 10,
+            "attempts": 6,
+            "discard": 3
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,5]
+          }
+        ],
+        "via": "HID",
+        "grace": 0,
+        "slotTable": {
+          "instance": 0
+        },
+        "sizes": [
+          [2,65,65]
+        ]
+      }
+    ]
   }
 }

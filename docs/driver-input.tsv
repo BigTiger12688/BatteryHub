@@ -10,7 +10,7 @@ bloody	src/hid/gaming.rs	ported	校验接收器在线状态并合并电池及底
 cherry	src/hid/flow.rs	ported	MX 3.0S、MX-LP 2.1 键盘及 mice.rs 中的 XTRFY，合并接收器与线缆
 chimera	src/hid/special.rs	ported	检查连接状态、数据长度和校验值
 crociris	src/hid/special.rs	ported	X7 有效负载长度、百分比、充电和满电标志
-dareu	src/hid/dareu.rs	ported	A84 键盘、Togran 接收器五个槽位及线缆、EK75 Pro 去重，A950 Wing 与 EM901X 在 receivers.rs
+dareu	src/hid/flow.rs	ported	A84 键盘、Togran 接收器五个槽位及线缆、EK75 Pro 去重，A950 Wing 与 EM901X 在 receivers.rs
 darkrim	src/hid/special.rs	ported	校验 CRC 和 TLV 后读取 SHADOW 耳机状态
 darmoshark	src/hid/shared.rs	ported	M3、M3S 校验配对和状态并重试，Nordic Launcher 支持 M3 PRO、M3S Pro 和 WAIZOWL OGM
 dexp	src/hid/special.rs	ported	GS Flare 连接位和充电标志

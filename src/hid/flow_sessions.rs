@@ -1,0 +1,249 @@
+//! Keep negotiated transports and draining handles scoped to the physical collection.
+use super::*;
+use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+#[derive(Default)]
+pub(super) struct Symbols {
+    stage: u8,
+    charge: bool,
+    pct: u8,
+    start: Option<Instant>,
+}
+impl Symbols {
+    pub(super) fn consume(&mut self, format: [u16; 10], r: &[u8]) -> Option<[u8; 2]> {
+        let [id, end, chg, sync, h, hmax, l, lmax, stop, period] = format;
+        let [a, b, c] = r else { return None };
+        if u16::from(*a) != id || u16::from(*c) != end {
+            return None;
+        }
+        let symbol = u16::from(*b);
+        if self
+            .start
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(period.into()))
+        {
+            self.stage = 0
+        }
+        match self.stage {
+            _ if symbol == chg => {
+                self.stage = 1;
+                self.start = Some(Instant::now())
+            }
+            _ if symbol == sync => {
+                self.charge = self.stage == 1;
+                self.stage = 2;
+                self.start = Some(Instant::now())
+            }
+            2 if (h..=hmax).contains(&symbol) => {
+                self.pct = ((symbol - h) as u8) << 4;
+                self.stage = 3
+            }
+            3 if (l..=lmax).contains(&symbol) => {
+                self.pct |= (symbol - l) as u8;
+                self.stage = 4
+            }
+            4 if symbol == stop => {
+                self.stage = 0;
+                return Some([self.pct, self.charge.into()]);
+            }
+            _ => self.stage = 0,
+        }
+        None
+    }
+}
+pub(super) fn pooled(
+    api: &HidApi,
+    c: &DeviceInfo,
+    f: &Flow,
+    [count, wait]: [u16; 2],
+) -> Option<Device> {
+    super::super::gaming::pooled(api, c, f.drain, |d, fresh| {
+        if count == 0 {
+            return f
+                .execute(|s, q, a, accept| s.transfer(d, q, 0, a, accept))
+                .map(Some);
+        }
+        let s = &f.steps[0];
+        if fresh {
+            d.write(&s.request).ok()?;
+        }
+        let mut value = None;
+        let mut frame = [0; 1024];
+        let decode = |r: &[u8]| f.execute(|_, _, _, accept| accept(r).then(|| r.to_vec()));
+        for _ in 0..count {
+            let n = d.read_timeout(&mut frame, wait.into()).ok()?;
+            if n == 0 {
+                break;
+            }
+            value = decode(&frame[..n]).or(value)
+        }
+        Some(value.or_else(|| read_until(d, s.timeout.into(), decode)))
+    })?
+}
+#[derive(Default)]
+struct Route {
+    selected: Option<usize>,
+    misses: u8,
+    next: Option<Instant>,
+    paired: Option<u16>,
+}
+impl Route {
+    fn miss(&mut self) {
+        self.misses = self.misses.saturating_add(1);
+        if self.misses >= 6 {
+            self.selected = None
+        }
+        let secs = if self.selected.is_some() {
+            20
+        } else {
+            (30u64 << (self.misses - 1).min(4)).min(300)
+        };
+        self.next = Some(Instant::now() + Duration::from_secs(secs))
+    }
+}
+static ROUTES: Mutex<BTreeMap<String, Route>> = Mutex::new(BTreeMap::new());
+pub(in crate::hid) fn sync(present: impl Fn(&String) -> bool) {
+    if let Ok(mut map) = ROUTES.lock() {
+        map.retain(|k, _| present(k))
+    }
+}
+fn session(
+    f: &Flow,
+    size: u16,
+    mut send: impl FnMut(&Step, &[u8], &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
+) -> Option<(Device, Option<u16>)> {
+    let mut id = None;
+    let transfer = |s: &Step, q: &[u8]| {
+        let mut bytes = q.to_vec();
+        if let Some([pos, sub]) = s.size_byte {
+            *bytes.get_mut(pos as usize)? = u8::try_from(size.checked_sub(sub.into())?).ok()?
+        }
+        Some(bytes)
+    };
+    let last = f.steps.last()?;
+    let value = f.execute(|s, q, _, accept| {
+        if f.cleanup && std::ptr::eq(s, last) {
+            return Some(Vec::new());
+        }
+        let v = send(s, &transfer(s, q)?, accept)?;
+        if let Some([idx, start, marker, offset]) = f.identify
+            && std::ptr::eq(s, f.steps.get(idx as usize)?)
+        {
+            let word = |i: u16| {
+                Some(u16::from_le_bytes(
+                    v.get(i as usize..i as usize + 2)?.try_into().ok()?,
+                ))
+            };
+            if word(start) == Some(marker) {
+                id = word(offset)
+            }
+        }
+        Some(v)
+    });
+    // Close even if the device failed to acknowledge opening the session.
+    if f.cleanup {
+        send(last, &transfer(last, &last.request)?, &|r| last.accepts(r));
+    }
+    Some((value?, id))
+}
+pub(super) fn select(
+    api: &HidApi,
+    c: &DeviceInfo,
+    flows: &[Flow],
+    sizes: [u16; 3],
+) -> Option<Device> {
+    let path = super::super::opaque(c.path().to_bytes());
+    let mut routes = ROUTES.lock().ok()?;
+    let state = routes.entry(path).or_default();
+    if state.next.is_some_and(|at| at > Instant::now()) {
+        return None;
+    }
+    let d = c.open_device(api).ok()?;
+    let product = super::super::product(c, "Wireless keyboard");
+    let mut options: Vec<_> = flows
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| {
+            f.adaptive && f.accepts(api, c, sizes) && state.selected.is_none_or(|ix| ix == *i)
+        })
+        .collect();
+    options.sort_by_key(|(_, f)| {
+        !f.prefer
+            .as_ref()
+            .is_some_and(|s| product.to_ascii_uppercase().contains(s))
+    });
+    for (i, f) in options {
+        let Some((mut dev, id)) = session(f, sizes[0], |s, q, accept| {
+            super::super::query(&d, q, s.timeout.into(), |r| accept(r).then(|| r.to_vec()))
+        }) else {
+            continue;
+        };
+        state.selected = Some(i);
+        state.misses = 0;
+        state.next = None;
+        let model = id.unwrap_or(c.product_id());
+        if f.models16.iter().any(|m| m.0 == model) {
+            state.paired = Some(model)
+        }
+        let model = state.paired.unwrap_or(model);
+        if let Some((_, name)) = f.models16.iter().find(|m| m.0 == model) {
+            dev.name.clone_from(name)
+        } else if f.product_name {
+            dev.name = product
+        }
+        if let Some((prefix, _)) = dev.key.rsplit_once(':') {
+            dev.key = format!("{prefix}:{model:04X}")
+        }
+        return Some(dev);
+    }
+    state.miss();
+    None
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cleanup_after_timeout_and_dynamic_length() {
+        let cfg = engine::config("36B0:3002");
+        let f = &cfg.flows[0];
+        let mut seen = Vec::new();
+        assert!(
+            session(f, 33, |_, q, _| {
+                seen.push((q[2], q[5]));
+                None
+            })
+            .is_none()
+        );
+        assert_eq!(seen, [(16, 24), (16, 24), (17, 24)]);
+        let (d, id) = session(f, 65, |_, q, accept| {
+            if q[2] != 48 {
+                assert_eq!(q[5], 56)
+            }
+            let r = vec![170, q[2], 0, 0, 0, 0, 0, 85, 79, 176, 54, 9, 48];
+            accept(&r).then_some(r)
+        })
+        .unwrap();
+        assert_eq!((d.percent, id), (79, Some(0x3009)));
+        let mut b = Route {
+            selected: Some(1),
+            ..Route::default()
+        };
+        for _ in 0..5 {
+            b.miss()
+        }
+        assert!(b.selected.is_some());
+        b.miss();
+        assert!(b.selected.is_none() && b.next.unwrap() > Instant::now() + Duration::from_secs(290))
+    }
+    #[test]
+    fn symbols_and_queued_reports() {
+        let mut h = Symbols::default();
+        let fmt = engine::config("19F5:3247").flows[0].symbols.unwrap();
+        for x in [15, 7, 13, 18] {
+            assert!(h.consume(fmt, &[3, x, 0]).is_none())
+        }
+        assert_eq!(h.consume(fmt, &[3, 0, 0]), Some([82, 1]));
+        assert!(h.consume(fmt, &[3, 0, 0]).is_none());
+        let f = &engine::config("36B0:3071").flows[0];
+        assert!(f.simulate(&[190, 187, 6, 45, 1, 0]).unwrap().1.charging);
+        assert!(f.simulate(&[190, 187, 6, 101, 1, 0]).is_none())
+    }
+}

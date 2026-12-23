@@ -1,0 +1,226 @@
+//! Feature-only collections, including those held exclusively by Windows.
+use super::*;
+use std::collections::BTreeSet;
+use windows_sys::Win32::{
+    Devices::HumanInterfaceDevice::{HidD_GetFeature, HidD_SetFeature},
+    Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+    Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+};
+
+type Report = [u8; 65];
+struct Features(HANDLE);
+impl Drop for Features {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+impl Features {
+    fn open(info: &DeviceInfo) -> Option<Self> {
+        let path: Vec<u16> = info
+            .path()
+            .to_str()
+            .ok()?
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let h = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        (h != INVALID_HANDLE_VALUE).then_some(h).map(Self)
+    }
+    fn send(&self, mut r: Report) -> Option<()> {
+        unsafe { HidD_SetFeature(self.0, r.as_mut_ptr().cast(), 65) }.then_some(())
+    }
+    fn get(&self, id: u8) -> Option<Report> {
+        let mut r = [0; 65];
+        r[0] = id;
+        unsafe { HidD_GetFeature(self.0, r.as_mut_ptr().cast(), 65) }.then_some(r)
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Table {
+    instance: Option<u8>,
+    stable: Option<u16>,
+    prefer: Option<u16>,
+    priority: bool,
+    scan: Option<[u8; 6]>,
+    models: Vec<(u16, String, String)>,
+    label: String,
+}
+impl Table {
+    fn children(&self, r: &[u8]) -> Option<Vec<(u8, u16)>> {
+        let [count, start, stride, max, _, _] = self.scan?;
+        let mut list = Vec::new();
+        for i in 0..(*r.get(count as usize)?).min(max) {
+            let pos = start as usize + i as usize * stride as usize;
+            let row = r.get(pos..pos + 3)?;
+            if row[0] != 0 {
+                list.push((i + 1, u16::from_be_bytes([row[1], row[2]])))
+            }
+        }
+        Some(list)
+    }
+    fn identify(&self, mut d: Device, pid: u16) -> Device {
+        if let Some(stable) = self.stable {
+            if stable != pid {
+                d.key.push_str(&format!(":{pid:04X}"))
+            }
+            if let Some((_, name, kind)) = self.models.iter().find(|t| t.0 == pid) {
+                d.name.clone_from(name);
+                d.kind.clone_from(kind)
+            } else {
+                d.name = format!("{} {pid:04X}", self.label)
+            }
+        }
+        d
+    }
+    fn read(&self, h: &Features, s: &Step, slot: u8, q: &[u8]) -> Option<Vec<u8>> {
+        let mut cmd = [0; 65];
+        cmd.get_mut(..q.len())?.copy_from_slice(q);
+        if let Some([_, _, _, _, addr, shift]) = self.scan {
+            *cmd.get_mut(addr as usize)? = slot.checked_shl(shift.into())?;
+        }
+        h.send(cmd)?;
+        for n in 0..s.reads.unwrap_or(s.attempts) {
+            thread::sleep(Duration::from_millis(s.delay.into()));
+            let Some(r) = h.get(cmd[0]) else {
+                if s.discard > 0 {
+                    continue;
+                }
+                return None;
+            };
+            if n >= s.discard
+                && s.accepts(&r)
+                && s.echo.iter().all(|&[a, b, n]| {
+                    cmd.get(a as usize..a as usize + n as usize)
+                        .is_some_and(|v| Some(v) == r.get(b as usize..b as usize + n as usize))
+                })
+            {
+                return Some(r.to_vec());
+            }
+        }
+        None
+    }
+}
+pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    let snap = engine::snapshot();
+    let mut ids = BTreeSet::new();
+    for c in api.device_list() {
+        let pair = (c.vendor_id(), c.product_id());
+        let key = engine::key(pair);
+        if let Some(table) = snap
+            .configs
+            .get(&key)
+            .and_then(|cfg| cfg.flows.first())
+            .and_then(|f| f.slot_table.as_ref())
+        {
+            ids.insert((!table.priority, pair));
+        }
+    }
+    let mut found = BTreeSet::new();
+    for (_, pair) in ids {
+        let cfg = engine::config(&engine::key(pair));
+        let Some(f) = cfg.flows.first() else { continue };
+        let Some(t) = &f.slot_table else { continue };
+        if t.prefer.is_some_and(|p| found.contains(&(pair.0, p))) {
+            continue;
+        }
+        let mut matches = api.device_list().filter(|d| {
+            (d.vendor_id(), d.product_id()) == pair
+                && !super::super::blocked(d)
+                && t.instance.is_none_or(|n| {
+                    d.interface_number() == i32::from(n)
+                        || d.path()
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                            .contains(&format!("mi_{n:02x}"))
+                })
+                && lengths(d).is_some_and(|(i, o, z)| f.accepts(api, d, [i, o, z]))
+        });
+        let Some(info) = matches.next() else { continue };
+        if matches.next().is_some() {
+            continue;
+        }
+        let Some(h) = Features::open(info) else {
+            continue;
+        };
+        let first = &f.steps[0];
+        let mut reply = None;
+        let slots = if t.scan.is_some() {
+            reply = t.read(&h, first, 0, &first.request);
+            let Some(slots) = reply.as_ref().and_then(|r| t.children(r)) else {
+                continue;
+            };
+            slots
+        } else {
+            vec![(0, pair.1)]
+        };
+        for (slot, child) in slots {
+            let result = f.execute(|s, q, a, accept| {
+                if a != 0 {
+                    return None;
+                }
+                let r = if std::ptr::eq(s, first) && t.scan.is_some() {
+                    reply.clone()?
+                } else {
+                    t.read(&h, s, slot, q)?
+                };
+                accept(&r).then_some(r)
+            });
+            if let Some(d) = result {
+                found.insert(pair);
+                if tx.send(t.identify(d, child).with_product(pair)).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn direct_and_paired_keys_and_dynamic_denominator() {
+        let mut r = [0; 65];
+        r[1] = 2;
+        r[3..5].copy_from_slice(&[7, 128]);
+        r[7..10].copy_from_slice(&[1, 3, 4]);
+        let read = |key: &str, data: &[u8]| {
+            let cfg = engine::config(key);
+            let f = &cfg.flows[0];
+            let t = f.slot_table.as_ref()?;
+            let mut slots = [0; 65];
+            slots[1] = 2;
+            slots[4] = 160;
+            slots[7..11].copy_from_slice(&[1, 1, 0, 70]);
+            if t.scan.is_some() {
+                assert_eq!(t.children(&slots)?, [(1, 70)])
+            }
+            let d = f.execute(|_, q, _, accept| {
+                let v = if q[4] == 160 { &slots[..] } else { data };
+                accept(v).then(|| v.to_vec())
+            })?;
+            Some(t.identify(d, 70))
+        };
+        let direct = read("260D:0046", &r).unwrap();
+        let radio = read("260D:0042", &r).unwrap();
+        assert_eq!(direct.key, radio.key);
+        assert_eq!(radio.percent, 75);
+        assert!(radio.charging);
+        r[8] = 5;
+        assert!(read("260D:1131", &r).is_none());
+        r[9] = 0;
+        assert_eq!(read("260D:1131", &r).unwrap().percent, 5);
+    }
+}

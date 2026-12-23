@@ -3,16 +3,16 @@ akg	src/hid/flow.rs	ported	N9 Hybrid 分片应答和电量事件
 akko	src/hid/flow.rs	ported	V9 Dash Pro 和 Dash V9 Ultra
 alienware	src/hid/flow.rs	ported	AW920H 直读或中断回复，异或校验
 astro	src/hid/flow.rs	ported	A20、A50 Gen 3 至 5、A50 X，含底座状态
-atk_mercury	src/hid/sound_pad/audio.rs	ported	Mercury I 与 M1 固件签名和电量字段校验
+atk_mercury	src/hid/flow.rs	ported	Mercury I 与 M1 固件签名和电量字段校验
 audeze	src/hid/flow.rs	ported	Maxwell 一二代有线及无线，过滤空包和开机零值
 aula_headset	src/hid/flow.rs	ported	A7Pro 产品名和电源状态
-barracuda_pro	src/hid/vendor/pa.rs	ported	Barracuda Pro 临时查询路由和充电标志
+barracuda_pro	src/hid/flow.rs	ported	Barracuda Pro 临时查询路由和充电标志
 beitong	src/hid/flow.rs	ported	KP20、KP40D、KP70
 coolermaster	src/hid/flow.rs	ported	MM712、MM731 及接收器
 corsair	src/hid/flow.rs	ported	VOID、Bragi 多设备接收器，Sabre V2 Pro 由键鼠模块处理
 eightbitdo	src/hid/flow.rs	ported	Ultimate、Retro 87 和 Pro 系列直读及接收器
 flydigi	src/hid/flow.rs	ported	Vader 5 Pro、Apex 5 和 6，校验型号和连接模式
-fractal	src/hid/sound_pad/audio.rs	ported	Scape 有线及无线，先检查接收器链路
+fractal	src/hid/flow.rs	ported	Scape 有线及无线，先检查接收器链路
 gamesir	src/hid/flow.rs	ported	Nova、Cyclone 2 和 3、G7 Pro 与 N3S
 gamesir_sapjoy	src/hid/flow.rs	ported	SAPJOY USB 和接收器，按设备标识去重
 gamesir_sapjoy_protocol	src/hid/flow.rs	ported	SAPJOY 报告号、长度及应答校验
@@ -27,14 +27,14 @@ logitech_g435_0acb	src/hid/sound_pad/g435.rs	ported	旧接收器需启用实验�
 logitech_g435_0adf	src/hid/sound_pad/g435.rs	ported	新接收器 PA 查询、电压曲线和会话关闭
 logitech_g435_jieli	src/hid/sound_pad/g435.rs	ported	蓝牙校准与音频活动估算，独立保存估算参数
 logitech_g735	src/hid/headsets.rs	ported	G735 无线接收器的功能索引与电量
-maono	src/hid/sound_pad/audio.rs	ported	PD200W 麦克风只读电量寄存器
+maono	src/hid/flow.rs	ported	PD200W 麦克风只读电量寄存器
 mchose_g3	src/hid/flow.rs	ported	G3 V2 电量和充电标志
 mchose_headset	src/hid/flow.rs	ported	V9 Pro 2 查询和通知帧
 mchose_v9pro	src/hid/flow.rs	ported	V9 Pro 的 BLK 电量、睡眠和断开状态
 mchose_v9turbo	src/hid/flow.rs	ported	V9 Turbo 及 Turbo+ 电源状态
-moondrop	src/hid/sound_pad/audio.rs	ported	GM01 Pro 控制报告描述符校验与有线充电
+moondrop	src/hid/flow.rs	ported	GM01 Pro 控制报告描述符校验与有线充电
 nzxt	src/hid/flow.rs	ported	Lift Elite 有线及无线
-plantronics	src/hid/sound_pad/audio.rs	ported	Poly 握手、应答地址及分档电量
+plantronics	src/hid/flow.rs	ported	Poly 握手、应答地址及分档电量
 playstation	src/hid/flow.rs	ported	DualShock 4、DualSense 与 Edge 的被动输入报告
 playstation_link	src/hid/sound_pad/sony.rs	ported	PULSE Explore 配对名称与左右耳分档电量
 razer	src/hid/vendor/razer.rs	ported	独立鼠标、键盘通道，HyperSpeed 共享接收器槽位与子设备
@@ -47,5 +47,5 @@ steelseries	src/hid/vendor.rs	ported	Arctis、Nova、GameBuds、Rival、Aerox �
 steelseries_elite	src/hid/vendor.rs	ported	Nova Elite 跨集合电量及电源事件，Omni 电池状态
 switch_pro	src/hid/flow.rs	ported	Switch Pro 完整模式被动输入报告
 turtlebeach	src/hid/flow.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
-vgn	src/hid/sound_pad/audio.rs	ported	ZHOU 接收器控制报告
+vgn	src/hid/flow.rs	ported	ZHOU 接收器控制报告
 xiberia	src/hid/flow.rs	ported	K03S Wireless 7.1 充电时不虚报百分比

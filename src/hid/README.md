@@ -34,9 +34,9 @@
 | 黑爵 AJAZZ / 狼蛛 AULA | AJ200 / AJ200P 鼠标，AK820 MAX、F87 Pro V2C、F99 MAX 及部分 F75 / F87 / F99 键盘，A7Pro 耳机 | [receivers.rs](receivers.rs) 在共用设备编号时额外校验报告布局。F99 MAX 和 A7Pro 要求匹配厂商设备名称。 |
 | 迈从 MCHOSE | 部分 A5 Pro / Pro Max、K7 V2 Ultra+ 鼠标及使用 41E4 接收器的键盘 | [receivers.rs](receivers.rs) 读取鼠标特征报告或带校验的状态帧。部分键盘充电时保持旧值，程序会隐藏这一阶段的非满电百分比。 |
 | 迈从 MCHOSE | G7 无线鼠标（2.4 GHz 接收器 `A8A5:2255`） | [shared.rs](shared.rs) 按产品名 `MCHOSE G7` 和接口 `if2 FF01:0010` 与共用编号的键盘区分。已用[社区回包](https://github.com/BigTiger12688/BatteryHub/issues/4)核对电量解析，充电状态和休眠唤醒待实机复测。 |
-| 达尔优 DAREU | A84、A980 Pro、EK75 Pro、A950 Wing、EM901X 及其对应的接收器 | [dareu.rs](dareu.rs) 按接口和报告长度区分 A84 和 Togran 多槽协议。 [receivers.rs](receivers.rs) A950 Wing 支持电压读取。EM901X 要求系统能唯一匹配同型号的输入和特征报告接口。 |
+| 达尔优 DAREU | A84、A980 Pro、EK75 Pro、A950 Wing、EM901X 及其对应的接收器 | [flow.rs](flow.rs) 按接口和报告长度区分 A84 和 Togran 多槽协议。 [receivers.rs](receivers.rs) A950 Wing 支持电压读取。EM901X 要求系统能唯一匹配同型号的输入和特征报告接口。 |
 | SteelSeries | Aerox 3/5/9、Prime、Rival、Arctis、Nova 系列及 GameBuds 的部分型号 | [vendor.rs](vendor.rs) 按接收器匹配，部分设备提供分档电量。 |
-| Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 分别读取 HyperSpeed 的键盘和鼠标槽位。[pa.rs](vendor/pa.rs) 仅在查询耳机时启用转发，读取结束时关闭。 |
+| Razer | 部分 Viper、BlackWidow、BlackShark、Barracuda、Nari 等 | [razer.rs](vendor/razer.rs) 分别读取 HyperSpeed 的键盘和鼠标槽位。[flow.rs](flow.rs) 仅在查询耳机时启用转发，读取结束时关闭。 |
 | HyperX | Cloud II / III、III S、Stinger Core、Flight、Alpha、Pulsefire Haste、Dart 等的部分版本 | [flow.rs](flow.rs) 区分 HP 和 Kingston 型号。0951:1718 先在同一控制通道预读，03F0:0D93 首次识别后等待 15 秒再开始查询，连续失败时延长间隔。 |
 | Corsair | 部分 VOID 耳机和使用 Bragi 协议的 Slipstream 接收器 | [flow.rs](flow.rs) 可分开读取接收器中的多个子设备。 |
 | Jabra | 部分 Evolve 耳机和 Link 接收器，VID 0B0E | [jabra_jbl.rs](vendor/jabra_jbl.rs) 在 FF00 厂商接口区分 USB 本机和接收器后的耳机。排除 DECT 基站。 |
@@ -49,7 +49,7 @@
 | Logitech G435 | 046D:0ACB、046D:0ADF、4C4A:4155 | [g435.rs](sound_pad/g435.rs) 前两种使用电压估算，后者根据蓝牙校准和音频时长估算。0ACB 必须开启实验性查询，检查到音频活动时暂缓读取。查询本身可能短暂中断音频和麦克风。 |
 | Sony PULSE、ASTRO | PULSE Explore、3D、Gold、Platinum，A20、A50 各代 | [sony.rs](sound_pad/sony.rs) 监听状态，PULSE Explore 分开显示两耳电量。[flow.rs](flow.rs) 支持多种底座。 |
 | AKG、Alienware、Audeze、ENDORFY、Turtle Beach | N9 Hybrid、AW920H、Maxwell、Viro Wireless、Stealth 700 Gen 3 | [flow.rs](flow.rs) 使用原生 USB 控制报告并重组分片。 |
-| 其他耳机与麦克风 | AULA、MCHOSE、XIBERIA、ATK、VGN、Poly、MAONO、Fractal、ROCCAT、MOONDROP 等 | [flow.rs](flow.rs) 和 [audio.rs](sound_pad/audio.rs) 校验产品、报告与应答。个别型号只能显示充电状态或分档电量。 |
+| 其他耳机与麦克风 | AULA、MCHOSE、XIBERIA、ATK、VGN、Poly、MAONO、Fractal、ROCCAT、MOONDROP 等 | [flow.rs](flow.rs) 和 [flow.rs](flow.rs) 校验产品、报告与应答。个别型号只能显示充电状态或分档电量。 |
 
 ## 键鼠协议与实验性识别
 

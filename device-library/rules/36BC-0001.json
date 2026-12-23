@@ -3,6 +3,57 @@
   "id": "36BC:0001",
   "name": "SoundPad · 36BC:0001",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "fractal:scape",
+        "name": "Fractal Scape",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,17,33],
+            "min": 24,
+            "timeout": 1000,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,17,17,255],
+              [0,2,33,33,255]
+            ],
+            "abort": [],
+            "require": [
+              [0,4,1,1,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [2,241,33],
+            "min": 24,
+            "timeout": 1000,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,241,241,255],
+              [0,2,33,33,255]
+            ],
+            "abort": []
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,15],
+            "charging": [
+              [1,23,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,24,65535],
+          [1,4,65535]
+        ],
+        "wired": false
+      }
+    ]
   }
 }

@@ -6,8 +6,14 @@ use std::{thread, time::Duration};
 
 #[path = "flow_bus.rs"]
 pub(super) mod bus;
+#[path = "flow_packets.rs"]
+mod packets;
 #[path = "flow_control.rs"]
 mod pipes;
+#[path = "flow_sessions.rs"]
+pub(super) mod sessions;
+#[path = "flow_slots.rs"]
+pub(super) mod slots;
 type Condition = [u16; 5]; // report, offset, min, max, mask
 type Replies = Vec<Vec<u8>>;
 fn matches(replies: &[Vec<u8>], tests: &[Condition]) -> bool {
@@ -36,6 +42,8 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    SetOutput,
+    Slots,
     Pipe,
     Property,
     Control,
@@ -63,6 +71,36 @@ pub(super) struct Step {
     sequence_min: u16,
     #[serde(default)]
     vendor_at: Option<u16>,
+    #[serde(default)]
+    reads: Option<u8>,
+    #[serde(default)]
+    packets: Option<packets::Packets>,
+    #[serde(default)]
+    status: Option<[u8; 3]>,
+    #[serde(default)]
+    seed: Option<u16>,
+    #[serde(default)]
+    require: Vec<Condition>,
+    #[serde(default)]
+    record: Option<[u8; 4]>,
+    #[serde(default)]
+    defer: Vec<Condition>,
+    #[serde(default)]
+    renew_sequence: bool,
+    #[serde(default)]
+    first_reject: Vec<Condition>,
+    #[serde(default)]
+    discard: u8,
+    #[serde(default)]
+    size_byte: Option<[u8; 2]>,
+    #[serde(default)]
+    fill_feature: Option<u8>,
+    #[serde(default)]
+    accept_any: Vec<Vec<Condition>>,
+    #[serde(default)]
+    also_accept: Option<(u16, Vec<Condition>)>,
+    #[serde(default)]
+    sleep_frames: Vec<Vec<Condition>>,
     #[serde(default)]
     confirm: Option<(Vec<Condition>, Vec<u16>, u16, bool)>,
     #[serde(default)]
@@ -194,6 +232,7 @@ impl Step {
                 .fragments
                 .as_ref()
                 .is_none_or(|f| self.op == Op::Output && f.valid())
+            && self.reads.is_none_or(|v| v > self.discard && v <= 64)
             && self.size <= 1024
             && self.min <= 1024
             && self.confirm.as_ref().is_none_or(|(tests, delays, ms, _)| {
@@ -251,7 +290,18 @@ impl Step {
         if let Some([pos, base, mask]) = self.sequence {
             use std::sync::atomic::{AtomicU16, Ordering};
             static COUNTER: AtomicU16 = AtomicU16::new(1);
-            let value = base | (COUNTER.fetch_add(1, Ordering::Relaxed) & mask);
+            let next = if let Some(seed) = self.seed {
+                static IDS: std::sync::Mutex<std::collections::BTreeMap<u16, u16>> =
+                    std::sync::Mutex::new(std::collections::BTreeMap::new());
+                let mut ids = IDS.lock().ok()?;
+                let v = ids.entry(seed).or_insert(seed);
+                let prev = *v;
+                *v = v.wrapping_add(1);
+                prev
+            } else {
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            };
+            let value = base | (next & mask);
             let value = value.max(self.nonzero as u16).max(self.sequence_min);
             let width = if base | mask > 255 { 2 } else { 1 };
             q.get_mut(pos as usize..pos as usize + width)?
@@ -277,7 +327,9 @@ impl Step {
         Some(q)
     }
     fn accepts(&self, r: &[u8]) -> bool {
-        if r.len() < usize::from(self.min) || (self.exact && r.len() != usize::from(self.min)) {
+        if self.record.is_none() && r.len() < usize::from(self.min)
+            || (self.exact && r.len() != usize::from(self.min))
+        {
             return false;
         }
         if self.nonzero_from.is_some_and(|i| {
@@ -329,7 +381,8 @@ impl Step {
                     .is_some_and(|v| (lo..=hi).contains(&(u16::from(*v) & m)))
             })
         };
-        !self.reject_any.iter().any(|v| test(v))
+        (self.accept_any.is_empty() || self.accept_any.iter().any(|v| test(v)))
+            && !self.reject_any.iter().any(|v| test(v))
             && test(&self.accept)
             && (self.reject.is_empty() || !test(&self.reject))
             && self.sum.is_none_or(|[a, b, to]| {
@@ -372,6 +425,14 @@ impl Step {
             None => r,
         }
         .to_vec();
+        if let Some([pos, start, stride, key]) = self.record {
+            let Some(row) = Self::record(&v, pos as usize, start as usize, stride as usize, key)
+            else {
+                return vec![];
+            };
+            v.truncate(start as usize);
+            v.extend(row);
+        }
         if let Some([pos, extra]) = self.truncate
             && let Some(n) = v.get(pos as usize)
         {
@@ -385,6 +446,24 @@ impl Step {
             }
         }
         v
+    }
+    fn record(r: &[u8], pos: usize, start: usize, stride: usize, key: u8) -> Option<Vec<u8>> {
+        let end = usize::from(*r.get(pos)?).checked_sub(2)?;
+        if end < start + stride || stride < 4 {
+            return None;
+        }
+        let body = r.get(..end)?;
+        let check = body
+            .iter()
+            .fold(0u16, |a, b| a.wrapping_sub(u16::from(*b)))
+            .to_le_bytes();
+        if r.get(end..end + 2)? != check || !(end - start).is_multiple_of(stride) {
+            return None;
+        }
+        let row = body[start..]
+            .chunks_exact(stride)
+            .find(|r| r[..2] == [key, 0])?;
+        (row[3] == 0).then(|| row.to_vec())
     }
     fn transfer(
         &self,
@@ -472,6 +551,8 @@ pub(super) struct Field {
     levels: Vec<u8>,
     #[serde(default)]
     word: bool,
+    #[serde(default)]
+    invert: bool,
     from: [u16; 2],
     #[serde(default = "all")]
     mask: u8,
@@ -481,6 +562,10 @@ pub(super) struct Field {
     scale: u8,
     #[serde(default = "one")]
     divide: u8,
+    #[serde(default)]
+    divisor: Option<[u16; 2]>,
+    #[serde(default)]
+    subtract_one: bool,
     #[serde(default)]
     offline: bool,
     #[serde(default)]
@@ -551,7 +636,8 @@ impl Field {
                 .is_empty()
                 .then(|| (Reading::new(0, false).unwrap(), String::new()));
         }
-        let v = (frame.get(i as usize)? & self.mask) >> self.shift;
+        let v = ((frame.get(i as usize)? ^ if self.invert { 255 } else { 0 }) & self.mask)
+            >> self.shift;
         let raw = if self.levels.is_empty() {
             v
         } else {
@@ -563,7 +649,19 @@ impl Field {
             u16::from(raw)
         };
         let mut pct = i32::from(raw) * i32::from(self.scale) + i32::from(self.add);
-        pct /= i32::from(self.divide);
+        let div = if let Some([slot, pos]) = self.divisor {
+            *slots.get(slot as usize)?.get(pos as usize)?
+        } else {
+            0
+        };
+        let divisor = if self.subtract_one {
+            div.checked_sub(1).filter(|v| *v != 0)?
+        } else if div > 0 {
+            div
+        } else {
+            self.divide
+        };
+        pct /= i32::from(divisor);
         if self.clamp {
             pct = pct.clamp(0, 100)
         }
@@ -626,6 +724,30 @@ pub(super) struct Flow {
     #[serde(default)]
     listen: bool,
     #[serde(default)]
+    symbols: Option<[u16; 10]>,
+    #[serde(default)]
+    pooled: Option<[u16; 2]>,
+    #[serde(default)]
+    drain: Option<[u16; 2]>,
+    #[serde(default)]
+    exclude_name: Option<String>,
+    #[serde(default)]
+    listen_ms: Option<u16>,
+    #[serde(default)]
+    name_if: Option<[String; 2]>,
+    #[serde(default)]
+    adaptive: bool,
+    #[serde(default)]
+    equal_io: Vec<u16>,
+    #[serde(default)]
+    models16: Vec<(u16, String)>,
+    #[serde(default)]
+    prefer: Option<String>,
+    #[serde(default)]
+    identify: Option<[u16; 4]>,
+    #[serde(default)]
+    cleanup: bool,
+    #[serde(default)]
     power_peer: Option<[u16; 2]>,
     #[serde(default)]
     full_text: Option<[String; 2]>,
@@ -684,9 +806,19 @@ pub(super) struct Flow {
     #[serde(default)]
     hide_charging: bool,
     #[serde(default)]
+    detail_scale: Option<[u16; 3]>,
+    #[serde(default)]
+    descriptor: Option<[u16; 3]>,
+    #[serde(default)]
+    release: Option<u16>,
+    #[serde(default)]
+    path_contains: Option<String>,
+    #[serde(default)]
     deadline_ms: Option<u16>,
     #[serde(default)]
     interval: Option<u16>,
+    #[serde(default)]
+    min_interval: u16,
     #[serde(default)]
     identity_from: Option<u16>,
     #[serde(default)]
@@ -701,6 +833,8 @@ pub(super) struct Flow {
     busy_detail: Option<String>,
     #[serde(default)]
     bus: Option<bus::Bus>,
+    #[serde(default)]
+    slot_table: Option<slots::Table>,
     steps: Vec<Step>,
     fields: Vec<Field>,
 }
@@ -712,6 +846,7 @@ impl Flow {
                 || self.steps.iter().all(|s| s.op != Op::Property),
                 |b| b.valid(&self.steps),
             )
+            && self.interval.unwrap_or_default() >= self.min_interval
             && self.interval.is_none_or(|v| (1..=3600).contains(&v))
             && self.deadline_ms.is_none_or(|ms| (1..=5000).contains(&ms))
             && self.identity_from.is_none_or(|i| (i as usize) < n)
@@ -747,6 +882,9 @@ impl Flow {
             {
                 restore(req, base_req)
             }
+            if s.reads.is_some() && b.reads.is_some() {
+                s.reads = b.reads;
+            }
             s.retry_delay = b.retry_delay;
             s.timeout = b.timeout;
             s.delay = b.delay;
@@ -781,7 +919,13 @@ impl Flow {
             .map(|[_, value]| value.as_str())
     }
     fn accepts(&self, api: &HidApi, info: &DeviceInfo, sizes: [u16; 3]) -> bool {
-        if !self.aliases.is_empty() && self.alias(&super::product(info, "")).is_none()
+        if self
+            .exclude_name
+            .as_ref()
+            .is_some_and(|v| super::product(info, "").to_ascii_lowercase().contains(v))
+            || !self.equal_io.is_empty()
+                && (sizes[0] != sizes[1] || !self.equal_io.contains(&sizes[0]))
+            || !self.aliases.is_empty() && self.alias(&super::product(info, "")).is_none()
             || !self.pages.is_empty() && !self.pages.contains(&info.usage_page())
             || self
                 .require_name
@@ -798,6 +942,17 @@ impl Flow {
                 .sizes
                 .iter()
                 .all(|&[i, a, b]| (a..=b).contains(&sizes[i as usize]))
+        {
+            return false;
+        }
+        if self.release.is_some_and(|v| v != info.release_number())
+            || self.path_contains.as_ref().is_some_and(|s| {
+                !info
+                    .path()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains(s)
+            })
         {
             return false;
         }
@@ -904,6 +1059,7 @@ impl Flow {
             let accept = |raw: &[u8]| {
                 let transformed;
                 let r = if step.truncate.is_some()
+                    || step.record.is_some()
                     || step.strip_id.is_some()
                     || step.high_nibbles.is_some()
                 {
@@ -963,6 +1119,7 @@ impl Flow {
                 r?
             };
             let r = if step.truncate.is_some()
+                || step.record.is_some()
                 || step.strip_id.is_some()
                 || step.high_nibbles.is_some()
             {
@@ -974,6 +1131,9 @@ impl Flow {
                 return None;
             }
             if !step.abort.is_empty() && matches(std::slice::from_ref(&r), &step.abort) {
+                return None;
+            }
+            if !matches(std::slice::from_ref(&r), &step.require) {
                 return None;
             }
             slots.push(r);
@@ -1073,6 +1233,13 @@ impl Flow {
                 });
             }
         }
+        if let Some([slot, offset, max]) = self.detail_scale {
+            let value = u16::from(*slots.get(slot as usize)?.get(offset as usize)?).min(max);
+            d.detail = format!("{} mV · {value}/{max}", d.millivolts);
+            if d.charging {
+                d.level = "Charging".into()
+            }
+        }
         if d.full
             && let Some([level, detail]) = &self.full_text
         {
@@ -1140,13 +1307,42 @@ fn control(info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
 }
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<Device> {
     let (i, o, f) = lengths(info)?;
-    let flow = flows
-        .iter()
-        .find(|v| v.bus.is_none() && !v.external() && v.accepts(api, info, [i, o, f]))?;
-    if flow
-        .interval
-        .is_some_and(|n| !super::boards::due(info, n.into()))
-    {
+    let mut adjusted;
+    let flows = if flows.iter().any(|flow| flow.key.ends_with(":*")) {
+        adjusted = flows.to_vec();
+        for flow in &mut adjusted {
+            if flow.key.ends_with(":*") {
+                flow.key.pop();
+                flow.key.push_str(&format!("{:04X}", info.product_id()));
+            }
+            for step in &mut flow.steps {
+                if let Some((pid, cond)) = &step.also_accept
+                    && *pid == info.product_id()
+                {
+                    step.accept_any.push(cond.clone())
+                }
+            }
+        }
+        &adjusted[..]
+    } else {
+        flows
+    };
+    let flow = flows.iter().find(|v| {
+        v.slot_table.is_none()
+            && v.bus.is_none()
+            && !v.external()
+            && v.accepts(api, info, [i, o, f])
+    })?;
+    if flow.adaptive {
+        return sessions::select(api, info, flows, [i, o, f]);
+    }
+    if flow.interval.is_some_and(|n| {
+        if flow.min_interval > 0 {
+            !super::boards::due_key(engine::key((info.vendor_id(), info.product_id())), n.into())
+        } else {
+            !super::boards::due(info, n.into())
+        }
+    }) {
         return None;
     }
     if let Some(sec) = flow.backoff {
@@ -1214,16 +1410,61 @@ impl Drop for RouteGuard<'_> {
         self.release()
     }
 }
+// Inspect HID short items, ignoring payload bytes that just happen to look
+// like Report ID, Input or Output items. Fail closed on malformed descriptors.
+fn input_output_descriptor(report: u8, mut data: &[u8]) -> bool {
+    let (mut id, mut input, mut output) = (0, false, false);
+    while let Some((&item, rest)) = data.split_first() {
+        if item == 0xfe {
+            return false;
+        }
+        let n = [0, 1, 2, 4][usize::from(item & 3)];
+        if n > rest.len() {
+            return false;
+        }
+        match item {
+            0x85 => id = rest[0],
+            0x81..=0x83 if id == report => input = true,
+            0x91..=0x93 if id == report => output = true,
+            _ => {}
+        }
+        data = &rest[n..];
+    }
+    input && output
+}
+
 fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
+    if let Some(options) = flow.pooled {
+        let mut d = sessions::pooled(api, info, flow, options)?;
+        if flow.product_name {
+            d.name = super::product(info, &d.name)
+        }
+        return Some(d);
+    }
     if flow.listen {
+        let mut symbols = sessions::Symbols::default();
         let key = engine::key((info.vendor_id(), info.product_id()));
-        let mut d = super::events::sample(api, info, flow.steps[0].timeout.into(), move |r| {
-            let cfg = engine::config(&key);
-            cfg.flows
-                .iter()
-                .find(|f| f.listen)?
-                .execute(|_, _, _, accept| accept(r).then(|| r.to_vec()))
-        })?;
+        let index = engine::config(&key).flows.iter().position(|v| v == flow)?;
+        let mut d = super::events::sample(
+            api,
+            info,
+            flow.listen_ms.unwrap_or(flow.steps[0].timeout).into(),
+            move |r| {
+                let cfg = engine::config(&key);
+                let selected = cfg.flows.get(index).filter(|f| f.listen)?;
+                let data;
+                let frame = if let Some(format) = selected.symbols {
+                    data = symbols.consume(format, r)?;
+                    &data[..]
+                } else {
+                    r
+                };
+                selected.execute(|_, _, _, accept| accept(frame).then(|| frame.to_vec()))
+            },
+        )?;
+        if flow.product_name {
+            d.name = super::product(info, &d.name)
+        }
         if let Some([v, p]) = flow.power_peer {
             d.charging = api
                 .device_list()
@@ -1236,6 +1477,24 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
     }
     if flow.steps[0].op == Op::Control {
         return control(info, flow, f);
+    }
+    if let Some([_, min_in, min_out]) = flow.descriptor
+        && (lengths(info)?.0 < min_in || o < min_out)
+    {
+        return (!info
+            .path()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("&col"))
+        .then(|| Device {
+            key: flow.key.clone(),
+            name: flow.name.clone(),
+            kind: flow.kind.clone(),
+            via: super::CABLE.into(),
+            charging: true,
+            grace_sec: 1800,
+            ..Device::default()
+        });
     }
     let dev = match info.open_device(api) {
         Ok(d) => d,
@@ -1252,6 +1511,16 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
             });
         }
     };
+    if flow.steps.iter().any(|s| s.packets.is_some()) {
+        return packets::run(api, info, flow, &dev);
+    }
+    if let Some([report, _, _]) = flow.descriptor {
+        let mut desc = [0; 4096];
+        let n = dev.get_report_descriptor(&mut desc).ok()?;
+        if !input_output_descriptor(report.try_into().ok()?, &desc[..n]) {
+            return None;
+        }
+    }
     let sibling = flow
         .steps
         .iter()
@@ -1287,6 +1556,8 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
     let end = flow
         .deadline_ms
         .map(|ms| std::time::Instant::now() + Duration::from_millis(ms.into()));
+    let mut deferred = None;
+    let mut asleep = false;
     let mut d = flow
         .execute(|step, q, a, accept| {
             if let Some((negative, delays, short, missing_ok)) = &step.confirm {
@@ -1323,8 +1594,73 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
                     thread::sleep(Duration::from_millis(step.enter_delay.into()));
                 }
             }
+            if let Some([at, busy, success]) = step.status {
+                let mut send = true;
+                for _ in 0..step.reads? {
+                    if send {
+                        dev.send_feature_report(q).ok()?
+                    }
+                    thread::sleep(Duration::from_millis(step.delay.into()));
+                    let mut r = vec![0; usize::from(step.size)];
+                    *r.first_mut()? = q[0];
+                    let len = dev.get_feature_report(&mut r).ok()?;
+                    r.truncate(len);
+                    send = true;
+                    if accept(&r) {
+                        let value = *r.get(at as usize)?;
+                        if value == success {
+                            return Some(r);
+                        }
+                        if value != busy {
+                            return None;
+                        }
+                        send = false
+                    }
+                }
+                return None;
+            }
+            if let Some(reads) = step.reads {
+                if f > 1024 || f == 0 {
+                    return None;
+                }
+                dev.send_feature_report(q).ok()?;
+                for _ in 0..reads {
+                    thread::sleep(Duration::from_millis(step.delay.into()));
+                    let mut r = vec![0; f.into()];
+                    r[0] = q[0];
+                    let len = dev.get_feature_report(&mut r).ok()?;
+                    r.truncate(len);
+                    if accept(&r) {
+                        return Some(r);
+                    }
+                    if r.len() >= usize::from(step.min)
+                        && !step.defer.is_empty()
+                        && matches(std::slice::from_ref(&r), &step.defer)
+                    {
+                        deferred = Some(r)
+                    }
+                }
+                if a + 1 == step.attempts {
+                    return deferred.take();
+                }
+                return None;
+            }
+            let revised;
+            let q = if step.renew_sequence && a > 0 {
+                revised = step.build(&[])?;
+                revised.as_slice()
+            } else {
+                q
+            };
             let mut padded;
-            let q = if step.pad_output {
+            let q = if let Some(fill) = step.fill_feature {
+                if usize::from(f) < q.len() || f > 1024 {
+                    return None;
+                }
+                padded = q.to_vec();
+                padded.resize(f.into(), fill);
+                padded.as_slice()
+            } else if step.pad_output {
                 if usize::from(o) < q.len() || o > 1024 {
                     return None;
                 }
@@ -1336,6 +1672,10 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
             };
             if a > 0 && step.retry_delay > 0 {
                 thread::sleep(Duration::from_millis(step.retry_delay.into()));
+            }
+            if step.op == Op::SetOutput {
+                super::sound_pad::Control::open(api, info)?.output(q)?;
+                return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
             }
             if step.send_on.is_some() {
                 sender.as_ref()?.send_feature_report(q).ok()?;
@@ -1352,8 +1692,22 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
                 read_until(rx, step.timeout.into(), |r| b.feed(&mut data, r));
                 return accept(&data).then_some(data);
             }
+            if !step.sleep_frames.is_empty() {
+                let resp = step.transfer(&dev, q, f, a, |_| true)?;
+                if accept(&resp) {
+                    return Some(resp);
+                }
+                asleep |= step
+                    .sleep_frames
+                    .iter()
+                    .any(|tests| matches(std::slice::from_ref(&resp), tests));
+                return None;
+            }
             step.transfer(&dev, q, f, a, |r| {
                 accept(r)
+                    && (a > 0
+                        || step.first_reject.is_empty()
+                        || !matches(&[r.to_vec()], &step.first_reject))
                     && step.vendor_at.is_none_or(|n| {
                         r.get(n as usize..n as usize + 2)
                             == Some(info.vendor_id().to_le_bytes().as_slice())
@@ -1364,7 +1718,7 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
             })
         })
         .or_else(|| {
-            flow.sleep_on_timeout.then(|| Device {
+            (asleep || flow.sleep_on_timeout).then(|| Device {
                 key: flow.key.clone(),
                 name: flow.name.clone(),
                 kind: flow.kind.clone(),
@@ -1382,6 +1736,11 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
     }
     if flow.product_name {
         d.name = super::product(info, &d.name)
+    }
+    if let Some([part, value]) = &flow.name_if
+        && super::product(info, "").to_ascii_lowercase().contains(part)
+    {
+        d.name.clone_from(value)
     }
     if flow.path {
         d.key.push_str(&super::opaque(info.path().to_bytes()))
@@ -1953,6 +2312,47 @@ mod tests {
                 .full
         );
         assert!(replay(&route("36F9:AA20", 0), &[&[85, 18, 3, 0, 1, 96]]).is_none());
+    }
+    #[test]
+    fn inverted_levels_and_foreign_receiver_filters() {
+        let mut r = [
+            18, 249, !0x37, !0x38, !0x16, !0x40, 0, 0, 0, 0, !9, !65, 255,
+        ];
+        assert!(replay(&route("5253:*", 0), &[&r]).is_none());
+        assert_eq!(replay(&route("3837:1001", 0), &[&r]).unwrap().percent, 65);
+        r[0] = 17;
+        assert!(replay(&route("0BDA:4762", 0), &[&r]).is_none());
+        r[2..6].copy_from_slice(&[!0xDA, !0x0B, !0x62, !0x47]);
+        assert_eq!(replay(&route("0BDA:4762", 0), &[&r]).unwrap().percent, 65);
+    }
+    #[test]
+    fn registered_status_and_relative_scale() {
+        let mut r = [196, 15, 0, 0, 4, 65, 0, 3, 0, 66, 0, 78, 0, 0, 0];
+        let sum = r[..13]
+            .iter()
+            .fold(0u16, |a, b| a.wrapping_sub(u16::from(*b)));
+        r[13..].copy_from_slice(&sum.to_le_bytes());
+        let f = route("352F:040E", 0);
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, 78);
+        r[8] = 2;
+        assert!(replay(&f, &[&r]).is_none());
+        let f = route("047F:02E6", 0);
+        let mut r = vec![7, 1, 1, 16, 0, 2, 0, 0, 3, 10, 26, 3, 5, 1];
+        let level = |r: Vec<u8>| f.fields[0].value(&[vec![], vec![], vec![], r]).map(|v| v.0);
+        assert_eq!(level(r.clone()), Reading::new(75, true));
+        r[11] = 5;
+        assert!(level(r).is_none());
+        let f = route("1E7D:3A3F", 0);
+        let mut r = [138, 131, 6, 2, 3, 0, 160, 15, 0, 0, 0];
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, 92);
+        r[10] = 1;
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, -1);
+        assert!(!input_output_descriptor(
+            75,
+            &[133, 75, 129, 0, 133, 69, 145, 0]
+        ));
+        assert!(input_output_descriptor(75, &[133, 75, 129, 0, 145, 0]));
+        assert!(!input_output_descriptor(75, &[133]));
     }
     #[test]
     fn steps_echo_and_sleep() {

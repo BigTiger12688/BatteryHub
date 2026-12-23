@@ -3,6 +3,44 @@
   "id": "3710:5405",
   "name": "Gaming · 3710:5405",
   "config": {
-    "icon": "gamepad"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "pulsar:pro",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 1,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,180],
+            "min": 7,
+            "timeout": 1000,
+            "accept": [
+              [0,0,180,180,255],
+              [0,5,64,64,255],
+              [0,6,0,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "charging": [
+              [0,6,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "productName": true,
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "pooled": [0,0],
+        "drain": [32,1]
+      }
+    ]
   }
 }

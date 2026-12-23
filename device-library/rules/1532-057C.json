@@ -3,6 +3,79 @@
   "id": "1532:057C",
   "name": "Razer BlackShark V3 X",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "razer:057d",
+        "name": "Razer BlackShark V3 X",
+        "kind": "headset",
+        "page": null,
+        "usages": [],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [7,0,0,0,0,0,2,7,128,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 64,
+            "timeout": 700,
+            "accept": [
+              [0,1,1,5,255]
+            ],
+            "sequence": [2,0,255],
+            "seed": 65,
+            "requestXor": [3,62,62],
+            "echo": [
+              [0,0,1],
+              [2,2,7]
+            ],
+            "sum": [3,61,62],
+            "xor": true,
+            "reads": 4,
+            "size": 64,
+            "delay": 60,
+            "status": [1,1,2],
+            "optional": false
+          },
+          {
+            "op": "feature",
+            "request": [7,0,0,0,0,0,2,7,132,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 64,
+            "timeout": 700,
+            "accept": [
+              [0,1,1,5,255]
+            ],
+            "sequence": [2,0,255],
+            "seed": 65,
+            "requestXor": [3,62,62],
+            "echo": [
+              [0,0,1],
+              [2,2,7]
+            ],
+            "sum": [3,61,62],
+            "xor": true,
+            "reads": 4,
+            "size": 64,
+            "delay": 60,
+            "status": [1,1,2],
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,10],
+            "charging": [
+              [1,10,1,1,255]
+            ]
+          }
+        ],
+        "interface": 0,
+        "sizes": [
+          [2,64,64]
+        ],
+        "grace": 360,
+        "wired": true,
+        "interval": 300,
+        "minInterval": 300
+      }
+    ]
   }
 }

@@ -1,7 +1,7 @@
 //! Receiver-specific battery requests derived from the upstream SteelSeries and
 //! Razer drivers. Validating the HID interface is as important as the product ID.
 mod jabra_jbl;
-mod pa;
+
 mod razer;
 mod rog;
 use super::lengths;
@@ -157,9 +157,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     }
     if matches!(vid, 0x0b0e | 0x0ecb) {
         return jabra_jbl::poll(api, info, usage);
-    }
-    if vid == 0x1532 {
-        return razer::poll(api, info, usage);
     }
     if (vid, pid) != (0x1038, 0x2244) {
         return None;

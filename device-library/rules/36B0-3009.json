@@ -3,6 +3,90 @@
   "id": "36B0:3009",
   "name": "Board · 36B0:3009",
   "config": {
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "via:36B0:3009",
+        "name": "WAVE 75",
+        "kind": "keyboard",
+        "page": 65376,
+        "usages": [97],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,170,16,0,0,24],
+            "min": 9,
+            "timeout": 600,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,16,16,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,7,85,85,255]
+            ],
+            "attempts": 2,
+            "sizeByte": [5,9]
+          },
+          {
+            "op": "output",
+            "request": [0,170,48,0,0,24],
+            "min": 9,
+            "timeout": 600,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,48,48,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,7,85,85,255]
+            ],
+            "attempts": 1
+          },
+          {
+            "op": "output",
+            "request": [0,170,17,0,0,24],
+            "min": 9,
+            "timeout": 600,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,17,17,255],
+              [0,2,0,0,255],
+              [0,3,0,0,255],
+              [0,7,85,85,255]
+            ],
+            "attempts": 1,
+            "sizeByte": [5,9]
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,8]
+          }
+        ],
+        "adaptive": true,
+        "models16": [
+          [
+            12297,
+            "WAVE 75"
+          ],
+          [
+            12292,
+            "Aurora 80"
+          ],
+          [
+            12331,
+            "PMO P75"
+          ],
+          [
+            12306,
+            "PMO 80"
+          ]
+        ],
+        "productName": false,
+        "wired": true,
+        "interface": 1,
+        "equalIo": [33,65],
+        "cleanup": true
+      }
+    ]
   }
 }

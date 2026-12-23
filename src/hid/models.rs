@@ -389,7 +389,7 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
 // These are driver entry points, not proof that a collection can be read.
 pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
     use super::{
-        boards, dareu, flow, gaming, keychron, logitech, mice, rapoo, receivers, scheduled, shared,
+        boards, flow, gaming, keychron, logitech, mice, rapoo, receivers, scheduled, shared,
         sound_pad, special, vendor, vgn,
     };
     let targets = [
@@ -413,7 +413,7 @@ pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
         ("Gaming", gaming::matched(v, p)),
         ("Special", special::matched(v, p)),
         ("Rapoo", rapoo::matched(v, p)),
-        ("Dareu", dareu::matched(v, p)),
+        ("Dareu", flow::adapter(v, p, "Dareu")),
         ("Scheduled", scheduled::reserved(v, p)),
     ];
     targets

@@ -1,9 +1,7 @@
 //! Receivers with a single model-specific status page. Model selection is by
 //! the pair of vendor and product IDs. Each reader additionally checks the
 //! interface or usage and report sizes before issuing a battery command.
-use super::{
-    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until, vgn,
-};
+use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, query, read_until, vgn};
 use std::{
     collections::BTreeMap,
     sync::Mutex,
@@ -16,7 +14,6 @@ use std::{
 enum Dialect {
     Fnatic,
     Darkrim,
-    Mchose,
     Finalmouse,
     ZowieCw,
     ZowieDw,
@@ -33,10 +30,6 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
     let (dialect, name, rx) = match (vid, pid) {
         (0x2F0E, 0x203 | 0x204) => (Fnatic, "FNATIC BOLT", 0x203),
         (0x3654, 0x6901) => (Darkrim, "DARKRIM SHADOW", pid),
-        (0x3837, 0x1001 | 0x1009..=0x100C | 0x1012) | (0x5253, 1..=0xfffe) => {
-            (Mchose, "MCHOSE mouse", pid)
-        }
-        (0x0BDA, 0x4762) => (Mchose, "MCHOSE A5 Ultra", pid),
         (0x361D, 0x100) => (Finalmouse, "Finalmouse UltralightX", pid),
         (0x361D, 0x300 | 0x301) => (Finalmouse, "Finalmouse Starlight X", pid),
         (0x04A5, 0x8005 | 0x8006) => (ZowieCw, "ZOWIE EC-CW", 0x8006),
@@ -49,7 +42,13 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
     Some(Model { dialect, name, rx })
 }
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    model(vid, pid).is_some() || super::flow::adapter(vid, pid, "Special")
+    model(vid, pid).is_some()
+        || super::flow::adapter(vid, pid, "Special")
+        || ((1..=65534).contains(&pid)
+            && super::engine::snapshot()
+                .adapters
+                .get(&format!("{vid:04X}:*"))
+                .is_some_and(|v| v.adapter == "Special"))
 }
 
 pub(super) fn feature(d: &HidDevice, len: usize, req: &[u8], wait: u64) -> Option<Vec<u8>> {
@@ -140,61 +139,6 @@ fn darkrim(d: &HidDevice) -> Option<Reading> {
     let crc = crc16(&req[1..12]);
     req[12..].copy_from_slice(&crc.to_be_bytes());
     query(d, &req, 800, |r| darkrim_decode(r, seq))
-}
-
-fn m_status(r: &[u8], id: u8, vid: u16, pid: u16) -> Option<(Reading, bool)> {
-    if r.len() < 13 || !r.starts_with(&[id, 0xF9]) {
-        return None;
-    }
-    let paired = !u16::from_le_bytes([r[2], r[3]]);
-    let model = !u16::from_le_bytes([r[4], r[5]]);
-    let pct = !r[11];
-    let matched = match vid {
-        0x0BDA => matches!(paired, 1 | 0x0BDA) && model == pid && pct > 0,
-        0x3837 => matches!(paired, 0x3837 | 0x41E4),
-        _ => paired == vid || (pid == 0x1020 && paired == 0x3837 && model == 0x4016),
-    };
-    if !matched {
-        return None;
-    }
-    let charging = r[12] != 255;
-    Some((Reading::new(pct, charging)?, r[10] == 255 && charging))
-}
-
-fn mchose(d: &HidDevice, vid: u16, pid: u16, size: usize) -> Option<Option<(Reading, bool)>> {
-    for id in [0x12, 0x11] {
-        if vid == 0x0BDA && id != 0x11 {
-            continue;
-        }
-        let mut req = vec![0xFF; size];
-        req[0] = id;
-        req[1] = 0xF9;
-        let mut asleep = false;
-        for attempt in 0..5 {
-            if attempt > 0 {
-                thread::sleep(Duration::from_millis(100));
-            }
-            let Some(r) = feature(d, size, &req, 120) else {
-                continue;
-            };
-            if let Some(value) = m_status(&r, id, vid, pid) {
-                return Some(Some(value));
-            }
-            if r.len() >= 13 && r.starts_with(&[id, 0xf9]) {
-                let pair = !u16::from_le_bytes([r[2], r[3]]);
-                let model = !u16::from_le_bytes([r[4], r[5]]);
-                asleep |= r[2..13].iter().all(|v| *v == 255)
-                    || (vid == 0x0bda
-                        && matches!(pair, 1 | 0x0bda)
-                        && model == pid
-                        && r[11] == 255);
-            }
-        }
-        if asleep {
-            return Some(None);
-        }
-    }
-    None
 }
 
 pub(super) fn interpolate(mv: u16, table: &[(u16, u8)]) -> u8 {
@@ -430,10 +374,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let (i, o, f) = lengths(info)?;
     let iface = info.interface_number();
     let open = || info.open_device(api).ok();
-    let mut cable = m.rx != pid;
+    let cable = m.rx != pid;
     let mut kind = "mouse";
     let mut approximate = false;
-    let mut name = m.name.to_owned();
+    let name = m.name.to_owned();
     let unavailable = |asleep| Device {
         key: format!("hid:{vid:04X}:{:04X}", m.rx),
         name: m.name.into(),
@@ -495,25 +439,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         (Darkrim, (0xFF02, 2)) if iface == 3 && (i, o) == (65, 65) => {
             kind = "headset";
             darkrim(&open()?)?
-        }
-        (Mchose, (0xFF01, 1)) if (65..=1024).contains(&f) => {
-            let raw = product(info, "");
-            if vid == 0x0BDA
-                && !matches!(
-                    raw.to_ascii_lowercase().trim(),
-                    "a5 ultra" | "mchose a5 ultra"
-                )
-            {
-                return None;
-            }
-            if !raw.is_empty() {
-                name = raw;
-            }
-            let Some((level, wired)) = mchose(&open()?, vid, pid, f.into())? else {
-                return Some(unavailable(true));
-            };
-            cable = wired;
-            level
         }
         (Finalmouse, (0xFF00, u)) if i >= 4 && o >= 4 && (pid != 0x100 || u == 1) => {
             let Some((value, estimated)) = finalmouse(&open()?, pid == 0x100)? else {
@@ -624,17 +549,6 @@ mod tests {
         r[12] = 0;
         assert!(nordic_status(&r, true, false).is_none());
         assert!(!matched(0x1915, 0xAC0B));
-    }
-    #[test]
-    fn inverted_mchose_rejects_foreign_mouse() {
-        let r = [
-            0x12, 0xF9, !0x37, !0x38, !0x16, !0x40, 0, 0, 0, 0, !9, !65, 255,
-        ];
-        assert_eq!(
-            m_status(&r, 0x12, 0x5253, 0x1020),
-            Some((Reading::new(65, false).unwrap(), false))
-        );
-        assert!(m_status(&r, 0x12, 0x0BDA, 0x4762).is_none());
     }
     #[test]
     fn reject_bad_voltage() {

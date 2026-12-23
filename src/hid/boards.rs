@@ -29,7 +29,6 @@ fn sonix_reply(r: &[u8], flow: bool) -> Option<Reading> {
 }
 
 static STOCK: Mutex<BTreeMap<String, ()>> = Mutex::new(BTreeMap::new());
-static BRIDGES: Mutex<BTreeMap<String, Bridge>> = Mutex::new(BTreeMap::new());
 
 pub(super) fn sync(api: &HidApi) {
     let present = |key: &String| {
@@ -39,9 +38,7 @@ pub(super) fn sync(api: &HidApi) {
     if let Ok(mut m) = STOCK.lock() {
         m.retain(|k, _| present(k));
     }
-    if let Ok(mut m) = BRIDGES.lock() {
-        m.retain(|k, _| present(k));
-    }
+    super::flow::sessions::sync(present);
 }
 
 fn sonix(d: &HidDevice, info: &DeviceInfo) -> Option<Option<Reading>> {
@@ -88,160 +85,14 @@ fn sonix(d: &HidDevice, info: &DeviceInfo) -> Option<Option<Reading>> {
     Reading::new(info[25], info[26] != 0).map(Some)
 }
 
-fn pmo_name(pid: u16) -> Option<&'static str> {
-    Some(match pid {
-        0x3009 => "WAVE 75",
-        0x3004 => "Aurora 80",
-        0x302B => "PMO P75",
-        0x3012 => "PMO 80",
-        _ => return None,
-    })
-}
-
-fn pmo(d: &HidDevice, pid: u16, size: u16) -> Option<(u16, Reading)> {
-    let ask = |cmd: u8| {
-        let len = if cmd == 0x30 { 24 } else { size as u8 - 9 };
-        query(d, &[0, 0xAA, cmd, 0, 0, len], 600, |r| {
-            (r.len() > 8 && r.starts_with(&[0xAA, cmd, 0, 0]) && r[7] == 0x55).then(|| r.to_vec())
-        })
-    };
-    let start = ask(16).or_else(|| ask(16));
-    let result = start.and_then(|s| {
-        let model = if pid == 0x3002 && s.len() > 12 && s[9..11] == [0xB0, 0x36] {
-            u16::from_le_bytes([s[11], s[12]])
-        } else {
-            pid
-        };
-        Some((model, Reading::new(ask(0x30)?[8], false)?))
-    });
-    // CLOSE is mandatory even if OPEN or the battery read timed out.
-    ask(17);
-    result
-}
-
-#[derive(Default)]
-struct Bridge {
-    via: Option<bool>,
-    misses: u8,
-    next: Option<Instant>,
-    paired: Option<u16>,
-}
-impl Bridge {
-    fn miss(&mut self) {
-        self.misses = self.misses.saturating_add(1);
-        if self.misses >= 6 {
-            self.via = None;
-        }
-        let secs = if self.via.is_some() {
-            20
-        } else {
-            (30u64 << (self.misses - 1).min(4)).min(300)
-        };
-        self.next = Some(Instant::now() + Duration::from_secs(secs));
-    }
-}
-fn bridge(d: &HidDevice, info: &DeviceInfo, size: u16) -> Option<(u16, Reading)> {
-    let pid = info.product_id();
-    let mut bridges = BRIDGES.lock().ok()?;
-    let b = bridges.entry(opaque(info.path().to_bytes())).or_default();
-    if b.next.is_some_and(|at| at > Instant::now()) {
-        return None;
-    }
-    let first = b.via.unwrap_or_else(|| {
-        pid == 0x3002
-            && info
-                .product_string()
-                .unwrap_or_default()
-                .to_ascii_uppercase()
-                .contains("URX")
-    });
-    for via in [first, !first] {
-        if (via && pid != 0x3002) || b.via.is_some_and(|p| p != via) {
-            continue;
-        }
-        let result = if via {
-            (0..2).find_map(|_| {
-                query(d, &[0, 8, 0, 7], 600, |r| match r {
-                    [8, 0, 7, pct @ 1..=100, ..] if r.len() >= 9 => {
-                        Some((pid, Reading::new(*pct, false)?))
-                    }
-                    _ => None,
-                })
-            })
-        } else {
-            pmo(d, pid, size)
-        };
-        if let Some((model, r)) = result {
-            b.via = Some(via);
-            b.next = None;
-            b.misses = 0;
-            if pmo_name(model).is_some() {
-                b.paired = Some(model);
-            }
-            return Some((b.paired.unwrap_or(model), r));
-        }
-    }
-    b.miss();
-    None
-}
-
-fn rainy(r: &[u8]) -> Option<Reading> {
-    match r {
-        [0xBE, 0xBB, 6, pct, charge, _, ..] => Reading::new(*pct, *charge != 0),
-        _ => None,
-    }
-}
-
-#[derive(Default)]
-struct Halo {
-    stage: u8,
-    charge: bool,
-    pct: u8,
-    start: Option<Instant>,
-}
-impl Halo {
-    fn consume(&mut self, r: &[u8]) -> Option<Reading> {
-        let [3, code, 0] = r else { return None };
-        if self
-            .start
-            .is_some_and(|s| s.elapsed() > Duration::from_millis(500))
-        {
-            self.stage = 0;
-        }
-        match (self.stage, *code) {
-            (_, 15) => {
-                self.stage = 1;
-                self.start = Some(Instant::now())
-            }
-            (_, 7) => {
-                self.charge = self.stage == 1;
-                self.stage = 2;
-                self.start = Some(Instant::now())
-            }
-            (2, 8..=14) => {
-                self.pct = (*code - 8) << 4;
-                self.stage = 3
-            }
-            (3, 16..=31) => {
-                self.pct |= *code - 16;
-                self.stage = 4
-            }
-            (4, 0) => {
-                self.stage = 0;
-                return Reading::new(self.pct, self.charge);
-            }
-            _ => self.stage = 0,
-        }
-        None
-    }
-}
-
 pub(super) fn due(info: &DeviceInfo, seconds: u64) -> bool {
+    due_key(opaque(info.path().to_bytes()), seconds)
+}
+pub(super) fn due_key(key: String, seconds: u64) -> bool {
     static NEXT: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
     let Ok(mut next) = NEXT.lock() else {
         return false;
     };
-    let key = opaque(info.path().to_bytes());
     let now = Instant::now();
     next.retain(|_, t| *t > now);
     if next.contains_key(&key) {
@@ -256,51 +107,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let (i, o, _) = lengths(info)?;
     let iface = info.interface_number();
     let open = || info.open_device(api).ok();
-    let mut name = product(info, "Wireless keyboard");
-    let mut key = format!("keyboard:{vid:04X}:{pid:04X}");
-    let mut cable = false;
+    let name = product(info, "Wireless keyboard");
+    let key = format!("keyboard:{vid:04X}:{pid:04X}");
+    let cable = false;
     let level = match (vid, pid, usage, i, o) {
-        (0x19F5, 0x3247, (12, 1), 3, _) if iface == 1 => {
-            name = "NuPhy Halo96 V2".into();
-            let mut halo = Halo::default();
-            return super::events::sample(api, info, 800, move |r| {
-                Some(
-                    halo.consume(r)?
-                        .device(key.clone(), &name, "keyboard", false),
-                )
-            });
-        }
-        (0x36B0, 0x3071 | 0x3075, (0xFF60, 0x61), 256.., 256..) => {
-            cable = pid == 0x3075;
-            name = "Wobkey Rainy75 V2".into();
-            key = "wobkey:3071".into();
-            super::gaming::pooled(api, info, |d, fresh| {
-                if fresh {
-                    d.write(&[0, 0xBE, 0x93, 5, 1, 0xED]).ok()?;
-                }
-                let mut value = None;
-                let mut frame = [0; 1024];
-                for _ in 0..64 {
-                    let n = d.read_timeout(&mut frame, 30).ok()?;
-                    if n == 0 {
-                        break;
-                    }
-                    value = rainy(&frame[..n]).or(value);
-                }
-                Some(value.or_else(|| super::read_until(d, 4000, rainy)))
-            })??
-        }
-        (0x36B0, _, (0xFF60, 0x61), 33 | 65, _)
-            if iface == 1 && i == o && (pmo_name(pid).is_some() || (pid == 0x3002 && i == 33)) =>
-        {
-            cable = pid != 0x3002;
-            let (model, level) = bridge(&open()?, info, i)?;
-            if let Some(board) = pmo_name(model) {
-                name = board.into();
-            }
-            key = format!("via:36B0:{model:04X}");
-            level
-        }
         (_, _, (0xFF60, 0x61), 33, 33)
             if sonix_interface(vid, pid).is_some_and(|n| n < 0 || n == iface) =>
         {
@@ -344,31 +154,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn bridge_backoff_and_rainy_status() {
-        let mut b = Bridge {
-            via: Some(true),
-            ..Bridge::default()
-        };
-        for _ in 0..5 {
-            b.miss();
-        }
-        assert_eq!(b.via, Some(true));
-        b.miss();
-        assert!(b.via.is_none());
-        assert!(b.next.unwrap() > Instant::now() + Duration::from_secs(290));
-        assert!(rainy(&[0xbe, 0xbb, 6, 45, 1, 0]).unwrap().charging);
-        assert!(rainy(&[0xbe, 0xbb, 6, 101, 1, 0]).is_none());
-    }
-    #[test]
-    fn halo_requires_full_frame() {
-        let mut h = Halo::default();
-        for x in [15, 7, 13, 18] {
-            assert!(h.consume(&[3, x, 0]).is_none());
-        }
-        assert_eq!(h.consume(&[3, 0, 0]), Reading::new(82, true));
-        assert!(h.consume(&[3, 0, 0]).is_none());
-    }
     #[test]
     fn flow2_needs_custom_signature() {
         assert_eq!(sonix_interface(0x388D, 2), Some(2));

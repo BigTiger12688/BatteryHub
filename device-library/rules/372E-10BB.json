@@ -3,6 +3,38 @@
   "id": "372E:10BB",
   "name": "SoundPad · 372E:10BB",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "vgn:zhou",
+        "name": "VGN OMNISOUND (ZHOUTING)",
+        "kind": "headset",
+        "page": 12,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "setOutput",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 800,
+            "accept": [
+              [0,0,101,101,255]
+            ],
+            "padOutput": true,
+            "stripId": 85
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1]
+          }
+        ],
+        "sizes": [
+          [0,3,65535],
+          [1,63,65]
+        ],
+        "productName": true
+      }
+    ]
   }
 }

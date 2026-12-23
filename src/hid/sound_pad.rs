@@ -1,10 +1,9 @@
 //! USB gamepads and headset receivers. Dispatch only after product and
 //! collection checks. Transport code is shared with optional family readers.
-use super::{CABLE, Reading, WIRELESS, lengths, opaque, product, query, read_until};
+use super::{WIRELESS, lengths, opaque, query, read_until};
 use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 
-mod audio;
 mod g435;
 mod input;
 mod sony;
@@ -34,7 +33,6 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
         || g435::matched(vid, pid)
         || sony::model(vid, pid).is_some()
         || super::flow::adapter(vid, pid, "SoundPad+Receiver")
-        || audio::matched(vid, pid)
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
@@ -45,9 +43,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     }
     if let Some(model) = sony::model(vid, pid) {
         return sony::poll(api, info, model, usage, caps);
-    }
-    if audio::matched(vid, pid) {
-        return audio::poll(api, info, usage, caps);
     }
     None
 }

@@ -1,12 +1,10 @@
 //! Bloody E-Signal, Pulsar SONiX, PixArt and DELUX families.
 use super::{
-    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until,
-    special::feature,
+    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, read_until, special::feature,
 };
 use std::{
     collections::BTreeMap,
     sync::Mutex,
-    sync::atomic::{AtomicU8, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +26,7 @@ pub(super) fn sync_handles(api: &HidApi) {
 pub(super) fn pooled<T>(
     api: &HidApi,
     info: &DeviceInfo,
+    drain: Option<[u16; 2]>,
     call: impl FnOnce(&HidDevice, bool) -> Option<T>,
 ) -> Option<T> {
     let key = super::opaque(info.path().to_bytes());
@@ -38,10 +37,10 @@ pub(super) fn pooled<T>(
     }
     let d = handles.get(&key)?;
     // Discard any stale responses queued before this transaction.
-    if info.vendor_id() == 0x3710 {
+    if let Some([count, wait]) = drain {
         let mut buf = [0; 1024];
-        for _ in 0..32 {
-            if !matches!(d.read_timeout(&mut buf,1),Ok(n) if n>0) {
+        for _ in 0..count {
+            if !matches!(d.read_timeout(&mut buf,wait.into()),Ok(n) if n>0) {
                 break;
             }
         }
@@ -54,16 +53,8 @@ pub(super) fn pooled<T>(
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    match vid {
-        0x1956 => super::flow::adapter(vid, pid, "Gaming"),
-        0x3710 => matches!(pid, 0x3402 | 0x3406 | 0x5402..=0x5405 | 0x7401),
-        0x248A => matches!(pid, 0x5B2E | 0x5B2F),
-        0x093A => matches!(pid, 0x522C | 0x622C),
-        0x04F3 => matches!(pid, 0x026E | 0x026F),
-        _ => false,
-    }
+    super::flow::adapter(vid, pid, "Gaming")
 }
-
 fn pulsar_request(register: u8) -> [u8; 65] {
     let mut q = [0; 65];
     let (category, op) = if register == 0x84 { (1, 4) } else { (8, 1) };
@@ -72,26 +63,6 @@ fn pulsar_request(register: u8) -> [u8; 65] {
     q[63..].copy_from_slice(&sum.to_le_bytes());
     q
 }
-fn pulsar(d: &HidDevice, size: usize) -> Option<Option<u8>> {
-    let req = pulsar_request(0x81);
-    let mut offline = false;
-    for _ in 0..3 {
-        d.send_feature_report(&req).ok()?;
-        for _ in 0..6 {
-            thread::sleep(Duration::from_millis(50));
-            let mut r = vec![0; size];
-            if d.get_feature_report(&mut r).ok()? < 65 || r[2..5] != req[2..5] {
-                continue;
-            }
-            if r[1] == 1 && r[7] <= 100 {
-                return Some(Some(r[7]));
-            }
-            offline |= r[1] == 5;
-        }
-    }
-    offline.then_some(None)
-}
-
 fn paired(r: &[u8]) -> Option<&'static str> {
     match r.get(7..11)? {
         [0x10, 0x37, 1, 0x34] => Some("Pulsar Xlite v4"),
@@ -172,30 +143,6 @@ fn one_k(d: &HidDevice) -> Option<Device> {
     }
     if let Some(name) = get(0x84).filter(|r| r[1] == 1).and_then(|r| paired(&r)) {
         s.name = name.into();
-    }
-    Some(s)
-}
-
-fn elan(r: &[u8], cable: bool, solakaka: bool, name: &str) -> Option<Device> {
-    let mut s = Device {
-        key: "elan:026f".into(),
-        name: name.into(),
-        kind: "mouse".into(),
-        via: if cable { super::CABLE } else { super::WIRELESS }.into(),
-        grace_sec: 1800,
-        ..Device::default()
-    };
-    match r {
-        [4, active @ 0..=1, 1, 1, p @ 0..=100, ch @ 0..=1, ..] if solakaka && r.len() >= 12 => {
-            if *active == 0 {
-                s.asleep = true;
-            } else {
-                s.percent = (*p).into();
-                s.charging = *ch != 0;
-            }
-        }
-        [4, a, b, c, p @ 0..=100, ..] if !cable && a | b | c != 0 => s.percent = (*p).into(),
-        _ => return None,
     }
     Some(s)
 }
@@ -326,108 +273,14 @@ fn pixart(api: &HidApi, c: &DeviceInfo, f: u16) -> Option<Device> {
     Some(out)
 }
 
-fn delux(d: &HidDevice, len: u16, cable: bool) -> Option<Reading> {
-    static SEQUENCE: AtomicU8 = AtomicU8::new(1);
-    for attempt in 0..2 {
-        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let r = feature(d, usize::from(len), &[12, 1, 32, 0, seq], 20)?;
-        if r.len() < 20 || r[2] != 32 || (!cable && r[6] == 0 && attempt == 0) {
-            continue;
-        }
-        if r[18] > 100 || r[19] > 2 {
-            return None;
-        }
-        if r[19] == 2 {
-            return Reading::new(100, false).map(Reading::completed);
-        }
-        if r[18] > 0 {
-            let mut value = Reading::new(r[18], r[19] == 1)?;
-            value.full = Some(false);
-            return Some(value);
-        }
-    }
-    None
-}
-
 pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (c.vendor_id(), c.product_id());
-    let (i, o, f) = lengths(c)?;
+    let (_, _, f) = lengths(c)?;
     let iface = c.interface_number();
     let open = || c.open_device(api).ok();
-    let cable = matches!(pid, 0x5B2E | 0x3402 | 0x3406 | 0x7401 | 0x26E);
-    let name = product(c, "Wireless mouse");
     match (vid, pid, usage) {
-        (0x3710, 0x5405 | 0x7401, (1, 0)) if (i, o) == (65, 65) => {
-            let value = pooled(api, c, |d, _| {
-                query(d, &[0, 0xB4], 1000, |r| match r {
-                    [0xB4, p, _, _, _, 0x40, ch @ 0..=1, ..] => Reading::new(*p, *ch == 1),
-                    _ => None,
-                })
-            })?;
-            Some(value.device(
-                "pulsar:pro".into(),
-                if cable {
-                    "Pulsar ZYWOO The Chosen X"
-                } else {
-                    &name
-                },
-                "mouse",
-                cable,
-            ))
-        }
         (0x3710, 0x5402, (0xffff, 1)) if iface == 3 && f == 65 => one_k(&open()?),
-        (0x3710, 0x3402 | 0x3406 | 0x5403 | 0x5404, _)
-            if (65..=1024).contains(&f)
-                && (pid != 0x5404
-                    || (iface == 3 && i == 65 && o == 65 && usage == (0xffff, 1))) =>
-        {
-            let model = match pid {
-                0x3402 => "Pulsar X2 V3",
-                0x3406 => "Pulsar X2 V3 eS",
-                0x5404 => "Pulsar Feinmann FO1",
-                _ => &name,
-            };
-            let pct = pulsar(&open()?, f.into())?;
-            Some(Device {
-                key: format!("pulsar:{pid:04X}"),
-                name: model.into(),
-                kind: "mouse".into(),
-                via: if cable { super::CABLE } else { super::WIRELESS }.into(),
-                percent: pct.filter(|n| cable || *n > 0).map_or(-1, i32::from),
-                charging: cable,
-                connected: cable || pct.is_some_and(|p| p > 0),
-                grace_sec: 1800,
-                ..Device::default()
-            })
-        }
-        (0x248A, _, (0xFF00, 1)) if (33..=128).contains(&f) => {
-            let model = if name.to_lowercase().contains("sora") {
-                "Ninjutso Sora"
-            } else {
-                "Delux M800 Pro"
-            };
-            Some(delux(&open()?, f, cable)?.device("delux:m800".into(), model, "mouse", cable))
-        }
         (0x093A, _, (0xFF05, _)) if (9..=128).contains(&f) => pixart(api, c, f),
-        (0x04F3, _, (10, _)) if i == 32 => {
-            let solakaka = usage.1 == 0 && !name.to_lowercase().contains("x23");
-            if cable && !solakaka {
-                return None;
-            }
-            let name = if name == "Wireless mouse" {
-                if solakaka {
-                    "Solakaka SM809 Pro"
-                } else {
-                    "EWEADN X23 Pro"
-                }
-                .to_owned()
-            } else {
-                name
-            };
-            super::events::sample(api, c, if solakaka { 5000 } else { 6000 }, move |r| {
-                elan(r, cable, solakaka, &name)
-            })
-        }
         _ => None,
     }
 }
@@ -442,8 +295,9 @@ mod tests {
         r[7..11].copy_from_slice(&[0x10, 0x37, 9, 0x34]);
         assert_eq!(paired(&r), Some("Pulsar X3"));
         let frame = [4, 0, 1, 1, 42, 1, 0, 0, 0, 0, 0, 0];
-        assert!(elan(&frame, false, true, "SM809").unwrap().asleep);
-        assert_eq!(elan(&frame, false, false, "X23").unwrap().percent, 42);
+        let cfg = super::super::engine::config("04F3:026F");
+        assert!(cfg.flows[0].simulate(&frame).unwrap().1.asleep);
+        assert_eq!(cfg.flows[1].simulate(&frame).unwrap().1.percent, 42);
     }
     #[test]
     fn pixart_packed_and_legacy() {

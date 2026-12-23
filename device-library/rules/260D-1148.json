@@ -3,6 +3,64 @@
   "id": "260D:1148",
   "name": "Dareu · 260D:1148",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "dareu:260D:1148",
+        "name": "DAREU",
+        "kind": "mouse",
+        "page": 12,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "slots",
+            "request": [10,0,4,7,128],
+            "min": 10,
+            "timeout": 700,
+            "accept": [
+              [0,1,2,2,15]
+            ],
+            "delay": 30,
+            "attempts": 1,
+            "reads": 15,
+            "echo": [
+              [3,3,2]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "scale": 100,
+            "divide": 100,
+            "divisor": [0,9],
+            "charging": [
+              [0,7,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "slotTable": {
+          "stable": 4424,
+          "models": [
+            [
+              4424,
+              "DAREU A980 Pro",
+              "mouse"
+            ],
+            [
+              70,
+              "DAREU EK75 Pro",
+              "keyboard"
+            ]
+          ],
+          "label": "DAREU",
+          "priority": true
+        },
+        "sizes": [
+          [2,65,65]
+        ]
+      }
+    ]
   }
 }

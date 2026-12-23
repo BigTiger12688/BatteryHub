@@ -4,7 +4,6 @@
 mod autodetect;
 mod boards;
 pub mod custom;
-mod dareu;
 mod engine;
 mod events;
 mod flow;
@@ -179,7 +178,7 @@ pub(crate) fn matched(vid: u16, pid: u16) -> bool {
         || mice::matched(vid, pid)
         || flow::adapter(vid, pid, "Headset")
         || flow::adapter(vid, pid, "Keyboard")
-        || dareu::matched(vid, pid)
+        || flow::adapter(vid, pid, "Dareu")
         || rapoo::matched(vid, pid)
         || receivers::matched(vid, pid)
         || boards::matched(vid, pid)
@@ -200,7 +199,11 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if vid == 0x3434 {
         return keychron::poll(api, info, usage);
     }
-    let id = engine::key((vid, pid));
+    let id = if (1..=65534).contains(&pid) {
+        custom::native::binding((vid, pid))
+    } else {
+        engine::key((vid, pid))
+    };
     if engine::snapshot()
         .configs
         .get(&id)
@@ -291,7 +294,7 @@ fn poll(tx: mpsc::Sender<Device>) {
     logitech::poll(&api, &tx);
     vendor::poll_receivers(&api, &tx);
     shared::poll_slots(&api, &tx);
-    dareu::poll(&api, &tx);
+    flow::slots::poll(&api, &tx);
     autodetect::poll(&api, &tx, &excluded);
     // Passive reports can arrive several seconds apart. Collect them last
     // so a sleeping Rapoo device cannot delay the active queries.
