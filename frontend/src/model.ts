@@ -53,7 +53,12 @@ export type Forecast = {
   lowHours: number | null
   highHours: number | null
   fullHours: number | null
+  fullLowHours: number | null
+  fullHighHours: number | null
+  endpoint: number
+  cycles: number
   toFull: number | null
+  charging: boolean
   rate: number | null
   weekRate: number | null
   monthRate: number | null

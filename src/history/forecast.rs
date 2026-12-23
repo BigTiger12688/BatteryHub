@@ -13,7 +13,12 @@ pub struct Forecast {
     pub low_hours: Option<f64>,
     pub high_hours: Option<f64>,
     pub full_hours: Option<f64>,
+    pub full_low_hours: Option<f64>,
+    pub full_high_hours: Option<f64>,
+    pub cycles: usize,
+    pub endpoint: u8,
     pub to_full: Option<i32>,
+    pub charging: bool,
     pub rate: Option<f64>,
     pub week_rate: Option<f64>,
     pub month_rate: Option<f64>,
@@ -78,6 +83,7 @@ impl History {
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
             series.learned = Default::default();
+            series.cycles = Default::default();
         }
     }
 
@@ -85,6 +91,8 @@ impl History {
         let mut dirty = false;
         for s in self.series.values_mut() {
             dirty |= s.pause();
+            dirty |= !s.cycles.empty();
+            s.cycles = Default::default();
         }
         dirty
     }
@@ -101,6 +109,16 @@ impl History {
             } else {
                 d.batteries.iter().any(|c| c.name == part && usable(d, c))
             };
+            if !d.asleep
+                && !d.holding()
+                && (!d.connected
+                    || (!part.is_empty()
+                        && d.batteries
+                            .iter()
+                            .any(|c| c.name == part && !c.online && c.status != "sleeping")))
+            {
+                changed |= s.cycles.disconnect(s.last_observed, now);
+            }
             if !d.live()
                 || !valid
                 || now.saturating_sub(s.last_observed.map_or_else(|| s.last_seen(), |p| p.time))
@@ -152,6 +170,7 @@ impl History {
             }
             (cell.percent, cell.charging, cell.full)
         };
+        f.charging = charging;
         if full {
             f.to_full = Some(0);
             f.reason = "full";
@@ -159,6 +178,7 @@ impl History {
         }
         if let Some(s) = self.series.get(&part_id(&d.key, part)) {
             s.estimate(&mut f, now, pct, charging);
+            s.cycles.qualify(&mut f, pct);
         }
         f
     }
@@ -256,6 +276,11 @@ fn run(samples: &[Point]) -> Option<Run> {
     if drops.clone().filter(|n| *n > 0).count() < 2 || drops.max().unwrap_or(0) * 4 > drop * 3 {
         return None;
     }
+    // A long plateau with just a couple of large gauge corrections is not
+    // a continuous discharge trend, even when its endpoint drop is large.
+    if samples.len() >= 7 && !distributed_drop(samples, 3) {
+        return None;
+    }
     let rate = if samples.len() >= 7 {
         median(&mut slopes(samples))?
     } else {
@@ -267,6 +292,22 @@ fn run(samples: &[Point]) -> Option<Run> {
         end: last.time,
     })
 }
+// Count new lows, not repeated oscillations around the same gauge tick.
+// Reject traces in which one correction accounts for most of the net loss.
+fn distributed_drop(points: &[Point], required: usize) -> bool {
+    let mut low = points[0].percent;
+    let mut steps = 0;
+    let mut largest = 0;
+    for p in &points[1..] {
+        if p.percent < low {
+            largest = largest.max(low - p.percent);
+            low = p.percent;
+            steps += 1;
+        }
+    }
+    steps >= required && largest * 2 <= points[0].percent - points.last().unwrap().percent
+}
+
 fn median(values: &mut [f64]) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -397,7 +438,6 @@ impl Series {
         f.runs = runs.len();
         f.month_rate = median(&mut runs.iter().map(|r| r.rate).collect::<Vec<_>>());
         f.week_rate = median(&mut weekly);
-        f.full_hours = f.month_rate.filter(|&r| r >= 0.05).map(|r| 100. / r);
         if self.interrupted || now < self.last_seen() {
             f.reason = "gap";
             return;

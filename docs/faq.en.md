@@ -194,6 +194,12 @@ Even related keyboards may use different controllers, pin assignments and radios
 
 Check history recording under Settings → Monitoring and alerts. Gaps can occur when a device disconnects, the computer sleeps or the app exits. Let the device discharge normally for a while. A freshly charged battery or a short or flat series of readings may not yield an estimate.
 
+**Full-charge runtime** uses observed cycles for each battery. A single 100% reading cannot confirm a full charge. For a device that reports 0%, BatteryHub needs at least two cycles from a confirmed or learned full charge to 0% followed by recharging. You do not need to drain the battery on purpose.
+
+Some devices disconnect while still showing a charge. After three similar disconnects followed by charging, BatteryHub checks the endpoints against the observed gauge step and shows **Full charge to disconnect** with the observed percentage. Manually turning off a device can look the same. This measures the time until disconnection. Sleep followed by more use and early top-ups while still connected do not establish an empty battery.
+
+Each cycle needs at least eight new lows. A longest cycle exceeding 1.25 times the shortest prevents an estimate. **Estimated remaining** also requires a recent discharge trend consistent with those cycles. A few sudden changes cannot establish a multi-day runtime.
+
 ### Does monitoring continue after I close the window?
 
 Closing the main window leaves BatteryHub running in the tray. To stop monitoring, right-click the tray icon and choose Exit BatteryHub. To prevent it starting at the next sign-in, disable Start with Windows in Settings → General.

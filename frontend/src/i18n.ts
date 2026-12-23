@@ -53,6 +53,8 @@ const labels: Record<string, string> = {
   "可信度中等": "Moderate confidence",
   "有效放电时长": "Observed discharge time",
   "有效放电区间": "Valid discharge periods",
+  "近期放电周期": "Recent discharge cycles",
+  "满电至断开": "Full charge to disconnect",
   "近期耗电速度已变化": "Recent drain rate changed",
   "仅有电量档位，无法估算时间": "Battery levels alone cannot predict runtime.",
   "电量分析": "Battery analysis",

@@ -168,9 +168,9 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
   <a href="docs/screenshots-en/levels-dark.png"><img src="docs/screenshots-en/levels-dark.png" width="49%" alt="Low battery settings in dark mode"></a>
 </p>
 
-**Will 40% last through the workday?** Say your headphones dropped from 60% to 40% over the last four hours. At five percentage points per hour, that leaves about **eight hours** of listening. Turning on noise cancellation or raising the volume could shorten that estimate.
+**Will 40% last through the workday?** BatteryHub compares recent drain with previous charge cycles. If the battery only reports a few large jumps, you’ll see “Not enough samples” until it has enough evidence.
 
-Turn on **Record battery history** under **Settings → Local history**, then open **Battery history** to see **Estimated remaining** and **Full-charge runtime**. BatteryHub shows time remaining when the device is online, isn’t charging and has enough recent, continuous discharge data. For an earlier warning, turn on **Warn below 8 hours remaining** under **Settings → Low battery alert**.
+Turn on **Record battery history** in **Settings → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
 
 Switch between 24 hours, 7 days and 30 days to review charging sessions or add a second device to compare discharge curves.
 

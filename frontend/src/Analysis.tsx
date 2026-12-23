@@ -18,7 +18,7 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react"
-import { runtimeDuration, runtimeValue } from "./RuntimeEstimate"
+import { runtimeDuration, runtimeMetrics, runtimeValue } from "./RuntimeEstimate"
 import { action, type Device, type Forecast } from "./model"
 import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
 import { formatReading } from "./reading"
@@ -67,7 +67,7 @@ type Study = {
   rejectedDrops: number
   sourceHolds: number
 }
-type Report = { batteries: Study[] }
+type Report = { batteries: Study[]; forecast?: Forecast }
 const timeText = (time: number) =>
   new Date(time * 1000).toLocaleString(dateLocale(), {
     month: "short",
@@ -125,30 +125,31 @@ function Prediction({ forecast: f, record }: { forecast?: Forecast; record: bool
   const info = !record ? t("需先开启电量记录。")
     : f?.reason === "scale" ? t("仅有电量档位，无法估算时间")
     : f?.reason === "offline" ? t("暂无读数")
-    : f?.reason === "full" ? t("已充满")
+    : f?.reason === "full" ? ""
     : f?.reason === "changed" ? t("近期耗电速度已变化")
-    : !value ? t("样本不足")
+    : !value ? ""
     : f?.confidence === 2 ? t("可信度高") : t("可信度中等")
   const speed = (v: number) => v.toLocaleString(dateLocale(), { maximumSignificantDigits: 2 }) + " " + t("% / 小时")
   return (
     <>
       <div className="an-line an-title">
         <h3>{t("续航预测")}</h3>
-        {value && f?.toFull !== 0 && <b>{(f?.toFull != null ? t("预计充满") : t("预计剩余")) + " · " + value}</b>}
       </div>
+      {record && f && f.reason !== "scale" && f.reason !== "offline" &&
+        runtimeMetrics(f).map(([name, text]) => <Metric key={name} name={name} value={text} />)}
       {f?.updated && record ? (
         <details className="an-forecast">
-          <summary><span>{info} · {t("上次更新")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
+          <summary><span>{[info, t("上次更新")].filter(Boolean).join(" · ")} {timeText(f.updated)}</span><ChevronDown size={14} /></summary>
           {value && <Metric name={t("预测可信度")} value={f.confidence === 2 ? t("可信度高") : t("可信度中等")} />}
           {f.rate != null && <Metric name={t("放电速度")} value={speed(f.rate)} />}
           {f.weekRate != null && <Metric name={t("放电速度") + " · " + t("7 天")} value={speed(f.weekRate)} />}
           {f.monthRate != null && <Metric name={t("放电速度") + " · " + t("30 天")} value={speed(f.monthRate)} />}
-          {f.fullHours != null && <Metric name={t("预计满电续航")} value={runtimeDuration(f.fullHours)} />}
           <Metric name={t("有效放电时长")} value={f.observedHours ? runtimeDuration(f.observedHours) : "—"} />
+          <Metric name={t("近期放电周期")} value={f.cycles.toLocaleString(dateLocale())} />
           <Metric name={t("有效放电区间")} value={f.runs.toLocaleString(dateLocale())} />
           <p className="text-muted">{t("续航根据实际放电记录估算，使用强度变化会影响结果。")}</p>
         </details>
-      ) : <p className="text-muted">{info}</p>}
+      ) : info && <p className="text-muted">{info}</p>}
     </>
   )
 }
@@ -176,7 +177,7 @@ export function Analysis({
   record: boolean
   subtitle: string
 }) {
-  const [data, setData] = useState<Study[]>([])
+  const [{ batteries: data, forecast }, setReport] = useState<Report>({ batteries: [] })
   const [part, choose] = useState<string>()
   const [pinned, pin] = useState<Sample>()
   const [tab, setTab] = useState("analysis")
@@ -186,7 +187,7 @@ export function Analysis({
   const [loaded, ready] = useState(false)
   const generation = useRef(0)
   const body = useRef<HTMLDivElement>(null)
-  const series = data.find((x) => x.part === part) ?? data[0]
+  const series = data.find((x) => x.part === (part ?? forecast?.part)) ?? data[0]
   const samples = series?.recent ?? []
   const s = series?.part === part && pinned ? pinned : samples.at(-1)
   const online = d.live && (!series?.part || d.batteries?.some((c) => c.name === series.part && c.online))
@@ -198,7 +199,7 @@ export function Analysis({
       try {
         const r = await action<Report>("analysis", { key: d.key })
         if (active && id === generation.current) {
-          setData(r.batteries)
+          setReport(r)
           fail("")
           ready(true)
         }
@@ -245,7 +246,7 @@ export function Analysis({
       ++generation.current
       pin(undefined)
       choose(undefined)
-      setData(r.batteries)
+      setReport(r)
       setTab("analysis")
     })
   return (
@@ -319,6 +320,7 @@ export function Analysis({
                     </Tabs.List>
                   </Tabs.ListContainer>
                   <Tabs.Panel id="analysis">
+                    {!s && forecast && <Prediction forecast={forecast} record={record} />}
                     {series && s && (
                       <>
                         <div className="an-line">
@@ -495,7 +497,7 @@ export function Analysis({
                     {samples.length > 0 && !rows.length && <p className="an-empty">{t("无采样")}</p>}
                   </Tabs.Panel>
                 </Tabs>
-                {!s && !error && <p className="an-empty">{loaded ? t("暂无读数") : t("正在读取设备…")}</p>}
+                {!s && !error && (!forecast || tab === "log") && <p className="an-empty">{loaded ? t("暂无读数") : t("正在读取设备…")}</p>}
               </div>
             </Modal.Body>
             {!!series && (

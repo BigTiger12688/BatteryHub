@@ -24,12 +24,30 @@ export function runtimeValue(f?: Forecast) {
   return runtimeDuration(f.hours)
 }
 
+// Current-session ETA and the historical full-charge benchmark are
+// independent. Never substitute one for the other when a session restarts.
+export function runtimeMetrics(f: Forecast, includePart = false) {
+  const part = includePart && f.part ? " · " + f.part : ""
+  const current = runtimeValue(f)
+  const missing = f.reason === "samples" || f.reason === "gap" ? t("样本不足") : "—"
+  const low = f.fullLowHours == null ? "" : runtimeDuration(f.fullLowHours)
+  const high = f.fullHighHours == null ? "" : runtimeDuration(f.fullHighHours)
+  const full = f.fullHours == null ? (f.updated ? t("样本不足") : "—")
+    : low && high && low !== high ? low + "–" + high : runtimeDuration(f.fullHours)
+  const endpoint = f.endpoint > 0 ? " · " + f.endpoint + "%" : ""
+  return [
+    [(f.charging || f.toFull != null ? t("预计充满") : t("预计剩余") + endpoint) + part, current || missing],
+    [(f.endpoint > 0 ? t("满电至断开") : t("预计满电续航")) + endpoint + part, full],
+  ]
+}
+
 export function RuntimeEstimate({ d, part }: { d: Device; part?: string }) {
   const f = d.forecast
   if (!d.live || d.holding || !f || f.toFull === 0) return null
   const value = runtimeValue(f)
   if (!value) return null
-  const text = (f.toFull != null ? t("约 %s 充满") : t("约剩 %s")).replace("%s", value)
+  const text = f.endpoint > 0 && f.toFull == null ? "→ " + f.endpoint + "% · " + value
+    : (f.toFull != null ? t("约 %s 充满") : t("约剩 %s")).replace("%s", value)
   return (
     <span className="runtime-estimate" title={[part, text].filter(Boolean).join(" · ")}>
       <Clock3 size={13} aria-hidden />

@@ -6,6 +6,7 @@ use crate::Device;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
+mod cycles;
 mod forecast;
 pub use forecast::Forecast;
 const HOUR: i64 = 3_600;
@@ -26,6 +27,8 @@ pub struct History {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Series {
+    #[serde(default, skip_serializing_if = "cycles::Cycles::empty")]
+    cycles: cycles::Cycles,
     samples: VecDeque<Point>,
     sessions: VecDeque<Session>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -198,6 +201,14 @@ impl History {
         {
             series.pause();
         }
+        let cycles_changed = series.cycles.observe(
+            device,
+            series
+                .last_observed
+                .or_else(|| series.samples.back().copied()),
+            series.sessions.back().copied(),
+            now,
+        );
         series.last_observed = Some(Point {
             time: now,
             percent: device.percent,
@@ -243,7 +254,7 @@ impl History {
             });
             series.interrupted = false;
         }
-        if due || charge_changed || capacity_changed {
+        if due || charge_changed || capacity_changed || cycles_changed {
             self.trim(now);
             return true;
         }
@@ -443,10 +454,11 @@ impl History {
                 let phase = (step + index as i32 % cycle) % cycle;
                 d.charging = phase >= cycle - 4;
                 d.percent = if d.charging {
-                    20 + (phase - cycle + 4) * 20
+                    10 + (phase - cycle + 4) * 25
                 } else {
-                    100 - phase * 80 / (cycle - 4)
+                    100 - phase * 100 / (cycle - 5)
                 };
+                d.full = phase == 0;
                 history.record(&d, now - RETENTION + i64::from(step) * 2 * HOUR);
             }
             // A six-hour gap separates previous cycles from the recent session.
@@ -456,6 +468,7 @@ impl History {
             } else {
                 device.percent
             };
+            d.full = false;
             let end = if device.charging { 44 } else { 48 };
             for step in 0..=48 {
                 d.charging = (4..12).contains(&step) || (step >= end && device.charging);
@@ -569,8 +582,9 @@ mod tests {
         }
         let summary = history.summary(&d, NOW, 1);
         assert_eq!(summary.percent_per_hour, Some(1.5));
-        assert_eq!(summary.remaining_hours, Some(68.0 / 1.5));
-        assert_eq!(summary.full_hours, Some(100.0 / 1.5));
+        assert!(summary.remaining_hours.is_none());
+        // Eight hours cannot establish a multi-day usage pattern.
+        assert_eq!(summary.full_hours, None);
         assert!(
             history
                 .summary(&d, NOW + MAX_AGE + 1, 1)
@@ -700,7 +714,8 @@ mod tests {
             assert_eq!(summary.latest, Some(d.percent));
             assert_eq!(summary.count, 49);
             assert_eq!(summary.sessions[0].active, d.charging);
-            assert_eq!(summary.remaining_hours.is_some(), !d.charging);
+            assert!(summary.forecast.cycles >= 2);
+            assert!(summary.full_hours.is_some());
             assert_eq!(summary.minutes_to_full.is_some(), d.charging);
             assert!(demo.summary(d, NOW, 30).count > 300);
         }

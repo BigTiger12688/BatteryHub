@@ -16,7 +16,7 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { runtimeDuration, runtimeValue } from "./RuntimeEstimate"
+import { runtimeMetrics } from "./RuntimeEstimate"
 import { type Device, type Forecast, action, call } from "./model"
 
 // History timestamps are Unix seconds. The summary retains Rust's field names.
@@ -416,11 +416,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
       t("净变化"),
       s.change == null || s.count < 2 ? "—" : (s.change > 0 ? "+" : "") + s.change + " " + t("个百分点"),
     ],
-    [
-      [s.minutes_to_full == null ? t("预计剩余") : t("预计充满"), s.forecast.part].filter(Boolean).join(" · "),
-      runtimeValue(s.forecast) || "—",
-    ],
-    [t("预计满电续航"), s.full_hours == null ? "—" : runtimeDuration(s.full_hours)],
+    ...runtimeMetrics(s.forecast, true),
   ]
   return (
     <div className="min-w-0">
@@ -433,7 +429,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
         {metrics.map(([label, value]) => (
           <div key={label}>
             <dt className="text-xs text-muted break-all">{label}</dt>
-            <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">{value}</dd>
+            <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">{value}</dd>
           </div>
         ))}
       </dl>

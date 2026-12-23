@@ -963,11 +963,21 @@ impl Monitor {
         };
         if self.settings.record
             && let Some(d) = self.devices.iter().find(|d| d.key == key)
-            && let Some(parts) = report["batteries"].as_array_mut()
         {
-            for p in parts {
-                let name = p["part"].as_str().unwrap_or("");
-                p["forecast"] = serde_json::json!(self.history.part_forecast(d, name, now));
+            // Learning observations may have been reset while history is intact.
+            // Default to the same component as the history summary, even when
+            // its name is not first in the learning map.
+            let forecast = self.forecast(d, now);
+            report["forecast"] = serde_json::json!(forecast);
+            if let Some(parts) = report["batteries"].as_array_mut() {
+                for p in parts {
+                    let name = p["part"].as_str().unwrap_or("");
+                    p["forecast"] = if name == forecast.part {
+                        serde_json::json!(forecast)
+                    } else {
+                        serde_json::json!(self.history.part_forecast(d, name, now))
+                    };
+                }
             }
         }
         report
@@ -976,6 +986,7 @@ impl Monitor {
     pub fn reset_learning(&mut self, key: &str) {
         self.charge.reset_learning(key);
         self.history.forget_hints(key);
+        self.dirty = true;
         if let Some(d) = self.devices.iter_mut().find(|d| d.key == key) {
             d.inferred_full = false;
             for part in &mut d.batteries {
@@ -1866,6 +1877,11 @@ mod tests {
                     continue;
                 }
                 let report = m.analysis(&d.key);
+                assert_eq!(report["forecast"], serde_json::json!(history.forecast));
+                println!(
+                    "history and analysis: cycles={}, full_hours={:?}, current_hours={:?}",
+                    f.cycles, history.full_hours, f.hours
+                );
                 if let Some(row) = report["batteries"]
                     .as_array()
                     .and_then(|a| a.iter().find(|b| b["part"] == f.part))
@@ -1968,8 +1984,22 @@ mod tests {
         m.settings.card_runtime = false;
         let saved: Settings = serde_json::from_value(serde_json::json!(m.settings)).unwrap();
         assert!(!saved.card_runtime && saved.hover_runtime);
-        assert_eq!(m.status()["devices"][0]["remainingHours"], 12.);
+        assert!(m.status()["devices"][0]["remainingHours"].is_null());
+        let report = m.analysis(&d.key);
+        assert_eq!(report["batteries"], serde_json::json!([]));
+        assert!(report["forecast"]["hours"].is_null());
+        // A new session cannot turn a partial discharge into a full cycle.
+        m.updated += 86400;
+        m.history.record(&d, m.updated);
+        let stats = m.history.summary(&d, m.updated, 1);
+        assert!(stats.full_hours.is_none());
+        assert!(stats.remaining_hours.is_none());
+        assert_eq!(
+            m.analysis(&d.key)["forecast"],
+            serde_json::json!(stats.forecast)
+        );
         m.settings.record = false;
+        assert!(m.analysis(&d.key)["forecast"].is_null());
         assert!(m.status()["devices"][0]["remainingHours"].is_null());
         assert!(m.forecast(&d, m.updated).hours.is_none());
     }
