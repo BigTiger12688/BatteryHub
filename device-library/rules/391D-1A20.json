@@ -10,7 +10,37 @@
     "reports": [
       "Kc2"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Kc2",
+          "layouts": [
+            {
+              "page": 65473,
+              "usage": 1,
+              "sizes": [
+                [0,8,65535],
+                [1,2,65535]
+              ]
+            }
+          ],
+          "key": "vgn:391D:1A20:kc2",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
   },
   "templates": {
     "Kc2": {
@@ -22,14 +52,8 @@
           "mask": 127,
           "percent": 20,
           "when": [
-            [
-              0,
-              179
-            ],
-            [
-              1,
-              6
-            ]
+            [0,179],
+            [1,6]
           ]
         },
         {
@@ -38,21 +62,12 @@
           "mask": 127,
           "percent": 20,
           "when": [
-            [
-              0,
-              181
-            ],
-            [
-              1,
-              6
-            ]
+            [0,181],
+            [1,6]
           ]
         }
       ],
-      "request": [
-        179,
-        6
-      ]
+      "request": [179,6]
     }
   }
 }

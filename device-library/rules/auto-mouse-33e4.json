@@ -1,0 +1,183 @@
+{
+  "adapter": "HID",
+  "id": "auto:mouse-33e4",
+  "name": "Mouse USB 33E4",
+  "config": {
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Core",
+          "layouts": [
+            {
+              "sizes": [
+                [2,65,65]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "group": true,
+          "priority": {
+            "usage": 0
+          },
+          "skip": 1,
+          "zero": "minimum",
+          "sleepInvalid": true,
+          "chargeWired": true,
+          "sleepUnless": [
+            [0,161,161,255]
+          ],
+          "wakeRetry": [
+            [0,160,160,255]
+          ],
+          "feature": {
+            "waits": [100],
+            "attempts": 2,
+            "pad": true,
+            "reportId": 0,
+            "rejectEcho": false,
+            "retryMs": 400,
+            "stopOnMismatch": true
+          },
+          "name": "G-Wolves wireless mouse",
+          "productName": false,
+          "inferKind": true,
+          "trimSuffix": [
+            " Wireless Receiver",
+            " Receiver",
+            " Dongle",
+            " 2.4G"
+          ]
+        },
+        {
+          "report": "Compx",
+          "layouts": [
+            {
+              "sizes": [
+                [0,17,17],
+                [1,17,17]
+              ]
+            },
+            {
+              "sizes": [
+                [0,17,65535],
+                [1,17,65535]
+              ],
+              "minPage": 65280
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "timeouts": [500],
+          "group": true,
+          "merge": true,
+          "priority": {
+            "page": 65282,
+            "usage": 2
+          },
+          "unknownInvalid": true,
+          "exclude": [23,9992,10007,13576,13591,13832,13847,14088,14103,14344,14359,14600,14615,21256,21271,21507,21508,21511,21512,21527,22024,22039,22275,22276,22279,22280,22295,22531,22532,22535,22536,22551,22787,22788,22791,22792,22807,26632,26647,29187,29188,30468,30472,30483,30487,30980,30984,30995,30999,65535],
+          "link": {
+            "request": [8,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,74],
+            "frame": {
+              "length": 17,
+              "percent": 6,
+              "mask": 255,
+              "when": [
+                [0,8],
+                [1,3],
+                [2,0],
+                [5,1,255],
+                [6,0,1]
+              ],
+              "charging": [],
+              "sum": 85
+            },
+            "online": 1,
+            "timeout": 500,
+            "delays": [120,320],
+            "retryTimeout": 250
+          },
+          "name": "G-Wolves wireless mouse",
+          "productName": false,
+          "inferKind": true,
+          "trimSuffix": [
+            " Wireless Receiver",
+            " Receiver",
+            " Dongle",
+            " 2.4G"
+          ]
+        }
+      ],
+      "discovery": {
+        "scope": "group",
+        "vendor": 13284
+      }
+    },
+    "reports": [
+      "Core",
+      "Compx"
+    ]
+  },
+  "templates": {
+    "Core": {
+      "collection": "FFFF:0000",
+      "request": [0,0,0,2,2,0,131],
+      "frames": [
+        {
+          "length": 8,
+          "percent": 7,
+          "when": [
+            [0,160,160,240],
+            [5,131]
+          ],
+          "charging": [
+            [6,1]
+          ],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "feature",
+        "id": 0,
+        "length": 65,
+        "shift": 1,
+        "output": 65
+      }
+    },
+    "Compx": {
+      "collection": "FF02:0002",
+      "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+      "frames": [
+        {
+          "length": 17,
+          "percent": 6,
+          "when": [
+            [0,8],
+            [1,4],
+            [2,0],
+            [5,1,255]
+          ],
+          "charging": [
+            [7,1,255]
+          ],
+          "mask": 255,
+          "sum": 85,
+          "voltage": [8,9]
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 8,
+        "length": 17,
+        "shift": 0,
+        "output": 17
+      }
+    }
+  }
+}

@@ -1,206 +1,321 @@
-//! Shared wire formats. IDs come from upstream vendor tables; product and
-//! transport checks precede all HID traffic, including sibling collections.
+//! Multi-part status reports and conditional identification sequences.
 mod ajazz;
-use super::{
-    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, mice, product, query,
-    special::feature, vgn,
-};
-use std::{collections::BTreeMap, sync::Mutex, sync::mpsc::Sender, thread, time::Duration};
-
-#[derive(PartialEq, Eq, Copy, Clone, Debug)]
-enum Family {
-    Rongyuan,
-    DriverCore,
-}
-fn belongs(v: u16, p: u16, f: Family) -> bool {
-    super::engine::snapshot()
-        .shared
-        .get(&super::engine::key((v, p)))
-        == Some(&format!("{f:?}"))
-}
-
-pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    super::engine::snapshot()
-        .shared
-        .contains_key(&super::engine::key((vid, pid)))
-        || super::flow::adapter(vid, pid, "Shared")
-        || matches!((vid,pid),
-            (0x1915,0x723|0x725|0x727|0x72D|0x734)
-            | (0x248A,0xFF30|0xFF31|0xFF4C|0xFF4E)
-            | (0x7768,0x6434|0x6425)
-            | (0x088D,0x62E)|(0x089D,0x62F)
-            | (0x25A7,0xFA07..=0xFA0A|0xFA34|0xFA48..=0xFA4A|0xFA55|0xFA99|0xFA7B|0xFA7C|0xFA7E)
-            | (0x372E,0x1014|0x1015|0x1028|0x1056|0x1026|0x1033|0x103D|0x1055|0x1027|0x1029|0x105E|0x108D|0x1019|0x102A|0x101F|0x1020|0x104F)
-            | (0x373B,0x10D8|0x10EC|0x10F0|0x10F1|0x112D)
-            | (0x320F,0x22A0)
-            | (0x1D57,0xFA60|0xFA61|0xFA65|0xFA55|0x2155|0x2015)
-            | (0xA8A4|0xA8A5,0x2255)|(0xA8A5,0x2266)
-            | (0x0BDA,0xFFE0|0xFFE1|0xFFE5|0xFFF2|0xFFF1)
-        )
-}
-
-fn sum(r: &[u8]) -> u8 {
-    r.iter().copied().fold(0u8, u8::wrapping_add)
-}
-
 #[cfg(test)]
-fn decode_slots(r: &[u8]) -> [Option<Reading>; 2] {
-    let w = super::engine::report((0, 0), "Slots");
-    [0, 1].map(|i| w.frames[i].decode(r))
+use super::Reading;
+use super::{
+    Device, HidApi, HidDevice, engine, lengths,
+    mice::{self, Layout, Tests, matches_bytes, valid_tests},
+    product,
+    special::feature,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, mpsc::Sender},
+    thread,
+    time::Duration,
+};
+pub(super) fn matched(vid: u16, pid: u16) -> bool {
+    engine::snapshot()
+        .shared
+        .contains_key(&engine::key((vid, pid)))
+        || super::flow::adapter(vid, pid, "Shared")
 }
-fn slot_status(d: &HidDevice, len: usize, req: &[u8]) -> Option<Vec<u8>> {
-    for n in 0..3 {
-        if n != 0 {
-            thread::sleep(Duration::from_millis(100));
-        }
-        if let Some(r) = feature(d, len, req, 20)
-            && r.len() >= 7
-            && r[2..7].iter().any(|&b| b != 0)
-        {
-            return Some(r);
-        }
-    }
-    None
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Slots {
+    pub report: String,
+    layout: Layout,
+    waits: Vec<u16>,
+    delay_ms: u16,
+    nonzero: [usize; 2],
+    key: String,
+    parts: Vec<Part>,
 }
-
-// 3151 docks can relay GET_INFO to the mouse. F6 selects an internal slot
-// for the next read. Never change routing while a keyboard is connected.
-fn mouse_id(d: &HidDevice, len: usize, status: &[u8]) -> Option<u32> {
-    if len < 9 || !matches!(status, [0, _, _, 1..=100, 1..=255, 0, _, ..]) {
-        return None;
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Part {
+    kind: String,
+    frame: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    contains: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    or_empty: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    probe: Option<Probe>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Probe {
+    min_size: usize,
+    tries: u8,
+    when: Tests,
+    wait_ms: u16,
+    delay_ms: u16,
+    attempts: u8,
+    status: Vec<u8>,
+    require: Tests,
+    steps: Vec<Step>,
+    result: Vec<u8>,
+    accept: Tests,
+    offset: usize,
+    width: usize,
+    little_endian: bool,
+    ignore: Vec<u32>,
+    names: BTreeMap<String, String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Step {
+    request: Vec<u8>,
+    ready: Tests,
+}
+impl Slots {
+    pub(super) fn compatible(&self, base: &Self) -> bool {
+        self.report == base.report
+            && self.layout == base.layout
+            && self.parts.iter().all(|a| {
+                base.parts.iter().any(|b| {
+                    a.frame == b.frame
+                        && match (&a.probe, &b.probe) {
+                            (None, _) => true,
+                            (Some(_), None) => false,
+                            (Some(p), Some(q)) => {
+                                p.min_size >= q.min_size
+                                    && p.steps.len() == q.steps.len()
+                                    && p.steps
+                                        .iter()
+                                        .zip(&q.steps)
+                                        .all(|(x, y)| x.request.len() == y.request.len())
+                                    && p.result.len() == q.result.len()
+                                    && p.status.len() == q.status.len()
+                            }
+                        }
+                })
+            })
     }
-    let send = |msg: &[u8]| {
-        let mut data = vec![0; len];
-        data[..msg.len()].copy_from_slice(msg);
-        d.send_feature_report(&data).ok()
-    };
-    let wait = |idx: usize| {
-        for _ in 0..5 {
-            thread::sleep(Duration::from_millis(100));
-            let r = feature(d, len, &[0, 0xF7], 10)?;
-            if *r.get(4)? == 0 || *r.get(5)? != 0 {
-                return None;
+    pub(super) fn valid(&self) -> bool {
+        self.layout.valid()
+            && self.nonzero[0] < self.nonzero[1]
+            && self.nonzero[1] <= 1024
+            && (1..=8).contains(&self.parts.len())
+            && (1..=5).contains(&self.waits.len())
+            && self.waits.iter().all(|w| *w <= 1000)
+            && self.delay_ms <= 1000
+            && self.parts.iter().all(|p| {
+                p.frame < 16 && !p.kind.is_empty() && p.probe.as_ref().is_none_or(|x| x.valid())
+            })
+    }
+    fn read(&self, d: &HidDevice, len: usize, req: &[u8]) -> Option<Vec<u8>> {
+        let [start, end] = self.nonzero;
+        for &wait in &self.waits {
+            if wait > 0 {
+                thread::sleep(Duration::from_millis(wait.into()))
             }
-            if *r.get(idx)? == 1 {
-                return Some(());
+            if let Some(r) = feature(d, len, req, self.delay_ms.into())
+                && r.get(start..end).is_some_and(|s| s.iter().any(|b| *b != 0))
+            {
+                return Some(r);
             }
         }
         None
-    };
-    send(&[0, 0xF6, 5])?;
-    wait(6)?;
-    send(&[0, 0x8F, 0, 0, 0, 0, 0, 0, 0x70])?;
-    wait(1)?;
-    let result = feature(d, len, &[0, 0xFC], 10)?;
-    if result.get(1) != Some(&0x8F) {
-        return None;
     }
-    let n = u32::from_le_bytes(result.get(2..6)?.try_into().ok()?);
-    (!matches!(n, 0 | u32::MAX)).then_some(n)
 }
-
-fn slot_name(v: u16, p: u16, kind: &str, raw: &str, model: Option<u32>, asked: bool) -> String {
-    let brand = raw
-        .split_whitespace()
-        .filter(|word| {
-            !matches!(
-                word.to_ascii_lowercase().as_str(),
-                "2.4g"
-                    | "2.4ghz"
-                    | "8k"
-                    | "4k"
-                    | "2k"
-                    | "1k"
-                    | "receiver"
-                    | "wireless"
-                    | "dongle"
-                    | "usb"
-                    | "keyboard"
-                    | "mouse"
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let lower = raw.to_ascii_lowercase();
-    match (v, p, kind) {
-        (0x3151, 0x5038, "keyboard") => return "MonsGeek keyboard".into(),
-        (0x3151, 0x5006, "keyboard") if lower.contains("akko") => return "Akko Air 01".into(),
-        (0x3151, _, "mouse") => match model {
-            Some(1754 | 3767) => return "AJAZZ AJ159 PRO".into(),
-            Some(1755 | 3346 | 3806) => return "AJAZZ AJ159 APEX".into(),
-            Some(3407) => return "AJAZZ AJ159P MC PRO".into(),
-            Some(1851 | 3766) => return "AJAZZ AJ179 PRO".into(),
-            Some(1852 | 3849) => return "AJAZZ AJ179 APEX".into(),
-            Some(3441) => return "AJAZZ AJ179P MC PRO".into(),
-            _ if p == 0x402D && (brand.is_empty() || lower.contains("attack shark")) => {
-                return "Attack Shark R3".into();
+impl Probe {
+    fn valid(&self) -> bool {
+        (1..=1024).contains(&self.min_size)
+            && (1..=8).contains(&self.tries)
+            && (1..=8).contains(&self.attempts)
+            && (1..=4).contains(&self.steps.len())
+            && self.wait_ms <= 500
+            && self.delay_ms <= 500
+            && (u32::from(self.wait_ms) + u32::from(self.delay_ms))
+                * u32::from(self.attempts)
+                * self.steps.len() as u32
+                <= 5000
+            && self.offset <= 1024
+            && (1..=4).contains(&self.width)
+            && [&self.when, &self.require, &self.accept]
+                .iter()
+                .all(|t| !t.is_empty() && valid_tests(t))
+            && [&self.status, &self.result]
+                .iter()
+                .all(|q| (1..=self.min_size).contains(&q.len()))
+            && self.steps.iter().all(|s| {
+                !s.ready.is_empty()
+                    && valid_tests(&s.ready)
+                    && (1..=self.min_size).contains(&s.request.len())
+            })
+            && self.names.len() <= 512
+            && self.names.iter().all(|(k, v)| {
+                k.parse::<u32>().is_ok_and(|n| n.to_string() == *k)
+                    && !v.trim().is_empty()
+                    && v.len() <= 128
+                    && !v.chars().any(char::is_control)
+            })
+    }
+    fn decode(&self, r: &[u8]) -> Option<u32> {
+        if !matches_bytes(r, &self.accept) {
+            return None;
+        }
+        let mut data = [0; 4];
+        let bytes = r.get(self.offset..self.offset.checked_add(self.width)?)?;
+        data.get_mut(..self.width)?.copy_from_slice(bytes);
+        if !self.little_endian {
+            data.get_mut(..self.width)?.reverse()
+        }
+        let n = u32::from_le_bytes(data);
+        (!self.ignore.contains(&n)).then_some(n)
+    }
+    fn run(&self, d: &HidDevice, len: usize, r: &[u8]) -> Option<u32> {
+        if len < self.min_size || len > 1024 || !matches_bytes(r, &self.when) {
+            return None;
+        }
+        for step in &self.steps {
+            let mut data = vec![0; len];
+            data.get_mut(..step.request.len())?
+                .copy_from_slice(&step.request);
+            d.send_feature_report(&data).ok()?;
+            let mut ready = false;
+            for _ in 0..self.attempts {
+                thread::sleep(Duration::from_millis(self.wait_ms.into()));
+                let reply = feature(d, len, &self.status, self.delay_ms.into())?;
+                if !matches_bytes(&reply, &self.require) {
+                    return None;
+                }
+                if matches_bytes(&reply, &step.ready) {
+                    ready = true;
+                    break;
+                }
             }
-            _ => (),
-        },
-        _ => (),
-    }
-    if !raw.is_empty()
-        && !["receiver", "dongle", "2.4g"]
-            .iter()
-            .any(|s| lower.contains(s))
-    {
-        raw.into()
-    } else if brand.is_empty() || (asked && kind == "mouse") {
-        format!("Wireless {kind}")
-    } else {
-        format!("{brand} wireless {kind}")
+            if !ready {
+                return None;
+            }
+        }
+        self.decode(&feature(d, len, &self.result, self.delay_ms.into())?)
     }
 }
+impl Part {
+    fn display(&self, raw: &str, model: Option<u32>, asked: bool) -> String {
+        let kind = &self.kind;
+        if let Some(id) = model
+            && let Some(name) = self
+                .probe
+                .as_ref()
+                .and_then(|p| p.names.get(&id.to_string()))
+        {
+            return name.clone();
+        }
+        let brand = raw
+            .split_whitespace()
+            .filter(|word| {
+                !matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "2.4g"
+                        | "2.4ghz"
+                        | "8k"
+                        | "4k"
+                        | "2k"
+                        | "1k"
+                        | "receiver"
+                        | "wireless"
+                        | "dongle"
+                        | "usb"
+                        | "keyboard"
+                        | "mouse"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let lower = raw.to_ascii_lowercase();
 
+        if let Some(name) = &self.name
+            && (self
+                .contains
+                .as_ref()
+                .is_none_or(|s| lower.contains(&s.to_ascii_lowercase()))
+                || self.or_empty == Some(true) && brand.is_empty())
+        {
+            return name.clone();
+        }
+        if !raw.is_empty()
+            && !["receiver", "dongle", "2.4g"]
+                .iter()
+                .any(|s| lower.contains(s))
+        {
+            raw.into()
+        } else if brand.is_empty() || asked {
+            format!("Wireless {kind}")
+        } else {
+            format!("{brand} wireless {kind}")
+        }
+    }
+}
 pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
     ajazz::poll(api, tx);
-    static PREVIOUS: Mutex<BTreeMap<String, (Option<u32>, u8)>> = Mutex::new(BTreeMap::new());
+    type Cache = BTreeMap<(u64, String), (Option<u32>, u8)>;
+    static PREVIOUS: Mutex<Cache> = Mutex::new(BTreeMap::new());
+    let revision = super::custom::native::revision();
     let mut seen = BTreeMap::new();
+    let snapshot = engine::snapshot();
     for c in api.device_list() {
-        let (v, p) = (c.vendor_id(), c.product_id());
-        if !belongs(v, p, Family::Rongyuan)
-            || vgn::model(v, p).is_some()
+        let id = (c.vendor_id(), c.product_id());
+        let key = engine::key(id);
+        if !snapshot
+            .configs
+            .get(&key)
+            .is_some_and(|cfg| cfg.wireless.as_ref().is_some_and(|w| w.slots.is_some()))
             || super::blocked(c)
-            || (c.interface_number(), c.usage_page(), c.usage()) != (2, 0xFFFF, 2)
+            || super::custom::configured(id.0, id.1)
         {
             continue;
         }
-        let Some((_, _, len @ 7..=128)) = lengths(c) else {
+        let Some(s) = engine::config(&key).wireless.and_then(|w| w.slots) else {
+            continue;
+        };
+        let Some(sz) = lengths(c) else { continue };
+        if !s.layout.accepts_info(c, sz) {
+            continue;
+        }
+        let len = usize::from(sz.2);
+        let Some(w) = engine::report_by_id(&key, &s.report) else {
             continue;
         };
         let Ok(d) = c.open_device(api) else { continue };
-        let w = super::engine::report((v, p), "Slots");
-        let Some(r) = slot_status(&d, usize::from(len), &w.request) else {
+        let Some(r) = s.read(&d, len, &w.request) else {
             continue;
         };
-        let [keyboard, mouse] = [0, 1].map(|i| w.frames[i].decode(&r));
         let path = super::opaque(c.path().to_bytes());
-        let (mut model, mut tries) = (None, 0);
-        if v == 0x3151 && mouse.is_some() {
-            if let Ok(cache) = PREVIOUS.lock() {
-                (model, tries) = cache.get(&path).copied().unwrap_or_default();
-            }
-            if model.is_none() && r[4] != 0 && tries < 3 && len >= 9 {
-                model = mouse_id(&d, usize::from(len), &r);
-                tries += 1;
-            }
-            seen.insert(path.clone(), (model, tries));
-        }
-        for (kind, level) in [("keyboard", keyboard), ("mouse", mouse)] {
-            let Some(level) = level else {
+        for part in &s.parts {
+            let Some(level) = w.frames.get(part.frame).and_then(|f| f.decode(&r)) else {
                 continue;
             };
-            let name = slot_name(v, p, kind, &product(c, ""), model, tries > 0);
+            let kind = &part.kind;
+            let device_key = format!("{}:{key}:{kind}:{path}", s.key);
+            let (mut model, mut tries) = (None, 0);
+            if let Some(probe) = &part.probe {
+                let cache_key = (revision, device_key.clone());
+                if let Ok(cache) = PREVIOUS.lock() {
+                    (model, tries) = cache.get(&cache_key).copied().unwrap_or_default()
+                }
+                if model.is_none()
+                    && tries < probe.tries
+                    && len >= probe.min_size
+                    && matches_bytes(&r, &probe.when)
+                {
+                    model = probe.run(&d, len, &r);
+                    tries += 1;
+                }
+                seen.insert(cache_key, (model, tries));
+            }
+            let name = part.display(&product(c, ""), model, tries > 0);
             if tx
                 .send(
                     level
-                        .device(
-                            format!("rongyuan:{v:04X}:{p:04X}:{kind}:{path}"),
-                            &name,
-                            kind,
-                            false,
-                        )
-                        .with_product((v, p)),
+                        .device(device_key, &name, kind, false)
+                        .with_product(id),
                 )
                 .is_err()
             {
@@ -209,118 +324,69 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         }
     }
     if let Ok(mut cache) = PREVIOUS.lock() {
-        *cache = seen;
+        *cache = seen
     }
 }
-
-// A8A5:2255 is shared with keyboards. Only select a known mouse wire
-// format on positive identification, never by probing an unknown receiver.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MouseProtocol {
-    Standard,
-    Extended,
-}
-
-pub(super) fn mouse_protocol(name: &str) -> Option<MouseProtocol> {
-    let name = name.trim().to_ascii_lowercase();
-    if name == "mchose g7" {
-        Some(MouseProtocol::Extended)
-    } else if ["ajazz", "aj139", "mouse"].iter().any(|s| name.contains(s)) {
-        Some(MouseProtocol::Standard)
-    } else {
-        None
-    }
-}
-
-fn extended_battery(report: &[u8]) -> Option<Reading> {
-    // Some HID backends preserve the zero report ID.
-    match report.strip_prefix(&[0]).unwrap_or(report) {
-        [
-            0xAA,
-            0x30,
-            0xA5,
-            _,
-            0x0A,
-            1,
-            1,
-            1,
-            pct @ 0..=100,
-            charge @ 0..=1,
-            ..,
-        ] => Reading::new(*pct, *charge == 1),
-        _ => None,
-    }
-}
-
-pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let (vid, pid) = (c.vendor_id(), c.product_id());
-    let (i, o, f) = lengths(c)?;
-    let iface = c.interface_number();
-    let open = || c.open_device(api).ok();
-    let mut wired = false;
-    let key = format!("hid:{vid:04X}:{pid:04X}");
-    let mut name = product(c, "Wireless mouse");
-    let level = match (vid, pid, usage) {
-        (0xA8A5, 0x2255, (0xFF01, 16))
-            if mouse_protocol(&name) == Some(MouseProtocol::Extended) =>
-        {
-            if (iface, i, o) != (2, 65, 65) {
-                return None;
-            }
-            let mut request = [0; 65];
-            request[..9].copy_from_slice(&[0, 0x55, 0x30, 0xA5, 0x0B, 0x2E, 1, 1, 1]);
-            query(&open()?, &request, 700, extended_battery)?
-        }
-        (0xA8A4 | 0xA8A5, _, (0xFF01, 16)) if i >= 65 && o >= 65 => {
-            wired = vid == 0xA8A4;
-            let d = open()?;
-            let ask = |q: &[u8]| {
-                query(&d, q, 700, |r| match r {
-                    [0xAA, 0x30, _, _, _, _, _, _, pct @ 0..=100, charge, ..] => {
-                        Reading::new(*pct, *charge != 0)
-                    }
-                    _ => None,
-                })
-            };
-            ask(&[0, 0x55, 0x30, 0xA5, 0x2E, 0x2E])
-                .or_else(|| ask(&[0, 0x55, 0x30, 0xA5, 11, 0x2E, 1, 1]))?
-        }
-        (0x0BDA, _, (page, _)) if iface == 4 && page >= 0xFF00 && o >= 21 && i >= 21 => {
-            name = "Motospeed X6".into();
-            let w = super::engine::report((vid, pid), "Motospeed");
-            query(
-                &open()?,
-                &w.request,
-                super::engine::timeout((vid, pid), 1000),
-                |r| w.decode(r),
-            )?
-        }
-        (_, _, (0xFFFF, 0)) if belongs(vid, pid, Family::DriverCore) && f == 65 => {
-            mice::driver_core_for(&open()?, false, (vid, pid))?
-        }
-        _ => return None,
-    };
-    let mut device = level.device(key, &name, "mouse", wired);
-    if vid == 0xA8A5 && level.percent == 0 {
-        device.connected = false;
-        device.percent = -1;
-    }
-    if matches!(vid, 0x088D | 0x089D) && level.charging {
-        device.percent = -1;
-    }
-    Some(device)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn slot_name(v: u16, p: u16, kind: &str, raw: &str, model: Option<u32>, asked: bool) -> String {
+        let slots = engine::config(&engine::key((v, p)))
+            .wireless
+            .unwrap()
+            .slots
+            .unwrap();
+        slots
+            .parts
+            .iter()
+            .find(|p| p.kind == kind)
+            .unwrap()
+            .display(raw, model, asked)
+    }
+    fn decode_slots(r: &[u8]) -> [Option<Reading>; 2] {
+        let w = engine::report((0x3151, 0x5007), "Slots");
+        [0, 1].map(|i| w.frames[i].decode(r))
+    }
+    fn extended_battery(r: &[u8]) -> Option<Reading> {
+        let route = engine::config("A8A5:2255")
+            .wireless
+            .unwrap()
+            .routes
+            .remove(0);
+        let d = route.decode(&engine::report_by_id("A8A5:2255", &route.report)?, r, false)?;
+        Reading::new(d.percent.try_into().ok()?, d.charging)
+    }
+    fn mouse_protocol(name: &str) -> Option<String> {
+        engine::config("A8A5:2255")
+            .wireless
+            .unwrap()
+            .routes
+            .into_iter()
+            .find(|r| r.kind == "mouse" && r.names.as_ref().is_some_and(|n| n.accepts(name)))
+            .map(|r| r.report)
+    }
+    #[test]
+    fn probe_replays_model_offsets_and_guard() {
+        let mut probe = engine::config("3151:5007")
+            .wireless
+            .unwrap()
+            .slots
+            .unwrap()
+            .parts
+            .remove(1)
+            .probe
+            .unwrap();
+        assert!(matches_bytes(&[0, 0, 0, 73, 1, 0], &probe.when));
+        assert!(!matches_bytes(&[0, 0, 0, 73, 1, 1], &probe.when));
+        assert_eq!(probe.decode(&[0, 143, 7, 0, 0, 0, 0]), Some(7));
+        probe.offset = 3;
+        assert_eq!(probe.decode(&[0, 143, 7, 0, 0, 0, 0]), None);
+    }
     #[test]
     fn shared_id_routes_known_products_and_replays_extended_reports() {
-        assert_eq!(
-            mouse_protocol("  MCHOSE G7 "),
-            Some(MouseProtocol::Extended)
-        );
-        assert_eq!(mouse_protocol("AJ139"), Some(MouseProtocol::Standard));
+        assert_eq!(mouse_protocol("  MCHOSE G7 "), Some("Extended".into()));
+        assert_eq!(mouse_protocol("AJ139"), Some("Standard".into()));
         for name in ["VGN N87", "MCHOSE G75", "USB Receiver", ""] {
             assert_eq!(mouse_protocol(name), None);
         }

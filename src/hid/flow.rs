@@ -134,6 +134,8 @@ pub(super) struct Step {
     require: Vec<Condition>,
     #[serde(default)]
     record: Option<[u8; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    record_layout: Option<RecordLayout>,
     #[serde(default)]
     defer: Vec<Condition>,
     #[serde(default)]
@@ -271,9 +273,33 @@ pub(super) struct Step {
     #[serde(default)]
     stop: Vec<Condition>,
 }
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RecordLayout {
+    key_at: u8,
+    select: Vec<[u8; 2]>,
+    status: Vec<[u8; 2]>,
+}
+impl RecordLayout {
+    fn valid(&self, stride: u8) -> bool {
+        self.key_at < stride
+            && self.select.len() <= 32
+            && self.status.len() <= 32
+            && self
+                .select
+                .iter()
+                .chain(&self.status)
+                .all(|[i, _]| *i < stride)
+    }
+}
 impl Step {
     fn valid(&self, index: usize) -> bool {
         self.merge.as_ref().is_none_or(merge::Merge::valid)
+            && match (&self.record_layout, self.record) {
+                (None, None) => true,
+                (Some(layout), Some([_, _, stride, _])) => layout.valid(stride),
+                _ => false,
+            }
             && self.request.len() <= 1024
             && (self.op == Op::Pipe) == self.pipe.is_some()
             && self.pipe.as_ref().is_none_or(|p| p.valid())
@@ -310,6 +336,7 @@ impl Step {
             })
             && (1..=5000).contains(&self.timeout)
             && (1..=10).contains(&self.attempts)
+            && self.accept_any.iter().all(|v| valid(v, 1))
             && self.reject_any.iter().all(|v| valid(v, 1))
             && self.copy.len() <= 16
             && self.copy.iter().all(|&[s, i, o, n]| {
@@ -540,7 +567,7 @@ impl Step {
         }
         .to_vec();
         if let Some([pos, start, stride, key]) = self.record {
-            let Some(row) = Self::record(&v, pos as usize, start as usize, stride as usize, key)
+            let Some(row) = self.record(&v, pos as usize, start as usize, stride as usize, key)
             else {
                 return vec![];
             };
@@ -561,9 +588,17 @@ impl Step {
         }
         v
     }
-    fn record(r: &[u8], pos: usize, start: usize, stride: usize, key: u8) -> Option<Vec<u8>> {
+    fn record(
+        &self,
+        r: &[u8],
+        pos: usize,
+        start: usize,
+        stride: usize,
+        key: u8,
+    ) -> Option<Vec<u8>> {
         let end = usize::from(*r.get(pos)?).checked_sub(2)?;
-        if end < start + stride || stride < 4 {
+        let fmt = self.record_layout.as_ref()?;
+        if end < start + stride || stride == 0 {
             return None;
         }
         let body = r.get(..end)?;
@@ -574,10 +609,13 @@ impl Step {
         if r.get(end..end + 2)? != check || !(end - start).is_multiple_of(stride) {
             return None;
         }
+        let matches = |row: &[u8], checks: &[[u8; 2]]| {
+            checks.iter().all(|&[i, v]| row.get(i as usize) == Some(&v))
+        };
         let row = body[start..]
             .chunks_exact(stride)
-            .find(|r| r[..2] == [key, 0])?;
-        (row[3] == 0).then(|| row.to_vec())
+            .find(|r| r.get(fmt.key_at as usize) == Some(&key) && matches(r, &fmt.select))?;
+        matches(row, &fmt.status).then(|| row.to_vec())
     }
     fn transfer(
         &self,
@@ -883,7 +921,7 @@ pub(crate) struct Flow {
     #[serde(default)]
     models16: Vec<(u16, String)>,
     #[serde(default)]
-    prefer: Option<String>,
+    pub(super) prefer: Option<String>,
     #[serde(default)]
     identify: Option<[u16; 4]>,
     #[serde(default)]
@@ -1029,10 +1067,13 @@ impl Flow {
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
+            && self.source().is_none_or(|s| s.valid(&self.steps))
+            && self.directory.as_ref().is_none_or(|d| d.valid(&self.steps))
+            && self.address.as_ref().is_none_or(|a| a.valid(&self.steps))
             && self
-                .source()
-                .and_then(|s| s.audio.as_ref())
-                .is_none_or(|a| a.valid(&self.steps))
+                .slot_table
+                .as_ref()
+                .is_none_or(|t| t.valid(&self.steps))
             && self.bus.as_ref().map_or_else(
                 || self.steps.iter().all(|s| s.op != Op::Property),
                 |b| b.valid(&self.steps),
@@ -1055,24 +1096,74 @@ impl Flow {
                 .iter()
                 .all(|&[s, i, _]| usize::from(s) < n && i < 1023)
     }
+    /// New IDs in signed snapshots may use bounded HID instructions on
+    /// private collections. System sources and wildcard discovery have
+    /// separate admission paths.
+    pub(super) fn exact_hid(&self) -> bool {
+        self.valid()
+            && self.source().is_none()
+            && !self.key.trim().is_empty()
+            && self.key.len() <= 128
+            && !self.key.contains('*')
+            && !self.name.trim().is_empty()
+            && self.name.chars().count() <= 128
+            && (!self.pages.is_empty() || self.page.is_some())
+            && self
+                .page
+                .iter()
+                .chain(&self.pages)
+                .all(|page| *page >= 0xff00)
+            && !self.usages.is_empty()
+            && self.steps.iter().all(|s| {
+                matches!(
+                    s.op,
+                    Op::Input | Op::Output | Op::Get | Op::Send | Op::Feature
+                ) && s.send_on.is_none()
+            })
+    }
+    pub(super) fn inherit_records(&mut self, base: &Self) {
+        for (s, b) in self.steps.iter_mut().zip(&base.steps) {
+            if s.record.is_some() && s.record_layout.is_none() {
+                s.record_layout.clone_from(&b.record_layout);
+            }
+        }
+    }
     pub fn compatible(&self, base: &Self) -> bool {
         let mut copy = self.clone();
         copy.fields.clone_from(&base.fields);
-        if let (Some(audio), Some(original)) = (
-            copy.system.as_mut().and_then(|s| s.audio.as_mut()),
-            base.source().and_then(|s| s.audio.as_ref()),
-        ) {
-            if audio.negotiation.is_some() && original.negotiation.is_some() {
-                audio.negotiation.clone_from(&original.negotiation);
-            }
-            if audio.reading.is_some() && original.reading.is_some() {
-                audio.reading.clone_from(&original.reading);
-            }
+        if let (Some(v), Some(b)) = (&mut copy.bus, &base.bus) {
+            v.restore_compatible(b);
+        }
+        if let (Some(v), Some(b)) = (&mut copy.directory, &base.directory) {
+            v.restore_compatible(b);
+        }
+        if let (Some(v), Some(b)) = (&mut copy.address, &base.address) {
+            v.restore_compatible(b);
+        }
+        if let (Some(v), Some(b)) = (&mut copy.slot_table, &base.slot_table) {
+            v.restore_compatible(b);
+        }
+        if self.deadline_ms.is_some() && base.deadline_ms.is_some() {
+            copy.deadline_ms = base.deadline_ms;
+        }
+        copy.slots.clone_from(&base.slots);
+        copy.retry_ping = base.retry_ping;
+        if let (Some(src), Some(original)) = (copy.system.as_deref_mut(), base.source()) {
+            src.restore_compatible(original);
         }
         if self.interval.is_some() && base.interval.is_some() {
             copy.interval = base.interval;
         }
-        for (s, b) in copy.steps.iter_mut().zip(&base.steps) {
+        // Simple HID operations can be repeated or combined. Preserve the
+        // collection, operation and report envelope of each approved step.
+        let simple = base.source().is_none()
+            && base.steps.iter().all(|s| {
+                matches!(
+                    s.op,
+                    Op::Input | Op::Output | Op::Feature | Op::Get | Op::Send
+                ) && s.fragments.is_none()
+            });
+        let allowed = |mut s: Step, b: &Step| {
             let restore = |dst: &mut Vec<u8>, src: &Vec<u8>| {
                 if dst.len() == src.len() && dst.first() == src.first() {
                     dst.clone_from(src)
@@ -1100,6 +1191,32 @@ impl Flow {
                 s.reads = b.reads;
             }
             s.retry_delay = b.retry_delay;
+            s.enter_delay = b.enter_delay;
+            s.repeat_delay = b.repeat_delay;
+            s.only_if_any.clone_from(&b.only_if_any);
+            s.accept_any.clone_from(&b.accept_any);
+            s.reject_any.clone_from(&b.reject_any);
+            s.abort.clone_from(&b.abort);
+            s.stop.clone_from(&b.stop);
+            s.stale.clone_from(&b.stale);
+            s.confirm.clone_from(&b.confirm);
+            s.sum = b.sum;
+            if s.min >= b.min {
+                s.min = b.min;
+            }
+            if s.record.is_some() && b.record.is_some() {
+                s.record = b.record;
+                s.record_layout.clone_from(&b.record_layout);
+            }
+            if s.fragments
+                .as_ref()
+                .zip(b.fragments.as_ref())
+                .is_some_and(|(f, t)| {
+                    f.next.len() == t.next.len() && f.next.first() == t.next.first()
+                })
+            {
+                s.fragments.clone_from(&b.fragments);
+            }
             s.timeout = b.timeout;
             s.delay = b.delay;
             s.attempts = b.attempts;
@@ -1108,12 +1225,6 @@ impl Flow {
             s.only_if.clone_from(&b.only_if);
             s.skip_if.clone_from(&b.skip_if);
             s.copy.clone_from(&b.copy);
-            if let (Some(f), Some(template)) = (&mut s.fragments, &b.fragments)
-                && f.next.len() == template.next.len()
-                && f.next.first() == template.next.first()
-            {
-                f.next.clone_from(&template.next);
-            }
             let framed = base
                 .source()
                 .is_none_or(|src| src.serial.is_some() || src.transport == "gatt");
@@ -1122,7 +1233,26 @@ impl Flow {
             {
                 s.request.clone_from(&b.request);
             }
+            s == *b
+        };
+        if simple {
+            if !self
+                .steps
+                .iter()
+                .all(|s| base.steps.iter().any(|b| allowed(s.clone(), b)))
+            {
+                return false;
+            }
+        } else if self.steps.len() != base.steps.len()
+            || !self
+                .steps
+                .iter()
+                .zip(&base.steps)
+                .all(|(s, b)| allowed(s.clone(), b))
+        {
+            return false;
         }
+        copy.steps.clone_from(&base.steps);
         copy == *base && self.valid()
     }
     fn alias(&self, raw: &str) -> Option<&str> {
@@ -1136,6 +1266,19 @@ impl Flow {
             .iter()
             .find(|[key, _]| key.eq_ignore_ascii_case(name))
             .map(|[_, value]| value.as_str())
+    }
+    /// A signature flow without an exact interface can be reviewed for another
+    /// PID using the same declared pages, usages and report lengths.
+    pub(super) fn signature_layout(&self, page: u16, usage: u16, sizes: [u16; 3]) -> bool {
+        self.signature.is_some()
+            && self.interface.is_none()
+            && self.pages.contains(&page)
+            && self.usages.contains(&usage)
+            && !self.sizes.is_empty()
+            && self
+                .sizes
+                .iter()
+                .all(|&[i, a, b]| sizes.get(i as usize).is_some_and(|v| (a..=b).contains(v)))
     }
     pub(super) fn address_matches(&self, pid: u16) -> bool {
         self.address

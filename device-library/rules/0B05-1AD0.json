@@ -3,32 +3,51 @@
   "id": "0B05:1AD0",
   "name": "ROG Harpe II Ace / ROG Azoth 96 HE",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Harpe II Ace",
+          "kind": "mouse",
+          "canonical": "1AD0",
+          "report": 3,
+          "interface": 2,
+          "scale": 1,
+          "template": "OmniMouse3_5x1",
+          "suffix": "ms",
+          "minPercent": 1,
+          "via": "2.4 GHz",
+          "collectionPath": "&col03#",
+          "stripReport": true
+        },
+        {
+          "name": "ROG Azoth 96 HE",
+          "kind": "keyboard",
+          "canonical": "1C10",
+          "report": 2,
+          "interface": 2,
+          "scale": 1,
+          "template": "OmniKeyboard2_6x1",
+          "suffix": "kb",
+          "minPercent": 0,
+          "via": "2.4 GHz",
+          "collectionPath": "&col02#",
+          "stripReport": true
+        }
+      ]
+    },
     "icon": "keyboard",
     "reports": [
       "OmniMouse3_5x1",
       "OmniKeyboard2_6x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Harpe II Ace",
-      "kind": "mouse",
-      "canonical": "1AD0",
-      "report": 3,
-      "interface": 2,
-      "scale": 1,
-      "template": "OmniMouse3_5x1"
-    },
-    {
-      "name": "ROG Azoth 96 HE",
-      "kind": "keyboard",
-      "canonical": "1C10",
-      "report": 2,
-      "interface": 2,
-      "scale": 1,
-      "template": "OmniKeyboard2_6x1"
-    }
-  ],
   "templates": {
     "OmniMouse3_5x1": {
       "collection": "FF00:0001",

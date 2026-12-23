@@ -12,7 +12,7 @@ fn prepare_library() -> std::io::Result<()> {
     let bytes = files::assemble(root, &paths)?;
     let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let rules = doc["rules"].as_array().unwrap();
-    assert!(bytes.len() <= 2 * 1024 * 1024 && rules.len() <= 2048);
+    assert!(bytes.len() <= 8 * 1024 * 1024 && rules.len() <= 2048);
     for (r, path) in rules
         .iter()
         .zip(paths.iter().filter(|p| p.starts_with("rules/")))

@@ -1,6 +1,49 @@
 //! Protocol captures and generated boundary cases, based on upstream tests.
 //! These unit tests never enumerate hardware or open a radio.
 use super::*;
+fn audio(id: &str) -> crate::hid::system::Audio {
+    crate::hid::system::source(id).unwrap().audio.unwrap()
+}
+fn galaxy(p: &[u8], legacy: bool) -> Option<Parts> {
+    audio("galaxy")
+        .packets
+        .iter()
+        .find(|v| v.service.is_some() == legacy)?
+        .decode(p)
+}
+fn huawei(p: &[u8]) -> Option<Parts> {
+    audio("huawei").packets[0].decode(p)
+}
+fn nothing(p: &[u8]) -> Option<Parts> {
+    audio("nothing").packets[0].decode(p)
+}
+fn moto(p: &[u8]) -> Option<Parts> {
+    audio("moto").packets[0].decode(p)
+}
+fn stream(p: &[u8]) -> Stream {
+    audio("soundcore").stream.unwrap().decode(p)
+}
+fn jbl(p: &[u8], addr: u64, advert: u64) -> Option<Parts> {
+    audio("jbl").stream?.addressed(p, addr, advert)
+}
+fn soundcore_body(p: &[u8], cmd: u8) -> Option<Vec<u8>> {
+    audio("soundcore").packets[0].body(p, cmd)
+}
+fn plan() -> crate::hid::system::Negotiation {
+    audio("sony").negotiation.unwrap()
+}
+fn sony_frame(kind: u8, seq: u8, p: &[u8]) -> Vec<u8> {
+    plan().framing.frame(kind, seq, p)
+}
+fn sony_next(p: &mut Vec<u8>) -> Option<(u8, u8, Vec<u8>)> {
+    plan().framing.next(p)
+}
+fn sony_battery(p: &[u8]) -> Option<Parts> {
+    fixed(&plan().responses, p)
+}
+fn sony_caps(p: &[u8]) -> Option<Vec<(u8, Option<u8>)>> {
+    plan().capabilities.variants(p)
+}
 fn pct(parts: Parts) -> [Option<u8>; 3] {
     parts.levels.map(|v| v.map(|n| n.percent))
 }
@@ -248,4 +291,81 @@ fn malformed_streams_do_not_panic() {
             sony_caps(p),
         );
     }
+}
+
+#[test]
+fn portable_layout_round_trip_changes_actual_decoding() {
+    use crate::hid::custom::command;
+    use serde_json::{Value, json};
+    let exported = command("ruleFile", json!({"rule":"nothing"})).unwrap();
+    let mut file: Value = serde_json::from_str(exported["json"].as_str().unwrap()).unwrap();
+    let path = "/config/flows/0/system/audio/packets/0/decoder/records";
+    let records = file.pointer_mut(path).unwrap();
+    records["slots"] = json!([[2, 1], [3, 0], [4, 2]]);
+    records["charging"] = json!([0]);
+    let preview = command("rulePreview", json!({"rule":"nothing","file":file})).unwrap();
+    assert_eq!(preview["imported"]["config"], file["config"]);
+    let src: crate::hid::system::Source =
+        serde_json::from_value(preview["imported"]["config"]["flows"][0]["system"].clone())
+            .unwrap();
+    let mut frame = vec![0x55, 0x60, 1, 7, 0xc0, 5, 0, 2, 2, 2, 85, 3, 228];
+    frame.extend(crc16(&frame, true).to_le_bytes());
+    assert_eq!(
+        nothing(&frame).unwrap().levels,
+        [Level::new(85, false), Level::new(100, true), None]
+    );
+    assert_eq!(
+        src.audio.unwrap().packets[0].decode(&frame).unwrap().levels,
+        [Level::new(100, false), Level::new(85, true), None]
+    );
+    file.pointer_mut(path).unwrap()["stride"] = json!(0);
+    assert!(command("rulePreview", json!({"rule":"nothing","file":file})).is_err());
+}
+#[test]
+fn edited_escape_and_capability_maps_drive_transport() {
+    let mut spec = plan();
+    spec.framing.start = 0x3a;
+    spec.framing.data = 0x37;
+    spec.capabilities.pair = vec![[0x29, 17]];
+    let payload = [0x3a, 0x3d, 0x3c];
+    let mut frame = spec.framing.frame(spec.framing.data, 0, &payload);
+    assert!(frame.starts_with(&[0x3a, 0x37]));
+    assert_eq!(
+        spec.framing.next(&mut frame),
+        Some((0x37, 0, payload.to_vec()))
+    );
+    assert_eq!(
+        spec.capabilities.variants(&[7, 0, 1, 0x29, 0]),
+        Some(vec![(17, None)])
+    );
+}
+#[test]
+fn all_windows_sources_round_trip_through_preview() {
+    use crate::hid::custom::command;
+    use serde_json::{Value, json};
+    let doc: Value = serde_json::from_slice(crate::library_files::bundled()).unwrap();
+    for row in doc["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["adapter"] == "Windows")
+    {
+        let id = &row["id"];
+        let export = command("ruleFile", json!({"rule":id})).unwrap();
+        let text = export["json"].as_str().unwrap();
+        assert!(text.len() <= 65536, "{id}");
+        let file: Value = serde_json::from_str(text).unwrap();
+        let preview = command("rulePreview", json!({"rule":id,"file":file})).unwrap();
+        assert_eq!(preview["imported"]["config"], file["config"], "{id}");
+    }
+}
+
+#[test]
+fn editing_query_bytes_recomputes_the_declared_checksum() {
+    use crate::hid::system;
+    let mut flow = system::routes("soundcore").remove(0);
+    let mut value = serde_json::to_value(&flow).unwrap();
+    value["steps"][0]["request"][6] = serde_json::json!(15);
+    flow = serde_json::from_value(value).unwrap();
+    assert_eq!(flow.commands().unwrap()[0].0, soundcore_request(15));
 }

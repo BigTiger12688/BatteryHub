@@ -1,102 +1,166 @@
-//! ASUS ROG/TUF battery reports, including the two independent receiver
-//! channels. The model and layout table follows upstream rog.cpp.
-use super::super::{WIRELESS, lengths, query};
-use crate::Device;
+//! Match an output/input channel, optionally consume its report ID and
+//! apply its local template. Never borrow a similarly named template.
+use super::{Radio, engine, text};
+use crate::{
+    Device,
+    hid::{lengths, models::Wire, query},
+};
 use hidapi::{DeviceInfo, HidApi};
+use serde::{Deserialize, Serialize};
 
-use crate::hid::engine;
-type Layout = (u16, engine::Channel);
-fn layouts(pid: u16) -> Vec<Layout> {
-    engine::snapshot()
-        .adapters
-        .get(&format!("0B05:{pid:04X}"))
-        .map(|a| a.channels.iter().map(|ch| (pid, ch.clone())).collect())
-        .unwrap_or_default()
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Channels {
+    min_page: u16,
+    min_input: u16,
+    min_output: u16,
+    timeout_ms: u16,
+    grace_sec: u32,
+    key: String,
+    channels: Vec<Channel>,
 }
-pub(super) fn matched(pid: u16) -> bool {
-    super::super::flow::adapter(0x0b05, pid, "Vendor") || !layouts(pid).is_empty()
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Channel {
+    name: String,
+    kind: String,
+    canonical: String,
+    report: u8,
+    interface: i32,
+    scale: u16,
+    template: String,
+    suffix: String,
+    min_percent: u8,
+    via: String,
+    collection_path: String,
+    strip_report: bool,
 }
-
-fn parse_input(model: Layout, r: &[u8]) -> Option<Device> {
-    let (pid, ch) = model;
-    let rid = ch.report;
-    let payload = if rid == 0 { r } else { r.strip_prefix(&[rid])? };
-    let w = engine::report((0x0b05, pid), &ch.template);
-    let value = w.decode(payload)?;
-    let level = u16::from(value.percent) * ch.scale;
-    if level > 100 || (level == 0 && ch.kind == "mouse") {
+impl Channels {
+    pub(super) fn valid(&self) -> bool {
+        self.min_page >= 0xff00
+            && (1..=1024).contains(&self.min_input)
+            && (1..=1024).contains(&self.min_output)
+            && (1..=5000).contains(&self.timeout_ms)
+            && self.grace_sec <= 86400
+            && text(&self.key)
+            && (1..=16).contains(&self.channels.len())
+            && self.channels.iter().all(|c| {
+                (1..=100).contains(&c.scale)
+                    && c.min_percent <= 100
+                    && (-1..=255).contains(&c.interface)
+                    && [&c.name, &c.kind, &c.template, &c.suffix, &c.via]
+                        .into_iter()
+                        .all(|s| text(s))
+                    && u16::from_str_radix(&c.canonical, 16).is_ok()
+                    && c.collection_path.len() <= 64
+            })
+    }
+    pub(super) fn valid_for(&self, cfg: &engine::Config) -> bool {
+        self.channels
+            .iter()
+            .all(|c| cfg.reports.contains(&c.template))
+    }
+    pub(super) fn compatible(&self, b: &Self) -> bool {
+        self.min_page >= b.min_page
+            && self.min_input >= b.min_input
+            && self.min_output >= b.min_output
+            && self.channels.iter().all(|c| {
+                b.channels.iter().any(|base| {
+                    c.interface == base.interface
+                        && c.report == base.report
+                        && c.template == base.template
+                        && c.collection_path == base.collection_path
+                })
+            })
+    }
+    fn parse_input(&self, ch: &Channel, w: &Wire, r: &[u8]) -> Option<Device> {
+        let payload = if ch.strip_report {
+            r.strip_prefix(&[ch.report])?
+        } else {
+            r
+        };
+        let value = w.decode(payload)?;
+        let level = u16::from(value.percent).checked_mul(ch.scale)?;
+        if !(u16::from(ch.min_percent)..=100).contains(&level) {
+            return None;
+        }
+        let id = u16::from_str_radix(&ch.canonical, 16).ok()?;
+        Some(Device {
+            key: format!("{}:{id:04x}:{}", self.key, ch.suffix),
+            name: ch.name.clone(),
+            kind: ch.kind.clone(),
+            via: ch.via.clone(),
+            percent: level.into(),
+            charging: value.charging,
+            grace_sec: self.grace_sec,
+            ..Device::default()
+        })
+    }
+}
+pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
+    let pair = (info.vendor_id(), info.product_id());
+    let id = engine::key(pair);
+    let library = engine::snapshot();
+    if !matches!(
+        library.configs.get(&id)?.radio.as_deref(),
+        Some(Radio::Channels(_))
+    ) {
         return None;
     }
-    let suffix = if ch.kind == "keyboard" { "kb" } else { "ms" };
-    let id = u16::from_str_radix(&ch.canonical, 16).ok()?;
-    let name = ch.name;
-    let kind = ch.kind;
-    let charging = value.charging;
-    Some(Device {
-        key: format!("rog:{id:04x}:{suffix}"),
-        name,
-        kind,
-        via: if rid == 0 {
-            crate::hid::WIRELESS_OR_USB
-        } else {
-            WIRELESS
-        }
-        .into(),
-        percent: level.into(),
-        charging,
-        grace_sec: 1800,
-        ..Device::default()
-    })
-}
-
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    let iface = info.interface_number();
+    let cfg = engine::config(&id);
+    let Radio::Channels(r) = cfg.radio.as_deref()? else {
+        return None;
+    };
     let (input, output, _) = lengths(info)?;
-    if usage.0 < 0xff00 || output < 12 || input < 12 {
+    if usage.0 < r.min_page || output < r.min_output || input < r.min_input {
         return None;
     }
     let path = info.path().to_string_lossy().to_ascii_lowercase();
-    let model = layouts(pid).into_iter().find(|m| {
-        let ch = &m.1;
-        (ch.interface < 0 || ch.interface == iface)
-            && (ch.report == 0 || path.contains(&format!("&col{:02}#", ch.report)))
+    let ch = r.channels.iter().find(|c| {
+        (c.interface < 0 || c.interface == info.interface_number())
+            && path.contains(&c.collection_path)
     })?;
-    let id = (0x0b05, model.0);
-    let w = engine::report(id, &model.1.template);
+    let w = engine::report_by_id(&id, &ch.template)?;
     let d = info.open_device(api).ok()?;
-    query(&d, &w.request, engine::timeout(id, 500), |r| {
-        parse_input(model.clone(), r)
-    })
+    query(
+        &d,
+        &w.request,
+        cfg.timeout_ms.unwrap_or(r.timeout_ms).into(),
+        |data| r.parse_input(ch, &w, data),
+    )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(id: &str, rid: u8, data: &[u8], min: Option<u8>) -> Option<Device> {
+        let mut cfg = engine::BASE.configs[id].clone();
+        let Radio::Channels(r) = cfg.radio.as_deref_mut()? else {
+            return None;
+        };
+        let mut ch = r.channels.iter().find(|c| c.report == rid)?.clone();
+        if let Some(level) = min {
+            ch.min_percent = level
+        }
+        r.parse_input(&ch, engine::BASE.wire(id, &ch.template)?, data)
+    }
     #[test]
     fn rog_uses_report_id_aware_offsets() {
-        let m = layouts(0x1a85)
-            .into_iter()
-            .find(|m| m.1.report == 2)
-            .unwrap();
         let mut r = [2, 0x12, 1, 0, 0, 0, 71, 0, 0, 1, 0, 0];
-        let k = parse_input(m.clone(), &r).unwrap();
+        let k = parse("0B05:1A85", 2, &r, None).unwrap();
         assert_eq!(k.percent, 71);
         assert!(k.charging);
-        let cable = layouts(0x1a83).pop().unwrap();
-        assert_eq!(parse_input(cable, &r[1..]).unwrap().key, k.key);
+        assert_eq!(parse("0B05:1A83", 0, &r[1..], None).unwrap().key, k.key);
         r[1..3].copy_from_slice(&[0xff, 0xaa]);
-        assert!(parse_input(m.clone(), &r).is_none());
+        assert!(parse("0B05:1A85", 2, &r, None).is_none());
     }
-
     #[test]
     fn rog_coarse_mouse_ignores_unavailable_level() {
-        let m = layouts(0x1960).pop().unwrap();
         let mut r = [0x12, 7, 0, 0, 3, 0, 0, 0, 0, 0, 0];
-        assert_eq!(parse_input(m.clone(), &r).unwrap().percent, 75);
+        assert_eq!(parse("0B05:1960", 0, &r, None).unwrap().percent, 75);
         r[4] = 0;
-        assert!(parse_input(m.clone(), &r).is_none());
+        assert!(parse("0B05:1960", 0, &r, None).is_none());
+        assert_eq!(parse("0B05:1960", 0, &r, Some(0)).unwrap().percent, 0);
         r[4] = 255;
-        assert!(parse_input(m.clone(), &r).is_none());
+        assert!(parse("0B05:1960", 0, &r, None).is_none());
     }
 }

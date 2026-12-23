@@ -3,22 +3,36 @@
   "id": "0B05:1C10",
   "name": "ROG Azoth 96 HE",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Azoth 96 HE",
+          "kind": "keyboard",
+          "canonical": "1C10",
+          "report": 0,
+          "interface": 1,
+          "scale": 1,
+          "template": "OmniKeyboard0_6x1",
+          "suffix": "kb",
+          "minPercent": 0,
+          "via": "2.4 GHz / USB",
+          "collectionPath": "",
+          "stripReport": false
+        }
+      ]
+    },
     "icon": "keyboard",
     "reports": [
       "OmniKeyboard0_6x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Azoth 96 HE",
-      "kind": "keyboard",
-      "canonical": "1C10",
-      "report": 0,
-      "interface": 1,
-      "scale": 1,
-      "template": "OmniKeyboard0_6x1"
-    }
-  ],
   "templates": {
     "OmniKeyboard0_6x1": {
       "collection": "FF00:0001",

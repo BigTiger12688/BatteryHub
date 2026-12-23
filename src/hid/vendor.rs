@@ -1,49 +1,108 @@
-//! Receiver-specific battery requests derived from the upstream SteelSeries and
-//! Razer drivers. Validating the HID interface is as important as the product ID.
-
+//! Configuration-driven HID feature directories, channel selection and retry gates.
 mod razer;
 mod rog;
 
+use super::{engine, logitech};
 use crate::Device;
-pub(super) fn poll_receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
-    super::flow::bus::poll(api, tx);
-    razer::receivers(api, tx);
-}
 use hidapi::{DeviceInfo, HidApi};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
-// Both Stinger 2 and Barracuda X bridges stop responding when queried too
-// frequently. One per-path schedule survives manual refreshes.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Radio {
+    Directory(Box<razer::Directory>),
+    Channels(rog::Channels),
+    Indexed(Box<logitech::Indexed>),
+    Schedule {
+        #[serde(rename = "initialSec")]
+        initial_sec: u16,
+        #[serde(rename = "retrySec")]
+        retry_sec: Vec<u16>,
+    },
+}
+impl Radio {
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Directory(d) => d.valid(),
+            Self::Channels(c) => c.valid(),
+            Self::Indexed(i) => i.valid(),
+            Self::Schedule {
+                initial_sec,
+                retry_sec,
+            } => {
+                *initial_sec <= 3600
+                    && (1..=16).contains(&retry_sec.len())
+                    && retry_sec.iter().all(|s| (1..=3600).contains(s))
+            }
+        }
+    }
+    pub(crate) fn valid_for(&self, cfg: &engine::Config) -> bool {
+        match self {
+            Self::Directory(d) => d.valid_for(cfg),
+            Self::Channels(c) => c.valid_for(cfg),
+            Self::Indexed(_) => {
+                !cfg.flows.is_empty() && cfg.flows.iter().all(|f| f.valid() && f.external())
+            }
+            Self::Schedule { .. } => !cfg.flows.is_empty(),
+        }
+    }
+    pub(crate) fn compatible(&self, base: &Self) -> bool {
+        self.valid()
+            && match (self, base) {
+                (Self::Directory(d), Self::Directory(b)) => d.compatible(b),
+                (Self::Channels(c), Self::Channels(b)) => c.compatible(b),
+                (Self::Indexed(i), Self::Indexed(b)) => i.compatible(b),
+                (Self::Schedule { .. }, Self::Schedule { .. }) => true,
+                _ => false,
+            }
+    }
+}
+pub(super) fn text(s: &str) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= 100 && !s.chars().any(char::is_control)
+}
+pub(super) fn poll_receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    super::flow::bus::poll(api, tx);
+    razer::receivers(api, tx);
+}
 struct Gate {
     next: Instant,
-    failures: u8,
+    failures: usize,
     last: Option<Device>,
+    policy: (u64, engine::Config),
 }
-fn retry_seconds(previous: u8) -> u64 {
-    (120u64 << previous.min(4)).min(1800)
-}
+static GATES: Mutex<BTreeMap<String, Gate>> = Mutex::new(BTreeMap::new());
 pub(super) fn scheduled(
     info: &DeviceInfo,
     minimum: u64,
     read: impl FnOnce() -> Option<Device>,
 ) -> Option<Device> {
-    static GATES: Mutex<BTreeMap<String, Gate>> = Mutex::new(BTreeMap::new());
+    let id = super::custom::native::binding((info.vendor_id(), info.product_id()));
+    let cfg = engine::config(&id);
+    let Radio::Schedule {
+        initial_sec,
+        retry_sec,
+    } = cfg.radio.as_deref()?
+    else {
+        return None;
+    };
     let key = super::opaque(info.path().to_bytes());
     let now = Instant::now();
     let mut gates = GATES.lock().ok()?;
-    let g = gates.entry(key).or_insert_with(|| Gate {
-        next: if minimum == 60 {
-            now + Duration::from_secs(15)
-        } else {
-            now
-        },
+    let init = || Gate {
+        next: now + Duration::from_secs((*initial_sec).into()),
         failures: 0,
         last: None,
-    });
+        policy: (minimum, cfg.clone()),
+    };
+    let g = gates.entry(key).or_insert_with(init);
+    if g.policy.0 != minimum || g.policy.1 != cfg {
+        *g = init();
+    }
     if now >= g.next {
         if let Some(d) = read() {
             g.next = now + Duration::from_secs(minimum);
@@ -51,7 +110,8 @@ pub(super) fn scheduled(
             g.last = Some(d.clone());
             return Some(d);
         }
-        g.next = now + Duration::from_secs(retry_seconds(g.failures).max(minimum));
+        let sec = retry_sec.get(g.failures).or_else(|| retry_sec.last())?;
+        g.next = now + Duration::from_secs(u64::from(*sec).max(minimum));
         g.failures = g.failures.saturating_add(1);
     }
     let mut last = g.last.clone()?;
@@ -61,37 +121,72 @@ pub(super) fn scheduled(
     }
     Some(last)
 }
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    if vid == 0x1532 {
-        return razer::matched(pid);
-    }
-    if vid == 0x0b05 {
-        return rog::matched(pid);
-    }
-    super::flow::adapter(vid, pid, "Vendor")
+    let library = engine::snapshot();
+    let id = engine::key((vid, pid));
+    library.configs.get(&id).is_some_and(|cfg| {
+        matches!(
+            cfg.radio.as_deref(),
+            Some(Radio::Directory(_) | Radio::Channels(_))
+        )
+    }) || library
+        .adapters
+        .get(&id)
+        .is_some_and(|a| a.adapter == "Vendor")
         || ((1..=65534).contains(&pid)
-            && super::engine::snapshot()
+            && library
                 .configs
                 .get(&format!("{vid:04X}:*"))
                 .is_some_and(|cfg| cfg.flows.iter().any(|v| v.address_matches(pid))))
 }
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let vid = info.vendor_id();
-    if vid == 0x0b05 {
-        return rog::poll(api, info, usage);
-    }
-    None
+    rog::poll(api, info, usage)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn each_radio_file_resolves_locally_and_round_trips() {
+        let doc: serde_json::Value =
+            serde_json::from_slice(crate::library_files::bundled()).unwrap();
+        let mut count = 0;
+        for row in doc["rules"].as_array().unwrap() {
+            if !row["config"]["radio"].is_object() {
+                continue;
+            }
+            let config: engine::Config = serde_json::from_value(row["config"].clone()).unwrap();
+            assert!(
+                config.valid() && config.compatible(&config),
+                "{:?} {:?}",
+                row["product"],
+                row["id"]
+            );
+            for name in &config.reports {
+                assert!(row["templates"][name].is_object());
+            }
+            let serialized = serde_json::to_value(&config.radio).unwrap();
+            assert_eq!(serialized, row["config"]["radio"]);
+            count += 1;
+        }
+        assert!(count >= 353);
+    }
+    #[test]
     fn backoff_is_bounded() {
-        assert_eq!(
-            [0, 1, 2, 3, 4, 255].map(retry_seconds),
-            [120, 240, 480, 960, 1800, 1800]
+        let Radio::Schedule {
+            initial_sec,
+            retry_sec,
+        } = engine::BASE.configs["1532:0550"].radio.as_deref().unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(*initial_sec, 15);
+        assert_eq!(*retry_sec, [120, 240, 480, 960, 1800]);
+        assert!(
+            !Radio::Schedule {
+                initial_sec: 0,
+                retry_sec: vec![]
+            }
+            .valid()
         );
     }
 }

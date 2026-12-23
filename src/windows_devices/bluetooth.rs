@@ -48,30 +48,19 @@ fn category_kind(category: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn guess_kind(name: &str) -> &'static str {
+fn kind_by_name(src: &crate::hid::system::Source, name: &str) -> Option<&'static str> {
     let name = name.to_lowercase();
-    for (kind, words) in [
-        ("keyboard", &["keyboard", "keychron", "键盘"][..]),
-        ("mouse", &["mouse", "trackball", "鼠标"]),
-        (
-            "headset",
-            &[
-                "headset",
-                "headphone",
-                "buds",
-                "airpods",
-                "earphone",
-                "耳机",
-            ],
-        ),
-        ("gamepad", &["controller", "xbox", "gamepad", "手柄"]),
-        ("phone", &["iphone", "手机"]),
-    ] {
-        if words.iter().any(|word| name.contains(word)) {
-            return kind;
-        }
-    }
-    "other"
+    src.kind_names.iter().find_map(|(kind, words)| {
+        words
+            .iter()
+            .any(|word| name.contains(word))
+            .then(|| kind.key())
+    })
+}
+pub(super) fn guess_kind(name: &str) -> &'static str {
+    crate::hid::system::provider_id("bluetooth")
+        .and_then(|id| crate::hid::system::with_source(id, |src| kind_by_name(src, name)))
+        .unwrap_or("other")
 }
 
 #[derive(Default)]
@@ -86,7 +75,7 @@ pub(super) struct Group {
     kind: Option<&'static str>,
     online: Option<bool>,
     pub(super) addresses: Vec<u64>,
-    pub(super) apple_model: Option<u16>,
+    pub(super) broadcast_model: Option<u16>,
     pub(super) parts: Option<super::earbuds::Parts>,
     // Prefer services explicitly connected over unknown, then disconnected.
     battery: Option<(u8, u8, String)>,
@@ -95,12 +84,12 @@ pub(super) struct Group {
 impl Group {
     pub(super) fn audio_target(&self) -> bool {
         self.connected() == Some(true)
-            && (self.apple_model.is_some()
+            && (self.broadcast_model.is_some()
                 || self.kind.unwrap_or_else(|| guess_kind(&self.name)) == "headset")
     }
 
-    pub(super) fn paired_apple(&self) -> bool {
-        self.apple_model.is_some() && !self.addresses.is_empty()
+    pub(super) fn paired_model(&self) -> bool {
+        self.broadcast_model.is_some() && !self.addresses.is_empty()
     }
 
     fn main(&mut self, name: String, online: Option<bool>, kind: Option<&'static str>) {
@@ -192,13 +181,14 @@ impl Group {
             .unwrap_or(&fallback)
             .to_owned()
         };
-        let base = crate::hid::system::decode("bt", &[level]);
+        let rule = crate::hid::system::provider_id("bluetooth")?;
+        let base = crate::hid::system::decode(rule, &[level]);
         if base.is_none() && self.parts.is_none() {
             return None;
         }
         let base = base.unwrap_or_default();
         let mut device = Device {
-            key: format!("bt:{id}"),
+            key: format!("{rule}:{id}"),
             kind: self.kind.unwrap_or_else(|| guess_kind(&name)).into(),
             name,
             via: "Bluetooth".into(),
@@ -212,12 +202,12 @@ impl Group {
             parts.apply(&mut device);
             device.grace_sec = if parts.speaker {
                 120
-            } else if self.apple_model.is_some() {
+            } else if self.broadcast_model.is_some() {
                 300
             } else {
                 1800
             };
-            if !connected && self.apple_model.is_some() {
+            if !connected && self.broadcast_model.is_some() {
                 device.connected = true;
                 device.grace_sec = 0;
                 device.via = "BLE advertisement".into();
@@ -229,8 +219,21 @@ impl Group {
 
 #[derive(Default)]
 pub(super) struct Receivers {
-    pub armor: bool,
-    pub cyclone: bool,
+    pub devices: Vec<Receiver>,
+}
+pub(super) struct Receiver {
+    pub id: String,
+    pub src: crate::hid::system::Source,
+    hardware: String,
+    pub present: bool,
+}
+impl Receivers {
+    pub fn paired(&self, name: &str) -> Option<&Receiver> {
+        let name = name.to_ascii_lowercase();
+        self.devices
+            .iter()
+            .find(|r| r.src.transport == "gatt" && name.starts_with(&r.src.prefix))
+    }
 }
 
 pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
@@ -238,20 +241,32 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
     let Some(list) = Devices::present(None) else {
         return groups;
     };
-    let hardware = |rule: &str| crate::hid::system::source(rule).and_then(|v| v.hardware());
-    let armor = hardware("armorx");
-    let pad = hardware("gamesir");
+    receivers.devices = crate::hid::system::controllers()
+        .into_iter()
+        .filter_map(|(id, src)| {
+            let [vid, pid] = src.product?;
+            if crate::hid::custom::native::deleted(&id) || crate::hid::ignored(vid, pid) {
+                return None;
+            }
+            Some(Receiver {
+                hardware: src.hardware()?,
+                id,
+                src,
+                present: false,
+            })
+        })
+        .collect();
+    let broadcast = crate::hid::system::manufacturer_broadcast().map(|(_, plan)| plan);
     let vendors = crate::hid::system::vendor_tags();
     for node in list.nodes() {
         let Some(instance) = node.instance() else {
             continue;
         };
         if let Some(usb) = instance.strip_prefix("USB\\") {
-            if armor.as_ref().is_some_and(|p| usb.starts_with(p)) && !node.has_problem() {
-                receivers.armor = true;
-            }
-            if pad.as_ref().is_some_and(|p| usb.starts_with(p)) && !node.has_problem() {
-                receivers.cyclone = true;
+            for r in &mut receivers.devices {
+                if usb.starts_with(&r.hardware) && !node.has_problem() {
+                    r.present = true
+                }
             }
             continue;
         }
@@ -265,19 +280,29 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
             .and_then(|s| s.split_once('}'))
             .and_then(|(s, _)| u128::from_str_radix(&s.replace('-', ""), 16).ok());
         let level = node.value::<1>(BATTERY, DEVPROP_TYPE_BYTE);
-        // Apple exposes its model id on the Classic service node, which can
+        // The advertised model ID can appear on the Classic service node, which can
         // precede the main node in SetupAPI enumeration.
-        let model = instance
-            .split_once("_VID&0001004C_PID&")
-            .and_then(|(_, tail)| u16::from_str_radix(tail.get(..4)?, 16).ok())
-            .filter(|pid| pid >> 8 == 0x20);
+        let model = broadcast.as_ref().and_then(|b| {
+            let super::spec::Broadcast::Manufacturer {
+                instance: marker,
+                model_high,
+                ..
+            } = b
+            else {
+                return None;
+            };
+            instance
+                .split_once(marker.as_str())
+                .and_then(|(_, tail)| u16::from_str_radix(tail.get(..4)?, 16).ok())
+                .filter(|pid| pid >> 8 == u16::from(*model_high))
+        });
         if !main && level.is_none() && model.is_none() && service.is_none() {
             continue;
         }
         let group = groups.entry(node.container(&instance)).or_default();
         group.classic |= classic;
         group.ble |= !classic;
-        group.apple_model = model.or(group.apple_model);
+        group.broadcast_model = model.or(group.broadcast_model);
         for (rule, tags) in &vendors {
             if tags.iter().any(|v| instance.contains(v)) && !group.vendor_rules.contains(rule) {
                 group.vendor_rules.push(rule.clone())
@@ -377,5 +402,9 @@ mod tests {
         assert_eq!(category_kind("Audio.Headphone"), Some("headset"));
         assert_eq!(category_kind("Input.Keyboard"), Some("keyboard"));
         assert_eq!(guess_kind("蓝牙鼠标"), "mouse");
+        assert_eq!(guess_kind("AirPods Pro"), "headset");
+        let mut src = crate::hid::system::provider("bluetooth").unwrap().src;
+        src.kind_names = vec![(crate::DeviceIcon::Mouse, vec!["airpods".into()])];
+        assert_eq!(kind_by_name(&src, "AirPods Pro"), Some("mouse"));
     }
 }

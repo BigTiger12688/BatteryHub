@@ -188,7 +188,8 @@ pub mod monitor;
 impl Device {
     pub(crate) fn with_product(mut self, id: (u16, u16)) -> Self {
         self.usb_id = Some(id);
-        self.library_id = Some(hid::custom::native::binding(id));
+        self.library_id
+            .get_or_insert_with(|| hid::custom::native::binding(id));
         if matches!(self.kind.as_str(), "mouse" | "keyboard") {
             self.input_id = Some(id);
         }

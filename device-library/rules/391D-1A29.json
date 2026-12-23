@@ -10,7 +10,37 @@
     "reports": [
       "LdMs"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "LdMs",
+          "layouts": [
+            {
+              "page": 65440,
+              "usage": 2,
+              "sizes": [
+                [0,8,65535],
+                [1,3,65535]
+              ]
+            }
+          ],
+          "key": "vgn:391D:1A29:ldms",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
   },
   "templates": {
     "LdMs": {
@@ -22,51 +52,26 @@
           "mask": 255,
           "percent": 3,
           "when": [
-            [
-              0,
-              160
-            ],
-            [
-              1,
-              2
-            ],
-            [
-              2,
-              37
-            ]
+            [0,160],
+            [1,2],
+            [2,37]
           ]
         },
         {
           "charging": [
-            [
-              2,
-              0
-            ],
-            [
-              3,
-              0
-            ]
+            [2,0],
+            [3,0]
           ],
           "length": 9,
           "mask": 255,
           "percent": 8,
           "when": [
-            [
-              0,
-              160
-            ],
-            [
-              1,
-              80
-            ]
+            [0,160],
+            [1,80]
           ]
         }
       ],
-      "request": [
-        160,
-        2,
-        37
-      ]
+      "request": [160,2,37]
     }
   }
 }

@@ -20,76 +20,109 @@ use windows::{
 
 pub(crate) use super::parts::{Level, Parts};
 
-fn fast_pair(bytes: &[u8]) -> Option<Parts> {
-    // AD 0x16, UUID FE2C little-endian, followed by version 0 and length/type fields.
-    let mut rest = bytes.strip_prefix(&[0x2c, 0xfe, 0x00])?;
-    while let Some((&header, tail)) = rest.split_first() {
-        let (field, next) = tail.split_at_checked(usize::from(header >> 4))?;
-        rest = next;
-        if matches!(header & 0x0f, 3 | 4) && !field.is_empty() {
-            return Parts::buds(std::array::from_fn(|i| Level::packed(*field.get(i)?)));
-        }
-    }
-    None
-}
-
-fn apple(mut bytes: &[u8]) -> Option<(u16, Parts)> {
-    while let [tag, len, tail @ ..] = bytes {
-        let (body, rest) = tail.split_at_checked(usize::from(*len))?;
-        bytes = rest;
-        if *tag != 7 || *len != 25 || body[0] != 1 || body[2] != 0x20 {
-            continue;
-        }
-        let model = u16::from_le_bytes([body[1], body[2]]);
-        let single = matches!(
-            model,
-            0x200a
-                | 0x201f
-                | 0x202d
-                | 0x2003
-                | 0x2005
-                | 0x2006
-                | 0x2009
-                | 0x200c
-                | 0x200d
-                | 0x2010
-                | 0x2017
-                | 0x2025
-                | 0x201a
-        );
-        let level = |n: u8, flag: u8| {
-            (n <= 10).then_some(Level {
-                percent: n * 10,
-                charging: body[5] & flag != 0,
-            })
+use super::spec::Broadcast;
+impl Broadcast {
+    fn service(&self, data: &[u8]) -> Option<Parts> {
+        let Self::Service {
+            prefix,
+            tags,
+            length_shift,
+            level_mask,
+            charge_mask,
+            ..
+        } = self
+        else {
+            return None;
         };
-        let this = level(body[4] & 15, 0x10);
-        let other = level(body[4] >> 4, 0x20);
-        let case = level(body[5] & 15, 0x40);
-        let levels = if single {
-            let value = if body[4] & 15 == 0 && other.is_some_and(|l| l.percent > 0) {
-                other
+        let mut rest = data.strip_prefix(prefix.as_slice())?;
+        while let Some((&header, tail)) = rest.split_first() {
+            let (field, next) = tail.split_at_checked(usize::from(header >> length_shift))?;
+            rest = next;
+            if tags.contains(&(header & ((1 << length_shift) - 1))) && !field.is_empty() {
+                return Parts::buds(std::array::from_fn(|i| {
+                    let v = *field.get(i)?;
+                    Level::new(v & level_mask, v & charge_mask != 0)
+                }));
+            }
+        }
+        None
+    }
+    fn manufacturer(&self, mut data: &[u8]) -> Option<(u16, Parts)> {
+        let Self::Manufacturer {
+            tag,
+            size,
+            when,
+            model_at,
+            model_high,
+            single,
+            speakers,
+            order,
+            max,
+            factor,
+            fields,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        while let [kind, n, tail @ ..] = data {
+            let (body, rest) = tail.split_at_checked(*n as usize)?;
+            data = rest;
+            if kind != tag || n != size || !super::protocols::accepts(when, body) {
+                continue;
+            }
+            let model = u16::from_le_bytes(*body.get(*model_at as usize..)?.first_chunk()?);
+            if model >> 8 != u16::from(*model_high) {
+                continue;
+            }
+            let [this, other, case] = fields.map(|[i, shift, mask, j, flag]| {
+                let n = body.get(i as usize)?.checked_shr(shift.into())? & mask;
+                if n > *max {
+                    return None;
+                }
+                Level::new(n.checked_mul(*factor)?, body.get(j as usize)? & flag != 0)
+            });
+            let single = single.contains(&model);
+            let levels = if single {
+                let v = if this.is_some_and(|v| v.percent == 0)
+                    && other.is_some_and(|v| v.percent > 0)
+                {
+                    other
+                } else {
+                    this
+                };
+                [v, None, None]
+            } else if body.get(order[0] as usize)? & order[1] != 0 {
+                [this, other, case]
             } else {
-                this
+                [other, this, case]
             };
-            [value, None, None]
-        } else if body[3] & 0x20 != 0 {
-            [this, other, case]
-        } else {
-            [other, this, case]
-        };
-        if levels.iter().any(Option::is_some) {
-            return Some((
-                model,
-                Parts {
-                    levels,
-                    single,
-                    speaker: model == 0x201a,
-                },
-            ));
+            if levels.iter().any(Option::is_some) {
+                return Some((
+                    model,
+                    Parts {
+                        single,
+                        levels,
+                        speaker: speakers.contains(&model),
+                    },
+                ));
+            }
         }
+        None
     }
-    None
+}
+#[cfg(test)]
+fn fast_pair(data: &[u8]) -> Option<Parts> {
+    crate::hid::system::provider("bluetooth")?
+        .src
+        .broadcast?
+        .service(data)
+}
+#[cfg(test)]
+fn apple(data: &[u8]) -> Option<(u16, Parts)> {
+    crate::hid::system::manufacturer_broadcast()?
+        .1
+        .manufacturer(data)
 }
 
 pub(super) fn bytes(buf: IBuffer) -> Option<Vec<u8>> {
@@ -107,8 +140,10 @@ pub(super) fn bytes(buf: IBuffer) -> Option<Vec<u8>> {
 
 #[derive(Default)]
 struct Targets {
+    service: Option<Broadcast>,
+    manufacturer: Option<Broadcast>,
     paired: BTreeSet<u64>,
-    apple: BTreeSet<u16>,
+    rotating: BTreeSet<u16>,
 }
 
 enum Match {
@@ -117,26 +152,39 @@ enum Match {
 }
 
 impl Targets {
+    fn configure(&mut self, disabled: impl Fn(&str) -> bool) -> bool {
+        self.service = crate::hid::system::provider("bluetooth")
+            .filter(|p| !disabled(p.id))
+            .and_then(|p| p.src.broadcast);
+        self.manufacturer = crate::hid::system::manufacturer_broadcast()
+            .filter(|(id, _)| !disabled(id))
+            .map(|(_, plan)| plan);
+        (self.service.is_some() && !self.paired.is_empty())
+            || (self.manufacturer.is_some() && !self.rotating.is_empty())
+    }
     fn decode(&self, args: &Args) -> Option<Match> {
         let address = args.BluetoothAddress().ok()?;
         let paired = self.paired.contains(&address);
-        if !paired && self.apple.is_empty() {
+        if !paired && self.rotating.is_empty() {
             return None;
         }
         let adv = args.Advertisement().ok()?;
-        if paired {
-            for section in adv.GetSectionsByType(0x16).ok()? {
-                if let Some(parts) = fast_pair(&bytes(section.Data().ok()?)?) {
+        if paired && let Some(plan @ Broadcast::Service { section: kind, .. }) = &self.service {
+            for section in adv.GetSectionsByType(*kind).ok()? {
+                if let Some(parts) = plan.service(&bytes(section.Data().ok()?)?) {
                     return Some(Match::Exact(address, parts));
                 }
             }
         }
-        // Apple rotates addresses. Only consider paired hardware models.
+        // Some devices rotate addresses. Only consider paired hardware models.
         let rssi = args.RawSignalStrengthInDBm().ok()?;
-        if !self.apple.is_empty() && (-90..=0).contains(&rssi) {
-            for section in adv.GetManufacturerDataByCompanyId(0x004c).ok()? {
-                if let Some((model, parts)) = apple(&bytes(section.Data().ok()?)?)
-                    && self.apple.contains(&model)
+        if !self.rotating.is_empty()
+            && (-90..=0).contains(&rssi)
+            && let Some(plan @ Broadcast::Manufacturer { company, .. }) = &self.manufacturer
+        {
+            for section in adv.GetManufacturerDataByCompanyId(*company).ok()? {
+                if let Some((model, parts)) = plan.manufacturer(&bytes(section.Data().ok()?)?)
+                    && self.rotating.contains(&model)
                 {
                     return Some(Match::Model(model, address, rssi, parts));
                 }
@@ -148,8 +196,9 @@ impl Targets {
 
 #[derive(Default)]
 struct AdvertCache {
+    revision: u64,
     exact: BTreeMap<u64, (Instant, Parts)>,
-    apple: BTreeMap<(u16, u64), (Instant, i16, Parts)>,
+    rotating: BTreeMap<(u16, u64), (Instant, i16, Parts)>,
 }
 impl AdvertCache {
     fn remember(&mut self, event: Match, at: Instant) {
@@ -160,7 +209,7 @@ impl AdvertCache {
             Match::Model(model, addr, rssi, mut parts) => {
                 // A later notification can omit the closed case or an idle
                 // bud. Merge only recent updates from the same broadcaster.
-                if let Some((last, signal, previous)) = self.apple.get(&(model, addr))
+                if let Some((last, signal, previous)) = self.rotating.get(&(model, addr))
                     && !parts.single
                     && at.saturating_duration_since(*last) <= Duration::from_secs(15)
                     && rssi.abs_diff(*signal) <= 15
@@ -169,14 +218,14 @@ impl AdvertCache {
                         *slot = slot.or(prior)
                     }
                 }
-                self.apple.insert((model, addr), (at, rssi, parts));
+                self.rotating.insert((model, addr), (at, rssi, parts));
             }
         }
     }
     fn best(&self, model: u16, connected: bool, now: Instant) -> Option<Parts> {
         let age = Duration::from_secs(if connected { 300 } else { 90 });
         let threshold = if connected { -90 } else { -80 };
-        self.apple
+        self.rotating
             .iter()
             .filter(|((pid, _), (at, rssi, _))| {
                 *pid == model && *rssi >= threshold && now.saturating_duration_since(*at) <= age
@@ -191,41 +240,54 @@ impl AdvertCache {
 pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
     static CACHE: LazyLock<Mutex<AdvertCache>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let revision = crate::hid::system::revision();
+    if cache.revision != revision {
+        *cache = AdvertCache {
+            revision,
+            ..Default::default()
+        };
+    }
     let mut targets = Targets::default();
     let mut ambiguous = BTreeSet::new();
     for group in groups
         .values()
-        .filter(|g| g.audio_target() || g.paired_apple())
+        .filter(|g| g.audio_target() || g.paired_model())
     {
         if group.audio_target() {
             targets.paired.extend(&group.addresses);
         }
-        if let Some(model) = group.apple_model
-            && !targets.apple.insert(model)
+        if let Some(model) = group.broadcast_model
+            && !targets.rotating.insert(model)
         {
             ambiguous.insert(model);
         }
     }
-    targets.apple.retain(|model| !ambiguous.contains(model));
+    targets.rotating.retain(|model| !ambiguous.contains(model));
     cache.exact.retain(|addr, (at, _)| {
         targets.paired.contains(addr) && at.elapsed() < Duration::from_secs(300)
     });
-    cache.apple.retain(|(model, _), (at, _, _)| {
-        targets.apple.contains(model) && at.elapsed() < Duration::from_secs(300)
+    cache.rotating.retain(|(model, _), (at, _, _)| {
+        targets.rotating.contains(model) && at.elapsed() < Duration::from_secs(300)
     });
-    if targets.paired.is_empty() && targets.apple.is_empty() {
+    if targets.paired.is_empty() && targets.rotating.is_empty() {
+        return;
+    }
+    if !targets.configure(crate::hid::custom::native::deleted) {
         return;
     }
     listen(targets, stop, &mut cache);
+    if revision != crate::hid::system::revision() {
+        return;
+    }
     for group in groups
         .values_mut()
-        .filter(|g| g.audio_target() || g.paired_apple())
+        .filter(|g| g.audio_target() || g.paired_model())
     {
         group.parts = group
             .addresses
             .iter()
             .find_map(|addr| cache.exact.get(addr).map(|(_, p)| *p))
-            .or_else(|| cache.best(group.apple_model?, group.audio_target(), Instant::now()));
+            .or_else(|| cache.best(group.broadcast_model?, group.audio_target(), Instant::now()));
     }
 }
 fn listen(targets: Targets, stop: Instant, cache: &mut AdvertCache) {
@@ -290,6 +352,20 @@ mod tests {
             cache.best(model, false, now + Duration::from_secs(91)),
             None
         );
+    }
+
+    #[test]
+    fn service_and_manufacturer_switches_are_independent() {
+        let mut targets = Targets::default();
+        targets.paired.insert(1234);
+        targets.rotating.insert(5678);
+        assert!(targets.configure(|id| id == "bt"));
+        assert!(targets.service.is_none() && targets.manufacturer.is_some());
+        assert!(targets.configure(|id| id == "apple"));
+        assert!(targets.service.is_some() && targets.manufacturer.is_none());
+        assert!(!targets.configure(|_| true));
+        targets.rotating.clear();
+        assert!(!targets.configure(|id| id == "bt"));
     }
 
     #[test]

@@ -3,22 +3,36 @@
   "id": "0B05:19F4",
   "name": "TUF Gaming M4 Wireless",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "TUF Gaming M4 Wireless",
+          "kind": "mouse",
+          "canonical": "19F4",
+          "report": 0,
+          "interface": 0,
+          "scale": 1,
+          "template": "OmniMouse0_5x1",
+          "suffix": "ms",
+          "minPercent": 1,
+          "via": "2.4 GHz / USB",
+          "collectionPath": "",
+          "stripReport": false
+        }
+      ]
+    },
     "icon": "mouse",
     "reports": [
       "OmniMouse0_5x1"
     ]
   },
-  "channels": [
-    {
-      "name": "TUF Gaming M4 Wireless",
-      "kind": "mouse",
-      "canonical": "19F4",
-      "report": 0,
-      "interface": 0,
-      "scale": 1,
-      "template": "OmniMouse0_5x1"
-    }
-  ],
   "templates": {
     "OmniMouse0_5x1": {
       "collection": "FF00:0001",

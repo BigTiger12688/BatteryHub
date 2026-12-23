@@ -5,6 +5,66 @@
   "name": "Razer",
   "product": "1532:028F",
   "config": {
+    "radio": {
+      "mode": "directory",
+      "featureLength": 91,
+      "transactionOffset": 2,
+      "echo": [
+        [0,1],
+        [2,9]
+      ],
+      "xor": [3,89,89],
+      "statusOffset": 1,
+      "busy": 1,
+      "offline": 4,
+      "reject": [3,5],
+      "attempts": 4,
+      "resendBusy": false,
+      "resendInvalid": true,
+      "delayMs": 20,
+      "directoryDelayMs": 5,
+      "level": "Level",
+      "charge": "Charge",
+      "directory": "Pairing",
+      "countOffset": 0,
+      "online": 1,
+      "inactive": 0,
+      "slots": [
+        {
+          "active": 1,
+          "pid": [2,3],
+          "transaction": 31,
+          "kind": "mouse",
+          "name": "Razer Mouse"
+        },
+        {
+          "active": 4,
+          "pid": [5,6],
+          "transaction": 159,
+          "kind": "keyboard",
+          "name": "Razer Keyboard"
+        }
+      ],
+      "names": {
+        "00A8": "Razer Naga V2 Pro",
+        "00DF": "Razer Viper V3 Pro SE"
+      },
+      "fallback": "Razer",
+      "childVia": "2.4 GHz",
+      "key": "razer",
+      "graceSec": 120,
+      "kind": "keyboard",
+      "name": "Razer device",
+      "via": "2.4 GHz",
+      "trimSuffix": [
+        " HyperSpeed Dongle",
+        " Wireless Receiver",
+        " Dongle",
+        " Receiver",
+        " (Wireless)",
+        " (Wired)"
+      ]
+    },
     "transactions": [31, 63, 255, 8, 159],
     "rawMax": 255,
     "chargingValue": 1,

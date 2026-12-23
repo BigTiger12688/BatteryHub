@@ -1,5 +1,7 @@
 # Reading HID battery levels on Windows
 
+Each device stores queries, retry timing and response layouts in [its own rule file](../../device-library/rules). In the [Q10 Max receiver rule](../../device-library/rules/3434-D030.json), `config.endpoints` selects the interface and paired device, and `templates` defines how to request and read levels. Edits are personal overrides. Reset a rule to use the supplied values again.
+
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong>　|　<a href="https://bigtiger12688.github.io/BatteryHub/drivers.html">🌐 Online docs</a></p>
 
 The Rust drivers in this directory are based on the [upstream device protocols and device tables](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). The protocol notes, device IDs and some test data were compiled by krisgfx9 and community contributors. See the [upstream credits and individual protocol files](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits) for attribution. This port uses the repository’s [GPL-3.0-or-later](../../LICENSE) license.
@@ -25,7 +27,7 @@ Devices sold under the same name may differ by production batch, receiver or fir
 | Family | Devices and scope | Implementation and limitations |
 | --- | --- | --- |
 | VGN / VXE | F2 Master, F2 Master+, F1 SE, Y2, Dragonfly 3, V87, V98, N75, V108, S87, N87, Neon and others | [vgn.rs](vgn.rs) matches 108 VID/PID pairs across ten protocol families using the VHUB table. Some models cannot report battery levels while plugged in. |
-| Keychron | Link, Link-KM, Ultra-Link, TurboLink, selected M series mice, BM25, Nape Pro, Q10 Max, K5 Max, K8 Max, Q6 Ultra 8K | [keychron.rs](keychron.rs) uses 51 06, B2/A4, A7 31 or the Launcher protocol depending on the interface. Keyboard firmware must respond to battery requests. When the receiver confirms that a keyboard is online, it stays online even if the current scan yields no battery reading. |
+| Keychron | Link, Link-KM, Ultra-Link, TurboLink, selected M series mice, BM25, Nape Pro, Q10 Max, K5 Max, K8 Max, Q6 Ultra 8K | [endpoints.rs](endpoints.rs) uses 51 06, B2/A4, A7 31 or the Launcher protocol depending on the interface. Keyboard firmware must respond to battery requests. When the receiver confirms that a keyboard is online, it stays online even if the current scan yields no battery reading. |
 | Logitech | Selected Unifying, Bolt, LIGHTSPEED and Nano receivers and G series headsets | [logitech.rs](logitech.rs) reads HID++ 1.0 registers and HID++ 2.0 features 1004, 1000, 1001 and 1F20. Percentages calculated from voltage are estimates. |
 | Logitech / Sony headsets | G735, G321, G325, G522, PRO X 2, ASTRO A20 X, INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) supports the corresponding USB receivers. For INZONE Buds, the main reading is the lower available earbud level. Details show both earbuds and the charging case separately. |
 | CHERRY / ATK / VGN / VXE / I-CHIP | Selected MX 3.0S, MX-LP 2.1, V75X, Z87, V100, S99, V98, VXE75 and other keyboards, plus the Redragon M999 receiver | [flow.rs](flow.rs) actively queries Evision wireless keyboards prone to waking up at most once every ten minutes. I-CHIP receivers may return only cached readings. |

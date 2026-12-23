@@ -5,9 +5,765 @@
   "config": {
     "reports": [
       "QMK",
-      "ZMK"
+      "ZMK",
+      "Packed"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "endpoints": [
+      {
+        "collection": [
+          65376,
+          97
+        ],
+        "sizes": [
+          [
+            0,
+            33,
+            33
+          ],
+          [
+            1,
+            33,
+            33
+          ]
+        ],
+        "kind": "mouse",
+        "key": "keychron:nape",
+        "name": "Keychron Nape Pro",
+        "wired": false,
+        "pending": false,
+        "usbOnly": true,
+        "role": "bridge",
+        "productName": false,
+        "ignoreNames": [
+          "link",
+          "receiver",
+          "dongle"
+        ],
+        "directory": {
+          "request": [
+            0,
+            178
+          ],
+          "timeout": 600,
+          "stride": 5,
+          "pidAt": 2,
+          "matches": [
+            [
+              0,
+              52,
+              52,
+              255
+            ],
+            [
+              1,
+              52,
+              52,
+              255
+            ],
+            [
+              4,
+              1,
+              1,
+              255
+            ]
+          ],
+          "attempts": 1,
+          "accept": [
+            [
+              0,
+              178,
+              178,
+              255
+            ]
+          ],
+          "min": 17,
+          "start": 2,
+          "count": null,
+          "limit": 3,
+          "bigEndian": true,
+          "allow": [
+            16388
+          ],
+          "deny": [],
+          "preferRole": "primary",
+          "maxId": 53247,
+          "directOnTimeout": false
+        },
+        "reads": [
+          {
+            "template": "ZMK",
+            "waits": [
+              600
+            ],
+            "ids": [],
+            "useChild": true
+          },
+          {
+            "template": "QMK",
+            "waits": [
+              400
+            ],
+            "wired": true
+          },
+          {
+            "template": "QMK",
+            "waits": [
+              1300,
+              1500
+            ],
+            "ids": [
+              2208,
+              2209
+            ],
+            "useChild": true
+          },
+          {
+            "template": "QMK",
+            "waits": [
+              400,
+              850
+            ],
+            "useChild": true
+          }
+        ]
+      },
+      {
+        "collection": [
+          65473,
+          1
+        ],
+        "sizes": [
+          [
+            0,
+            64,
+            64
+          ],
+          [
+            1,
+            64,
+            64
+          ]
+        ],
+        "kind": "mouse",
+        "key": "keychron:{pid}",
+        "name": "Keychron mouse",
+        "wired": false,
+        "productName": true,
+        "ignoreNames": [
+          "link",
+          "receiver",
+          "dongle"
+        ],
+        "names": [
+          [
+            53346,
+            "Keychron BM25"
+          ],
+          [
+            53348,
+            "Keychron M6"
+          ],
+          [
+            53320,
+            "Keychron M5"
+          ],
+          [
+            53405,
+            "Keychron G6 HE 8K"
+          ]
+        ],
+        "usbOnly": true,
+        "directory": {
+          "request": [
+            181,
+            3
+          ],
+          "timeout": 600,
+          "stride": 5,
+          "pidAt": 2,
+          "matches": [
+            [
+              0,
+              52,
+              52,
+              255
+            ],
+            [
+              1,
+              52,
+              52,
+              255
+            ],
+            [
+              4,
+              1,
+              1,
+              255
+            ]
+          ],
+          "attempts": 1,
+          "accept": [
+            [
+              0,
+              182,
+              182,
+              255
+            ],
+            [
+              1,
+              3,
+              3,
+              255
+            ]
+          ],
+          "min": 21,
+          "start": 3,
+          "limit": 3,
+          "bigEndian": false,
+          "allow": [
+            53346,
+            53348
+          ],
+          "deny": [
+            16388,
+            1088
+          ],
+          "excludeRole": "primary",
+          "skipInvalid": true
+        },
+        "reads": [
+          {
+            "template": "Packed",
+            "waits": [
+              600
+            ]
+          }
+        ]
+      },
+      {
+        "collection": [
+          65290,
+          1
+        ],
+        "sizes": [
+          [
+            0,
+            65,
+            65
+          ],
+          [
+            1,
+            65,
+            65
+          ]
+        ],
+        "kind": "mouse",
+        "key": "keychron:{pid}",
+        "name": "Keychron mouse",
+        "wired": false,
+        "productName": true,
+        "ignoreNames": [
+          "link",
+          "receiver",
+          "dongle"
+        ],
+        "names": [
+          [
+            1568,
+            "Keychron M3 mini 4K"
+          ],
+          [
+            1570,
+            "Keychron M3 mini 4K"
+          ],
+          [
+            1569,
+            "Keychron M4 4K"
+          ],
+          [
+            1572,
+            "Keychron M6 4K"
+          ],
+          [
+            1952,
+            "Keychron M3 4K"
+          ]
+        ],
+        "probe": {
+          "request": [
+            0,
+            1,
+            0,
+            129,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            30
+          ],
+          "timeout": 600,
+          "min": 13,
+          "echo": [
+            [
+              1,
+              0
+            ],
+            [
+              4,
+              3
+            ]
+          ]
+        },
+        "usbOnly": true,
+        "branches": [
+          {
+            "percent": 11,
+            "mask": 255,
+            "charging": [
+              [
+                10,
+                1,
+                255,
+                255
+              ]
+            ],
+            "when": [
+              [
+                6,
+                52,
+                52,
+                255
+              ],
+              [
+                7,
+                52,
+                52,
+                255
+              ],
+              [
+                11,
+                0,
+                100,
+                255
+              ]
+            ],
+            "wired": false
+          },
+          {
+            "percent": 6,
+            "mask": 255,
+            "charging": [
+              [
+                5,
+                1,
+                255,
+                255
+              ]
+            ],
+            "unless": [
+              [
+                [
+                  6,
+                  52,
+                  52,
+                  255
+                ],
+                [
+                  7,
+                  52,
+                  52,
+                  255
+                ]
+              ],
+              [
+                [
+                  6,
+                  45,
+                  45,
+                  255
+                ],
+                [
+                  7,
+                  54,
+                  54,
+                  255
+                ]
+              ]
+            ],
+            "query": {
+              "request": [
+                0,
+                65,
+                0,
+                129,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                222
+              ],
+              "timeout": 600,
+              "min": 13,
+              "echo": [
+                [
+                  1,
+                  0
+                ],
+                [
+                  4,
+                  3
+                ]
+              ]
+            },
+            "accept": [
+              [
+                6,
+                1,
+                100,
+                255
+              ]
+            ],
+            "identify": {
+              "request": [
+                0,
+                64,
+                0,
+                129,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                224
+              ],
+              "timeout": 600,
+              "min": 13,
+              "echo": [
+                [
+                  1,
+                  0
+                ],
+                [
+                  4,
+                  3
+                ]
+              ]
+            },
+            "modelAt": 4,
+            "terminal": true
+          },
+          {
+            "percent": 11,
+            "mask": 255,
+            "charging": [
+              [
+                10,
+                1,
+                1,
+                255
+              ]
+            ],
+            "query": {
+              "request": [
+                0,
+                65,
+                0,
+                129,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                222
+              ],
+              "timeout": 600,
+              "min": 13,
+              "echo": [
+                [
+                  1,
+                  0
+                ],
+                [
+                  4,
+                  3
+                ]
+              ]
+            },
+            "missing": true,
+            "accept": [
+              [
+                10,
+                0,
+                3,
+                255
+              ],
+              [
+                11,
+                1,
+                100,
+                255
+              ]
+            ]
+          },
+          {
+            "percent": 11,
+            "mask": 255,
+            "charging": [
+              [
+                10,
+                1,
+                1,
+                255
+              ]
+            ],
+            "wired": true,
+            "when": [
+              [
+                5,
+                1,
+                8,
+                255
+              ],
+              [
+                10,
+                0,
+                3,
+                255
+              ],
+              [
+                11,
+                1,
+                100,
+                255
+              ]
+            ]
+          }
+        ]
+      }
+    ]
   },
   "templates": {
     "QMK": {
@@ -104,6 +860,51 @@
         "shift": 1,
         "output": 33
       }
+    },
+    "Packed": {
+      "collection": "FFC1:0001",
+      "request": [
+        179,
+        6
+      ],
+      "frames": [
+        {
+          "length": 21,
+          "percent": 20,
+          "mask": 127,
+          "when": [
+            [
+              0,
+              180,
+              180
+            ],
+            [
+              1,
+              6
+            ],
+            [
+              20,
+              1,
+              255,
+              255
+            ],
+            [
+              20,
+              0,
+              100,
+              127
+            ]
+          ],
+          "charging": [
+            [
+              20,
+              128,
+              128,
+              128
+            ]
+          ]
+        }
+      ]
     }
   }
 }

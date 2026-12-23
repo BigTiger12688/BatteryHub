@@ -10,7 +10,38 @@
     "reports": [
       "Yongjiaxin"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Yongjiaxin",
+          "layouts": [
+            {
+              "page": 65281,
+              "usage": 16,
+              "sizes": [
+                [0,8,65535],
+                [1,3,65535]
+              ]
+            }
+          ],
+          "key": "vgn:391D:100B:yongjiaxin",
+          "kind": "mouse",
+          "via": "USB",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900],
+          "viaCharging": "USB cable"
+        }
+      ]
+    }
   },
   "templates": {
     "Yongjiaxin": {
@@ -18,31 +49,18 @@
       "frames": [
         {
           "charging": [
-            [
-              9,
-              1
-            ]
+            [9,1]
           ],
           "length": 10,
           "mask": 255,
           "percent": 8,
           "when": [
-            [
-              0,
-              85
-            ],
-            [
-              1,
-              48
-            ]
+            [0,85],
+            [1,48]
           ]
         }
       ],
-      "request": [
-        0,
-        85,
-        48
-      ]
+      "request": [0,85,48]
     }
   }
 }

@@ -6,7 +6,24 @@
     "reports": [
       "VT"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "notification": {
+      "template": "VT",
+      "lengths": [
+        [
+          8,
+          1024
+        ]
+      ],
+      "timeout": 2000,
+      "key": "rapoo:{pid}",
+      "kind": "mouse",
+      "trigger": [
+        65282,
+        1,
+        9
+      ]
+    }
   },
   "templates": {
     "VT": {

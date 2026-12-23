@@ -45,6 +45,25 @@
           [2,65,65]
         ]
       }
-    ]
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "experimental",
+        "kind": "mouse",
+        "layouts": [
+          {
+            "page": 65535,
+            "usage": 0,
+            "sizes": [
+              [0,0,0],
+              [1,0,0],
+              [2,65,65]
+            ]
+          }
+        ],
+        "excludedVendors": [1356,1118,1406,1133],
+        "excludedProducts": [248193241,66063763,894761481,894761792,420850699]
+      }
+    }
   }
 }

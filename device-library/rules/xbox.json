@@ -51,7 +51,25 @@
             [1118,654],
             [1118,1817],
             [1118,673]
-          ]
+          ],
+          "dedup": {
+            "manufacturer": 1118,
+            "bluetoothName": "xbox",
+            "aliases": [
+              [
+                "armorx",
+                "",
+                "",
+                [1118,2834]
+              ],
+              [
+                "",
+                "GameSir Cyclone Pro",
+                "2.4 GHz",
+                [13623,4117]
+              ]
+            ]
+          }
         },
         "via": "Xbox Wireless / Bluetooth"
       }

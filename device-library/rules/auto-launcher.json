@@ -42,6 +42,24 @@
         "wired": false,
         "productName": false
       }
-    ]
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "experimental",
+        "kind": "mouse",
+        "layouts": [
+          {
+            "page": 65290,
+            "usage": 1,
+            "sizes": [
+              [0,65,65],
+              [1,65,65]
+            ]
+          }
+        ],
+        "excludedVendors": [1356,1118,1406,1133,13364,13869],
+        "excludedProducts": [248193241,66063763,894761481,894761792,420850699]
+      }
+    }
   }
 }

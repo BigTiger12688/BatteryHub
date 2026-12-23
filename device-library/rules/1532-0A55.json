@@ -3,6 +3,11 @@
   "id": "1532:0A55",
   "name": "Razer BlackShark V3 Pro for Xbox",
   "config": {
+    "radio": {
+      "mode": "schedule",
+      "initialSec": 0,
+      "retrySec": [120,240,480,960,1800]
+    },
     "icon": "gamepad",
     "flows": [
       {

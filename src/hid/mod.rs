@@ -4,6 +4,7 @@
 mod autodetect;
 mod boards;
 pub mod custom;
+mod endpoints;
 mod engine;
 mod events;
 mod flow;
@@ -11,7 +12,7 @@ mod flow_stream;
 mod gaming;
 #[cfg(test)]
 mod headsets;
-mod keychron;
+
 mod logitech;
 mod mice;
 pub(crate) mod models;
@@ -169,24 +170,14 @@ fn opaque(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn matched(vid: u16, pid: u16) -> bool {
-    custom::native::registered((vid, pid))
-        || models::lookup(vid, pid).is_some()
+    // Exact bindings, including non-HID models, are indexed together.
+    // Only descriptor-matched wildcard providers need a second lookup.
+    engine::snapshot()
+        .configs
+        .contains_key(&engine::key((vid, pid)))
         || scheduled::reserved(vid, pid)
-        || vgn::model(vid, pid).is_some()
-        || (vid == 0x3434 && keychron::known(pid))
-        || (vid == 0x046D && logitech::known(pid))
         || vendor::matched(vid, pid)
-        || mice::matched(vid, pid)
-        || flow::adapter(vid, pid, "Headset")
-        || flow::adapter(vid, pid, "Keyboard")
-        || flow::adapter(vid, pid, "Dareu")
-        || rapoo::matched(vid, pid)
-        || receivers::matched(vid, pid)
-        || boards::matched(vid, pid)
-        || gaming::matched(vid, pid)
-        || shared::matched(vid, pid)
         || special::matched(vid, pid)
-        || sound_pad::matched(vid, pid)
 }
 
 fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
@@ -196,76 +187,38 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
         return None;
     }
     let usage = (info.usage_page(), info.usage());
-    // Composite keyboard/mouse receivers expose distinct control and raw interfaces.
-    if vid == 0x3434 {
-        return keychron::poll(api, info, usage);
-    }
     let id = if (1..=65534).contains(&pid) {
         custom::native::binding((vid, pid))
     } else {
         engine::key((vid, pid))
     };
-    if engine::snapshot()
-        .configs
-        .get(&id)
-        .is_some_and(|c| !c.flows.is_empty())
-    {
-        if let Some(d) = flow::poll(api, info, &engine::config(&id).flows) {
+    let snapshot = engine::snapshot();
+    let cfg = snapshot.configs.get(&id)?;
+    if logitech::indexed(cfg).is_some() {
+        return None;
+    }
+    if cfg.endpoints.iter().any(|e| e.usb_only) {
+        return endpoints::poll(api, info, usage);
+    }
+    if !cfg.flows.is_empty() {
+        if let Some(d) = engine::with_config(&id, |c| flow::poll(api, info, &c.flows)) {
             mice::remember(info, &d);
             return Some(d);
         }
-        if !engine::snapshot()
-            .configs
-            .get(&id)
-            .is_some_and(|c| !c.reports.is_empty())
-        {
+        if cfg.reports.is_empty() {
             return None;
         }
     }
-    if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
-        let name = product(info, "").to_ascii_lowercase();
-        if shared::mouse_protocol(&name).is_some() {
-            return shared::poll(api, info, usage);
-        }
-        if !name.contains("vgn") && !name.contains("n87") && !name.contains("keyboard") {
-            return None;
-        }
-    }
-    if let Some(model) = vgn::model(vid, pid) {
-        if usage != model.family.usage() {
-            return None;
-        }
-        let (input, output, feature) = lengths(info)?;
-        if !model.family.supports(input, output, feature) {
-            return None;
-        }
-        return model.poll(&info.open_device(api).ok()?, info);
-    }
-    // Exact bindings select their reviewed engine(s). Keep dynamic discovery
-    // and the signed model catalog on their existing layout-aware predicates.
-    let engine = custom::native::engine((vid, pid));
-    let routes = |name: &str, predicate: fn(u16, u16) -> bool| {
-        engine
-            .as_deref()
-            .is_none_or(|key| key.split('+').any(|e| e == name))
-            && predicate(vid, pid)
-    };
-    if routes("Vendor", vendor::matched) {
+    if matches!(cfg.radio.as_deref(), Some(vendor::Radio::Channels(_))) {
         return vendor::poll(api, info, usage);
     }
-    if routes("Mouse", mice::matched) {
-        return mice::poll(api, info, usage);
+    if !cfg.endpoints.is_empty() {
+        return endpoints::poll(api, info, usage);
     }
-    if routes("Receiver", receivers::matched)
-        && let Some(d) = receivers::poll(api, info, usage)
-    {
-        return Some(d);
-    }
-    if routes("Board", boards::matched) {
-        return boards::poll(api, info, usage);
-    }
-    if routes("Shared", shared::matched) {
-        return shared::poll(api, info, usage);
+    if cfg.wireless.is_some() {
+        let binding = models::lookup(vid, pid);
+        let name = binding.as_ref().map_or("", |m| m.name.as_str());
+        return mice::single(api, info, &id, name);
     }
     None
 }
@@ -277,11 +230,11 @@ fn poll(tx: mpsc::Sender<Device>) {
     power::sync(&api);
     gaming::sync_handles(&api);
     flow::sync_receivers(&api);
-    mice::track_vaxee(&api, &tx);
+    mice::track_disconnect(&api, &tx);
     mice::poll_families(&api, &tx);
     for info in api.device_list() {
         if !blocked(info)
-            && (matched(info.vendor_id(), info.product_id()) || keychron::candidate(info))
+            && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
             && let Some(device) = single(&api, info)
             && tx
                 .send(device.with_product((info.vendor_id(), info.product_id())))

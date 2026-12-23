@@ -1,0 +1,67 @@
+{
+  "adapter": "HID",
+  "id": "auto:ajazz-248a",
+  "name": "AJAZZ USB 248A",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "Status"
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "direct",
+        "vendor": 9354
+      },
+      "routes": [
+        {
+          "report": "Status",
+          "layouts": [
+            {
+              "sizes": [
+                [0,33,33],
+                [1,33,33]
+              ],
+              "interface": 2,
+              "except": [140,1]
+            }
+          ],
+          "key": "ajazz",
+          "kind": "mouse",
+          "via": "USB cable",
+          "graceSec": 60,
+          "name": "Ajazz mouse",
+          "timeouts": [1500],
+          "checksum": [4,31,31],
+          "asciiName": {
+            "when": [
+              [4,77,77,255]
+            ],
+            "start": 5,
+            "end": 8,
+            "prefix": "Ajazz AJ"
+          }
+        }
+      ]
+    }
+  },
+  "templates": {
+    "Status": {
+      "collection": "0000:0000",
+      "request": [0,16],
+      "frames": [
+        {
+          "length": 32,
+          "percent": 13,
+          "mask": 255,
+          "when": [
+            [0,16],
+            [1,0]
+          ],
+          "charging": [
+            [12,1,255]
+          ]
+        }
+      ]
+    }
+  }
+}

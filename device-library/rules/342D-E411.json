@@ -9,7 +9,51 @@
     "reports": [
       "Sonix"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "endpoints": [
+      {
+        "collection": [
+          65376,
+          97
+        ],
+        "sizes": [
+          [
+            0,
+            33,
+            33
+          ],
+          [
+            1,
+            33,
+            33
+          ]
+        ],
+        "kind": "keyboard",
+        "key": "keyboard:{id}",
+        "name": "Wireless keyboard",
+        "wired": false,
+        "interface": 1,
+        "exclude": [
+          "F99 MAX Dongle"
+        ],
+        "reads": [
+          {
+            "template": "Sonix",
+            "waits": [
+              500,
+              500
+            ]
+          }
+        ],
+        "prefix": [
+          32,
+          1,
+          0
+        ],
+        "offlineOnInvalid": true,
+        "productName": true
+      }
+    ]
   },
   "templates": {
     "Sonix": {

@@ -31,7 +31,7 @@ if ($Product -eq 'library') {
         if ($LASTEXITCODE) { throw 'Library assembly failed' }
     }
     $size = (Get-Item -LiteralPath $file).Length
-    if ($size -lt 1 -or $size -gt 2MB) { throw 'Invalid library size.' }
+    if ($size -lt 1 -or $size -gt 8MB) { throw 'Invalid library size.' }
     $document = [IO.File]::ReadAllText($file, $utf8)
     & node $assembler --check $file
     if ($LASTEXITCODE) {

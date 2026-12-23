@@ -1,378 +1,633 @@
-//! Razer battery-only commands. Protocol and PID tables from upstream
-//! razer.cpp / razer_headset.cpp and the OpenRazer drivers referenced there.
-use super::super::{CABLE, WIRELESS, lengths, product};
-use crate::Device;
-use hidapi::{DeviceInfo, HidApi, HidDevice};
-use std::{thread::sleep, time::Duration};
-// Mouse entries from OpenRazer via upstream. The exact feature length is a
-// second guard. Wired models without a battery can reject the GET command.
-fn mouse(pid: u16) -> bool {
-    crate::hid::models::lookup(0x1532, pid)
-        .is_some_and(|b| b.driver == crate::hid::models::Driver::RazerMouse)
-}
-fn is_keyboard(pid: u16) -> bool {
-    crate::hid::models::lookup(0x1532, pid)
-        .is_some_and(|b| b.driver == crate::hid::models::Driver::RazerKeyboard)
-}
+//! HID feature transactions with an optional directory of paired targets.
+//! A direct target, a directory entry and an auxiliary target all share
+//! exactly the same read, checksum, charge and scaling code.
+use super::{Radio, engine, text};
+use crate::{
+    Device,
+    hid::{blocked, ignored, lengths, models::Wire, product},
+};
+use hidapi::{HidApi, HidDevice};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    thread::sleep,
+    time::Duration,
+};
 
-fn keyboard_tid(pid: u16) -> Option<u8> {
-    let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
-    (config.transactions.len() == 1 && is_keyboard(pid)).then(|| config.transactions[0])
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Directory {
+    feature_length: u16,
+    transaction_offset: u8,
+    echo: Vec<[u8; 2]>,
+    xor: [u8; 3],
+    status_offset: u8,
+    busy: u8,
+    offline: u8,
+    reject: Vec<u8>,
+    attempts: u8,
+    resend_busy: bool,
+    resend_invalid: bool,
+    delay_ms: u16,
+    directory_delay_ms: u16,
+    level: String,
+    charge: String,
+    directory: String,
+    count_offset: u8,
+    online: u8,
+    inactive: u8,
+    slots: Vec<Slot>,
+    names: BTreeMap<String, String>,
+    fallback: String,
+    child_via: String,
+    key: String,
+    grace_sec: u32,
+    kind: String,
+    name: String,
+    via: String,
+    trim_suffix: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    canonical: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auxiliary: Option<Auxiliary>,
 }
-fn headset(pid: u16) -> bool {
-    crate::hid::flow::adapter(0x1532, pid, "Vendor")
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Slot {
+    active: u8,
+    // High and low byte offsets relative to the directory template's field.
+    pid: [u8; 2],
+    transaction: u8,
+    kind: String,
+    name: String,
 }
-pub(super) fn matched(pid: u16) -> bool {
-    mouse(pid) || is_keyboard(pid) || headset(pid)
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Auxiliary {
+    transactions: Vec<u8>,
+    kind: String,
+    name: String,
 }
-
 fn xor(bytes: &[u8]) -> u8 {
-    bytes.iter().fold(0, |acc, b| acc ^ b)
+    bytes.iter().fold(0, |a, b| a ^ b)
 }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Reply {
-    Value(u8),
+enum Reply<'a> {
+    Data(&'a [u8], u8),
     Busy,
     Offline,
     Unsupported,
 }
-
-// Mice/keyboards use a 90-byte payload behind report ID zero. V3 X uses
-// report ID 7, a shorter payload and a different checksum range.
-#[cfg(test)]
-fn request<const N: usize>(tid: u8, command: u8) -> [u8; N] {
-    let mut data = [0; N];
-    data[0] = if N == 64 { 7 } else { 0 };
-    data[2] = tid;
-    data[6..9].copy_from_slice(&[2, 7, command]);
-    data[N - 2] = xor(&data[3..N - 2]);
-    data
+#[derive(Debug, PartialEq)]
+enum Reading {
+    Value(u8),
+    Offline,
 }
-
-fn response<const N: usize>(req: &[u8; N], reply: &[u8; N]) -> Option<Reply> {
-    // Synapse shares this feature report. Never mistake a response to a
-    // different command or another transaction for the requested level.
-    if reply[0] != req[0] || req[2..9] != reply[2..9] {
-        return None;
+impl Directory {
+    pub(super) fn valid(&self) -> bool {
+        let within = |i: u8| u16::from(i) < self.feature_length;
+        let [a, b, c] = self.xor;
+        let valid_pid = |s: &str| u16::from_str_radix(s, 16).is_ok_and(|n| n > 0 && n < u16::MAX);
+        (2..=1024).contains(&self.feature_length)
+            && self.transaction_offset > 0
+            && within(self.transaction_offset)
+            && within(self.status_offset)
+            && (1..=16).contains(&self.echo.len())
+            && self
+                .echo
+                .iter()
+                .all(|&[i, j]| i < j && u16::from(j) <= self.feature_length)
+            && a < b
+            && u16::from(b) <= self.feature_length
+            && within(c)
+            && !(a..b).contains(&c)
+            && c > 0
+            && c != self.transaction_offset
+            && c != self.status_offset
+            && self.transaction_offset != self.status_offset
+            && self
+                .echo
+                .iter()
+                .any(|&[i, j]| (i..j).contains(&self.transaction_offset))
+            && self.echo.iter().any(|&[i, _]| i == 0)
+            && self.busy != self.offline
+            && !self.reject.contains(&self.busy)
+            && !self.reject.contains(&self.offline)
+            && self.reject.len() <= 16
+            && (1..=8).contains(&self.attempts)
+            && (1..=500).contains(&self.delay_ms)
+            && (1..=500).contains(&self.directory_delay_ms)
+            && [
+                &self.level,
+                &self.charge,
+                &self.directory,
+                &self.fallback,
+                &self.child_via,
+                &self.key,
+                &self.name,
+                &self.kind,
+                &self.via,
+            ]
+            .into_iter()
+            .all(|s| text(s))
+            && within(self.count_offset)
+            && self.online != self.inactive
+            && (1..=16).contains(&self.slots.len())
+            && self.slots.iter().all(|s| {
+                within(s.active)
+                    && s.pid[0] != s.pid[1]
+                    && s.pid.iter().all(|i| within(*i))
+                    && text(&s.kind)
+                    && text(&s.name)
+            })
+            && self.names.len() <= 256
+            && self.names.iter().all(|(k, v)| valid_pid(k) && text(v))
+            && self.grace_sec <= 86400
+            && self.trim_suffix.len() <= 32
+            && self.trim_suffix.iter().all(|s| text(s))
+            && self.canonical.as_deref().is_none_or(valid_pid)
+            && self.auxiliary.as_ref().is_none_or(|a| {
+                text(&a.name) && text(&a.kind) && (1..=8).contains(&a.transactions.len())
+            })
     }
-    let end = if N == 64 { 61 } else { 89 };
-    if reply[N - 2] != xor(&reply[3..end]) {
-        return None;
+    pub(super) fn valid_for(&self, cfg: &engine::Config) -> bool {
+        cfg.charging_value.is_some()
+            && cfg.raw_max.is_some_and(|v| v > 0)
+            && !cfg.transactions.is_empty()
+            && [&self.level, &self.charge, &self.directory]
+                .into_iter()
+                .all(|s| cfg.reports.contains(s))
     }
-    Some(match reply[1] {
-        1 => Reply::Busy,
-        2 => Reply::Value(reply[10]),
-        3 | 5 => Reply::Unsupported,
-        4 => Reply::Offline,
-        _ => return None,
-    })
-}
-
-fn exchange<const N: usize>(
-    d: &HidDevice,
-    req: [u8; N],
-    field: Option<&crate::hid::models::Frame>,
-) -> Option<Reply> {
-    let mut send = true;
-    for _ in 0..4 {
-        if send {
-            d.send_feature_report(&req).ok()?;
+    pub(super) fn compatible(&self, b: &Self) -> bool {
+        self.feature_length == b.feature_length
+            && self.level == b.level
+            && self.charge == b.charge
+            && self.directory == b.directory
+    }
+    fn request(&self, w: &Wire, transaction: Option<u8>) -> Option<Vec<u8>> {
+        let mut req = w.request.clone();
+        if req.len() != usize::from(self.feature_length) {
+            return None;
         }
-        sleep(Duration::from_millis(if N == 64 { 60 } else { 20 }));
-        let mut reply = [0; N];
-        reply[0] = req[0];
-        send = true;
-        if d.get_feature_report(&mut reply).ok()? < N {
-            continue;
+        if let Some(t) = transaction {
+            *req.get_mut(self.transaction_offset as usize)? = t;
         }
-        match response(&req, &reply) {
-            Some(Reply::Busy) => send = false,
-            Some(Reply::Value(_)) if field.is_some() => {
-                let field = field?;
-                if field.accepts(&reply) {
-                    return Some(Reply::Value(field.raw(&reply)?));
-                }
+        let [a, b, c] = self.xor.map(usize::from);
+        let checksum = xor(req.get(a..b)?);
+        *req.get_mut(c)? = checksum;
+        Some(req)
+    }
+    fn response<'a>(&self, w: &Wire, req: &[u8], r: &'a [u8]) -> Option<Reply<'a>> {
+        let [a, b, c] = self.xor.map(usize::from);
+        if r.len() != usize::from(self.feature_length)
+            || req.len() != r.len()
+            || *r.get(c)? != xor(r.get(a..b)?)
+        {
+            return None;
+        }
+        for &[i, j] in &self.echo {
+            let range = usize::from(i)..usize::from(j);
+            if req.get(range.clone())? != r.get(range)? {
+                return None;
             }
-            Some(r) => return Some(r),
-            None => {}
+        }
+        let status = *r.get(self.status_offset as usize)?;
+        if status == self.busy {
+            return Some(Reply::Busy);
+        }
+        if status == self.offline {
+            return Some(Reply::Offline);
+        }
+        if self.reject.contains(&status) {
+            return Some(Reply::Unsupported);
+        }
+        let field = w.frames.iter().find(|f| f.accepts(r))?;
+        Some(Reply::Data(r.get(field.percent as usize..)?, field.raw(r)?))
+    }
+    fn slots<'a>(&'a self, r: &[u8]) -> Option<Vec<(&'a Slot, u16, bool)>> {
+        if usize::from(*r.get(self.count_offset as usize)?) != self.slots.len() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        self.slots
+            .iter()
+            .map(|s| {
+                let status = *r.get(s.active as usize)?;
+                let [h, l] = s.pid.map(usize::from);
+                let pid = u16::from_be_bytes([*r.get(h)?, *r.get(l)?]);
+                if (status != self.online && status != self.inactive)
+                    || matches!(pid, 0 | 65535)
+                    || !seen.insert(pid)
+                {
+                    return None;
+                }
+                Some((s, pid, status == self.online))
+            })
+            .collect()
+    }
+    fn device(&self, pid: u16, kind: &str, name: String, via: &str) -> Device {
+        Device {
+            key: format!("{}:{pid:04x}", self.key),
+            kind: kind.into(),
+            name,
+            via: via.into(),
+            grace_sec: self.grace_sec,
+            connected: false,
+            ..Device::default()
         }
     }
-    None
 }
 
-fn slots(r: &[u8]) -> Option<[(u16, bool); 2]> {
-    let [2, a @ 0..=1, b, c, d @ 0..=1, e, f, ..] = *r else {
-        return None;
-    };
-    let (mouse, keyboard) = (u16::from_be_bytes([b, c]), u16::from_be_bytes([e, f]));
-    if mouse == keyboard || matches!(mouse, 0 | 65535) || matches!(keyboard, 0 | 65535) {
-        return None;
-    }
-    Some([(mouse, a == 1), (keyboard, d == 1)])
+struct Queries<'a> {
+    policy: &'a Directory,
+    level: Wire,
+    charge: Wire,
+    pairing: Wire,
+    max: u8,
+    charging: u8,
 }
-struct Queries {
-    level: crate::hid::models::Wire,
-    charge: crate::hid::models::Wire,
-    pairing: crate::hid::models::Wire,
-}
-impl Queries {
-    fn load(pid: u16) -> Option<Self> {
-        let pair = (0x1532, pid);
-        let key = crate::hid::engine::key(pair);
-        let library = crate::hid::engine::snapshot();
-        let get = |name: &str| {
-            library
-                .wire(&key, name)
-                .map(|_| crate::hid::engine::report(pair, name))
+impl<'a> Queries<'a> {
+    fn load(pair: (u16, u16), cfg: &'a engine::Config) -> Option<Self> {
+        let Radio::Directory(policy) = cfg.radio.as_deref()? else {
+            return None;
         };
+        let key = engine::key(pair);
+        let wire = |name: &str| engine::report_by_id(&key, name);
         Some(Self {
-            level: get("Level")?,
-            charge: get("Charge")?,
-            pairing: get("Pairing")?,
+            policy,
+            level: wire(&policy.level)?,
+            charge: wire(&policy.charge)?,
+            pairing: wire(&policy.directory)?,
+            max: cfg.raw_max?,
+            charging: cfg.charging_value?,
         })
     }
-}
-fn read_field(d: &HidDevice, tid: u8, wire: &crate::hid::models::Wire) -> Option<Reply> {
-    let mut req: [u8; 91] = wire.request.as_slice().try_into().ok()?;
-    req[2] = tid;
-    exchange(d, req, Some(wire.frames.first()?))
-}
-fn slot_query(d: &HidDevice, wire: &crate::hid::models::Wire) -> Option<[(u16, bool); 2]> {
-    let req: [u8; 91] = wire.request.as_slice().try_into().ok()?;
-    let field = wire.frames.first()?;
-    let mut send = true;
-    for _ in 0..4 {
-        if send {
-            d.send_feature_report(&req).ok()?;
-        }
-        sleep(Duration::from_millis(5));
-        let mut r = [0; 91];
-        if d.get_feature_report(&mut r).ok()? != 91 {
-            continue;
-        }
-        match response(&req, &r) {
-            Some(Reply::Value(_)) if field.accepts(&r) => {
-                return slots(r.get(usize::from(field.percent)..)?);
+    fn exchange<T>(
+        &self,
+        d: &HidDevice,
+        w: &Wire,
+        tid: Option<u8>,
+        decode: impl Fn(Reply<'_>) -> Option<T>,
+    ) -> Option<T> {
+        self.exchange_with(
+            w,
+            tid,
+            |send, delay, r| {
+                if let Some(req) = send {
+                    d.send_feature_report(req).ok()?;
+                }
+                sleep(Duration::from_millis(delay.into()));
+                d.get_feature_report(r).ok()
+            },
+            decode,
+        )
+    }
+
+    // A stale reply and a busy reply can require different retry actions.
+    // The same bounded loop is used for directory and scalar queries.
+    fn exchange_with<T>(
+        &self,
+        w: &Wire,
+        tid: Option<u8>,
+        mut transfer: impl FnMut(Option<&[u8]>, u16, &mut [u8]) -> Option<usize>,
+        decode: impl Fn(Reply<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let req = self.policy.request(w, tid)?;
+        let delay = if tid.is_some() {
+            self.policy.delay_ms
+        } else {
+            self.policy.directory_delay_ms
+        };
+        let mut send = true;
+        let mut r = vec![0; req.len()];
+        for _ in 0..self.policy.attempts {
+            r.fill(0);
+            r[0] = req[0];
+            if transfer(send.then_some(req.as_slice()), delay, &mut r)? != req.len() {
+                continue;
             }
-            Some(Reply::Busy) => send = false,
-            Some(_) => return None,
-            None => send = true,
+            match self.policy.response(w, &req, &r) {
+                Some(Reply::Busy) => send = self.policy.resend_busy,
+                Some(reply) => return decode(reply),
+                None => send = self.policy.resend_invalid,
+            }
         }
+        None
     }
-    None
-}
-
-fn child(
-    q: &Queries,
-    d: &HidDevice,
-    tid: u8,
-    pid: u16,
-    active: bool,
-    name: String,
-) -> Option<Device> {
-    let mut out = Device {
-        key: format!("razer:{pid:04x}"),
-        name,
-        kind: if tid == 0x9f { "keyboard" } else { "mouse" }.into(),
-        via: WIRELESS.into(),
-        grace_sec: 120,
-        connected: false,
-        ..Device::default()
-    };
-    if !active {
-        return Some(out);
+    fn read(&self, d: &HidDevice, w: &Wire, tid: u8) -> Option<Reading> {
+        self.exchange(d, w, Some(tid), |reply| match reply {
+            Reply::Data(_, v) => Some(Reading::Value(v)),
+            Reply::Offline => Some(Reading::Offline),
+            _ => None,
+        })
     }
-    match read_field(d, tid, &q.level)? {
-        Reply::Value(raw) => {
+    fn battery(
+        &self,
+        mut out: Device,
+        active: bool,
+        mut read: impl FnMut(&Wire) -> Option<Reading>,
+    ) -> Option<Device> {
+        if active && let Reading::Value(raw) = read(&self.level)? {
+            if raw > self.max || self.max == 0 {
+                return None;
+            }
+            let max = i32::from(self.max);
             out.connected = true;
-            out.percent = (i32::from(raw) * 100 + 127) / 255;
-            out.charging = read_field(d, tid, &q.charge) == Some(Reply::Value(1));
+            out.percent = (i32::from(raw) * 100 + max / 2) / max;
+            out.charging = read(&self.charge) == Some(Reading::Value(self.charging));
         }
-        Reply::Offline => {}
-        _ => return None,
+        Some(out)
     }
-    Some(out)
+    fn sample(&self, d: &HidDevice, tid: u8, out: Device, active: bool) -> Option<Device> {
+        self.battery(out, active, |w| self.read(d, w, tid))
+    }
 }
-
+fn configured(lib: &engine::Snapshot, vid: u16, pid: u16) -> Option<&Directory> {
+    if let Some(Radio::Directory(d)) = lib.configs.get(&engine::key((vid, pid)))?.radio.as_deref() {
+        Some(d)
+    } else {
+        None
+    }
+}
 pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
-    let mut seen = std::collections::BTreeSet::new();
-    let other_mouse = api
-        .device_list()
-        .any(|i| i.vendor_id() == 0x1532 && mouse(i.product_id()));
+    let mut seen = BTreeSet::new();
+    let lib = engine::snapshot();
     for info in api.device_list() {
-        let pid = info.product_id();
-        if info.vendor_id() != 0x1532
-            || !matched(pid)
-            || headset(pid)
-            || seen.contains(&pid)
-            || super::super::blocked(info)
-            || !matches!(lengths(info), Some((_, _, 91)))
+        let pair = (info.vendor_id(), info.product_id());
+        let (vid, pid) = pair;
+        let Some(base) = configured(&lib, vid, pid) else {
+            continue;
+        };
+        if seen.contains(&pair)
+            || blocked(info)
+            || !lengths(info).is_some_and(|(_, _, f)| f == base.feature_length)
         {
             continue;
         }
+        let cfg = engine::config(&engine::key(pair));
+        let Some(q) = Queries::load(pair, &cfg) else {
+            continue;
+        };
+        let p = q.policy;
         let Ok(d) = info.open_device(api) else {
             continue;
         };
-        let Some(q) = Queries::load(pid) else {
-            continue;
-        };
-        if let Some(paired) = slot_query(&d, &q.pairing) {
-            seen.insert(pid);
-            for ((target, active), tid) in paired.into_iter().zip([0x1f, 0x9f]) {
-                if super::super::ignored(0x1532, target) {
+        if let Some(paired) = q.exchange(&d, &q.pairing, None, |r| match r {
+            Reply::Data(data, _) => p.slots(data),
+            _ => None,
+        }) {
+            seen.insert(pair);
+            for (s, target, active) in paired {
+                if ignored(vid, target) {
                     continue;
                 }
                 let name = api
                     .device_list()
-                    .find(|i| i.vendor_id() == 0x1532 && i.product_id() == target)
-                    .map(|i| product(i, "Razer"))
-                    .unwrap_or_else(|| match target {
-                        0x00a8 => "Razer Naga V2 Pro".into(),
-                        0x00df => "Razer Viper V3 Pro SE".into(),
-                        _ => format!(
-                            "Razer {} ({target:04X})",
-                            if tid == 0x1f { "Mouse" } else { "Keyboard" }
-                        ),
-                    });
-                if let Some(s) = child(&q, &d, tid, target, active, name)
-                    && tx.send(s.with_product((info.vendor_id(), pid))).is_err()
+                    .find(|i| i.vendor_id() == vid && i.product_id() == target)
+                    .map(|i| product(i, &p.fallback))
+                    .or_else(|| p.names.get(&format!("{target:04X}")).cloned())
+                    .unwrap_or_else(|| format!("{} ({target:04X})", s.name));
+                let device = p.device(target, &s.kind, name, &p.child_via);
+                if let Some(out) = q.sample(&d, s.transaction, device, active)
+                    && tx.send(out.with_product(pair)).is_err()
                 {
                     return;
                 }
             }
             continue;
         }
-        if let Some(s) = peripheral(&q, &d, info) {
-            seen.insert(pid);
-            if tx.send(s.with_product((info.vendor_id(), pid))).is_err() {
-                return;
-            }
-            if keyboard_tid(pid) == Some(0x9f) && !other_mouse {
-                for tid in [0x1f, 0x3f] {
-                    let Some(mut m) = child(&q, &d, tid, pid, true, "Razer mouse".into()) else {
-                        continue;
-                    };
-                    if m.connected {
-                        m.key.push_str(&format!(":{tid:02x}"));
-                        if tx.send(m.with_product((info.vendor_id(), pid))).is_err() {
-                            return;
-                        }
-                    }
-                    break;
-                }
-            }
-        }
-    }
-}
-
-fn peripheral(q: &Queries, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
-    let pid = info.product_id();
-    let keyboard = keyboard_tid(pid);
-    let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
-    let max = u16::from(config.raw_max?);
-    for &tid in &config.transactions {
-        let Some(Reply::Value(raw)) = read_field(d, tid, &q.level) else {
+        let name = product(info, &p.name);
+        let name = p
+            .trim_suffix
+            .iter()
+            .find_map(|s| name.strip_suffix(s))
+            .unwrap_or(&name);
+        let id = p
+            .canonical
+            .as_ref()
+            .and_then(|s| u16::from_str_radix(s, 16).ok())
+            .unwrap_or(pid);
+        let Some(direct) = cfg.transactions.iter().find_map(|&t| {
+            q.sample(&d, t, p.device(id, &p.kind, name.into(), &p.via), true)
+                .filter(|v| v.connected)
+        }) else {
             continue;
         };
-        if u16::from(raw) > max {
-            continue;
+        seen.insert(pair);
+        if tx.send(direct.with_product(pair)).is_err() {
+            return;
         }
-        let charging = read_field(d, tid, &q.charge) == Some(Reply::Value(config.charging_value?));
-        let percent = ((u16::from(raw) * 100 + max / 2) / max) as u8;
-        let name = product(info, "Razer device");
-        let name = [
-            " HyperSpeed Dongle",
-            " Wireless Receiver",
-            " Dongle",
-            " Receiver",
-            " (Wireless)",
-            " (Wired)",
-        ]
-        .iter()
-        .find_map(|suffix| name.strip_suffix(suffix))
-        .unwrap_or(&name);
-        // The Viper V2 Pro changes PIDs on cable attach.
-        let id = if pid == 0x00a5 { 0x00a6 } else { pid };
-        return Some(Device {
-            key: format!("razer:{id:04x}"),
-            name: name.to_owned(),
-            kind: if is_keyboard(pid) {
-                "keyboard"
-            } else {
-                "mouse"
+        if let Some(a) = &p.auxiliary
+            && !api.device_list().any(|i| {
+                i.vendor_id() == vid
+                    && configured(&lib, vid, i.product_id()).is_some_and(|v| v.kind == a.kind)
+            })
+        {
+            for &t in &a.transactions {
+                let Some(mut out) = q.sample(
+                    &d,
+                    t,
+                    p.device(pid, &a.kind, a.name.clone(), &p.child_via),
+                    true,
+                ) else {
+                    continue;
+                };
+                if out.connected {
+                    out.key.push_str(&format!(":{t:02x}"));
+                    if tx.send(out.with_product(pair)).is_err() {
+                        return;
+                    }
+                }
+                break;
             }
-            .into(),
-            via: if pid == 0x00a5 || keyboard.is_some_and(|t| t != 0x9f) {
-                CABLE
-            } else {
-                WIRELESS
-            }
-            .into(),
-            percent: percent.into(),
-            charging,
-            grace_sec: 120,
-            ..Device::default()
-        });
+        }
     }
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    fn config() -> engine::Config {
+        engine::BASE.configs["1532:00A6"].clone()
+    }
     #[test]
     fn feature_queries_reproduce_the_original_bytes_for_every_transaction() {
-        let lib = crate::hid::engine::snapshot();
         let mut count = 0;
-        for (key, c) in &lib.configs {
+        for (key, c) in &engine::BASE.configs {
             if !c.reports.iter().any(|k| k == "Pairing") {
                 continue;
             }
             count += 1;
-            let q = Queries::load(crate::hid::models::pair(key).unwrap().1).unwrap();
-            for tid in &c.transactions {
-                for (wire, cmd) in [(&q.level, 0x80), (&q.charge, 0x84)] {
-                    let mut bytes = wire.request.clone();
-                    bytes[2] = *tid;
-                    assert_eq!(bytes, request::<91>(*tid, cmd));
+            let q = Queries::load(crate::hid::models::pair(key).unwrap(), c).unwrap();
+            for &tid in &c.transactions {
+                for (w, cmd) in [(&q.level, 0x80), (&q.charge, 0x84)] {
+                    let mut expected = [0; 91];
+                    expected[2] = tid;
+                    expected[6..9].copy_from_slice(&[2, 7, cmd]);
+                    expected[89] = xor(&expected[3..89]);
+                    assert_eq!(q.policy.request(w, Some(tid)).unwrap(), expected);
                 }
             }
-            let r = &q.pairing.request;
+            let r = q.policy.request(&q.pairing, None).unwrap();
             assert_eq!(&r[6..10], &[0x31, 0, 0xbf, 0x10]);
             assert_eq!(r[89], xor(&r[3..89]));
         }
         assert!(count >= 247);
     }
     #[test]
-    fn exact_model_id_list() {
-        assert_eq!(
-            slots(&[2, 1, 0, 0xa8, 0, 2, 0x5c]),
-            Some([(0xa8, true), (0x25c, false)])
-        );
-        assert_eq!(slots(&[2, 1, 0, 0xa8, 0, 0, 0]), None);
-        assert!(matched(0x00a6));
-        assert_eq!(keyboard_tid(0x0296), Some(0x9f));
-        assert_eq!(keyboard_tid(0x025a), Some(0x3f));
-        assert!(matched(0x0550));
-        assert!(matched(0x0555));
-        assert!(!matched(0xffff));
+    fn busy_retry_waits_without_sending_and_rejects_foreign_frames() {
+        let mut cfg = config();
+        for (resend, attempts, expected) in [
+            (false, 4, vec![true, false, true]),
+            (true, 4, vec![true, true, true]),
+            (false, 2, vec![true, false]),
+        ] {
+            let Radio::Directory(d) = cfg.radio.as_deref_mut().unwrap() else {
+                panic!()
+            };
+            d.resend_busy = resend;
+            d.attempts = attempts;
+            d.delay_ms = 24;
+            let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+            let mut sends = vec![];
+            let mut req = vec![];
+            let result = q.exchange_with(
+                &q.level,
+                Some(0x9f),
+                |send, delay, r| {
+                    sends.push(send.is_some());
+                    if let Some(cmd) = send {
+                        req = cmd.to_vec()
+                    }
+                    assert_eq!(delay, 24);
+                    assert_eq!(req[2], 0x9f);
+                    r.copy_from_slice(&req);
+                    r[1] = if sends.len() == 1 { 1 } else { 2 };
+                    r[10] = 81;
+                    if sends.len() == 2 {
+                        r[2] = 0xee;
+                    }
+                    r[89] = xor(&r[3..89]);
+                    Some(r.len())
+                },
+                |r| {
+                    if let Reply::Data(_, v) = r {
+                        Some(v)
+                    } else {
+                        None
+                    }
+                },
+            );
+            assert_eq!(sends, expected);
+            assert_eq!(result, (attempts >= 3).then_some(81));
+        }
     }
-
+    #[test]
+    fn exact_model_id_list() {
+        let cfg = config();
+        let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+        let slots = q.policy.slots(&[2, 1, 0, 0xa8, 0, 2, 0x5c]).unwrap();
+        assert_eq!(
+            slots
+                .into_iter()
+                .map(|(s, id, on)| (s.transaction, id, on))
+                .collect::<Vec<_>>(),
+            [(31, 0xa8, true), (159, 0x25c, false)]
+        );
+        for r in [
+            [2, 1, 0, 0xa8, 0, 0, 0],
+            [2, 1, 0, 0xa8, 1, 0, 0xa8],
+            [2, 1, 0, 1, 3, 2, 0],
+        ] {
+            assert!(q.policy.slots(&r).is_none())
+        }
+        assert_eq!(engine::BASE.configs["1532:0296"].transactions, [0x9f]);
+        assert_eq!(engine::BASE.configs["1532:025A"].transactions, [0x3f]);
+        for pid in [0xa6, 0x550, 0x555] {
+            assert!(super::super::matched(0x1532, pid))
+        }
+        assert!(!super::super::matched(0x1532, 0xffff));
+    }
     #[test]
     fn feature_replies_must_match_query_and_checksum() {
-        let req = request::<91>(0x1f, 0x80);
+        let cfg = config();
+        let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+        let req = q.policy.request(&q.level, Some(0x1f)).unwrap();
         assert_eq!(req[89], 0x85);
-        let mut reply = req;
-        reply[1] = 1;
-        assert_eq!(response(&req, &reply), Some(Reply::Busy));
-        reply[1] = 2;
-        reply[10] = 128;
-        assert_eq!(response(&req, &reply), None);
-        reply[89] = 0x05;
-        assert_eq!(response(&req, &reply), Some(Reply::Value(128)));
-        reply[2] = 0xff;
-        assert_eq!(response(&req, &reply), None);
+        let mut r = req.clone();
+        r[1] = 1;
+        assert!(matches!(
+            q.policy.response(&q.level, &req, &r),
+            Some(Reply::Busy)
+        ));
+        r[1] = 2;
+        r[10] = 128;
+        assert!(q.policy.response(&q.level, &req, &r).is_none());
+        r[89] = 0x05;
+        assert!(matches!(
+            q.policy.response(&q.level, &req, &r),
+            Some(Reply::Data(_, 128))
+        ));
+        r[2] = 0xff;
+        assert!(q.policy.response(&q.level, &req, &r).is_none());
+        r[2] = 0x1f;
+        r[1] = 4;
+        assert!(matches!(
+            q.policy.response(&q.level, &req, &r),
+            Some(Reply::Offline)
+        ));
+    }
+    #[test]
+    fn paired_and_direct_devices_use_identical_personal_scale_and_charge_code() {
+        let mut cfg = config();
+        for (max, code, percent, charging) in [(255, 1, 31, false), (100, 7, 80, true)] {
+            cfg.raw_max = Some(max);
+            cfg.charging_value = Some(code);
+            let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+            let p = q.policy;
+            for out in [
+                p.device(0xa6, &p.kind, p.name.clone(), &p.via),
+                p.device(
+                    0xa8,
+                    &p.slots[0].kind,
+                    p.slots[0].name.clone(),
+                    &p.child_via,
+                ),
+            ] {
+                let v = q
+                    .battery(out.clone(), true, |w| {
+                        Some(Reading::Value(if w == &q.level { 80 } else { 7 }))
+                    })
+                    .unwrap();
+                assert_eq!((v.percent, v.charging), (percent, charging));
+                assert!(
+                    !q.battery(out.clone(), false, |_| panic!("inactive target queried"))
+                        .unwrap()
+                        .connected
+                );
+                assert!(
+                    !q.battery(out, true, |_| Some(Reading::Offline))
+                        .unwrap()
+                        .connected
+                );
+            }
+        }
+    }
+    #[test]
+    fn directory_offsets_and_dynamic_checksum_are_local() {
+        let mut cfg = config();
+        let Radio::Directory(d) = cfg.radio.as_deref_mut().unwrap() else {
+            panic!()
+        };
+        d.slots[0].pid = [3, 2];
+        d.slots[0].transaction = 43;
+        d.transaction_offset = 11;
+        d.echo.push([11, 12]);
+        assert!(cfg.compatible(&config()));
+        let q = Queries::load((0x1532, 0xa6), &cfg).unwrap();
+        let (slot, id, on) = q.policy.slots(&[2, 1, 0xa8, 0, 0, 2, 0x5c]).unwrap()[0];
+        assert_eq!((id, on), (0xa8, true));
+        let req = q.policy.request(&q.level, Some(slot.transaction)).unwrap();
+        assert_eq!(req[11], 43);
+        assert_eq!(req[89], xor(&req[3..89]));
     }
 }

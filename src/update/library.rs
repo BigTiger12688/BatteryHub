@@ -16,7 +16,7 @@ use std::{
 
 use crate::library_files::bundled;
 const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
-const MAX_DOCUMENT: usize = 2 * 1024 * 1024;
+const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
 const MAX_MANIFEST: usize = 2048;
 const HEADER: usize = 4 + 64;
 const COPIES: [&str; 2] = ["library.bin", "library.mirror"];

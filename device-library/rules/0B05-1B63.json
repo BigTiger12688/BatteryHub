@@ -3,22 +3,36 @@
   "id": "0B05:1B63",
   "name": "ROG Harpe Ace Mini",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Harpe Ace Mini",
+          "kind": "mouse",
+          "canonical": "1B65",
+          "report": 0,
+          "interface": 0,
+          "scale": 1,
+          "template": "OmniMouse0_5x1",
+          "suffix": "ms",
+          "minPercent": 1,
+          "via": "2.4 GHz / USB",
+          "collectionPath": "",
+          "stripReport": false
+        }
+      ]
+    },
     "icon": "mouse",
     "reports": [
       "OmniMouse0_5x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Harpe Ace Mini",
-      "kind": "mouse",
-      "canonical": "1B65",
-      "report": 0,
-      "interface": 0,
-      "scale": 1,
-      "template": "OmniMouse0_5x1"
-    }
-  ],
   "templates": {
     "OmniMouse0_5x1": {
       "collection": "FF00:0001",

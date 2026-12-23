@@ -1,6 +1,7 @@
 //! Only read the connected phone's battery from the local Phone Link card.
 //! Layout and localized messages follow upstream phonelink_protocol.h.
 use crate::Device;
+use crate::hid::system::{Provider, provider};
 use serde::Deserialize;
 use std::{fs::File, io::Read, path::PathBuf};
 
@@ -58,11 +59,11 @@ impl Card {
         Some(())
     }
 }
-fn parse(json: &str) -> Option<Device> {
+fn parse_card(rule: &Provider, json: &str) -> Option<Device> {
     // The typed visitor also rejects duplicate keys in the fields we use.
     let card: Card = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
     let spoken = card.speak.as_ref()?;
-    let cfg = crate::hid::system::source("phonelink")?;
+    let cfg = &rule.src;
     let (name, ja) = cfg
         .tokens
         .iter()
@@ -73,11 +74,12 @@ fn parse(json: &str) -> Option<Device> {
     let mut value = None;
     card.visit(ja, &mut value)?;
     let (percent, charging) = value?;
-    let mut d = crate::hid::system::decode("phonelink", &[percent as u8, u8::from(charging)])?;
+    let mut d = rule.decode(&[percent as u8, u8::from(charging)])?;
     d.name = name.into();
     Some(d)
 }
 pub fn read() -> Option<Device> {
+    let rule = provider("adaptiveCard").filter(Provider::enabled)?;
     const LIMIT: u64 = 4 * 1024 * 1024;
     let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(
         r"Packages\Microsoft.YourPhone_8wekyb3d8bbwe\LocalState\StartMenu\StartMenuCompanion.json",
@@ -91,7 +93,7 @@ pub fn read() -> Option<Device> {
     if file.take(LIMIT).read_to_string(&mut text).ok()? as u64 != metadata.len() {
         return None;
     }
-    let mut device = parse(&text)?;
+    let mut device = parse_card(&rule, &text)?;
     device.asleep = metadata
         .modified()
         .ok()?
@@ -104,6 +106,9 @@ pub fn read() -> Option<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn parse(json: &str) -> Option<Device> {
+        parse_card(&provider("adaptiveCard")?, json)
+    }
     #[test]
     fn connected_layout_only() {
         let card = r#"{"speak":"Pixel - Connected to your PC","body":[{"columns":[{"items":[{"text":"61%","tooltip":"Battery 61% remaining, charging"}]}]}],"actions":[{"tooltip":"Battery 24% remaining"}]}"#;

@@ -1,115 +1,144 @@
-//! Rapoo VT receivers periodically push status to FF00:0002. Only the VT3SE
-//! uses the FF02 request and a dedicated FF01 reply collection.
-use super::{CABLE, Device, DeviceInfo, HidApi, WIRELESS, lengths, read_until, special::sibling};
-
-fn model(pid: u16) -> Option<(u16, u16, String)> {
-    let s = super::engine::snapshot();
-    let a = s.adapters.get(&format!("24AE:{pid:04X}"))?;
-    let pair = a.pair.as_ref()?;
-    Some((
-        u16::from_str_radix(&pair.receiver, 16).ok()?,
-        u16::from_str_radix(&pair.cable, 16).ok()?,
-        a.name.clone(),
-    ))
+//! Passive notifications and optional cross-collection feature triggers.
+use super::{
+    CABLE, Device, DeviceInfo, HidApi, WIRELESS, engine, lengths, models, read_until,
+    special::sibling,
+};
+use serde::{Deserialize, Serialize};
+type Pair = (u16, u16);
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Notification {
+    template: String,
+    lengths: Vec<[u16; 2]>,
+    trigger: Option<[u16; 3]>,
+    timeout: u16,
+    key: String,
+    kind: String,
+    mode: Option<[u8; 2]>,
+    #[serde(default)]
+    modes: Vec<(u8, String)>,
+    identity: Option<[u8; 2]>,
+    #[serde(default)]
+    fixed_lengths: Vec<u16>,
+    unknown_while_charging: Option<u8>,
+    cable: Option<u16>,
+    receiver: Option<u16>,
 }
-pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    super::custom::native::engine((vid, pid)).as_deref() == Some("Rapoo")
+impl Notification {
+    pub(super) fn valid(&self, reports: &[String]) -> bool {
+        reports.contains(&self.template)
+            && (1..=10000).contains(&self.timeout)
+            && !self.key.is_empty()
+            && !self.lengths.is_empty()
+            && self
+                .lengths
+                .iter()
+                .all(|[a, b]| *a > 0 && a <= b && *b <= 4096)
+    }
+    pub(super) fn compatible(&self, b: &Self) -> bool {
+        self.trigger == b.trigger
+            && self.lengths == b.lengths
+            && self.template == b.template
+            && self.key == b.key
+    }
+    fn decode(&self, id: Pair, name: &str, w: &models::Wire, r: &[u8]) -> Option<Device> {
+        let fixed = self.fixed_lengths.contains(&u16::try_from(r.len()).ok()?);
+        let via = if fixed || self.mode.is_none() {
+            if self.cable == Some(id.1) {
+                CABLE
+            } else {
+                WIRELESS
+            }
+        } else {
+            let [at, mask] = self.mode?;
+            let val = r.get(at as usize)? & mask;
+            self.modes.iter().find(|(i, _)| *i == val)?.1.as_str()
+        };
+        let model = self.identity.and_then(|[hi, lo]| {
+            Some(u16::from_be_bytes([
+                *r.get(hi as usize)?,
+                *r.get(lo as usize)?,
+            ]))
+        });
+        let s = engine::snapshot();
+        let lookup = model
+            .and_then(|pid| s.adapters.get(&engine::key((id.0, pid))))
+            .filter(|a| a.config.notification.is_some());
+        let receiver = lookup
+            .and_then(|a| a.config.notification.as_ref()?.receiver)
+            .or(self.receiver)
+            .unwrap_or(id.1);
+        let key = self.key.replace("{pid}", &format!("{receiver:04X}"));
+        let frame = w.frames.iter().find(|f| f.accepts(r))?;
+        let charging = frame.charging(r);
+        let percent = if fixed && charging && frame.raw(r) == self.unknown_while_charging {
+            -1
+        } else {
+            i32::from(frame.fields(r)?.percent)
+        };
+        Some(Device {
+            key,
+            via: via.into(),
+            name: lookup.map_or_else(|| name.to_owned(), |a| a.name.clone()),
+            kind: self.kind.clone(),
+            percent,
+            charging,
+            grace_sec: 1800,
+            ..Device::default()
+        })
+    }
 }
-fn legacy(pid: u16) -> bool {
-    super::engine::snapshot()
-        .adapters
-        .get(&format!("24AE:{pid:04X}"))
-        .and_then(|a| a.pair.as_ref())
-        .is_some_and(|p| p.legacy)
+pub(super) fn matched(v: u16, p: u16) -> bool {
+    engine::snapshot()
+        .configs
+        .get(&engine::key((v, p)))
+        .is_some_and(|c| c.notification.is_some())
 }
-fn decode(pid: u16, r: &[u8]) -> Option<Device> {
-    let (rx, cable, name) = model(pid)?;
-    let (via, status, level, id) = match r {
-        [0xBB, 0xB0, _, _, _, state, pct] if legacy(pid) => (
-            if pid == cable { CABLE } else { WIRELESS },
-            *state,
-            *pct,
-            None,
-        ),
-        [7, mode, _, _, _, _, _, state, pct, ..] => {
-            let via = match mode & 15 {
-                0 => WIRELESS,
-                1 => "Bluetooth",
-                2 => CABLE,
-                _ => return None,
-            };
-            let id = r
-                .get(13..15)
-                .and_then(|p| model(u16::from_le_bytes([p[0], p[1]])));
-            (via, *state, *pct, id)
-        }
-        _ => return None,
-    };
-    let (rx, _, name) = id.unwrap_or((rx, cable, name));
-    if !matches!(status, 1 | 2) {
+pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Device> {
+    let id = (info.vendor_id(), info.product_id());
+    let key = engine::key(id);
+    let cfg = engine::config(&key);
+    let n = cfg.notification?;
+    let wire = engine::report_by_id(&key, &n.template)?;
+    if usage != wire.collection {
         return None;
     }
-    let template = super::engine::report((0x24ae, pid), "Push");
-    let reading = template.decode(r);
-    let percent = match level {
-        0..=100 => i32::from(reading?.percent),
-        0x7F if r.len() == 7 && status == 2 => -1,
-        _ => return None,
-    };
-    Some(Device {
-        key: format!("rapoo:{rx:04X}"),
-        name,
-        via: via.into(),
-        kind: "mouse".into(),
-        charging: reading.map_or(status == 2, |v| v.charging),
-        percent,
-        grace_sec: 1800,
-        ..Device::default()
-    })
-}
-
-fn vt3se(report: &[u8]) -> Option<u8> {
-    Some(
-        super::engine::report((0x24AE, 0x189F), "VT")
-            .decode(report)?
-            .percent,
-    )
-}
-
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    if pid == 0x189F {
-        if usage != (0xFF01, 1) || !(8..=1024).contains(&lengths(info)?.0) {
-            return None;
-        }
-        let trigger = sibling(api, info, 0xFF02, Some(1))?;
-        if lengths(trigger)?.2 != 9 {
+    let len = lengths(info)?.0;
+    if !n.lengths.iter().any(|&[lo, hi]| (lo..=hi).contains(&len)) {
+        return None;
+    }
+    let name = engine::snapshot().adapters.get(&key)?.name.clone();
+    let timeout = cfg.timeout_ms.unwrap_or(n.timeout).into();
+    if let Some([page, us, len]) = n.trigger {
+        let tx = sibling(api, info, page, Some(us))?;
+        if lengths(tx)?.2 != len || wire.request.len() != len as usize {
             return None;
         }
         let rx = info.open_device(api).ok()?;
-        let tx = trigger.open_device(api).ok()?;
-        tx.send_feature_report(&super::engine::report((0x24ae, pid), "VT").request)
+        tx.open_device(api)
+            .ok()?
+            .send_feature_report(&wire.request)
             .ok()?;
-        let pct = read_until(&rx, super::engine::timeout((0x24ae, pid), 2000), vt3se)?;
-        return Some(super::Reading::new(pct, false)?.device(
-            "rapoo:189F".into(),
-            "Rapoo VT3SE",
-            "mouse",
-            false,
-        ));
+        return read_until(&rx, timeout, |r| n.decode(id, &name, &wire, r));
     }
-    if usage != (0xFF00, 2) {
-        return None;
-    }
-    match lengths(info)?.0 {
-        16 | 19 => (),
-        13 if matches!(pid, 0x1417 | 0x1214) => (),
-        7 if legacy(pid) => (),
-        _ => return None,
-    }
-    super::events::sample(api, info, 5000, move |r| decode(pid, r))
+    super::events::sample(api, info, timeout, move |r| n.decode(id, &name, &wire, r))
 }
-
+#[cfg(test)]
+fn decode(pid: u16, r: &[u8]) -> Option<Device> {
+    let id = (0x24ae, pid);
+    let key = engine::key(id);
+    let n = engine::config(&key).notification?;
+    n.decode(
+        id,
+        &engine::snapshot().adapters.get(&key)?.name,
+        &engine::report_by_id(&key, &n.template)?,
+        r,
+    )
+}
+#[cfg(test)]
+fn vt3se(r: &[u8]) -> Option<u8> {
+    u8::try_from(decode(0x189f, r)?.percent).ok()
+}
 #[cfg(test)]
 mod tests {
     use super::*;

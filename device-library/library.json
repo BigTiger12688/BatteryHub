@@ -1,9 +1,9 @@
 {
   "changes": {
-    "zh": "按设备独立保存查询、报告和电量参数。",
-    "en": "Store queries, reports and calibration per device."
+    "zh": "每个设备独立保存握手、查询、回包解析和连接状态规则。",
+    "en": "Store handshake, queries, reply decoding and connection rules in each device file."
   },
   "schema": 1,
   "updated": "2026-12-23",
-  "version": 6
+  "version": 7
 }

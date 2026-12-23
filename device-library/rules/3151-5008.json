@@ -7,18 +7,98 @@
     "icon": "keyboard",
     "reports": [
       "Slots"
-    ]
+    ],
+    "wireless": {
+      "slots": {
+        "report": "Slots",
+        "layout": {
+          "page": 65535,
+          "usage": 2,
+          "sizes": [
+            [2,7,128]
+          ],
+          "interface": 2
+        },
+        "waits": [0,100,100],
+        "delayMs": 20,
+        "nonzero": [2,7],
+        "key": "rongyuan",
+        "parts": [
+          {
+            "kind": "keyboard",
+            "frame": 0
+          },
+          {
+            "kind": "mouse",
+            "frame": 1,
+            "probe": {
+              "minSize": 9,
+              "tries": 3,
+              "when": [
+                [0,0,0,255],
+                [3,1,100,255],
+                [4,1,255,255],
+                [5,0,0,255]
+              ],
+              "waitMs": 100,
+              "delayMs": 10,
+              "attempts": 5,
+              "status": [0,247],
+              "require": [
+                [4,1,255,255],
+                [5,0,0,255]
+              ],
+              "steps": [
+                {
+                  "request": [0,246,5],
+                  "ready": [
+                    [6,1,1,255]
+                  ]
+                },
+                {
+                  "request": [0,143,0,0,0,0,0,0,112],
+                  "ready": [
+                    [1,1,1,255]
+                  ]
+                }
+              ],
+              "result": [0,252],
+              "accept": [
+                [1,143,143,255]
+              ],
+              "offset": 2,
+              "width": 4,
+              "littleEndian": true,
+              "ignore": [0,4294967295],
+              "names": {
+                "1754": "AJAZZ AJ159 PRO",
+                "3767": "AJAZZ AJ159 PRO",
+                "1755": "AJAZZ AJ159 APEX",
+                "3346": "AJAZZ AJ159 APEX",
+                "3806": "AJAZZ AJ159 APEX",
+                "3407": "AJAZZ AJ159P MC PRO",
+                "1851": "AJAZZ AJ179 PRO",
+                "3766": "AJAZZ AJ179 PRO",
+                "1852": "AJAZZ AJ179 APEX",
+                "3849": "AJAZZ AJ179 APEX",
+                "3441": "AJAZZ AJ179P MC PRO"
+              }
+            }
+          }
+        ]
+      }
+    }
   },
   "templates": {
     "Slots": {
       "collection": "FFFF:0002",
-      "request": [0, 247],
+      "request": [0,247],
       "frames": [
         {
           "length": 7,
           "when": [
-            [2, 1, 100],
-            [4, 0]
+            [2,1,100],
+            [4,0]
           ],
           "charging": [],
           "percent": 2,
@@ -27,8 +107,8 @@
         {
           "length": 7,
           "when": [
-            [3, 1, 100],
-            [5, 0]
+            [3,1,100],
+            [5,0]
           ],
           "charging": [],
           "percent": 3,

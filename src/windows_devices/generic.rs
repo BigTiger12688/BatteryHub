@@ -5,6 +5,7 @@ use super::{
     pnp::{Devices, open, wide_str},
 };
 use crate::Device;
+use crate::hid::system::{Provider, Source, provider};
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::windows::io::{AsRawHandle, OwnedHandle},
@@ -71,9 +72,9 @@ impl Collection {
         }
     }
 
-    fn battery(&self, vid: u16) -> Option<(i32, bool)> {
+    fn battery(&self, cfg: &Source, vid: u16) -> Option<(i32, bool)> {
         let caps = &self.caps;
-        let usages = crate::hid::system::source("hid")?.usages;
+        let usages = &cfg.usages;
         for (ty, mut count, len) in [
             (
                 HidP_Feature,
@@ -131,7 +132,7 @@ impl Collection {
                     continue;
                 };
                 let charging = report.charging(&values);
-                if let Some(percent) = scale(vid, raw, cap.LogicalMin, cap.LogicalMax)
+                if let Some(percent) = scale(cfg, vid, raw, cap.LogicalMin, cap.LogicalMax)
                     && (percent > 0 || charging)
                 {
                     return Some((percent, charging));
@@ -163,13 +164,9 @@ fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
     }
 }
 
-fn scale(vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
-    // Apple accessories declare a byte but already report percentages.
-    if crate::hid::system::source("hid")?
-        .values
-        .contains(&u32::from(vid))
-        || min >= max
-    {
+fn scale(cfg: &Source, vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
+    // Some devices declare a byte but already report percentages.
+    if cfg.values.contains(&u32::from(vid)) || min >= max {
         return (raw <= 100).then_some(raw as i32);
     }
     let (raw, min, max) = (i64::from(raw), i64::from(min), i64::from(max));
@@ -281,14 +278,17 @@ impl Collections {
 
 pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
     let mut found = BTreeMap::<String, Device>::new();
-    if let Some(list) = Devices::present(Some(&GUID_DEVICE_BATTERY)) {
+    if let Some(rule) = provider("batteryClass").filter(Provider::enabled)
+        && let Some(list) = Devices::present(Some(&GUID_DEVICE_BATTERY))
+    {
         for (path, node) in list.interfaces(GUID_DEVICE_BATTERY) {
             let id = node.container(&path);
-            if let Some(device) = battery_class(&path, &id) {
+            if let Some(device) = battery_class(&rule, &path, &id) {
                 found.insert(id, device);
             }
         }
     }
+    let hid = provider("hidUsage").filter(Provider::enabled);
     let mut groups = BTreeMap::<String, Collections>::new();
     let mut digitizers = BTreeSet::new();
     if let Some(list) = Devices::present(Some(&GUID_DEVINTERFACE_HID)) {
@@ -322,6 +322,9 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
                 continue;
             }
         }
+        let Some(rule) = hid.as_ref() else {
+            continue;
+        };
         if group.blocked || found.contains_key(&id) {
             continue;
         }
@@ -329,9 +332,8 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
             if digitizers.contains(&(vid, pid)) || crate::hid::matched(vid, pid) {
                 continue;
             }
-            if let Some((percent, charging)) = item.battery(vid)
-                && let Some(value) =
-                    crate::hid::system::decode("hid", &[percent as u8, u8::from(charging)])
+            if let Some((percent, charging)) = item.battery(&rule.src, vid)
+                && let Some(value) = rule.decode(&[percent as u8, u8::from(charging)])
             {
                 let name = item.name();
                 let bt = bluetooth.remove(&id).is_some();
@@ -339,7 +341,7 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
                     key: if bt {
                         format!("bt:{id}")
                     } else {
-                        format!("hid:{vid:04x}:{pid:04x}:{id}")
+                        format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id)
                     },
                     kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
                     name,
@@ -347,7 +349,7 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
                     percent: value.percent,
                     charging: value.charging,
                     batteries: value.batteries,
-                    library_id: Some("hid".into()),
+                    library_id: value.library_id,
                     ..Device::default()
                 };
                 found.insert(id, device);
@@ -366,9 +368,9 @@ fn ignored_path(path: &str) -> bool {
         .is_some_and(|(vid, pid)| crate::hid::ignored(vid, pid))
 }
 
-fn battery_class(path: &str, id: &str) -> Option<Device> {
+fn battery_class(rule: &Provider, path: &str, id: &str) -> Option<Device> {
     // Restrict the battery class to known USB peripherals, excluding PCs and UPSes.
-    let source = crate::hid::system::source("hidbatt")?;
+    let source = &rule.src;
     let [vid, pid] = source.product?;
     if !path.to_ascii_uppercase().contains(&source.hardware()?) || crate::hid::ignored(vid, pid) {
         return None;
@@ -408,15 +410,12 @@ fn battery_class(path: &str, id: &str) -> Option<Device> {
     Some(Device {
         design_mwh: mwh(info.DesignedCapacity),
         full_mwh: mwh(info.FullChargedCapacity),
-        key: format!("hidbatt:{vid:04x}:{pid:04x}:{id}"),
+        key: format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id),
         millivolts: i32::try_from(status.Voltage).unwrap_or(0),
-        ..crate::hid::system::decode(
-            "hidbatt",
-            &[
-                percent.min(100) as u8,
-                u8::from(status.PowerState & BATTERY_CHARGING != 0),
-            ],
-        )?
+        ..rule.decode(&[
+            percent.min(100) as u8,
+            u8::from(status.PowerState & BATTERY_CHARGING != 0),
+        ])?
     })
 }
 
@@ -445,11 +444,12 @@ mod tests {
 
     #[test]
     fn hid_levels_respect_declared_ranges_and_apple_quirk() {
-        assert_eq!(scale(0x05ac, 85, 0, 255), Some(85));
-        assert_eq!(scale(0x1234, 128, 0, 255), Some(50));
-        assert_eq!(scale(0x1234, 50, 20, 80), Some(50));
-        assert_eq!(scale(0x1234, 255, 0, 100), None);
-        assert_eq!(scale(0x1234, 1, 0, 0), Some(1));
+        let cfg = provider("hidUsage").unwrap().src;
+        assert_eq!(scale(&cfg, 0x05ac, 85, 0, 255), Some(85));
+        assert_eq!(scale(&cfg, 0x1234, 128, 0, 255), Some(50));
+        assert_eq!(scale(&cfg, 0x1234, 50, 20, 80), Some(50));
+        assert_eq!(scale(&cfg, 0x1234, 255, 0, 100), None);
+        assert_eq!(scale(&cfg, 0x1234, 1, 0, 0), Some(1));
     }
 
     #[test]

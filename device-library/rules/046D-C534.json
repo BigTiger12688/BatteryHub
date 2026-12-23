@@ -5,6 +5,150 @@
   "name": "Logitech HID++",
   "product": "046D:C534",
   "config": {
+    "radio": {
+      "mode": "indexed",
+      "key": "logi",
+      "endpoints": [
+        {
+          "report": 17,
+          "length": 20,
+          "usages": [
+            [65280,2],
+            [65347,514]
+          ],
+          "exclude": [129]
+        },
+        {
+          "report": 16,
+          "length": 7,
+          "usages": [
+            [65280,1]
+          ],
+          "exclude": []
+        }
+      ],
+      "readMs": 15,
+      "minReply": 7,
+      "header": [1,2,3,4],
+      "errors": [255,143],
+      "errorFields": [3,4,5],
+      "direct": 255,
+      "slots": [1,2,3,4,5,6],
+      "fixedSlots": false,
+      "retryPing": true,
+      "receiverName": "receiver",
+      "receiverRange": [50432,50687],
+      "assumeDirect": false,
+      "ping": [0,29,0,0,90],
+      "directMs": 400,
+      "pingMs": 1000,
+      "versionOffset": 0,
+      "minVersion": 2,
+      "registerError": 1,
+      "lookup": [0,13],
+      "indexOffset": 0,
+      "indexRange": [1,127],
+      "functionShift": 4,
+      "functionFlags": 13,
+      "callMs": 500,
+      "unitFeature": [0,3],
+      "unitFunction": 0,
+      "unitBytes": [1,5],
+      "unitKey": "logi:unit",
+      "infoFeature": [0,5],
+      "kindFunction": 2,
+      "kindOffset": 0,
+      "kinds": [
+        [
+          0,
+          "keyboard"
+        ],
+        [
+          2,
+          "keyboard"
+        ],
+        [
+          3,
+          "mouse"
+        ],
+        [
+          4,
+          "mouse"
+        ],
+        [
+          5,
+          "mouse"
+        ],
+        [
+          8,
+          "headset"
+        ],
+        [
+          11,
+          "gamepad"
+        ],
+        [
+          12,
+          "gamepad"
+        ]
+      ],
+      "nameLengthFunction": 0,
+      "nameLengthOffset": 0,
+      "nameChunkFunction": 1,
+      "maxName": 96,
+      "prefix": "Logitech",
+      "receiverDevice": "Logitech wireless device",
+      "kind": "other",
+      "pageKinds": [
+        [
+          65347,
+          "headset"
+        ]
+      ],
+      "wiredGraceSec": 60,
+      "wirelessGraceSec": 1800,
+      "discoveryRetrySec": 600,
+      "millivolts": [2500,4800],
+      "calibratedPrefix": [31,32],
+      "curve": [
+        [4186,100],
+        [4067,90],
+        [3989,80],
+        [3922,70],
+        [3859,60],
+        [3811,50],
+        [3778,40],
+        [3751,30],
+        [3717,20],
+        [3671,10],
+        [3646,5],
+        [3579,2],
+        [3500,0]
+      ],
+      "calibratedCurve": [
+        [4100,100],
+        [3850,50],
+        [3780,30],
+        [3730,20],
+        [3650,5],
+        [3300,0]
+      ],
+      "event": {
+        "usages": [
+          [65280,1],
+          [65280,2]
+        ],
+        "input": [7,128],
+        "minLength": 7,
+        "reports": [16,17],
+        "slotOffset": 1,
+        "slotRange": [1,6],
+        "matchByte": [2,65],
+        "stateOffset": 4,
+        "mask": 64,
+        "online": 0
+      }
+    },
     "icon": "battery",
     "flows": [
       {
@@ -101,8 +245,7 @@
             ]
           }
         ],
-        "fullSignal": true,
-        "retryPing": true
+        "fullSignal": true
       },
       {
         "key": "logi",

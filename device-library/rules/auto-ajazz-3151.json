@@ -1,0 +1,64 @@
+{
+  "adapter": "HID",
+  "id": "auto:ajazz-3151",
+  "name": "AJAZZ USB 3151",
+  "config": {
+    "icon": "mouse",
+    "reports": [
+      "Status"
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "direct",
+        "vendor": 12625
+      },
+      "routes": [
+        {
+          "report": "Status",
+          "layouts": [
+            {
+              "page": 65535,
+              "usage": 2,
+              "sizes": [
+                [2,65,4096]
+              ]
+            }
+          ],
+          "key": "ajazz",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "zero": "offline",
+          "name": "AJAZZ mouse",
+          "productName": true,
+          "feature": {
+            "waits": [30],
+            "attempts": 1,
+            "pad": true,
+            "reportId": 5,
+            "rejectEcho": false
+          }
+        }
+      ]
+    }
+  },
+  "templates": {
+    "Status": {
+      "collection": "FFFF:0002",
+      "request": [0,247],
+      "frames": [
+        {
+          "length": 4,
+          "percent": 3,
+          "mask": 255,
+          "when": [
+            [0,5],
+            [1,0],
+            [2,0]
+          ],
+          "charging": []
+        }
+      ]
+    }
+  }
+}

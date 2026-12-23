@@ -1,6 +1,6 @@
 //! On-demand device metadata for a support request. No HID reports, protocol
 //! probes, serial numbers, instance paths, battery history or AI task data.
-use super::{HidApi, lengths, product, safety};
+use super::{HidApi, engine, lengths, product, safety};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -164,22 +164,57 @@ pub struct RequestInterface {
 /// Only compare a declared device type to a known model, never infer it from
 /// generic keyboard or mouse collections on a composite receiver.
 pub fn request_kind(vid: u16, pid: u16) -> Option<&'static str> {
-    use super::models::{self, Driver::*};
-    match models::lookup(vid, pid)?.driver {
-        Vgn { family, .. } => Some(family.kind()),
-        Mouse { .. } | KeychronMouse | RazerMouse => Some("mouse"),
-        Sonix { .. } | KeychronKeyboard | RazerKeyboard => Some("keyboard"),
-        EightBitDo => Some("gamepad"),
-        Logitech => None,
+    let db = engine::snapshot();
+    let cfg = db.configs.get(&engine::key((vid, pid)))?;
+    if shared(vid, pid, cfg)
+        || matches!(cfg.radio.as_deref(), Some(super::vendor::Radio::Indexed(_)))
+    {
+        return None;
     }
+    cfg.icon
+        .filter(|icon| *icon != crate::DeviceIcon::Battery)
+        .map(crate::DeviceIcon::key)
+}
+
+fn shared(vid: u16, pid: u16, cfg: &engine::Config) -> bool {
+    // Different paths can coexist even under a single driver name. An
+    // adaptive name preference, a mandatory product filter or a second set
+    // of radio routes cannot be disambiguated by numeric descriptors alone.
+    super::models::polling_routes(vid, pid).len() > 1
+        || super::flow::ambiguous(vid, pid)
+        || cfg.flows.len() > 1 && cfg.flows.iter().any(|f| f.prefer.is_some())
+        || cfg.wireless.as_ref().is_some_and(|w| {
+            !w.routes.is_empty() && !cfg.flows.is_empty()
+                || w.routes.iter().any(|r| r.names.is_some())
+                || w.routes.windows(2).any(|r| r[0].kind != r[1].kind)
+        })
+}
+
+fn route_matches(
+    route: &super::mice::Route,
+    pid: u16,
+    c: &RequestInterface,
+    all: &[RequestInterface],
+) -> bool {
+    !route.exclude.as_ref().is_some_and(|ids| ids.contains(&pid))
+        && route.accepts(c.iface, (c.page, c.usage), c.sizes)
+        && route.sibling.as_ref().is_none_or(|peer| {
+            all.iter()
+                .any(|s| peer.accepts(s.iface, (s.page, s.usage), s.sizes))
+        })
 }
 
 /// Use the same collection checks as the reader where available. A native
 /// driver without a descriptor predicate stays unverified, even for a known ID.
-fn known_layout(vid: u16, pid: u16, c: &RequestInterface) -> Option<bool> {
-    use super::models::{self, Driver};
+fn known_layout(
+    vid: u16,
+    pid: u16,
+    c: &RequestInterface,
+    all: &[RequestInterface],
+    cfg: &engine::Config,
+) -> Option<bool> {
     let usage = (c.page, c.usage);
-    let (i, o, f) = c.sizes;
+    let (i, o, _) = c.sizes;
     if let Some(input) = super::profile_policy::shared((vid, pid)) {
         return Some(
             usage == input.collection
@@ -187,21 +222,10 @@ fn known_layout(vid: u16, pid: u16, c: &RequestInterface) -> Option<bool> {
                 && usize::from(o) == input.output.len(),
         );
     }
-    if let Some(model) = super::vgn::model(vid, pid) {
-        return Some(usage == model.family.usage() && model.family.supports(i, o, f));
+    if let Some(w) = cfg.wireless.as_ref().filter(|w| !w.routes.is_empty()) {
+        return Some(w.routes.iter().any(|r| route_matches(r, pid, c, all)));
     }
-    if vid == 0x3434 && super::keychron::known(pid) {
-        return Some(super::keychron::accepts_layout(pid, usage, c.sizes));
-    }
-    match models::lookup(vid, pid)?.driver {
-        Driver::Sonix { interface } => Some(
-            usage == (0xFF60, 0x61)
-                && i == 33
-                && o == 33
-                && (interface < 0 || c.iface == interface),
-        ),
-        _ => None,
-    }
+    super::endpoints::accepts_layout((vid, pid), c.iface, usage, c.sizes)
 }
 
 fn known_request(
@@ -209,15 +233,8 @@ fn known_request(
     pid: u16,
     layouts: &[RequestInterface],
 ) -> (&'static str, Vec<&'static str>) {
-    let routes = super::models::polling_routes(vid, pid);
-    // A composite keyboard/mouse HID descriptor is normal for a receiver.
-    // Count driver routes, not generic input collections. Name-gated
-    // receivers can also share an ID within a single family.
-    if routes.len() > 1
-        || super::flow::ambiguous(vid, pid)
-        // PMO/VIA bridge and the name-filtered AULA dongle in shared::poll.
-        || matches!((vid, pid), (0x36B0, 0x3002) | (0x320F, 0x22A0))
-    {
+    let cfg = engine::config(&engine::key((vid, pid)));
+    if shared(vid, pid, &cfg) {
         return ("shared-id", vec![]);
     }
     if layouts.iter().any(|c| !(0..=255).contains(&c.iface)) {
@@ -225,7 +242,7 @@ fn known_request(
     }
     let mut matched = false;
     for c in layouts {
-        match known_layout(vid, pid, c) {
+        match known_layout(vid, pid, c, layouts, &cfg) {
             None => return ("id-only", vec![]),
             Some(true) if matched => return ("needs-review", vec![]),
             Some(true) => matched = true,
@@ -240,6 +257,104 @@ fn known_request(
         },
         vec![],
     )
+}
+
+// The two names below are output tokens consumed by the patch workflow.
+// Only an existing same-vendor keyboard binding can supply a candidate.
+fn keyboard_candidates(vid: u16, layouts: &[RequestInterface]) -> (BTreeSet<&'static str>, usize) {
+    let db = engine::snapshot();
+    let mut tables = BTreeSet::new();
+    let mut matching = BTreeSet::new();
+    let prefix = format!("{vid:04X}:");
+    let extendible = super::models::sonix_vendor(vid);
+    for (id, cfg) in db
+        .configs
+        .range(prefix.clone()..)
+        .take_while(|(id, _)| id.starts_with(&prefix))
+    {
+        if cfg.icon != Some(crate::DeviceIcon::Keyboard) || super::custom::native::deleted(id) {
+            continue;
+        }
+        if super::models::pair(id).is_none() {
+            continue;
+        }
+        if extendible && !cfg.endpoints.is_empty() {
+            for (index, c) in layouts.iter().enumerate() {
+                if c.sizes.2 == 0
+                    && cfg
+                        .endpoints
+                        .iter()
+                        .any(|e| !e.usb_only && e.matches(c.iface, (c.page, c.usage), c.sizes))
+                    && cfg.reports.iter().any(|name| {
+                        db.wire(id, name).is_some_and(|w| {
+                            w.transport.is_some() && w.collection == (c.page, c.usage)
+                        })
+                    })
+                {
+                    tables.insert("SONiX");
+                    matching.insert(index);
+                }
+            }
+        }
+        for f in &cfg.flows {
+            for (index, c) in layouts.iter().enumerate() {
+                let (i, o, b) = c.sizes;
+                if f.signature_layout(c.page, c.usage, [i, o, b]) {
+                    tables.insert("BY");
+                    matching.insert(index);
+                }
+            }
+        }
+    }
+    (tables, matching.len())
+}
+
+fn wildcard(vid: u16, layouts: &[RequestInterface]) -> Option<&'static str> {
+    let id = format!("{vid:04X}:*");
+    if super::custom::native::deleted(&id) {
+        return None;
+    }
+    let cfg = engine::config(&id);
+    let base = engine::BASE.adapters.get(&id)?;
+    if matches!(cfg.radio.as_deref(), Some(super::vendor::Radio::Indexed(_))) {
+        return Some(
+            base.name
+                .strip_suffix(" (experimental)")
+                .unwrap_or(&base.name),
+        );
+    }
+    cfg.endpoints
+        .iter()
+        .any(|s| {
+            s.brand.is_some()
+                && layouts
+                    .iter()
+                    .any(|c| s.matches(c.iface, (c.page, c.usage), c.sizes))
+        })
+        .then_some(base.adapter.as_str())
+}
+
+fn discover_routes(
+    id: (u16, u16),
+    layouts: &[RequestInterface],
+    families: &mut BTreeSet<&'static str>,
+) {
+    use super::mice::{Scope, discovery};
+    for scope in [Scope::Direct, Scope::Group] {
+        let Some(key) = discovery(id, scope) else {
+            continue;
+        };
+        let Some(w) = engine::config(&key).wireless else {
+            continue;
+        };
+        if w.routes
+            .iter()
+            .any(|r| layouts.iter().any(|c| route_matches(r, id.1, c, layouts)))
+            && let Some((name, _)) = engine::BASE.configs.get_key_value(&key)
+        {
+            families.insert(name.strip_prefix("auto:").unwrap_or(name));
+        }
+    }
 }
 
 /// A layout is evidence for triage, never permission to poll a new receiver.
@@ -267,40 +382,30 @@ pub fn request_match(
         return plain("standard");
     }
     let keyboard = layouts.iter().any(|c| (c.page, c.usage) == (1, 6));
-    let mut tables = BTreeSet::new();
+    let (tables, count) = keyboard_candidates(vid, layouts);
     let mut families = BTreeSet::new();
+    discover_routes((vid, pid), layouts, &mut families);
     for c in layouts {
         let usage = (c.page, c.usage);
-        if usage == (0xff60, 0x61) && c.sizes == (33, 33, 0) && super::models::sonix_vendor(vid) {
-            tables.insert("SONiX");
-        }
-        if matches!(usage, (0xff02 | 0xff04, 2))
-            && matches!(c.sizes, (20..=1024, 20..=1024, _))
-            && matches!(vid, 0x3554 | 0x41e4)
-        {
-            tables.insert("BY");
-        }
         if let Some(name) = super::autodetect::family((vid, pid), c.iface, usage, c.sizes) {
             families.insert(name);
         }
     }
     if !tables.is_empty() {
-        let status = if keyboard && tables.len() == 1 && families.is_empty() {
+        let status = if keyboard
+            && tables.len() == 1
+            && count == 1
+            && families.is_empty()
+            && layouts.iter().all(|l| (0..=255).contains(&l.iface))
+        {
             "pid-add"
         } else {
             "needs-review"
         };
         return (status, tables.into_iter().chain(families).collect());
     }
-    if vid == 0x046d {
-        return ("vendor", vec!["Logitech HID++"]);
-    }
-    if vid == 0x3434
-        && layouts
-            .iter()
-            .any(|c| matches!((c.page, c.usage), (0xff60, 0x61) | (0xff0a, 1)))
-    {
-        return ("vendor", vec!["Keychron"]);
+    if let Some(name) = wildcard(vid, layouts) {
+        return ("vendor", vec![name]);
     }
     let status = match families.len() {
         0 => "needs-capture",
@@ -339,5 +444,104 @@ mod tests {
             assert!(clean_name(name).is_empty());
         }
         assert_eq!(clean_name("耳机 Pro+"), "耳机 Pro+");
+    }
+    fn iface(iface: i32, page: u16, usage: u16, sizes: (u16, u16, u16)) -> RequestInterface {
+        RequestInterface {
+            iface,
+            page,
+            usage,
+            sizes,
+        }
+    }
+    #[test]
+    fn shared_identifiers_are_selected_by_rule_conditions() {
+        let layouts = [
+            iface(0, 1, 6, (9, 2, 0)),
+            iface(2, 0xff60, 0x61, (33, 33, 0)),
+        ];
+        for (v, p) in [
+            (0xa8a5, 0x2255),
+            (0x3554, 0xfb40),
+            (0x36b0, 0x3002),
+            (0x320f, 0x22a0),
+            (0x05ac, 0x024f),
+            (0x2dc8, 0x202e),
+            (0x2dc8, 0x2028),
+            (0x10d6, 0xb011),
+            (0x38a6, 0x0001),
+            (0x320f, 0x5055),
+        ] {
+            assert_eq!(
+                request_match(v, p, &layouts).0,
+                "shared-id",
+                "{v:04X}:{p:04X}"
+            );
+            assert_eq!(request_kind(v, p), None);
+        }
+        assert_eq!(request_match(0x36b0, 0x3004, &layouts).0, "id-only");
+        assert_eq!(request_match(0x3434, 0xd032, &layouts).0, "layout-match");
+        assert_eq!(request_kind(0x3434, 0xd032), Some("mouse"));
+    }
+    #[test]
+    fn unknown_ids_require_a_vendor_rule_and_its_report_sizes() {
+        let keyboard = || iface(0, 1, 6, (9, 2, 0));
+        let raw = || iface(2, 0xff60, 0x61, (33, 33, 0));
+        let by = || iface(1, 0xff02, 2, (20, 20, 0));
+        let id = 0xbeef;
+        assert_eq!(
+            request_match(0x342d, id, &[keyboard(), raw()]),
+            ("pid-add", vec!["SONiX"])
+        );
+        assert_eq!(
+            request_match(0x41e4, id, &[keyboard(), by()]),
+            ("pid-add", vec!["BY"])
+        );
+        assert_eq!(
+            request_match(0x342d, id, &[keyboard(), raw(), raw()]).0,
+            "needs-review"
+        );
+        assert_eq!(request_match(0x41e4, id, &[by()]).0, "needs-review");
+        assert_ne!(
+            request_match(0x41e4, id, &[keyboard(), iface(1, 0xff02, 2, (20, 19, 0))]).0,
+            "pid-add"
+        );
+        assert_ne!(request_match(0x1234, id, &[keyboard(), by()]).0, "pid-add");
+        assert_eq!(
+            request_match(0x3434, id, &[keyboard(), raw()]),
+            ("vendor", vec!["Keychron"])
+        );
+        assert_ne!(
+            request_match(
+                0x3434,
+                id,
+                &[keyboard(), iface(2, 0xff60, 0x61, (32, 33, 0))]
+            )
+            .0,
+            "vendor"
+        );
+        assert_eq!(
+            request_match(0x046d, 0xc542, &[keyboard()]),
+            ("vendor", vec!["Logitech HID++"])
+        );
+        assert_eq!(
+            request_match(0x1234, id, &[keyboard(), iface(1, 0xff02, 2, (17, 17, 0))]).0,
+            "auto-detect"
+        );
+    }
+    #[test]
+    fn direct_discovery_requires_the_complete_layout() {
+        let mut routes = BTreeSet::new();
+        discover_routes(
+            (0x3151, 0xbeef),
+            &[iface(2, 0xffff, 2, (0, 0, 64))],
+            &mut routes,
+        );
+        assert!(routes.is_empty());
+        discover_routes(
+            (0x3151, 0xbeef),
+            &[iface(2, 0xffff, 2, (0, 0, 65))],
+            &mut routes,
+        );
+        assert_eq!(routes, BTreeSet::from(["ajazz-3151"]));
     }
 }

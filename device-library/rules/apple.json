@@ -75,8 +75,64 @@
           "values": [],
           "audio": {
             "rank": 1,
-            "codec": "aap",
-            "needsProduct": true
+            "codec": "accessory",
+            "needsProduct": true,
+            "accessory": {
+              "prefix": [4,0,4,0,4,0],
+              "records": {
+                "stride": 5,
+                "maxCount": 4,
+                "slots": [
+                  [1,3],
+                  [2,1],
+                  [4,0],
+                  [8,2]
+                ],
+                "idAt": 0,
+                "levelAt": 2,
+                "statusAt": 3,
+                "levelMask": 255,
+                "statusMask": 255,
+                "charging": [1,5],
+                "when": [
+                  [1,255,1,1],
+                  [4,255,1,1]
+                ],
+                "invalid": [4],
+                "skipZero": [0],
+                "keepValid": true
+              },
+              "receiveMs": 2700,
+              "mergeMs": 260
+            }
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [30],
+            "expiry": 360,
+            "clearOnFailure": false
+          },
+          "broadcast": {
+            "type": "manufacturer",
+            "company": 76,
+            "instance": "_VID&0001004C_PID&",
+            "tag": 7,
+            "size": 25,
+            "when": [
+              [0,255,1,1]
+            ],
+            "modelAt": 1,
+            "modelHigh": 32,
+            "single": [8202,8223,8237,8195,8197,8198,8201,8204,8205,8208,8215,8229,8218],
+            "speakers": [8218],
+            "order": [3,32],
+            "max": 10,
+            "factor": 10,
+            "fields": [
+              [4,0,15,5,16],
+              [4,4,15,5,32],
+              [5,0,15,5,64]
+            ]
           }
         }
       }

@@ -40,7 +40,13 @@
           "transport": "gatt",
           "product": [13623,4117],
           "prefix": "gamesir-cyclone",
-          "values": [34384,34399]
+          "values": [34384,34399],
+          "polling": {
+            "interval": 120,
+            "retry": [60],
+            "expiry": 360,
+            "clearOnFailure": false
+          }
         },
         "grace": 600,
         "via": "Bluetooth LE"

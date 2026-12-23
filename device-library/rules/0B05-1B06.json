@@ -3,22 +3,36 @@
   "id": "0B05:1B06",
   "name": "ROG Falchion RX Low Profile",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Falchion RX Low Profile",
+          "kind": "keyboard",
+          "canonical": "1B06",
+          "report": 2,
+          "interface": 2,
+          "scale": 1,
+          "template": "OmniKeyboard2_11x1",
+          "suffix": "kb",
+          "minPercent": 0,
+          "via": "2.4 GHz",
+          "collectionPath": "&col02#",
+          "stripReport": true
+        }
+      ]
+    },
     "icon": "keyboard",
     "reports": [
       "OmniKeyboard2_11x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Falchion RX Low Profile",
-      "kind": "keyboard",
-      "canonical": "1B06",
-      "report": 2,
-      "interface": 2,
-      "scale": 1,
-      "template": "OmniKeyboard2_11x1"
-    }
-  ],
   "templates": {
     "OmniKeyboard2_11x1": {
       "collection": "FF00:0001",

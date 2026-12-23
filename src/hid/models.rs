@@ -161,7 +161,7 @@ impl Frame {
     pub fn muted(&self, r: &[u8]) -> bool {
         !self.muted.is_empty() && self.muted.iter().all(|t| t.matches(r))
     }
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         let n = self.length;
         n > 0
             && self.percent < n
@@ -212,21 +212,26 @@ impl Frame {
         }
         Some(())
     }
-    pub fn fields(&self, r: &[u8]) -> Option<Reading> {
-        let charging =
-            !self.charging.is_empty()
-                && self.charging.iter().enumerate().all(|(i, t)| {
-                    t.matches(r) != (self.invert_last && i + 1 == self.charging.len())
-                });
-        let mut value = Reading::new(self.raw(r)?, charging)?;
+    pub(super) fn charging(&self, r: &[u8]) -> bool {
+        !self.charging.is_empty()
+            && self
+                .charging
+                .iter()
+                .enumerate()
+                .all(|(i, t)| t.matches(r) != (self.invert_last && i + 1 == self.charging.len()))
+    }
+    pub(super) fn voltage(&self, r: &[u8]) -> Option<u16> {
         if let Some([h, l]) = self.voltage {
             let mv = u16::from_be_bytes([*r.get(h as usize)?, *r.get(l as usize)?]);
             if mv != 0 && self.millivolts.is_some_and(|[a, b]| !(a..=b).contains(&mv)) {
                 return None;
             }
-            value = value.voltage(mv);
+            return Some(mv);
         }
-        Some(value)
+        Some(0)
+    }
+    pub fn fields(&self, r: &[u8]) -> Option<Reading> {
+        Some(Reading::new(self.raw(r)?, self.charging(r))?.voltage(self.voltage(r)?))
     }
 }
 /// [offset, value], [offset, min, max], or [offset, min, max, mask].
@@ -257,12 +262,17 @@ impl Wire {
             && self.collection == base.collection
             && self.request.len() == base.request.len()
             && self.request.first() == base.request.first()
-            && self.frames.len() == base.frames.len()
-            && self
-                .frames
-                .iter()
-                .zip(&base.frames)
-                .all(|(f, b)| f.valid() && f.label.is_some() == b.label.is_some())
+            && if !base.frames.is_empty() && base.frames.iter().all(|b| b.label.is_some()) {
+                (1..=24).contains(&self.frames.len())
+                    && self.frames.iter().all(|f| f.valid() && f.label.is_some())
+            } else {
+                self.frames.len() == base.frames.len()
+                    && self
+                        .frames
+                        .iter()
+                        .zip(&base.frames)
+                        .all(|(f, b)| f.valid() && f.label.is_some() == b.label.is_some())
+            }
     }
     pub fn decode(&self, r: &[u8]) -> Option<Reading> {
         self.frames
@@ -301,17 +311,21 @@ pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
 pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
     let mut profile = crate::battery::calibration::lookup(d.input_id);
     if let Some(id) = super::custom::native::rule_id(d) {
-        let cfg = super::engine::config(id);
-        if cfg.step_percent.is_some() || cfg.sample_seconds.is_some() || cfg.charge_signal.is_some()
-        {
-            let p = Arc::make_mut(&mut profile);
-            p.step_percent = cfg.step_percent.or(p.step_percent);
-            p.sample_seconds = cfg.sample_seconds.or(p.sample_seconds);
-            p.charge_signal = cfg.charge_signal.or(p.charge_signal);
-        }
+        super::engine::with_config(id, |cfg| {
+            if cfg.step_percent.is_some()
+                || cfg.sample_seconds.is_some()
+                || cfg.charge_signal.is_some()
+            {
+                let p = Arc::make_mut(&mut profile);
+                p.step_percent = cfg.step_percent.or(p.step_percent);
+                p.sample_seconds = cfg.sample_seconds.or(p.sample_seconds);
+                p.charge_signal = cfg.charge_signal.or(p.charge_signal);
+            }
+        });
     }
     profile
 }
+#[cfg(test)]
 pub(super) fn wire(f: Family) -> Wire {
     super::engine::snapshot().protocols[&f.template()].clone()
 }
@@ -389,13 +403,16 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
 // These are driver entry points, not proof that a collection can be read.
 pub(super) fn polling_routes(v: u16, p: u16) -> Vec<&'static str> {
     use super::{
-        boards, flow, gaming, keychron, logitech, mice, rapoo, receivers, scheduled, shared,
-        sound_pad, special, vendor, vgn,
+        boards, endpoints, flow, gaming, logitech, mice, rapoo, receivers, scheduled, shared,
+        sound_pad, special, vendor,
     };
     let targets = [
-        ("Vgn", vgn::model(v, p).is_some()),
-        ("Keychron", v == 0x3434 && keychron::known(p)),
-        ("Logitech", v == 0x046D && logitech::known(p)),
+        (
+            "Vgn",
+            lookup(v, p).is_some_and(|m| matches!(m.driver, Driver::Vgn { .. })),
+        ),
+        ("Keychron", endpoints::known(v, p)),
+        ("Logitech", logitech::known(v, p)),
         ("PlayStation", flow::adapter(v, p, "PlayStation")),
         (
             "Controller",

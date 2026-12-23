@@ -8,12 +8,6 @@ use crate::{
 use std::sync::{LazyLock, RwLock};
 
 const FILE: &str = "library-overrides.json";
-pub(crate) fn engine(pair: Product) -> Option<String> {
-    library::snapshot()
-        .adapters
-        .get(&library::key(pair))
-        .map(|a| a.adapter.clone())
-}
 pub(super) fn declares_collection(id: &str, pair: Product) -> bool {
     library::snapshot()
         .per_device
@@ -133,7 +127,7 @@ pub fn apply(d: &mut Device) {
         d.grace_sec = previous;
     }
     let Some(id) = rule_id(d) else { return };
-    if let Some(sec) = library::config(id).grace_sec {
+    if let Some(sec) = library::with_config(id, |c| c.grace_sec) {
         d.library_grace_base = Some(d.grace_sec);
         d.grace_sec = sec;
     }
@@ -158,6 +152,9 @@ pub fn apply(d: &mut Device) {
 type Summary = (u64, Vec<Value>, BTreeMap<String, usize>);
 static INDEX: Mutex<Option<Summary>> = Mutex::new(None);
 static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(in crate::hid) fn revision() -> u64 {
+    REV.load(std::sync::atomic::Ordering::Acquire)
+}
 pub(super) fn invalidate() {
     REV.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
@@ -233,9 +230,7 @@ struct Portable {
 fn source(id: &str) -> Option<Value> {
     let s = library::snapshot();
     if let Some(a) = s.adapters.get(id) {
-        return Some(
-            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels,"poll":a.poll}),
-        );
+        return Some(json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}));
     }
     let (v, p) = id.split_once(':')?;
     let b = crate::hid::models::lookup(
@@ -258,7 +253,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
             a.name,
             a.config,
             a.templates,
-            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels,"poll":a.poll}),
+            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}),
         )
     } else {
         let mut b: crate::hid::models::Binding =
@@ -289,7 +284,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         source: Some(origin),
     })
 }
-fn validate(row: &Value, file: Portable) -> Result<Patch> {
+fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
     if file.batteryhub_rule != 1
         || row["id"] != file.id
         || row["engine"] != file.engine
@@ -299,10 +294,20 @@ fn validate(row: &Value, file: Portable) -> Result<Patch> {
     }
     let snapshot = library::snapshot();
     let base = snapshot.configs.get(&file.id).cloned().unwrap_or_default();
+    // Older exports contained a read-only channel list in the source
+    // metadata. Never execute it. The binding supplies its trusted channels.
+    if let Some(Value::Object(origin)) = &mut file.source
+        && origin.contains_key("adapter")
+    {
+        origin.remove("channels");
+    }
     if file.source.is_some() && file.source != source(&file.id) {
         return Err("设备型号、版本或规则状态已变化".into());
     }
-    let config = file.config.unwrap_or_else(|| base.clone());
+    let config = file
+        .config
+        .map(|c| c.inherit(&base))
+        .unwrap_or_else(|| base.clone());
     if config.icon != base.icon || !config.compatible(&base) {
         return Err("配置格式错误".into());
     }
@@ -412,6 +417,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         *map = next;
         invalidate();
     }
+    super::super::events::invalidate();
     super::super::notify_change();
     Ok(Value::Null)
 }
@@ -560,6 +566,52 @@ mod tests {
         assert_eq!(check(&file).unwrap().templates["QMK"].request[1], 0);
         file["templates"]["QMK"]["request"][0] = json!(255);
         assert!(check(&file).is_err());
+    }
+    #[test]
+    fn visual_edits_roundtrip_and_legacy_overrides_inherit_their_own_layout() {
+        let file = |id: &str| -> Value {
+            let v = command("ruleFile", &json!({"rule":id})).unwrap();
+            serde_json::from_str(v["json"].as_str().unwrap()).unwrap()
+        };
+        let check = |v: &Value| command("rulePreview", &json!({"rule":v["id"],"file":v}));
+        let mut dual = file("3547:0411");
+        let frames = dual["templates"]["Dual"]["frames"].as_array_mut().unwrap();
+        let mut third = frames[0].clone();
+        third["label"] = json!("TX3");
+        frames.push(third);
+        assert_eq!(
+            check(&dual).unwrap()["imported"]["templates"]["Dual"]["frames"][2]["label"],
+            "TX3"
+        );
+        dual["templates"]["Dual"]["frames"][2]["label"] = json!("");
+        assert!(check(&dual).is_err());
+        let mut hid = file("1038:230A");
+        let steps = hid["config"]["flows"][0]["steps"].as_array_mut().unwrap();
+        steps.push(steps[0].clone());
+        assert!(check(&hid).is_ok());
+        hid["config"]["flows"][0]["steps"][1]["request"][0] = json!(255);
+        assert!(check(&hid).is_err());
+        for (id, section) in [
+            ("3434:D030", "endpoints"),
+            ("3554:FB56", "wireless"),
+            ("046D:*", "radio"),
+        ] {
+            let mut v = file(id);
+            v["config"]
+                .as_object_mut()
+                .unwrap()
+                .remove(section)
+                .unwrap();
+            v["config"]["graceSec"] = json!(123);
+            if v["source"]["adapter"].is_string() {
+                v["source"]["channels"] = json!([]);
+            }
+            let row = rows().unwrap().into_iter().find(|r| r["id"] == id).unwrap();
+            let patch = validate(&row, serde_json::from_value(v).unwrap()).unwrap();
+            let c = patch.config.unwrap();
+            assert_eq!(c.grace_sec, Some(123));
+            assert_eq!(json!(c)[section], file(id)["config"][section]);
+        }
     }
     #[test]
     fn library_overlays_cannot_change_protocol_or_target() {

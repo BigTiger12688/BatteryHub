@@ -7,6 +7,7 @@ import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
 import { SlidersHorizontal } from "lucide-react"
 import { ByteInput, FlowEditor, type Flow } from "./FlowEditor"
+import { ProtocolEditor } from "./ProtocolEditor"
 import { libraryDraft } from "./libraryDraft"
 import type { Profile } from "./multiProfile"
 type Test = number[]
@@ -202,9 +203,17 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
           </div>
         )}
       </div>
-      {c.flows && <FlowEditor flows={c.flows} change={flows => set({flows})}/>}
+      <ProtocolEditor
+        data={c}
+        keys={["endpoints", "wireless", "radio", "notification", "transactions"]}
+        change={set}
+      />
+      {c.flows && <FlowEditor flows={c.flows} change={(flows) => set({ flows })} />}
       {names.map((key) => {
         const w = file.templates[key]
+        function parts(frames: Frame[]) {
+          change({ ...file, templates: { ...file.templates, [key]: { ...w, frames } } })
+        }
         function update(i: number, patch: Partial<Frame>) {
           change({
             ...file,
@@ -225,7 +234,12 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
               </span>
             </div>
             {!!w.request.length && (
-              <ByteInput value={w.request} change={request=>change({...file,templates:{...file.templates,[key]:{...w,request}}})}/>
+              <ByteInput
+                value={w.request}
+                change={(request) =>
+                  change({ ...file, templates: { ...file.templates, [key]: { ...w, request } } })
+                }
+              />
             )}
             {w.frames.map((frame, i) => (
               <div key={i} className="flex flex-col gap-3 border-t border-separator pt-3">
@@ -244,6 +258,38 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
                     #{i + 1} · {frame.length} B
                   </span>
                 )}
+                {frame.label != null && (
+                  <div className="flex gap-2 justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={w.frames.length >= 24}
+                      onPress={() =>
+                        parts([
+                          ...w.frames,
+                          { ...structuredClone(frame), label: t("部件名称") + " " + (w.frames.length + 1) },
+                        ])
+                      }
+                    >
+                      {t("复制")} · {t("电池")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={w.frames.length < 2}
+                      onPress={() => parts(w.frames.filter((_, j) => j !== i))}
+                    >
+                      {t("删除")}
+                    </Button>
+                  </div>
+                )}
+                <ProtocolEditor
+                  data={frame}
+                  keys={["sum", "nonzero", "millivolts", ...(frame.charging?.length ? ["invertLast"] : [])]}
+                  change={(v) => update(i, v)}
+                />
                 <div className="grid grid-cols-2 gap-3">
                   <Numeric
                     label={t("电量位置")}
@@ -268,8 +314,7 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
                   ))}
                 </div>
                 {(["when", "charging", "online", "muted"] as const).map((prop, index) => {
-                  if (!frame[prop] || (index > 1 && frame.label == null) || (prop === "when" && key === "Core"))
-                    return null
+                  if (!frame[prop] || (index > 1 && frame.label == null)) return null
                   return (
                     <Conditions
                       key={prop}
@@ -392,7 +437,7 @@ export function RuleDialog({
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
-              {exact && params && (!params.config.flows?.length || params.config.reports.length>0) && (
+              {exact && params && (!params.config.flows?.length || params.config.reports.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                   {params.config.reports.length > 1 && (
                     <div className="flex-1 min-w-32">
@@ -409,7 +454,9 @@ export function RuleDialog({
                     variant="secondary"
                     isDisabled={busy || !name.trim()}
                     onPress={() => {
-                      advanced(libraryDraft(rule, params, choice || params.config.reports[0], name.trim(), icon))
+                      advanced(
+                        libraryDraft(rule, params, choice || params.config.reports[0], name.trim(), icon),
+                      )
                     }}
                   >
                     <SlidersHorizontal size={16} />

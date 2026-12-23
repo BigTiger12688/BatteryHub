@@ -6,7 +6,40 @@
     "reports": [
       "AJ"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "endpoints": [
+      {
+        "collection": [
+          65440,
+          2
+        ],
+        "sizes": [
+          [
+            0,
+            128,
+            128
+          ],
+          [
+            1,
+            128,
+            128
+          ]
+        ],
+        "kind": "mouse",
+        "key": "hid:{id}",
+        "name": "AJAZZ AJ200 / AJ200P",
+        "wired": false,
+        "productName": true,
+        "reads": [
+          {
+            "template": "AJ",
+            "waits": [
+              500
+            ]
+          }
+        ]
+      }
+    ]
   },
   "templates": {
     "AJ": {

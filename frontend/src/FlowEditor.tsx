@@ -1,6 +1,7 @@
 import { Button, Input, Label, TextField } from "@heroui/react"
 import { Plus, Trash2 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { ProtocolEditor } from "./ProtocolEditor"
 import { t } from "./i18n"
 import { risk } from "./ReportPlan"
 
@@ -84,6 +85,8 @@ const replace = <T,>(values: T[], i: number, patch: Partial<T>) =>
 
 export function ByteInput({ value, change, fixed = true }: {value: number[]; fixed?: boolean; change: (next: number[]) => void}) {
   const [text, set] = useState(() => bytes(value))
+  const actual = bytes(value)
+  useEffect(()=>{set(text=>text.trim().toUpperCase().replace(/\s+/g," ")===actual?text:actual)},[actual])
   const parse = (s: string) => s.trim().split(/\s+/)
   const valid = (words: string[]) => words.length === value.length && words.every(w => /^[\da-f]{2}$/i.test(w)) && (!fixed || parseInt(words[0], 16) === value[0])
   return <TextField isRequired isInvalid={!valid(parse(text))} value={text}
@@ -125,6 +128,7 @@ function AudioRoutes({plan, steps, change}:{plan:AudioPlan;steps:Step[];change:(
   return <details className="rounded-xl bg-surface p-3">
     <summary className="cursor-pointer font-medium text-sm">{t("匹配条件")} · {plan.codec.toUpperCase()}</summary>
     {negotiation && <>
+      <ProtocolEditor data={negotiation} keys={["framing","capabilities","responses"]} change={v=>change({...plan,negotiation:v})}/>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <NumberBox label={"TX # → RX"} n={negotiation.probe} max={last}
           set={probe=>change({...plan,negotiation:{...negotiation,probe}})}/>
@@ -156,6 +160,7 @@ function AudioRoutes({plan, steps, change}:{plan:AudioPlan;steps:Step[];change:(
       })}
     </>}
     {reading && <div className="grid grid-cols-2 gap-2 mt-3">
+      <ProtocolEditor data={reading} keys={["model","passiveService","chargeValue","factors","layouts"]} change={v=>change({...plan,reading:v})}/>
       {(["identity","levels","charging","fallback","passive","commandAt"] as const).map((key,i)=>
         <NumberBox key={key} label={["ID #",t("电池")+" #",t("充电中")+" #","↳ #","RX #","ID · "+t("字节位置")][i]}
           n={reading[key]} max={key==="commandAt"?1023:last} set={v=>change({...plan,reading:{...reading,[key]:v}})}/>)}
@@ -169,6 +174,7 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
     const audio = !!sys?.audio
     const passive = !!sys && !sys.serial && !flow.steps.some(s=>s.request.length)
     const slots = audio ? 1 : flow.steps.length
+    const simple = !sys && flow.steps.every(s=>["input","output","feature","get","send"].includes(s.op)&&!s.fragments)
     const patch = (p:Partial<Flow>)=>change(replace(flows,i,p))
     return <details key={i} className="rounded-2xl bg-surface-secondary p-4">
       <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
@@ -183,11 +189,24 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
         </div>}
         {sys?.audio && <AudioRoutes plan={sys.audio} steps={flow.steps} change={audio=>patch({system:{...sys,audio}})}/>}
         {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={flow.minInterval||1} max={3600} set={interval=>patch({interval})}/>}
+        <ProtocolEditor data={flow} keys={["deadlineMs"]} change={patch}/>
+        {sys && <ProtocolEditor data={sys} keys={["broadcast","dedup","polling"]} change={system=>patch({system})}/>}
+        {sys?.audio && <ProtocolEditor data={sys.audio} keys={["packets","requestCheck","stream","accessory","scales","codes","dual"]} change={audio=>patch({system:{...sys,audio}})}/>}
+        {Object.entries({bus:["scanStep","maskAt"], directory:["scanStep","pidBytes"], address:["levelStep","nameStep"],slotTable:["scanStep","rowFields"]}).map(([key,keys])=>{
+          const data=flow[key as keyof Flow]
+          return !!data && typeof data==="object" && <ProtocolEditor key={key} data={data} keys={keys} change={v=>patch({[key]:v})}/>
+        })}
         {flow.steps.map((s,j)=>{
           const set=(v:Partial<Step>)=>patch({steps:replace(flow.steps,j,v)})
           const variant = sys?.audio?.negotiation?.branches.some(b=>b.query===j)
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
+            {simple && <div className="flex gap-2 justify-end">
+              <Button type="button" size="sm" variant="secondary" isDisabled={flow.steps.length>=16} onPress={()=>patch({steps:[...flow.steps,structuredClone(s)]})}><Plus size={14}/>{t("复制")} #{j}</Button>
+              {j===flow.steps.length-1 && j>0 && <Button type="button" size="sm" variant="ghost" onPress={()=>patch({steps:flow.steps.slice(0,-1)})}><Trash2 size={14}/>{t("删除")}</Button>}
+            </div>}
+            <ProtocolEditor data={s} keys={["record","recordLayout","sum","confirm","acceptAny","rejectAny","onlyIfAny","stale","stop","abort","repeatDelay",...(s.enter?.length?["enterDelay"]:[])]} change={set}/>
+            {s.fragments && <ProtocolEditor data={s.fragments} keys={["prefix","lengthMask","tag","marker","jsonType","binaryType","binaryPrefix","fields"]} change={fragments=>set({fragments})}/>}
             {variant && <div className="flex items-end gap-2"><ByteInput key="command" fixed={false} value={s.request.slice(0,1)} change={([v])=>set({request:[v,s.request[1]]})}/><span className="font-mono p-2">XX</span></div>}
             {!variant && s.request.length>0 && <ByteInput fixed={!sys || !!sys.serial || sys.transport==="gatt"} value={s.request} change={request=>set({request})}/>}
             {(["enter","leave"] as const).map((key,n)=>s[key]?.length?<div className="grid gap-1 text-xs" key={key}><span>{n===0?"↳":"↲"} {key.toUpperCase()}</span><ByteInput value={s[key]!} change={v=>set({[key]:v})}/></div>:null)}

@@ -46,6 +46,26 @@
         ],
         "interface": null
       }
-    ]
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "experimental",
+        "kind": "keyboard",
+        "layouts": [
+          {
+            "page": 1,
+            "usage": 0,
+            "sizes": [
+              [0,65,65],
+              [1,65,65],
+              [2,0,0]
+            ]
+          }
+        ],
+        "excludedVendors": [1356,1118,1406,1133],
+        "excludedProducts": [248193241,66063763,894761481,894761792,420850699],
+        "vendor": 6645
+      }
+    }
   }
 }

@@ -2,21 +2,26 @@
 //! other XInput emulators can return a constant 100%, so use coarse text there.
 use super::opaque_id;
 use crate::Device;
+use crate::hid::system::{Provider, Source, provider};
 use windows::{Gaming::Input::RawGameController, System::Power::BatteryStatus};
 use windows_sys::Win32::UI::Input::XboxController::*;
 
-fn reports_capacity(vid: u16, pid: u16) -> bool {
-    crate::hid::system::source("xbox").is_some_and(|s| {
-        !s.exclude.contains(&[vid, pid])
-            && s.products
-                .iter()
-                .any(|&(v, p, _)| vid == v && (p == 0 || p == pid))
-    })
+fn reports_capacity(s: &Source, vid: u16, pid: u16) -> bool {
+    !s.exclude.contains(&[vid, pid])
+        && s.products
+            .iter()
+            .any(|&(v, p, _)| vid == v && (p == 0 || p == pid))
 }
-fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)> {
+fn measured(
+    rule: &Provider,
+    controller: &RawGameController,
+    index: u32,
+) -> Option<([u16; 2], Device)> {
     let vid = controller.HardwareVendorId().ok()?;
     let pid = controller.HardwareProductId().ok()?;
-    if !reports_capacity(vid, pid) || crate::hid::ignored(vid, pid) || crate::hid::matched(vid, pid)
+    if !reports_capacity(&rule.src, vid, pid)
+        || crate::hid::ignored(vid, pid)
+        || crate::hid::matched(vid, pid)
     {
         return None;
     }
@@ -41,12 +46,13 @@ fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)>
         .ok()
         .filter(|s| !s.is_empty())
         .map_or_else(|| index.to_string(), |id| opaque_id(&id.to_string_lossy()));
-    let cfg = crate::hid::system::source("xbox")?;
-    let name = cfg
+    let sample = rule.decode(&[percent as u8, u8::from(status == BatteryStatus::Charging)])?;
+    let name = rule
+        .src
         .products
-        .into_iter()
+        .iter()
         .find(|(v, p, n)| *v == vid && (*p == 0 || *p == pid) && !n.is_empty())
-        .map(|(_, _, n)| n)
+        .map(|(_, _, n)| n.clone())
         .or_else(|| {
             controller
                 .DisplayName()
@@ -54,33 +60,24 @@ fn measured(controller: &RawGameController, index: u32) -> Option<(u16, Device)>
                 .filter(|v| !v.is_empty())
                 .map(|v| v.to_string_lossy())
         })
-        .unwrap_or_else(|| "Xbox controller".into());
-    let sample = crate::hid::system::decode(
-        "xbox",
-        &[percent as u8, u8::from(status == BatteryStatus::Charging)],
-    )?;
+        .unwrap_or_else(|| sample.name.clone());
     Some((
-        vid,
+        [vid, pid],
         Device {
-            key: format!("xbox:{vid:04x}:{pid:04x}:{id}"),
-            kind: "gamepad".into(),
+            key: format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id),
             name,
-            via: "Xbox Wireless / Bluetooth".into(),
-            percent: sample.percent,
-            batteries: sample.batteries,
             full_mwh: full as u32,
             design_mwh: report
                 .DesignCapacityInMilliwattHours()
                 .and_then(|v| v.Value())
                 .unwrap_or_default()
                 .max(0) as u32,
-            charging: sample.charging,
-            ..Device::default()
+            ..sample
         },
     ))
 }
 
-fn precise(wait: bool) -> Vec<(u16, Device)> {
+fn precise(rule: &Provider, wait: bool) -> Vec<([u16; 2], Device)> {
     let Ok(mut controllers) = RawGameController::RawGameControllers() else {
         return Vec::new();
     };
@@ -92,7 +89,7 @@ fn precise(wait: bool) -> Vec<(u16, Device)> {
         }
     }
     (0..controllers.Size().unwrap_or(0))
-        .filter_map(|i| measured(&controllers.GetAt(i).ok()?, i))
+        .filter_map(|i| measured(rule, &controllers.GetAt(i).ok()?, i))
         .collect()
 }
 
@@ -112,29 +109,55 @@ fn query(user: u32, part: BATTERY_DEVTYPE) -> Option<Battery> {
     Some((info.BatteryType, info.BatteryLevel))
 }
 
-fn coarse(user: u32, part: BATTERY_DEVTYPE, level: BATTERY_LEVEL) -> Device {
-    // These percentages match upstream's bar fills. The label, not the
-    // synthetic number, is the human-readable reading.
-    let sample = crate::hid::system::decode("xinput", &[level]).unwrap_or_default();
+fn coarse(
+    rule: &Provider,
+    user: u32,
+    part: BATTERY_DEVTYPE,
+    level: BATTERY_LEVEL,
+) -> Option<Device> {
+    let mut sample = rule.decode(&[level])?;
     let gamepad = part == BATTERY_DEVTYPE_GAMEPAD;
-    let name = crate::hid::system::source("xinput")
-        .and_then(|v| v.names.get(usize::from(!gamepad)).cloned())
-        .unwrap_or_else(|| sample.name.clone());
-    let kind = if gamepad { "gamepad" } else { "headset" };
-    Device {
-        key: format!("xinput:{user}:{part}"),
-        name: format!("{name} {}", user + 1),
-        via: "Xbox Wireless".into(),
-        kind: kind.into(),
-        level: sample.level,
-        percent: sample.percent,
-        batteries: sample.batteries,
-        charging: sample.charging,
-        ..Device::default()
+    let name = rule
+        .src
+        .names
+        .get(usize::from(!gamepad))
+        .unwrap_or(&sample.name);
+    sample.key = format!("{}:{user}:{part}", rule.id);
+    sample.name = format!("{name} {}", user + 1);
+    if !gamepad {
+        sample.kind = "headset".into();
     }
+    Some(sample)
 }
 
+impl super::spec::Dedup {
+    fn existing(&self, devices: &[Device]) -> Vec<[u16; 2]> {
+        self.aliases
+            .iter()
+            .filter_map(|(key, name, via, pair)| {
+                devices
+                    .iter()
+                    .any(|d| {
+                        (key.is_empty() || *key == d.key)
+                            && (name.is_empty() || *name == d.name)
+                            && d.via.starts_with(via)
+                    })
+                    .then_some(*pair)
+            })
+            .collect()
+    }
+}
 pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
+    let Some(measurement) = provider("gamingInput") else {
+        return;
+    };
+    let Some(dedup) = measurement.src.dedup.as_ref() else {
+        return;
+    };
+    let slots = provider("xInput").filter(Provider::enabled);
+    if slots.is_none() && (!winrt || !measurement.enabled()) {
+        return;
+    }
     let users: Vec<_> = (0..XUSER_MAX_COUNT)
         .filter(|user| unsafe { XInputGetState(*user, &mut XINPUT_STATE::default()) == 0 })
         .collect();
@@ -144,41 +167,42 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
             d.connected
                 && d.percent >= 0
                 && d.via == "Bluetooth"
-                && d.name.to_ascii_lowercase().contains("xbox")
+                && d.name.to_ascii_lowercase().contains(&dedup.bluetooth_name)
         })
         .count();
-    let measured = if winrt {
-        precise(!users.is_empty())
+    let measured = if winrt && measurement.enabled() {
+        precise(&measurement, !users.is_empty())
     } else {
         Vec::new()
     };
-    let skip_headsets = !measured.is_empty() && measured.iter().all(|(vid, _)| *vid != 0x045e);
+    let skip_headsets = !measured.is_empty()
+        && measured
+            .iter()
+            .all(|([vid, _], _)| *vid != dedup.manufacturer);
     let mut to_skip = bt_count;
-    let armor = devices.iter().any(|d| d.key == "armorx");
-    let cyclone = devices
-        .iter()
-        .any(|d| d.name == "GameSir Cyclone Pro" && d.via.starts_with("2.4 GHz"));
-    let mut accounted_for = bt_count + usize::from(armor) + usize::from(cyclone);
-    for (vid, device) in measured {
-        if (armor && device.key.starts_with("xbox:045e:0b12:"))
-            || (cyclone && device.key.starts_with("xbox:3537:1015:"))
-        {
+    let aliases = dedup.existing(devices);
+    let mut accounted_for = bt_count + aliases.len();
+    for (pair, device) in measured {
+        if aliases.contains(&pair) {
             continue;
         }
-        if vid == 0x045e && to_skip > 0 {
+        if pair[0] == dedup.manufacturer && to_skip > 0 {
             to_skip -= 1;
             continue;
         }
         devices.push(device);
         accounted_for += 1;
     }
+    let Some(slots) = slots else {
+        return;
+    };
     for user in users {
         let pad = query(user, BATTERY_DEVTYPE_GAMEPAD);
         if let Some((_, level)) = pad {
             if accounted_for > 0 {
                 accounted_for -= 1;
             } else {
-                devices.push(coarse(user, BATTERY_DEVTYPE_GAMEPAD, level));
+                devices.extend(coarse(&slots, user, BATTERY_DEVTYPE_GAMEPAD, level));
             }
         }
         // Some receivers answer even for an empty slot. Others echo the pad's
@@ -188,7 +212,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
             && headset.0 != BATTERY_TYPE_UNKNOWN
             && Some(headset) != pad
         {
-            devices.push(coarse(user, BATTERY_DEVTYPE_HEADSET, headset.1));
+            devices.extend(coarse(&slots, user, BATTERY_DEVTYPE_HEADSET, headset.1));
         }
     }
 }
@@ -198,18 +222,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn configured_alias_suppresses_only_the_matching_product() {
+        let mut cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        let devices = [Device {
+            key: "armorx".into(),
+            ..Default::default()
+        }];
+        assert_eq!(cfg.existing(&devices), [[0x045e, 0x0b12]]);
+        cfg.aliases[0].3 = [123, 456];
+        assert_eq!(cfg.existing(&devices), [[123, 456]]);
+        cfg.aliases[0].0 = "second".into();
+        assert!(cfg.existing(&devices).is_empty());
+    }
+    #[test]
     fn xusb_reports_are_not_percentages() {
-        assert!(!reports_capacity(0x045e, 0x028e));
-        assert!(!reports_capacity(0x045e, 0x0719));
-        assert!(!reports_capacity(0x2dc8, 0x310a));
-        assert!(reports_capacity(0x045e, 0x0b13));
-        assert!(reports_capacity(0x2dc8, 0x2072));
+        let cfg = provider("gamingInput").unwrap().src;
+        assert!(!reports_capacity(&cfg, 0x045e, 0x028e));
+        assert!(!reports_capacity(&cfg, 0x045e, 0x0719));
+        assert!(!reports_capacity(&cfg, 0x2dc8, 0x310a));
+        assert!(reports_capacity(&cfg, 0x045e, 0x0b13));
+        assert!(reports_capacity(&cfg, 0x2dc8, 0x2072));
     }
 
     #[test]
     fn coarse_labels_have_separate_slots_and_kinds() {
-        let gamepad = coarse(0, BATTERY_DEVTYPE_GAMEPAD, BATTERY_LEVEL_MEDIUM);
-        let headset = coarse(0, BATTERY_DEVTYPE_HEADSET, BATTERY_LEVEL_FULL);
+        let slots = provider("xInput").unwrap();
+        let gamepad = coarse(&slots, 0, BATTERY_DEVTYPE_GAMEPAD, BATTERY_LEVEL_MEDIUM).unwrap();
+        assert_eq!(gamepad.via, "Xbox Wireless");
+        assert_eq!(gamepad.library_id.as_deref(), Some("xinput"));
+        assert_eq!(gamepad.key, "xinput:0:0");
+        let headset = coarse(&slots, 0, BATTERY_DEVTYPE_HEADSET, BATTERY_LEVEL_FULL).unwrap();
         assert_eq!(gamepad.level, "Medium");
         assert_eq!(headset.level, "Full");
         assert_ne!(gamepad.key, headset.key);

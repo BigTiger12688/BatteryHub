@@ -37,7 +37,7 @@ function validateEntry(entry, key, library) {
     assert.equal(m.schema, 1)
     assert(Number.isInteger(m.version) && m.version > 0 && m.version <= 0xffffffff)
     assert(Number.isInteger(m.count) && m.count >= 0 && m.count <= 2048)
-    assert(Number.isInteger(m.length) && m.length > 0 && m.length <= 2097152)
+    assert(Number.isInteger(m.length) && m.length > 0 && m.length <= 8388608)
     assert.match(m.sha256, /^[0-9a-f]{64}$/)
     return describe('device-library-v' + m.version)
   }

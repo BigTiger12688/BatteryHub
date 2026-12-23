@@ -9,9 +9,6 @@ impl Level {
     pub fn new(percent: u8, charging: bool) -> Option<Self> {
         (percent <= 100).then_some(Self { percent, charging })
     }
-    pub fn packed(raw: u8) -> Option<Self> {
-        Self::new(raw & 127, raw & 128 != 0)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

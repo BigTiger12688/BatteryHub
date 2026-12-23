@@ -10,7 +10,38 @@
     "reports": [
       "King"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "King",
+          "layouts": [
+            {
+              "page": 65296,
+              "usage": 16,
+              "sizes": [
+                [0,8,65535],
+                [1,9,65535]
+              ]
+            }
+          ],
+          "key": "vgn:372E:10AC:king",
+          "kind": "mouse",
+          "via": "USB",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900],
+          "viaCharging": "USB cable"
+        }
+      ]
+    }
   },
   "templates": {
     "King": {
@@ -18,39 +49,18 @@
       "frames": [
         {
           "charging": [
-            [
-              16,
-              0,
-              0,
-              2
-            ]
+            [16,0,0,2]
           ],
           "length": 18,
           "mask": 255,
           "percent": 17,
           "when": [
-            [
-              0,
-              32
-            ],
-            [
-              8,
-              8
-            ]
+            [0,32],
+            [8,8]
           ]
         }
       ],
-      "request": [
-        32,
-        17,
-        0,
-        1,
-        1,
-        0,
-        1,
-        0,
-        8
-      ]
+      "request": [32,17,0,1,1,0,1,0,8]
     }
   }
 }

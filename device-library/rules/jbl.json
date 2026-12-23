@@ -42,7 +42,31 @@
           "values": [87,7,33,2500,1,2],
           "audio": {
             "rank": 6,
-            "codec": "addressedGatt"
+            "codec": "addressedGatt",
+            "stream": {
+              "prefix": [170],
+              "group": 18,
+              "extended": [146,150,151,152,153],
+              "tagWidth": 2,
+              "lengthWidth": 1,
+              "tagInBody": true,
+              "maxBody": 4096,
+              "modelTag": 66,
+              "modelBytes": 2,
+              "addressTag": 72,
+              "batteryTag": 68,
+              "levelMask": 127,
+              "chargeMask": 128,
+              "speaker": true,
+              "expectedModel": 8455,
+              "reverseAddress": true
+            }
+          },
+          "polling": {
+            "interval": 60,
+            "retry": [60],
+            "expiry": 300,
+            "clearOnFailure": false
           }
         }
       }

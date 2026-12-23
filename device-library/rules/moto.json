@@ -64,11 +64,74 @@
           "values": [],
           "audio": {
             "rank": 5,
-            "codec": "crc32",
+            "codec": "framed",
             "matchServices": [0,1],
             "excludeNames": [
               "bose"
+            ],
+            "requestCheck": {
+              "check": "crc32Le",
+              "from": 0,
+              "at": 14
+            },
+            "packets": [
+              {
+                "prefix": [72,69,65,68],
+                "end": {
+                  "at": 4,
+                  "format": "le16",
+                  "add": 6,
+                  "min": 17,
+                  "max": 4102,
+                  "mask": 65535
+                },
+                "check": "crc32Le",
+                "payload": 14,
+                "decoder": {
+                  "type": "fixed",
+                  "layouts": [
+                    {
+                      "min": 3,
+                      "fields": [
+                        [0,0,127,0,128,128],
+                        [1,1,127,1,128,128],
+                        [2,2,127,2,128,128]
+                      ],
+                      "when": [],
+                      "positive": false,
+                      "single": false
+                    }
+                  ]
+                },
+                "checkFrom": 0,
+                "suffix": [84,65,73,76],
+                "newest": false,
+                "signatures": [
+                  [
+                    6,
+                    [0,5]
+                  ],
+                  [
+                    6,
+                    [0,9]
+                  ]
+                ],
+                "innerLength": {
+                  "at": 10,
+                  "format": "le16",
+                  "add": 14,
+                  "min": 17,
+                  "max": 4102,
+                  "mask": 65535
+                }
+              }
             ]
+          },
+          "polling": {
+            "interval": 300,
+            "retry": [300,600,1200,1800],
+            "expiry": 300,
+            "clearOnFailure": true
           }
         }
       }

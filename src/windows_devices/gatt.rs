@@ -1,9 +1,6 @@
 //! Short, bounded WinRT GATT sessions. Vendor write paths permit only the two
 //! read-only information requests recognized below. No firmware service discovery.
-use super::{
-    earbuds::{Level, Parts, bytes},
-    protocols,
-};
+use super::earbuds::{Level, Parts, bytes};
 use std::{
     collections::BTreeMap,
     sync::mpsc,
@@ -119,14 +116,11 @@ fn read_battery(address: Address, end: Instant, params: &[u32], reread: Option<u
     }
 }
 
-enum Probe {
-    GameSir,
-    Jbl,
-}
 fn notifications<T>(
     rx: &Characteristic,
     tx: &Characteristic,
-    probe: Probe,
+    rule: &str,
+    accumulate: bool,
     end: Instant,
     parse: impl Fn(&[u8]) -> Option<T>,
 ) -> Option<T> {
@@ -141,13 +135,7 @@ fn notifications<T>(
     } else {
         return None;
     };
-    let (request, _) = crate::hid::system::query(
-        match probe {
-            Probe::GameSir => "gamesir",
-            Probe::Jbl => "jbl",
-        },
-        0,
-    )?;
+    let (request, _) = crate::hid::system::query(rule, 0)?;
     let writer = DataWriter::new().ok()?;
     writer.WriteBytes(&request).ok()?;
     let payload = writer.DetachBuffer().ok()?;
@@ -190,7 +178,7 @@ fn notifications<T>(
             let msg = recv
                 .recv_timeout(end.checked_duration_since(Instant::now())?)
                 .ok()?;
-            if matches!(probe, Probe::GameSir) {
+            if !accumulate {
                 buffer.clear()
             }
             if buffer.len() + msg.len() > 8192 {
@@ -217,7 +205,8 @@ fn cyclone(data: &[u8]) -> Option<(i32, bool)> {
     let d = crate::hid::system::decode("gamesir", data)?;
     Some((d.percent, d.charging))
 }
-pub fn gamesir(address: u64) -> Option<crate::Device> {
+pub fn paired_notify(rule: &str, address: u64) -> Option<crate::Device> {
+    let cfg = crate::hid::system::source(rule)?;
     let end = Instant::now() + Duration::from_secs(7);
     let dev = Address {
         number: address,
@@ -236,56 +225,49 @@ pub fn gamesir(address: u64) -> Option<crate::Device> {
             .ok()?
             .to_string_lossy()
             .to_ascii_lowercase()
-            .starts_with(&crate::hid::system::source("gamesir")?.prefix)
+            .starts_with(&cfg.prefix)
     {
         return None;
     }
-    let cfg = crate::hid::system::source("gamesir")?;
     let svc = service(&dev, uuid((*cfg.values.first()?).try_into().ok()?), end)?;
     let ch = characteristic(&svc, uuid((*cfg.values.get(1)?).try_into().ok()?), end)?;
-    notifications(&ch, &ch, Probe::GameSir, end, |r| {
-        crate::hid::system::decode("gamesir", r)
+    notifications(&ch, &ch, rule, false, end, |r| {
+        crate::hid::system::decode(rule, r)
     })
 }
 
-#[derive(Clone, Copy)]
 enum Filter {
-    Jbl,
-    Armor,
+    Manufacturer(u16, [u8; 2]),
+    Prefix(String),
     Exact(u64),
 }
-fn candidate(args: &Args, filter: Filter) -> Option<Address> {
+fn candidate(args: &Args, filter: &Filter) -> Option<Address> {
     let number = args.BluetoothAddress().ok()?;
     if number == 0 {
         return None;
     }
     let matched = match filter {
-        Filter::Jbl => {
-            let cfg = crate::hid::system::source("jbl")?;
-            let [company, hi, lo, ..] = cfg.values.as_slice() else {
-                return None;
-            };
-            args.Advertisement()
-                .ok()?
-                .GetManufacturerDataByCompanyId((*company).try_into().ok()?)
-                .ok()?
-                .into_iter()
-                .any(|m| {
-                    m.Data()
-                        .ok()
-                        .and_then(bytes)
-                        .is_some_and(|v| v.starts_with(&[*hi as u8, *lo as u8]))
-                })
-        }
-        Filter::Armor => args
+        Filter::Manufacturer(company, prefix) => args
+            .Advertisement()
+            .ok()?
+            .GetManufacturerDataByCompanyId(*company)
+            .ok()?
+            .into_iter()
+            .any(|m| {
+                m.Data()
+                    .ok()
+                    .and_then(bytes)
+                    .is_some_and(|v| v.starts_with(prefix))
+            }),
+        Filter::Prefix(prefix) => args
             .Advertisement()
             .ok()?
             .LocalName()
             .ok()?
             .to_string_lossy()
             .to_ascii_uppercase()
-            .starts_with(&crate::hid::system::source("armorx")?.prefix),
-        Filter::Exact(n) => number == n,
+            .starts_with(prefix.as_str()),
+        Filter::Exact(n) => number == *n,
     };
     matched.then_some(Address {
         number,
@@ -293,9 +275,10 @@ fn candidate(args: &Args, filter: Filter) -> Option<Address> {
     })
 }
 fn scan(filter: Filter, until: Instant) -> Option<Address> {
+    let exact = matches!(filter, Filter::Exact(_));
     let watcher = Watcher::new().ok()?;
     watcher
-        .SetScanningMode(if matches!(filter, Filter::Exact(_)) {
+        .SetScanningMode(if exact {
             BluetoothLEScanningMode::Passive
         } else {
             BluetoothLEScanningMode::Active
@@ -303,7 +286,7 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
         .ok()?;
     let (tx, rx) = mpsc::sync_channel(32);
     let callback = TypedEventHandler::<Watcher, Args>::new(move |_, args| {
-        if let Some(addr) = args.as_ref().and_then(|a| candidate(a, filter)) {
+        if let Some(addr) = args.as_ref().and_then(|a| candidate(a, &filter)) {
             let _ = tx.try_send(addr);
         }
         Ok(())
@@ -314,7 +297,7 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
         while let Some(left) = until.checked_duration_since(Instant::now()) {
             let Ok(c) = rx.recv_timeout(left) else { break };
             matches.insert(c.number, c);
-            if matches.len() > 1 || matches!(filter, Filter::Exact(_)) {
+            if matches.len() > 1 || exact {
                 break;
             }
         }
@@ -327,10 +310,11 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
     }
     matches.into_values().next()
 }
-pub fn armor() -> Option<u8> {
-    let p = crate::hid::system::source("armorx")?.values;
+pub fn scan_battery(rule: &str) -> Option<u8> {
+    let cfg = crate::hid::system::source(rule)?;
+    let p = cfg.values;
     let addr = scan(
-        Filter::Armor,
+        Filter::Prefix(cfg.prefix),
         Instant::now() + Duration::from_millis((*p.get(2)?).into()),
     )?;
     let end = Instant::now() + Duration::from_secs(7);
@@ -346,8 +330,7 @@ pub fn armor() -> Option<u8> {
         )
     })
 }
-pub fn marshall(address: u64, end: Instant) -> Option<Parts> {
-    let p = crate::hid::system::source("marshall")?.values;
+pub fn read_remote(address: u64, end: Instant, p: &[u32]) -> Option<Parts> {
     let _ = scan(
         Filter::Exact(address),
         end.min(Instant::now() + Duration::from_millis((*p.get(3)?).into())),
@@ -363,10 +346,21 @@ pub fn marshall(address: u64, end: Instant) -> Option<Parts> {
     )?;
     Some(Parts::single(Level::new(pct, false)?, true))
 }
-pub fn jbl(expected: u64, end: Instant) -> Option<Parts> {
-    let cfg = crate::hid::system::source("jbl")?;
+pub fn addressed(
+    rule: &str,
+    cfg: &crate::hid::system::Source,
+    expected: u64,
+    end: Instant,
+) -> Option<Parts> {
+    let stream = cfg.audio.as_ref()?.stream.as_ref()?;
+    let [company, hi, lo, ..] = cfg.values.as_slice() else {
+        return None;
+    };
     let addr = scan(
-        Filter::Jbl,
+        Filter::Manufacturer(
+            (*company).try_into().ok()?,
+            [(*hi).try_into().ok()?, (*lo).try_into().ok()?],
+        ),
         end.min(Instant::now() + Duration::from_millis((*cfg.values.get(3)?).into())),
     )?;
     if !super::rfcomm::paired(expected) {
@@ -385,8 +379,8 @@ pub fn jbl(expected: u64, end: Instant) -> Option<Parts> {
         GUID::from_u128(id.checked_add((*cfg.values.get(5)?).into())?),
         end,
     )?;
-    notifications(&rx, &tx, Probe::Jbl, end, |p| {
-        protocols::jbl(p, expected, addr.number)
+    notifications(&rx, &tx, rule, true, end, |p| {
+        stream.addressed(p, expected, addr.number)
     })
 }
 #[cfg(test)]

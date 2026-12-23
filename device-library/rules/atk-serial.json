@@ -64,7 +64,13 @@
           "transport": "serial",
           "product": [14139,4554],
           "serial": [9600,50,0,300,300],
-          "packet": 64
+          "packet": 64,
+          "polling": {
+            "interval": 5,
+            "retry": [5],
+            "expiry": 15,
+            "clearOnFailure": true
+          }
         }
       },
       {
@@ -126,7 +132,13 @@
           "transport": "serial",
           "product": [14139,4555],
           "serial": [9600,50,0,300,300],
-          "packet": 64
+          "packet": 64,
+          "polling": {
+            "interval": 5,
+            "retry": [5],
+            "expiry": 15,
+            "clearOnFailure": true
+          }
         }
       },
       {
@@ -188,7 +200,13 @@
           "transport": "serial",
           "product": [14139,4611],
           "serial": [9600,50,0,300,300],
-          "packet": 64
+          "packet": 64,
+          "polling": {
+            "interval": 5,
+            "retry": [5],
+            "expiry": 15,
+            "clearOnFailure": true
+          }
         }
       },
       {
@@ -250,7 +268,13 @@
           "transport": "serial",
           "product": [14139,4612],
           "serial": [9600,50,0,300,300],
-          "packet": 64
+          "packet": 64,
+          "polling": {
+            "interval": 5,
+            "retry": [5],
+            "expiry": 15,
+            "clearOnFailure": true
+          }
         }
       }
     ]

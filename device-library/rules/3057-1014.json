@@ -66,6 +66,9 @@
         "wired": true,
         "grace": 1800
       }
-    ]
+    ],
+    "wireless": {
+      "trackDisconnect": true
+    }
   }
 }

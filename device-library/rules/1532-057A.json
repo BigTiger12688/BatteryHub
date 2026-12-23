@@ -3,6 +3,11 @@
   "id": "1532:057A",
   "name": "Razer BlackShark V3",
   "config": {
+    "radio": {
+      "mode": "schedule",
+      "initialSec": 0,
+      "retrySec": [120,240,480,960,1800]
+    },
     "icon": "headset",
     "flows": [
       {

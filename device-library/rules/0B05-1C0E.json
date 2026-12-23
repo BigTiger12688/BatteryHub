@@ -3,22 +3,36 @@
   "id": "0B05:1C0E",
   "name": "ROG Keris II Origin",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Keris II Origin",
+          "kind": "mouse",
+          "canonical": "1C0E",
+          "report": 3,
+          "interface": 2,
+          "scale": 1,
+          "template": "OmniMouse3_5x1",
+          "suffix": "ms",
+          "minPercent": 1,
+          "via": "2.4 GHz",
+          "collectionPath": "&col03#",
+          "stripReport": true
+        }
+      ]
+    },
     "icon": "mouse",
     "reports": [
       "OmniMouse3_5x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Keris II Origin",
-      "kind": "mouse",
-      "canonical": "1C0E",
-      "report": 3,
-      "interface": 2,
-      "scale": 1,
-      "template": "OmniMouse3_5x1"
-    }
-  ],
   "templates": {
     "OmniMouse3_5x1": {
       "collection": "FF00:0001",

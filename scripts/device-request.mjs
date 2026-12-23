@@ -192,6 +192,7 @@ export function candidatePatch(body) {
   if(driver==="SONiX"){
     rule.product=key
     rule.driver.interface=iface
+    for(const endpoint of rule.config.endpoints) endpoint.interface=iface
   }else{
     rule.id=key
     rule.name="Receiver · "+key

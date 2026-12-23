@@ -3,22 +3,36 @@
   "id": "0B05:1906",
   "name": "ROG Pugio II",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Pugio II",
+          "kind": "mouse",
+          "canonical": "1908",
+          "report": 0,
+          "interface": 0,
+          "scale": 25,
+          "template": "OmniMouse0_5x25",
+          "suffix": "ms",
+          "minPercent": 1,
+          "via": "2.4 GHz / USB",
+          "collectionPath": "",
+          "stripReport": false
+        }
+      ]
+    },
     "icon": "mouse",
     "reports": [
       "OmniMouse0_5x25"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Pugio II",
-      "kind": "mouse",
-      "canonical": "1908",
-      "report": 0,
-      "interface": 0,
-      "scale": 25,
-      "template": "OmniMouse0_5x25"
-    }
-  ],
   "templates": {
     "OmniMouse0_5x25": {
       "collection": "FF00:0001",

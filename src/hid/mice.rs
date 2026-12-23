@@ -1,20 +1,22 @@
 //! Several mouse brands share their supplier's protocol. Match products and
 //! report layouts explicitly, since other products reuse these vendor IDs.
-use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, query, read_until, vgn};
+#[cfg(test)]
+use super::Reading;
+use super::{Device, DeviceInfo, HidApi, HidDevice, lengths, query, read_until};
 use std::{collections::BTreeMap, sync::Mutex};
 use std::{thread, time::Duration};
 
-static VAXEE: Mutex<BTreeMap<u16, Device>> = Mutex::new(BTreeMap::new());
-pub(super) fn track_vaxee(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
-    if let Ok(mut last) = VAXEE.lock() {
-        last.retain(|pid, device| {
+static TRACKED: Mutex<BTreeMap<ProductId, Device>> = Mutex::new(BTreeMap::new());
+pub(super) fn track_disconnect(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
+    if let Ok(mut last) = TRACKED.lock() {
+        last.retain(|&(vid, pid), device| {
             if api
                 .device_list()
-                .any(|c| c.vendor_id() == 0x3057 && c.product_id() == *pid && !super::blocked(c))
+                .any(|c| c.vendor_id() == vid && c.product_id() == pid && !super::blocked(c))
             {
                 return true;
             }
-            if !super::ignored(0x3057, *pid) {
+            if !super::ignored(vid, pid) {
                 device.connected = false;
                 device.charging = false;
                 device.percent = -1;
@@ -36,10 +38,10 @@ pub(super) enum Protocol {
     Vaxee,
     Thunderobot,
 }
-use Protocol::*;
+#[cfg(test)]
+use super::vgn;
 
 struct Model {
-    protocol: Protocol,
     name: String,
     canonical: (u16, u16),
     wired: bool,
@@ -48,7 +50,7 @@ struct Model {
 fn model(vid: u16, pid: u16) -> Option<Model> {
     let binding = super::models::lookup(vid, pid)?;
     let super::models::Driver::Mouse {
-        protocol,
+        protocol: _,
         canonical,
         wired,
     } = binding.driver
@@ -57,7 +59,6 @@ fn model(vid: u16, pid: u16) -> Option<Model> {
     };
     Some(Model {
         name: binding.name.clone(),
-        protocol,
         canonical,
         wired,
     })
@@ -69,7 +70,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
 
 #[cfg(test)]
 fn compx_battery(r: &[u8]) -> Option<Reading> {
-    super::engine::report((0, 0), "Compx").decode(r)
+    super::engine::report((0x046a, 0x0330), "Compx").decode(r)
 }
 
 #[cfg(test)]
@@ -85,416 +86,856 @@ fn bit_request(command: u8, zero: bool, cable: bool) -> [u8; 8] {
 
 #[cfg(test)]
 fn driver_core_reading(r: &[u8], wired: bool) -> Option<Reading> {
-    let w = super::engine::report((0, 0), "Core");
+    let w = super::engine::report((0x373e, 9), "Core");
     w.decode(r.strip_prefix(&[0]).unwrap_or(r))
         .filter(|v| v.percent > 0 || wired)
 }
-pub(super) fn driver_core_for(d: &HidDevice, wired: bool, id: ProductId) -> Option<Reading> {
-    let w = super::engine::report(id, "Core");
-    d.send_feature_report(&w.request).ok()?;
-    for wait in [100, 60, 60] {
-        thread::sleep(Duration::from_millis(wait));
-        let mut r = [0; 65];
-        let len = d.get_feature_report(&mut r).ok()?;
-        let r = r.get(..len)?;
-        if let Some(v) = w
-            .decode(r.strip_prefix(&[0]).unwrap_or(r))
-            .filter(|v| v.percent > 0 || wired)
-        {
-            return Some(v);
-        }
-    }
-    None
-}
 
-pub(super) fn remember(info: &DeviceInfo, d: &Device) {
-    let pid = info.product_id();
-    if model(info.vendor_id(), pid).is_some_and(|m| m.protocol == Vaxee)
-        && let Ok(mut last) = VAXEE.lock()
-    {
-        last.insert(pid, d.clone().with_product((info.vendor_id(), pid)));
-    }
-}
 type ProductId = (u16, u16);
-
-// CID 87, product names and numeric IDs from upstream pulsar_models.h.
-fn pulsar_name(cid: u8, mid: u8) -> Option<&'static str> {
-    if cid != 87 {
-        return None;
+pub(super) fn remember(info: &DeviceInfo, d: &Device) {
+    let id = (info.vendor_id(), info.product_id());
+    if engine::config(&engine::key(id))
+        .wireless
+        .is_some_and(|w| w.track_disconnect == Some(true))
+        && let Ok(mut last) = TRACKED.lock()
+    {
+        last.insert(id, d.clone().with_product(id));
     }
-    Some(match mid {
-        1 | 2 | 3 | 4 | 5 | 6 | 9 | 10 | 12 | 13 | 14 | 15 | 16 | 43 | 44 | 82 | 85 | 86 | 95
-        | 96 | 130 | 131 | 132 => "Pulsar X2 CrazyLight Mini",
-        27 | 70 | 79 | 80 | 81 | 83 | 84 | 87 | 88 | 89 | 90 | 109 => "Pulsar X2 CrazyLight Medium",
-        41 => "Pulsar X2 CrazyLight 5th Anniversary Edition",
-        42 => "Pulsar X2 CrazyLight WildScape Desert Edition",
-        139 | 146 => "Pulsar X2 CrazyLight 2 Mini",
-        140 | 147 => "Pulsar X2 CrazyLight 2 Medium",
-        23 | 24 | 97 | 117 => "Pulsar X2H CrazyLight Mini",
-        29 | 76 | 98 | 119 => "Pulsar X2H CrazyLight Medium",
-        25 | 26 | 105 => "Pulsar X2N CrazyLight Mini",
-        77 | 78 | 106 => "Pulsar X2N CrazyLight Medium",
-        126 => "Pulsar X2F CrazyLight",
-        19 | 20 | 102 => "Pulsar X3 CrazyLight Mini",
-        72 | 73 | 103 => "Pulsar X3 CrazyLight Medium",
-        21 | 22 => "Pulsar X3 LHD CrazyLight Mini",
-        74 | 75 | 104 => "Pulsar X3 LHD CrazyLight Medium",
-        17 | 18 | 116 => "Pulsar Xlite CrazyLight Mini",
-        34 | 71 | 118 => "Pulsar Xlite CrazyLight Medium",
-        28 => "Pulsar X2 Mini By You XS-1",
-        30 => "Pulsar X2H Medium By You XS-1",
-        31 => "Pulsar X2A Medium By You XS-1",
-        32 => "Pulsar X2A Mini By You XS-1",
-        33 => "Pulsar Xlite Mini By You XS-1",
-        35 => "Pulsar Xlite Large By You XS-1",
-        36 | 67 => "Pulsar Lab. X2F",
-        91 | 127 | 128 | 129 => "Pulsar eS FS-1",
-        101 => "Pulsar Feinmann F01",
-        7 | 8 | 37 | 40 => "Pulsar TenZ",
-        107 | 123 => "Pulsar TenZ 2.0",
-        110 | 122 => "Pulsar TenZ Signature Edition 2.0",
-        68 | 69 | 100 => "Pulsar ZywOo The Chosen Mouse Gen.2",
-        133..=136 => "Pulsar ZywOo The Chosen Mouse Gen.3",
-        38 => "Pulsar JV-X",
-        39 => "Pulsar Susanto-X",
-        112 | 120 | 124 | 125 => "Pulsar Susanto-X 2.0",
-        92 => "Pulsar BUZZ-X",
-        93 => "Pulsar STA-X",
-        94 => "Pulsar CARPE-X",
-        99 => "Pulsar Jinggg-X",
-        11 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61
-        | 62 | 63 | 64 | 65 | 66 => "Pulsar X VSPO!",
-        _ => return None,
+}
+
+// The same predicates are used for enumeration, request triage and live I/O.
+use super::{
+    engine,
+    models::{Frame, Wire},
+};
+use serde::{Deserialize, Serialize};
+type Sizes = (u16, u16, u16);
+pub(super) type Tests = Vec<[u8; 4]>;
+pub(super) fn matches_bytes(data: &[u8], tests: &Tests) -> bool {
+    tests.iter().all(|&[i, lo, hi, mask]| {
+        data.get(i as usize)
+            .is_some_and(|v| (lo..=hi).contains(&(v & mask)))
     })
 }
-
-fn paired_pulsar(d: &HidDevice, pid: u16, awake: bool) -> Option<&'static str> {
-    #[derive(Default)]
-    struct Pairing {
-        silent: bool,
-        name: Option<&'static str>,
+pub(super) fn valid_tests(tests: &Tests) -> bool {
+    tests.len() <= 32 && tests.iter().all(|&[_, a, b, m]| a <= b && m != 0)
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Wireless {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<Discovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) slots: Option<super::shared::Slots>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) routes: Vec<Route>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track_disconnect: Option<bool>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Discovery {
+    pub(super) scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) vendor: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) excluded_vendors: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) excluded_products: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) layouts: Vec<Layout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) interval_sec: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reject_charging: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) kind: Option<String>,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Scope {
+    Experimental,
+    Group,
+    Direct,
+}
+impl Discovery {
+    pub(super) fn accepts(&self, (v, p): ProductId) -> bool {
+        self.vendor.is_none_or(|n| n == v)
+            && !self.excluded_vendors.contains(&v)
+            && !self
+                .excluded_products
+                .contains(&(u32::from(v) << 16 | u32::from(p)))
     }
-    static KNOWN: Mutex<BTreeMap<u16, Pairing>> = Mutex::new(BTreeMap::new());
-    let mut map = KNOWN.lock().ok()?;
-    let pairing = map.entry(pid).or_default();
-    if awake && !pairing.silent {
-        match query(d, &vgn::da_request(0x10), 500, |r| {
-            (vgn::valid_da_reply(r, 0x10) && r[5] >= 2).then(|| pulsar_name(r[6], r[7]))
-        }) {
-            Some(name) => pairing.name = name,
-            None => pairing.silent = true,
+}
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Layout {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interface: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_page: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    except: Option<ProductId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sizes: Vec<[u16; 3]>,
+}
+impl Layout {
+    pub(super) fn valid(&self) -> bool {
+        self.interface.is_none_or(|i| (-1..=255).contains(&i))
+            && self.sizes.len() <= 3
+            && self.sizes.iter().all(|&[i, a, b]| i <= 2 && a <= b)
+    }
+    pub(super) fn accepts(&self, iface: i32, (page, usage): ProductId, (i, o, f): Sizes) -> bool {
+        self.interface.is_none_or(|v| v == iface)
+            && self.page.is_none_or(|v| v == page)
+            && self.usage.is_none_or(|v| v == usage)
+            && self.min_page.is_none_or(|v| v <= page)
+            && self.except != Some((page, usage))
+            && self.sizes.iter().all(|&[index, a, b]| {
+                [i, o, f]
+                    .get(index as usize)
+                    .is_some_and(|v| (a..=b).contains(v))
+            })
+    }
+    pub(super) fn accepts_info(&self, c: &DeviceInfo, sz: Sizes) -> bool {
+        self.accepts(c.interface_number(), (c.usage_page(), c.usage()), sz)
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Route {
+    pub report: String,
+    pub layouts: Vec<Layout>,
+    pub key: String,
+    pub kind: String,
+    pub via: String,
+    pub grace_sec: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeouts: Vec<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<Feature>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<super::vgn::Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream: Option<StreamPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<Pair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<Layout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sibling: Option<Layout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_name: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_if: Option<NameFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<NameFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_charging: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub infer_kind: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wired: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wired_except: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature_send: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_zero: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zero: Option<Zero>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge_wired: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_unless: Option<Tests>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_invalid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_sleeping_charge: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_invalid: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_retry: Option<Tests>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<Tests>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascii_name: Option<AsciiName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_suffix: Option<Vec<String>>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct NameFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reject: Vec<String>,
+}
+impl NameFilter {
+    pub(super) fn accepts(&self, name: &str) -> bool {
+        let lower = name.trim().to_ascii_lowercase();
+        self.exact
+            .as_ref()
+            .is_none_or(|v| v.eq_ignore_ascii_case(&lower))
+            && (self.contains.is_empty()
+                || self
+                    .contains
+                    .iter()
+                    .any(|s| lower.contains(&s.to_ascii_lowercase())))
+            && !self
+                .reject
+                .iter()
+                .any(|s| lower.contains(&s.to_ascii_lowercase()))
+    }
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Feature {
+    waits: Vec<u16>,
+    attempts: u8,
+    pad: bool,
+    report_id: u8,
+    reject_echo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_ms: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stop_on_mismatch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queue: Option<Queue>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Queue {
+    request: Vec<u8>,
+    delay_ms: u16,
+    report_id: u8,
+    drain: Vec<u8>,
+    drain_ms: u16,
+    frame: Frame,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct StreamPlan {
+    pub size: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_link: Option<bool>,
+    pub period_ms: u16,
+    pub fresh_ms: u16,
+    pub wait_ms: u16,
+    pub read_ms: u16,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Pair {
+    request: Vec<u8>,
+    timeout: u16,
+    frame: Frame,
+    prefix: String,
+    names: BTreeMap<String, String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct AsciiName {
+    when: Tests,
+    start: u8,
+    end: u8,
+    prefix: String,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Zero {
+    Minimum,
+    Offline,
+    Reject,
+}
+impl Wireless {
+    // Discovery can target devices without an exact binding. Keep reviewed
+    // collection and exclusion boundaries even when loading a local override.
+    pub(crate) fn compatible(&self, base: &Self) -> bool {
+        let discovery = match (&self.discovery, &base.discovery) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.scope == b.scope
+                    && a.vendor == b.vendor
+                    && b.excluded_products
+                        .iter()
+                        .all(|p| a.excluded_products.contains(p))
+                    && b.excluded_vendors
+                        .iter()
+                        .all(|v| a.excluded_vendors.contains(v))
+                    && a.layouts.iter().all(|l| b.layouts.contains(l))
+            }
+            _ => false,
+        };
+        let slots = match (&self.slots, &base.slots) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.compatible(b),
+            _ => false,
+        };
+        discovery
+            && slots
+            && self.routes.len() == base.routes.len()
+            && self.routes.iter().all(|a| {
+                base.routes.iter().any(|b| {
+                    a.report == b.report
+                        && a.group == b.group
+                        && a.sibling == b.sibling
+                        && a.feature_send == b.feature_send
+                        && a.layouts.iter().all(|l| b.layouts.contains(l))
+                        && a.stream.as_ref().map(|s| s.size) == b.stream.as_ref().map(|s| s.size)
+                        && a.link.as_ref().map(|l| l.request.len())
+                            == b.link.as_ref().map(|l| l.request.len())
+                        && a.pairing.as_ref().map(|p| p.request.len())
+                            == b.pairing.as_ref().map(|p| p.request.len())
+                        && a.feature.as_ref().map(|f| {
+                            (
+                                f.pad,
+                                f.queue.as_ref().map(|q| (q.request.len(), q.drain.len())),
+                            )
+                        }) == b.feature.as_ref().map(|f| {
+                            (
+                                f.pad,
+                                f.queue.as_ref().map(|q| (q.request.len(), q.drain.len())),
+                            )
+                        })
+                        && a.alternate.as_ref().map(Vec::len) == b.alternate.as_ref().map(Vec::len)
+                        && b.exclude
+                            .iter()
+                            .flatten()
+                            .all(|pid| a.exclude.as_ref().is_some_and(|v| v.contains(pid)))
+                })
+            })
+    }
+    pub(crate) fn references(&self) -> Vec<&str> {
+        self.routes
+            .iter()
+            .map(|r| r.report.as_str())
+            .chain(self.slots.iter().map(|s| s.report.as_str()))
+            .collect()
+    }
+    pub(crate) fn valid(&self) -> bool {
+        self.routes.len() <= 8
+            && self.routes.iter().all(Route::valid)
+            && self.slots.as_ref().is_none_or(|s| s.valid())
+            && self.discovery.as_ref().is_none_or(|d| {
+                d.excluded_products.len() <= 1024
+                    && d.excluded_vendors.len() <= 128
+                    && d.layouts.len() <= 8
+                    && d.layouts.iter().all(Layout::valid)
+                    && match d.scope {
+                        Scope::Experimental => !d.layouts.is_empty() && d.kind.is_some(),
+                        Scope::Group | Scope::Direct => {
+                            d.vendor.is_some_and(|v| v > 0 && v < 65535) && !self.routes.is_empty()
+                        }
+                    }
+            })
+    }
+}
+
+impl Route {
+    fn valid(&self) -> bool {
+        !self.report.is_empty()
+            && self.report.len() <= 64
+            && (1..=8).contains(&self.layouts.len())
+            && self
+                .layouts
+                .iter()
+                .chain(&self.priority)
+                .chain(&self.sibling)
+                .all(Layout::valid)
+            && [&self.key, &self.kind, &self.via]
+                .iter()
+                .all(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+            && self.grace_sec <= 86400
+            && self.timeouts.len() <= 4
+            && self.timeouts.iter().all(|t| (1..=5000).contains(t))
+            && self
+                .alternate
+                .as_ref()
+                .is_none_or(|r| (1..=1024).contains(&r.len()))
+            && self.stream.as_ref().is_none_or(|s| {
+                (1..=1024).contains(&s.size)
+                    && s.period_ms >= 500
+                    && s.fresh_ms > 0
+                    && (10..=1000).contains(&s.read_ms)
+                    && s.wait_ms > 0
+            })
+            && self.pairing.as_ref().is_none_or(|p| {
+                p.frame.valid()
+                    && (1..=1024).contains(&p.request.len())
+                    && (1..=5000).contains(&p.timeout)
+                    && p.names
+                        .keys()
+                        .all(|k| k.parse::<u8>().is_ok_and(|n| n.to_string() == *k))
+                    && p.names
+                        .values()
+                        .all(|s| s.len() <= 128 && !s.chars().any(char::is_control))
+            })
+            && self.link.as_ref().is_none_or(|l| l.valid())
+            && self
+                .online
+                .iter()
+                .chain(&self.sleep_unless)
+                .chain(&self.wake_retry)
+                .all(valid_tests)
+            && self
+                .ascii_name
+                .as_ref()
+                .is_none_or(|a| a.start < a.end && valid_tests(&a.when))
+            && self.checksum.is_none_or(|[a, b, _]| a < b)
+            && self
+                .feature
+                .as_ref()
+                .map_or(!self.timeouts.is_empty(), |f| {
+                    (1..=8).contains(&f.waits.len())
+                        && (1..=4).contains(&f.attempts)
+                        && f.retry_ms.unwrap_or(0) <= 2000
+                        && f.waits.iter().copied().map(u32::from).sum::<u32>()
+                            * u32::from(f.attempts)
+                            <= 8000
+                        && f.queue.as_ref().is_none_or(|q| {
+                            q.frame.valid()
+                                && (1..=1024).contains(&q.request.len())
+                                && (1..=1024).contains(&q.drain.len())
+                                && q.delay_ms <= 2000
+                                && q.drain_ms <= 2000
+                        })
+                })
+    }
+    pub(super) fn accepts(&self, iface: i32, usage: ProductId, sz: Sizes) -> bool {
+        self.layouts.iter().any(|l| l.accepts(iface, usage, sz))
+    }
+    fn data<'a>(&self, r: &'a [u8]) -> Option<&'a [u8]> {
+        if r.len() < usize::from(self.min_size.unwrap_or_default()) {
+            return None;
         }
+        let data = if self.strip_zero == Some(true) {
+            r.strip_prefix(&[0]).unwrap_or(r)
+        } else {
+            r
+        };
+        data.get(usize::from(self.skip.unwrap_or_default())..)
     }
-    pairing.name
-}
-
-fn family_allowed(vid: u16, pid: u16, exp: bool) -> bool {
-    if pid == 0xffff || pid == 0 {
-        return false;
-    }
-    if let Some(m) = model(vid, pid) {
-        return matches!(m.protocol, DriverCore | Compx)
-            && matches!(
-                vid,
-                0x3554
-                    | 0x373b
-                    | 0x3770
-                    | 0x33e4
-                    | 0x3710
-                    | 0x35bb
-                    | 0x379a
-                    | 0x258a
-                    | 0x37b0
-                    | 0x373e
-                    | 0x36a7
-            )
-            && !(vid == 0x373e && matches!(pid, 9 | 10 | 0x38 | 0x39 | 0x66 | 0x67));
-    }
-    if (vid, pid) == (0x3554, 0xfb40) {
-        return true;
-    }
-    exp && matches!(
-        vid,
-        0x3554 | 0x373b | 0x3770 | 0x33e4 | 0x3710 | 0x258a | 0x37b0 | 0x373e
-    ) && !super::matched(vid, pid)
-}
-
-pub(super) fn family_candidate(vid: u16, pid: u16) -> bool {
-    family_allowed(
-        vid,
-        pid,
-        super::safety::EXPERIMENTAL.load(std::sync::atomic::Ordering::Acquire),
-    )
-}
-
-fn permits_compx(vid: u16, pid: u16) -> bool {
-    matches!(
-        vid,
-        0x3554 | 0x373b | 0x3770 | 0x33e4 | 0x3710 | 0x35bb | 0x379a
-    ) && (vid != 0x35bb || matches!(pid, 0xd3fa..=0xd3fd))
-        && (vid != 0x379a || matches!(pid, 0x3328 | 0xcec | 0x3319))
-        && super::autodetect::NOT_COMPX
-            .binary_search(&(u32::from(vid) << 16 | u32::from(pid)))
-            .is_err()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Core {
-    Glorious,
-    Lamzu,
-    Wl,
-}
-fn driver(vid: u16, pid: u16, usage: (u16, u16), len: u16) -> Option<Core> {
-    match (vid, pid, usage, len) {
-        (0x36a7, 0xa874, (0xffff, 0), 65) => Some(Core::Glorious),
-        (0x36a7, 0xa874, _, _) => None,
-        (0x36a7, _, (0xffff, _), 65..=4096) => Some(Core::Wl),
-        (0x373e | 0x37b0, _, _, 65) => Some(Core::Lamzu),
-        (0x258a | 0x3770 | 0x33e4, _, _, 65) => Some(Core::Glorious),
-        _ => None,
-    }
-}
-
-fn decode_core(proto: Core, r: &[u8], wired: bool) -> Option<Device> {
-    let mut s = Device::default();
-    match proto {
-        Core::Glorious => {
-            if r.len() < 9 || r[1] & 0xf0 != 0xa0 || r[6] != 0x83 {
+    pub(super) fn decode(&self, w: &Wire, raw: &[u8], wired: bool) -> Option<Device> {
+        let data = self.data(raw)?;
+        if let Some([a, b, i]) = self.checksum {
+            let sum = data
+                .get(a as usize..b as usize)?
+                .iter()
+                .copied()
+                .fold(0u8, u8::wrapping_add);
+            if sum != *data.get(i as usize)? {
                 return None;
-            }
-            s.charging = wired || r[7] == 1;
-            if r[1] == 0xa1 && r[8] <= 100 {
-                s.percent = i32::from(r[8].max(1));
-            } else {
-                s.asleep = true;
             }
         }
-        Core::Lamzu => {
-            if r.len() < 10 {
-                return None;
-            }
-            let p = r.strip_prefix(&[0]).unwrap_or(r);
-            if p[0] != 0xa1 || p[3] != 2 || p[5] != 0x83 || p[7] > 100 {
-                return None;
-            }
-            s.charging = p[6] == 1;
-            s.connected = wired || p[7] != 0;
-            if p[7] > 0 {
-                s.percent = p[7].into();
-            }
+        let frame = w.frames.iter().find(|f| f.accepts(data))?;
+        let raw = frame.raw(data)?;
+        let charging = frame.charging(data) || wired && self.charge_wired == Some(true);
+        let asleep = self
+            .sleep_unless
+            .as_ref()
+            .is_some_and(|t| !matches_bytes(data, t))
+            || self.sleep_invalid == Some(true) && raw > 100;
+        if !asleep && raw > 100 && self.unknown_invalid != Some(true) {
+            return None;
         }
-        Core::Wl => {
-            if r.len() < 9 || r[3..5] != [2, 2] || r[6] != 0x83 {
-                return None;
-            }
-            match r[1] {
-                0xa0 => s.asleep = true,
-                0xa1 | 0xa2 if r[8] <= 100 => {
-                    s.percent = r[8].into();
-                    s.charging = r[7] == 1;
+        let mut d = Device {
+            charging: charging && (!asleep || self.ignore_sleeping_charge != Some(true)),
+            asleep,
+            millivolts: frame.voltage(data)?.into(),
+            ..Device::default()
+        };
+        if !asleep && raw <= 100 {
+            d.percent = raw.into();
+            if raw == 0 {
+                match self.zero {
+                    Some(Zero::Minimum) => d.percent = 1,
+                    Some(Zero::Offline) => {
+                        d.connected = wired;
+                        d.percent = -1;
+                    }
+                    Some(Zero::Reject) if !wired => return None,
+                    _ => {}
                 }
-                _ => return None,
             }
         }
+        if self
+            .online
+            .as_ref()
+            .is_some_and(|t| !matches_bytes(data, t))
+        {
+            d.connected = false;
+            d.percent = -1;
+        }
+        if let Some(a) = &self.ascii_name
+            && matches_bytes(data, &a.when)
+            && let Some(s) = data.get(a.start as usize..a.end as usize)
+            && s.iter().all(|b| matches!(b, 32..=126))
+        {
+            d.name = format!("{}{}", a.prefix, std::str::from_utf8(s).ok()?);
+        }
+        Some(d)
     }
-    Some(s)
-}
-
-fn core_status(d: &HidDevice, proto: Core, len: u16, id: ProductId, wired: bool) -> Option<Device> {
-    let mut req = vec![0; usize::from(len)];
-    let vid = id.0;
-    let w = super::engine::report(id, "Core");
-    req.get_mut(..w.request.len())?.copy_from_slice(&w.request);
-    let wait = match (proto, vid) {
-        (Core::Wl, _) => 60,
-        (_, 0x258a) => 50,
-        (_, 0x3770) => 200,
-        _ => 100,
-    };
-    for attempt in 0..if proto == Core::Lamzu { 1 } else { 2 } {
-        d.send_feature_report(&req).ok()?;
-        for _ in 0..if proto == Core::Wl { 6 } else { 1 } {
-            thread::sleep(Duration::from_millis(wait));
-            let mut r = vec![0; usize::from(len)];
-            let n = d.get_feature_report(&mut r).ok()?;
-            let r = r.get(..n)?;
-            if proto == Core::Wl
-                && r.len() >= 9
-                && (r[3..5] != [2, 2] || r[6] != 0x83 || !matches!(r[1], 0xa0..=0xa2))
-            {
+    fn read_feature(
+        &self,
+        d: &HidDevice,
+        f: &Feature,
+        w: &Wire,
+        size: u16,
+        wired: bool,
+    ) -> Option<Device> {
+        let len = usize::from(size);
+        if !(1..=4096).contains(&len) {
+            return None;
+        }
+        let mut request = w.request.clone();
+        if f.pad {
+            if request.len() > len {
+                return None;
+            }
+            request.resize(len, 0);
+        }
+        let mut buf = vec![0; len];
+        for attempt in 0..f.attempts {
+            if d.send_feature_report(&request).is_err() {
+                if f.stop_on_mismatch == Some(true) {
+                    return None;
+                }
                 continue;
             }
-            let mut s = decode_core(proto, r, wired)?;
-            if s.percent >= 0 {
-                let p = if proto == Core::Lamzu {
-                    r.strip_prefix(&[0]).unwrap_or(r)
-                } else {
-                    r.get(1..)?
+            for &wait in &f.waits {
+                thread::sleep(Duration::from_millis(wait.into()));
+                buf.fill(0);
+                buf[0] = f.report_id;
+                let Ok(n) = d.get_feature_report(&mut buf) else {
+                    if f.stop_on_mismatch == Some(true) {
+                        return None;
+                    }
+                    break;
                 };
-                let frame = w.frames.first()?;
-                let v = frame.fields(p)?;
-                s.percent = i32::from(if proto == Core::Glorious {
-                    v.percent.max(1)
+                let r = buf.get(..n)?;
+                if f.reject_echo && r.starts_with(&request[..request.len().min(n)]) {
+                    continue;
+                }
+                let Some(dev) = self.decode(w, r, wired) else {
+                    if f.stop_on_mismatch == Some(true) {
+                        return None;
+                    }
+                    continue;
+                };
+                if attempt + 1 < f.attempts
+                    && self
+                        .wake_retry
+                        .as_ref()
+                        .is_some_and(|t| self.data(r).is_some_and(|bytes| matches_bytes(bytes, t)))
+                {
+                    thread::sleep(Duration::from_millis(f.retry_ms.unwrap_or_default().into()));
+                    break;
+                }
+                return Some(dev);
+            }
+        }
+        let q = f.queue.as_ref()?;
+        d.send_feature_report(&q.request).ok()?;
+        thread::sleep(Duration::from_millis(q.delay_ms.into()));
+        buf.fill(0);
+        buf[0] = q.report_id;
+        let n = d.get_feature_report(&mut buf).ok()?;
+        let r = buf.get(..n)?;
+        if r.first() != Some(&q.report_id) || r.len() <= q.frame.percent as usize {
+            return None;
+        }
+        let _ = d.send_feature_report(&q.drain);
+        thread::sleep(Duration::from_millis(q.drain_ms.into()));
+        let v = q.frame.decode(r)?;
+        Some(v.device(String::new(), "", &self.kind, wired))
+    }
+    fn read(
+        &self,
+        d: &HidDevice,
+        w: &Wire,
+        size: u16,
+        wired: bool,
+        timeout: Option<u16>,
+    ) -> Option<Device> {
+        let link = self.link.as_ref().map(|l| l.probe(d));
+        if let Some(status) = link
+            && !status.allows_battery()
+        {
+            return self.link.as_ref()?.status(status);
+        }
+        let result = if let Some(f) = &self.feature {
+            self.read_feature(d, f, w, size, wired)
+        } else {
+            self.timeouts.iter().enumerate().find_map(|(i, t)| {
+                let req = if i > 0 {
+                    self.alternate.as_ref().unwrap_or(&w.request)
                 } else {
-                    v.percent
-                });
-                s.charging = v.charging || proto == Core::Glorious && wired;
-            }
-            if proto == Core::Glorious && r[1] == 0xa0 && attempt == 0 {
-                thread::sleep(Duration::from_millis(400));
-                break;
-            }
-            return Some(s);
+                    &w.request
+                };
+                let timeout = timeout.unwrap_or(*t).into();
+                if self.feature_send == Some(true) {
+                    d.send_feature_report(req).ok()?;
+                    read_until(d, timeout, |r| self.decode(w, r, wired))
+                } else {
+                    query(d, req, timeout, |r| self.decode(w, r, wired))
+                }
+            })
+        };
+        result.or_else(|| self.link.as_ref()?.status(link?))
+    }
+    fn run(
+        &self,
+        api: &HidApi,
+        info: &DeviceInfo,
+        sz: Sizes,
+        id: &str,
+        timeout: Option<u16>,
+        binding: (Option<&Model>, &str),
+    ) -> Option<Device> {
+        let (model, default) = binding;
+        let product = super::product(info, "");
+        if self.names.as_ref().is_some_and(|n| !n.accepts(&product)) {
+            return None;
         }
-    }
-    None
-}
-
-fn compx_status(d: &HidDevice, id: ProductId) -> Option<Device> {
-    let link = vgn::da_link(d, 500);
-    if !link.allows_battery() {
-        return Some(Device {
-            connected: link != vgn::DaLink::Offline,
-            radio_silent: link == vgn::DaLink::Offline,
-            asleep: link == vgn::DaLink::Unconfirmed,
-            ..Device::default()
-        });
-    }
-    let w = super::engine::report(id, "Compx");
-    let battery = query(d, &w.request, super::engine::timeout(id, 500), |r| {
-        if let Some(v) = w.decode(r) {
-            return Some(Device {
-                percent: v.percent.into(),
-                charging: v.charging,
-                millivolts: v.mv.into(),
-                ..Device::default()
+        let pair = (info.vendor_id(), info.product_id());
+        let wired = self
+            .wired
+            .or_else(|| model.map(|m| m.wired))
+            .unwrap_or_else(|| {
+                self.wired_except
+                    .is_some_and(|[mask, v]| pair.1 & mask != v)
             });
+        let wire = engine::report_by_id(id, &self.report)?;
+        let d = info.open_device(api).ok()?;
+        let mut s = self.read(&d, &wire, sz.2, wired, timeout)?;
+        let canonical = model.map_or(pair, |m| m.canonical);
+        s.key = if self.key.contains(':') {
+            self.key.clone()
+        } else {
+            format!("{}:{}", self.key, engine::key(canonical))
+        };
+        let mut product = product.as_str();
+        if let Some(suffixes) = &self.trim_suffix {
+            for suffix in suffixes {
+                product = product
+                    .strip_suffix(suffix)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(product)
+            }
         }
-        (vgn::valid_da_reply(r, 4) && r[5] != 0 && r[6] > 100).then(|| Device {
-            percent: if r[6] <= 100 { i32::from(r[6]) } else { -1 },
-            charging: r[7] != 0,
-            millivolts: i32::from(u16::from_be_bytes([r[8], r[9]])),
-            ..Device::default()
-        })
-    });
-    battery.or_else(|| (link == vgn::DaLink::Online).then(Device::default))
-}
-
-type Collection<'a> = (&'a DeviceInfo, (u16, u16, u16));
-fn compx_channel(id: ProductId, c: Collection<'_>, all: &[Collection<'_>]) -> bool {
-    let (dev, (i, o, _)) = c;
-    let usage = (dev.usage_page(), dev.usage());
-    if id == (0x3554, 0xfb40) {
-        // Shared BY keyboard PID. Only the IO mouse has BOTH of these pages.
-        return dev.interface_number() == 1
-            && usage == (0xff02, 2)
-            && (i, o) == (17, 17)
-            && all.iter().any(|(d, size)| {
-                d.interface_number() == 1
-                    && (d.usage_page(), d.usage()) == (0xff04, 2)
-                    && *size == (0, 0, 8)
-            });
+        if s.name.is_empty() {
+            s.name = if !product.is_empty()
+                && (self.product_name == Some(true)
+                    || self.product_if.as_ref().is_some_and(|f| f.accepts(product)))
+            {
+                product.into()
+            } else {
+                self.name.as_deref().unwrap_or(default).into()
+            };
+        }
+        if let Some(p) = &self.pairing
+            && let Some(name) = p.identify(&d, pair, s.connected && !s.asleep)
+        {
+            s.key = format!("{}:{}", p.prefix, super::opaque(name.as_bytes()));
+            s.name = name;
+        }
+        s.kind = self.kind.clone();
+        s.via = if s.charging && self.via_charging.is_some() {
+            self.via_charging.clone()?
+        } else if self.wired_except.is_some() && wired {
+            super::CABLE.into()
+        } else {
+            self.via.clone()
+        };
+        s.grace_sec = self.grace_sec;
+        if id.starts_with("auto:") {
+            s.library_id = Some(id.into())
+        }
+        Some(s)
     }
-    (i, o) == (17, 17) || (usage.0 >= 0xff00 && i >= 17 && o >= 17)
 }
-
-fn display_name(name: &str) -> &str {
-    [" Wireless Receiver", " Receiver", " Dongle", " 2.4G"]
-        .into_iter()
-        .fold(name, |s, suffix| {
-            s.strip_suffix(suffix)
-                .filter(|n| !n.is_empty())
-                .unwrap_or(s)
+impl Pair {
+    fn identify(&self, d: &HidDevice, id: ProductId, awake: bool) -> Option<String> {
+        #[derive(Default)]
+        struct Cached {
+            revision: u64,
+            silent: bool,
+            model: Option<u8>,
+        }
+        static KNOWN: Mutex<BTreeMap<ProductId, Cached>> = Mutex::new(BTreeMap::new());
+        let mut map = KNOWN.lock().ok()?;
+        let cache = map.entry(id).or_default();
+        let revision = super::custom::native::revision();
+        if cache.revision != revision {
+            *cache = Cached {
+                revision,
+                ..Default::default()
+            };
+        }
+        let Cached { silent, model, .. } = cache;
+        if awake && !*silent {
+            match query(d, &self.request, self.timeout.into(), |r| {
+                self.frame.accepts(r).then(|| self.frame.raw(r))
+            }) {
+                Some(m) => *model = m,
+                None => *silent = true,
+            }
+        }
+        self.names.get(&(*model)?.to_string()).cloned()
+    }
+}
+pub(super) fn discovery(id: ProductId, scope: Scope) -> Option<String> {
+    if matches!(id.1, 0 | 65535) {
+        return None;
+    }
+    let snapshot = engine::snapshot();
+    snapshot
+        .discovery
+        .iter()
+        .find(|key| {
+            let Some(d) = snapshot.configs[*key]
+                .wireless
+                .as_ref()
+                .and_then(|w| w.discovery.as_ref())
+            else {
+                return false;
+            };
+            d.scope == scope
+                && d.vendor == Some(id.0)
+                && !super::custom::native::deleted(key)
+                && engine::config(key).wireless.is_some_and(|w| {
+                    w.discovery
+                        .is_some_and(|d| d.scope == scope && d.accepts(id))
+                })
         })
+        .cloned()
 }
-
+pub(super) fn single(api: &HidApi, info: &DeviceInfo, id: &str, default: &str) -> Option<Device> {
+    let snapshot = engine::snapshot();
+    if !snapshot
+        .configs
+        .get(id)?
+        .wireless
+        .as_ref()?
+        .routes
+        .iter()
+        .any(|r| r.group != Some(true))
+    {
+        return None;
+    }
+    let sz = lengths(info)?;
+    let cfg = engine::config(id);
+    let m = model(info.vendor_id(), info.product_id());
+    let r = cfg.wireless.as_ref()?.routes.iter().find(|r| {
+        r.group != Some(true)
+            && r.layouts.iter().any(|l| l.accepts_info(info, sz))
+            && r.names
+                .as_ref()
+                .is_none_or(|n| n.accepts(&super::product(info, "")))
+    })?;
+    r.run(api, info, sz, id, cfg.timeout_ms, (m.as_ref(), default))
+}
+fn group_rule(id: ProductId, exp: bool) -> Option<String> {
+    if matches!(id.1, 0 | 65535) {
+        return None;
+    }
+    let key = engine::key(id);
+    if let Some(c) = engine::snapshot().configs.get(&key) {
+        return c
+            .wireless
+            .as_ref()
+            .is_some_and(|w| w.routes.iter().any(|r| r.group == Some(true)))
+            .then_some(key);
+    }
+    if !exp {
+        return None;
+    }
+    let name = discovery(id, Scope::Group)?;
+    (!super::matched(id.0, id.1)).then_some(name)
+}
+pub(super) fn family_candidate(vid: u16, pid: u16) -> bool {
+    group_rule(
+        (vid, pid),
+        super::safety::EXPERIMENTAL.load(std::sync::atomic::Ordering::Acquire),
+    )
+    .is_some()
+}
+type Collection<'a> = (&'a DeviceInfo, Sizes);
 fn family_device(
     api: &HidApi,
     id: ProductId,
     all: &mut [Collection<'_>],
 ) -> Option<(Device, bool)> {
-    let (vid, pid) = id;
-    let known = model(vid, pid);
-    let wired = known
-        .as_ref()
-        .map_or(vid == 0x3710 && pid >> 12 != 5, |m| m.wired);
-    let (v, p) = known.as_ref().map_or(id, |m| m.canonical);
-    let mut key = format!("mouse:{v:04X}:{p:04X}");
-    let keyboard = all
-        .iter()
-        .filter(|(c, _)| (c.usage_page(), c.usage()) == (1, 6))
-        .count();
-    let mouse = all
-        .iter()
-        .any(|(c, _)| (c.usage_page(), c.usage()) == (1, 2));
-    for compx in [false, true] {
-        if compx && !permits_compx(vid, pid) {
+    let key = group_rule(
+        id,
+        super::safety::EXPERIMENTAL.load(std::sync::atomic::Ordering::Acquire),
+    )?;
+    let cfg = engine::config(&key);
+    let known = model(id.0, id.1);
+    for r in &cfg.wireless.as_ref()?.routes {
+        if r.group != Some(true)
+            || r.exclude.as_ref().is_some_and(|p| p.contains(&id.1))
+            || r.sibling
+                .as_ref()
+                .is_some_and(|l| !all.iter().any(|(c, sz)| l.accepts_info(c, *sz)))
+        {
             continue;
         }
-        all.sort_by_key(|(c, _)| {
-            if compx {
-                (c.usage_page(), c.usage()) != (0xff02, 2)
-            } else {
-                c.usage() != 0
+        if let Some(priority) = &r.priority {
+            all.sort_by_key(|(c, sz)| !priority.accepts_info(c, *sz));
+        }
+        for &(info, sz) in all.iter() {
+            if !r.layouts.iter().any(|l| l.accepts_info(info, sz)) {
+                continue;
             }
-        });
-        for &(info, sizes) in all.iter() {
-            let usage = (info.usage_page(), info.usage());
-            let proto = driver(vid, pid, usage, sizes.2);
-            if compx {
-                if !compx_channel(id, (info, sizes), all) {
-                    continue;
+            let Some(mut s) = r.run(
+                api,
+                info,
+                sz,
+                &key,
+                cfg.timeout_ms,
+                (known.as_ref(), known.as_ref().map_or("", |m| &m.name)),
+            ) else {
+                continue;
+            };
+            if r.infer_kind == Some(true) {
+                let count = |u| {
+                    all.iter()
+                        .filter(|(c, _)| (c.usage_page(), c.usage()) == (1, u))
+                        .count()
+                };
+                if s.name.to_ascii_lowercase().contains("keyboard")
+                    || count(6) >= 2
+                    || count(2) == 0 && count(6) == 1
+                {
+                    s.kind = "keyboard".into()
                 }
-            } else if proto.is_none() {
-                continue;
             }
-            let Ok(d) = info.open_device(api) else {
-                continue;
-            };
-            let Some(mut s) = (if compx {
-                compx_status(&d, id)
-            } else {
-                core_status(&d, proto?, sizes.2, id, wired)
-            }) else {
-                continue;
-            };
-            let product = super::product(info, "");
-            let fallback = match vid {
-                0x33e4 => "G-Wolves wireless mouse",
-                0x3770 => "Hitscan Hyperlight",
-                0x37b0 | 0x373e => "LAMZU wireless mouse",
-                _ if !product.is_empty() => display_name(&product),
-                0x373b => "ATK wireless mouse",
-                _ => "Wireless mouse",
-            };
-            let name = if vid == 0x3710 {
-                paired_pulsar(&d, pid, s.connected && !s.asleep)
-            } else {
-                None
-            };
-            if let Some(model) = name {
-                key = format!("mouse:pulsar:{}", super::opaque(model.as_bytes()));
-            }
-            s.name = name
-                .or_else(|| known.as_ref().map(|m| m.name.as_str()))
-                .unwrap_or(fallback)
-                .into();
-            s.key = key;
-            s.kind = if id != (0x3554, 0xfb40)
-                && known.is_none()
-                && (s.name.to_ascii_lowercase().contains("keyboard")
-                    || keyboard >= 2
-                    || (!mouse && keyboard == 1))
-            {
-                "keyboard"
-            } else {
-                "mouse"
-            }
-            .into();
-            s.via = if wired { super::CABLE } else { super::WIRELESS }.into();
-            s.grace_sec = if wired && !compx { 60 } else { 1800 };
-            super::safety::detected(vid, pid);
-            return Some((s, compx));
+            super::safety::detected(id.0, id.1);
+            return Some((s, r.merge == Some(true)));
         }
     }
     None
@@ -564,106 +1005,93 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
     }
 }
 
-pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    let pid = info.product_id();
-    if family_candidate(info.vendor_id(), pid) {
-        return None;
-    }
-    let m = model(info.vendor_id(), pid)?;
-    let (input, output, feature) = lengths(info)?;
-    let open = || info.open_device(api).ok();
-    let id = (info.vendor_id(), pid);
-    let value = match (m.protocol, usage) {
-        (Compx, (0xFF02, 2)) if input >= 17 && output >= 17 => {
-            let d = open()?;
-            if !m.wired && !vgn::da_link(&d, 500).allows_battery() {
-                return None;
-            }
-            let w = super::engine::report(id, "Compx");
-            query(&d, &w.request, super::engine::timeout(id, 500), |r| {
-                w.decode(r)
-            })?
-        }
-        (Holtek, (0xFF10, 1)) if input >= 11 && (9..=128).contains(&feature) => {
-            let d = open()?;
-            let w = super::engine::report(id, "Holtek");
-            d.send_feature_report(&w.request).ok()?;
-            read_until(&d, super::engine::timeout(id, 700), |r| w.decode(r))?
-        }
-        (DriverCore, (0xFFFF, 0)) if feature == 65 => driver_core_for(&open()?, m.wired, id)?,
-
-        (Thunderobot, (0xFFA0, 2)) if input == 64 && output == 64 => {
-            let w = super::engine::report(id, "Thunderobot");
-            query(
-                &open()?,
-                &w.request,
-                super::engine::timeout(id, 1000),
-                |r| w.decode(r),
-            )?
-        }
-        _ => return None,
-    };
-    let (vid, rx) = m.canonical;
-    let mut device = value.device(
-        format!("mouse:{vid:04X}:{rx:04X}"),
-        &m.name,
-        "mouse",
-        m.wired,
-    );
-    if !m.wired && m.protocol == Thunderobot {
-        device.via = "NearLink".into();
-    }
-    Some(device)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn route(id: &str) -> Route {
+        engine::config(id).wireless.unwrap().routes.remove(0)
+    }
+    fn decode_core(id: &str, r: &[u8], wired: bool) -> Option<Device> {
+        let plan = route(id);
+        plan.decode(&engine::report_by_id(id, &plan.report)?, r, wired)
+    }
+    fn driver(v: u16, p: u16, u: ProductId, len: u16) -> Option<String> {
+        let id = engine::key((v, p));
+        route(&id).accepts(1, u, (0, 0, len)).then_some(id)
+    }
     #[test]
     fn glorious_distinguishes_wake_and_empty_battery() {
         let mut r = [0, 0xa0, 0, 2, 2, 0, 0x83, 0, 0];
-        let sleeping = decode_core(Core::Glorious, &r, false).unwrap();
+        let sleeping = decode_core("33E4:5419", &r, false).unwrap();
         assert!(sleeping.asleep);
         assert_eq!(sleeping.percent, -1);
         r[1] = 0xa1;
-        let cable = decode_core(Core::Glorious, &r, true).unwrap();
+        let cable = decode_core("33E4:5419", &r, true).unwrap();
         assert_eq!(cable.percent, 1);
         assert!(cable.charging);
         r[6] = 0x84;
-        assert!(decode_core(Core::Glorious, &r, true).is_none());
+        assert!(decode_core("33E4:5419", &r, true).is_none());
         assert_eq!(
             driver(0x258A, 0x2022, (0xff01, 1), 65),
-            Some(Core::Glorious)
+            Some("258A:2022".into())
         );
         assert_eq!(driver(0x36a7, 0xa874, (0xffff, 1), 65), None);
     }
     #[test]
     fn lamzu_accepts_both_offsets_and_preserves_offline() {
         let mut r = [0, 0xa1, 0, 2, 2, 0, 0x83, 1, 0, 0, 0];
-        assert!(!decode_core(Core::Lamzu, &r, false).unwrap().connected);
-        let cable = decode_core(Core::Lamzu, &r, true).unwrap();
+        assert!(!decode_core("373E:0016", &r, false).unwrap().connected);
+        let cable = decode_core("373E:0016", &r, true).unwrap();
         assert!(cable.connected && cable.charging);
         assert_eq!(cable.percent, -1);
         r[8] = 87;
         for data in [&r[..], &r[1..]] {
-            assert_eq!(decode_core(Core::Lamzu, data, false).unwrap().percent, 87);
+            assert_eq!(decode_core("373E:0016", data, false).unwrap().percent, 87);
         }
         r[1] = 0xa2;
-        assert!(decode_core(Core::Lamzu, &r, false).is_none());
+        assert!(decode_core("373E:0016", &r, false).is_none());
     }
     #[test]
     fn wlmouse_permits_vendor_usage_and_zero() {
-        assert_eq!(driver(0x36a7, 0xa883, (0xffff, 1), 129), Some(Core::Wl));
+        assert_eq!(
+            driver(0x36a7, 0xa883, (0xffff, 1), 129),
+            Some("36A7:A883".into())
+        );
         assert!(driver(0x36a7, 0xa883, (0xff00, 1), 65).is_none());
         let mut r = [0, 0xa2, 0, 2, 2, 0, 0x83, 0, 0];
-        assert_eq!(decode_core(Core::Wl, &r, false).unwrap().percent, 0);
+        assert_eq!(decode_core("36A7:A883", &r, false).unwrap().percent, 0);
         r[1] = 0xa0;
-        assert!(decode_core(Core::Wl, &r, false).unwrap().asleep);
+        assert!(decode_core("36A7:A883", &r, false).unwrap().asleep);
         r[3] = 4;
-        assert!(decode_core(Core::Wl, &r, false).is_none());
+        assert!(decode_core("36A7:A883", &r, false).is_none());
     }
     #[test]
     fn kysona_exclusions_and_model_ids() {
+        let permits_compx = |v, p| {
+            discovery((v, p), Scope::Group).is_some_and(|key| {
+                engine::config(&key)
+                    .wireless
+                    .unwrap()
+                    .routes
+                    .iter()
+                    .any(|r| {
+                        r.report == "Compx"
+                            && !r.exclude.as_ref().is_some_and(|ids| ids.contains(&p))
+                    })
+            })
+        };
+        let family_allowed = |v, p, e| group_rule((v, p), e).is_some();
+        let pair = route("3710:5406").pairing.unwrap();
+        let pulsar_name = |cid: u8, mid: u8| {
+            let mut r = [8, 16, 0, 0, 0, 2, cid, mid, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            r[16] = r[..16].iter().fold(85u8, |s, b| s.wrapping_sub(*b));
+            pair.frame.accepts(&r).then_some(())?;
+            pair.names
+                .get(&pair.frame.raw(&r)?.to_string())
+                .map(String::as_str)
+        };
+
         for id in [
             (0x35bb, 0xa009),
             (0x373b, 0x1154),
@@ -682,7 +1110,12 @@ mod tests {
         assert_eq!(pulsar_name(87, 147), Some("Pulsar X2 CrazyLight 2 Medium"));
         assert!(pulsar_name(86, 77).is_none());
         assert!(pulsar_name(87, 0).is_none());
-        assert_eq!(display_name("Kysona Wireless Receiver"), "Kysona");
+        assert!(
+            route("3554:FB40")
+                .trim_suffix
+                .unwrap()
+                .contains(&" Wireless Receiver".into())
+        );
     }
     #[test]
     fn sleeping_kysona_is_held_until_a_live_device_replaces_it() {
@@ -767,5 +1200,121 @@ mod tests {
             [8, 0x85, 0x72, 2, 0, 1, 15, 1]
         );
         assert_eq!(bit_request(8, true, true), [8, 0x7D, 0x72, 2, 0, 0, 8, 1]);
+    }
+
+    #[test]
+    fn edits_move_level_without_an_old_byte_veto() {
+        for (id, mut bytes) in [
+            ("33E4:5419", vec![0, 161, 0, 2, 2, 0, 131, 1, 255, 72, 0]),
+            ("373E:0016", vec![0, 161, 0, 2, 2, 0, 131, 1, 255, 72, 0]),
+            ("36A7:A883", vec![0, 161, 0, 2, 2, 0, 131, 1, 255, 72, 0]),
+        ] {
+            let r = route(id);
+            let mut w = engine::report_by_id(id, &r.report).unwrap();
+            assert!(r.decode(&w, &bytes, false).is_none_or(|d| d.percent < 0));
+            let mut frame = serde_json::to_value(&w.frames[0]).unwrap();
+            frame["length"] = 9.into();
+            frame["percent"] = 8.into();
+            w.frames[0] = serde_json::from_value(frame).unwrap();
+            assert_eq!(r.decode(&w, &bytes, false).unwrap().percent, 72);
+            bytes[9] = 58;
+            assert_eq!(r.decode(&w, &bytes, false).unwrap().percent, 58);
+        }
+    }
+    #[test]
+    fn wireless_files_keep_local_references_and_guard_discovery() {
+        for (id, cfg) in &engine::BASE.configs {
+            let Some(w) = cfg.wireless.as_ref() else {
+                continue;
+            };
+            let copy: Wireless = serde_json::from_slice(&serde_json::to_vec(w).unwrap()).unwrap();
+            assert!(copy.valid() && copy.compatible(w), "{id}");
+            for name in copy.references() {
+                assert!(engine::BASE.wire(id, name).is_some(), "{id}/{name}");
+            }
+        }
+        let base = engine::BASE.configs["auto:compx"]
+            .wireless
+            .as_ref()
+            .unwrap();
+        let mut broadened = base.clone();
+        broadened
+            .discovery
+            .as_mut()
+            .unwrap()
+            .excluded_products
+            .clear();
+        assert!(!broadened.compatible(base));
+        let base = engine::BASE.configs["3554:FB40"].wireless.as_ref().unwrap();
+        let mut broadened = base.clone();
+        broadened.routes[0].sibling = None;
+        assert!(!broadened.compatible(base));
+    }
+    #[test]
+    fn status_without_percent_is_not_empty() {
+        let plan = route("3554:FB40");
+        let mut r = [8, 4, 0, 0, 0, 2, 255, 1, 15, 160, 0, 0, 0, 0, 0, 0, 0];
+        r[16] = r[..16].iter().fold(85u8, |s, b| s.wrapping_sub(*b));
+        let w = engine::report_by_id("3554:FB40", &plan.report).unwrap();
+        let d = plan.decode(&w, &r, false).unwrap();
+        assert_eq!((d.percent, d.millivolts, d.charging), (-1, 4000, true));
+        assert!(plan.accepts(1, (0xff02, 2), (17, 17, 0)));
+        assert!(plan.sibling.unwrap().accepts(1, (0xff04, 2), (0, 0, 8)));
+    }
+}
+
+// Narrow smoke tests for the two receiver layouts used during migration.
+// Neither test starts the scheduler, persists a profile or touches history.
+#[cfg(test)]
+mod attached_receivers {
+    use super::*;
+    #[test]
+    #[ignore = "USB descriptor inspection only, no report requests"]
+    fn descriptors() {
+        println!("{}", crate::hid::dump());
+    }
+    #[test]
+    #[ignore = "Windows battery inventory and cached Bluetooth service levels"]
+    fn windows_inventory() {
+        println!("{}", crate::windows_devices::dump());
+    }
+    #[test]
+    #[ignore = "One normal keyboard and mouse poll on the reviewed receiver collections"]
+    fn read_status() {
+        let api = HidApi::new().unwrap();
+        for (id, usage, size, kind) in [
+            ((0x3434, 0xd030), (0xff60, 0x61), 33, "keyboard"),
+            ((0x3554, 0xfb56), (0xff02, 2), 17, "mouse"),
+        ] {
+            let inputs: Vec<_> = api
+                .device_list()
+                .filter(|info| {
+                    (info.vendor_id(), info.product_id()) == id
+                        && (info.usage_page(), info.usage()) == usage
+                        && matches!(info.bus_type(), hidapi::BusType::Usb)
+                        && !crate::hid::blocked(info)
+                        && lengths(info).is_some_and(|(i, o, _)| i == size && o == size)
+                })
+                .collect();
+            assert_eq!(inputs.len(), 1, "expected one {kind} status collection");
+            let start = std::time::Instant::now();
+            let row = crate::hid::single(&api, inputs[0]).expect("status response");
+            println!(
+                "{} {:04X}:{:04X} {} {} connected={} live={} raw={} mV={} charging={} elapsed={:?}",
+                engine::key(id),
+                usage.0,
+                usage.1,
+                row.name,
+                row.via,
+                row.connected,
+                row.live(),
+                row.percent,
+                row.millivolts,
+                row.charging,
+                start.elapsed()
+            );
+            assert_eq!(row.kind, kind);
+            assert!(row.live());
+        }
     }
 }

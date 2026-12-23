@@ -8,9 +8,103 @@
   "product": "A8A5:2255",
   "config": {
     "reports": [
-      "Tjx"
+      "Tjx",
+      "Extended",
+      "Standard"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Extended",
+          "layouts": [
+            {
+              "page": 65281,
+              "usage": 16,
+              "sizes": [
+                [0,65,65],
+                [1,65,65]
+              ],
+              "interface": 2
+            }
+          ],
+          "key": "hid",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "name": "Wireless mouse",
+          "productName": true,
+          "zero": "offline",
+          "timeouts": [700],
+          "stripZero": true,
+          "names": {
+            "exact": "mchose g7"
+          }
+        },
+        {
+          "report": "Standard",
+          "layouts": [
+            {
+              "page": 65281,
+              "usage": 16,
+              "sizes": [
+                [0,65,65535],
+                [1,65,65535]
+              ]
+            }
+          ],
+          "key": "hid",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "name": "Wireless mouse",
+          "productName": true,
+          "zero": "offline",
+          "timeouts": [700,700],
+          "names": {
+            "contains": [
+              "ajazz",
+              "aj139",
+              "mouse"
+            ]
+          },
+          "alternate": [0,85,48,165,11,46,1,1]
+        },
+        {
+          "report": "Tjx",
+          "layouts": [
+            {
+              "page": 65281,
+              "usage": 16,
+              "sizes": [
+                [0,8,65535],
+                [1,5,65535]
+              ]
+            }
+          ],
+          "key": "vgn:A8A5:2255:tjx",
+          "kind": "keyboard",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900],
+          "names": {
+            "contains": [
+              "vgn",
+              "n87",
+              "keyboard"
+            ]
+          }
+        }
+      ]
+    }
   },
   "templates": {
     "Tjx": {
@@ -18,41 +112,61 @@
       "frames": [
         {
           "charging": [
-            [
-              9,
-              1
-            ]
+            [9,1]
           ],
           "length": 10,
           "mask": 255,
           "percent": 8,
           "when": [
-            [
-              0,
-              240
-            ],
-            [
-              1,
-              48
-            ],
-            [
-              2,
-              2
-            ],
-            [
-              4,
-              2,
-              254
-            ]
+            [0,240],
+            [1,48],
+            [2,2],
+            [4,2,254]
           ]
         }
       ],
-      "request": [
-        240,
-        48,
-        2,
-        0,
-        2
+      "request": [240,48,2,0,2]
+    },
+    "Extended": {
+      "collection": "FF01:0010",
+      "request": [0,85,48,165,11,46,1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      "frames": [
+        {
+          "length": 10,
+          "percent": 8,
+          "mask": 255,
+          "when": [
+            [0,170],
+            [1,48],
+            [2,165],
+            [4,10],
+            [5,1],
+            [6,1],
+            [7,1],
+            [9,0,1]
+          ],
+          "charging": [
+            [9,1,255]
+          ]
+        }
+      ]
+    },
+    "Standard": {
+      "collection": "FF01:0010",
+      "request": [0,85,48,165,46,46],
+      "frames": [
+        {
+          "length": 10,
+          "percent": 8,
+          "mask": 255,
+          "when": [
+            [0,170],
+            [1,48]
+          ],
+          "charging": [
+            [9,1,255]
+          ]
+        }
       ]
     }
   }

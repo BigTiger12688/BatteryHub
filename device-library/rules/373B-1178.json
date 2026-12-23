@@ -11,43 +11,46 @@
     "reports": [
       "Holtek"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Holtek",
+          "layouts": [
+            {
+              "page": 65296,
+              "usage": 1,
+              "sizes": [
+                [0,11,65535],
+                [2,9,128]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "featureSend": true,
+          "timeouts": [700]
+        }
+      ]
+    }
   },
   "templates": {
     "Holtek": {
       "collection": "FF10:0001",
-      "request": [
-        0,
-        130
-      ],
+      "request": [0,130],
       "frames": [
         {
           "length": 10,
           "percent": 8,
           "when": [
-            [
-              0,
-              130
-            ],
-            [
-              9,
-              1,
-              255
-            ],
-            [
-              8,
-              1,
-              127,
-              127
-            ]
+            [0,130],
+            [9,1,255],
+            [8,1,127,127]
           ],
           "charging": [
-            [
-              8,
-              128,
-              128,
-              128
-            ]
+            [8,128,128,128]
           ],
           "mask": 127
         }

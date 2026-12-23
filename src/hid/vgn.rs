@@ -1,9 +1,8 @@
-//! The 108 VHUB 4.0.11 product IDs and report layouts in upstream
-//! vgn_table.inc and vgn_protocol.cpp. No generic vendor probes.
-
-use super::{Device, DeviceInfo, HidDevice, Reading, query};
+//! Immutable per-product routes, including optional radio link confirmation.
+use super::{Device, HidDevice, query};
+#[cfg(test)]
+use super::{Reading, engine};
 use std::{thread, time::Duration};
-
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, PartialOrd, Ord,
 )]
@@ -21,58 +20,69 @@ pub(super) enum Family {
     Rongyuan,
 }
 
+#[cfg(test)]
 use Family::*;
 
+#[cfg(test)]
 pub(super) struct Model {
-    pub family: Family,
+    id: String,
     name: String,
+    #[cfg(test)]
+    pub family: Family,
+    #[cfg(test)]
     receiver: bool,
 }
-
+#[cfg(test)]
 pub(super) fn model(vid: u16, pid: u16) -> Option<Model> {
     let binding = super::models::lookup(vid, pid)?;
-    let super::models::Driver::Vgn { family, receiver } = binding.driver else {
+    let super::models::Driver::Vgn {
+        family: _family,
+        receiver: _receiver,
+    } = binding.driver
+    else {
         return None;
     };
     Some(Model {
+        id: binding.product.clone(),
         name: binding.name.clone(),
-        family,
-        receiver,
+        #[cfg(test)]
+        family: _family,
+        #[cfg(test)]
+        receiver: _receiver,
     })
 }
-
-pub(super) fn da_request(command: u8) -> [u8; 17] {
-    let mut report = [0u8; 17];
-    report[0] = 8;
-    report[1] = command;
-    report[16] = 0x55u8.wrapping_sub(8).wrapping_sub(command);
-    report
-}
-
-fn sum(frame: &[u8]) -> u8 {
-    frame.iter().copied().fold(0, u8::wrapping_add)
-}
-
-pub(super) fn valid_da_reply(r: &[u8], command: u8) -> bool {
-    r.len() >= 17 && r.starts_with(&[8, command, 0]) && sum(&r[..17]) == 0x55
-}
-
-pub(super) fn online(r: &[u8]) -> Option<bool> {
-    if !valid_da_reply(r, 3) || r[5] == 0 || r[6] > 1 {
-        return None;
+#[cfg(test)]
+impl Model {
+    #[cfg(test)]
+    pub(super) fn supports(&self, iface: i32, usage: (u16, u16), sz: (u16, u16, u16)) -> bool {
+        engine::config(&self.id)
+            .wireless
+            .is_some_and(|w| w.routes.iter().any(|r| r.accepts(iface, usage, sz)))
     }
-    Some(r[6] != 0)
 }
-
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Link {
+    pub request: Vec<u8>,
+    frame: super::models::Frame,
+    online: u8,
+    timeout: u16,
+    delays: Vec<u16>,
+    retry_timeout: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    emit_status: Option<bool>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum DaLink {
+pub(super) enum LinkState {
     Online,
     Offline,
     NoReply,
     Unconfirmed,
 }
 
-impl DaLink {
+impl LinkState {
     // Some receivers never implement the optional link command. Once a
     // negative reply arrives, don't trust a potentially cached battery.
     pub(super) fn allows_battery(self) -> bool {
@@ -80,94 +90,118 @@ impl DaLink {
     }
 }
 
-fn confirm_link(mut probe: impl FnMut(u64) -> Option<bool>) -> DaLink {
-    match probe(0) {
-        Some(true) => return DaLink::Online,
-        None => return DaLink::NoReply,
-        Some(false) => {}
+impl Link {
+    pub fn valid(&self) -> bool {
+        (1..=1024).contains(&self.request.len())
+            && self.frame.valid()
+            && self.delays.len() <= 4
+            && self.delays.iter().all(|&n| n <= 2000)
+            && (1..=3000).contains(&self.timeout)
+            && (1..=1000).contains(&self.retry_timeout)
     }
-    // The first status after waking can still describe the sleeping radio.
-    // Recheck within this poll instead of waiting for the next minute.
-    let mut confirmed = false;
-    for delay in [120, 320] {
-        match probe(delay) {
-            Some(true) => return DaLink::Online,
-            Some(false) => confirmed = true,
-            None => {}
+    pub fn online(&self, r: &[u8]) -> Option<bool> {
+        self.frame.accepts(r).then_some(())?;
+        Some(self.frame.raw(r)? == self.online)
+    }
+    pub fn probe(&self, d: &HidDevice) -> LinkState {
+        self.confirm(|delay| {
+            if delay > 0 {
+                thread::sleep(Duration::from_millis(delay))
+            }
+            let timeout = if delay == 0 {
+                self.timeout
+            } else {
+                self.retry_timeout
+            };
+            query(d, &self.request, timeout.into(), |r| self.online(r))
+        })
+    }
+    pub fn status(&self, link: LinkState) -> Option<Device> {
+        (self.emit_status != Some(false) && link != LinkState::NoReply).then(|| Device {
+            connected: link != LinkState::Offline,
+            radio_silent: link == LinkState::Offline,
+            asleep: link == LinkState::Unconfirmed,
+            detail: if link == LinkState::Offline {
+                self.offline_detail.clone().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            ..Device::default()
+        })
+    }
+    fn confirm(&self, mut probe: impl FnMut(u64) -> Option<bool>) -> LinkState {
+        match probe(0) {
+            Some(true) => return LinkState::Online,
+            None => return LinkState::NoReply,
+            Some(false) => {}
         }
-    }
-    if confirmed {
-        DaLink::Offline
-    } else {
-        DaLink::Unconfirmed
-    }
-}
-
-pub(super) fn da_link(d: &HidDevice, timeout_ms: u64) -> DaLink {
-    confirm_link(|delay| {
-        if delay > 0 {
-            thread::sleep(Duration::from_millis(delay));
+        // The first status after waking can still describe the sleeping radio.
+        // Recheck within this poll instead of waiting for the next minute.
+        let mut confirmed = false;
+        for &delay in &self.delays {
+            match probe(delay.into()) {
+                Some(true) => return LinkState::Online,
+                Some(false) => confirmed = true,
+                None => {}
+            }
         }
-        let timeout = if delay == 0 {
-            timeout_ms
+        if confirmed {
+            LinkState::Offline
         } else {
-            timeout_ms.min(250)
-        };
-        query(d, &da_request(3), timeout, online)
-    })
+            LinkState::Unconfirmed
+        }
+    }
 }
-
+#[cfg(test)]
+fn link() -> Link {
+    engine::config("3554:FB56").wireless.unwrap().routes[0]
+        .link
+        .clone()
+        .unwrap()
+}
+#[cfg(test)]
+fn confirm_link(p: impl FnMut(u64) -> Option<bool>) -> LinkState {
+    link().confirm(p)
+}
+#[cfg(test)]
+fn online(r: &[u8]) -> Option<bool> {
+    link().online(r)
+}
+#[cfg(test)]
+pub(super) fn da_request(command: u8) -> [u8; 17] {
+    let bytes = if command == 3 {
+        link().request
+    } else {
+        engine::report((0x3554, 0xfb56), "Da").request
+    };
+    bytes.try_into().unwrap()
+}
+#[cfg(test)]
+fn sum(frame: &[u8]) -> u8 {
+    frame.iter().copied().fold(0, u8::wrapping_add)
+}
+#[cfg(test)]
 fn da_receiver(
     key: String,
     name: &str,
-    link: DaLink,
+    s: LinkState,
     battery: impl FnOnce() -> Option<Reading>,
 ) -> Option<Device> {
-    if link.allows_battery() {
-        if let Some(reading) = battery() {
-            return Some(reading.device(key, name, "mouse", false));
-        }
-        if link == DaLink::NoReply {
-            return None;
-        }
+    if s.allows_battery()
+        && let Some(r) = battery()
+    {
+        return Some(r.device(key, name, "mouse", false));
     }
-    // A positive link with a missed level is still connected. Let the
-    // monitor attach a timestamped last reading without recording it again.
     Some(Device {
         key,
         name: name.into(),
         kind: "mouse".into(),
         via: super::WIRELESS.into(),
-        connected: link != DaLink::Offline,
-        radio_silent: link == DaLink::Offline,
-        asleep: link == DaLink::Unconfirmed,
-        detail: if link == DaLink::Offline {
-            "接收器在线，未连接到鼠标。设备可能已休眠。".into()
-        } else {
-            String::new()
-        },
-        ..Device::default()
+        ..link().status(s)?
     })
 }
-
+#[cfg(test)]
 impl Family {
-    pub(super) fn kind(self) -> &'static str {
-        match self {
-            Tjx | Weisheng | Beiying | BeiyingFeature(_) | Rongyuan | ByKeyboard => "keyboard",
-            _ => "mouse",
-        }
-    }
-
-    pub fn supports(self, input: u16, output: u16, feature: u16) -> bool {
-        if self == Rongyuan {
-            return feature == 65;
-        }
-        if matches!(self, BeiyingFeature(_)) {
-            return (10..=1024).contains(&feature);
-        }
-        input >= 8 && output as usize >= self.request().len()
-    }
-
     pub fn template(self) -> String {
         match self {
             BeiyingFeature(i) => format!("Feature{i}"),
@@ -186,124 +220,42 @@ impl Family {
     }
 }
 
-impl Model {
-    fn feature(&self, d: &HidDevice, wire: &super::models::Wire, size: u16) -> Option<Reading> {
-        let req = &wire.request;
-        let mut buf = vec![0; usize::from(size)];
-        let mut receive = || {
-            d.send_feature_report(req).ok()?;
-            for i in 0..3 {
-                thread::sleep(Duration::from_millis(if i == 0 { 100 } else { 60 }));
-                buf.fill(0);
-                buf[0] = req[0];
-                let n = d.get_feature_report(&mut buf).ok()?;
-                let got = buf.get(..n)?;
-                // Some firmware echoes the GET instead of providing fresh data.
-                if got.starts_with(&req[..req.len().min(n)]) {
-                    continue;
-                }
-                if let Some(r) = wire.decode(got) {
-                    return Some(r);
-                }
-            }
-            None
-        };
-        if let Some(r) = receive() {
-            return Some(r);
-        }
-        if self.family != Rongyuan {
-            return receive();
-        }
-        // Neon75 queues its response. Read status (F7), then consume the
-        // queued device payload (FC) so the next scan gets a fresh reply.
-        let queue = |op: u8| {
-            let mut b = [0; 65];
-            b[1] = op;
-            b[8] = !op;
-            b
-        };
-        d.send_feature_report(&queue(0xf7)).ok()?;
-        thread::sleep(Duration::from_millis(150));
-        buf.fill(0);
-        let n = d.get_feature_report(&mut buf).ok()?;
-        if n < 3 || buf[0] != 0 {
-            return None;
-        }
-        let _ = d.send_feature_report(&queue(0xfc));
-        thread::sleep(Duration::from_millis(30));
-        if buf[1..n].iter().all(|v| *v == 0) {
-            return None;
-        }
-        Reading::new(buf[2], false)
-    }
-    pub fn poll(&self, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
-        let f = self.family;
-        let id = (info.vendor_id(), info.product_id());
-        let wire = super::engine::report(id, &f.template());
-        let name = super::product(info, &self.name);
-        let display_name = if name.contains("Dragonfly") && !name.contains("Receiver") {
-            name.as_str()
-        } else {
-            self.name.as_str()
-        };
-        let key = format!(
-            "vgn:{:04X}:{:04X}:{}",
-            info.vendor_id(),
-            info.product_id(),
-            if matches!(f, BeiyingFeature(_)) {
-                "beiying".into()
-            } else {
-                format!("{f:?}").to_ascii_lowercase()
-            }
-        );
-        let battery = || {
-            if matches!(f, Rongyuan | BeiyingFeature(_)) {
-                self.feature(d, &wire, super::lengths(info)?.2)
-            } else {
-                query(d, &wire.request, super::engine::timeout(id, 1000), |r| {
-                    wire.decode(r)
-                })
-                .or_else(|| {
-                    query(d, &wire.request, super::engine::timeout(id, 900), |r| {
-                        wire.decode(r)
-                    })
-                })
-            }
-        };
-        if self.receiver && f == Da {
-            return da_receiver(key, display_name, da_link(d, 350), battery);
-        }
-        let reading = battery()?;
-        let mut s = reading.device(key, display_name, f.kind(), false);
-        if !self.receiver {
-            s.via = if reading.charging && matches!(f, King | LdMs | Yongjiaxin) {
-                super::CABLE
-            } else {
-                "USB"
-            }
-            .into();
-        }
-        Some(s)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_confirmation_delays_and_link_values_are_used() {
+        let mut plan = link();
+        let frame = [8, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 73];
+        assert_eq!(plan.online(&frame), Some(false));
+        plan.online = 0;
+        assert_eq!(plan.online(&frame), Some(true));
+        plan.delays = vec![41, 64];
+        let mut delays = Vec::new();
+        assert_eq!(
+            plan.confirm(|ms| {
+                delays.push(ms);
+                Some(ms == 64)
+            }),
+            LinkState::Online
+        );
+        assert_eq!(delays, [0, 41, 64]);
+    }
 
     #[test]
     fn da_link_rechecks_only_negative_reports_and_never_counts_timeouts() {
         let up = Some(true);
         let down = Some(false);
         for (replies, expected) in [
-            (vec![up], DaLink::Online),
-            (vec![None], DaLink::NoReply),
-            (vec![down, up], DaLink::Online),
-            (vec![down, down, up], DaLink::Online),
-            (vec![down, None, up], DaLink::Online),
-            (vec![down, None, None], DaLink::Unconfirmed),
-            (vec![down, None, down], DaLink::Offline),
-            (vec![down, down, down], DaLink::Offline),
+            (vec![up], LinkState::Online),
+            (vec![None], LinkState::NoReply),
+            (vec![down, up], LinkState::Online),
+            (vec![down, down, up], LinkState::Online),
+            (vec![down, None, up], LinkState::Online),
+            (vec![down, None, None], LinkState::Unconfirmed),
+            (vec![down, None, down], LinkState::Offline),
+            (vec![down, down, down], LinkState::Offline),
         ] {
             let mut script = replies.into_iter();
             let mut elapsed = 0;
@@ -333,9 +285,13 @@ mod tests {
         monitor.accept(vec![read(recovered, Some(55)).unwrap()], now);
         assert!(monitor.devices[0].live());
         assert_eq!(monitor.tray_reading().0, Some(55));
-        for (i, link) in [DaLink::Online, DaLink::Unconfirmed, DaLink::Offline]
-            .into_iter()
-            .enumerate()
+        for (i, link) in [
+            LinkState::Online,
+            LinkState::Unconfirmed,
+            LinkState::Offline,
+        ]
+        .into_iter()
+        .enumerate()
         {
             let t = now + (i as i64 + 1) * 60;
             assert!(
@@ -344,11 +300,11 @@ mod tests {
                     .is_empty()
             );
             let row = &monitor.devices[0];
-            assert_eq!(row.connected, link != DaLink::Offline);
+            assert_eq!(row.connected, link != LinkState::Offline);
             assert!(!row.asleep);
             assert_eq!(
                 monitor.needs_confirmation(crate::monitor::Feed::Standard),
-                link == DaLink::Unconfirmed
+                link == LinkState::Unconfirmed
             );
             assert_eq!(row.percent, 55);
             assert_eq!(row.cached_at, Some(now));
@@ -356,9 +312,9 @@ mod tests {
             assert_eq!(monitor.tray_reading().0, None);
             assert_eq!(monitor.history.summary(row, t, 1).count, 1);
         }
-        assert!(read(DaLink::NoReply, None).is_none());
-        assert!(read(DaLink::NoReply, Some(0)).unwrap().live());
-        monitor.accept(vec![read(DaLink::Online, Some(54)).unwrap()], now + 240);
+        assert!(read(LinkState::NoReply, None).is_none());
+        assert!(read(LinkState::NoReply, Some(0)).unwrap().live());
+        monitor.accept(vec![read(LinkState::Online, Some(54)).unwrap()], now + 240);
         assert_eq!(monitor.tray_reading().0, Some(54));
     }
 
@@ -426,8 +382,8 @@ mod tests {
         let m = model(0x3554, 0xFB56).unwrap();
         assert_eq!(m.name, "VGN F2 Master");
         assert_eq!(m.family.usage(), (0xFF02, 2));
-        assert!(m.family.supports(17, 17, 0));
-        assert!(!m.family.supports(17, 8, 0));
+        assert!(m.supports(1, m.family.usage(), (17, 17, 0)));
+        assert!(!m.supports(1, m.family.usage(), (17, 8, 0)));
         assert_eq!(
             m.family.request(),
             [8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49]

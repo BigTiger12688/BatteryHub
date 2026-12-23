@@ -10,47 +10,93 @@
         "name": "DAREU",
         "kind": "mouse",
         "page": 12,
-        "usages": [1],
+        "usages": [
+          1
+        ],
         "steps": [
           {
             "op": "slots",
-            "request": [10,0,6,0,160],
+            "request": [
+              10,
+              0,
+              6,
+              0,
+              160
+            ],
             "min": 10,
             "timeout": 700,
             "accept": [
-              [0,1,2,2,15]
+              [
+                0,
+                1,
+                2,
+                2,
+                15
+              ]
             ],
             "delay": 30,
             "attempts": 1,
             "reads": 15,
             "echo": [
-              [3,3,2]
+              [
+                3,
+                3,
+                2
+              ]
             ]
           },
           {
             "op": "slots",
-            "request": [10,0,4,7,128],
+            "request": [
+              10,
+              0,
+              4,
+              7,
+              128
+            ],
             "min": 10,
             "timeout": 700,
             "accept": [
-              [0,1,2,2,15]
+              [
+                0,
+                1,
+                2,
+                2,
+                15
+              ]
             ],
             "delay": 30,
             "attempts": 1,
             "reads": 15,
             "echo": [
-              [3,3,2]
+              [
+                3,
+                3,
+                2
+              ]
             ]
           }
         ],
         "fields": [
           {
-            "from": [1,8],
+            "from": [
+              1,
+              8
+            ],
             "scale": 100,
             "divide": 100,
-            "divisor": [1,9],
+            "divisor": [
+              1,
+              9
+            ],
             "charging": [
-              [1,7,1,1,255]
+              [
+                1,
+                7,
+                1,
+                1,
+                255
+              ]
             ]
           }
         ],
@@ -70,11 +116,28 @@
             ]
           ],
           "label": "DAREU",
-          "scan": [7,8,3,5,1,4],
-          "prefer": 70
+          "scan": [
+            7,
+            8,
+            3,
+            5,
+            1,
+            4
+          ],
+          "prefer": 70,
+          "scanStep": 0,
+          "rowFields": [
+            0,
+            1,
+            2
+          ]
         },
         "sizes": [
-          [2,65,65]
+          [
+            2,
+            65,
+            65
+          ]
         ]
       }
     ]

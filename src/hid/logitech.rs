@@ -1,35 +1,320 @@
-//! Logitech HID++ 1.0 and 2.0. A single physical receiver can expose the
-//! short and long endpoints separately and relay replies through either.
-
-use super::{Device, DeviceInfo, HidApi, HidDevice, lengths, opaque, product};
+//! Indexed command sessions. A physical receiver can expose several
+//! endpoints and relay replies through any one of them.
+use super::{
+    Device, DeviceInfo, HidApi, HidDevice, engine, lengths, opaque, product,
+    vendor::{Radio, text},
+};
 use hidapi::BusType;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, atomic::Ordering, mpsc::Sender},
     time::{Duration, Instant},
 };
+type Product = (u16, u16);
 
-const SW: u8 = 0x0D;
-const PING: [u8; 3] = [0, 0, 0x5A];
-
-pub(super) fn known(pid: u16) -> bool {
-    super::models::lookup(0x046D, pid).is_some_and(|b| b.driver == super::models::Driver::Logitech)
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Endpoint {
+    report: u8,
+    length: u16,
+    usages: Vec<[u16; 2]>,
+    exclude: Vec<u8>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Indexed {
+    key: String,
+    endpoints: Vec<Endpoint>,
+    read_ms: u16,
+    min_reply: u8,
+    // Offsets of slot, index, function and payload, following the report ID.
+    header: [u8; 4],
+    errors: Vec<u8>,
+    error_fields: [u8; 3],
+    direct: u8,
+    slots: Vec<u8>,
+    fixed_slots: bool,
+    retry_ping: bool,
+    receiver_name: String,
+    receiver_range: [u16; 2],
+    assume_direct: bool,
+    ping: Vec<u8>,
+    direct_ms: u16,
+    ping_ms: u16,
+    version_offset: u8,
+    min_version: u8,
+    register_error: u8,
+    lookup: [u8; 2],
+    index_offset: u8,
+    index_range: [u8; 2],
+    function_shift: u8,
+    function_flags: u8,
+    call_ms: u16,
+    unit_feature: [u8; 2],
+    unit_function: u8,
+    unit_bytes: [u8; 2],
+    unit_key: String,
+    info_feature: [u8; 2],
+    kind_function: u8,
+    kind_offset: u8,
+    kinds: Vec<(u8, String)>,
+    name_length_function: u8,
+    name_length_offset: u8,
+    name_chunk_function: u8,
+    max_name: u8,
+    prefix: String,
+    receiver_device: String,
+    kind: String,
+    page_kinds: Vec<(u16, String)>,
+    wired_grace_sec: u32,
+    wireless_grace_sec: u32,
+    discovery_retry_sec: u16,
+    millivolts: [i32; 2],
+    calibrated_prefix: Vec<u8>,
+    curve: Vec<[i32; 2]>,
+    calibrated_curve: Vec<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) event: Option<super::events::Notification>,
+}
+#[derive(Debug, PartialEq)]
+enum Reply {
+    Data(Vec<u8>),
+    Error(u8),
 }
 
-// Unknown Logitech products may only use the HID++ collections when the
-// user has explicitly opted into experimental discovery. Never try an OEM
-// protocol or a second vendor-specific driver on these dongles.
-pub(super) fn eligible(c: &DeviceInfo) -> bool {
-    if c.vendor_id() != 0x046D || super::blocked(c) {
-        return false;
+impl Indexed {
+    pub(super) fn valid(&self) -> bool {
+        let [slot, index, op, start] = self.header;
+        let curve = |c: &[[i32; 2]]| {
+            (2..=128).contains(&c.len())
+                && c.iter()
+                    .all(|&[v, p]| (0..=20000).contains(&v) && (0..=100).contains(&p))
+                && c.windows(2)
+                    .all(|w| w[0][0] > w[1][0] && w[0][1] >= w[1][1])
+        };
+        (1..=8).contains(&self.endpoints.len())
+            && self.endpoints.iter().all(|e| {
+                (u16::from(self.min_reply)..=1024).contains(&e.length)
+                    && (1..=16).contains(&e.usages.len())
+                    && e.usages.iter().all(|u| u[0] >= 0xff00)
+                    && e.exclude.len() <= 32
+                    && usize::from(start) + self.ping.len().saturating_sub(2).max(self.lookup.len())
+                        <= usize::from(e.length)
+            })
+            && [slot, index, op].iter().all(|&v| v > 0 && v < start)
+            && slot != index
+            && index != op
+            && op != slot
+            && start < self.min_reply
+            && self.error_fields.iter().all(|&v| v < self.min_reply)
+            && self.errors.len() <= 16
+            && (1..=16).contains(&self.slots.len())
+            && (2..=64).contains(&self.ping.len())
+            && [self.read_ms, self.direct_ms, self.ping_ms, self.call_ms]
+                .iter()
+                .all(|t| (1..=5000).contains(t))
+            && self.index_range[0] <= self.index_range[1]
+            && self.receiver_range[0] <= self.receiver_range[1]
+            && self.function_shift < 8
+            && self.unit_bytes[0] < self.unit_bytes[1]
+            && [
+                self.unit_function,
+                self.kind_function,
+                self.name_length_function,
+                self.name_chunk_function,
+            ]
+            .iter()
+            .all(|&f| self.operation(f).is_some())
+            && self.endpoints.iter().any(|e| {
+                let room = e.length.saturating_sub(u16::from(start));
+                room >= u16::from(self.unit_bytes[1])
+                    && [
+                        self.index_offset,
+                        self.kind_offset,
+                        self.name_length_offset,
+                        self.version_offset,
+                    ]
+                    .iter()
+                    .all(|&i| u16::from(i) < room)
+            })
+            && (1..=128).contains(&self.max_name)
+            && [
+                &self.key,
+                &self.prefix,
+                &self.receiver_name,
+                &self.receiver_device,
+                &self.kind,
+                &self.unit_key,
+            ]
+            .into_iter()
+            .all(|s| text(s))
+            && self.kinds.len() <= 256
+            && self.kinds.iter().all(|(_, s)| text(s))
+            && self.page_kinds.len() <= 64
+            && self.page_kinds.iter().all(|(_, s)| text(s))
+            && self.wired_grace_sec <= 86400
+            && self.wireless_grace_sec <= 86400
+            && (1..=3600).contains(&self.discovery_retry_sec)
+            && self.millivolts[0] > 0
+            && self.millivolts[0] < self.millivolts[1]
+            && self.millivolts[1] <= 20000
+            && self.calibrated_prefix.len() <= 32
+            && curve(&self.curve)
+            && curve(&self.calibrated_curve)
+            && self.event.as_ref().is_none_or(|e| e.valid())
     }
-    let pid = c.product_id();
-    known(pid)
-        || (!matches!(pid, 0 | 0xFFFF)
-            && super::safety::EXPERIMENTAL.load(Ordering::Acquire)
-            && !super::matched(0x046D, pid))
+    pub(super) fn compatible(&self, b: &Self) -> bool {
+        self.endpoints.len() == b.endpoints.len()
+            && self.endpoints.iter().zip(&b.endpoints).all(|(e, base)| {
+                e.report == base.report && e.length == base.length && e.usages == base.usages
+            })
+            && self
+                .event
+                .as_ref()
+                .is_none_or(|e| b.event.as_ref().is_some_and(|v| e.compatible(v)))
+    }
+    fn parse(&self, r: &[u8], slot: u8, feature: u8, op: u8) -> Option<Reply> {
+        let [s, i, o, p] = self.header.map(usize::from);
+        let [fi, fo, err] = self.error_fields.map(usize::from);
+        if r.len() < usize::from(self.min_reply)
+            || !self.endpoints.iter().any(|e| e.report == r[0])
+            || r[s] != slot
+        {
+            return None;
+        }
+        if r[i] == feature && r[o] == op {
+            Some(Reply::Data(r[p..].to_vec()))
+        } else if self.errors.contains(&r[i]) && r[fi] == feature && r[fo] == op {
+            Some(Reply::Error(r[err]))
+        } else {
+            None
+        }
+    }
+    fn encode(
+        &self,
+        endpoint: &Endpoint,
+        slot: u8,
+        feature: u8,
+        op: u8,
+        params: &[u8],
+    ) -> Option<Vec<u8>> {
+        let mut req = vec![0; endpoint.length.into()];
+        let [s, i, o, p] = self.header.map(usize::from);
+        req[0] = endpoint.report;
+        req[s] = slot;
+        req[i] = feature;
+        req[o] = op;
+        req.get_mut(p..p + params.len())?.copy_from_slice(params);
+        Some(req)
+    }
+    fn operation(&self, function: u8) -> Option<u8> {
+        let shifted = u16::from(function).checked_shl(self.function_shift.into())?;
+        Some(u8::try_from(shifted).ok()? | self.function_flags)
+    }
+    fn supports_calls(&self, reply: Option<&Reply>) -> bool {
+        matches!(reply,Some(Reply::Data(p)) if p.get(self.version_offset as usize).is_some_and(|&v|v>=self.min_version))
+    }
+    fn slots(&self, bt: bool, receiver: bool, ping: Option<&Reply>) -> &[u8] {
+        if self.fixed_slots {
+            return &self.slots;
+        }
+        if bt || !receiver && (self.assume_direct || self.supports_calls(ping)) {
+            std::slice::from_ref(&self.direct)
+        } else {
+            &self.slots
+        }
+    }
+    fn voltage_percent(&self, mv: i32, calibrated: Option<Product>) -> i32 {
+        if let Some(pair) = calibrated
+            && let Some(p) = crate::battery::calibration::lookup(Some(pair)).voltage(mv)
+        {
+            return p;
+        }
+        let curve = if calibrated.is_some() {
+            &self.calibrated_curve
+        } else {
+            &self.curve
+        };
+        if mv >= curve[0][0] {
+            return curve[0][1];
+        }
+        for pair in curve.windows(2) {
+            let [hi, high_pct] = pair[0];
+            let [lo, low_pct] = pair[1];
+            if mv >= lo {
+                let span = hi - lo;
+                return low_pct + ((mv - lo) * (high_pct - low_pct) + span / 2) / span;
+            }
+        }
+        curve.last().unwrap()[1]
+    }
+    fn read_plans(
+        &self,
+        pair: Product,
+        register: bool,
+        plans: &[super::flow::Flow],
+        device: &mut Device,
+        mut send: impl FnMut(&[u8], u64) -> Option<Vec<u8>>,
+    ) -> Option<()> {
+        for plan in plans {
+            let mut calibrated = false;
+            let Some(mut v) = plan.call(register, |q, ms| {
+                calibrated = q.starts_with(&self.calibrated_prefix);
+                send(q, ms)
+            }) else {
+                continue;
+            };
+            if v.millivolts != 0 || v.percent == 0 && plan.voltage_field() {
+                let mv = v.millivolts;
+                if !(self.millivolts[0]..=self.millivolts[1]).contains(&mv) {
+                    continue;
+                }
+                v.voltage_only = true;
+                v.percent = self.voltage_percent(mv, calibrated.then_some(pair));
+                v.detail = format!("Estimated from {mv} mV");
+            }
+            v.key.clone_from(&device.key);
+            v.name.clone_from(&device.name);
+            v.kind.clone_from(&device.kind);
+            v.via.clone_from(&device.via);
+            v.grace_sec = device.grace_sec;
+            *device = v;
+            return Some(());
+        }
+        None
+    }
 }
 
+pub(super) fn indexed(cfg: &engine::Config) -> Option<&Indexed> {
+    if let Radio::Indexed(p) = cfg.radio.as_deref()? {
+        Some(p)
+    } else {
+        None
+    }
+}
+pub(super) fn known(vid: u16, pid: u16) -> bool {
+    engine::snapshot()
+        .configs
+        .get(&engine::key((vid, pid)))
+        .and_then(indexed)
+        .is_some()
+}
+fn select(c: &DeviceInfo) -> Option<(String, bool)> {
+    let pair = (c.vendor_id(), c.product_id());
+    let lib = engine::snapshot();
+    let id = engine::key(pair);
+    if lib.configs.get(&id).and_then(indexed).is_some() {
+        return (!super::blocked(c)).then_some((id, false));
+    }
+    // A wildcard can never override an exact binding or opt a user into a probe.
+    if !super::safety::EXPERIMENTAL.load(Ordering::Acquire) || matches!(pair.1, 0 | 65535) {
+        return None;
+    }
+    let family = format!("{:04X}:*", pair.0);
+    indexed(lib.configs.get(&family)?)?;
+    (!super::blocked(c) && !super::matched(pair.0, pair.1)).then_some((family, true))
+}
 fn physical_key(path: &str) -> String {
     let lower = path.to_ascii_lowercase();
     let mut parts = lower.split('#').skip(1);
@@ -40,37 +325,11 @@ fn physical_key(path: &str) -> String {
     opaque(format!("{model}#{index}").as_bytes())
 }
 
-#[derive(Default)]
-struct Endpoints<'a> {
-    short: Option<&'a DeviceInfo>,
-    long: Option<&'a DeviceInfo>,
+struct Session<'a> {
+    policy: &'a Indexed,
+    endpoints: Vec<(&'a Endpoint, HidDevice)>,
 }
-
-struct Radio {
-    short: Option<HidDevice>,
-    long: Option<HidDevice>,
-}
-
-#[derive(Debug, PartialEq)]
-enum Reply {
-    Data(Vec<u8>),
-    Error(u8),
-}
-
-fn parse(r: &[u8], slot: u8, feature: u8, op: u8) -> Option<Reply> {
-    if r.len() < 7 || !matches!(r[0], 0x10 | 0x11) || r[1] != slot {
-        return None;
-    }
-    if r[2] == feature && r[3] == op {
-        Some(Reply::Data(r[4..].to_vec()))
-    } else if matches!(r[2], 0xFF | 0x8F) && r[3] == feature && r[4] == op {
-        Some(Reply::Error(r[5]))
-    } else {
-        None
-    }
-}
-
-impl Radio {
+impl Session<'_> {
     fn request(
         &self,
         slot: u8,
@@ -79,244 +338,160 @@ impl Radio {
         params: &[u8],
         timeout_ms: u64,
     ) -> Option<Reply> {
-        let long = self.long.is_some() && feature != 0x81;
-        let target = if long {
-            self.long.as_ref()?
-        } else {
-            self.short.as_ref()?
-        };
-        let mut request = [0u8; 20];
-        request[..4].copy_from_slice(&[if long { 0x11 } else { 0x10 }, slot, feature, op]);
-        request[4..4 + params.len()].copy_from_slice(params);
-        let n = if long { 20 } else { 7 };
-        target.write(&request[..n]).ok()?;
+        let (endpoint, target) = self
+            .endpoints
+            .iter()
+            .find(|(e, _)| !e.exclude.contains(&feature))?;
+        let req = self.policy.encode(endpoint, slot, feature, op, params)?;
+        target.write(&req).ok()?;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let mut report = [0; 20];
+        // A short collection can relay a reply from a longer collection.
+        let longest = usize::from(self.policy.endpoints.iter().map(|e| e.length).max()?);
+        let mut report = [0u8; 1024];
         while Instant::now() < deadline {
-            for device in [&self.long, &self.short].into_iter().flatten() {
-                let size = device.read_timeout(&mut report, 15).ok()?;
-                if let Some(reply) = parse(&report[..size], slot, feature, op) {
+            for (_, device) in &self.endpoints {
+                let left = deadline
+                    .checked_duration_since(Instant::now())?
+                    .as_millis()
+                    .max(1);
+                let wait = left.min(u128::from(self.policy.read_ms)) as i32;
+                let size = device.read_timeout(&mut report[..longest], wait).ok()?;
+                if let Some(reply) = self.policy.parse(&report[..size], slot, feature, op) {
                     return Some(reply);
                 }
             }
         }
         None
     }
-
     fn ping(&self, slot: u8) -> Option<Reply> {
-        self.request(
-            slot,
-            0,
-            0x10 | SW,
-            &PING,
-            if slot == 0xFF { 400 } else { 1000 },
-        )
+        let p = self.policy;
+        let ms = if slot == p.direct {
+            p.direct_ms
+        } else {
+            p.ping_ms
+        };
+        self.request(slot, p.ping[0], p.ping[1], &p.ping[2..], ms.into())
     }
-
-    fn call(&self, slot: u8, feature: u8, function: u8, params: &[u8]) -> Option<Vec<u8>> {
-        match self.request(slot, feature, (function << 4) | SW, params, 500)? {
-            Reply::Data(bytes) => Some(bytes),
+    fn data(&self, slot: u8, feature: u8, op: u8, params: &[u8], ms: u64) -> Option<Vec<u8>> {
+        match self.request(slot, feature, op, params, ms)? {
+            Reply::Data(v) => Some(v),
             Reply::Error(_) => None,
         }
     }
-
-    fn lookup(&self, slot: u8, feature_id: u16) -> Option<u8> {
-        let index = self.call(slot, 0, 0, &feature_id.to_be_bytes())?[0];
-        (index > 0 && index < 0x80).then_some(index)
+    fn call(&self, slot: u8, feature: u8, function: u8, params: &[u8]) -> Option<Vec<u8>> {
+        self.data(
+            slot,
+            feature,
+            self.policy.operation(function)?,
+            params,
+            self.policy.call_ms.into(),
+        )
     }
-
+    fn lookup(&self, slot: u8, id: [u8; 2]) -> Option<u8> {
+        let p = self.policy;
+        let [feature, op] = p.lookup;
+        let idx = *self
+            .data(slot, feature, op, &id, p.call_ms.into())?
+            .get(p.index_offset as usize)?;
+        (p.index_range[0]..=p.index_range[1])
+            .contains(&idx)
+            .then_some(idx)
+    }
     fn battery(
         &self,
         slot: u8,
-        pid: u16,
-        legacy: bool,
+        pair: Product,
+        register: bool,
         plans: &[super::flow::Flow],
         device: &mut Device,
     ) -> Option<()> {
-        read_plans(pid, legacy, plans, device, |q, ms| {
-            let (feature, op) = match *q {
-                [reg, op] if legacy => (reg, op),
-                [hi, lo, func] if !legacy && func < 16 => (
-                    self.lookup(slot, u16::from_be_bytes([hi, lo]))?,
-                    (func << 4) | SW,
-                ),
-                _ => return None,
-            };
-            match self.request(slot, feature, op, &[], ms)? {
-                Reply::Data(p) => Some(p),
-                _ => None,
-            }
-        })
+        self.policy
+            .read_plans(pair, register, plans, device, |q, ms| {
+                let (feature, op) = match *q {
+                    [reg, op] if register => (reg, op),
+                    [hi, lo, func] if !register => {
+                        (self.lookup(slot, [hi, lo])?, self.policy.operation(func)?)
+                    }
+                    _ => return None,
+                };
+                self.data(slot, feature, op, &[], ms)
+            })
     }
-
     fn identify(&self, slot: u8, d: &mut Device) {
-        if let Some(f) = self.lookup(slot, 0x0003)
-            && let Some(p) = self.call(slot, f, 0, &[])
-            && let Some(unit) = p.get(1..5)
-            && unit.iter().any(|x| *x != 0)
+        let p = self.policy;
+        let [a, b] = p.unit_bytes.map(usize::from);
+        if let Some(f) = self.lookup(slot, p.unit_feature)
+            && let Some(data) = self.call(slot, f, p.unit_function, &[])
+            && let Some(unit) = data.get(a..b)
+            && unit.iter().any(|&x| x != 0)
         {
-            d.key = format!("logi:unit:{}", opaque(unit));
+            d.key = format!("{}:{}", p.unit_key, opaque(unit));
         }
-        let Some(feature) = self.lookup(slot, 5) else {
+        let Some(f) = self.lookup(slot, p.info_feature) else {
             return;
         };
-        if let Some(p) = self.call(slot, feature, 2, &[]) {
-            d.kind = match p[0] {
-                0 | 2 => "keyboard",
-                3..=5 => "mouse",
-                8 => "headset",
-                0x0B | 0x0C => "gamepad",
-                _ => &d.kind,
-            }
-            .into();
+        if let Some(data) = self.call(slot, f, p.kind_function, &[])
+            && let Some(id) = data.get(p.kind_offset as usize)
+            && let Some((_, kind)) = p.kinds.iter().find(|(i, _)| i == id)
+        {
+            d.kind.clone_from(kind)
         }
-        let Some(length) = self.call(slot, feature, 0, &[]) else {
+        let Some(length) = self.call(slot, f, p.name_length_function, &[]) else {
             return;
         };
-        let len = length[0] as usize;
-        if !(1..=96).contains(&len) {
+        let Some(&len) = length.get(p.name_length_offset as usize) else {
+            return;
+        };
+        if !(1..=p.max_name).contains(&len) {
             return;
         }
-        let mut name = Vec::with_capacity(len);
-        while name.len() < len {
-            let Some(chunk) = self.call(slot, feature, 1, &[name.len() as u8]) else {
+        let len = usize::from(len);
+        let mut bytes = Vec::with_capacity(len);
+        while bytes.len() < len {
+            let Some(chunk) = self.call(slot, f, p.name_chunk_function, &[bytes.len() as u8])
+            else {
                 return;
             };
-            let count = chunk.len().min(len - name.len());
+            let count = chunk.len().min(len - bytes.len());
             if count == 0 {
                 return;
             }
-            name.extend_from_slice(&chunk[..count]);
+            bytes.extend_from_slice(&chunk[..count]);
         }
-        if let Ok(raw) = std::str::from_utf8(&name) {
+        if let Ok(raw) = std::str::from_utf8(&bytes) {
             let name = raw.trim_matches(char::from(0)).trim();
-            if !name.is_empty() && !name.chars().any(char::is_control) {
-                d.name = if name.starts_with("Logitech") {
+            if text(name) {
+                d.name = if name.starts_with(&p.prefix) {
                     name.into()
                 } else {
-                    format!("Logitech {name}")
-                };
+                    format!("{} {name}", p.prefix)
+                }
             }
         }
     }
 }
 
-fn read_plans(
-    pid: u16,
-    legacy: bool,
-    plans: &[super::flow::Flow],
-    device: &mut Device,
-    mut send: impl FnMut(&[u8], u64) -> Option<Vec<u8>>,
-) -> Option<()> {
-    for plan in plans {
-        let mut calibrated = false;
-        let Some(mut v) = plan.call(legacy, |q, ms| {
-            calibrated = q.starts_with(&[31, 32]);
-            send(q, ms)
-        }) else {
+static RETRY_AFTER: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+pub(super) fn invalidate() {
+    if let Ok(mut map) = RETRY_AFTER.lock() {
+        map.clear()
+    }
+}
+pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
+    let library = engine::snapshot();
+    let mut groups: BTreeMap<String, BTreeMap<usize, &DeviceInfo>> = BTreeMap::new();
+    for info in api.device_list() {
+        let Some((id, _)) = select(info) else {
             continue;
         };
-        if v.millivolts != 0 || v.percent == 0 && plan.voltage_field() {
-            let mv = v.millivolts;
-            if !(2500..=4800).contains(&mv) {
-                continue;
-            }
-            v.voltage_only = true;
-            v.percent = voltage_percent(mv, calibrated.then_some(pid));
-            v.detail = format!("Estimated from {mv} mV");
-        }
-        v.key.clone_from(&device.key);
-        v.name.clone_from(&device.name);
-        v.kind.clone_from(&device.kind);
-        v.via.clone_from(&device.via);
-        v.grace_sec = device.grace_sec;
-        *device = v;
-        return Some(());
-    }
-    None
-}
-
-// Piecewise linear estimates based on upstream's device-specific discharge
-// curves. Charging voltage is less reliable than a real state-of-charge field.
-fn voltage_percent(mv: i32, headset: Option<u16>) -> i32 {
-    if let Some(pid) = headset
-        && let Some(p) = crate::battery::calibration::lookup(Some((0x046d, pid))).voltage(mv)
-    {
-        return p;
-    }
-    let curve: &[(i32, i32)] = match headset {
-        None => &[
-            (4186, 100),
-            (4067, 90),
-            (3989, 80),
-            (3922, 70),
-            (3859, 60),
-            (3811, 50),
-            (3778, 40),
-            (3751, 30),
-            (3717, 20),
-            (3671, 10),
-            (3646, 5),
-            (3579, 2),
-            (3500, 0),
-        ],
-        _ => &[
-            (4100, 100),
-            (3850, 50),
-            (3780, 30),
-            (3730, 20),
-            (3650, 5),
-            (3300, 0),
-        ],
-    };
-    if mv >= curve[0].0 {
-        return 100;
-    }
-    for pair in curve.windows(2) {
-        let (hi, high_pct) = pair[0];
-        let (lo, low_pct) = pair[1];
-        if mv >= lo {
-            let span = hi - lo;
-            return low_pct + ((mv - lo) * (high_pct - low_pct) + span / 2) / span;
-        }
-    }
-    0
-}
-
-fn slots<'a>(
-    pid: u16,
-    bt: bool,
-    receiver: bool,
-    ping: Option<&Reply>,
-    overrides: &'a [u8],
-) -> &'a [u8] {
-    if !overrides.is_empty() {
-        return overrides;
-    }
-    if bt
-        || (!receiver
-            && (matches!(ping,Some(Reply::Data(p)) if p.len()>=3 && p[0]>=2)
-                || (known(pid) && pid < 0xC000)))
-    {
-        &[0xFF]
-    } else {
-        &[1, 2, 3, 4, 5, 6]
-    }
-}
-
-pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
-    static RETRY_AFTER: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
-    let mut groups: BTreeMap<String, Endpoints> = BTreeMap::new();
-    for info in api.device_list().filter(|i| eligible(i)) {
-        let passthrough = info.product_id() == 0xC54F;
-        let short = match (info.usage_page(), info.usage()) {
-            (0xFF00, 1) => true,
-            (0xFF00, 2) | (0xFF43, 0x0202) => false,
-            (0xFF43, 0x0301) if passthrough => true,
-            (0xFF43, 0x0302) if passthrough => false,
-            _ => continue,
+        let Some(p) = library.configs.get(&id).and_then(indexed) else {
+            continue;
         };
-        let expected = if short { 7 } else { 20 };
+        let usage = [info.usage_page(), info.usage()];
+        let Some(i) = p.endpoints.iter().position(|e| e.usages.contains(&usage)) else {
+            continue;
+        };
+        let expected = p.endpoints[i].length;
         let Some((input, output, _)) = lengths(info) else {
             continue;
         };
@@ -324,75 +499,70 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             continue;
         }
         let key = physical_key(&info.path().to_string_lossy());
-        let group = groups.entry(key).or_default();
-        if short {
-            group.short = Some(info)
-        } else {
-            group.long = Some(info)
-        }
+        groups.entry(key).or_default().insert(i, info);
     }
-    for (key, endpoint) in groups {
-        let Some(info) = endpoint.long.or(endpoint.short) else {
+    for (key, group) in groups {
+        let Some(&info) = group.values().next() else {
             continue;
         };
-        let pid = info.product_id();
-        if !eligible(info) {
+        let Some((id, probe)) = select(info) else {
+            continue;
+        };
+        let pair = (info.vendor_id(), info.product_id());
+        let pid = pair.1;
+        let cfg = engine::config(&id);
+        let Some(p) = indexed(&cfg) else { continue };
+        if cfg.flows.is_empty() {
             continue;
         }
-        if !known(pid)
-            && let Ok(mut retry) = RETRY_AFTER.lock()
-        {
-            retry.retain(|_, t| t.elapsed() < Duration::from_secs(600));
+        if probe && let Ok(mut retry) = RETRY_AFTER.lock() {
+            let now = Instant::now();
+            retry.retain(|_, t| *t > now);
             if retry.contains_key(&key) {
                 continue;
             }
-            retry.insert(key.clone(), Instant::now());
+            retry.insert(
+                key.clone(),
+                now + Duration::from_secs(p.discovery_retry_sec.into()),
+            );
         }
-        let radio = Radio {
-            short: endpoint.short.and_then(|i| i.open_device(api).ok()),
-            long: endpoint.long.and_then(|i| i.open_device(api).ok()),
+        let session = Session {
+            policy: p,
+            endpoints: group
+                .iter()
+                .filter_map(|(&i, d)| Some((p.endpoints.get(i)?, d.open_device(api).ok()?)))
+                .collect(),
         };
         let path = info.path().to_string_lossy();
-        let via_bt = matches!(info.bus_type(), BusType::Bluetooth)
+        let bt = matches!(info.bus_type(), BusType::Bluetooth)
             || path.contains("{00001812-")
             || path.contains("{00001124-");
-        let receiver = (0xC500..=0xC5FF).contains(&pid)
-            || product(info, "").to_ascii_lowercase().contains("receiver");
-        let mut direct_ping = if !receiver && !via_bt {
-            radio.ping(0xFF)
+        let receiver = (p.receiver_range[0]..=p.receiver_range[1]).contains(&pid)
+            || product(info, "")
+                .to_ascii_lowercase()
+                .contains(&p.receiver_name);
+        let mut direct_ping = if !receiver && !bt {
+            session.ping(p.direct)
         } else {
             None
         };
-        let plans = if known(pid) {
-            super::engine::config(&super::engine::key((0x046d, pid))).flows
-        } else {
-            super::engine::BASE
-                .configs
-                .values()
-                .find(|c| {
-                    c.flows
-                        .first()
-                        .is_some_and(|f| f.external() && f.slots.is_empty() && !f.retry_ping)
-                })
-                .map(|c| c.flows.clone())
-                .unwrap_or_default()
-        };
-        let Some(first) = plans.first() else { continue };
-        let indices = slots(pid, via_bt, receiver, direct_ping.as_ref(), &first.slots);
-        let mut retry = first.retry_ping;
-        for &slot in indices {
-            if !eligible(info) {
+        let mut retry = p.retry_ping;
+        for &slot in p.slots(bt, receiver, direct_ping.as_ref()) {
+            if select(info)
+                .as_ref()
+                .is_none_or(|(current, _)| *current != id)
+            {
                 break;
             }
-            let direct = slot == 0xFF;
+            let direct = slot == p.direct;
             let mut d = Device {
-                key: format!("logi:{pid:04X}:{key}:{slot}"),
+                key: format!("{}:{pid:04X}:{key}:{slot}", p.key),
                 name: if direct {
-                    product(info, "Logitech")
+                    product(info, &p.prefix)
                 } else {
-                    "Logitech wireless device".into()
+                    p.receiver_device.clone()
                 },
-                via: if via_bt {
+                via: if bt {
                     "Bluetooth"
                 } else if direct {
                     super::CABLE
@@ -400,46 +570,51 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                     super::WIRELESS
                 }
                 .into(),
-                kind: if !first.slots.is_empty() {
-                    "mouse"
-                } else if pid < 0x1000 || info.usage_page() == 0xFF43 {
-                    "headset"
+                kind: p
+                    .page_kinds
+                    .iter()
+                    .find(|(page, _)| *page == info.usage_page())
+                    .map(|(_, v)| v)
+                    .unwrap_or(&p.kind)
+                    .clone(),
+                grace_sec: if direct && !bt {
+                    p.wired_grace_sec
                 } else {
-                    "other"
-                }
-                .into(),
-                grace_sec: if direct && !via_bt { 60 } else { 1800 },
+                    p.wireless_grace_sec
+                },
                 ..Device::default()
             };
             let mut ping = direct_ping
                 .take()
                 .filter(|_| direct)
-                .or_else(|| radio.ping(slot));
+                .or_else(|| session.ping(slot));
             if ping.is_none() && retry {
                 retry = false;
-                ping = radio.ping(slot);
+                ping = session.ping(slot)
             }
-            match ping {
-                Some(Reply::Data(p)) if p[0] >= 2 => {
-                    if radio.battery(slot, pid, false, &plans, &mut d).is_none() {
-                        continue;
-                    }
-                    radio.identify(slot, &mut d);
-                }
-                Some(Reply::Error(1)) => {
-                    if radio.battery(slot, pid, true, &plans, &mut d).is_none() {
-                        continue;
-                    }
-                }
-                _ => continue,
+            let register = if p.supports_calls(ping.as_ref()) {
+                false
+            } else if ping == Some(Reply::Error(p.register_error)) {
+                true
+            } else {
+                continue;
+            };
+            if session
+                .battery(slot, pair, register, &cfg.flows, &mut d)
+                .is_none()
+            {
+                continue;
             }
-            if !known(pid) {
-                super::safety::detected(0x046D, pid);
+            if !register {
+                session.identify(slot, &mut d)
+            }
+            if probe {
+                super::safety::detected(pair.0, pair.1);
                 if let Ok(mut retry) = RETRY_AFTER.lock() {
                     retry.remove(&key);
                 }
             }
-            if tx.send(d.with_product((0x046D, pid))).is_err() {
+            if tx.send(d.with_product(pair)).is_err() {
                 return;
             }
         }
@@ -449,46 +624,77 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn proto() -> &'static Indexed {
+        indexed(&engine::BASE.configs["046D:C547"]).unwrap()
+    }
+    #[test]
+    fn local_commands_change_both_payload_and_slot_selection() {
+        let mut p = proto().clone();
+        let build = |p: &Indexed| {
+            p.encode(&p.endpoints[1], 1, p.ping[0], p.ping[1], &p.ping[2..])
+                .unwrap()
+        };
+        assert_eq!(build(&p), [16, 1, 0, 29, 0, 0, 90]);
+        p.ping[4] = 34;
+        p.slots = vec![4, 6];
+        assert_eq!(build(&p), [16, 1, 0, 29, 0, 0, 34]);
+        assert_eq!(p.slots(false, true, None), [4, 6]);
+        assert_eq!(p.operation(1), Some(29));
+        p.function_flags = 2;
+        assert_eq!(p.operation(1), Some(18));
+        assert_eq!(build(proto())[6], 90);
+        assert!(p.compatible(proto()));
+        p.header = [1, 2, 3, 7];
+        assert!(!p.valid());
+        p = proto().clone();
+        p.endpoints[0].usages[0] = [1, 6];
+        assert!(!p.compatible(proto()));
+        assert!(!p.valid());
+        assert_eq!(
+            indexed(&engine::BASE.configs["046D:*"]).unwrap().event,
+            None
+        );
+    }
 
     #[test]
     fn catalog_hidpp_legacy_and_dynamic_feature_selection() {
         let plans = &super::super::engine::BASE.configs["046D:C547"].flows;
         let mut d = Device::default();
         let mut requests = vec![];
-        read_plans(0, true, plans, &mut d, |q, _| {
-            requests.push(q.to_vec());
-            Some(if q[1] == 13 {
-                vec![0, 0, 0]
-            } else {
-                vec![6, 33, 0]
+        proto()
+            .read_plans((0x046d, 0), true, plans, &mut d, |q, _| {
+                requests.push(q.to_vec());
+                Some(if q[1] == 13 {
+                    vec![0, 0, 0]
+                } else {
+                    vec![6, 33, 0]
+                })
             })
-        })
-        .unwrap();
+            .unwrap();
         assert_eq!(requests, [vec![129, 13], vec![129, 7]]);
         assert_eq!(d.percent, 75);
         assert!(d.charging);
     }
     fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
         let plans = &super::super::engine::BASE.configs["046D:C547"].flows;
-        read_plans(pid, false, plans, d, |q, _| {
+        proto().read_plans((0x046d, pid), false, plans, d, |q, _| {
             q.starts_with(&id.to_be_bytes()).then(|| p.to_vec())
         })
     }
     #[test]
     fn cable_bluetooth_passthrough_and_receiver_slots() {
         let slots = |pid, bt, rx, ping: Option<&Reply>| {
-            super::slots(
-                pid,
-                bt,
-                rx,
-                ping,
-                super::super::engine::BASE
-                    .configs
-                    .get(&super::super::engine::key((0x046d, pid)))
-                    .and_then(|c| c.flows.first())
-                    .map_or(&[][..], |v| &v.slots),
-            )
+            let cfg = engine::BASE
+                .configs
+                .get(&engine::key((0x046d, pid)))
+                .unwrap_or(&engine::BASE.configs["046D:*"]);
+            indexed(cfg).unwrap().slots(bt, rx, ping)
         };
+        assert!(
+            indexed(&engine::BASE.configs["046D:C534"])
+                .unwrap()
+                .retry_ping
+        );
         let data = Reply::Data(vec![2, 1, 0x5A]);
         assert_eq!(slots(0xC54F, false, true, Some(&data)), [1]);
         assert_eq!(slots(0xC547, false, true, None), [1, 2, 3, 4, 5, 6]);
@@ -503,13 +709,13 @@ mod tests {
     fn foreign_replies_and_explicit_errors() {
         let ping = [0x10, 1, 0, 0x1D, 2, 0, 0x5A];
         assert_eq!(
-            parse(&ping, 1, 0, 0x1D),
+            proto().parse(&ping, 1, 0, 0x1D),
             Some(Reply::Data(vec![2, 0, 0x5A]))
         );
-        assert!(parse(&ping, 2, 0, 0x1D).is_none());
-        assert!(parse(&ping, 1, 0, 0x1A).is_none());
+        assert!(proto().parse(&ping, 2, 0, 0x1D).is_none());
+        assert!(proto().parse(&ping, 1, 0, 0x1A).is_none());
         assert_eq!(
-            parse(&[0x10, 3, 0x8F, 0, 0x1D, 1, 0], 3, 0, 0x1D),
+            proto().parse(&[0x10, 3, 0x8F, 0, 0x1D, 1, 0], 3, 0, 0x1D),
             Some(Reply::Error(1))
         );
     }
@@ -539,6 +745,8 @@ mod tests {
             assert!(device.full && !device.charging);
         }
         assert!(battery_data(0x1001, 0, &[0, 0, 0], &mut d).is_none());
+        let voltage_percent =
+            |mv, pid: Option<u16>| proto().voltage_percent(mv, pid.map(|id| (0x046d, id)));
         assert_eq!(voltage_percent(4300, None), 100);
         assert_eq!(voltage_percent(3579, None), 2);
         assert_eq!(voltage_percent(3758, Some(0x0ABA)), 50);

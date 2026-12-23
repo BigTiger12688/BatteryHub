@@ -1,6 +1,6 @@
 //! Custom USB profiles. Discovery reads descriptors only. Complete vendor reports require a scoped capture binding.
 use super::profile_policy;
-use super::{Device, DeviceInfo, HidApi, keychron, matched, product, safety::blocked};
+use super::{Device, DeviceInfo, HidApi, endpoints, matched, product, safety::blocked};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -808,7 +808,7 @@ fn candidates_for(api: &HidApi, binding: Option<Product>) -> Vec<&DeviceInfo> {
         .device_list()
         .filter(|c| {
             blocked(c)
-                || (keychron::candidate(c) && binding != Some((c.vendor_id(), c.product_id())))
+                || (endpoints::candidate(c) && binding != Some((c.vendor_id(), c.product_id())))
                 || !matches!(c.bus_type(), hidapi::BusType::Usb)
                 || matches!(c.usage_page(), 0x0d | 0x84 | 0x85)
         })
@@ -947,6 +947,9 @@ pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration 
 pub(super) struct PollOverride(Profile);
 
 impl PollOverride {
+    pub(super) fn request(&self) -> Option<&[u8]> {
+        Some(&self.0.layout().query.as_ref()?.bytes)
+    }
     pub(super) fn timeout(&self) -> u64 {
         self.0.layout().query_timeout().unwrap_or(750)
     }

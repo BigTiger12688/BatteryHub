@@ -10,7 +10,37 @@
     "reports": [
       "Beiying"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Beiying",
+          "layouts": [
+            {
+              "page": 65282,
+              "usage": 2,
+              "sizes": [
+                [0,8,65535],
+                [1,20,65535]
+              ]
+            }
+          ],
+          "key": "vgn:391D:2A02:beiying",
+          "kind": "keyboard",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
   },
   "templates": {
     "Beiying": {
@@ -22,39 +52,12 @@
           "mask": 255,
           "percent": 5,
           "when": [
-            [
-              0,
-              19
-            ],
-            [
-              1,
-              74
-            ]
+            [0,19],
+            [1,74]
           ]
         }
       ],
-      "request": [
-        19,
-        74,
-        1,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        94
-      ]
+      "request": [19,74,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,94]
     }
   }
 }

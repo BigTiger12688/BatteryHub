@@ -41,7 +41,8 @@ impl SharedInput {
             connected: false,
             ..Device::default()
         };
-        let report = super::engine::report(self.product, &self.template);
+        let report =
+            super::engine::report_by_id(&super::engine::key(self.product), &self.template)?;
         for part in &report.frames {
             let value = part.decode(r)?;
             let online = part.online(r);
@@ -107,12 +108,15 @@ pub fn poll_scheduled() -> Vec<Device> {
             || super::engine::timeout(input.product, 750),
             |rule| rule.timeout(),
         );
-        let template = super::engine::report(input.product, &input.template);
-        let request = if custom.is_some() {
-            &input.output
-        } else {
-            &template.request
+        let Some(template) =
+            super::engine::report_by_id(&super::engine::key(input.product), &input.template)
+        else {
+            continue;
         };
+        let request = custom
+            .as_ref()
+            .and_then(|rule| rule.request())
+            .unwrap_or(&template.request);
         for info in receivers {
             let Some(size) = lengths(info) else { continue };
             if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {

@@ -65,7 +65,7 @@
           "values": [],
           "audio": {
             "rank": 4,
-            "codec": "modbus",
+            "codec": "framed",
             "allNames": [
               [
                 "nothing",
@@ -75,7 +75,64 @@
                 "nothing",
                 "buds"
               ]
+            ],
+            "requestCheck": {
+              "check": "modbusLe",
+              "from": 0,
+              "at": 8
+            },
+            "packets": [
+              {
+                "prefix": [85,96,1],
+                "end": {
+                  "at": 5,
+                  "format": "u8",
+                  "add": 8,
+                  "min": 9,
+                  "max": 263,
+                  "mask": 65535
+                },
+                "check": "modbusLe",
+                "payload": 8,
+                "decoder": {
+                  "type": "records",
+                  "records": {
+                    "stride": 2,
+                    "maxCount": 255,
+                    "slots": [
+                      [2,0],
+                      [3,1],
+                      [4,2]
+                    ],
+                    "idAt": 0,
+                    "levelAt": 1,
+                    "statusAt": 1,
+                    "levelMask": 127,
+                    "statusMask": 128,
+                    "charging": [128]
+                  }
+                },
+                "checkFrom": 0,
+                "suffix": [],
+                "newest": true,
+                "signatures": [
+                  [
+                    3,
+                    [7,192]
+                  ],
+                  [
+                    3,
+                    [1,224]
+                  ]
+                ]
+              }
             ]
+          },
+          "polling": {
+            "interval": 300,
+            "retry": [300,600,1200,1800],
+            "expiry": 300,
+            "clearOnFailure": true
           }
         }
       }

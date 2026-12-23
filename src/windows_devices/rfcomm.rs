@@ -15,7 +15,6 @@ use crate::hid::system::{self, Source};
 pub struct Model {
     id: String,
     pub transport: String,
-    pub codec: String,
     name: String,
     product: Option<u16>,
     services: Vec<u128>,
@@ -33,7 +32,7 @@ pub fn identify(group: &Group) -> Option<Model> {
     let name = group.name.to_ascii_lowercase();
     system::find_audio(|id, src| {
         let a = src.audio.as_ref()?;
-        if a.needs_product && group.apple_model.is_none()
+        if a.needs_product && group.broadcast_model.is_none()
             || !a.vendor_tags.is_empty() && !group.vendor_rules.contains(id)
             || !name.contains(&a.must_contain)
         {
@@ -83,10 +82,9 @@ pub fn identify(group: &Group) -> Option<Model> {
         Some(Model {
             id: id.clone(),
             transport: src.transport.clone(),
-            codec: a.codec.clone(),
             name: name.clone(),
             services,
-            product: group.apple_model,
+            product: group.broadcast_model,
             single: a.single.iter().any(|v| name.contains(v)),
         })
     })
@@ -257,22 +255,27 @@ impl Socket {
             }
         }
     }
-    fn ask(&mut self, step: &(Vec<u8>, u64, u64), variant: Option<u8>) -> Option<Vec<u8>> {
+    fn ask(
+        &mut self,
+        wire: &super::spec::Escaped,
+        step: &(Vec<u8>, u64, u64),
+        variant: Option<u8>,
+    ) -> Option<Vec<u8>> {
         let &[cmd, default] = step.0.as_slice() else {
             return None;
         };
         let sub = variant.unwrap_or(default);
-        let response = cmd.checked_add(1)?;
-        self.send(&codec::sony_frame(12, self.seq, &[cmd, sub]))?;
+        let response = cmd.checked_add(wire.response_add)?;
+        self.send(&wire.frame(wire.data, self.seq, &[cmd, sub]))?;
         let end = self.until(step.1);
         loop {
-            while let Some((kind, seq, body)) = codec::sony_next(&mut self.data) {
+            while let Some((kind, seq, body)) = wire.next(&mut self.data) {
                 match kind {
-                    1 => self.seq = seq,
-                    12 => {
-                        self.send(&codec::sony_frame(1, 1 - seq, &[]))?;
+                    k if k == wire.ack => self.seq = seq,
+                    k if k == wire.data => {
+                        self.send(&wire.frame(wire.ack, wire.sequence_mask ^ seq, &[]))?;
                         if body.first() == Some(&response)
-                            && (cmd == 0 || body.get(1) == Some(&sub))
+                            && (wire.ignore_variant.contains(&cmd) || body.get(1) == Some(&sub))
                         {
                             return Some(body);
                         }
@@ -285,10 +288,11 @@ impl Socket {
     }
     fn scaled(&mut self, name: &str, src: &Source, steps: &[Command]) -> Option<Parts> {
         let plan = src.audio.as_ref()?.reading.as_ref()?;
+        let packet = src.audio.as_ref()?.packets.first()?;
         let mut ask = |i: usize| {
             let (q, ms, _) = steps.get(i)?;
             let id = *q.get(plan.command_at)?;
-            self.query(q, *ms, |d| codec::soundcore_body(d, id))
+            self.query(q, *ms, |d| packet.body(d, id))
         };
         let mut scale = codec::Scale::configured(name, src.audio.as_ref()?);
         if let Some(id) = ask(plan.identity) {
@@ -313,7 +317,7 @@ fn negotiated(
     let types = branch
         .capabilities
         .and_then(|i| ask(i, None))
-        .and_then(|v| codec::sony_caps(&v))
+        .and_then(|v| plan.capabilities.variants(&v))
         .unwrap_or_else(|| {
             let mut variants = branch.variants.clone();
             if branch.prefer_pair && !single {
@@ -322,11 +326,12 @@ fn negotiated(
             variants
         });
     for (ty, case) in types {
-        if let Some(mut result) = ask(branch.query, Some(ty)).and_then(|p| codec::sony_battery(&p))
+        if let Some(mut result) =
+            ask(branch.query, Some(ty)).and_then(|p| codec::fixed(&plan.responses, &p))
         {
             if let Some(level) = case
                 .and_then(|c| ask(branch.query, Some(c)))
-                .and_then(|p| codec::sony_battery(&p))
+                .and_then(|p| codec::fixed(&plan.responses, &p))
             {
                 result.levels[2] = level.levels[2];
             }
@@ -343,8 +348,8 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
     let steps = flow.commands()?;
     let (q, ms, _) = steps.first()?;
     match model.transport.as_str() {
-        "accessory" => return super::aap::read(address, model.product?, &steps),
-        "gatt" => return super::gatt::jbl(address, end),
+        "accessory" => return super::aap::read(address, model.product?, &steps, src),
+        "gatt" => return super::gatt::addressed(&model.id, src, address, end),
         "rfcomm" => {}
         _ => return None,
     }
@@ -357,28 +362,32 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
     services.find_map(|id| {
         let mut socket = Socket::open(address, id, end)?;
         match a.codec.as_str() {
-            "sppBuds" => socket.query(q, *ms, |d| {
-                codec::galaxy(d, a.legacy.and_then(|i| service.get(i)) == Some(&id))
-            }),
-            "crc32" => socket.query(q, *ms, codec::moto),
-            "tlv" => socket.query(q, *ms, codec::huawei),
-            "modbus" => socket.query(q, *ms, codec::nothing),
-            "mdr" => {
+            "framed" => {
+                let service_index = service.iter().position(|s| *s == id);
+                let packets = a
+                    .packets
+                    .iter()
+                    .filter(|p| p.service.is_none_or(|index| Some(index) == service_index));
+                socket.query(q, *ms, |data| packets.clone().find_map(|p| p.decode(data)))
+            }
+            "negotiated" => {
                 let plan = a.negotiation.as_ref()?;
                 socket.deadline = socket.until(plan.budget_ms.into());
-                negotiated(model.single, plan, |i, v| socket.ask(steps.get(i)?, v))
+                negotiated(model.single, plan, |i, v| {
+                    socket.ask(&plan.framing, steps.get(i)?, v)
+                })
             }
-            "scaled" if service.first() == Some(&id) => {
+            "scaled" if service.get(a.reading.as_ref()?.passive_service) == Some(&id) => {
                 let (req, timeout, _) = steps.get(a.reading.as_ref()?.passive)?;
-                socket.query(req, *timeout, |p| codec::stream(p).battery)
+                socket.query(req, *timeout, |p| a.stream.as_ref()?.decode(p).battery)
             }
             "scaled" => socket.scaled(&model.name, src, &steps),
-            "fastPairGatt" => {
+            "streamGatt" => {
                 let le = socket.query(q, *ms, |bytes| {
-                    let info = codec::stream(bytes);
+                    let info = a.stream.as_ref()?.decode(bytes);
                     (info.model == Some(u64::from(*src.values.first()?))).then_some(info.address?)
                 })?;
-                super::gatt::marshall(le, end)
+                super::gatt::read_remote(le, end, &src.values)
             }
             _ => None,
         }
@@ -439,7 +448,7 @@ mod tests {
         g.vendor_rules.push("sony".into());
         g.services.push(0x956c7b26_d49a_4ba8_b03f_b17d393cb6e2);
         assert_eq!(identify(&g).unwrap().rule(), "sony");
-        g.apple_model = Some(1);
+        g.broadcast_model = Some(1);
         assert_eq!(identify(&g).unwrap().rule(), "apple");
         let parts = Parts::buds([
             Some(super::super::parts::Level::new(91, true).unwrap()),

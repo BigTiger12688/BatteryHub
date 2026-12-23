@@ -2,8 +2,8 @@
 //! messages, including replies to another client. If that stream goes quiet,
 //! refresh just this endpoint, never the entire HID inventory.
 use super::{
-    Device, DeviceInfo, HidApi, Reading, blocked, custom, ignored, lengths, mice, models,
-    notify_change, vgn,
+    Device, DeviceInfo, HidApi, Reading, blocked, custom, engine, ignored, lengths, mice,
+    notify_change,
 };
 use std::{
     collections::BTreeMap,
@@ -15,8 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 type Pair = (u16, u16);
+#[cfg(test)]
+use super::{models, vgn};
+#[cfg(test)]
 const PERIOD: Duration = Duration::from_secs(5);
-const FRESH: Duration = Duration::from_secs(2);
+
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CHANNELS: Mutex<BTreeMap<Pair, Arc<Channel>>> = Mutex::new(BTreeMap::new());
 
@@ -26,61 +29,134 @@ pub fn enable_power_events() {
 
 struct Channel {
     path: String,
+    plan: Plan,
     stop: AtomicBool,
     sample: Mutex<Option<(Instant, Reading)>>,
 }
 impl Channel {
     fn running(&self) -> bool {
-        !self.stop.load(Ordering::Acquire)
+        !self.stop.load(Ordering::Acquire) && self.plan.revision == custom::native::revision()
     }
 }
-#[derive(Default)]
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Plan {
+    revision: u64,
+    wire: super::models::Wire,
+    route: mice::Route,
+    stream: mice::StreamPlan,
+}
+impl Plan {
+    fn load(id: Pair, usage: Pair, iface: i32, sz: Option<(u16, u16, u16)>) -> Option<Self> {
+        let revision = custom::native::revision();
+        let key = engine::key(id);
+        let route = engine::config(&key)
+            .wireless?
+            .routes
+            .into_iter()
+            .find(|r| r.stream.is_some() && r.sibling.is_none())?;
+        let stream = route.stream.clone()?;
+        let sz = sz.unwrap_or((stream.size, stream.size, 0));
+        let wire = engine::report_by_id(&key, &route.report)?;
+        if wire.collection != usage
+            || !route.accepts(iface, usage, sz)
+            || (sz.0, sz.1) != (stream.size, stream.size)
+            || wire.request.len() > sz.1.into()
+            || route
+                .link
+                .as_ref()
+                .is_some_and(|l| l.request.len() > sz.1.into())
+        {
+            return None;
+        }
+        (revision == custom::native::revision()).then_some(Self {
+            revision,
+            wire,
+            route,
+            stream,
+        })
+    }
+    fn requires_link(&self) -> bool {
+        self.route.link.is_some() && self.stream.require_link != Some(false)
+    }
+    fn fresh(&self) -> Duration {
+        Duration::from_millis(self.stream.fresh_ms.into())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    Link,
+    Battery,
+}
 struct Stream {
-    id: Pair,
-    compx: bool,
+    plan: Plan,
     link: Option<(Instant, bool)>,
     battery: Option<Instant>,
     requested: Option<Instant>,
     waiting: Option<Instant>,
 }
 impl Stream {
-    fn decode(&mut self, frame: &[u8], now: Instant, receiver: bool) -> Option<Reading> {
-        if let Some(up) = vgn::online(frame) {
+    fn new(plan: Plan) -> Self {
+        Self {
+            plan,
+            link: None,
+            battery: None,
+            requested: None,
+            waiting: None,
+        }
+    }
+    fn decode(&mut self, frame: &[u8], now: Instant) -> Option<Reading> {
+        if let Some(up) = self
+            .plan
+            .route
+            .link
+            .as_ref()
+            .and_then(|link| link.online(frame))
+        {
             self.link = Some((now, up));
             if !up {
-                self.waiting = None;
+                self.waiting = None
             }
             return None;
         }
-        let reading = super::engine::report(self.id, if self.compx { "Compx" } else { "Da" })
-            .decode(frame)?;
-        if frame.get(5) != Some(&2)
-            || frame.get(7).is_none_or(|b| *b > 1)
-            || receiver
-                && !self
-                    .link
-                    .is_some_and(|(time, up)| up && now.duration_since(time) < FRESH)
+        if self.plan.requires_link()
+            && !self
+                .link
+                .is_some_and(|(time, up)| up && now.duration_since(time) < self.plan.fresh())
         {
             return None;
         }
+        let d = self.plan.route.decode(&self.plan.wire, frame, false)?;
+        if !d.connected || d.asleep {
+            return None;
+        }
+        let reading = Reading::new(d.percent.try_into().ok()?, d.charging)?
+            .voltage(d.millivolts.try_into().ok()?);
         self.battery = Some(now);
         self.waiting = None;
         Some(reading)
     }
-    fn due(&mut self, now: Instant, receiver: bool) -> Option<u8> {
+    fn request(&self, command: Request) -> Option<&[u8]> {
+        match command {
+            Request::Link => Some(&self.plan.route.link.as_ref()?.request),
+            Request::Battery => Some(&self.plan.wire.request),
+        }
+    }
+    fn due(&mut self, now: Instant) -> Option<Request> {
+        let receiver = self.plan.requires_link();
         if let Some(sent) = self.waiting {
-            if now.duration_since(sent) > Duration::from_millis(900) {
+            if now.duration_since(sent) > Duration::from_millis(self.plan.stream.wait_ms.into()) {
                 self.waiting = None;
             } else if self.link.is_some_and(|(time, up)| up && time >= sent) {
                 self.waiting = None;
-                return Some(4);
+                return Some(Request::Battery);
             }
             return None;
         }
         // Never start polling a dormant receiver or chase an unanswered
         // request. A full scan or fresh external traffic rearms the timer.
         let last = self.battery?;
-        if now.duration_since(last) < PERIOD
+        if now.duration_since(last) < Duration::from_millis(self.plan.stream.period_ms.into())
             || self.requested.is_some_and(|t| t >= last)
             || receiver && !self.link.is_some_and(|(_, up)| up)
         {
@@ -89,9 +165,9 @@ impl Stream {
         self.requested = Some(now);
         if receiver {
             self.waiting = Some(now);
-            Some(3)
+            Some(Request::Link)
         } else {
-            Some(4)
+            Some(Request::Battery)
         }
     }
 }
@@ -100,12 +176,13 @@ fn watch(
     api: &HidApi,
     info: &DeviceInfo,
     id: Pair,
-    receiver: bool,
+    plan: Plan,
     path: String,
 ) -> Option<Arc<Channel>> {
     let device = info.open_device(api).ok()?;
     let channel = Arc::new(Channel {
         path,
+        plan: plan.clone(),
         stop: AtomicBool::new(false),
         sample: Mutex::new(None),
     });
@@ -113,33 +190,22 @@ fn watch(
     thread::Builder::new()
         .name("battery-power".into())
         .spawn(move || {
-            let compx = models::lookup(id.0, id.1).is_some_and(|b| {
-                matches!(
-                    b.driver,
-                    models::Driver::Mouse {
-                        protocol: mice::Protocol::Compx,
-                        ..
-                    }
-                )
-            });
-            let mut state = Stream {
-                id,
-                compx,
-                ..Default::default()
-            };
-            let mut frame = [0u8; 17];
+            let receiver = plan.requires_link();
+            let mut frame = vec![0u8; plan.stream.size.into()];
+            let mut state = Stream::new(plan);
             let mut rejected = false;
             while worker.running() && !ignored(id.0, id.1) {
-                let Ok(n) = device.read_timeout(&mut frame, 200) else {
+                let Ok(n) = device.read_timeout(&mut frame, state.plan.stream.read_ms.into())
+                else {
                     break;
                 };
                 if !worker.running() {
                     break;
                 }
                 let now = Instant::now();
-                if n == 17 {
+                if n == frame.len() {
                     let previous = state.link;
-                    let sample = state.decode(&frame, now, receiver);
+                    let sample = state.decode(&frame, now);
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
                         if let Ok(mut pending) = worker.sample.lock() {
                             pending.take();
@@ -158,20 +224,13 @@ fn watch(
                         *pending = Some((now, value));
                     }
                 }
-                if let Some(command) = state.due(now, receiver)
+                if let Some(command) = state.due(now)
                     && !custom::configured(id.0, id.1)
                     && !ignored(id.0, id.1)
                     && worker.running()
-                    && if command == 4 {
-                        device
-                            .write(
-                                &super::engine::report(id, if compx { "Compx" } else { "Da" })
-                                    .request,
-                            )
-                            .is_err()
-                    } else {
-                        device.write(&vgn::da_request(command)).is_err()
-                    }
+                    && state
+                        .request(command)
+                        .is_none_or(|q| device.write(q).is_err())
                 {
                     break;
                 }
@@ -188,34 +247,35 @@ pub(super) fn sync(api: &HidApi) {
     }
     let mut targets = BTreeMap::new();
     for c in api.device_list() {
-        if (c.usage_page(), c.usage()) != (0xff02, 2)
-            || blocked(c)
+        let id = (c.vendor_id(), c.product_id());
+        if blocked(c)
             || matches!(c.bus_type(), hidapi::BusType::Bluetooth)
+            || custom::configured(id.0, id.1)
         {
             continue;
         }
-        let id = (c.vendor_id(), c.product_id());
-        let Some(binding) = models::lookup(id.0, id.1) else {
-            continue;
-        };
-        let receiver = match binding.driver {
-            models::Driver::Vgn {
-                family: vgn::Family::Da,
-                receiver,
-            } => receiver,
-            models::Driver::Mouse {
-                protocol: mice::Protocol::Compx,
-                wired,
-                ..
-            } => !wired,
-            _ => continue,
-        };
-        if custom::configured(id.0, id.1) || !matches!(lengths(c), Some((17, 17, _))) {
+        let snapshot = engine::snapshot();
+        let key = engine::key(id);
+        if !snapshot
+            .configs
+            .get(&key)
+            .and_then(|cfg| cfg.wireless.as_ref())
+            .is_some_and(|w| w.routes.iter().any(|r| r.stream.is_some()))
+        {
             continue;
         }
+        let Some(sz) = lengths(c) else { continue };
+        let Some(plan) = Plan::load(
+            id,
+            (c.usage_page(), c.usage()),
+            c.interface_number(),
+            Some(sz),
+        ) else {
+            continue;
+        };
         targets.entry(id).and_modify(|t| *t = None).or_insert(Some((
             c,
-            receiver,
+            plan,
             super::opaque(c.path().to_bytes()),
         )));
     }
@@ -227,16 +287,16 @@ pub(super) fn sync(api: &HidApi) {
             && targets
                 .get(id)
                 .and_then(Option::as_ref)
-                .is_some_and(|(_, _, p)| p == &w.path);
+                .is_some_and(|(_, plan, p)| p == &w.path && plan == &w.plan);
         if !keep {
             w.stop.store(true, Ordering::Release);
         }
         keep
     });
     for (id, target) in targets {
-        if let Some((c, receiver, path)) = target
+        if let Some((c, plan, path)) = target
             && !channels.contains_key(&id)
-            && let Some(w) = watch(api, c, id, receiver, path)
+            && let Some(w) = watch(api, c, id, plan, path)
         {
             channels.insert(id, w);
         }
@@ -257,7 +317,7 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
         let Some((time, reading)) = w.sample.lock().ok().and_then(|mut x| x.take()) else {
             continue;
         };
-        if time.elapsed() > FRESH || custom::configured(id.0, id.1) {
+        if time.elapsed() > w.plan.fresh() || custom::configured(id.0, id.1) {
             continue;
         }
         let mut matches = devices.iter().filter(|d| {
@@ -442,6 +502,92 @@ mod tests {
         panic!("did not observe a full sleep and wake cycle");
     }
 
+    fn sample_stream() -> Stream {
+        Stream::new(Plan::load((0x3554, 0xfb56), (0xff02, 2), 1, None).unwrap())
+    }
+    #[test]
+    fn same_receiver_samples_keep_history_dependent_voltage_recovery() {
+        // The starting voltage seeds an accepted 91% for the warm session.
+        // Then both sessions receive the same observed raw value and voltages.
+        let id = (0x3554, 0xfb56);
+        let mut stream = sample_stream();
+        let now = Instant::now();
+        let mut decode = |mv: u16| {
+            let [hi, lo] = mv.to_be_bytes();
+            let bytes = frame(4, &[70, 0, hi, lo]);
+            stream.decode(&frame(3, &[1]), now);
+            let reading = stream.decode(&bytes, now).unwrap();
+            // d023286 used Wire::decode after the same link confirmation.
+            assert_eq!(stream.plan.wire.decode(&bytes), Some(reading));
+            assert_eq!(
+                (reading.percent, reading.mv, reading.charging),
+                (70, mv, false)
+            );
+            reading
+                .device(stream.plan.route.key.clone(), "Receiver", "mouse", false)
+                .with_product(id)
+        };
+        let mut monitor = crate::monitor::Monitor::default();
+        let mut tracker = crate::battery::Tracker::default();
+        let mut baseline = decode(4064);
+        monitor.accept(vec![baseline.clone()], 100);
+        tracker.adjust(&mut baseline, 100);
+        assert_eq!((baseline.percent, monitor.devices[0].percent), (91, 91));
+        for (elapsed, mv, candidate) in [(5, 4076, 94), (10, 4072, 93), (15, 4076, 94)] {
+            let mut row = decode(mv);
+            let mut cold = crate::monitor::Monitor::default();
+            cold.accept(vec![row.clone()], 100 + elapsed);
+            monitor.receive_power(vec![row.clone()], 100 + elapsed);
+            tracker.adjust(&mut row, 100 + elapsed);
+            let study = serde_json::to_value(&tracker.study).unwrap();
+            let sample = study[&row.key][""]["recent"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap();
+            println!(
+                "raw={} mV={} candidate={} cold={} warm={} reason={}",
+                sample["raw"],
+                mv,
+                sample["candidate"],
+                cold.devices[0].percent,
+                monitor.devices[0].percent,
+                sample["reason"]
+            );
+            assert_eq!(sample["reason"], "voltageRecovery");
+            assert_eq!(sample["candidate"], candidate);
+            assert_eq!(cold.devices[0].percent, candidate);
+            assert_eq!((row.percent, monitor.devices[0].percent), (91, 91));
+        }
+    }
+
+    #[test]
+    fn stale_channel_is_ineligible_for_writes_or_pending_readings() {
+        let mut plan = sample_stream().plan;
+        plan.revision = custom::native::revision().wrapping_sub(1);
+        let old = Channel {
+            plan,
+            path: String::new(),
+            stop: AtomicBool::new(false),
+            sample: Mutex::new(None),
+        };
+        assert!(!old.running());
+    }
+    #[test]
+    fn edited_wire_is_shared_by_both_paths() {
+        let mut s = sample_stream();
+        let now = Instant::now();
+        s.plan.wire.request[1] = 42;
+        s.plan.wire.frames[0].percent = 10;
+        let mut packet = frame(4, &[0xff, 1, 15, 155, 61]);
+        packet[5] = 4;
+        packet[16] = packet[..16].iter().fold(85u8, |v, x| v.wrapping_sub(*x));
+        assert_eq!(s.request(Request::Battery).unwrap()[1], 42);
+        s.decode(&frame(3, &[1]), now);
+        let active = s.plan.route.decode(&s.plan.wire, &packet, false).unwrap();
+        let passive = s.decode(&packet, now).unwrap();
+        assert_eq!((active.percent, passive.percent), (61, 61));
+    }
     fn frame(op: u8, data: &[u8]) -> [u8; 17] {
         let mut f = vgn::da_request(op);
         f[5] = 2;
@@ -451,7 +597,7 @@ mod tests {
     }
     #[test]
     fn captured_charge_cycle_updates_status_before_adjusting_percentage() {
-        let mut stream = Stream::default();
+        let mut stream = sample_stream();
         let mut m = crate::monitor::Monitor::default();
         let mut row = Device {
             key: "rx".into(),
@@ -502,8 +648,8 @@ mod tests {
             ),
         ] {
             let now = start + Duration::from_secs(t);
-            stream.decode(&frame(3, &[1]), now, true);
-            let reading = stream.decode(&packet, now, true).unwrap();
+            stream.decode(&frame(3, &[1]), now);
+            let reading = stream.decode(&packet, now).unwrap();
             row.charging = reading.charging;
             row.percent = reading.percent.into();
             row.millivolts = reading.mv.into();
@@ -518,36 +664,36 @@ mod tests {
     }
     #[test]
     fn only_valid_online_packets_rearm_the_fallback() {
-        let mut s = Stream::default();
+        let mut s = sample_stream();
         let now = Instant::now();
         let up = frame(3, &[1]);
         let down = frame(3, &[0]);
         let level = frame(4, &[75, 0, 15, 155]);
-        assert!(s.decode(&level, now, true).is_none());
-        s.decode(&up, now, true);
-        assert_eq!(s.decode(&level, now, true).unwrap().mv, 3995);
-        assert_eq!(s.due(now + PERIOD, true), Some(3));
+        assert!(s.decode(&level, now).is_none());
+        s.decode(&up, now);
+        assert_eq!(s.decode(&level, now).unwrap().mv, 3995);
+        assert_eq!(s.due(now + PERIOD), Some(Request::Link));
         let next = now + PERIOD;
-        s.decode(&up, next, true);
-        assert_eq!(s.due(next, true), Some(4));
-        assert!(s.due(next + PERIOD, true).is_none());
-        s.decode(&down, next, true);
-        assert!(s.decode(&level, next, true).is_none());
-        assert!(s.due(next + PERIOD, true).is_none());
+        s.decode(&up, next);
+        assert_eq!(s.due(next), Some(Request::Battery));
+        assert!(s.due(next + PERIOD).is_none());
+        s.decode(&down, next);
+        assert!(s.decode(&level, next).is_none());
+        assert!(s.due(next + PERIOD).is_none());
     }
     #[test]
     fn external_reports_suppress_duplicate_queries_and_reject_bad_frames() {
-        let mut s = Stream::default();
+        let mut s = sample_stream();
         let mut t = Instant::now();
         for p in [75, 65] {
-            s.decode(&frame(3, &[1]), t, true);
+            s.decode(&frame(3, &[1]), t);
             let mut report = frame(4, &[p, 0, 15, 155]);
-            assert_eq!(s.decode(&report, t, true).unwrap().percent, p);
+            assert_eq!(s.decode(&report, t).unwrap().percent, p);
             report[6] += 1;
-            assert!(s.decode(&report, t, true).is_none());
+            assert!(s.decode(&report, t).is_none());
             t += Duration::from_secs(4);
-            assert_eq!(s.due(t, true), None);
-            assert!(s.decode(&frame(4, &[75, 0, 15, 155]), t, true).is_none());
+            assert_eq!(s.due(t), None);
+            assert!(s.decode(&frame(4, &[75, 0, 15, 155]), t).is_none());
         }
     }
 }

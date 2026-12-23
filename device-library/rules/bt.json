@@ -37,7 +37,23 @@
         ],
         "system": {
           "transport": "bluetooth",
-          "values": [32]
+          "values": [32],
+          "kindNames": [
+            ["keyboard",["keyboard","keychron","键盘"]],
+            ["mouse",["mouse","trackball","鼠标"]],
+            ["headset",["headset","headphone","buds","airpods","earphone","耳机"]],
+            ["gamepad",["controller","xbox","gamepad","手柄"]],
+            ["phone",["iphone","手机"]]
+          ],
+          "broadcast": {
+            "type": "service",
+            "section": 22,
+            "prefix": [44,254,0],
+            "tags": [3,4],
+            "lengthShift": 4,
+            "levelMask": 127,
+            "chargeMask": 128
+          }
         }
       }
     ]

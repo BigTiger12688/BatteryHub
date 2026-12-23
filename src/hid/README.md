@@ -2,7 +2,9 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/drivers.html">🌐 在线文档</a></p>
 
-这里的 Rust 驱动对应 [上游设备协议实现与设备表](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)。协议说明、设备编号和部分测试数据由 krisgfx9 及社区贡献者整理，出处见[上游致谢与各协议文件](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits)。本移植遵循仓库的 [GPL-3.0-or-later](../../LICENSE) 许可。
+每个设备的查询命令、重试间隔和回包布局保存在[独立的设备库文件](../../device-library/rules)中。以 [Q10 Max 接收器](../../device-library/rules/3434-D030.json) 为例，`config.endpoints` 选择接口和子设备，`templates` 定义电量查询与解析。编辑设备库中的规则可保存个人修改，恢复默认后重新使用设备库提供的值。
+
+这里的读取规则对应 [上游设备协议实现与设备表](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)。协议说明、设备编号和部分测试数据由 krisgfx9 及社区贡献者整理，出处见[上游致谢与各协议文件](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits)。本移植遵循仓库的 [GPL-3.0-or-later](../../LICENSE) 许可。
 
 ## 如何判断设备能否读取
 
@@ -25,7 +27,7 @@
 | 系列 | 设备和范围 | 实现与限制 |
 | --- | --- | --- |
 | VGN / VXE | F2 Master、F2 Master+、F1 SE、Y2、Dragonfly 3、V87、V98、N75、V108、S87、N87、Neon 等 | [vgn.rs](vgn.rs) 按 VHUB 表匹配 108 组 VID/PID 和十类协议。部分型号在插线时无法上报电量。 |
-| Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [keychron.rs](keychron.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。接收器确认键盘在线时，即使本轮未收到电量也保持在线状态。 |
+| Keychron | Link、Link-KM、Ultra-Link、TurboLink，部分 M 系列鼠标、BM25、Nape Pro、Q10 Max、K5 Max、K8 Max、Q6 Ultra 8K | [endpoints.rs](endpoints.rs) 对不同接口分别使用 51 06、B2/A4、A7 31 或 Launcher 协议。键盘需固件响应电量请求。接收器确认键盘在线时，即使本轮未收到电量也保持在线状态。 |
 | Logitech | 部分 Unifying、Bolt、LIGHTSPEED、Nano 接收器及 G 系列耳机 | [logitech.rs](logitech.rs) 通过 HID++ 1.0 寄存器和 2.0 的 1004、1000、1001、1F20 特性读取。电压换算仅为估计。 |
 | Logitech / Sony 耳机 | G735、G321、G325、G522、PRO X 2、ASTRO A20 X、INZONE H9 II / H5 / Buds | [headsets.rs](headsets.rs) 支持相应的 USB 接收器。INZONE Buds 展示可用左右耳中较低的值，明细保留左右耳和充电盒。 |
 | CHERRY / ATK / VGN / VXE / I-CHIP | 部分 MX 3.0S、MX-LP 2.1、V75X、Z87、V100、S99、V98、VXE75 等键盘，以及 Redragon M999 接收器 | [flow.rs](flow.rs) 对容易被唤醒的 Evision 无线键盘限制为每十分钟最多主动查询一次。I-CHIP 接收器可能只返回缓存值。 |

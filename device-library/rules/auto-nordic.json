@@ -53,6 +53,25 @@
         "wired": false,
         "fullSignal": true
       }
-    ]
+    ],
+    "wireless": {
+      "discovery": {
+        "scope": "experimental",
+        "kind": "mouse",
+        "layouts": [
+          {
+            "page": 65440,
+            "usage": 1,
+            "sizes": [
+              [0,0,0],
+              [1,0,0],
+              [2,74,74]
+            ]
+          }
+        ],
+        "excludedVendors": [1356,1118,1406,1133],
+        "excludedProducts": [248193241,66063763,894761481,894761792,420850699]
+      }
+    }
   }
 }

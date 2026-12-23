@@ -55,18 +55,62 @@ pub(super) struct Table {
     prefer: Option<u16>,
     priority: bool,
     scan: Option<[u8; 6]>,
+    #[serde(rename = "scanStep")]
+    scan_step: usize,
+    #[serde(rename = "rowFields")]
+    row_fields: Option<[u8; 3]>,
     models: Vec<(u16, String, String)>,
     label: String,
 }
 impl Table {
+    pub(super) fn valid(&self, steps: &[Step]) -> bool {
+        if self.scan_step >= steps.len()
+            || !steps
+                .iter()
+                .all(|s| s.op == Op::Slots && s.request.len() <= 65)
+        {
+            return false;
+        }
+        let Some([count, start, stride, max, address, shift]) = self.scan else {
+            return self.row_fields.is_none() && self.scan_step == 0;
+        };
+        let Some([flag, hi, lo]) = self.row_fields else {
+            return false;
+        };
+        count < 65
+            && address < 65
+            && shift < 8
+            && max > 0
+            && u16::from(start) + u16::from(stride) * u16::from(max) <= 65
+            && flag < stride
+            && hi < stride
+            && lo < stride
+            && flag != hi
+            && flag != lo
+            && hi != lo
+    }
+    pub(super) fn restore_compatible(&mut self, base: &Self) {
+        self.scan_step = base.scan_step;
+        self.row_fields = base.row_fields;
+    }
+    pub(super) fn inherit(&mut self, base: &Self) {
+        if self.scan.is_some() && self.row_fields.is_none() {
+            self.row_fields = base.row_fields
+        }
+    }
+
     fn children(&self, r: &[u8]) -> Option<Vec<(u8, u16)>> {
         let [count, start, stride, max, _, _] = self.scan?;
         let mut list = Vec::new();
         for i in 0..(*r.get(count as usize)?).min(max) {
             let pos = start as usize + i as usize * stride as usize;
-            let row = r.get(pos..pos + 3)?;
-            if row[0] != 0 {
-                list.push((i + 1, u16::from_be_bytes([row[1], row[2]])))
+            let [flag, hi, lo] = self.row_fields?;
+            let row = r.get(pos..)?;
+            if *row.get(flag as usize)? != 0 {
+                list.push((
+                    i + 1,
+                    u16::from_be_bytes([*row.get(hi as usize)?, *row.get(lo as usize)?]),
+                ))
             }
         }
         Some(list)
@@ -155,7 +199,9 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let Some(h) = Features::open(info) else {
             continue;
         };
-        let first = &f.steps[0];
+        let Some(first) = f.steps.get(t.scan_step) else {
+            continue;
+        };
         let mut reply = None;
         let slots = if t.scan.is_some() {
             reply = t.read(&h, first, 0, &first.request);

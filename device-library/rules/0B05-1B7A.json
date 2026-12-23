@@ -3,22 +3,36 @@
   "id": "0B05:1B7A",
   "name": "ROG Strix Scope II 96 RX",
   "config": {
+    "radio": {
+      "mode": "channels",
+      "minPage": 65280,
+      "minInput": 12,
+      "minOutput": 12,
+      "timeoutMs": 500,
+      "graceSec": 1800,
+      "key": "rog",
+      "channels": [
+        {
+          "name": "ROG Strix Scope II 96 RX",
+          "kind": "keyboard",
+          "canonical": "1B7A",
+          "report": 2,
+          "interface": 2,
+          "scale": 1,
+          "template": "OmniKeyboard2_6x1",
+          "suffix": "kb",
+          "minPercent": 0,
+          "via": "2.4 GHz",
+          "collectionPath": "&col02#",
+          "stripReport": true
+        }
+      ]
+    },
     "icon": "keyboard",
     "reports": [
       "OmniKeyboard2_6x1"
     ]
   },
-  "channels": [
-    {
-      "name": "ROG Strix Scope II 96 RX",
-      "kind": "keyboard",
-      "canonical": "1B7A",
-      "report": 2,
-      "interface": 2,
-      "scale": 1,
-      "template": "OmniKeyboard2_6x1"
-    }
-  ],
   "templates": {
     "OmniKeyboard2_6x1": {
       "collection": "FF00:0001",

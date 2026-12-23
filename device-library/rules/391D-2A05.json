@@ -11,35 +11,71 @@
     "reports": [
       "Rongyuan"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Rongyuan",
+          "layouts": [
+            {
+              "page": 65535,
+              "usage": 2,
+              "sizes": [
+                [2,65,65]
+              ]
+            }
+          ],
+          "key": "vgn:391D:2A05:rongyuan",
+          "kind": "keyboard",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "feature": {
+            "waits": [100,60,60],
+            "attempts": 1,
+            "pad": false,
+            "reportId": 0,
+            "rejectEcho": true,
+            "queue": {
+              "request": [0,247,0,0,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+              "delayMs": 150,
+              "reportId": 0,
+              "drain": [0,252,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+              "drainMs": 30,
+              "frame": {
+                "length": 3,
+                "percent": 2,
+                "mask": 255,
+                "when": [
+                  [0,0]
+                ],
+                "charging": [],
+                "nonzero": 1
+              }
+            }
+          }
+        }
+      ]
+    }
   },
   "templates": {
     "Rongyuan": {
       "collection": "FFFF:0002",
-      "request": [
-        0,
-        130,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        125
-      ],
+      "request": [0,130,0,0,0,0,0,0,125],
       "frames": [
         {
           "length": 3,
           "percent": 2,
           "when": [
-            [
-              0,
-              0
-            ],
-            [
-              1,
-              130
-            ]
+            [0,0],
+            [1,130]
           ],
           "charging": [],
           "mask": 255
@@ -48,15 +84,8 @@
           "length": 2,
           "percent": 1,
           "when": [
-            [
-              0,
-              0
-            ],
-            [
-              1,
-              1,
-              100
-            ]
+            [0,0],
+            [1,1,100]
           ],
           "charging": [],
           "mask": 255

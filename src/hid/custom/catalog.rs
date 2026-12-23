@@ -59,7 +59,7 @@ pub(super) struct Rule {
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
-    if bytes.len() > 2 * 1024 * 1024 {
+    if bytes.len() > 8 * 1024 * 1024 {
         return Err("设备库文件过大".into());
     }
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| "设备库格式无效")?;
@@ -138,10 +138,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
         rule.id.insert_str(0, "official-");
         rules.push(rule);
     }
-    if targets
-        .iter()
-        .any(|(pair, _)| details.models.contains_key(pair))
-    {
+    if targets.iter().any(|(pair, _)| {
+        details.models.contains_key(pair) || snapshot.adapters.contains_key(&engine::key(*pair))
+    }) {
         return Err("设备库目标冲突".into());
     }
     models::validate(&details.models)?;
@@ -550,6 +549,17 @@ mod tests {
         rows.push(
             json!({"product":"342D:BEEF","name":"Fixture","driver":{"type":"Sonix","interface":2}}),
         );
+        assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
+        let donor = d["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["product"] == "342D:E479")
+            .unwrap()
+            .clone();
+        d["rules"][n]["config"] = donor["config"].clone();
+        d["rules"][n]["config"]["endpoints"][0]["interface"] = json!(2);
+        d["rules"][n]["templates"] = donor["templates"].clone();
         assert_eq!(
             validate_snapshot(&d.to_string().into_bytes()).unwrap(),
             n + 1
@@ -558,6 +568,26 @@ mod tests {
         assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
     }
 
+    #[test]
+    fn signed_snapshot_can_add_a_complete_private_hid_transaction() {
+        let mut d: Value = serde_json::from_slice(bundled()).unwrap();
+        let rows = d["rules"].as_array_mut().unwrap();
+        let mut row = rows
+            .iter()
+            .find(|r| r["id"] == "1038:230A")
+            .unwrap()
+            .clone();
+        row["id"] = json!("F978:10EF");
+        row["config"]["flows"][0]["key"] = json!("fixture:10EF");
+        rows.push(row);
+        let i = rows.len() - 1;
+        assert_eq!(
+            validate_snapshot(&d.to_string().into_bytes()).unwrap(),
+            i + 1
+        );
+        d["rules"][i]["config"]["flows"][0]["page"] = json!(1);
+        assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
+    }
     #[test]
     fn signed_library_updates_decoder_fields_with_bounds_checks() {
         let mut doc: Value = serde_json::from_slice(bundled()).unwrap();

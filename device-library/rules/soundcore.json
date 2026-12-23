@@ -187,8 +187,75 @@
               "charging": 2,
               "fallback": 3,
               "passive": 4,
-              "commandAt": 6
+              "commandAt": 6,
+              "model": {
+                "width": 16,
+                "digits": 4,
+                "prefix": "3",
+                "dualPrefix": [
+                  "39"
+                ],
+                "versionDigits": 2,
+                "separator": 46
+              },
+              "passiveService": 0,
+              "chargeValue": 1,
+              "factors": [
+                [5,20],
+                [10,10],
+                [100,1]
+              ],
+              "layouts": [
+                [0,1,1],
+                [2,4,2]
+              ]
+            },
+            "requestCheck": {
+              "check": "sum8",
+              "from": 0,
+              "at": 9
+            },
+            "packets": [
+              {
+                "prefix": [9,255,0,0,1,1],
+                "end": {
+                  "at": 7,
+                  "format": "le16",
+                  "add": -1,
+                  "min": 9,
+                  "max": 1023,
+                  "mask": 65535
+                },
+                "check": "sum8",
+                "payload": 9,
+                "decoder": null,
+                "checkFrom": 0,
+                "suffix": [],
+                "newest": true,
+                "commandAt": 6
+              }
+            ],
+            "stream": {
+              "prefix": [],
+              "group": 3,
+              "tagWidth": 1,
+              "lengthWidth": 2,
+              "tagInBody": false,
+              "maxBody": 8192,
+              "modelTag": 1,
+              "modelBytes": 3,
+              "addressTag": 2,
+              "batteryTag": 3,
+              "levelMask": 127,
+              "chargeMask": 128,
+              "speaker": false
             }
+          },
+          "polling": {
+            "interval": 300,
+            "retry": [300,600,1200,1800],
+            "expiry": 300,
+            "clearOnFailure": true
           }
         }
       }

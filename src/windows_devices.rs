@@ -13,6 +13,7 @@ pub(crate) mod pnp;
 mod protocols;
 mod rfcomm;
 mod sessions;
+pub(crate) mod spec;
 
 use crate::Device;
 use std::{
@@ -142,18 +143,21 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
             devices.push(phone);
         }
         if runtime.is_some() {
-            sessions::collect(&mut bluetooth, &mut devices, stop, receivers);
+            sessions::collect(&mut bluetooth, &mut devices, stop, &receivers);
         }
     }
-    let pad_prefix = crate::hid::system::source("gamesir").map(|v| v.prefix);
     devices.extend(bluetooth.into_iter().filter_map(|(id, group)| {
-        let pad = pad_prefix
-            .as_ref()
-            .is_some_and(|p| group.name.to_ascii_lowercase().starts_with(p));
-        let model = if pad { None } else { rfcomm::identify(&group) };
+        let pad = receivers.paired(&group.name);
+        let model = if pad.is_some() {
+            None
+        } else {
+            rfcomm::identify(&group)
+        };
         let rule = model
             .as_ref()
-            .map_or(if pad { "gamesir" } else { "bt" }, |m| m.rule());
+            .map(|m| m.rule())
+            .or_else(|| pad.map(|r| r.id.as_str()))
+            .or_else(|| crate::hid::system::provider_id("bluetooth"))?;
         let parts = group.parts;
         let mut d = group.device(id)?;
         if let Some(parts) = parts

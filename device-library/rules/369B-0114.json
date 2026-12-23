@@ -11,36 +11,43 @@
     "reports": [
       "Thunderobot"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Thunderobot",
+          "layouts": [
+            {
+              "page": 65440,
+              "usage": 2,
+              "sizes": [
+                [0,64,64],
+                [1,64,64]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "NearLink",
+          "graceSec": 1800,
+          "timeouts": [1000]
+        }
+      ]
+    }
   },
   "templates": {
     "Thunderobot": {
       "collection": "FFA0:0002",
-      "request": [
-        160,
-        2
-      ],
+      "request": [160,2],
       "frames": [
         {
           "length": 64,
           "percent": 22,
           "when": [
-            [
-              0,
-              161
-            ],
-            [
-              1,
-              2
-            ],
-            [
-              20,
-              2
-            ],
-            [
-              21,
-              37
-            ]
+            [0,161],
+            [1,2],
+            [20,2],
+            [21,37]
           ],
           "charging": [],
           "mask": 255,

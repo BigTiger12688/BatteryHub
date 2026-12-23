@@ -1,108 +1,56 @@
-//! AJ179 and AJ-series mouse receivers without a Rongyuan slot table.
-use super::{Device, HidApi, Sender, lengths, product, query, sum};
-use crate::hid::{CABLE, WIRELESS, blocked, matched, safety};
-use std::{collections::BTreeSet, thread, time::Duration};
-
-fn aj179(r: &[u8], cable: bool) -> Option<Device> {
-    if r.len() < 32 || !r.starts_with(&[0x10, 0]) || sum(&r[4..31]) != r[31] || r[13] > 100 {
-        return None;
-    }
-    let name = if r[4] == b'M' && r[5..8].iter().all(|b| (0x20..0x7f).contains(b)) {
-        format!("Ajazz AJ{}", std::str::from_utf8(&r[5..8]).ok()?)
-    } else {
-        "Ajazz mouse".into()
-    };
-    let connected = cable || r[14] != 0;
-    Some(Device {
-        name,
-        kind: "mouse".into(),
-        via: if cable { CABLE } else { WIRELESS }.into(),
-        connected,
-        charging: r[12] != 0,
-        percent: if connected { r[13].into() } else { -1 },
-        grace_sec: if cable { 60 } else { 1800 },
-        ..Device::default()
-    })
-}
-
-fn aj_series(r: &[u8]) -> Option<Device> {
-    let [5, 0, 0, pct @ 0..=100, ..] = r else {
-        return None;
-    };
-    Some(Device {
-        kind: "mouse".into(),
-        via: WIRELESS.into(),
-        connected: *pct > 0,
-        percent: if *pct == 0 { -1 } else { (*pct).into() },
-        grace_sec: 1800,
-        ..Device::default()
-    })
-}
-
+//! Vendor-scoped discovery runs only after dedicated bindings have declined.
+use super::{Device, HidApi, Sender, mice};
+use crate::hid::{blocked, matched, safety};
+use std::collections::BTreeSet;
 pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
     let mut seen = BTreeSet::new();
     for c in api.device_list() {
         let id = (c.vendor_id(), c.product_id());
-        let (vid, pid) = id;
-        // Dedicated readers (in particular 3151 Rongyuan docks and 248A
-        // Telink devices) take priority even while their mice are asleep.
-        if !matches!(vid, 0x249a | 0x248a | 0x3151)
-            || matches!(pid, 0 | 0xffff)
-            || seen.contains(&id)
-            || matched(vid, pid)
+        let Some(key) = mice::discovery(id, mice::Scope::Direct) else {
+            continue;
+        };
+        if seen.contains(&id)
+            || matched(id.0, id.1)
             || blocked(c)
+            || super::super::custom::configured(id.0, id.1)
             || matches!(c.bus_type(), hidapi::BusType::Bluetooth)
         {
             continue;
         }
-        let Some((i, o, f)) = lengths(c) else {
-            continue;
-        };
-        let result = match vid {
-            0x249a | 0x248a
-                if c.interface_number() == 2
-                    && (i, o) == (33, 33)
-                    && (c.usage_page(), c.usage()) != (0x8c, 1) =>
-            {
-                let Ok(d) = c.open_device(api) else { continue };
-                query(&d, &[0, 0x10], 1500, |r| aj179(r, vid == 0x248a))
-            }
-            0x3151 if (c.usage_page(), c.usage()) == (0xffff, 2) && (65..=4096).contains(&f) => {
-                let Ok(d) = c.open_device(api) else { continue };
-                // F7 requests status with an unnumbered feature report.
-                // The reply uses a different report ID (05).
-                let mut data = vec![0; f.into()];
-                data[1] = 0xf7;
-                if d.send_feature_report(&data).is_err() {
-                    continue;
-                }
-                thread::sleep(Duration::from_millis(30));
-                data.fill(0);
-                data[0] = 5;
-                let Ok(n) = d.get_feature_report(&mut data) else {
-                    continue;
-                };
-                data.get(..n).and_then(aj_series).map(|mut s| {
-                    s.name = product(c, "AJAZZ mouse");
-                    s
-                })
-            }
-            _ => None,
-        };
-        if let Some(mut s) = result {
+        if let Some(s) = mice::single(api, c, &key, "") {
             seen.insert(id);
-            safety::detected(vid, pid);
-            s.key = format!("ajazz:{vid:04X}:{pid:04X}");
-            if tx.send(s.with_product((vid, pid))).is_err() {
+            safety::detected(id.0, id.1);
+            if tx.send(s.with_product(id)).is_err() {
                 return;
             }
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sum(r: &[u8]) -> u8 {
+        r.iter().copied().fold(0u8, u8::wrapping_add)
+    }
+    fn replay(id: &str, bytes: &[u8]) -> Option<Device> {
+        use crate::hid::engine;
+        let route = engine::config(id).wireless.unwrap().routes.remove(0);
+        route.decode(&engine::report_by_id(id, &route.report)?, bytes, false)
+    }
+    fn aj179(r: &[u8], cable: bool) -> Option<Device> {
+        replay(
+            if cable {
+                "auto:ajazz-248a"
+            } else {
+                "auto:ajazz-249a"
+            },
+            r,
+        )
+    }
+    fn aj_series(r: &[u8]) -> Option<Device> {
+        replay("auto:ajazz-3151", r)
+    }
     #[test]
     fn checksum_model_link_and_cable() {
         let mut r = [0u8; 32];

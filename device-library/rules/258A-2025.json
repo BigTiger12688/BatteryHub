@@ -11,23 +11,63 @@
     "reports": [
       "Core"
     ],
-    "icon": "mouse"
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Core",
+          "layouts": [
+            {
+              "sizes": [
+                [2,65,65]
+              ]
+            }
+          ],
+          "key": "mouse",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "group": true,
+          "priority": {
+            "usage": 0
+          },
+          "skip": 1,
+          "zero": "minimum",
+          "sleepInvalid": true,
+          "chargeWired": true,
+          "sleepUnless": [
+            [0,161,161,255]
+          ],
+          "wakeRetry": [
+            [0,160,160,255]
+          ],
+          "feature": {
+            "waits": [50],
+            "attempts": 2,
+            "pad": true,
+            "reportId": 0,
+            "rejectEcho": false,
+            "retryMs": 400,
+            "stopOnMismatch": true
+          }
+        }
+      ]
+    }
   },
   "templates": {
     "Core": {
       "collection": "FFFF:0000",
-      "request": [0, 0, 0, 2, 2, 0, 131],
+      "request": [0,0,0,2,2,0,131],
       "frames": [
         {
           "length": 8,
           "percent": 7,
           "when": [
-            [0, 161, 162],
-            [3, 2],
-            [5, 131]
+            [0,160,160,240],
+            [5,131]
           ],
           "charging": [
-            [6, 1]
+            [6,1]
           ],
           "mask": 255
         }

@@ -1,10 +1,7 @@
 //! Read notifications through an already-installed AAP bridge. We never install
 //! drivers or change any listening mode. Close only the L2CAP channel we opened.
 //! IOCTLs and packet layouts follow upstream airpods_aap.cpp and airpods_protocol.h.
-use super::{
-    earbuds::{Level, Parts},
-    pnp::Devices,
-};
+use super::{earbuds::Parts, pnp::Devices};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
@@ -81,43 +78,32 @@ fn mac(path: &str) -> Option<u64> {
     }
     None
 }
-fn battery(mut data: &[u8], model: u16) -> Option<Parts> {
-    const PREFIX: [u8; 6] = [4, 0, 4, 0, 4, 0];
-    let mut levels = [None; 3];
-    let mut single = None;
-    while let Some(pos) = data.windows(6).position(|v| v == PREFIX) {
-        data = &data[pos + 6..];
-        let Some((&count, body)) = data.split_first() else {
-            break;
-        };
-        if !(1..=4).contains(&count) {
-            continue;
-        }
-        let Some((items, rest)) = body.split_at_checked(5 * count as usize) else {
+use super::spec::{Accessory, Broadcast};
+
+fn notifications(mut data: &[u8], model: u16, plan: &Accessory, speaker: &[u16]) -> Option<Parts> {
+    let mut levels = [None; 4];
+    while let Some(pos) = data
+        .windows(plan.prefix.len().max(1))
+        .position(|v| v == plan.prefix)
+    {
+        let Some(rest) = plan
+            .records
+            .merge(&data[pos + plan.prefix.len()..], &mut levels)
+        else {
             break;
         };
         data = rest;
-        for &[ty, one, pct, status, last] in items.as_chunks::<5>().0 {
-            if one != 1 || last != 1 || status == 4 || (status == 0 && pct == 0) {
-                continue;
-            }
-            let Some(value) = Level::new(pct, matches!(status, 1 | 5)) else {
-                continue;
-            };
-            match ty {
-                1 => single = Some(value),
-                2 => levels[1] = Some(value),
-                4 => levels[0] = Some(value),
-                8 => levels[2] = Some(value),
-                _ => {}
-            }
-        }
     }
-    if let Some(level) = single {
-        Some(Parts::single(level, model == 0x201a))
-    } else {
-        Parts::buds(levels)
-    }
+    super::protocols::parts(levels, speaker.contains(&model))
+}
+
+#[cfg(test)]
+fn battery(data: &[u8], model: u16) -> Option<Parts> {
+    let src = crate::hid::system::provider("accessory")?.src;
+    let Broadcast::Manufacturer { speakers, .. } = src.broadcast? else {
+        return None;
+    };
+    notifications(data, model, &src.audio?.accessory?, &speakers)
 }
 
 enum Op {
@@ -230,7 +216,12 @@ impl Channel {
         model: u16,
         end: Instant,
         steps: &[(Vec<u8>, u64, u64)],
+        src: &crate::hid::system::Source,
     ) -> Option<Parts> {
+        let plan = src.audio.as_ref()?.accessory.as_ref()?;
+        let Broadcast::Manufacturer { speakers, .. } = src.broadcast.as_ref()? else {
+            return None;
+        };
         let timeout = |ms| end.min(Instant::now() + Duration::from_millis(ms));
         match kind {
             Kind::NtPods => {
@@ -278,7 +269,7 @@ impl Channel {
         }
         let mut stream = Vec::new();
         let mut result = None;
-        let mut until = timeout(2700);
+        let mut until = timeout(plan.receive_ms.into());
         while stream.len() < 4096 && Instant::now() < until {
             let mut buffer = [0u8; 2048];
             let incoming = match kind {
@@ -297,18 +288,23 @@ impl Channel {
                 break;
             };
             stream.extend(buffer.get(..n)?);
-            if let Some(parts) = battery(&stream, model) {
+            if let Some(parts) = notifications(&stream, model, plan, speakers) {
                 result = Some(parts);
                 if parts.single || parts.levels.iter().all(Option::is_some) {
                     break;
                 }
-                until = until.min(timeout(260));
+                until = until.min(timeout(plan.merge_ms.into()));
             }
         }
         result
     }
 }
-pub fn read(addr: u64, model: u16, steps: &[(Vec<u8>, u64, u64)]) -> Option<Parts> {
+pub fn read(
+    addr: u64,
+    model: u16,
+    steps: &[(Vec<u8>, u64, u64)],
+    src: &crate::hid::system::Source,
+) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(10);
     for (kind, guid) in BRIDGES {
         let Some(devices) = Devices::present(Some(&guid)) else {
@@ -324,7 +320,7 @@ pub fn read(addr: u64, model: u16, steps: &[(Vec<u8>, u64, u64)]) -> Option<Part
                 continue;
             }
             if let Some(parts) =
-                Channel::open(path).and_then(|c| c.run(kind, addr, model, end, steps))
+                Channel::open(path).and_then(|c| c.run(kind, addr, model, end, steps, src))
             {
                 return Some(parts);
             }
@@ -334,6 +330,7 @@ pub fn read(addr: u64, model: u16, steps: &[(Vec<u8>, u64, u64)]) -> Option<Part
 }
 #[cfg(test)]
 mod tests {
+    use super::super::parts::Level;
     use super::*;
     #[test]
     fn address_outside_interface_uuid() {

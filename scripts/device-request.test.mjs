@@ -103,6 +103,7 @@ test("only unambiguous candidates produce applicable numeric patches",()=>{
     assert.match(patch,/\+\+\+ b\/device-library\/rules\//)
     const row=JSON.parse(patch.trimEnd().split("\n").slice(3).map(line=>line.slice(1)).join("\n"))
     assert.equal(row.product??row.id,id)
+    if(row.driver) assert.equal(row.config.endpoints[0].interface,row.driver.interface)
     assert.ok(row.templates?.Sonix?.request.length || row.config.flows[0].steps.length)
     execFileSync("git",["apply","--check","-"],{input:patch})
   }

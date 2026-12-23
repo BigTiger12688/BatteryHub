@@ -64,8 +64,55 @@
           "values": [],
           "audio": {
             "rank": 3,
-            "codec": "tlv",
-            "exact": true
+            "codec": "framed",
+            "exact": true,
+            "requestCheck": {
+              "check": "crc16Be",
+              "from": 0,
+              "at": 12
+            },
+            "packets": [
+              {
+                "prefix": [90],
+                "end": {
+                  "at": 1,
+                  "format": "be16",
+                  "add": 3,
+                  "min": 6,
+                  "max": 4094,
+                  "mask": 65535
+                },
+                "check": "crc16Be",
+                "payload": 6,
+                "decoder": {
+                  "type": "tlv",
+                  "levelTag": 2,
+                  "chargeTag": 3,
+                  "chargeValue": 1,
+                  "parts": 3,
+                  "positive": true
+                },
+                "checkFrom": 0,
+                "suffix": [],
+                "newest": false,
+                "signatures": [
+                  [
+                    3,
+                    [0,1,8]
+                  ],
+                  [
+                    3,
+                    [0,1,39]
+                  ]
+                ]
+              }
+            ]
+          },
+          "polling": {
+            "interval": 300,
+            "retry": [300,600,1200,1800],
+            "expiry": 300,
+            "clearOnFailure": true
           }
         }
       }

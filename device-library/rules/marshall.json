@@ -42,9 +42,30 @@
           "values": [1420870,6159,10777,1200,2500],
           "audio": {
             "rank": 7,
-            "codec": "fastPairGatt",
+            "codec": "streamGatt",
             "prefixMatch": true,
-            "requiresService": true
+            "requiresService": true,
+            "stream": {
+              "prefix": [],
+              "group": 3,
+              "tagWidth": 1,
+              "lengthWidth": 2,
+              "tagInBody": false,
+              "maxBody": 8192,
+              "modelTag": 1,
+              "modelBytes": 3,
+              "addressTag": 2,
+              "batteryTag": 3,
+              "levelMask": 127,
+              "chargeMask": 128,
+              "speaker": false
+            }
+          },
+          "polling": {
+            "interval": 120,
+            "retry": [60],
+            "expiry": 360,
+            "clearOnFailure": false
           }
         }
       }

@@ -70,7 +70,7 @@ fn sibling_exclusions(api: &HidApi) -> BTreeSet<Product> {
         let id = (c.vendor_id(), c.product_id());
         if blocked(c)
             || matched(id.0, id.1)
-            || super::keychron::candidate(c)
+            || super::endpoints::candidate(c)
             || matches!(c.bus_type(), hidapi::BusType::Bluetooth)
             || matches!(
                 (c.usage_page(), c.usage()),

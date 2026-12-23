@@ -35,7 +35,7 @@ fn root() -> io::Result<PathBuf> {
 }
 fn load(dir: &Path, cache: &Path) -> io::Result<Vec<u8>> {
     let valid = |bytes: &[u8]| files::digest(bytes) == HASH;
-    if cache.metadata().is_ok_and(|m| m.len() <= 2 * 1024 * 1024)
+    if cache.metadata().is_ok_and(|m| m.len() <= 8 * 1024 * 1024)
         && let Ok(bytes) = fs::read(cache)
         && valid(&bytes)
     {

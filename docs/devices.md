@@ -63,7 +63,7 @@
 | **Inphic** | 2 | IN10 MAX、IN10R MAX | [shared](../src/hid/shared.rs) |
 | **IO** | 1 | Nova SE | [shared](../src/hid/shared.rs) |
 | **JBL** | 14 | Quantum 350、Quantum 360、Quantum 520、Quantum 520X、Quantum 600、Quantum 610、Quantum 650、Quantum 650X、Quantum 800、Quantum 810、Quantum 850、Quantum 910、Quantum 950、Quantum 950X | [flow](../src/hid/flow.rs) |
-| **Keychron** | 19 | BM25、G6 HE 8K、K5 Max、K8 Max、M1、M2、M2 mini、M3、M3 4K、M3 mini、M3 mini 4K、M4 4K、M5、M6、M6 4K、M7、Nape Pro、Q10 Max、Q6 Ultra 8K | [keychron](../src/hid/keychron.rs) |
+| **Keychron** | 19 | BM25、G6 HE 8K、K5 Max、K8 Max、M1、M2、M2 mini、M3、M3 4K、M3 mini、M3 mini 4K、M4 4K、M5、M6、M6 4K、M7、Nape Pro、Q10 Max、Q6 Ultra 8K | [keychron](../src/hid/endpoints.rs) |
 | **LAMZU** | 13 | Atlantis Mini、Atlantis OG Champion、Inca、Maya、Maya M、Maya X、Maya X V2、Orcus、Paro、Tachi、Tachi Lite、Thorn、Thorn V2 | [mice](../src/hid/mice.rs) |
 | **Logitech** | 6 | G PRO X 2 LIGHTSPEED、G321 LIGHTSPEED、G325 LIGHTSPEED、G435、G522 LIGHTSPEED、G735 | [headsets](../src/hid/headsets.rs) · [flow](../src/hid/flow.rs) |
 | **MACHENIKE** | 2 | L7、L9 X1 | [shared](../src/hid/shared.rs) |

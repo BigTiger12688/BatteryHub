@@ -11,86 +11,62 @@ use std::{
 type Id = (u16, u16);
 type Sizes = (u16, u16, u16);
 
-// Upstream kysona_not_compx.h. These devices have incompatible vendor commands,
-// even when the interface matches a familiar CompX / Semico shape.
-pub(super) const NOT_COMPX: &[u32] = &[
-    0x33E40017, 0x33E42708, 0x33E42717, 0x33E43508, 0x33E43517, 0x33E43608, 0x33E43617, 0x33E43708,
-    0x33E43717, 0x33E43808, 0x33E43817, 0x33E43908, 0x33E43917, 0x33E45308, 0x33E45317, 0x33E45403,
-    0x33E45404, 0x33E45407, 0x33E45408, 0x33E45417, 0x33E45608, 0x33E45617, 0x33E45703, 0x33E45704,
-    0x33E45707, 0x33E45708, 0x33E45717, 0x33E45803, 0x33E45804, 0x33E45807, 0x33E45808, 0x33E45817,
-    0x33E45903, 0x33E45904, 0x33E45907, 0x33E45908, 0x33E45917, 0x33E46808, 0x33E46817, 0x33E47203,
-    0x33E47204, 0x33E47704, 0x33E47708, 0x33E47713, 0x33E47717, 0x33E47904, 0x33E47908, 0x33E47913,
-    0x33E47917, 0x33E4FFFF, 0x3554FA09, 0x35BBA009, 0x35BBA209, 0x37102402, 0x37102403, 0x37102404,
-    0x37102407, 0x37102408, 0x37102502, 0x37102503, 0x37102504, 0x37102506, 0x37102507, 0x37108601,
-    0x3710F003, 0x373B1028, 0x373B1029, 0x373B10D8, 0x373B10EC, 0x373B10F0, 0x373B10F1, 0x373B112D,
-    0x373B1147, 0x373B1148, 0x373B1154, 0x373B1155, 0x373B1178, 0x373B1196, 0x373B11CA, 0x373B11CB,
-    0x373B11DB, 0x373B11DC, 0x373B1203, 0x373B1204, 0x373B120C, 0x373B1211, 0x373B1213, 0x373B1214,
-    0x373B1215, 0x373B1216, 0x373B1222, 0x373B1223, 0x373B1224, 0x373B123A, 0x373B124C, 0x373B124D,
-    0x373B124F, 0x373B1251, 0x373B1261, 0x373B1262, 0x373B1263, 0x373B1264, 0x373B1268, 0x373B127B,
-    0x373B1287, 0x373B1288, 0x373B128F, 0x373B1290, 0x373B1291, 0x373B1299, 0x373B129A, 0x373B129E,
-    0x373B129F, 0x373B12A3, 0x373B12B1, 0x373B12CD, 0x373B12CE, 0x373B12D0, 0x373B12D1, 0x373B12D2,
-    0x373B12D3, 0x373B12D4, 0x373B12D5, 0x373B12D6, 0x373B12D8, 0x373B12D9, 0x373B12DC, 0x373B12DE,
-    0x373B12E1, 0x373B12E3, 0x373B12EA, 0x373B12EC, 0x373B12F1, 0x373B12F5, 0x373B1300, 0x373B1301,
-    0x373B1302, 0x373B1304, 0x373B1305, 0x373B1306, 0x373B1307, 0x373B1308, 0x373B130B, 0x373B130E,
-    0x373B130F, 0x373B1310, 0x373B1311, 0x373B1312, 0x373B1314, 0x373B1315, 0x373B1324, 0x373B1331,
-    0x373B1332, 0x373B1337, 0x373B1338, 0x373B133C, 0x373B133D, 0x373B133E, 0x373B133F, 0x373B1343,
-    0x373B1344, 0x373B1345, 0x373B1346, 0x373B1347, 0x373B1348, 0x373B134B, 0x373B134C, 0x373B134D,
-    0x373B134E, 0x373B134F, 0x373B1350, 0x373B1357, 0x373B135B, 0x373B135C, 0x373B135D, 0x373B135E,
-    0x373B1366, 0x373B1367, 0x373B1368, 0x373B1369, 0x373B1371, 0x373B1374, 0x373B1375, 0x373B2151,
-    0x373B2152, 0x373B215E, 0x37700136, 0x37700194, 0x37700300, 0x3770F101, 0x3770F301,
-];
-
+use super::{
+    engine,
+    mice::{Discovery, Scope},
+};
 fn never(id: Id) -> bool {
-    super::scheduled::reserved(id.0, id.1)
-        || matches!(
-            id,
-            (0 | 0x054C | 0x045E | 0x057E | 0x046D, _)
-                | (_, 0xFFFF)
-                | (0x0ECB, 0x20D9)
-                | (0x03F0, 0x0D93)
-                | (0x3554, 0xFA09 | 0xFB40)
-                | (0x1915, 0xAC0B)
-        )
+    matches!(id.0, 0 | 65535)
+        || matches!(id.1, 0 | 65535)
+        || super::scheduled::reserved(id.0, id.1)
+        || safety::blocked_product(id)
 }
-pub(super) fn family((vid, pid): Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
-    if never((vid, pid)) {
+fn policy(family: &str) -> Option<Discovery> {
+    engine::config(&format!("auto:{family}"))
+        .wireless?
+        .discovery
+}
+pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<&'static str> {
+    if never(id) {
         return None;
     }
-    let incompatible = NOT_COMPX
-        .binary_search(&((u32::from(vid) << 16) | u32::from(pid)))
-        .is_ok();
-    Some(match (usage, size) {
-        ((0xFF02, 2), (17, 17, _)) if !incompatible => "compx",
-        ((0xFF05, 1), (64, 64, _)) => "bitmouse",
-        ((0xFF02, 2), (65, 65, _)) if iface == 0 && !incompatible => "semico",
-        ((0x8C, 1), (33, 33, 1001)) => "telink",
-        ((0xFF00, 1), (0, 0, 8)) if iface == 1 => "sinowealth",
-        ((0xFF1C, 0x92), (64, 64, _))
-            if !matches!(vid, 0x046A | 0x38EE) && (vid, pid) != (0x320F, 0x22A0) =>
+    let snapshot = engine::snapshot();
+    let mut found = None;
+    for key in &engine::BASE.discovery {
+        let Some(base) = snapshot
+            .configs
+            .get(key)
+            .and_then(|c| c.wireless.as_ref())
+            .and_then(|w| w.discovery.as_ref())
+        else {
+            continue;
+        };
+        if base.scope != Scope::Experimental
+            || !base.layouts.iter().any(|l| l.accepts(iface, usage, size))
+            || !base.accepts(id)
+            || super::custom::native::deleted(key)
         {
-            "evision"
+            continue;
         }
-        ((1, 0), (65, 65, 0)) if vid == 0x19F5 => "nuphy",
-        ((0xFF0A, 1), (65, 65, _)) if !matches!(vid, 0x3434 | 0x362D) => "launcher",
-        ((0xFFB2, 1), (64, 64, _)) => "icarus",
-        ((0xFF02, 0), (33, 33, _)) => "cbmouse",
-        ((0xFF90, 1), (64, 64, 0) | (65, 65, 0))
-            if vid != 0x36F9
-                && !matches!((vid, pid), (0x10D6, 0x4801 | 0x4802 | 0x16 | 0xB011)) =>
+        let changed =
+            super::custom::native::options(key).filter(|c| c.compatible(&snapshot.configs[key]));
+        let d = changed
+            .as_ref()
+            .and_then(|c| c.wireless.as_ref())
+            .and_then(|w| w.discovery.as_ref())
+            .unwrap_or(base);
+        if d.scope == Scope::Experimental
+            && d.accepts(id)
+            && d.layouts.iter().any(|l| l.accepts(iface, usage, size))
         {
-            "blk"
+            if found.is_some() {
+                return None;
+            }
+            found = key.strip_prefix("auto:");
         }
-        ((0xFF90 | 0xFF82, 1), (64, 64, _)) if vid == 0x36F9 => "xiberia",
-        ((0xFF13, 1), (62, 62, _)) if !matches!(vid, 0x413C | 0x03F0 | 0x0951) => "race",
-        ((0xFFB5, 1), (8, 8, _)) => "raigor",
-        ((0xFFFF, 0), (0, 0, 65)) => "drivercore",
-        ((0xFFA0, 1), (0, 0, 74)) => "nordic",
-        ((0xFF01, 16), (65, 65, _)) => "yjx",
-        ((0xFF10, 1), (65, 65, 9)) => "holtek",
-        _ => return None,
-    })
+    }
+    found
 }
-
 fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
     let config = super::engine::config(&format!("auto:{family}"));
     let d = super::flow::poll(api, c, &config.flows)?;
@@ -99,6 +75,7 @@ fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
 
 #[derive(Default)]
 struct History {
+    revision: u64,
     confirmed: BTreeMap<Id, String>,
     attempts: BTreeMap<Id, (Instant, u8)>,
     last: BTreeMap<Id, Device>,
@@ -149,7 +126,15 @@ impl History {
             5 => 1200,
             _ => 3600,
         };
-        last.elapsed() >= Duration::from_secs(delay.max(if profile == "evision" { 600 } else { 0 }))
+        last.elapsed()
+            >= Duration::from_secs(
+                delay.max(
+                    policy(profile)
+                        .and_then(|d| d.interval_sec)
+                        .unwrap_or_default()
+                        .into(),
+                ),
+            )
     }
     fn record(&mut self, id: Id, profile: &str, ok: bool) {
         let count = self.attempts.get(&id).map_or(0, |p| p.1);
@@ -169,6 +154,13 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
     }
     static LOG: LazyLock<Mutex<History>> = LazyLock::new(|| Mutex::new(History::load()));
     let Ok(mut log) = LOG.lock() else { return };
+    let revision = super::custom::native::revision();
+    if log.revision != revision {
+        log.revision = revision;
+        log.last.clear();
+        log.attempts.clear();
+        log.pinned.clear();
+    }
     let mut groups = BTreeMap::<Id, BTreeMap<&str, Vec<&DeviceInfo>>>::new();
     let mut present = BTreeSet::new();
     let mut names = BTreeMap::new();
@@ -180,7 +172,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             || super::matched(id.0, id.1)
             || super::custom::configured(id.0, id.1)
             || mice::family_candidate(id.0, id.1)
-            || super::keychron::candidate(c)
+            || super::endpoints::candidate(c)
             || safety::blocked(c)
             || !matches!(c.bus_type(), hidapi::BusType::Usb)
         {
@@ -245,8 +237,10 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             }
             ask(api, c, f)
         });
+        let Some(profile) = policy(f) else { continue };
         let reading = reply.filter(|r| {
-            (r.percent > 0 || log.confirmed.contains_key(&id)) && !(f == "cbmouse" && r.charging)
+            (r.percent > 0 || log.confirmed.contains_key(&id))
+                && !(profile.reject_charging == Some(true) && r.charging)
         });
         if reply.is_some() && reading.is_none() {
             log.pinned.insert(id, f.to_owned());
@@ -256,10 +250,8 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             log.last.remove(&id);
             continue;
         };
-        let kind = match f {
-            "semico" | "evision" | "nuphy" => "keyboard",
-            "blk" | "xiberia" | "race" => "headset",
-            _ => "mouse",
+        let Some(kind) = profile.kind.as_deref() else {
+            continue;
         };
         let mut device = r.device(
             format!("auto:{f}:{:04X}:{:04X}", id.0, id.1),
@@ -270,7 +262,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         device = device.with_product(id);
         device.library_id = Some(format!("auto:{f}"));
         device.detail = format!("Auto-detected ({f})");
-        if f == "evision" {
+        if profile.interval_sec.is_some() {
             log.last.insert(id, device.clone());
         }
         safety::detected(id.0, id.1);
@@ -288,8 +280,9 @@ mod tests {
         for pid in [0x0411, 0x0412] {
             assert!(family((0x3547, pid), 0, (0xFF90, 1), (64, 64, 0)).is_none());
         }
-        assert!(NOT_COMPX.len() > 150);
-        assert!(NOT_COMPX.windows(2).all(|w| w[0] < w[1]));
+        let excluded = policy("compx").unwrap().excluded_products;
+        assert!(excluded.len() > 150);
+        assert!(excluded.windows(2).all(|w| w[0] < w[1]));
         for id in [
             (0x3554, 0xFA09),
             (0x1915, 0xAC0B),
@@ -299,7 +292,7 @@ mod tests {
             (0x054C, 42),
             (0x045E, 88),
         ] {
-            assert!(never(id));
+            assert!(family(id, 1, (0xff02, 2), (17, 17, 0)).is_none());
         }
         assert!(family((0x373B, 0x1029), 1, (0xFF02, 2), (17, 17, 0)).is_none());
         assert!(family((0x413C, 1), 1, (0xFF13, 1), (62, 62, 0)).is_none());

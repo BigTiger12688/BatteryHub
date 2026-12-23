@@ -88,7 +88,7 @@
           ],
           "audio": {
             "rank": 2,
-            "codec": "mdr",
+            "codec": "negotiated",
             "vendorTags": [
               "_VID&0002054C_",
               "_VID&0001054C_"
@@ -108,14 +108,8 @@
                   "capabilities": 1,
                   "query": 2,
                   "variants": [
-                    [
-                      0,
-                      null
-                    ],
-                    [
-                      8,
-                      null
-                    ],
+                    [0,null],
+                    [8,null],
                     [1,10],
                     [9,10]
                   ],
@@ -125,15 +119,240 @@
                   "minBytes": 0,
                   "query": 3,
                   "variants": [
-                    [
-                      0,
-                      null
-                    ],
+                    [0,null],
                     [1,10]
                   ]
                 }
+              ],
+              "framing": {
+                "start": 62,
+                "end": 60,
+                "escape": 61,
+                "escapeBit": 16,
+                "data": 12,
+                "ack": 1,
+                "sequenceMask": 1,
+                "responseAdd": 1,
+                "ignoreVariant": [0],
+                "lengthBytes": 4
+              },
+              "capabilities": {
+                "prefix": [7,0],
+                "stride": 2,
+                "codeAt": 0,
+                "single": [
+                  [
+                    32,
+                    [0]
+                  ],
+                  [
+                    40,
+                    [8,0]
+                  ]
+                ],
+                "pair": [
+                  [33,1],
+                  [41,9]
+                ],
+                "case": [
+                  [34,2],
+                  [42,10]
+                ]
+              },
+              "responses": [
+                {
+                  "min": 4,
+                  "fields": [
+                    [0,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,17,17],
+                    [1,255,0,0]
+                  ],
+                  "positive": false,
+                  "single": true
+                },
+                {
+                  "min": 6,
+                  "fields": [
+                    [0,2,255,3,255,1],
+                    [1,4,255,5,255,1]
+                  ],
+                  "when": [
+                    [0,255,17,17],
+                    [1,255,1,1]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [2,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,17,17],
+                    [1,255,10,10]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [0,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,0,0]
+                  ],
+                  "positive": false,
+                  "single": true
+                },
+                {
+                  "min": 6,
+                  "fields": [
+                    [0,2,255,3,255,1],
+                    [1,4,255,5,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,1,1]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [2,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,10,10]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [0,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,8,8]
+                  ],
+                  "positive": false,
+                  "single": true
+                },
+                {
+                  "min": 6,
+                  "fields": [
+                    [0,2,255,3,255,1],
+                    [1,4,255,5,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,9,9]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [2,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,35,35],
+                    [1,255,2,2]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [0,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,0,0]
+                  ],
+                  "positive": false,
+                  "single": true
+                },
+                {
+                  "min": 6,
+                  "fields": [
+                    [0,2,255,3,255,1],
+                    [1,4,255,5,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,1,1]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [2,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,10,10]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [0,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,8,8]
+                  ],
+                  "positive": false,
+                  "single": true
+                },
+                {
+                  "min": 6,
+                  "fields": [
+                    [0,2,255,3,255,1],
+                    [1,4,255,5,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,9,9]
+                  ],
+                  "positive": true,
+                  "single": false
+                },
+                {
+                  "min": 4,
+                  "fields": [
+                    [2,2,255,3,255,1]
+                  ],
+                  "when": [
+                    [0,255,37,37],
+                    [1,255,2,2]
+                  ],
+                  "positive": true,
+                  "single": false
+                }
               ]
             }
+          },
+          "polling": {
+            "interval": 300,
+            "retry": [300,600,1200,1800],
+            "expiry": 300,
+            "clearOnFailure": true
           }
         }
       }

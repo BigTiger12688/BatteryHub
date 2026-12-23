@@ -10,7 +10,37 @@
     "reports": [
       "Weisheng"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Weisheng",
+          "layouts": [
+            {
+              "page": 65308,
+              "usage": 146,
+              "sizes": [
+                [0,8,65535],
+                [1,8,65535]
+              ]
+            }
+          ],
+          "key": "vgn:373B:1028:weisheng",
+          "kind": "keyboard",
+          "via": "USB",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
   },
   "templates": {
     "Weisheng": {
@@ -22,32 +52,13 @@
           "mask": 255,
           "percent": 8,
           "when": [
-            [
-              0,
-              4
-            ],
-            [
-              3,
-              26
-            ],
-            [
-              4,
-              0,
-              254
-            ]
+            [0,4],
+            [3,26],
+            [4,0,254]
           ]
         }
       ],
-      "request": [
-        4,
-        0,
-        0,
-        26,
-        6,
-        0,
-        0,
-        0
-      ]
+      "request": [4,0,0,26,6,0,0,0]
     }
   }
 }

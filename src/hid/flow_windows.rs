@@ -1,5 +1,6 @@
 //! Windows transports share the same query builder and battery field decoder.
 use super::*;
+use crate::windows_devices::spec::*;
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Source {
@@ -13,10 +14,18 @@ pub(crate) struct Source {
     pub services: Vec<String>,
     pub prefix: String,
     pub names: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub kind_names: Vec<(crate::DeviceIcon, Vec<String>)>,
     pub values: Vec<u32>,
     pub products: Vec<(u16, u16, String)>,
     pub exclude: Vec<[u16; 2]>,
     pub tokens: Vec<(String, String, String, Option<String>)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<Broadcast>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dedup: Option<Dedup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub polling: Option<Polling>,
     pub usages: Vec<[u16; 2]>,
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,11 +50,27 @@ pub(crate) struct Audio {
     pub codes: Vec<(Vec<String>, u8, u8)>,
     pub dual: Vec<String>,
     pub must_contain: String,
+    // Read-only compatibility with pre-layout overrides.
+    #[serde(skip_serializing)]
     pub legacy: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packets: Vec<Packet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_check: Option<RequestCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<TaggedStream>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessory: Option<Accessory>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct Negotiation {
+    #[serde(default)]
+    pub framing: Escaped,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    #[serde(default)]
+    pub responses: Vec<Layout>,
     pub probe: usize,
     pub budget_ms: u32,
     pub branches: Vec<Branch>,
@@ -63,6 +88,16 @@ pub(crate) struct Branch {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct ReadPlan {
+    #[serde(default)]
+    pub model: ModelCode,
+    #[serde(default)]
+    pub passive_service: usize,
+    #[serde(default)]
+    pub charge_value: u8,
+    #[serde(default)]
+    pub factors: Vec<[u8; 2]>,
+    #[serde(default)]
+    pub layouts: [[u8; 3]; 2],
     pub identity: usize,
     pub levels: usize,
     pub charging: usize,
@@ -70,36 +105,262 @@ pub(crate) struct ReadPlan {
     pub passive: usize,
     pub command_at: usize,
 }
+impl Flow {
+    /// Upgrade saved overrides against the matching installed flow only. Keep
+    /// existing step bytes, branch choices and display mappings untouched.
+    pub(crate) fn inherit_system(&mut self, base: &Self) {
+        let (Some(src), Some(old)) = (self.system.as_deref_mut(), base.source()) else {
+            return;
+        };
+        if src.transport != old.transport {
+            return;
+        }
+        if src.kind_names.is_empty() {
+            src.kind_names.clone_from(&old.kind_names);
+        }
+        if src.polling.is_some() {
+            return;
+        }
+        src.polling.clone_from(&old.polling);
+        if src.broadcast.is_none() {
+            src.broadcast.clone_from(&old.broadcast)
+        }
+        if src.dedup.is_none() {
+            src.dedup.clone_from(&old.dedup)
+        }
+        let (Some(a), Some(b)) = (&mut src.audio, &old.audio) else {
+            return;
+        };
+        if !a.packets.is_empty() || a.stream.is_some() || a.accessory.is_some() {
+            return;
+        }
+        a.codec.clone_from(&b.codec);
+        a.legacy = None;
+        a.packets.clone_from(&b.packets);
+        a.request_check.clone_from(&b.request_check);
+        a.stream.clone_from(&b.stream);
+        a.accessory.clone_from(&b.accessory);
+        if let (Some(to), Some(from)) = (&mut a.negotiation, &b.negotiation)
+            && to.responses.is_empty()
+        {
+            to.framing.clone_from(&from.framing);
+            to.capabilities.clone_from(&from.capabilities);
+            to.responses.clone_from(&from.responses);
+        }
+        if let (Some(to), Some(from)) = (&mut a.reading, &b.reading)
+            && to.factors.is_empty()
+        {
+            to.model.clone_from(&from.model);
+            to.passive_service = from.passive_service;
+            to.charge_value = from.charge_value;
+            to.factors.clone_from(&from.factors);
+            to.layouts = from.layouts;
+        }
+    }
+}
+impl Source {
+    pub(super) fn valid(&self, steps: &[Step]) -> bool {
+        (!(self.audio.is_some()
+            || self.serial.is_some()
+            || matches!(self.transport.as_str(), "gatt" | "batteryService"))
+            || self.polling.is_some())
+            && (self.transport != "gamingInput" || self.dedup.is_some())
+            && (self.transport != "bluetooth"
+                || !self.kind_names.is_empty()
+                    && matches!(self.broadcast, Some(Broadcast::Service { .. })))
+            && self.kind_names.len() <= 16
+            && self.kind_names.iter().all(|(_, words)| {
+                (1..=64).contains(&words.len())
+                    && words.iter().all(|word| {
+                        !word.trim().is_empty()
+                            && word.len() <= 128
+                            && !word.chars().any(char::is_control)
+                    })
+            })
+            && self.broadcast.as_ref().is_none_or(Broadcast::valid)
+            && self.dedup.as_ref().is_none_or(Dedup::valid)
+            && self.polling.as_ref().is_none_or(Polling::valid)
+            && self.audio.as_ref().is_none_or(|a| {
+                a.valid(steps)
+                    && a.packets.iter().all(|p| p.valid(self.services.len()))
+                    && a.reading
+                        .as_ref()
+                        .is_none_or(|r| r.passive_service < self.services.len())
+                    && match a.codec.as_str() {
+                        "framed" => {
+                            !a.packets.is_empty() && a.packets.iter().all(|p| p.decoder.is_some())
+                        }
+                        "negotiated" => a.negotiation.is_some(),
+                        "scaled" => {
+                            a.reading.is_some()
+                                && a.stream.is_some()
+                                && a.packets.len() == 1
+                                && a.packets[0].command_at.is_some()
+                        }
+                        "streamGatt" | "addressedGatt" => a.stream.is_some(),
+                        "accessory" => {
+                            a.accessory.is_some()
+                                && matches!(self.broadcast, Some(Broadcast::Manufacturer { .. }))
+                        }
+                        _ => false,
+                    }
+            })
+    }
+    // A personal rule can edit decoders, but not redirect connections or change
+    // the selected transport, discovery criteria or installed driver.
+    pub(super) fn restore_compatible(&mut self, original: &Self) {
+        match (&self.broadcast, &original.broadcast) {
+            (
+                Some(Broadcast::Manufacturer {
+                    instance: a,
+                    model_high: b,
+                    ..
+                }),
+                Some(Broadcast::Manufacturer {
+                    instance: c,
+                    model_high: d,
+                    ..
+                }),
+            ) if a != c || b != d => return,
+            _ => self.broadcast.clone_from(&original.broadcast),
+        }
+        self.dedup.clone_from(&original.dedup);
+        self.polling.clone_from(&original.polling);
+        if let (Some(audio), Some(base)) = (&mut self.audio, &original.audio) {
+            audio.packets.clone_from(&base.packets);
+            audio.request_check.clone_from(&base.request_check);
+            audio.stream.clone_from(&base.stream);
+            audio.accessory.clone_from(&base.accessory);
+            audio.negotiation.clone_from(&base.negotiation);
+            audio.reading.clone_from(&base.reading);
+            audio.scales.clone_from(&base.scales);
+            audio.codes.clone_from(&base.codes);
+            audio.dual.clone_from(&base.dual);
+        }
+    }
+}
 impl Audio {
     pub(super) fn valid(&self, steps: &[Step]) -> bool {
         let pair = |i: usize| steps.get(i).is_some_and(|s| s.request.len() == 2);
-        self.negotiation.as_ref().is_none_or(|plan| {
-            (1..=11000).contains(&plan.budget_ms)
-                && pair(plan.probe)
-                && (1..=8).contains(&plan.branches.len())
-                && plan
-                    .branches
-                    .windows(2)
-                    .all(|x| x[0].min_bytes > x[1].min_bytes)
-                && plan.branches.iter().all(|b| {
-                    b.min_bytes <= 8192
-                        && pair(b.query)
-                        && b.capabilities.is_none_or(pair)
-                        && (1..=16).contains(&b.variants.len())
-                })
-        }) && self.reading.as_ref().is_none_or(|r| {
-            [r.identity, r.levels, r.charging, r.fallback]
+        self.request_check.as_ref().is_none_or(|check| {
+            steps
                 .iter()
-                .all(|&i| steps.get(i).is_some_and(|s| s.request.len() > r.command_at))
-                && steps.get(r.passive).is_some_and(|s| s.request.is_empty())
-        })
+                .all(|s| s.request.is_empty() || check.valid(s.request.len()))
+        }) && self.packets.len() <= 16
+            && self.accessory.as_ref().is_none_or(Accessory::valid)
+            && self.stream.as_ref().is_none_or(TaggedStream::valid)
+            && self.negotiation.as_ref().is_none_or(|plan| {
+                plan.framing.valid()
+                    && plan.capabilities.valid()
+                    && valid_layouts(&plan.responses)
+                    && (1..=11000).contains(&plan.budget_ms)
+                    && pair(plan.probe)
+                    && (1..=8).contains(&plan.branches.len())
+                    && plan
+                        .branches
+                        .windows(2)
+                        .all(|x| x[0].min_bytes > x[1].min_bytes)
+                    && plan.branches.iter().all(|b| {
+                        b.min_bytes <= 8192
+                            && pair(b.query)
+                            && b.capabilities.is_none_or(pair)
+                            && (1..=16).contains(&b.variants.len())
+                    })
+            })
+            && self.reading.as_ref().is_none_or(|r| {
+                r.model.valid()
+                    && !r.factors.is_empty()
+                    && r.factors.len() <= 32
+                    && r.layouts.iter().all(|v| (1..=2).contains(&v[2]))
+                    && [r.identity, r.levels, r.charging, r.fallback]
+                        .iter()
+                        .all(|&i| steps.get(i).is_some_and(|s| s.request.len() > r.command_at))
+                    && steps.get(r.passive).is_some_and(|s| s.request.is_empty())
+            })
     }
 }
+// Windows transports are sealed by Config::compatible and Snapshot::extension.
+// Only their ID mapping is immutable. Always read the active configuration,
+// including personal overrides and disabled state, when using a provider.
+fn windows_sources() -> &'static [(&'static str, &'static str)] {
+    static SOURCES: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
+        engine::BASE
+            .adapters
+            .iter()
+            .filter_map(|(id, adapter)| {
+                if adapter.adapter != "Windows" {
+                    return None;
+                }
+                let src = adapter.config.flows.first()?.source()?;
+                Some((src.transport.as_str(), id.as_str()))
+            })
+            .collect()
+    });
+    &SOURCES
+}
+pub(crate) fn provider_id(transport: &str) -> Option<&'static str> {
+    let mut ids = windows_sources()
+        .iter()
+        .filter_map(|&(t, id)| (t == transport).then_some(id));
+    let id = ids.next()?;
+    // Shared transports require an explicit product or model match.
+    ids.next().is_none().then_some(id)
+}
+pub(crate) struct Provider {
+    pub id: &'static str,
+    pub src: Source,
+}
+pub(crate) fn provider(transport: &str) -> Option<Provider> {
+    let id = provider_id(transport)?;
+    Some(Provider {
+        id,
+        src: source(id)?,
+    })
+}
+impl Provider {
+    pub(crate) fn enabled(&self) -> bool {
+        !super::super::custom::native::deleted(self.id)
+    }
+    pub(crate) fn decode(&self, report: &[u8]) -> Option<Device> {
+        let mut device = decode(self.id, report)?;
+        device.library_id = Some(self.id.into());
+        Some(device)
+    }
+}
+pub(crate) fn with_source<T>(id: &str, read: impl FnOnce(&Source) -> Option<T>) -> Option<T> {
+    engine::with_config(id, |cfg| read(cfg.flows.first()?.source()?))
+}
 pub(crate) fn find_audio<T>(mut test: impl FnMut(&String, &Source) -> Option<T>) -> Option<T> {
-    let db = engine::snapshot();
-    db.audio_index
+    engine::snapshot()
+        .audio_index
         .values()
-        .find_map(|id| test(id, db.configs.get(id)?.flows.first()?.source()?))
+        .find_map(|id| with_source(id, |src| test(id, src)))
+}
+pub(crate) fn manufacturer_broadcast() -> Option<(String, Broadcast)> {
+    find_audio(|id, src| {
+        let plan @ Broadcast::Manufacturer { .. } = src.broadcast.as_ref()? else {
+            return None;
+        };
+        src.audio
+            .as_ref()?
+            .needs_product
+            .then(|| (id.clone(), plan.clone()))
+    })
+}
+pub(crate) fn revision() -> u64 {
+    super::super::custom::native::revision()
+}
+pub(crate) fn controllers() -> Vec<(String, Source)> {
+    windows_sources()
+        .iter()
+        .filter_map(|&(transport, id)| {
+            if !matches!(transport, "gatt" | "batteryService") {
+                return None;
+            }
+            let src = source(id)?;
+            src.audio.is_none().then(|| (id.to_owned(), src))
+        })
+        .collect()
 }
 pub(crate) fn vendor_tags() -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
@@ -117,10 +378,23 @@ pub(crate) fn commands(id: &str) -> Option<Vec<(Vec<u8>, u64, u64)>> {
     routes(id).first()?.commands()
 }
 impl Flow {
+    fn command(&self, step: &Step) -> Option<Vec<u8>> {
+        let mut q = step.build(&[])?;
+        if !q.is_empty()
+            && let Some(check) = self
+                .source()?
+                .audio
+                .as_ref()
+                .and_then(|a| a.request_check.as_ref())
+        {
+            check.apply(&mut q)?;
+        }
+        Some(q)
+    }
     pub(crate) fn commands(&self) -> Option<Vec<(Vec<u8>, u64, u64)>> {
         self.steps
             .iter()
-            .map(|s| Some((s.build(&[])?, s.timeout.into(), s.delay.into())))
+            .map(|s| Some((self.command(s)?, s.timeout.into(), s.delay.into())))
             .collect()
     }
 }
@@ -128,13 +402,7 @@ pub(crate) fn routes(id: &str) -> Vec<Flow> {
     engine::config(id).flows
 }
 pub(crate) fn source(id: &str) -> Option<Source> {
-    engine::snapshot()
-        .configs
-        .get(id)?
-        .flows
-        .first()?
-        .source()
-        .cloned()
+    with_source(id, |src| Some(src.clone()))
 }
 impl Source {
     pub(crate) fn hardware(&self) -> Option<String> {
@@ -145,10 +413,10 @@ impl Source {
 pub(crate) fn query(id: &str, n: usize) -> Option<(Vec<u8>, u64)> {
     let f = routes(id).into_iter().next()?;
     let s = f.steps.get(n)?;
-    Some((s.build(&[])?, s.timeout.into()))
+    Some((f.command(s)?, s.timeout.into()))
 }
 pub(crate) fn decode(id: &str, r: &[u8]) -> Option<Device> {
-    routes(id).into_iter().find_map(|f| f.receive(r))
+    engine::with_config(id, |cfg| cfg.flows.iter().find_map(|f| f.receive(r)))
 }
 pub(crate) fn serial(pid: u16) -> Option<(String, Flow)> {
     let base = engine::snapshot();
@@ -209,6 +477,94 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_transports_keep_stable_ids_and_require_explicit_shared_matches() {
+        for (transport, id) in [
+            ("gamingInput", "xbox"),
+            ("xInput", "xinput"),
+            ("bluetooth", "bt"),
+            ("hidUsage", "hid"),
+            ("batteryClass", "hidbatt"),
+            ("adaptiveCard", "phonelink"),
+        ] {
+            let rule = provider(transport).unwrap();
+            assert_eq!(rule.id, id);
+            assert_eq!(rule.src.transport, transport);
+        }
+        assert!(provider("rfcomm").is_none());
+        assert!(provider("unknown").is_none());
+        let (id, plan) = manufacturer_broadcast().unwrap();
+        assert_eq!(id, "apple");
+        assert!(matches!(plan, Broadcast::Manufacturer { .. }));
+        let sample = provider("gamingInput").unwrap().decode(&[45, 1]).unwrap();
+        assert_eq!(sample.library_id.as_deref(), Some("xbox"));
+        assert_eq!(sample.via, "Xbox Wireless / Bluetooth");
+        assert_eq!(sample.kind, "gamepad");
+        assert_eq!(sample.name, "Xbox controller");
+    }
+
+    #[test]
+    fn personal_rules_cannot_redirect_system_apis() {
+        let original = routes("hidbatt").remove(0);
+        let mut changed = original.clone();
+        changed.system.as_deref_mut().unwrap().transport = "accessory".into();
+        assert!(!changed.compatible(&original));
+        let source = serde_json::to_value(original.source().unwrap()).unwrap();
+        for field in ["guid", "ioctl"] {
+            let mut edited = source.clone();
+            edited[field] = serde_json::json!(1234);
+            assert!(serde_json::from_value::<Source>(edited).is_err());
+        }
+    }
+
+    #[test]
+    fn upgrade_old_windows_overrides_preserves_their_edits() {
+        for id in [
+            "apple",
+            "galaxy",
+            "sony",
+            "soundcore",
+            "bt",
+            "armorx",
+            "xbox",
+            "inzone",
+        ] {
+            let original = routes(id).remove(0);
+            let mut value = serde_json::to_value(&original).unwrap();
+            let src = value["system"].as_object_mut().unwrap();
+            for k in ["polling", "broadcast", "dedup", "kindNames"] {
+                src.remove(k);
+            }
+            if let Some(a) = src.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                for k in ["packets", "stream", "accessory", "requestCheck"] {
+                    a.remove(k);
+                }
+                a.insert("legacy".into(), serde_json::Value::Null);
+                if let Some(n) = a.get_mut("negotiation").and_then(|v| v.as_object_mut()) {
+                    for k in ["framing", "capabilities", "responses"] {
+                        n.remove(k);
+                    }
+                }
+                if let Some(r) = a.get_mut("reading").and_then(|v| v.as_object_mut()) {
+                    for k in [
+                        "factors",
+                        "layouts",
+                        "chargeValue",
+                        "model",
+                        "passiveService",
+                    ] {
+                        r.remove(k);
+                    }
+                }
+            }
+            let mut loaded: Flow = serde_json::from_value(value).unwrap();
+            loaded.steps[0].timeout = 701;
+            loaded.inherit_system(&original);
+            assert_eq!(loaded.source(), original.source(), "{id}");
+            assert_eq!(loaded.steps[0].timeout, 701);
+            assert!(loaded.compatible(&original), "{id}");
+        }
+    }
     #[test]
     fn windows_configuration_drives_operations_and_fields() {
         let mut flow = routes("apple").remove(0);

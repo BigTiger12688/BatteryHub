@@ -25,7 +25,7 @@ fnatic_eweadn_x23	src/hid/gaming.rs	ported	X23 与 ELAN 保持监听，BOLT 仅�
 glorious_model_i2	src/hid/special.rs	ported	持续监听 06 FB 状态，I 2 通过线缆存在判断充电
 glorious	src/hid/mice.rs	ported	Glorious、Hitscan、G-Wolves 和 YING 按厂商延时读取，区分唤醒、休眠和最低电量，未列型号需启用实验检测
 ichip_keyboard	src/hid/flow.rs	ported	读取接收器缓存和电压
-keychron	src/hid/keychron.rs	ported	Link、Ultra-Link、Link-KM、Nape、BM25、旧款鼠标及 Launcher 4K/8K，按通道与型号筛选，键盘需固件支持
+keychron	src/hid/endpoints.rs	ported	Link、Ultra-Link、Link-KM、Nape、BM25、旧款鼠标及 Launcher 4K/8K，按通道与型号筛选，键盘需固件支持
 kysona	src/hid/mice.rs	ported	CompX 按排除表和接口选择读取，FB40 需双接口，合并有线和无线状态，Pulsar 配对型号，未列型号需启用实验检测
 lamzu	src/hid/mice.rs	ported	373E、37B0 的两种报告偏移、线缆合并和离线指示，未列型号需启用实验检测
 logitech	src/hid/logitech.rs	ported	HID++ 1.0 与 2.0、直连与六槽、充电曲线及双接口合并，未列入产品表的设备需启用实验性识别

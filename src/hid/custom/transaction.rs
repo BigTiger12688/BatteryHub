@@ -24,7 +24,7 @@ pub(super) struct Query {
     #[serde(rename = "type")]
     mode: SendMode,
     #[serde(deserialize_with = "portable::bytes")]
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
     #[serde(default = "default_timeout")]
     timeout_ms: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,8 +156,13 @@ impl Layout {
             && q.parameters.is_empty()
             && q.checksum.is_none()
             && q.mode == SendMode::Output
-            && q.bytes == driver.output)
-            .then_some(driver)
+            && (q.bytes == driver.output
+                || crate::hid::engine::report_by_id(
+                    &crate::hid::engine::key(driver.product),
+                    &driver.template,
+                )
+                .is_some_and(|t| t.request == q.bytes)))
+        .then_some(driver)
     }
 
     pub(super) fn validate_reports(&self) -> Result<()> {

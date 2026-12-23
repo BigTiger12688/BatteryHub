@@ -10,7 +10,37 @@
     "reports": [
       "Tjx"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Tjx",
+          "layouts": [
+            {
+              "page": 65281,
+              "usage": 16,
+              "sizes": [
+                [0,8,65535],
+                [1,5,65535]
+              ]
+            }
+          ],
+          "key": "vgn:A8A4:2355:tjx",
+          "kind": "keyboard",
+          "via": "USB",
+          "graceSec": 1800,
+          "productIf": {
+            "contains": [
+              "Dragonfly"
+            ],
+            "reject": [
+              "Receiver"
+            ]
+          },
+          "timeouts": [1000,900]
+        }
+      ]
+    }
   },
   "templates": {
     "Tjx": {
@@ -18,42 +48,20 @@
       "frames": [
         {
           "charging": [
-            [
-              9,
-              1
-            ]
+            [9,1]
           ],
           "length": 10,
           "mask": 255,
           "percent": 8,
           "when": [
-            [
-              0,
-              240
-            ],
-            [
-              1,
-              48
-            ],
-            [
-              2,
-              2
-            ],
-            [
-              4,
-              2,
-              254
-            ]
+            [0,240],
+            [1,48],
+            [2,2],
+            [4,2,254]
           ]
         }
       ],
-      "request": [
-        240,
-        48,
-        2,
-        0,
-        2
-      ]
+      "request": [240,48,2,0,2]
     }
   }
 }

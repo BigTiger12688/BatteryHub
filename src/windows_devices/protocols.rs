@@ -36,49 +36,11 @@ fn crc32(bytes: &[u8]) -> u32 {
 fn sum(bytes: &[u8]) -> u8 {
     bytes.iter().copied().fold(0, u8::wrapping_add)
 }
-fn positive(value: u8, charging: bool) -> Option<Level> {
-    Level::new(value, charging).filter(|l| l.percent != 0)
-}
 fn frames(bytes: &[u8], start: u8) -> impl DoubleEndedIterator<Item = &[u8]> {
     bytes
         .iter()
         .enumerate()
         .filter_map(move |(index, &b)| (b == start).then_some(&bytes[index..]))
-}
-pub fn galaxy(data: &[u8], legacy: bool) -> Option<Parts> {
-    let (som, eom) = if legacy { (0xfe, 0xee) } else { (0xfd, 0xdd) };
-    frames(data, som).rev().find_map(|f| {
-        let header = u16::from_le_bytes(f.get(1..3)?.try_into().ok()?);
-        if !legacy && header & 0x2000 != 0 {
-            return None;
-        }
-        let n = if legacy {
-            f[2] as usize
-        } else {
-            (header & 0x3ff) as usize
-        };
-        if n < 3 || *f.get(3 + n)? != eom {
-            return None;
-        }
-        let body = &f[3..n + 1];
-        if crc16(body, false) != u16::from_le_bytes([f[n + 1], f[n + 2]]) {
-            return None;
-        }
-        let i = match body[0] {
-            0x60 => 2,
-            0x61 => 3,
-            _ => return None,
-        };
-        Parts::buds([
-            positive(*body.get(i)?, false),
-            positive(*body.get(i + 1)?, false),
-            if legacy {
-                None
-            } else {
-                body.get(i + 5).and_then(|v| positive(*v, false))
-            },
-        ])
-    })
 }
 #[cfg(test)]
 pub fn huawei_query() -> Vec<u8> {
@@ -86,63 +48,11 @@ pub fn huawei_query() -> Vec<u8> {
     v.extend(crc16(&v, false).to_be_bytes());
     v
 }
-pub fn huawei(data: &[u8]) -> Option<Parts> {
-    frames(data, 0x5a).find_map(|f| {
-        let [_, a, b, 0, 1, 8 | 0x27, ..] = f else {
-            return None;
-        };
-        let end = usize::from(u16::from_be_bytes([*a, *b])) + 3;
-        if !(6..=4094).contains(&end)
-            || crc16(f.get(..end)?, false).to_be_bytes() != f.get(end..end + 2)?
-        {
-            return None;
-        }
-        let mut p = &f[6..end];
-        let (mut levels, mut charging) = ([0; 3], [0; 3]);
-        while !p.is_empty() {
-            let [kind, len, tail @ ..] = p else {
-                return None;
-            };
-            let (value, rest) = tail.split_at_checked(*len as usize)?;
-            match (kind, len) {
-                (2, 3) => levels.copy_from_slice(value),
-                (3, 3) => charging.copy_from_slice(value),
-                _ => {}
-            }
-            p = rest;
-        }
-        Parts::buds(std::array::from_fn(|i| {
-            positive(levels[i], charging[i] == 1)
-        }))
-    })
-}
 #[cfg(test)]
 pub fn nothing_query() -> Vec<u8> {
     let mut v = vec![0x55, 0x60, 1, 7, 0xc0, 0, 0, 1];
     v.extend(crc16(&v, true).to_le_bytes());
     v
-}
-pub fn nothing(data: &[u8]) -> Option<Parts> {
-    frames(data, 0x55).rev().find_map(|f| {
-        let [_, 0x60, 1, a, b, len, _, _, ..] = f else {
-            return None;
-        };
-        if !matches!((*a, *b), (7, 0xc0) | (1, 0xe0)) {
-            return None;
-        }
-        let end = 8 + *len as usize;
-        if crc16(f.get(..end)?, true).to_le_bytes() != f.get(end..end + 2)? {
-            return None;
-        }
-        let (&count, payload) = f[8..end].split_first()?;
-        let mut levels = [None; 3];
-        for pair in payload.get(..2 * count as usize)?.as_chunks::<2>().0 {
-            if (2..=4).contains(&pair[0]) {
-                levels[pair[0] as usize - 2] = Level::packed(pair[1]);
-            }
-        }
-        Parts::buds(levels)
-    })
 }
 #[cfg(test)]
 pub fn moto_query() -> Vec<u8> {
@@ -151,27 +61,210 @@ pub fn moto_query() -> Vec<u8> {
     v.extend(b"TAIL");
     v
 }
-pub fn moto(data: &[u8]) -> Option<Parts> {
-    frames(data, b'H').find_map(|f| {
-        let rest = f.strip_prefix(b"HEAD")?;
-        let n = u16::from_le_bytes(rest.get(..2)?.try_into().ok()?) as usize;
-        if !(11..=4096).contains(&n)
-            || rest.get(n + 6..n + 10)? != b"TAIL"
-            || crc32(&f[..6 + n]).to_le_bytes() != rest[n + 2..n + 6]
+#[cfg(test)]
+pub fn soundcore_request(id: u8) -> Vec<u8> {
+    let mut packet = vec![8, 0xee, 0, 0, 0, 1, id, 10, 0];
+    packet.push(sum(&packet));
+    packet
+}
+use super::spec::*;
+
+pub(super) fn accepts(when: &[Predicate], data: &[u8]) -> bool {
+    when.iter().all(|&[i, m, a, b]| {
+        data.get(i as usize)
+            .is_some_and(|v| (a..=b).contains(&(v & m)))
+    })
+}
+impl RequestCheck {
+    pub(crate) fn apply(&self, q: &mut [u8]) -> Option<()> {
+        let (head, tail) = q.split_at_mut_checked(self.at as usize)?;
+        let bytes = head.get(self.from as usize..)?;
+        match self.check {
+            Check::Crc16Le => tail
+                .get_mut(..2)?
+                .copy_from_slice(&crc16(bytes, false).to_le_bytes()),
+            Check::Crc16Be => tail
+                .get_mut(..2)?
+                .copy_from_slice(&crc16(bytes, false).to_be_bytes()),
+            Check::ModbusLe => tail
+                .get_mut(..2)?
+                .copy_from_slice(&crc16(bytes, true).to_le_bytes()),
+            Check::Crc32Le => tail
+                .get_mut(..4)?
+                .copy_from_slice(&crc32(bytes).to_le_bytes()),
+            Check::Sum8 => *tail.first_mut()? = sum(bytes),
+        }
+        Some(())
+    }
+}
+impl Length {
+    fn read(&self, f: &[u8]) -> Option<usize> {
+        let tail = f.get(self.at as usize..)?;
+        let value = match self.format {
+            Integer::U8 => u16::from(*tail.first()?),
+            Integer::Le16 => u16::from_le_bytes(*tail.first_chunk()?),
+            Integer::Be16 => u16::from_be_bytes(*tail.first_chunk()?),
+        };
+        let n = (value & self.mask).checked_add_signed(self.add)?;
+        (self.min..=self.max).contains(&n).then_some(n as usize)
+    }
+}
+impl Packet {
+    fn extract<'a>(&self, f: &'a [u8], cmd: Option<u8>) -> Option<&'a [u8]> {
+        if !f.starts_with(&self.prefix) {
+            return None;
+        }
+        let end = self.end.read(f)?;
+        let (frame, tail) = f.split_at_checked(end)?;
+        if !accepts(&self.when, frame)
+            || !self.signatures.is_empty()
+                && !self
+                    .signatures
+                    .iter()
+                    .any(|(i, v)| frame.get(*i as usize..).is_some_and(|s| s.starts_with(v)))
+            || self
+                .command_at
+                .is_some_and(|i| frame.get(i as usize).copied() != cmd || cmd.is_none())
+            || self
+                .inner_length
+                .as_ref()
+                .is_some_and(|l| l.read(frame).is_none_or(|n| n > end))
         {
             return None;
         }
-        let [0, 5 | 9, _, _, a, b, _, _, l, r, c, ..] = &rest[2..2 + n] else {
-            return None;
+        let bytes = frame.get(self.check_from as usize..)?;
+        let tail = match self.check {
+            Check::Crc16Le => tail.strip_prefix(&crc16(bytes, false).to_le_bytes())?,
+            Check::Crc16Be => tail.strip_prefix(&crc16(bytes, false).to_be_bytes())?,
+            Check::ModbusLe => tail.strip_prefix(&crc16(bytes, true).to_le_bytes())?,
+            Check::Crc32Le => tail.strip_prefix(&crc32(bytes).to_le_bytes())?,
+            Check::Sum8 => tail.strip_prefix(&[sum(bytes)])?,
         };
-        let len = usize::from(u16::from_le_bytes([*a, *b]));
-        if !(3..=n - 8).contains(&len) {
+        tail.starts_with(&self.suffix).then_some(())?;
+        frame.get(self.payload as usize..)
+    }
+    fn find<T>(
+        &self,
+        data: &[u8],
+        cmd: Option<u8>,
+        mut parse: impl FnMut(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        let mut iter = frames(data, *self.prefix.first()?);
+        let mut read = |f: &[u8]| parse(self.extract(f, cmd)?);
+        if self.newest {
+            iter.rev().find_map(read)
+        } else {
+            iter.find_map(&mut read)
+        }
+    }
+    pub(super) fn body(&self, data: &[u8], cmd: u8) -> Option<Vec<u8>> {
+        self.find(data, Some(cmd), |v| Some(v.to_vec()))
+    }
+    pub(super) fn decode(&self, data: &[u8]) -> Option<Parts> {
+        let decoder = self.decoder.as_ref()?;
+        self.find(data, None, |p| match decoder {
+            Decoder::Fixed { layouts } => fixed(layouts, p),
+            Decoder::Tlv {
+                level_tag,
+                charge_tag,
+                charge_value,
+                parts,
+                positive,
+            } => {
+                let mut levels = None;
+                let mut charging = None;
+                let mut rest = p;
+                while !rest.is_empty() {
+                    let [tag, n, tail @ ..] = rest else {
+                        return None;
+                    };
+                    let (v, next) = tail.split_at_checked(*n as usize)?;
+                    rest = next;
+                    if n != parts {
+                        continue;
+                    }
+                    if tag == level_tag {
+                        levels = Some(v)
+                    }
+                    if tag == charge_tag {
+                        charging = Some(v)
+                    }
+                }
+                Parts::buds(std::array::from_fn(|i| {
+                    let level = *levels?.get(i)?;
+                    Level::new(level, charging.and_then(|c| c.get(i)) == Some(charge_value))
+                        .filter(|_| !positive || level > 0)
+                }))
+            }
+            Decoder::Records { records } => {
+                let mut levels = [None; 4];
+                records.merge(p, &mut levels)?;
+                parts(levels, false)
+            }
+        })
+    }
+}
+pub(super) fn fixed(layouts: &[Layout], data: &[u8]) -> Option<Parts> {
+    layouts.iter().find_map(|l| {
+        if data.len() < l.min as usize || !accepts(&l.when, data) {
             return None;
         }
-        Parts::buds([*l, *r, *c].map(Level::packed))
+        let mut levels = [None; 3];
+        for &(slot, at, mask, charge, cm, expected) in &l.fields {
+            let Some(v) = data.get(at as usize) else {
+                continue;
+            };
+            let n = v & mask;
+            let c = charge
+                .and_then(|i| data.get(i as usize))
+                .is_some_and(|b| b & cm == expected);
+            *levels.get_mut(slot as usize)? = Level::new(n, c).filter(|_| !l.positive || n != 0);
+        }
+        if l.single {
+            Some(Parts::single(levels[0]?, false))
+        } else {
+            Parts::buds(levels)
+        }
     })
 }
-fn be48(bytes: &[u8]) -> u64 {
+pub(super) fn parts([l, r, c, s]: [Option<Level>; 4], speaker: bool) -> Option<Parts> {
+    s.map(|v| Parts::single(v, speaker))
+        .or_else(|| Parts::buds([l, r, c]))
+}
+impl Records {
+    pub(super) fn merge<'a>(
+        &self,
+        p: &'a [u8],
+        levels: &mut [Option<Level>; 4],
+    ) -> Option<&'a [u8]> {
+        let (&n, p) = p.split_first()?;
+        if n == 0 || n > self.max_count {
+            return Some(p);
+        }
+        let (items, rest) = p.split_at_checked(n as usize * self.stride as usize)?;
+        for item in items.chunks_exact(usize::from(self.stride).max(1)) {
+            if !accepts(&self.when, item) {
+                continue;
+            }
+            let id = *item.get(self.id_at as usize)?;
+            let Some(&[_, slot]) = self.slots.iter().find(|[tag, _]| *tag == id) else {
+                continue;
+            };
+            let value = *item.get(self.level_at as usize)? & self.level_mask;
+            let state = *item.get(self.status_at as usize)? & self.status_mask;
+            if self.invalid.contains(&state) || value == 0 && self.skip_zero.contains(&state) {
+                continue;
+            }
+            let value = Level::new(value, self.charging.contains(&state));
+            if !self.keep_valid || value.is_some() {
+                *levels.get_mut(slot as usize)? = value
+            }
+        }
+        Some(rest)
+    }
+}
+
+fn integer(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0, |a, &b| a << 8 | u64::from(b))
 }
 #[derive(Default)]
@@ -180,77 +273,86 @@ pub struct Stream {
     pub address: Option<u64>,
     pub battery: Option<Parts>,
 }
-pub fn stream(mut bytes: &[u8]) -> Stream {
-    let mut out = Stream::default();
-    while let [group, code, a, b, rest @ ..] = bytes {
-        let Some((data, tail)) = rest.split_at_checked(u16::from_be_bytes([*a, *b]) as usize)
-        else {
-            break;
+impl TaggedStream {
+    fn item<'a>(&self, f: &'a [u8]) -> Option<(u8, u16, &'a [u8], &'a [u8])> {
+        let (&group, mut data) = f.strip_prefix(self.prefix.as_slice())?.split_first()?;
+        let mut tag = None;
+        if !self.tag_in_body {
+            let (v, t) = data.split_at_checked(self.tag_width as usize)?;
+            tag = Some(integer(v) as u16);
+            data = t;
+        }
+        let width = if self.extended.contains(&group) {
+            2
+        } else {
+            self.length_width as usize
         };
-        bytes = tail;
-        match (*group, *code, data) {
-            (3, 1, [_, _, _]) => out.model = Some(be48(data)),
-            (3, 2, [_, _, _, _, _, _]) => out.address = Some(be48(data)).filter(|a| *a != 0),
-            (3, 3, [one]) => out.battery = Level::packed(*one).map(|l| Parts::single(l, false)),
-            (3, 3, [_, _, ..]) => {
-                out.battery = Parts::buds(std::array::from_fn(|i| Level::packed(*data.get(i)?)))
+        let (len, data) = data.split_at_checked(width)?;
+        let n = integer(len);
+        if n > self.max_body as u64 {
+            return None;
+        }
+        let (body, tail) = data.split_at_checked(n as usize)?;
+        if group != self.group {
+            return Some((group, 0, &[], tail));
+        }
+        if let Some(tag) = tag {
+            return Some((group, tag, body, tail));
+        }
+        let (tag, body) = body.split_at_checked(self.tag_width as usize)?;
+        Some((group, integer(tag) as u16, body, tail))
+    }
+    pub(super) fn decode(&self, mut data: &[u8]) -> Stream {
+        let mut out = Stream::default();
+        while !data.is_empty() {
+            if !self.prefix.is_empty() {
+                let Some(pos) = data
+                    .windows(self.prefix.len())
+                    .position(|w| w == self.prefix)
+                else {
+                    break;
+                };
+                data = &data[pos..];
             }
-            _ => {}
+            let Some((group, tag, body, tail)) = self.item(data) else {
+                if self.expected_model.is_some() {
+                    return Stream::default();
+                }
+                break;
+            };
+            data = tail;
+            if group != self.group {
+                continue;
+            }
+            if tag == self.model_tag && body.len() == self.model_bytes as usize {
+                out.model = Some(integer(body))
+            } else if tag == self.address_tag && body.len() == 6 {
+                out.address = Some(integer(body)).filter(|v| *v != 0)
+            } else if tag == self.battery_tag && !body.is_empty() {
+                let level = |i: usize| {
+                    let b = *body.get(i)?;
+                    Level::new(b & self.level_mask, b & self.charge_mask != 0)
+                };
+                if body.len() == 1 {
+                    out.battery = level(0).map(|l| Parts::single(l, self.speaker))
+                } else if !self.speaker {
+                    out.battery = Parts::buds(std::array::from_fn(level))
+                }
+            }
         }
+        out
     }
-    out
-}
-pub fn jbl(mut bytes: &[u8], expected: u64, advertised: u64) -> Option<Parts> {
-    let (mut pid, mut addr, mut battery) = (None, None, None);
-    while let Some(f) = frames(bytes, 0xaa).next() {
-        let (head, len) = match f.get(1)? {
-            0x92 | 0x96..=0x99 => (
-                4,
-                u16::from_be_bytes(f.get(2..4)?.try_into().ok()?) as usize,
-            ),
-            _ => (3, *f.get(2)? as usize),
-        };
-        if len > 4096 {
+    pub(super) fn addressed(&self, data: &[u8], expected: u64, advertised: u64) -> Option<Parts> {
+        let s = self.decode(data);
+        if s.model != Some(u64::from(self.expected_model?))
+            || advertised != expected
+                && s.address != Some(expected)
+                && !(self.reverse_address && s.address == Some(expected.swap_bytes() >> 16))
+        {
             return None;
         }
-        let (body, tail) = f[head..].split_at_checked(len)?;
-        bytes = tail;
-        if f[1] != 0x12 {
-            continue;
-        }
-        match body {
-            [0, 0x42, a, b] => pid = Some(u16::from_be_bytes([*a, *b])),
-            [0, 0x48, rest @ ..] if rest.len() == 6 => addr = Some(be48(rest)),
-            [0, 0x44, h] => battery = Level::packed(*h),
-            _ => {}
-        }
+        s.battery
     }
-    if pid != Some(0x2107)
-        || (advertised != expected
-            && addr != Some(expected)
-            && addr != Some(expected.swap_bytes() >> 16))
-    {
-        return None;
-    }
-    Some(Parts::single(battery?, true))
-}
-#[cfg(test)]
-pub fn soundcore_request(id: u8) -> Vec<u8> {
-    let mut packet = vec![8, 0xee, 0, 0, 0, 1, id, 10, 0];
-    packet.push(sum(&packet));
-    packet
-}
-pub fn soundcore_body(data: &[u8], id: u8) -> Option<Vec<u8>> {
-    frames(data, 9).rev().find_map(|f| {
-        let [_, 0xff, 0, 0, 1, 1, cmd, a, b, ..] = f else {
-            return None;
-        };
-        let n = usize::from(u16::from_le_bytes([*a, *b]));
-        if *cmd != id || !(10..=1024).contains(&n) || sum(f.get(..n - 1)?) != *f.get(n - 1)? {
-            return None;
-        }
-        Some(f[9..n - 1].to_vec())
-    })
 }
 #[derive(Clone)]
 pub struct Scale {
@@ -290,53 +392,70 @@ impl Scale {
         }
     }
     pub fn identify(&mut self, body: &[u8]) {
-        let Some(serial) = body.windows(16).enumerate().find_map(|(i, w)| {
-            if i > 0
-                && (body[i - 1].is_ascii_digit() || body[i - 1] == b'.')
-                && !(i >= 5
-                    && body[i - 3] == b'.'
-                    && body[i - 5..i - 3]
-                        .iter()
-                        .chain(&body[i - 2..i])
-                        .all(u8::is_ascii_digit))
+        let Some(plan) = self.config.reading.as_ref() else {
+            return;
+        };
+        let spec = &plan.model;
+        let digits = spec.digits as usize;
+        let width = spec.width as usize;
+        let version = spec.version_digits as usize;
+        let Some(code) = body.windows(width.max(1)).enumerate().find_map(|(i, w)| {
+            let prefix = &body[..i];
+            if prefix
+                .last()
+                .is_some_and(|v| v.is_ascii_digit() || *v == spec.separator)
             {
-                return None;
+                let v = prefix.get(i.checked_sub(2 * version + 1)?..)?;
+                if v[version] != spec.separator
+                    || !v[..version]
+                        .iter()
+                        .chain(&v[version + 1..])
+                        .all(u8::is_ascii_digit)
+                {
+                    return None;
+                }
             }
-            (w[0] == b'3'
-                && w[1..4].iter().all(u8::is_ascii_digit)
-                && w[4..]
+            let (code, tail) = w.split_at_checked(digits)?;
+            (code.starts_with(spec.prefix.as_bytes())
+                && code.iter().all(u8::is_ascii_digit)
+                && tail
                     .iter()
                     .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()))
-            .then_some(w)
+            .then_some(code)
         }) else {
             return;
         };
-        let code = &serial[..4];
-        if let Some((_, factor, offset)) =
+        if let Some((_, f, o)) =
             self.config.codes.iter().find(|(codes, _, _)| {
                 codes.is_empty() || codes.iter().any(|n| n.as_bytes() == code)
             })
         {
-            self.factor = *factor;
-            self.offset = *offset;
+            self.factor = *f;
+            self.offset = *o;
         }
-        self.dual = code[1] == b'9' || self.config.dual.iter().any(|v| v.as_bytes() == code);
+        self.dual = spec
+            .dual_prefix
+            .iter()
+            .any(|s| code.starts_with(s.as_bytes()))
+            || self.config.dual.iter().any(|s| s.as_bytes() == code);
     }
     pub fn decode(&self, values: &[u8], charging: &[u8]) -> Option<Parts> {
+        let plan = self.config.reading.as_ref()?;
         let level = |i: usize| {
             let v = *values.get(i)?;
-            let factor = match (self.factor, v) {
-                (_, 101..) => return None,
-                (0, 0..=5) => 20,
-                (0, 6..=10) => 10,
-                (0, _) => 1,
-                (f, _) => f,
+            if v > 100 {
+                return None;
+            }
+            let factor = if self.factor == 0 {
+                plan.factors.iter().find(|[max, _]| v <= *max)?[1]
+            } else {
+                self.factor
             };
             Level::new(
                 v.saturating_add(self.offset)
                     .saturating_mul(factor)
                     .min(100),
-                charging.get(i) == Some(&1),
+                charging.get(i) == Some(&plan.charge_value),
             )
         };
         if values.len() == 1 {
@@ -347,97 +466,98 @@ impl Scale {
     }
     pub fn state(mut self, body: &[u8]) -> Option<Parts> {
         self.identify(body);
-        if self.dual {
-            self.decode(body.get(2..4)?, body.get(4..6)?)
-        } else {
-            self.decode(body.get(..1)?, body.get(1..2)?)
-        }
+        let [level, charge, count] =
+            self.config.reading.as_ref()?.layouts[usize::from(self.dual)].map(usize::from);
+        self.decode(
+            body.get(level..level + count)?,
+            body.get(charge..charge + count)?,
+        )
     }
 }
-pub fn sony_frame(kind: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
-    let mut raw = vec![kind, seq];
-    raw.extend((payload.len() as u32).to_be_bytes());
-    raw.extend(payload);
-    raw.push(sum(&raw));
-    let mut out = vec![0x3e];
-    for b in raw {
-        if matches!(b, 0x3c..=0x3e) {
-            out.extend([0x3d, b & 0xef])
-        } else {
-            out.push(b)
-        }
+impl Escaped {
+    fn special(&self, b: u8) -> bool {
+        [self.start, self.end, self.escape].contains(&b)
     }
-    out.push(0x3c);
-    out
-}
-fn sony_body(mut bytes: &[u8]) -> Option<(u8, u8, Vec<u8>)> {
-    let mut raw = Vec::new();
-    while let Some((&b, rest)) = bytes.split_first() {
-        if b == 0x3d {
-            let (&escaped, tail) = rest.split_first()?;
-            if !matches!(escaped, 0x2c..=0x2e) {
-                return None;
+    pub(super) fn frame(&self, kind: u8, seq: u8, payload: &[u8]) -> Vec<u8> {
+        let mut raw = vec![kind, seq];
+        let len = (payload.len() as u32).to_be_bytes();
+        raw.extend(&len[4 - usize::from(self.length_bytes.min(4))..]);
+        raw.extend(payload);
+        raw.push(sum(&raw));
+        let mut out = vec![self.start];
+        for b in raw {
+            if self.special(b) {
+                out.extend([self.escape, b & !self.escape_bit])
+            } else {
+                out.push(b)
             }
-            raw.push(escaped | 0x10);
-            bytes = tail;
-        } else {
-            raw.push(b);
-            bytes = rest;
         }
+        out.push(self.end);
+        out
     }
-    let n = u32::from_be_bytes(raw.get(2..6)?.try_into().ok()?) as usize;
-    if raw.len() != n.checked_add(7)? || raw[1] > 1 || sum(&raw[..6 + n]) != raw[6 + n] {
-        return None;
+    fn body(&self, bytes: &[u8]) -> Option<(u8, u8, Vec<u8>)> {
+        let mut raw = Vec::new();
+        let mut bytes = bytes.iter().copied();
+        while let Some(b) = bytes.next() {
+            if b == self.escape {
+                let escaped = bytes.next()?;
+                if escaped & self.escape_bit != 0 || !self.special(escaped | self.escape_bit) {
+                    return None;
+                }
+                raw.push(escaped | self.escape_bit)
+            } else {
+                raw.push(b)
+            }
+        }
+        let (&checksum, frame) = raw.split_last()?;
+        let header = 2 + self.length_bytes as usize;
+        let n = integer(frame.get(2..header)?);
+        if frame.len() as u64 != header as u64 + n
+            || frame[1] & !self.sequence_mask != 0
+            || sum(frame) != checksum
+        {
+            return None;
+        }
+        Some((frame[0], frame[1], frame[header..].to_vec()))
     }
-    Some((raw[0], raw[1], raw[6..6 + n].to_vec()))
+    pub(super) fn next(&self, buf: &mut Vec<u8>) -> Option<(u8, u8, Vec<u8>)> {
+        while let Some(end) = buf.iter().position(|&b| b == self.end) {
+            let msg = buf[..end]
+                .iter()
+                .rposition(|&b| b == self.start)
+                .and_then(|start| self.body(&buf[start + 1..end]));
+            buf.drain(..=end);
+            if msg.is_some() {
+                return msg;
+            }
+        }
+        None
+    }
 }
-pub fn sony_next(buf: &mut Vec<u8>) -> Option<(u8, u8, Vec<u8>)> {
-    while let Some(end) = buf.iter().position(|&b| b == 0x3c) {
-        let msg = buf[..end]
-            .iter()
-            .rposition(|&b| b == 0x3e)
-            .and_then(|start| sony_body(&buf[start + 1..end]));
-        buf.drain(..=end);
-        if msg.is_some() {
-            return msg;
+impl Capabilities {
+    pub(super) fn variants(&self, packet: &[u8]) -> Option<Vec<(u8, Option<u8>)>> {
+        let (&count, body) = packet.strip_prefix(self.prefix.as_slice())?.split_first()?;
+        let mut single = None;
+        let mut pair = None;
+        let mut case = None;
+        for item in body
+            .get(..count as usize * self.stride as usize)?
+            .chunks_exact(usize::from(self.stride).max(1))
+        {
+            let code = *item.get(self.code_at as usize)?;
+            if let Some((_, values)) = self.single.iter().find(|(id, _)| *id == code) {
+                single = Some(values)
+            }
+            if let Some([_, v]) = self.pair.iter().find(|v| v[0] == code) {
+                pair = Some(*v)
+            }
+            if let Some([_, v]) = self.case.iter().find(|v| v[0] == code) {
+                case = Some(*v)
+            }
         }
-    }
-    None
-}
-pub fn sony_caps(packet: &[u8]) -> Option<Vec<(u8, Option<u8>)>> {
-    let [7, 0, n, body @ ..] = packet else {
-        return None;
-    };
-    let (mut single, mut dual, mut case) = (None, None, None);
-    for pair in body.get(..2 * (*n as usize))?.as_chunks::<2>().0 {
-        let t = pair[0] & 15;
-        match pair[0] {
-            0x20 | 0x28 => single = Some(t),
-            0x21 | 0x29 => dual = Some(t),
-            0x22 | 0x2a => case = Some(t),
-            _ => {}
+        if let Some(v) = pair {
+            return Some(vec![(v, case)]);
         }
-    }
-    if let Some(t) = dual {
-        return Some(vec![(t, case)]);
-    }
-    Some(if single? == 8 {
-        vec![(8, None), (0, None)]
-    } else {
-        vec![(0, None)]
-    })
-}
-pub fn sony_battery(p: &[u8]) -> Option<Parts> {
-    match p {
-        [0x11 | 0x23 | 0x25, 0, l, c, ..] | [0x23 | 0x25, 8, l, c, ..] => {
-            Some(Parts::single(Level::new(*l, *c == 1)?, false))
-        }
-        [0x11 | 0x23 | 0x25, 1, l, a, r, b, ..] | [0x23 | 0x25, 9, l, a, r, b, ..] => {
-            Parts::buds([positive(*l, *a == 1), positive(*r, *b == 1), None])
-        }
-        [0x11 | 0x23 | 0x25, 10, l, c, ..] | [0x23 | 0x25, 2, l, c, ..] => {
-            Parts::buds([None, None, positive(*l, *c == 1)])
-        }
-        _ => None,
+        Some(single?.iter().map(|&v| (v, None)).collect())
     }
 }

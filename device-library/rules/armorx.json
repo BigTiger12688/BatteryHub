@@ -29,7 +29,14 @@
           "transport": "batteryService",
           "product": [1118,2834],
           "prefix": "ARMOR-X",
-          "values": [6159,10777,2500]
+          "values": [6159,10777,2500],
+          "polling": {
+            "interval": 60,
+            "retry": [60],
+            "expiry": 600,
+            "clearOnFailure": false,
+            "trend": [5,4,2,99]
+          }
         },
         "grace": 1800,
         "via": "Bluetooth"

@@ -5,6 +5,10 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Bus {
+    #[serde(default)]
+    scan_step: usize,
+    #[serde(default)]
+    mask_at: usize,
     base: u8,
     slot_mask: u8,
     fallback: u8,
@@ -19,10 +23,19 @@ pub(super) struct Bus {
     category: (u32, String, String),
 }
 impl Bus {
+    pub(super) fn restore_compatible(&mut self, base: &Self) {
+        self.scan_step = base.scan_step;
+        self.mask_at = base.mask_at;
+    }
+
     pub(super) fn valid(&self, steps: &[Step]) -> bool {
         self.address > 0
             && self.header.len() <= 64
+            && self.scan_step < steps.len()
+            && self.mask_at < std::mem::size_of::<u32>()
             && self.identity_step < steps.len()
+            && self.scan_step != self.identity_step
+            && self.scan_step != self.level_step
             && self.level_step < steps.len()
             && steps
                 .iter()
@@ -109,21 +122,24 @@ impl Port<'_> {
         None
     }
     fn scan(&mut self, flow: &Flow, info: &DeviceInfo, mut send: impl FnMut(Device)) {
-        let first = &flow.steps[0];
+        let first = &flow.steps[self.bus.scan_step];
         let slots = self
             .get(first, &first.request, self.bus.base)
             .filter(|v| first.accepts(v));
         let mut found = false;
         let pid = info.product_id();
         let bus = self.bus;
-        for target in bus.targets(slots.as_ref().map(|v| v[0])).chain([bus.base]) {
+        for target in bus
+            .targets(slots.as_ref().and_then(|v| v.get(bus.mask_at).copied()))
+            .chain([bus.base])
+        {
             if found && target == bus.base {
                 break;
             }
             let mut child = 0;
             let Some(mut d) = flow.execute(|s, q, attempt, accept| {
                 let is = |n: usize| std::ptr::eq(s, &flow.steps[n]);
-                if is(0) {
+                if is(bus.scan_step) {
                     return slots.clone();
                 }
                 let v = if is(bus.identity_step) && target == bus.base {
