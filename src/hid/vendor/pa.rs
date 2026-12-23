@@ -8,77 +8,6 @@ fn wait(ms: u64) {
     sleep(Duration::from_millis(ms));
 }
 
-struct Forward<'a> {
-    d: &'a HidDevice,
-    pro: bool,
-}
-impl Forward<'_> {
-    fn route(&self, enabled: bool) -> Option<()> {
-        let flag = u8::from(enabled);
-        if self.pro {
-            self.d
-                .write(&[1, 0x80, 7, 0x50, 0x41, 14, 8, 2, 0xe1, flag])
-                .ok()?;
-        } else {
-            self.d
-                .write(&[2, 0x80, 7, 0, 0, 0x50, 0x41, 14, 0, 2, 0xe1, flag])
-                .ok()?;
-        }
-        wait(if self.pro { 50 } else { 35 });
-        Some(())
-    }
-    fn get(&self, cmd: u8) -> Option<u8> {
-        if self.pro {
-            let b = [1, 0x80, 8, 0x50, 0x41, 8, 8, 3, cmd];
-            (0..4).find_map(|_| {
-                query(self.d, &b, 450, |r| {
-                    if r.len() >= 17
-                        && r[13] == cmd
-                        && matches!(r[14], 1 | 2)
-                        && (1..=32).contains(&r[15])
-                    {
-                        Some(r[16])
-                    } else {
-                        None
-                    }
-                })
-            })
-        } else {
-            self.route(true)?;
-            let b = [2, 0x80, 8, 0, 0, 0x50, 0x41, 8, 0, 3, cmd, 0];
-            (0..3).find_map(|_| {
-                self.route(true)?;
-                query(self.d, &b, 150, |r| {
-                    if r.len() >= 16 && r[0] == 2 && r[12] == cmd && r[13] == 1 && r[14] != 0 {
-                        Some(r[15])
-                    } else {
-                        None
-                    }
-                })
-            })
-        }
-    }
-}
-impl Drop for Forward<'_> {
-    fn drop(&mut self) {
-        let _ = self.route(false);
-    }
-}
-
-pub(super) fn direct(d: &HidDevice, pro: bool) -> Option<Reading> {
-    if pro {
-        let path = Forward { d, pro };
-        path.route(true)?;
-        let p = path.get(0x21)?;
-        return Reading::new(p, path.get(0x2a).is_some_and(|v| v != 0));
-    }
-    let p = Forward { d, pro }.get(0x21)?;
-    if p > 100 {
-        return None;
-    }
-    Reading::new(p, Forward { d, pro }.get(0x2a).is_some_and(|v| v > 0))
-}
-
 fn bridge_packet(macronix: bool, seq: u8, group: u8, body: &[u8]) -> [u8; 64] {
     let mut b = [0; 64];
     b[0] = if macronix { 1 } else { 2 };
@@ -224,32 +153,6 @@ pub(super) fn barracuda(api: &HidApi, info: &DeviceInfo, size: usize) -> Option<
     Reading::new(p, bridge.get(0x2a) == Some(1))
 }
 
-fn v3_packet(direction: u8, cmd: u8) -> [u8; 64] {
-    let mut b = [0; 64];
-    b[0] = 2;
-    b[2] = 0x60;
-    b[6] = 4;
-    b[9] = direction;
-    b[10] = cmd;
-    b[62] = b[..62].iter().fold(0, |a, b| a ^ b);
-    b
-}
-
-pub(super) fn v3(d: &HidDevice) -> Option<Reading> {
-    // Wake and request a cable-status sample before the battery GET.
-    for (dir, cmd) in [(0, 2), (0, 0x2a), (0x80, 0x2a)] {
-        d.write(&v3_packet(dir, cmd)).ok()?;
-    }
-    wait(250);
-    let get = |cmd| {
-        query(d, &v3_packet(0x80, cmd), 600, |r| {
-            (r.len() >= 15 && r[0] == 2 && r[2] == 0x60 && r[10] == cmd).then(|| (r[13], r[14]))
-        })
-    };
-    let (level, state) = get(0x21)?;
-    Reading::new(level, state != 0 || get(0x2a).is_some_and(|(v, _)| v == 1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +166,5 @@ mod tests {
         assert_eq!(st.find(1, 0x21), None);
         st.add(&[2, 7, 0, 4, 0, 0x21, 1, 1, 61], false).unwrap();
         assert_eq!(st.find(1, 0x21), Some(61));
-        assert_eq!(v3_packet(0x80, 0x21)[62], 0xc7);
     }
 }

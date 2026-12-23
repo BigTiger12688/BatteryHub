@@ -3,6 +3,58 @@
   "id": "3537:103E",
   "name": "SoundPad · 3537:103E",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "gamesir:103e",
+        "name": "GameSir controller",
+        "kind": "gamepad",
+        "page": 65440,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [7,3,10,1],
+            "min": 15,
+            "timeout": 900,
+            "accept": [
+              [0,0,6,6,255],
+              [0,2,10,10,255],
+              [0,3,1,1,255],
+              [0,1,14,255,255]
+            ],
+            "frameLength": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13]
+          },
+          {
+            "from": [0,13],
+            "when": [
+              [0,13,255,255,255]
+            ],
+            "unknown": true,
+            "scale": 0,
+            "chargeAlways": true
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "productName": true,
+        "serial": [
+          0,
+          7,
+          6,
+          "gamesir:sapjoy:"
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,32,32],
+          [2,0,0]
+        ]
+      }
+    ]
   }
 }

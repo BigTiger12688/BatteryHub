@@ -3,6 +3,40 @@
   "id": "38EE:000F",
   "name": "Vendor · 38EE:000F",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "akko:38ee:000f",
+        "name": "Akko Dash V9 Ultra",
+        "kind": "mouse",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,114,0,26,3,0,0,85],
+            "min": 10,
+            "timeout": 800,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "interface": null,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
   }
 }

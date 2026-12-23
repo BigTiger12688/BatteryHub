@@ -3,6 +3,46 @@
   "id": "3537:1098",
   "name": "SoundPad · 3537:1098",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "gamesir:1098",
+        "name": "GameSir Nova",
+        "kind": "gamepad",
+        "page": 65402,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,1,1],
+            "min": 19,
+            "timeout": 900,
+            "accept": [
+              [0,0,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18]
+          },
+          {
+            "from": [0,18],
+            "when": [
+              [0,18,255,255,255]
+            ],
+            "unknown": true,
+            "scale": 0,
+            "chargeAlways": true
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "sizes": [
+          [0,19,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

@@ -3,6 +3,69 @@
   "id": "1532:0A49",
   "name": "Razer BlackShark V2 Pro (Xbox)",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "razer:0a49",
+        "name": "Razer BlackShark V2 Pro (Xbox)",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,128,8,0,0,80,65,8,0,3,33,0],
+            "min": 16,
+            "timeout": 150,
+            "accept": [
+              [0,0,2,2,255],
+              [0,12,33,33,255],
+              [0,13,1,1,255],
+              [0,14,1,255,255]
+            ],
+            "attempts": 3,
+            "optional": false,
+            "enter": [2,128,7,0,0,80,65,14,0,2,225,1],
+            "leave": [2,128,7,0,0,80,65,14,0,2,225,0],
+            "enterDelay": 35,
+            "renew": true,
+            "abort": [
+              [0,15,101,255,255]
+            ]
+          },
+          {
+            "op": "output",
+            "request": [2,128,8,0,0,80,65,8,0,3,42,0],
+            "min": 16,
+            "timeout": 150,
+            "accept": [
+              [0,0,2,2,255],
+              [0,12,42,42,255],
+              [0,13,1,1,255],
+              [0,14,1,255,255]
+            ],
+            "attempts": 3,
+            "optional": true,
+            "enter": [2,128,7,0,0,80,65,14,0,2,225,1],
+            "leave": [2,128,7,0,0,80,65,14,0,2,225,0],
+            "enterDelay": 35,
+            "renew": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,15],
+            "charging": [
+              [1,15,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,16,65535],
+          [1,64,64]
+        ],
+        "grace": 0
+      }
+    ]
   }
 }

@@ -7,46 +7,69 @@
       "QMK",
       "ZMK"
     ],
-    "icon": "keyboard"
+    "icon": "keyboard",
+    "flows": [
+      {
+        "key": "keychron:D031",
+        "name": "Keychron mouse",
+        "kind": "mouse",
+        "page": 140,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "control",
+            "request": [81,6],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,6,6,255],
+              [0,2,1,1,255],
+              [0,4,52,52,255],
+              [0,5,52,52,255],
+              [0,11,0,100,255],
+              [0,12,0,1,255]
+            ],
+            "attempts": 5,
+            "delay": 40,
+            "wordId": 6
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "charging": [
+              [0,12,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "sizes": [
+          [2,16,4096]
+        ],
+        "modelWord": [0,6]
+      }
+    ]
   },
   "templates": {
     "QMK": {
       "collection": "FF60:0061",
-      "request": [
-        0,
-        164
-      ],
+      "request": [0,164],
       "frames": [
         {
           "length": 7,
           "percent": 1,
           "when": [
-            [
-              0,
-              164
-            ],
-            [
-              4,
-              0,
-              2
-            ]
+            [0,164],
+            [4,0,2]
           ],
           "charging": [
-            [
-              4,
-              1
-            ]
+            [4,1]
           ],
           "mask": 255,
           "nonzero": 1,
-          "voltage": [
-            3,
-            2
-          ],
-          "millivolts": [
-            2000,
-            5000
-          ]
+          "voltage": [3,2],
+          "millivolts": [2000,5000]
         }
       ],
       "transport": {
@@ -59,40 +82,19 @@
     },
     "ZMK": {
       "collection": "FF60:0061",
-      "request": [
-        0,
-        167,
-        49
-      ],
+      "request": [0,167,49],
       "frames": [
         {
           "length": 4,
           "percent": 2,
           "when": [
-            [
-              0,
-              167
-            ],
-            [
-              1,
-              49
-            ],
-            [
-              2,
-              1,
-              100
-            ],
-            [
-              3,
-              0,
-              1
-            ]
+            [0,167],
+            [1,49],
+            [2,1,100],
+            [3,0,1]
           ],
           "charging": [
-            [
-              3,
-              1
-            ]
+            [3,1]
           ],
           "mask": 255
         }

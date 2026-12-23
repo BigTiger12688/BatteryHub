@@ -111,8 +111,6 @@ fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
         }
         "telink" => shared::telink(&open()?, c.vendor_id(), None),
         "evision" => keyboards::evision(&open()?, c, 0),
-        "blk" => sound_pad::probe_blk(api, c),
-        "xiberia" => sound_pad::probe_xiberia(api, c),
         "race" => sound_pad::probe_race(api, c),
         "drivercore" => mice::driver_core(&open()?, false),
         _ => None,

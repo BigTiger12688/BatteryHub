@@ -1,10 +1,8 @@
 //! Receiver-specific battery requests derived from the upstream SteelSeries and
 //! Razer drivers. Validating the HID interface is as important as the product ID.
 mod corsair;
-mod hyperx;
 mod jabra_jbl;
 mod pa;
-mod peripherals;
 mod razer;
 mod rog;
 use super::lengths;
@@ -30,7 +28,7 @@ struct Gate {
 fn retry_seconds(previous: u8) -> u64 {
     (120u64 << previous.min(4)).min(1800)
 }
-fn scheduled(
+pub(super) fn scheduled(
     info: &DeviceInfo,
     minimum: u64,
     read: impl FnOnce() -> Option<Device>,
@@ -144,28 +142,22 @@ fn elite(api: &HidApi) -> Option<Device> {
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     match vid {
         0x1b1c => corsair::matched(pid),
-        0x03f0 | 0x0951 => hyperx::model(vid, pid).is_some(),
+        0x03f0 | 0x0951 => super::flow::adapter(vid, pid, "Vendor"),
         0x1038 => super::flow::adapter(vid, pid, "Vendor"),
         0x1532 => razer::matched(pid),
         0x0b05 => rog::matched(pid),
         0x0b0e | 0x0ecb => jabra_jbl::matched(vid, pid),
-        _ => peripherals::matched(vid, pid),
+        _ => super::flow::adapter(vid, pid, "Vendor"),
     }
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
-    if peripherals::matched(vid, pid) {
-        return peripherals::poll(api, info, usage);
-    }
     if vid == 0x0b05 {
         return rog::poll(api, info, usage);
     }
     if matches!(vid, 0x0b0e | 0x0ecb) {
         return jabra_jbl::poll(api, info, usage);
-    }
-    if matches!(vid, 0x03f0 | 0x0951) {
-        return hyperx::poll(api, info, usage);
     }
     if vid == 0x1532 {
         return razer::poll(api, info, usage);

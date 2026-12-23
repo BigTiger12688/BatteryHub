@@ -196,6 +196,11 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if scheduled::reserved(vid, pid) {
         return None;
     }
+    let usage = (info.usage_page(), info.usage());
+    // Composite keyboard/mouse receivers expose distinct control and raw interfaces.
+    if vid == 0x3434 {
+        return keychron::poll(api, info, usage);
+    }
     let id = engine::key((vid, pid));
     if engine::snapshot()
         .configs
@@ -206,7 +211,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
         mice::remember(info, &d);
         return Some(d);
     }
-    let usage = (info.usage_page(), info.usage());
     if (vid, pid) == (0xA8A5, 0x2255) && usage == (0xFF01, 16) {
         let name = product(info, "").to_ascii_lowercase();
         if shared::mouse_protocol(&name).is_some() {
@@ -225,9 +229,6 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
             return None;
         }
         return model.poll(&info.open_device(api).ok()?, info);
-    }
-    if vid == 0x3434 {
-        return keychron::poll(api, info, usage);
     }
     // Exact bindings select their reviewed engine(s). Keep dynamic discovery
     // and the signed model catalog on their existing layout-aware predicates.

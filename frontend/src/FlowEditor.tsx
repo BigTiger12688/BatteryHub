@@ -15,11 +15,13 @@ type Field = {
   add: number
   offline?: boolean
   chargeAlways?: boolean
+  unless?:Test[]
   when: Test[]
   charging: Test[]
   full: Test[]
 }
 type Step = {
+  size?: number
   op: string
   request: number[]
   timeout: number
@@ -28,10 +30,13 @@ type Step = {
   attempts: number
   accept: Test[]
   copy: number[][]
+  reject: Test[]
+  fragments?:{next:number[]}
   onlyIf: Test[]
   skipIf: Test[]
 }
 export type Flow = {
+  interval?:number | null
   page: number | null
   usages: number[]
   interface: number | null
@@ -89,13 +94,37 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
         {t("电量报告")} {i+1} · {flow.name} · <bdi dir="ltr">{flow.page != null && hex(flow.page,4)+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
       </summary>
       <div className="mt-3 flex flex-col gap-3">
+        {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={1} max={3600} set={interval=>patch({interval})}/>}
         {flow.steps.map((s,j)=>{
           const set=(v:Partial<Step>)=>patch({steps:replace(flow.steps,j,v)})
           return <section key={j} className="grid gap-2 rounded-xl bg-surface p-3">
             <strong dir="ltr" className="text-xs">#{j} · {s.op.toUpperCase()} · ≥ {s.min} B</strong>
             {s.request.length>0 && <ByteInput value={s.request} change={request=>set({request})}/>}
-            {s.op!=="send" && <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/>}
-            {s.accept.length>0 && <div className="text-xs text-muted">{t("匹配条件")} · <bdi dir="ltr">{s.accept.map(([,off,lo,hi,mask])=>"["+off+"] & "+hex(mask)+" = "+hex(lo)+(hi===lo?"":"…"+hex(hi))).join(" · ")}</bdi></div>}
+            {s.fragments && <><span className="text-xs">↳ {t("电量报告")}</span><ByteInput value={s.fragments.next} change={next=>set({fragments:{...s.fragments!,next}})}/></>}
+            <div className="grid grid-cols-3 gap-2">
+              {["output","input","burst"].includes(s.op)||s.op==="feature"&&!s.size ? <NumberBox label={t("响应超时")+" (ms)"} min={1} max={5000} n={s.timeout} set={timeout=>set({timeout})}/> : null}
+              {!s.fragments && s.op!=="burst" && <NumberBox label={t("发送")+" → ms"} max={1000} n={s.delay} set={delay=>set({delay})}/>}
+              {s.op!=="send" && <NumberBox label={t("最大值")+" ×"} min={1} max={10} n={s.attempts} set={attempts=>set({attempts})}/>}
+            </div>
+            {s.op!=="send" && <><Filters name={"✓ "+t("匹配条件")} tests={s.accept} slots={1} change={accept=>set({accept})}/>
+              <Filters name={"× "+t("匹配条件")} tests={s.reject??[]} slots={1} change={reject=>set({reject})}/></>}
+            {j>0 && <>
+              <Filters name={"IF · "+t("匹配条件")} tests={s.onlyIf} slots={j} change={onlyIf=>set({onlyIf})}/>
+              <Filters name={"IF NOT · "+t("匹配条件")} tests={s.skipIf} slots={j} change={skipIf=>set({skipIf})}/>
+              {s.request.length>1 && <details>
+                <summary className="text-sm cursor-pointer">{t("电量报告")} → {t("发送数据")} · {s.copy.length}</summary>
+                {s.copy.map((row,k)=><div key={k} className="flex gap-1 mt-2 items-end">
+                  <div className="grid min-w-0 grid-cols-2 sm:grid-cols-4 gap-2">
+                    {row.map((v,col)=><NumberBox key={col} n={v} label={["#",t("字节位置"),"→ "+t("字节位置"),"B"][col]}
+                      min={col>=2?1:0} max={[j-1,1023,s.request.length-1,s.request.length-1][col]}
+                      set={x=>set({copy:s.copy.map((r,h)=>h===k?r.map((y,b)=>b===col?x:y):r)})}/>)}
+                  </div>
+                  <Button type="button" variant="ghost" size="sm" isIconOnly aria-label={t("删除")} onPress={()=>set({copy:s.copy.filter((_,h)=>h!==k)})}><Trash2 size={14}/></Button>
+                </div>)}
+                <Button type="button" size="sm" variant="secondary" className="mt-2" isDisabled={s.copy.length>=16}
+                  onPress={()=>set({copy:[...s.copy,[j-1,0,1,1]]})}><Plus size={14}/>{t("添加")}</Button>
+              </details>}
+            </>}
           </section>
         })}
         {flow.steps.some(s=>s.request.length>0) && <p className="text-xs text-muted">{risk()}</p>}
@@ -123,12 +152,13 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
                 <NumberBox label="÷" n={f.divide} min={1} set={divide=>set({divide})}/>
               </div>
             </>}
+            {f.unless?.length ? <Filters name={"IF NOT · "+t("匹配条件")} tests={f.unless} slots={flow.steps.length} change={unless=>set({unless})}/> : null}
             {(["when","charging","full"] as const).map((key,k)=>f.offline&&k!==0?null:
               <Filters key={key} name={[t("匹配条件"),t("充电中"),t("已充满")][k]} slots={flow.steps.length}
                 tests={f[key]} change={v=>set({[key]:v})}/>)}
           </section>
         })}
-        <Button type="button" size="sm" variant="secondary" isDisabled={flow.fields.length>=24}
+        <Button type="button" size="sm" variant="secondary" isDisabled={flow.fields.length>=24 || flow.fields.every(f=>f.offline)}
           onPress={()=>{
             const next=flow.fields.filter(f=>!f.offline).map((f,j)=>({...f,label:f.label||t("电池")+" "+(j+1)}))
             const part={...next[0],label:t("电池")+" "+(next.length+1)}

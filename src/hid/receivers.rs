@@ -1,12 +1,9 @@
 //! AJAZZ, AULA, MCHOSE and DAREU receivers. A shared USB ID can serve
 //! unrelated devices, so verify the expected collection before any request.
-use super::{
-    Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query, read_until, vgn,
-};
+use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, lengths, product, query};
 use std::{
     collections::BTreeMap,
     sync::Mutex,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -328,83 +325,9 @@ fn by_poll(api: &HidApi, info: &DeviceInfo, key: String) -> Option<Device> {
     Some(device)
 }
 
-fn modern_mouse(r: &[u8]) -> Option<Reading> {
-    if !r.starts_with(&[0x4D, 1]) || r.get(4..6)? != [0, 9] || r[3] < 14 {
-        return None;
-    }
-    let end = 8 + usize::from(r[3]);
-    if *r.get(end)? != r[2..end].iter().fold(0, |a, b| a ^ b)
-        || r[8..10] != [0x37, 0x38]
-        || !matches!(r[18], 1 | 2)
-    {
-        return None;
-    }
-    Reading::new(r[20], r[19] == 1)
-}
-
-fn a5_decode(r: &[u8]) -> Option<Reading> {
-    match r.strip_prefix(&[0]).unwrap_or(r) {
-        [0xA1, _, _, _, 0, 0x83, charge, pct, ..] => Reading::new(*pct, *charge != 0),
-        _ => None,
-    }
-}
-
-fn a5(d: &HidDevice) -> Option<Reading> {
-    let mut req = [0u8; 65];
-    req[3..7].copy_from_slice(&[2, 2, 0, 0x83]);
-    for attempt in 0..8 {
-        if matches!(attempt, 0 | 3) {
-            d.send_feature_report(&req).ok()?;
-        }
-        thread::sleep(Duration::from_millis(34));
-        let mut reply = [0u8; 65];
-        if let Ok(n) = d.get_feature_report(&mut reply)
-            && let Some(level) = a5_decode(&reply[..n])
-        {
-            return Some(level);
-        }
-    }
-    None
-}
-
-// The EM901X replies on a different collection from the query. Never mix
-// sibling collections when two devices of the same model are attached.
-fn em901x(api: &HidApi, info: &DeviceInfo) -> Option<Reading> {
-    let siblings = || {
-        api.device_list().filter(|c| {
-            c.vendor_id() == 0x260D
-                && c.product_id() == info.product_id()
-                && c.interface_number() == 1
-        })
-    };
-    if siblings()
-        .filter(|c| (c.usage_page(), c.usage()) == (0xFF01, 0))
-        .count()
-        != 1
-    {
-        return None;
-    }
-    let mut features = siblings().filter(|c| {
-        (c.usage_page(), c.usage()) == (0xFF02, 2) && lengths(c).is_some_and(|(_, _, f)| f == 17)
-    });
-    let feature = features.next()?;
-    if features.next().is_some() {
-        return None;
-    }
-    let rx = info.open_device(api).ok()?;
-    let tx = feature.open_device(api).ok()?;
-    tx.send_feature_report(&vgn::da_request(4)).ok()?;
-    read_until(&rx, 1000, |r| {
-        if r.len() != 17 || !r.starts_with(&[9, 4, 0]) {
-            return None;
-        }
-        Reading::new(r[6], r[7] != 0)
-    })
-}
-
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
     let (vid, pid) = (info.vendor_id(), info.product_id());
-    let (i, o, f) = lengths(info)?;
+    let (i, o, _) = lengths(info)?;
     let iface = info.interface_number();
     let open = || info.open_device(api).ok();
     let name = |fallback| product(info, fallback);
@@ -447,17 +370,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
                 false,
             ))
         }
-        (0x38A6, 1, (0xFF90, 1))
-            if iface == 0 && (i, o, f) == (64, 64, 0) && name("") == "AULA-A7Pro" =>
-        {
-            let level = query(&open()?, &[0x55, 0x65, 1], 750, |r| match r {
-                [0x55, 0x65, pct, state @ (0 | 2), ..] if r.len() == 64 => {
-                    Reading::new(*pct, *state == 0 && *pct < 100)
-                }
-                _ => None,
-            })?;
-            Some(level.device(key, "AULA A7Pro", "headset", false))
-        }
         (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2))
             if (20..=1024).contains(&i) && (20..=1024).contains(&o) =>
         {
@@ -465,47 +377,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
         (0x05AC, 0x024F, (0xFF02, 2)) if iface == 1 && (i, o) == (20, 20) => {
             by_poll(api, info, key)
-        }
-        (0x3837, 0x1014 | 0x1018 | 0x1016 | 0x102C | 0x102D | 0x4028, (0xFF01 | 0xFF0B, 1))
-            if (i, o) == (64, 64) =>
-        {
-            let d = open()?;
-            let ask = || query(&d, &[0x4D, 1, 1, 0, 0, 9, 0, 0, 8], 400, modern_mouse);
-            let level = ask().or_else(ask)?;
-            let key = if pid == 0x4028 {
-                "hid:3837:1014".into()
-            } else {
-                key
-            };
-            Some(level.device(key, &name("MCHOSE mouse"), "mouse", pid == 0x4028))
-        }
-        (0x2023, _, (0xFFFF, _)) if iface == 2 && f == 65 => Some(a5(&open()?)?.device(
-            "mchose:a5".into(),
-            "MCHOSE A5 Pro / Pro Max",
-            "mouse",
-            matches!(pid, 0xF017 | 0xF019),
-        )),
-        (0x260D, 0x1154 | 0x1196, (0xFF02, 2)) if iface == 1 && (i, o) == (17, 17) => {
-            let level = query(&open()?, &vgn::da_request(4), 1000, |r| {
-                if !vgn::valid_da_reply(r, 4) {
-                    return None;
-                }
-                Some(Reading::new(r[6], r[7] != 0)?.voltage(u16::from_be_bytes([r[8], r[9]])))
-            })?;
-            Some(level.device(
-                "dareu:a950".into(),
-                "DAREU A950 Wing",
-                "mouse",
-                pid == 0x1196,
-            ))
-        }
-        (0x260D, 0x1074 | 0x1090, (0xFF01, 0)) if iface == 1 && i == 17 => {
-            Some(em901x(api, info)?.device(
-                "dareu:em901x".into(),
-                "DAREU EM901X",
-                "mouse",
-                pid == 0x1090,
-            ))
         }
         _ => None,
     }
@@ -621,34 +492,5 @@ mod tests {
         assert_eq!(by_keyboard(&r), Reading::new(36, true));
         r[5] = 0;
         assert!(by_keyboard(&r).is_none());
-    }
-
-    #[test]
-    fn modern_mouse_verifies_length_link_and_checksum() {
-        let mut r = [0; 64];
-        r[..10].copy_from_slice(&[0x4D, 1, 1, 14, 0, 9, 0, 0, 0x37, 0x38]);
-        r[18..21].copy_from_slice(&[2, 0, 73]);
-        r[22] = r[2..22].iter().fold(0, |a, b| a ^ b);
-        assert_eq!(modern_mouse(&r), Reading::new(73, false));
-        assert!(modern_mouse(&r[..22]).is_none());
-        r[18] = 0;
-        r[22] ^= 2;
-        assert!(modern_mouse(&r).is_none());
-        r[18] = 2;
-        assert!(modern_mouse(&r).is_none());
-        r[3] = 255;
-        assert!(modern_mouse(&r).is_none());
-    }
-
-    #[test]
-    fn first_gen_a5_ignores_unsupported_or_sentinel_reply() {
-        let mut r = [0, 0xA1, 0, 0, 2, 0, 0x83, 1, 32];
-        assert_eq!(a5_decode(&r), Reading::new(32, true));
-        assert_eq!(a5_decode(&r[1..]), Reading::new(32, true));
-        r[1] = 0xA3;
-        assert!(a5_decode(&r).is_none());
-        r[1] = 0xA1;
-        r[8] = 255;
-        assert!(a5_decode(&r).is_none());
     }
 }

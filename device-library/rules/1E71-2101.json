@@ -3,6 +3,80 @@
   "id": "1E71:2101",
   "name": "Vendor · 1E71:2101",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "nzxt:2101",
+        "name": "NZXT Lift Elite",
+        "kind": "mouse",
+        "page": 65482,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [78,2,129,0,176],
+            "min": 27,
+            "timeout": 800,
+            "accept": [
+              [0,0,78,78,255],
+              [0,1,2,2,255],
+              [0,2,151,151,255],
+              [0,18,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,17],
+            "charging": [
+              [0,22,1,1,1]
+            ],
+            "voltage": [0,8,9],
+            "voltageRange": [3000,4500]
+          }
+        ],
+        "sizes": [
+          [0,27,65535],
+          [1,64,64]
+        ],
+        "wired": false
+      },
+      {
+        "key": "nzxt:2101",
+        "name": "NZXT Lift Elite",
+        "kind": "mouse",
+        "page": 65482,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,78,2,129,0,176],
+            "min": 27,
+            "timeout": 800,
+            "accept": [
+              [0,0,78,78,255],
+              [0,1,2,2,255],
+              [0,2,151,151,255],
+              [0,18,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,17],
+            "charging": [
+              [0,22,1,1,1]
+            ],
+            "voltage": [0,8,9],
+            "voltageRange": [3000,4500]
+          }
+        ],
+        "sizes": [
+          [0,27,65535],
+          [1,65,65]
+        ],
+        "wired": false
+      }
+    ]
   }
 }

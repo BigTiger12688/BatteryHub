@@ -3,6 +3,118 @@
   "id": "auto:xiberia",
   "name": "XIBERIA",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "auto:xiberia",
+        "name": "Xiberia",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255],
+              [0,2,0,0,255],
+              [0,3,1,100,255]
+            ],
+            "exact": true,
+            "optional": true,
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [85,16,1],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,1,1,255],
+              [0,4,1,1,255]
+            ],
+            "exact": true,
+            "skipIf": [
+              [0,0,85,85,255],
+              [0,1,101,101,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          },
+          {
+            "from": [1,7],
+            "mask": 127
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      },
+      {
+        "key": "auto:xiberia",
+        "name": "Xiberia",
+        "kind": "headset",
+        "page": 65410,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,101,101,255],
+              [0,2,0,0,255],
+              [0,3,1,100,255]
+            ],
+            "exact": true,
+            "optional": true,
+            "padOutput": true
+          },
+          {
+            "op": "output",
+            "request": [85,16,1],
+            "min": 64,
+            "timeout": 500,
+            "accept": [
+              [0,0,85,85,255],
+              [0,1,16,16,255],
+              [0,2,1,1,255],
+              [0,4,1,1,255]
+            ],
+            "exact": true,
+            "skipIf": [
+              [0,0,85,85,255],
+              [0,1,101,101,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,3]
+          },
+          {
+            "from": [1,7],
+            "mask": 127
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
   }
 }

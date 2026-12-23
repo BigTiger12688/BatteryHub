@@ -3,6 +3,64 @@
   "id": "291D:385D",
   "name": "MCHOSE V9 PRO",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "mchose:v9pro1",
+        "name": "MCHOSE V9 PRO",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 2,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,26,26,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,2,4,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65],
+          [1,64,65]
+        ],
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "productName": true
+      }
+    ]
   }
 }

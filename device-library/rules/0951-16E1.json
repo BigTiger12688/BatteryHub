@@ -3,6 +3,51 @@
   "id": "0951:16E1",
   "name": "Pulsefire Dart",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hyperx:16e1",
+        "name": "HyperX Pulsefire Dart",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,81],
+            "min": 6,
+            "timeout": 800,
+            "accept": [
+              [0,0,81,81,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "when": [
+              [0,0,81,81,255],
+              [0,1,0,0,255],
+              [0,2,0,0,255],
+              [0,3,3,3,255]
+            ],
+            "charging": [
+              [0,5,1,1,255]
+            ]
+          },
+          {
+            "from": [0,0],
+            "asleep": true,
+            "scale": 0
+          }
+        ],
+        "wired": false,
+        "grace": 1800,
+        "sizes": [
+          [0,6,65535],
+          [1,2,65535]
+        ]
+      }
+    ]
   }
 }

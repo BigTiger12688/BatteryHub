@@ -394,7 +394,7 @@ export function RuleDialog({
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
-              {exact && params && !params.config.flows?.length && (
+              {exact && params && (!params.config.flows?.length || params.config.reports.length>0) && (
                 <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                   {params.config.reports.length > 1 && (
                     <div className="flex-1 min-w-32">

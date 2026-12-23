@@ -3,6 +3,48 @@
   "id": "03F0:048E",
   "name": "HyperX Pulsefire Haste Wireless",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hyperx:028e",
+        "name": "HyperX Pulsefire Haste Wireless",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,81],
+            "min": 6,
+            "timeout": 800,
+            "accept": [
+              [0,0,81,81,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,4],
+            "when": [
+              [0,4,1,100,255]
+            ],
+            "charging": [
+              [0,5,1,2,255]
+            ]
+          },
+          {
+            "from": [0,0],
+            "asleep": true,
+            "scale": 0
+          }
+        ],
+        "wired": true,
+        "grace": 1800,
+        "sizes": [
+          [0,65,65535],
+          [1,65,65535]
+        ]
+      }
+    ]
   }
 }

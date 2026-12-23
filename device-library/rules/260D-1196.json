@@ -3,6 +3,44 @@
   "id": "260D:1196",
   "name": "Receiver · 260D:1196",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "dareu:a950",
+        "name": "DAREU A950 Wing",
+        "kind": "mouse",
+        "page": 65282,
+        "usages": [2],
+        "steps": [
+          {
+            "op": "output",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 1000,
+            "accept": [
+              [0,0,8,8,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255]
+            ],
+            "sum": [0,17,1109]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,7,1,255,255]
+            ],
+            "voltage": [0,8,9]
+          }
+        ],
+        "interface": 1,
+        "sizes": [
+          [0,17,17],
+          [1,17,17]
+        ],
+        "wired": true
+      }
+    ]
   }
 }

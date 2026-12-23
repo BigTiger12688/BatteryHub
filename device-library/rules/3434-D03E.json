@@ -5,6 +5,47 @@
   "name": "Keychron M3 mini",
   "product": "3434:D03E",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "keychron:D03E",
+        "name": "Keychron M3 mini",
+        "kind": "mouse",
+        "page": 140,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "control",
+            "request": [81,6],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,81,81,255],
+              [0,1,6,6,255],
+              [0,2,1,1,255],
+              [0,4,52,52,255],
+              [0,5,52,52,255],
+              [0,11,0,100,255],
+              [0,12,0,1,255]
+            ],
+            "attempts": 5,
+            "delay": 40,
+            "wordId": 6
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "charging": [
+              [0,12,1,1,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "sizes": [
+          [2,16,4096]
+        ]
+      }
+    ]
   }
 }

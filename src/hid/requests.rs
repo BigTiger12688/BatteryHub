@@ -216,7 +216,6 @@ fn known_request(
     if routes.len() > 1
         || super::keyboards::requires_product_name(vid, pid)
         || super::flow::ambiguous(vid, pid)
-        || super::sound_pad::requires_product_name(vid, pid)
         // PMO/VIA bridge and the name-filtered AULA dongle in shared::poll.
         || matches!((vid, pid), (0x36B0, 0x3002) | (0x320F, 0x22A0))
     {

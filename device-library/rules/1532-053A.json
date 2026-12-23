@@ -3,6 +3,60 @@
   "id": "1532:053A",
   "name": "Razer Barracuda Pro",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "razer:053a",
+        "name": "Razer Barracuda Pro",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [1,128,8,80,65,8,8,3,33],
+            "min": 17,
+            "timeout": 450,
+            "accept": [
+              [0,13,33,33,255],
+              [0,14,1,2,255],
+              [0,15,1,32,255]
+            ],
+            "attempts": 4,
+            "optional": false,
+            "enter": [1,128,7,80,65,14,8,2,225,1],
+            "leave": [1,128,7,80,65,14,8,2,225,0],
+            "enterDelay": 50,
+            "renew": false
+          },
+          {
+            "op": "output",
+            "request": [1,128,8,80,65,8,8,3,42],
+            "min": 17,
+            "timeout": 450,
+            "accept": [
+              [0,13,42,42,255],
+              [0,14,1,2,255],
+              [0,15,1,32,255]
+            ],
+            "attempts": 4,
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,16],
+            "charging": [
+              [1,16,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,16,65535],
+          [1,64,64]
+        ],
+        "grace": 0
+      }
+    ]
   }
 }

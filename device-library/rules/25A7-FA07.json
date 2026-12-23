@@ -3,6 +3,47 @@
   "id": "25A7:FA07",
   "name": "Shared · 25A7:FA07",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:25A7:FA07",
+        "name": "Redragon wireless mouse",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [0],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [8,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,73],
+            "min": 17,
+            "timeout": 1800,
+            "accept": [],
+            "attempts": 2,
+            "retryDelay": 200,
+            "sendOn": [65282,2,1,17,1024]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "when": [
+              [0,0,9,9,255],
+              [0,1,4,4,255],
+              [0,2,0,0,255],
+              [0,6,0,10,255]
+            ],
+            "scale": 10,
+            "charging": [
+              [0,7,1,255,255]
+            ],
+            "checkedSum": 85
+          }
+        ],
+        "sizes": [
+          [0,17,1024]
+        ],
+        "interface": 1
+      }
+    ]
   }
 }

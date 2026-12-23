@@ -3,6 +3,41 @@
   "id": "3537:10C5",
   "name": "SoundPad · 3537:10C5",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "gamesir:10c5",
+        "name": "GameSir G7 Pro 8K",
+        "kind": "gamepad",
+        "page": 65520,
+        "usages": [64],
+        "steps": [
+          {
+            "op": "output",
+            "request": [15,242],
+            "min": 37,
+            "timeout": 1500,
+            "accept": [
+              [0,0,18,18,255]
+            ],
+            "nonzeroFrom": 1
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,36],
+            "charging": [
+              [0,35,1,1,1]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 0,
+        "sizes": [
+          [0,37,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

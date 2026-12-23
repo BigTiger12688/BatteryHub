@@ -3,6 +3,41 @@
   "id": "3837:4245",
   "name": "MCHOSE · 3837:4245",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "mchose:g3v2",
+        "name": "MCHOSE G3 V2",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [16],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,85,48,165,11,46,1,1,1,0,0],
+            "min": 10,
+            "timeout": 800,
+            "accept": [
+              [0,0,170,170,255],
+              [0,1,48,48,255],
+              [0,8,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "sizes": [
+          [0,65,65535],
+          [1,65,65535]
+        ]
+      }
+    ]
   }
 }

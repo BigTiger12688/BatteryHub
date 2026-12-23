@@ -3,6 +3,122 @@
   "id": "10D6:B011",
   "name": "Havit H2039BG",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "havit:h2039bg",
+        "name": "Dark Project HS5 V2",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,3],
+            "when": [
+              [0,1,101,101,255],
+              [0,2,1,1,255],
+              [0,3,1,100,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 600,
+        "sleepOnTimeout": true,
+        "productName": false,
+        "requireName": "DP-HS-1015"
+      },
+      {
+        "key": "havit:h2039bg",
+        "name": "Havit H2039BG",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1500,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,26,26,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,4,4,255]
+            ],
+            "unless": [
+              [0,2,1,100,255]
+            ],
+            "scale": 0,
+            "add": 100
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,2,4,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 600,
+        "sleepOnTimeout": false,
+        "productName": false
+      }
+    ]
   }
 }

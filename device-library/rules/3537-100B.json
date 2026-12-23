@@ -3,6 +3,42 @@
   "id": "3537:100B",
   "name": "GameSir Cyclone 2",
   "config": {
-    "icon": "gamepad"
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "gamesir:100b",
+        "name": "GameSir Cyclone 2",
+        "kind": "gamepad",
+        "page": 65520,
+        "usages": [64],
+        "steps": [
+          {
+            "op": "output",
+            "request": [15,3],
+            "min": 37,
+            "timeout": 1500,
+            "accept": [
+              [0,0,18,18,255]
+            ],
+            "nonzeroFrom": null
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,36],
+            "charging": [
+              [0,35,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "via": "2.4 GHz / USB",
+        "sizes": [
+          [0,37,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

@@ -3,6 +3,46 @@
   "id": "320F:50C3",
   "name": "Vendor · 320F:50C3",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "ajazz:320f:50c3",
+        "name": "AJAZZ AK992",
+        "kind": "keyboard",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26],
+            "min": 10,
+            "timeout": 800,
+            "accept": [
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,9,0,2,255]
+            ],
+            "sequence": [1,0,65535],
+            "echo": [
+              [0,0,4]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,255,255]
+            ]
+          }
+        ],
+        "interface": 1,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ]
+      }
+    ]
   }
 }

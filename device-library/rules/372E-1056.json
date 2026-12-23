@@ -3,6 +3,77 @@
   "id": "372E:1056",
   "name": "Shared · 372E:1056",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:372E:1056",
+        "name": "IPI PIAO wireless mouse",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [3,32,80,0,0,79,129],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,3,3,255],
+              [0,2,0,0,255],
+              [0,3,1,255,255],
+              [0,4,0,0,255]
+            ],
+            "size": 64,
+            "delay": 120,
+            "lengthCheck": [3,6],
+            "attempts": 6,
+            "sendOnce": true,
+            "ranges": [
+              [5,1,1],
+              [5,79,79],
+              [5,129,129]
+            ],
+            "conditionalLength": [5,79,3,7],
+            "retryQuery": [
+              3,
+              [3,151,80,0,0,71,0]
+            ],
+            "optional": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,7],
+            "when": [
+              [0,5,79,79,255]
+            ],
+            "mask": 127,
+            "charging": [
+              [0,7,128,255,255]
+            ]
+          },
+          {
+            "from": [0,6],
+            "missing": true,
+            "asleep": true
+          },
+          {
+            "from": [0,6],
+            "mask": 127,
+            "charging": [
+              [0,6,128,255,255]
+            ],
+            "unless": [
+              [0,5,79,79,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [2,64,64]
+        ],
+        "wired": true,
+        "grace": 600
+      }
+    ]
   }
 }

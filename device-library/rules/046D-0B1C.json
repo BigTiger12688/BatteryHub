@@ -3,6 +3,47 @@
   "id": "046D:0B1C",
   "name": "ASTRO A50 Gen 5",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "astro:0b1c",
+        "name": "ASTRO A50 Gen 5",
+        "kind": "headset",
+        "page": 65330,
+        "usages": [116],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,12,3,0,6,12],
+            "min": 9,
+            "timeout": 1000,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,12,12,255],
+              [0,3,0,0,255],
+              [0,4,6,6,255],
+              [0,2,6,255,255]
+            ],
+            "ranges": [
+              [5,0,0],
+              [5,12,12]
+            ],
+            "lengthCheck": [2,3]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,6],
+            "charging": [
+              [0,8,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
   }
 }

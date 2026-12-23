@@ -3,6 +3,120 @@
   "id": "3837:600A",
   "name": "MCHOSE V9 Turbo+",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "mchose:v9turbo",
+        "name": "MCHOSE V9 Turbo+",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,26,26,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,0,255,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65],
+          [1,64,65]
+        ],
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "productName": true
+      },
+      {
+        "key": "mchose:v9turbo",
+        "name": "MCHOSE V9 Turbo+",
+        "kind": "headset",
+        "page": 65410,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,26,26,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,0,255,255]
+            ],
+            "charging": [
+              [0,3,3,3,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,65],
+          [1,64,65]
+        ],
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "productName": true
+      }
+    ]
   }
 }

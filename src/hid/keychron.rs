@@ -2,7 +2,6 @@
 //! trackballs and mice. Never send an unnumbered request to a numbered channel.
 
 use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, WIRELESS, lengths, product, query};
-use std::{thread, time::Duration};
 
 fn legacy_name(pid: u16) -> Option<String> {
     let b = super::models::lookup(0x3434, pid)?;
@@ -113,7 +112,20 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let product = product(info, "");
     let open = || info.open_device(api).ok();
     let result = match channel {
-        Channel::Legacy(size) => legacy(info, pid, size),
+        Channel::Legacy(_) => {
+            let flows = super::engine::config(&super::engine::key((info.vendor_id(), pid))).flows;
+            let mut d = super::flow::poll(api, info, &flows)?;
+            if let Some(id) = d
+                .key
+                .rsplit(':')
+                .next()
+                .and_then(|s| u16::from_str_radix(s, 16).ok())
+                && let Some(name) = legacy_name(id)
+            {
+                d.name = name;
+            }
+            Some(d)
+        }
         Channel::Raw => raw(&open()?, pid, &product),
         Channel::Ultra => ultra(&open()?, pid, &product),
         Channel::Launcher => launcher(&open()?, pid, &product),
@@ -122,67 +134,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         super::safety::detected(0x3434, pid)
     }
     result
-}
-
-fn legacy_reply(r: &[u8]) -> Option<(u16, Reading)> {
-    let [0x51, 6, 1, _, 0x34, 0x34, lo, hi, _, _, _, pct, ch, ..] = r else {
-        return None;
-    };
-    let pid = u16::from_le_bytes([*lo, *hi]);
-    if pid == 0 || pid == 0xFFFF || *ch > 1 {
-        return None;
-    }
-    Some((pid, Reading::new(*pct, *ch == 1)?))
-}
-
-fn legacy(info: &DeviceInfo, pid: u16, size: u16) -> Option<Device> {
-    use crate::windows_devices::pnp::open;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::{
-        Devices::HumanInterfaceDevice::{HidD_GetFeature, HidD_SetFeature},
-        Foundation::{GENERIC_READ, GENERIC_WRITE},
-    };
-    let path = info.path().to_str().ok()?;
-    let handle = open(path, GENERIC_READ | GENERIC_WRITE).or_else(|| open(path, 0))?;
-    let mut buf = vec![0; usize::from(size)];
-    buf[..2].copy_from_slice(&[0x51, 6]);
-    // SAFETY: the verified HID descriptor gives the complete padded feature
-    // size, the handle and buffer outlive each synchronous call. On a shared
-    // keyboard/mouse receiver only a feature-only handle may be available.
-    if !unsafe {
-        HidD_SetFeature(
-            handle.as_raw_handle(),
-            buf.as_mut_ptr().cast(),
-            u32::from(size),
-        )
-    } {
-        return None;
-    }
-    for _ in 0..5 {
-        thread::sleep(Duration::from_millis(40));
-        buf.fill(0);
-        buf[0] = 0x51;
-        if !unsafe {
-            HidD_GetFeature(
-                handle.as_raw_handle(),
-                buf.as_mut_ptr().cast(),
-                u32::from(size),
-            )
-        } {
-            continue;
-        }
-        if let Some((model, value)) = legacy_reply(&buf) {
-            let wired = legacy_name(pid).is_some();
-            let id = if wired { pid } else { model };
-            return Some(value.device(
-                format!("keychron:{id:04X}"),
-                legacy_name(id).as_deref().unwrap_or("Keychron mouse"),
-                "mouse",
-                wired,
-            ));
-        }
-    }
-    None
 }
 
 /// Slots are five bytes each: vendor, product, connection. The Nape Pro
@@ -528,22 +479,6 @@ mod tests {
         );
         assert!(cable.is_none());
         assert_eq!(calls, [400]);
-    }
-
-    #[test]
-    fn legacy_requires_status_vendor_and_level() {
-        let mut r = [0x51, 6, 1, 0, 0x34, 0x34, 0x33, 0xD0, 0, 0, 0, 64, 1];
-        assert_eq!(
-            legacy_reply(&r),
-            Some((0xD033, Reading::new(64, true).unwrap()))
-        );
-        assert!(legacy_reply(&r[..12]).is_none());
-        for i in [0, 1, 2, 4, 5, 11, 12] {
-            let old = r[i];
-            r[i] = 255;
-            assert!(legacy_reply(&r).is_none());
-            r[i] = old;
-        }
     }
 
     #[test]

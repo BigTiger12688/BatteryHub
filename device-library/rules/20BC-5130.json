@@ -3,6 +3,42 @@
   "id": "20BC:5130",
   "name": "BEITONG KP70",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "beitong:5130",
+        "name": "BEITONG KP70",
+        "kind": "gamepad",
+        "page": 255,
+        "usages": [3],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,21],
+            "min": 5,
+            "timeout": 900,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,21,21,255]
+            ],
+            "nonzeroFrom": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,4,1,1,15]
+            ]
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "sizes": [
+          [0,5,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

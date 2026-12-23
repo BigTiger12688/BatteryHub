@@ -1,7 +1,7 @@
 //! Razer battery-only commands. Protocol and PID tables from upstream
 //! razer.cpp / razer_headset.cpp and the OpenRazer drivers referenced there.
 //! PA receiver sessions are released on every return path (see pa.rs).
-use super::super::{CABLE, Reading, WIRELESS, lengths, product, query};
+use super::super::{CABLE, Reading, WIRELESS, lengths, product};
 use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::{
@@ -346,86 +346,6 @@ fn peripheral(q: &Queries, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
     None
 }
 
-fn avnera(d: &HidDevice, pid: u16, name: &str) -> Option<Device> {
-    let mut request = [0; 64];
-    request[..9].copy_from_slice(&[0xff, 0x0a, 0, 0xfd, 4, 0x12, 0xf1, 2, 5]);
-    d.send_feature_report(&request).ok()?;
-    for i in 0..5 {
-        sleep(Duration::from_millis(100));
-        let mut r = [0; 64];
-        r[0] = 0xff;
-        if d.get_feature_report(&mut r).ok()? < 64 {
-            continue;
-        }
-        let fresh = r.starts_with(&[0xff, 0x0f, 5, 0xfe, 0x12, 4, 0x1f, 8, 5]);
-        let stale = r.starts_with(&[0xff, 1, 0, 0xfe, 0x12, 4, 0x1f, 8, 5]);
-        if !fresh && !(i == 4 && stale) {
-            continue;
-        }
-        let mv = if fresh {
-            u16::from_be_bytes([r[12], r[13]])
-        } else {
-            0
-        };
-        let charging = mv != 0 && r[11] == 9;
-        // Some receivers jump to 80% on cable insertion. Omit that value.
-        let percent = if !charging && mv != 0 && r[14] <= 100 {
-            r[14].into()
-        } else {
-            -1
-        };
-        return Some(Device {
-            key: format!("razer:{pid:04x}"),
-            name: name.to_owned(),
-            kind: "headset".into(),
-            via: WIRELESS.into(),
-            percent,
-            charging,
-            full_signal: true,
-            full: mv != 0 && r[11] == 6,
-            connected: mv != 0,
-            millivolts: mv.into(),
-            ..Device::default()
-        });
-    }
-    None
-}
-
-fn headset_response(r: &[u8], command: u8, seq: u8, chroma: bool) -> Option<u8> {
-    if r.len() < 64
-        || r[0] != 2
-        || r[2] != seq
-        || r[10] != command
-        || r[12] == 0
-        || r[62] != xor(&r[1..62])
-    {
-        return None;
-    }
-    if chroma && (r[1] != 2 || r[3..10] != [0, 0, 0, 5, 0, 0x80, 0x80] || r[11..13] != [1, 1]) {
-        return None;
-    }
-    Some(r[13])
-}
-
-fn headset_get(d: &HidDevice, command: u8, chroma: bool) -> Option<u8> {
-    static SEQ: AtomicU8 = AtomicU8::new(0);
-    let seq = if chroma {
-        0x60
-    } else {
-        0x60 | (SEQ.fetch_add(1, Ordering::Relaxed) & 31)
-    };
-    let mut request = [0; 64];
-    request[0] = 2;
-    request[2] = seq;
-    request[6] = 4;
-    request[9] = 0x80;
-    request[10] = command;
-    request[62] = xor(&request[..62]);
-    query(d, &request, 650, |r| {
-        headset_response(r, command, seq, chroma)
-    })
-}
-
 fn v3x(d: &HidDevice, wired: bool) -> Option<Reading> {
     // Polling these headsets repeatedly can interrupt the radio link. Enforce
     // a five-minute minimum even after a timeout or repeated manual refreshes.
@@ -454,9 +374,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let wired = matches!(pid, 0x057c | 0x0576 | 0x0579 | 0x0a4e);
     let make = |r: Reading| r.device(format!("razer:{pid:04x}"), name, "headset", wired);
     let reading = match pid {
-        0x053a | 0x0555 | 0x0a49 if usage.0 == 0xff00 && input >= 16 && output == 64 => {
-            super::pa::direct(&info.open_device(api).ok()?, pid == 0x053a)?
-        }
         0x054e | 0x0550 | 0x0552
             if usage == (0xff00, u16::from(pid != 0x0552))
                 && (64..=1024).contains(&input)
@@ -465,32 +382,6 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             return super::scheduled(info, 60, || {
                 super::pa::barracuda(api, info, input.into()).map(make)
             });
-        }
-        0x0576 | 0x0577 | 0x0579 | 0x057a | 0x0a4e | 0x0a55 | 0x101b
-            if iface == 5 && output == 64 && input >= 15 =>
-        {
-            return super::scheduled(info, 300, || {
-                super::pa::v3(&info.open_device(api).ok()?).map(make)
-            });
-        }
-        0x051c | 0x0528 | 0x0536
-            if feature == 64
-                && usage == (0xff00, 1)
-                && iface == if pid == 0x051c { 5 } else { 3 } =>
-        {
-            return avnera(&info.open_device(api).ok()?, pid, name);
-        }
-        0x0565 | 0x0574 if input >= 64 && output >= 64 && usage.1 == 1 => {
-            let chroma = pid == 0x0574;
-            if chroma && (iface != 3 || usage.0 != 0xff14) {
-                return None;
-            }
-            if !matches!(usage.0, 0xff14 | 0xff00) {
-                return None;
-            }
-            let d = info.open_device(api).ok()?;
-            let pct = headset_get(&d, 0x21, chroma)?;
-            Reading::new(pct, headset_get(&d, 0x2a, chroma).is_some_and(|c| c == 1))?
         }
         0x057c | 0x057d if feature == 64 && iface == 0 => v3x(&info.open_device(api).ok()?, wired)?,
         _ => return None,
@@ -557,18 +448,5 @@ mod tests {
         assert_eq!(response(&req, &reply), Some(Reply::Value(128)));
         reply[2] = 0xff;
         assert_eq!(response(&req, &reply), None);
-    }
-
-    #[test]
-    fn chroma_rejects_partial_data_and_other_events() {
-        let mut reply = [0; 64];
-        reply[..14].copy_from_slice(&[2, 2, 0x60, 0, 0, 0, 5, 0, 0x80, 0x80, 0x21, 1, 1, 76]);
-        reply[62] = xor(&reply[1..62]);
-        assert_eq!(headset_response(&reply, 0x21, 0x60, true), Some(76));
-        assert_eq!(headset_response(&reply[..40], 0x21, 0x60, true), None);
-        assert_eq!(headset_response(&reply, 0x2a, 0x60, true), None);
-        reply[1] = 0;
-        reply[62] = xor(&reply[1..62]);
-        assert_eq!(headset_response(&reply, 0x21, 0x60, true), None);
     }
 }

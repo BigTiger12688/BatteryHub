@@ -3,6 +3,122 @@
   "id": "1B1C:0A51",
   "name": "Corsair · 1B1C:0A51",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "corsair:0a51",
+        "name": "Corsair wireless headset",
+        "kind": "headset",
+        "page": 65477,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [201,100],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,4,0,5,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,0,0,255]
+            ],
+            "offline": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,1,2,255]
+            ],
+            "mask": 127
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,4,5,255]
+            ],
+            "mask": 127,
+            "chargeAlways": true
+          },
+          {
+            "from": [0,2],
+            "scale": 0,
+            "unknown": true,
+            "charging": [
+              [0,4,4,5,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,5,65535],
+          [1,2,65535]
+        ],
+        "grace": 0,
+        "productName": true
+      },
+      {
+        "key": "corsair:0a51",
+        "name": "Corsair wireless headset",
+        "kind": "headset",
+        "page": 65280,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [201,100],
+            "min": 5,
+            "timeout": 800,
+            "accept": [
+              [0,4,0,5,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,0,0,255]
+            ],
+            "offline": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,1,2,255]
+            ],
+            "mask": 127
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,4,4,5,255]
+            ],
+            "mask": 127,
+            "chargeAlways": true
+          },
+          {
+            "from": [0,2],
+            "scale": 0,
+            "unknown": true,
+            "charging": [
+              [0,4,4,5,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,5,65535],
+          [1,2,65535]
+        ],
+        "grace": 0,
+        "productName": true
+      }
+    ]
   }
 }

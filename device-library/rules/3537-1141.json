@@ -3,6 +3,41 @@
   "id": "3537:1141",
   "name": "SoundPad · 3537:1141",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "gamesir:1141",
+        "name": "GameSir Nova Vision",
+        "kind": "gamepad",
+        "page": 65402,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,1,1],
+            "min": 19,
+            "timeout": 900,
+            "accept": [
+              [0,0,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "mask": 127,
+            "charging": [
+              [0,18,128,255,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 0,
+        "sizes": [
+          [0,19,65535],
+          [1,3,65535]
+        ]
+      }
+    ]
   }
 }

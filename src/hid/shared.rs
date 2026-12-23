@@ -260,41 +260,6 @@ fn power_percent(r: &[u8]) -> Option<Reading> {
     }
 }
 
-fn areson_level(r: &[u8], pid: u16) -> Option<Reading> {
-    if r.len() < 17 {
-        return None;
-    }
-    // Even FA99 may respond with a checksummed 0..10 level. Prefer this
-    // unambiguous format over treating it as an ordinary percentage.
-    if r.starts_with(&[9, 4, 0]) && r[6] <= 10 && sum(r) == 0x55 {
-        return Reading::new(r[6] * 10, r[7] != 0);
-    }
-    if pid == 0xFA99 {
-        power_percent(r)
-    } else {
-        None
-    }
-}
-
-fn areson(api: &HidApi, c: &DeviceInfo, pid: u16) -> Option<Reading> {
-    let feature = sibling(api, c, 0xFF02, Some(2))?;
-    if !(17..=1024).contains(&lengths(feature)?.2) || feature.interface_number() != 1 {
-        return None;
-    }
-    let d = c.open_device(api).ok()?;
-    let ctrl = feature.open_device(api).ok()?;
-    for attempt in 0..2 {
-        if attempt != 0 {
-            thread::sleep(Duration::from_millis(200));
-        }
-        ctrl.send_feature_report(&vgn::da_request(4)).ok()?;
-        if let Some(reading) = read_until(&d, 1800, |r| areson_level(r, pid)) {
-            return Some(reading);
-        }
-    }
-    None
-}
-
 #[derive(Default)]
 struct PowerReply {
     reading: Option<Reading>,
@@ -371,71 +336,6 @@ fn fantech(api: &HidApi, c: &DeviceInfo, input: u16, feature: u16) -> Option<Rea
     best.finish(c.product_id())
 }
 
-fn piao_data(r: &[u8], cmd: u8, sub: u8) -> Option<u8> {
-    if r.len() < 8 || r[0] != 3 || r[2] != 0 || r[4] != 0 || r[3] == 0 {
-        return None;
-    }
-    let offset = if r[5] == cmd {
-        7
-    } else if [sub, sub & 15, sub & 127].contains(&r[5]) {
-        6
-    } else {
-        return None;
-    };
-    r.get(offset..offset + usize::from(r[3]))?.first().copied()
-}
-fn ipi(d: &HidDevice, key: String, wired: bool) -> Option<Device> {
-    let ask = |cmd, sub| {
-        let packet = |cmd, sub| {
-            [
-                3,
-                0x50u8.wrapping_add(cmd).wrapping_add(sub),
-                0x50,
-                0,
-                0,
-                cmd,
-                sub,
-            ]
-        };
-        d.send_feature_report(&packet(cmd, sub)).ok()?;
-        for n in 0..6 {
-            if n == 3 && cmd == 0x4F {
-                // Read link status again. This also wakes a sleeping link.
-                d.send_feature_report(&packet(0x47, 0)).ok()?;
-            }
-            thread::sleep(Duration::from_millis(120));
-            let mut r = [0; 64];
-            r[0] = 3;
-            if let Ok(n) = d.get_feature_report(&mut r)
-                && let Some(value) = piao_data(r.get(..n)?, cmd, sub)
-            {
-                return Some(value);
-            }
-        }
-        None
-    };
-    let mut out = Device {
-        key,
-        name: "IPI PIAO wireless mouse".into(),
-        kind: "mouse".into(),
-        via: if wired { super::CABLE } else { super::WIRELESS }.into(),
-        grace_sec: 600,
-        ..Device::default()
-    };
-    if !wired && ask(0x47, 0)? == 0 {
-        out.connected = false;
-    } else if let Some(level) = ask(0x4F, 0x81) {
-        if level & 127 > 100 {
-            return None;
-        }
-        out.percent = i32::from(level & 127);
-        out.charging = level & 128 != 0;
-    } else {
-        out.asleep = true
-    }
-    Some(out)
-}
-
 fn darmoshark(d: &HidDevice, model: u16) -> Option<Reading> {
     let start = Instant::now();
     let ask = |op: u8, limit: Instant| {
@@ -477,28 +377,6 @@ fn darmoshark(d: &HidDevice, model: u16) -> Option<Reading> {
         }
     }
     None
-}
-
-fn piao(d: &HidDevice, pid: u16, wireless: bool) -> Option<Reading> {
-    let rk = matches!(pid, 0x1019 | 0x102A | 0x101F | 0x1020 | 0x104F);
-    let ask = |cmd, sub| {
-        let mut q = [3, 0, 0x50, 0, if rk { 2 } else { 0 }, cmd, sub];
-        q[1] = sum(&q[2..]);
-        let r = feature(d, 64, &q, 80)?;
-        if r.len() < 8 || r[2] != 0 || r[4] != q[4] || (rk && r[5] != 1) || r[3] == 0 {
-            return None;
-        }
-        let offset = 6;
-        if offset + usize::from(r[3]) > r.len() {
-            return None;
-        }
-        Some(r[offset])
-    };
-    if wireless && !rk && ask(0x47, 0)? == 0 {
-        return None;
-    }
-    let value = ask(0x4F, 0x81)?;
-    Reading::new(value & 127, value & 128 != 0)
 }
 
 fn aula_x9(d: &HidDevice) -> Option<Reading> {
@@ -709,47 +587,6 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
             .into();
             fantech(api, c, i, f)?
         }
-        (0x25A7, _, (0xFF01, 0))
-            if (17..=1024).contains(&i)
-                && iface == 1
-                && !matches!(pid, 0xFA7B | 0xFA7C | 0xFA7E) =>
-        {
-            name = match pid {
-                0xFA99 => "Xtrfy M4 RGB Wireless",
-                _ => "Redragon wireless mouse",
-            }
-            .into();
-            areson(api, c, pid)?
-        }
-        (0x372E, _, (0xFF00, 1)) if f == 64 => {
-            wired = matches!(
-                pid,
-                0x1015
-                    | 0x1028
-                    | 0x1056
-                    | 0x1027
-                    | 0x1029
-                    | 0x105E
-                    | 0x108D
-                    | 0x102A
-                    | 0x1020
-                    | 0x104F
-            );
-            if matches!(pid, 0x1014 | 0x1015 | 0x1028 | 0x1056) {
-                return ipi(&open()?, key, wired);
-            }
-            name = match pid {
-                0x1027 => "EWEADN S9 Ultra",
-                0x1029 => "EWEADN S9 Pro",
-                0x105E => "EWEADN S9 Max",
-                0x108D => "EWEADN S9 Ultra+",
-                0x1019 | 0x102A => "RK M3",
-                0x101F | 0x1020 | 0x104F => "MACHENIKE L9 X1",
-                _ => "EWEADN wireless mouse",
-            }
-            .into();
-            piao(&open()?, pid, !wired)?
-        }
         (0x320F, 0x22A0, (0xFF1C, 0x92))
             if (i, o) == (64, 64) && iface == 1 && name == "AULA-8K Dongle" =>
         {
@@ -870,33 +707,6 @@ mod tests {
         assert_eq!((d.percent, d.charging), (29, true));
         let d = status.feed(0xFA61, &[3, 0xBE, 0x41, 3, 29]).unwrap();
         assert_eq!((d.percent, d.charging), (-1, true));
-    }
-    #[test]
-    fn piao_multiple_echo_layouts() {
-        assert_eq!(
-            piao_data(&[3, 0, 0, 1, 0, 0x4F, 0x81, 55], 0x4F, 0x81),
-            Some(55)
-        );
-        assert_eq!(
-            piao_data(&[3, 0, 0, 1, 0, 1, 0xAA, 0], 0x4F, 0x81),
-            Some(0xAA)
-        );
-        assert!(piao_data(&[3, 0, 0, 3, 0, 1, 12, 0], 0x4F, 0x81).is_none());
-    }
-    #[test]
-    fn areson_prefers_checked_deciles_and_limits_fallback_to_fa99() {
-        let mut frame = [0u8; 17];
-        frame[..8].copy_from_slice(&[9, 4, 0, 0, 0, 0, 7, 1]);
-        frame[16] = 0x55u8.wrapping_sub(sum(&frame[..16]));
-        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(70, true));
-        frame[6] = 87;
-        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(87, true));
-        assert!(areson_level(&frame, 0xFA09).is_none());
-        assert!(areson_level(&frame[..8], 0xFA99).is_none());
-        frame[..8].copy_from_slice(&[4, 0, 0, 0, 0, 34, 0, 0]);
-        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(34, false));
-        frame[..8].copy_from_slice(&[4, 0, 0, 0, 72, 1, 0xFF, 0]);
-        assert_eq!(areson_level(&frame, 0xFA99), Reading::new(72, true));
     }
     #[test]
     fn fantech_prefers_checksum_and_scales_redragon_only() {

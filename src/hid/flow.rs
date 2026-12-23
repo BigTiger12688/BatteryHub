@@ -32,6 +32,9 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    Control,
+    Call,
+    Register,
     Burst,
     Input,
     Output,
@@ -47,13 +50,79 @@ pub(super) struct Step {
     #[serde(default)]
     unix_seconds: Option<u16>,
     #[serde(default)]
+    sequence: Option<[u16; 3]>,
+    #[serde(default)]
+    echo: Vec<[u16; 3]>,
+    #[serde(default)]
+    request_xor: Option<[u16; 3]>,
+    #[serde(default)]
+    nonzero_from: Option<u16>,
+    #[serde(default)]
+    descriptor_size: bool,
+    #[serde(default)]
+    reject_any: Vec<Vec<Condition>>,
+    #[serde(default)]
+    settle: Option<(u16, Vec<Condition>)>,
+    #[serde(default)]
+    retry_on: Vec<Condition>,
+    #[serde(default)]
+    sum_if: Option<[u16; 2]>,
+    #[serde(default)]
+    pad_output: bool,
+    #[serde(default)]
+    send_on: Option<[u16; 5]>,
+    #[serde(default)]
+    retry_delay: u16,
+    #[serde(default)]
+    enter: Vec<u8>,
+    #[serde(default)]
+    leave: Vec<u8>,
+    #[serde(default)]
+    enter_delay: u16,
+    #[serde(default)]
+    renew: bool,
+    #[serde(default)]
+    stale: Vec<Condition>,
+    #[serde(default)]
+    send_once: bool,
+    #[serde(default)]
+    retry_query: Option<(u8, Vec<u8>)>,
+    #[serde(default)]
+    ranges: Vec<[u16; 3]>,
+    #[serde(default)]
+    length_check: Option<[u16; 2]>,
+    #[serde(default)]
+    repeat_delay: Option<u16>,
+    #[serde(default)]
+    word_id: Option<u16>,
+    #[serde(default)]
+    frame_length: Option<u16>,
+    #[serde(default)]
+    strip_id: Option<u8>,
+    #[serde(default)]
+    high_nibbles: Option<[u8; 16]>,
+    #[serde(default)]
+    substitute: Vec<u16>,
+    #[serde(default)]
+    xor_low: u8,
+    #[serde(default)]
+    inclusive: bool,
+    #[serde(default)]
     fragments: Option<super::flow_stream::Stream>,
     #[serde(default)]
     burst: Option<Burst>,
     #[serde(default)]
     only_if: Vec<Condition>,
     #[serde(default)]
+    only_if_any: Vec<Vec<Condition>>,
+    #[serde(default)]
+    conditional_length: Option<[u16; 4]>,
+    #[serde(default)]
     request: Vec<u8>,
+    #[serde(default)]
+    alternate: Vec<u8>,
+    #[serde(default)]
+    priming: Option<[u16; 2]>,
     #[serde(default)]
     copy: Vec<[u16; 4]>,
     #[serde(default)]
@@ -103,9 +172,21 @@ impl Step {
                 .is_none_or(|f| self.op == Op::Output && f.valid())
             && self.size <= 1024
             && self.min <= 1024
+            && self.enter_delay <= 1000
+            && self.enter.len() <= 1024
+            && self.leave.len() <= 1024
+            && valid(&self.stale, 1)
+            && self.only_if_any.iter().all(|v| valid(v, index))
             && self.delay <= 1000
+            && self.retry_delay <= 1000
+            && self.repeat_delay.is_none_or(|ms| ms <= 1000)
+            && self.ranges.iter().all(|&[_, a, b]| a <= b && b <= 255)
+            && self
+                .send_on
+                .is_none_or(|[_, _, _, a, b]| self.op == Op::Feature && a <= b && b <= 1024)
             && (1..=5000).contains(&self.timeout)
-            && (1..=8).contains(&self.attempts)
+            && (1..=10).contains(&self.attempts)
+            && self.reject_any.iter().all(|v| valid(v, 1))
             && self.copy.len() <= 16
             && self.copy.iter().all(|&[s, i, o, n]| {
                 usize::from(s) < index
@@ -122,9 +203,9 @@ impl Step {
             && valid(&self.reject, 1)
             && valid(&self.abort, 1)
             && valid(&self.stop, 1)
-            && self
-                .sum
-                .is_none_or(|[start, end, target]| start < end && end <= 1024 && target <= 1279)
+            && self.sum.is_none_or(|[start, end, target]| {
+                (start < end || self.length_at.is_some()) && end <= 1024 && target <= 1279
+            })
             && (matches!(self.op, Op::Input) || !self.request.is_empty())
     }
     fn build(&self, slots: &[Vec<u8>]) -> Option<Vec<u8>> {
@@ -137,15 +218,62 @@ impl Step {
             q.get_mut(i as usize..i as usize + 8)?
                 .copy_from_slice(&seconds.to_le_bytes());
         }
+        if let Some([pos, base, mask]) = self.sequence {
+            use std::sync::atomic::{AtomicU16, Ordering};
+            static COUNTER: AtomicU16 = AtomicU16::new(1);
+            let value = base | (COUNTER.fetch_add(1, Ordering::Relaxed) & mask);
+            let width = if base | mask > 255 { 2 } else { 1 };
+            q.get_mut(pos as usize..pos as usize + width)?
+                .copy_from_slice(&value.to_le_bytes()[..width]);
+        }
         for &[s, i, o, n] in &self.copy {
             let (i, o, n) = (i as usize, o as usize, n as usize);
             q.get_mut(o..o + n)?
                 .copy_from_slice(slots.get(usize::from(s))?.get(i..i + n)?);
         }
+        if let Some([a, b, out]) = self.request_xor {
+            let value = q.get(a as usize..b as usize)?.iter().fold(0, |a, b| a ^ b);
+            *q.get_mut(out as usize)? = value;
+        }
         Some(q)
     }
     fn accepts(&self, r: &[u8]) -> bool {
         if r.len() < usize::from(self.min) || (self.exact && r.len() != usize::from(self.min)) {
+            return false;
+        }
+        if self.nonzero_from.is_some_and(|i| {
+            r.get(i as usize..)
+                .is_none_or(|b| b.iter().all(|v| *v == 0))
+        }) || self
+            .frame_length
+            .is_some_and(|i| r.get(i as usize).is_none_or(|v| usize::from(*v) >= r.len()))
+        {
+            return false;
+        }
+        if let Some(i) = self.word_id
+            && !matches!(r.get(i as usize..i as usize+2),Some([a,b]) if !matches!(u16::from_le_bytes([*a,*b]),0|65535))
+        {
+            return false;
+        }
+        if let Some([pos, val, index, base]) = self.conditional_length
+            && r.get(pos as usize).is_some_and(|v| u16::from(*v) == val)
+            && r.get(index as usize)
+                .is_none_or(|v| usize::from(*v) + usize::from(base) > r.len())
+        {
+            return false;
+        }
+        if let Some([pos, base]) = self.length_check
+            && r.get(pos as usize)
+                .is_none_or(|n| usize::from(*n) + usize::from(base) > r.len())
+        {
+            return false;
+        }
+        if !self.ranges.is_empty()
+            && !self.ranges.iter().any(|&[pos, lo, hi]| {
+                r.get(pos as usize)
+                    .is_some_and(|v| (lo..=hi).contains(&u16::from(*v)))
+            })
+        {
             return false;
         }
         let test = |conditions: &[Condition]| {
@@ -154,7 +282,8 @@ impl Step {
                     .is_some_and(|v| (lo..=hi).contains(&(u16::from(*v) & m)))
             })
         };
-        test(&self.accept)
+        !self.reject_any.iter().any(|v| test(v))
+            && test(&self.accept)
             && (self.reject.is_empty() || !test(&self.reject))
             && self.sum.is_none_or(|[a, b, to]| {
                 let end = b as usize
@@ -165,6 +294,14 @@ impl Step {
                         },
                         None => 0,
                     };
+                let Some(end) = end.checked_sub(usize::from(self.inclusive)) else {
+                    return false;
+                };
+                if let Some([pos, val]) = self.sum_if
+                    && !r.get(pos as usize).is_some_and(|b| u16::from(*b) == val)
+                {
+                    return r.get(end) == Some(&0);
+                }
                 let expected = if self.trailer {
                     r.get(end).copied()
                 } else if to >= 1024 {
@@ -182,6 +319,21 @@ impl Step {
                 })
             })
     }
+    fn normalize(&self, r: &[u8]) -> Vec<u8> {
+        let mut v = match self.strip_id {
+            Some(id) => r.strip_prefix(&[id]).unwrap_or(r),
+            None => r,
+        }
+        .to_vec();
+        if let Some(table) = &self.high_nibbles {
+            for offset in &self.substitute {
+                if let Some(x) = v.get_mut(*offset as usize) {
+                    *x = (table[usize::from(*x >> 4)] << 4) | ((*x & 15) ^ self.xor_low)
+                }
+            }
+        }
+        v
+    }
     fn transfer(
         &self,
         d: &HidDevice,
@@ -194,18 +346,32 @@ impl Step {
             Op::Output | Op::Send => {
                 d.write(q).ok()?;
             }
-            Op::Feature => {
-                d.send_feature_report(q).ok()?;
+            Op::Feature if self.send_on.is_none() => {
+                if attempt == 0 || !self.send_once {
+                    d.send_feature_report(q).ok()?;
+                }
+                if let Some((n, req)) = &self.retry_query
+                    && *n == attempt
+                {
+                    d.send_feature_report(req).ok()?;
+                }
             }
             _ => {}
         }
-        if self.delay != 0 {
-            thread::sleep(Duration::from_millis(self.delay.into()))
+        let delay = if attempt == 0 {
+            self.delay
+        } else {
+            self.repeat_delay.unwrap_or(self.delay)
+        };
+        if delay != 0 {
+            thread::sleep(Duration::from_millis(delay.into()))
         }
         if self.op == Op::Send {
             return Some(vec![]);
         }
-        if matches!(self.op, Op::Get | Op::Prime) || self.op == Op::Feature && self.size > 0 {
+        if matches!(self.op, Op::Get | Op::Prime)
+            || self.op == Op::Feature && (self.size > 0 || self.descriptor_size)
+        {
             let size = if self.size == 0 || self.op == Op::Get && attempt > 0 {
                 feature
             } else {
@@ -235,7 +401,23 @@ pub(super) struct Field {
     #[serde(default)]
     charge_always: bool,
     #[serde(default)]
+    unknown: bool,
+    #[serde(default)]
+    checked_sum: Option<u8>,
+    #[serde(default)]
+    asleep: bool,
+    #[serde(default)]
+    missing: bool,
+    #[serde(default)]
+    unless: Vec<Condition>,
+    #[serde(default)]
+    connected_via: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
     labels: Vec<String>,
+    #[serde(default)]
+    levels: Vec<u8>,
     from: [u16; 2],
     #[serde(default = "all")]
     mask: u8,
@@ -255,6 +437,14 @@ pub(super) struct Field {
     label: Option<String>,
     #[serde(default)]
     voltage: Option<[u16; 3]>,
+    #[serde(default)]
+    voltage_range: Option<[u16; 2]>,
+    #[serde(default)]
+    mv_steps: Vec<[u16; 2]>,
+    #[serde(default)]
+    mv_charge: Option<u16>,
+    #[serde(default)]
+    require_mv: bool,
 }
 impl Field {
     fn valid(&self, n: usize) -> bool {
@@ -264,8 +454,18 @@ impl Field {
             && usize::from(self.from[0]) < n
             && self.mask != 0
             && self
+                .connected_via
+                .as_ref()
+                .is_none_or(|s| matches!(s.as_str(), super::WIRELESS | super::CABLE))
+            && valid(&self.unless, n)
+            && self
                 .voltage
                 .is_none_or(|[s, h, l]| usize::from(s) < n && h < 1024 && l < 1024)
+            && self.mv_steps.len() <= 256
+            && self.mv_steps.windows(2).all(|x| x[0][0] < x[1][0])
+            && self.mv_steps.iter().all(|v| v[1] <= 100)
+            && self.levels.len() <= 256
+            && self.levels.iter().all(|v| *v <= 100)
             && self.labels.len() <= 256
             && self.labels.iter().all(|s| s.len() <= 80)
             && self.label.as_ref().is_none_or(|s| {
@@ -276,12 +476,30 @@ impl Field {
                 .all(|v| valid(v, n))
     }
     fn value(&self, slots: &[Vec<u8>]) -> Option<(Reading, String)> {
-        if !matches(slots, &self.when) {
+        if !matches(slots, &self.when) || (!self.unless.is_empty() && matches(slots, &self.unless))
+        {
             return None;
         }
         let [s, i] = self.from;
-        let v = (slots.get(s as usize)?.get(i as usize)? & self.mask) >> self.shift;
-        let mut pct = i32::from(v) * i32::from(self.scale) + i32::from(self.add);
+        let frame = slots.get(s as usize)?;
+        if self
+            .checked_sum
+            .is_some_and(|x| frame.iter().copied().fold(0u8, u8::wrapping_add) != x)
+        {
+            return None;
+        }
+        if self.missing {
+            return frame
+                .is_empty()
+                .then(|| (Reading::new(0, false).unwrap(), String::new()));
+        }
+        let v = (frame.get(i as usize)? & self.mask) >> self.shift;
+        let raw = if self.levels.is_empty() {
+            v
+        } else {
+            *self.levels.get(v as usize)?
+        };
+        let mut pct = i32::from(raw) * i32::from(self.scale) + i32::from(self.add);
         pct /= i32::from(self.divide);
         if self.clamp {
             pct = pct.clamp(0, 100)
@@ -290,10 +508,21 @@ impl Field {
         let mut r = Reading::new(pct.try_into().ok()?, ch)?;
         if let Some([s, h, l]) = self.voltage {
             let frame = slots.get(s as usize)?;
-            r = r.voltage(u16::from_be_bytes([
-                *frame.get(h as usize)?,
-                *frame.get(l as usize)?,
-            ]));
+            let mv = u16::from_be_bytes([*frame.get(h as usize)?, *frame.get(l as usize)?]);
+            if self
+                .voltage_range
+                .is_none_or(|[a, b]| (a..=b).contains(&mv))
+            {
+                r = r.voltage(mv);
+                if !self.mv_steps.is_empty() {
+                    r.percent = self.mv_steps.iter().rev().find(|v| mv >= v[0])?[1] as u8;
+                }
+                if let Some(threshold) = self.mv_charge {
+                    r.charging = mv >= threshold;
+                }
+            } else if self.require_mv {
+                return None;
+            }
         }
         let label = if self.labels.is_empty() {
             String::new()
@@ -319,6 +548,12 @@ pub(super) struct Flow {
     #[serde(default)]
     product_name: bool,
     #[serde(default)]
+    require_name: Option<String>,
+    #[serde(default)]
+    sleep_on_timeout: bool,
+    #[serde(default)]
+    backoff: Option<u16>,
+    #[serde(default)]
     path: bool,
     #[serde(default)]
     via: Option<String>,
@@ -332,6 +567,8 @@ pub(super) struct Flow {
     wired: bool,
     #[serde(default)]
     cable_if: Vec<Condition>,
+    #[serde(default)]
+    cable_charge: Option<bool>,
     #[serde(default)]
     cable_unless: Vec<[u16; 3]>,
     #[serde(default)]
@@ -347,6 +584,8 @@ pub(super) struct Flow {
     #[serde(default)]
     model_at: Option<[u16; 2]>,
     #[serde(default)]
+    model_word: Option<[u16; 2]>,
+    #[serde(default)]
     usages: Vec<u16>,
     #[serde(default)]
     sizes: Vec<[u16; 3]>,
@@ -360,6 +599,16 @@ pub(super) struct Flow {
     interval: Option<u16>,
     #[serde(default)]
     identity_from: Option<u16>,
+    #[serde(default)]
+    serial: Option<(u16, u16, u16, String)>,
+    #[serde(default)]
+    pub slots: Vec<u8>,
+    #[serde(default)]
+    pub retry_ping: bool,
+    #[serde(default)]
+    pages: Vec<u16>,
+    #[serde(default)]
+    busy_detail: Option<String>,
     steps: Vec<Step>,
     fields: Vec<Field>,
 }
@@ -412,7 +661,12 @@ impl Flow {
         copy == *base && self.valid()
     }
     fn accepts(&self, api: &HidApi, info: &DeviceInfo, sizes: [u16; 3]) -> bool {
-        if info.usage_page() < self.min_page
+        if !self.pages.is_empty() && !self.pages.contains(&info.usage_page())
+            || self
+                .require_name
+                .as_ref()
+                .is_some_and(|v| info.product_string() != Some(v.as_str()))
+            || info.usage_page() < self.min_page
             || self.page.is_some_and(|x| x != info.usage_page())
             || !self.usages.is_empty() && !self.usages.contains(&info.usage())
             || self.interface.is_some_and(|x| x != info.interface_number())
@@ -452,22 +706,96 @@ impl Flow {
                         .is_some_and(|bytes| bytes == id.to_le_bytes())
                 })
     }
-    fn execute(
+    pub fn voltage_field(&self) -> bool {
+        self.fields.iter().any(|f| f.voltage.is_some())
+    }
+    pub fn external(&self) -> bool {
+        matches!(self.steps[0].op, Op::Call | Op::Register)
+    }
+    pub fn call(
         &self,
-        mut exchange: impl FnMut(&Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
+        legacy: bool,
+        mut send: impl FnMut(&[u8], u64) -> Option<Vec<u8>>,
+    ) -> Option<Device> {
+        if !self.external() || legacy != (self.steps[0].op == Op::Register) {
+            return None;
+        }
+        self.execute(|s, q, _, accept| {
+            if s.delay > 0 {
+                thread::sleep(Duration::from_millis(s.delay.into()));
+            }
+            let data = send(q, s.timeout.into())?;
+            accept(&data).then_some(data)
+        })
+    }
+    #[cfg(test)]
+    pub(super) fn simulate(&self, r: &[u8]) -> Option<(Vec<u8>, Device)> {
+        let mut sent = Vec::new();
+        let device = self.execute(|_, q, _, accept| {
+            sent = q.to_vec();
+            accept(r).then(|| r.to_vec())
+        })?;
+        Some((sent, device))
+    }
+    fn execute<'a>(
+        &'a self,
+        mut exchange: impl FnMut(&'a Step, &[u8], u8, &dyn Fn(&[u8]) -> bool) -> Option<Vec<u8>>,
     ) -> Option<Device> {
         let mut slots: Replies = Vec::new();
+        let mut framing = None;
         for (i, step) in self.steps.iter().enumerate() {
             if !matches(&slots, &step.only_if)
+                || !step.only_if_any.is_empty()
+                    && !step.only_if_any.iter().any(|t| matches(&slots, t))
                 || step.skip_cable && self.cable(&slots)
                 || !step.skip_if.is_empty() && matches(&slots, &step.skip_if)
             {
                 slots.push(Vec::new());
                 continue;
             }
+            if let Some((secs, condition)) = &step.settle {
+                use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+                static RESUME: Mutex<BTreeMap<String, Option<Instant>>> =
+                    Mutex::new(BTreeMap::new());
+                let mut state = RESUME.lock().ok()?;
+                if matches(&slots, condition) {
+                    state.insert(self.key.clone(), None);
+                } else if let Some(ready) = state.get_mut(&self.key) {
+                    if *ready
+                        .get_or_insert_with(|| Instant::now() + Duration::from_secs((*secs).into()))
+                        > Instant::now()
+                    {
+                        return Some(Device {
+                            key: self.key.clone(),
+                            name: self.name.clone(),
+                            kind: self.kind.clone(),
+                            via: super::WIRELESS.into(),
+                            grace_sec: self.grace.unwrap_or(1800),
+                            asleep: true,
+                            ..Device::default()
+                        });
+                    }
+                    state.remove(&self.key);
+                }
+            }
             let q = step.build(&slots)?;
             let last = i + 1 == self.steps.len();
-            let accept = |r: &[u8]| {
+            let accept = |raw: &[u8]| {
+                let transformed;
+                let r = if step.strip_id.is_some() || step.high_nibbles.is_some() {
+                    transformed = step.normalize(raw);
+                    &transformed[..]
+                } else {
+                    raw
+                };
+                if !step.echo.iter().all(|&[src, dest, len]| {
+                    q.get(src as usize..src as usize + len as usize)
+                        .is_some_and(|bytes| {
+                            r.get(dest as usize..dest as usize + len as usize) == Some(bytes)
+                        })
+                }) {
+                    return false;
+                }
                 (!step.stop.is_empty() && matches(&[r.to_vec()], &step.stop))
                     || step.accepts(r)
                         && (!last || {
@@ -476,11 +804,44 @@ impl Flow {
                             self.fields.iter().any(|f| f.value(&copy).is_some())
                         })
             };
-            let r = (0..step.attempts).find_map(|a| exchange(step, &q, a, &accept));
+            let mut send = |packet: &[u8]| {
+                if !step.retry_on.is_empty() {
+                    for a in 0..step.attempts {
+                        let retry = |r: &[u8]| matches(&[r.to_vec()], &step.retry_on);
+                        let packet = exchange(step, packet, a, &|r| retry(r) || accept(r))?;
+                        if !retry(&packet) {
+                            return Some(packet);
+                        }
+                    }
+                    return None;
+                }
+                (0..step.attempts).find_map(|a| exchange(step, packet, a, &accept))
+            };
+            let r = if step.alternate.is_empty() {
+                send(&q)
+            } else {
+                let mut value = None;
+                for alt in [false, true] {
+                    if framing.is_some_and(|v| v != alt) {
+                        continue;
+                    }
+                    value = send(if alt { &step.alternate } else { &q });
+                    if value.is_some() {
+                        framing = Some(alt);
+                        break;
+                    }
+                }
+                value
+            };
             let r = if step.optional {
                 r.unwrap_or_default()
             } else {
                 r?
+            };
+            let r = if step.strip_id.is_some() || step.high_nibbles.is_some() {
+                step.normalize(&r)
+            } else {
+                r
             };
             if !step.stop.is_empty() && matches(std::slice::from_ref(&r), &step.stop) {
                 return None;
@@ -495,14 +856,37 @@ impl Flow {
             .fields
             .iter()
             .find_map(|f| f.value(&slots).map(|r| (f, r)))?;
-        if !self.cable_if.is_empty() && wired {
+        if !self.cable_if.is_empty() && wired && self.cable_charge.unwrap_or(true) {
             value.charging = true
         }
         let mut d = value.device(self.key.clone(), &self.name, &self.kind, wired);
+        if let Some((s, i, n, prefix)) = &self.serial
+            && let Some(bytes) = slots
+                .get(*s as usize)
+                .and_then(|r| r.get(*i as usize..*i as usize + *n as usize))
+            && bytes.iter().any(|v| *v != 0)
+            && bytes.iter().any(|v| *v != 255)
+        {
+            d.key = format!("{prefix}{}", super::opaque(bytes));
+        }
+        if let Some(v) = &field.connected_via {
+            d.via.clone_from(v);
+        }
+        if field.asleep {
+            d.asleep = true;
+        }
+        if field.unknown || field.asleep {
+            d.percent = -1;
+        }
         if field.offline {
             d.connected = false;
             d.percent = -1;
             d.charging = false;
+        }
+        if let Some([s, i]) = self.model_word {
+            let id = slots.get(s as usize)?.get(i as usize..i as usize + 2)?;
+            let (prefix, _) = d.key.rsplit_once(':')?;
+            d.key = format!("{prefix}:{:04X}", u16::from_le_bytes([id[0], id[1]]));
         }
         if let Some([s, i]) = self.model_at
             && let Some(id) = slots.get(s as usize).and_then(|r| r.get(i as usize))
@@ -541,7 +925,8 @@ impl Flow {
         if self.hide_charging && d.charging {
             d.percent = -1
         }
-        d.detail.clone_from(&self.detail);
+        d.detail
+            .clone_from(field.note.as_ref().unwrap_or(&self.detail));
         for f in &self.fields {
             if !field.offline
                 && let Some(name) = &f.label
@@ -568,16 +953,109 @@ impl Flow {
         Some(d)
     }
 }
+fn start_control(
+    info: &DeviceInfo,
+    q: &[u8],
+    size: u16,
+) -> Option<std::os::windows::io::OwnedHandle> {
+    use crate::windows_devices::pnp::open;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Devices::HumanInterfaceDevice::HidD_SetFeature,
+        Foundation::{GENERIC_READ, GENERIC_WRITE},
+    };
+    let path = info.path().to_str().ok()?;
+    let handle = open(path, GENERIC_READ | GENERIC_WRITE).or_else(|| open(path, 0))?;
+    let mut buf = vec![0; usize::from(size)];
+    buf.get_mut(..q.len())?.copy_from_slice(q);
+    // SAFETY: the verified HID descriptor gives the complete padded feature
+    // size, the handle and buffer outlive each synchronous call. On a shared
+    // keyboard/mouse receiver only a feature-only handle may be available.
+    if !unsafe {
+        HidD_SetFeature(
+            handle.as_raw_handle(),
+            buf.as_mut_ptr().cast(),
+            u32::from(size),
+        )
+    } {
+        return None;
+    }
+    Some(handle)
+}
+fn control(info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_GetFeature;
+    let mut handle = None;
+    flow.execute(|s, q, attempt, accept| {
+        if attempt == 0 {
+            handle = start_control(info, q, size);
+        }
+        let h = handle.as_ref()?;
+        thread::sleep(Duration::from_millis(s.delay.into()));
+        let mut buf = vec![0; size.into()];
+        buf[0] = *q.first()?;
+        // SAFETY: descriptor length and allocation agree, h lives across all retries.
+        if !unsafe { HidD_GetFeature(h.as_raw_handle(), buf.as_mut_ptr().cast(), size.into()) } {
+            return None;
+        }
+        accept(&buf).then_some(buf)
+    })
+}
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<Device> {
     let (i, o, f) = lengths(info)?;
-    let flow = flows.iter().find(|v| v.accepts(api, info, [i, o, f]))?;
+    let flow = flows
+        .iter()
+        .find(|v| !v.external() && v.accepts(api, info, [i, o, f]))?;
     if flow
         .interval
         .is_some_and(|n| !super::boards::due(info, n.into()))
     {
         return None;
     }
-    let dev = info.open_device(api).ok()?;
+    if let Some(sec) = flow.backoff {
+        return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
+    }
+    run(api, info, flow, o, f)
+}
+// Certain receivers temporarily forward commands. Never leave the route open on a timeout.
+struct RouteGuard<'a> {
+    device: &'a HidDevice,
+    release: &'a [u8],
+    delay: u16,
+}
+impl RouteGuard<'_> {
+    fn release(&mut self) {
+        if !self.release.is_empty() {
+            let _ = self.device.write(self.release);
+            thread::sleep(Duration::from_millis(self.delay.into()));
+            self.release = &[];
+        }
+    }
+}
+impl Drop for RouteGuard<'_> {
+    fn drop(&mut self) {
+        self.release()
+    }
+}
+fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
+    if flow.steps[0].op == Op::Control {
+        return control(info, flow, f);
+    }
+    let dev = match info.open_device(api) {
+        Ok(d) => d,
+        Err(_) => {
+            return Some(Device {
+                key: flow.key.clone(),
+                name: flow.name.clone(),
+                kind: flow.kind.clone(),
+                via: super::WIRELESS.into(),
+                asleep: true,
+                grace_sec: flow.grace.unwrap_or(1800),
+                detail: flow.busy_detail.clone()?,
+                ..Device::default()
+            });
+        }
+    };
     let sibling = flow
         .steps
         .iter()
@@ -593,24 +1071,92 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
     if matches!(sibling, Some(None)) {
         return None;
     }
+    let sender = if let Some([page, usage, iface, min, max]) =
+        flow.steps.iter().find_map(|s| s.send_on)
+    {
+        let peer = super::special::sibling(api, info, page, Some(usage))?;
+        super::special::sibling(api, info, info.usage_page(), Some(info.usage()))?;
+        if peer.interface_number() != i32::from(iface) || !(min..=max).contains(&lengths(peer)?.2) {
+            return None;
+        }
+        Some(peer.open_device(api).ok()?)
+    } else {
+        None
+    };
+    let mut guard = RouteGuard {
+        device: &dev,
+        release: &[],
+        delay: 0,
+    };
     let end = flow
         .deadline_ms
         .map(|ms| std::time::Instant::now() + Duration::from_millis(ms.into()));
-    let mut d = flow.execute(|step, q, a, accept| {
-        if let Some(s) = &step.fragments {
-            dev.write(q).ok()?;
-            let data = s.read(&dev, step.timeout, end?)?;
-            return accept(&data).then_some(data);
-        }
-        if let Some(b) = &step.burst {
-            let rx = sibling.as_ref()?.as_ref()?;
-            dev.send_feature_report(q).ok()?;
-            let mut data = b.seed.clone();
-            read_until(rx, step.timeout.into(), |r| b.feed(&mut data, r));
-            return accept(&data).then_some(data);
-        }
-        step.transfer(&dev, q, f, a, accept)
-    })?;
+    let mut d = flow
+        .execute(|step, q, a, accept| {
+            if let Some([id, len]) = step.priming {
+                let h = super::sound_pad::Control::open(api, info)?;
+                let _ = h.input(id.try_into().ok()?, len.into());
+                h.write(q)?;
+                return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
+            }
+            if !step.enter.is_empty() {
+                if a == 0 {
+                    guard.release();
+                    guard.release = &step.leave;
+                    guard.delay = step.enter_delay;
+                }
+                for _ in 0..usize::from(a == 0) + usize::from(step.renew) {
+                    dev.write(&step.enter).ok()?;
+                    thread::sleep(Duration::from_millis(step.enter_delay.into()));
+                }
+            }
+            let mut padded;
+            let q = if step.pad_output {
+                if usize::from(o) < q.len() || o > 1024 {
+                    return None;
+                }
+                padded = q.to_vec();
+                padded.resize(o.into(), 0);
+                padded.as_slice()
+            } else {
+                q
+            };
+            if a > 0 && step.retry_delay > 0 {
+                thread::sleep(Duration::from_millis(step.retry_delay.into()));
+            }
+            if step.send_on.is_some() {
+                sender.as_ref()?.send_feature_report(q).ok()?;
+            }
+            if let Some(s) = &step.fragments {
+                dev.write(q).ok()?;
+                let data = s.read(&dev, step.timeout, end?)?;
+                return accept(&data).then_some(data);
+            }
+            if let Some(b) = &step.burst {
+                let rx = sibling.as_ref()?.as_ref()?;
+                dev.send_feature_report(q).ok()?;
+                let mut data = b.seed.clone();
+                read_until(rx, step.timeout.into(), |r| b.feed(&mut data, r));
+                return accept(&data).then_some(data);
+            }
+            step.transfer(&dev, q, f, a, |r| {
+                accept(r)
+                    || a + 1 == step.attempts
+                        && !step.stale.is_empty()
+                        && matches(&[r.to_vec()], &step.stale)
+            })
+        })
+        .or_else(|| {
+            flow.sleep_on_timeout.then(|| Device {
+                key: flow.key.clone(),
+                name: flow.name.clone(),
+                kind: flow.kind.clone(),
+                via: super::WIRELESS.into(),
+                asleep: true,
+                grace_sec: flow.grace.unwrap_or(1800),
+                ..Device::default()
+            })
+        })?;
     if flow.product_name {
         d.name = super::product(info, &d.name)
     }
@@ -632,7 +1178,7 @@ pub(super) fn ambiguous(vid: u16, pid: u16) -> bool {
     engine::config(&engine::key((vid, pid)))
         .flows
         .iter()
-        .any(|v| v.keyboard.is_some())
+        .any(|v| v.keyboard.is_some() || v.require_name.is_some())
 }
 
 /// Accumulate fragments arriving on a sibling collection until the end marker.
@@ -762,6 +1308,259 @@ mod tests {
         assert_eq!(replay(&f, &[&r]).unwrap().percent, 80);
         r[3] = 255;
         assert!(replay(&f, &[&r]).is_none());
+    }
+    #[test]
+    fn distinct_gamepad_frames_and_slot_identities() {
+        let mut r = [0; 64];
+        r[0] = 1;
+        r[18] = 168;
+        let get = |id: &str, r: &[u8]| replay(&route(id, 0), &[r]);
+        assert!(get("3537:1098", &r).is_none());
+        let d = get("3537:1141", &r).unwrap();
+        assert!(d.charging);
+        assert_eq!(d.percent, 40);
+        r[18] = 255;
+        assert_eq!(get("3537:1098", &r).unwrap().percent, -1);
+        r[..4].copy_from_slice(&[6, 14, 10, 1]);
+        r[13] = 67;
+        r[7] = 1;
+        assert_eq!(
+            get("3537:100E", &r).unwrap().key,
+            get("3537:103E", &r).unwrap().key
+        );
+        r[1] = 64;
+        assert!(get("3537:100E", &r).is_none());
+        r = [0; 64];
+        r[0] = 18;
+        assert!(get("3537:10C5", &r).is_none());
+        r[36] = 71;
+        r[35] = 3;
+        assert!(get("3537:10C5", &r).unwrap().charging);
+        assert!(!get("3537:100B", &r).unwrap().charging);
+        assert!(get("20BC:5130", &[2, 21, 0, 0, 0]).is_none());
+        assert_eq!(get("20BC:5128", &[2, 173, 0x1a, 0, 9]).unwrap().percent, 66);
+        let mut r = [165, 6, 4, 50, 1, 226];
+        assert!(get("E2B7:122C", &r).unwrap().charging);
+        r[3] = 48;
+        assert!(get("E2B7:122C", &r).is_none());
+        let f = route("37D7:2502", 0);
+        let run = |b| {
+            replay(
+                &f,
+                &[
+                    &[90, 165, 7, 1, 0],
+                    &[4, 90, 165, 1, 0, 0, 150, 1, 0, 0, 0, 0, b],
+                ],
+            )
+        };
+        let d = run(24).unwrap();
+        assert!(d.charging && d.name.ends_with("Pro"));
+        assert_eq!(d.percent, 80);
+        assert!(run(42).unwrap().full);
+        assert!(!run(26).unwrap().full);
+        let d = get("1B1C:0A14", &[0, 0, 255, 0, 4]).unwrap();
+        assert!(d.charging && d.percent == -1);
+        assert!(!get("1B1C:0A14", &[0, 0, 0, 0, 0]).unwrap().connected);
+    }
+    #[test]
+    fn control_feature_requires_vendor_slot_and_valid_battery() {
+        let f = route("3434:D030", 0);
+        let mut r = [81, 6, 1, 0, 52, 52, 51, 208, 0, 0, 0, 64, 1];
+        let d = replay(&f, &[&r]).unwrap();
+        assert_eq!(d.key, "keychron:D033");
+        assert!(d.charging);
+        assert_eq!(d.percent, 64);
+        assert!(replay(&f, &[&r[..12]]).is_none());
+        for i in [0, 1, 2, 4, 5, 11, 12] {
+            let old = r[i];
+            r[i] = 255;
+            assert!(replay(&f, &[&r]).is_none());
+            r[i] = old;
+        }
+        r[6..8].fill(0);
+        assert!(replay(&f, &[&r]).is_none());
+    }
+    #[test]
+    fn feature_retries_and_sibling_deciles() {
+        let read = |id, r: &[u8]| replay(&route(id, 0), &[r]);
+        assert_eq!(
+            read("372E:1015", &[3, 0, 0, 1, 0, 79, 129, 55])
+                .unwrap()
+                .percent,
+            55
+        );
+        let d = read("372E:1015", &[3, 0, 0, 1, 0, 1, 170, 0]).unwrap();
+        assert!(d.charging && d.percent == 42);
+        assert!(
+            read("372E:1015", &[3, 0, 0, 3, 0, 1, 12, 0])
+                .unwrap()
+                .asleep
+        );
+        let mut frame = [0; 17];
+        frame[..8].copy_from_slice(&[9, 4, 0, 0, 0, 0, 7, 1]);
+        frame[16] = 64;
+        assert_eq!(read("25A7:FA99", &frame).unwrap().percent, 70);
+        frame[6] = 87;
+        assert_eq!(read("25A7:FA99", &frame).unwrap().percent, 87);
+        assert!(read("25A7:FA09", &frame).is_none());
+        assert!(read("25A7:FA99", &frame[..8]).is_none());
+        frame[..8].copy_from_slice(&[4, 0, 0, 0, 0, 34, 0, 0]);
+        assert_eq!(read("25A7:FA99", &frame).unwrap().percent, 34);
+        frame[..8].copy_from_slice(&[4, 0, 0, 0, 72, 1, 255, 0]);
+        assert_eq!(read("25A7:FA99", &frame).unwrap().percent, 72);
+    }
+    #[test]
+    fn overlapping_headset_layouts_reject_crossed_packets() {
+        let mut b = [0; 64];
+        b[..4].copy_from_slice(&[85, 101, 1, 73]);
+        assert_eq!(replay(&route("10D6:B011", 0), &[&b]).unwrap().percent, 73);
+        assert!(replay(&route("291D:385D", 0), &[&b]).is_none());
+        b[2] = 70;
+        b[3] = 0;
+        let d = replay(&route("36F9:C001", 0), &[&b]).unwrap();
+        assert!(d.charging && d.percent == -1);
+        b[3] = 26;
+        assert!(replay(&route("3837:600A", 0), &[&b]).unwrap().asleep);
+        let mut r = [85, 170, 1, 1, 3, 0, 4, 34, 1, 178, 0];
+        r[10] = r[3..10].iter().fold(0, |a, b| a ^ b);
+        let f = route("3837:6011", 0);
+        let d = replay(&f, &[&r]).unwrap();
+        assert_eq!(d.percent, 50);
+        assert!(d.charging);
+        r[9] ^= 1;
+        assert!(replay(&f, &[&r]).is_none());
+        r[4] = 255;
+        assert!(replay(&f, &[&r]).is_none());
+    }
+    #[test]
+    fn conditional_voltage_and_counter_echo() {
+        let mut r = [0; 27];
+        r[..3].copy_from_slice(&[78, 2, 151]);
+        r[8..10].copy_from_slice(&3988u16.to_be_bytes());
+        r[17] = 81;
+        r[22] = 1;
+        let f = route("1E71:2101", 0);
+        let d = replay(&f, &[&r]).unwrap();
+        assert_eq!((d.percent, d.millivolts, d.charging), (81, 3988, true));
+        r[18] = 1;
+        assert!(replay(&f, &[&r]).is_none());
+        let f = route("320F:50C3", 0);
+        let run = |bad| {
+            f.execute(|_, q, _, accept| {
+                let mut r = vec![0; 10];
+                r[..4].copy_from_slice(q);
+                r[8] = 80;
+                r[1] ^= bad;
+                accept(&r).then_some(r)
+            })
+        };
+        assert!(run(1).is_none());
+        assert_eq!(run(0).unwrap().percent, 80);
+        let f = route("2023:F013", 0);
+        let r = [0, 161, 0, 0, 2, 0, 131, 1, 32];
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, 32);
+        assert!(replay(&f, &[&r[1..]]).unwrap().charging);
+        let f = route("3837:1014", 0);
+        let mut r = [0; 64];
+        r[..10].copy_from_slice(&[77, 1, 1, 14, 0, 9, 0, 0, 55, 56]);
+        r[18..21].copy_from_slice(&[2, 0, 73]);
+        r[22] = r[2..22].iter().fold(0, |a, b| a ^ b);
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, 73);
+        assert!(replay(&f, &[&r[..22]]).is_none());
+        r[3] = 255;
+        assert!(replay(&f, &[&r]).is_none());
+        let d = replay(&route("38A6:0001", 0), &[&[85, 101, 70, 0]]).unwrap();
+        assert!(d.charging);
+    }
+    #[test]
+    fn sequence_and_forwarded_charging_queries() {
+        let f = route("1532:0574", 0);
+        let mut r = [0; 64];
+        r[..14].copy_from_slice(&[2, 2, 96, 0, 0, 0, 5, 0, 128, 128, 33, 1, 1, 76]);
+        r[62] = r[1..62].iter().fold(0, |a, b| a ^ b);
+        assert_eq!(replay(&f, &[&r]).unwrap().percent, 76);
+        assert!(replay(&f, &[&r[..40]]).is_none());
+        r[1] = 0;
+        assert!(replay(&f, &[&r]).is_none());
+        let f = route("1532:0576", 0);
+        assert_eq!(f.steps[3].build(&[]).unwrap()[62], 199);
+        let f = route("1532:0555", 0);
+        assert!(
+            f.steps
+                .iter()
+                .all(|s| s.enter.last() == Some(&1) && s.leave.last() == Some(&0))
+        );
+        let f = route("1532:053A", 0);
+        assert!(f.steps[1].enter.is_empty());
+    }
+    #[test]
+    fn framing_is_reused_across_requests_and_fallback() {
+        let f = route("9886:002A", 0);
+        let mut seen = Vec::new();
+        let d = f
+            .execute(|_, q, _, accept| {
+                seen.push(q.to_vec());
+                let mut r = vec![2, 2, 16, 1];
+                match q {
+                    [0, 2, 84] => {}
+                    [0, 2, 124] => r[1] = 1,
+                    [0, 2, 114, 1, 1] => {
+                        r.resize(19, 0);
+                        r[15..18].copy_from_slice(&[2, 4, 56])
+                    }
+                    _ => return None,
+                }
+                accept(&r).then_some(r)
+            })
+            .unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(d.charging);
+        assert_eq!(d.percent, 56);
+        assert_eq!(d.detail, "docked");
+        let f = route("046D:0B0B", 0);
+        assert_eq!(
+            replay(&f, &[&[2, 12, 6, 0, 6, 12, 54, 0, 1]])
+                .unwrap()
+                .percent,
+            54
+        );
+        assert!(replay(&f, &[&[2, 12, 7, 0, 6, 12, 54, 0, 1]]).is_none());
+    }
+    #[test]
+    fn millivolt_tables_and_retry_sequences() {
+        let f = route("0951:173F", 0);
+        let mut r = [0; 13];
+        r[..3].copy_from_slice(&[255, 18, 5]);
+        let mut link = [0; 13];
+        link[0] = 255;
+        link[11] = 1;
+        for (state, mv) in [(3, 3785u16), (5, 3946)] {
+            r[9] = state;
+            r[11..13].copy_from_slice(&mv.to_le_bytes());
+            let d = replay(&f, &[&link, &r]).unwrap();
+            assert_eq!(d.percent, 50);
+            assert_eq!(d.charging, state == 5);
+        }
+        let f = route("0951:16C4", 0);
+        assert!(replay(&f, &[&[33, 0, 0, 16, 12]]).unwrap().charging);
+        assert!(
+            replay(&f, &[&[33, 0, 0, 16, 11]]).is_some_and(|v| !v.charging && v.percent == 100)
+        );
+        let f = route("03F0:0F98", 0);
+        let d = replay(
+            &f,
+            &[
+                &[83, 1, 1, 0, 0, 0, 0, 0],
+                &[255],
+                &[81, 2, 64, 2, 0, 0, 16, 14],
+            ],
+        )
+        .unwrap();
+        assert_eq!(d.percent, 64);
+        assert!(d.charging);
+        let f = route("0951:16E1", 0);
+        assert!(replay(&f, &[&[81, 0, 2, 236, 5, 0]]).unwrap().asleep);
+        assert_eq!(replay(&f, &[&[81, 0, 0, 3, 69, 0]]).unwrap().percent, 69);
     }
     #[test]
     fn fragmented_json_and_binary_envelopes() {

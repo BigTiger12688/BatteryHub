@@ -3,6 +3,45 @@
   "id": "2516:0169",
   "name": "Vendor · 2516:0169",
   "config": {
-    "icon": "battery"
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "coolermaster:0169",
+        "name": "Cooler Master MM712",
+        "kind": "mouse",
+        "page": 65290,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,70,129,0],
+            "min": 13,
+            "timeout": 800,
+            "accept": [
+              [0,0,71,71,255],
+              [0,1,129,129,255],
+              [0,10,1,100,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,10],
+            "charging": [
+              [0,11,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,13,65535],
+          [1,4,65535]
+        ],
+        "interface": 3,
+        "cableIf": [
+          [0,12,0,0,255]
+        ],
+        "cableCharge": false
+      }
+    ]
   }
 }

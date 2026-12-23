@@ -3,6 +3,43 @@
   "id": "3537:10EF",
   "name": "SoundPad · 3537:10EF",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "gamesir:10ef",
+        "name": "GameSir Cyclone 3",
+        "kind": "gamepad",
+        "page": 65402,
+        "usages": [],
+        "steps": [
+          {
+            "op": "output",
+            "request": [0,32,0,4,36],
+            "min": 35,
+            "timeout": 900,
+            "accept": [
+              [0,0,32,32,255],
+              [0,1,0,0,255],
+              [0,2,35,35,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,21],
+            "charging": [
+              [0,22,1,1,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "grace": 0,
+        "via": "2.4 GHz / USB",
+        "sizes": [
+          [0,36,65535],
+          [1,6,65535]
+        ]
+      }
+    ]
   }
 }

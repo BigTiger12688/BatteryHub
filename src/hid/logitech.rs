@@ -125,49 +125,28 @@ impl Radio {
         (index > 0 && index < 0x80).then_some(index)
     }
 
-    fn legacy(&self, slot: u8, device: &mut Device) -> Option<()> {
-        for register in [0x0D, 0x07] {
-            let Some(Reply::Data(p)) = self.request(slot, 0x81, register, &[], 450) else {
-                continue;
+    fn battery(
+        &self,
+        slot: u8,
+        pid: u16,
+        legacy: bool,
+        plans: &[super::flow::Flow],
+        device: &mut Device,
+    ) -> Option<()> {
+        read_plans(pid, legacy, plans, device, |q, ms| {
+            let (feature, op) = match *q {
+                [reg, op] if legacy => (reg, op),
+                [hi, lo, func] if !legacy && func < 16 => (
+                    self.lookup(slot, u16::from_be_bytes([hi, lo]))?,
+                    (func << 4) | SW,
+                ),
+                _ => return None,
             };
-            if p[0] == 0 {
-                continue;
+            match self.request(slot, feature, op, &[], ms)? {
+                Reply::Data(p) => Some(p),
+                _ => None,
             }
-            if register == 0x0D {
-                if p[0] > 100 {
-                    continue;
-                }
-                device.percent = p[0].into();
-                device.charging = matches!(p[2], 0x21..=0x26);
-            } else {
-                device.percent = *[0, 5, 10, 20, 35, 50, 75, 100].get(p[0] as usize)?;
-                device.level = match p[0] {
-                    7 => "Full",
-                    5..=6 => "Good",
-                    3..=4 => "Low",
-                    _ => "Critical",
-                }
-                .into();
-                device.charging = matches!(p[1], 0x21..=0x26);
-            }
-            return Some(());
-        }
-        None
-    }
-
-    fn battery(&self, slot: u8, pid: u16, device: &mut Device) -> Option<()> {
-        for (id, function) in [(0x1004, 1), (0x1000, 0), (0x1001, 0), (0x1F20, 0)] {
-            let Some(feature) = self.lookup(slot, id) else {
-                continue;
-            };
-            let Some(p) = self.call(slot, feature, function, &[]) else {
-                continue;
-            };
-            if battery_data(id, pid, &p, device).is_some() {
-                return Some(());
-            }
-        }
-        None
+        })
     }
 
     fn identify(&self, slot: u8, d: &mut Device) {
@@ -222,51 +201,39 @@ impl Radio {
     }
 }
 
-fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
-    let &[a, b, state, ..] = p else { return None };
-    d.full_signal = matches!(id, 0x1004 | 0x1000);
-    match id {
-        0x1004 => {
-            if (1..=100).contains(&a) {
-                d.percent = a.into();
-            } else {
-                let (level, label) = match b & 15 {
-                    8..=15 => (100, "Full"),
-                    4..=7 => (60, "Good"),
-                    2..=3 => (20, "Low"),
-                    1 => (5, "Critical"),
-                    0 if state == 3 => (100, "Full"),
-                    _ => return None,
-                };
-                d.percent = level;
-                d.level = label.into();
-            }
-            d.full = state == 3;
-            d.charging = matches!(state, 1 | 2);
-        }
-        0x1000 if a <= 100 => {
-            d.percent = if a == 0 && state == 3 { 100 } else { a.into() };
-            d.full = state == 3;
-            d.charging = matches!(state, 1 | 2 | 4);
-        }
-        0x1001 | 0x1F20 => {
-            let mv = i32::from(u16::from_be_bytes([a, b]));
+fn read_plans(
+    pid: u16,
+    legacy: bool,
+    plans: &[super::flow::Flow],
+    device: &mut Device,
+    mut send: impl FnMut(&[u8], u64) -> Option<Vec<u8>>,
+) -> Option<()> {
+    for plan in plans {
+        let mut calibrated = false;
+        let Some(mut v) = plan.call(legacy, |q, ms| {
+            calibrated = q.starts_with(&[31, 32]);
+            send(q, ms)
+        }) else {
+            continue;
+        };
+        if v.millivolts != 0 || v.percent == 0 && plan.voltage_field() {
+            let mv = v.millivolts;
             if !(2500..=4800).contains(&mv) {
-                return None;
+                continue;
             }
-            d.millivolts = mv;
-            d.voltage_only = true;
-            d.charging = if id == 0x1001 {
-                state & 0x80 != 0
-            } else {
-                state == 3
-            };
-            d.percent = voltage_percent(mv, if id == 0x1F20 { Some(pid) } else { None });
-            d.detail = format!("Estimated from {mv} mV");
+            v.voltage_only = true;
+            v.percent = voltage_percent(mv, calibrated.then_some(pid));
+            v.detail = format!("Estimated from {mv} mV");
         }
-        _ => return None,
+        v.key.clone_from(&device.key);
+        v.name.clone_from(&device.name);
+        v.kind.clone_from(&device.kind);
+        v.via.clone_from(&device.via);
+        v.grace_sec = device.grace_sec;
+        *device = v;
+        return Some(());
     }
-    Some(())
+    None
 }
 
 // Piecewise linear estimates based on upstream's device-specific discharge
@@ -316,9 +283,15 @@ fn voltage_percent(mv: i32, headset: Option<u16>) -> i32 {
     0
 }
 
-fn slots(pid: u16, bt: bool, receiver: bool, ping: Option<&Reply>) -> &'static [u8] {
-    if pid == 0xC54F {
-        return &[1];
+fn slots<'a>(
+    pid: u16,
+    bt: bool,
+    receiver: bool,
+    ping: Option<&Reply>,
+    overrides: &'a [u8],
+) -> &'a [u8] {
+    if !overrides.is_empty() {
+        return overrides;
     }
     if bt
         || (!receiver
@@ -390,8 +363,23 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
         } else {
             None
         };
-        let indices = slots(pid, via_bt, receiver, direct_ping.as_ref());
-        let mut retry = pid == 0xC534;
+        let plans = if known(pid) {
+            super::engine::config(&super::engine::key((0x046d, pid))).flows
+        } else {
+            super::engine::BASE
+                .configs
+                .values()
+                .find(|c| {
+                    c.flows
+                        .first()
+                        .is_some_and(|f| f.external() && f.slots.is_empty() && !f.retry_ping)
+                })
+                .map(|c| c.flows.clone())
+                .unwrap_or_default()
+        };
+        let Some(first) = plans.first() else { continue };
+        let indices = slots(pid, via_bt, receiver, direct_ping.as_ref(), &first.slots);
+        let mut retry = first.retry_ping;
         for &slot in indices {
             if !eligible(info) {
                 break;
@@ -412,7 +400,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                     super::WIRELESS
                 }
                 .into(),
-                kind: if pid == 0xC54F {
+                kind: if !first.slots.is_empty() {
                     "mouse"
                 } else if pid < 0x1000 || info.usage_page() == 0xFF43 {
                     "headset"
@@ -433,13 +421,13 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             }
             match ping {
                 Some(Reply::Data(p)) if p[0] >= 2 => {
-                    if radio.battery(slot, pid, &mut d).is_none() {
+                    if radio.battery(slot, pid, false, &plans, &mut d).is_none() {
                         continue;
                     }
                     radio.identify(slot, &mut d);
                 }
                 Some(Reply::Error(1)) => {
-                    if radio.legacy(slot, &mut d).is_none() {
+                    if radio.battery(slot, pid, true, &plans, &mut d).is_none() {
                         continue;
                     }
                 }
@@ -463,7 +451,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catalog_hidpp_legacy_and_dynamic_feature_selection() {
+        let plans = &super::super::engine::BASE.configs["046D:C547"].flows;
+        let mut d = Device::default();
+        let mut requests = vec![];
+        read_plans(0, true, plans, &mut d, |q, _| {
+            requests.push(q.to_vec());
+            Some(if q[1] == 13 {
+                vec![0, 0, 0]
+            } else {
+                vec![6, 33, 0]
+            })
+        })
+        .unwrap();
+        assert_eq!(requests, [vec![129, 13], vec![129, 7]]);
+        assert_eq!(d.percent, 75);
+        assert!(d.charging);
+    }
+    fn battery_data(id: u16, pid: u16, p: &[u8], d: &mut Device) -> Option<()> {
+        let plans = &super::super::engine::BASE.configs["046D:C547"].flows;
+        read_plans(pid, false, plans, d, |q, _| {
+            q.starts_with(&id.to_be_bytes()).then(|| p.to_vec())
+        })
+    }
+    #[test]
     fn cable_bluetooth_passthrough_and_receiver_slots() {
+        let slots = |pid, bt, rx, ping: Option<&Reply>| {
+            super::slots(
+                pid,
+                bt,
+                rx,
+                ping,
+                super::super::engine::BASE
+                    .configs
+                    .get(&super::super::engine::key((0x046d, pid)))
+                    .and_then(|c| c.flows.first())
+                    .map_or(&[][..], |v| &v.slots),
+            )
+        };
         let data = Reply::Data(vec![2, 1, 0x5A]);
         assert_eq!(slots(0xC54F, false, true, Some(&data)), [1]);
         assert_eq!(slots(0xC547, false, true, None), [1, 2, 3, 4, 5, 6]);

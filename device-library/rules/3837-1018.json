@@ -3,6 +3,96 @@
   "id": "3837:1018",
   "name": "MCHOSE · 3837:1018",
   "config": {
-    "icon": "mouse"
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:3837:1018",
+        "name": "MCHOSE mouse",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [77,1,1,0,0,9,0,0,8],
+            "min": 23,
+            "timeout": 400,
+            "accept": [
+              [0,0,77,77,255],
+              [0,1,1,1,255],
+              [0,4,0,0,255],
+              [0,5,9,9,255],
+              [0,8,55,55,255],
+              [0,9,56,56,255],
+              [0,3,14,255,255],
+              [0,18,1,2,255]
+            ],
+            "sum": [2,8,0],
+            "trailer": true,
+            "lengthAt": 3,
+            "xor": true,
+            "attempts": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "charging": [
+              [0,19,1,1,255]
+            ]
+          }
+        ],
+        "productName": true,
+        "wired": false,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      },
+      {
+        "key": "hid:3837:1018",
+        "name": "MCHOSE mouse",
+        "kind": "mouse",
+        "page": 65291,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [77,1,1,0,0,9,0,0,8],
+            "min": 23,
+            "timeout": 400,
+            "accept": [
+              [0,0,77,77,255],
+              [0,1,1,1,255],
+              [0,4,0,0,255],
+              [0,5,9,9,255],
+              [0,8,55,55,255],
+              [0,9,56,56,255],
+              [0,3,14,255,255],
+              [0,18,1,2,255]
+            ],
+            "sum": [2,8,0],
+            "trailer": true,
+            "lengthAt": 3,
+            "xor": true,
+            "attempts": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,20],
+            "charging": [
+              [0,19,1,1,255]
+            ]
+          }
+        ],
+        "productName": true,
+        "wired": false,
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ]
+      }
+    ]
   }
 }

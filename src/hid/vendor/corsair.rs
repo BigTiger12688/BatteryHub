@@ -5,40 +5,12 @@ use crate::Device;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::{collections::BTreeSet, sync::mpsc::Sender};
 
-const VOID: &[u16] = &[
-    0x1b1c, 0x1b27, 0x0a14, 0x0a16, 0x0a17, 0x0a1d, 0x0a1a, 0x1b2a, 0x1b23, 0x1b29, 0x0a55, 0x0a51,
-    0x0a52, 0x0a38, 0x0a4f, 0x0a2b, 0x0a75, 0x0a56,
-];
 const BRAGI: &[u16] = &[
     0x2a08, 0x2a02, 0x0a97, 0x0a64, 0x0a62, 0x0a3e, 0x0a3d, 0x2b00, 0x2b22, 0x1bdc, 0x1ba6,
 ];
 
 pub(super) fn matched(pid: u16) -> bool {
-    VOID.contains(&pid) || BRAGI.contains(&pid)
-}
-
-fn void(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
-    let (level, status) = query(d, &[0xc9, 0x64], 800, |r| {
-        if r.len() < 5 || r[4] > 5 {
-            return None;
-        }
-        Some((r[2] & 0x7f, r[4]))
-    })?;
-    let charging = matches!(status, 4 | 5);
-    Some(Device {
-        key: format!("corsair:{:04x}", info.product_id()),
-        name: product(info, "Corsair wireless headset"),
-        kind: "headset".into(),
-        via: WIRELESS.into(),
-        connected: status != 0,
-        charging,
-        percent: if (matches!(status, 1 | 2) || charging) && level <= 100 {
-            level.into()
-        } else {
-            -1
-        },
-        ..Device::default()
-    })
+    crate::hid::flow::adapter(0x1b1c, pid, "Vendor")
 }
 
 fn property_reply(r: &[u8], target: u8, prefixed: bool) -> Option<u32> {
@@ -145,10 +117,9 @@ fn targets(mask: Option<u32>) -> impl Iterator<Item = u8> {
 
 pub(in crate::hid) fn poll_receivers(api: &HidApi, tx: &Sender<Device>) {
     let mut seen = BTreeSet::new();
-    for info in api
-        .device_list()
-        .filter(|i| i.vendor_id() == 0x1b1c && matched(i.product_id()) && !super::super::blocked(i))
-    {
+    for info in api.device_list().filter(|i| {
+        i.vendor_id() == 0x1b1c && BRAGI.contains(&i.product_id()) && !super::super::blocked(i)
+    }) {
         let pid = info.product_id();
         if seen.contains(&pid) {
             continue;
@@ -157,23 +128,6 @@ pub(in crate::hid) fn poll_receivers(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let page = info.usage_page();
-        if VOID.contains(&pid) {
-            if matches!(page, 0xffc5 | 0xff00)
-                && input >= 5
-                && output >= 2
-                && let Ok(d) = info.open_device(api)
-                && let Some(device) = void(&d, info)
-            {
-                seen.insert(pid);
-                if tx
-                    .send(device.with_product((info.vendor_id(), pid)))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            continue;
-        }
         if !matches!(input, 64 | 65) || !matches!(output, 64 | 65) || page < 0xff00 {
             continue;
         }

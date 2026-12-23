@@ -3,6 +3,64 @@
   "id": "36F9:C001",
   "name": "XIBERIA K03S Wireless 7.1",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "xiberia:k03s:c001",
+        "name": "XIBERIA K03S Wireless 7.1",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "attempts": 1,
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "asleep": true,
+            "scale": 0
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,0,0,255],
+              [0,2,2,100,255]
+            ],
+            "chargeAlways": true,
+            "unknown": true
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,2,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "productName": false,
+        "requireName": "XIBERIA K03S Wireless 7.1",
+        "interface": 0
+      }
+    ]
   }
 }

@@ -84,7 +84,9 @@ fn load() -> Result<Changes> {
     match fs::File::open(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Changes::new()),
         Err(e) => Err(e.to_string()),
-        Ok(file) => serde_json::from_reader(file.take(1024 * 1024)).map_err(|e| e.to_string()),
+        Ok(file) => {
+            serde_json::from_reader(file.take(16 * 1024 * 1024 + 1)).map_err(|e| e.to_string())
+        }
     }
 }
 pub(crate) fn deleted(id: &str) -> bool {
@@ -376,9 +378,11 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        return Ok(
-            json!({"filename":format!("BatteryHub-{safe}.json"),"json":serde_json::to_string_pretty(&file).map_err(|e|e.to_string())?}),
-        );
+        let mut exported = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        if exported.len() > 65536 {
+            exported = serde_json::to_string(&file).map_err(|e| e.to_string())?;
+        }
+        return Ok(json!({"filename":format!("BatteryHub-{safe}.json"),"json":exported}));
     }
     {
         let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
@@ -401,7 +405,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             next.insert(id.into(), patch);
         }
         let buf = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        if buf.len() > 1024 * 1024 {
+        if buf.len() > 16 * 1024 * 1024 {
             return Err("配置文件过大".into());
         }
         atomic_write(FILE, &buf)?;
@@ -445,6 +449,12 @@ mod tests {
                 continue;
             }
             let key = row["product"].as_str().or(row["id"].as_str()).unwrap();
+            let exported = command("ruleFile", &json!({"rule":key})).unwrap();
+            let data = exported["json"].as_str().unwrap();
+            assert!(data.len() <= 65536, "{key}: {}", data.len());
+            let file: Value = serde_json::from_str(data).unwrap();
+            command("rulePreview", &json!({"rule":key,"file":file}))
+                .unwrap_or_else(|e| panic!("export {key}: {e}"));
             let preview = command("rulePreview", &json!({"rule":key,"file":row}))
                 .unwrap_or_else(|e| panic!("{key}: {e}"));
             assert_eq!(preview["imported"]["id"], key);
@@ -457,6 +467,35 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn edits_change_the_request_and_decode_within_a_single_profile() {
+        let exported = command("ruleFile", &json!({"rule":"1038:230A"})).unwrap();
+        let mut file: Value = serde_json::from_str(exported["json"].as_str().unwrap()).unwrap();
+        let row = rows()
+            .unwrap()
+            .into_iter()
+            .find(|r| r["id"] == file["id"])
+            .unwrap();
+        let check = |f: &Value| validate(&row, serde_json::from_value(f.clone()).unwrap());
+        let read = |f: &Value| {
+            check(f)
+                .unwrap()
+                .config
+                .unwrap_or_else(|| library::config("1038:230A"))
+                .flows[0]
+                .simulate(&[176, 0, 0, 3, 0, 84, 30, 45])
+                .unwrap()
+        };
+        let (q, d) = read(&file);
+        assert_eq!((q[1], d.percent), (176, 84));
+        file["config"]["flows"][0]["steps"][0]["request"][1] = json!(177);
+        file["config"]["flows"][0]["fields"][0]["from"] = json!([0, 7]);
+        file["config"]["flows"][0]["fields"][0]["label"] = json!("Desk");
+        let (q, d) = read(&file);
+        assert_eq!((q[1], d.percent), (177, 45));
+        file["config"]["flows"][0]["steps"][0]["request"][0] = json!(1);
+        assert!(check(&file).is_err());
     }
     #[test]
     fn rule_view_loads_only_one_full_profile() {

@@ -3,6 +3,61 @@
   "id": "38A6:0001",
   "name": "SoundPad+Receiver · 38A6:0001",
   "config": {
-    "icon": "headset"
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "aula:a7pro",
+        "name": "AULA A7Pro",
+        "kind": "headset",
+        "page": 65424,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "output",
+            "request": [85,101,1],
+            "min": 2,
+            "timeout": 750,
+            "accept": [
+              [0,0,85,85,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,1],
+            "when": [
+              [0,1,10,10,255]
+            ],
+            "scale": 0,
+            "asleep": true
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,0,0,255]
+            ],
+            "charging": [
+              [0,2,0,99,255]
+            ]
+          },
+          {
+            "from": [0,2],
+            "when": [
+              [0,1,101,101,255],
+              [0,3,2,2,255]
+            ]
+          }
+        ],
+        "requireName": "AULA-A7Pro",
+        "interface": 0,
+        "sizes": [
+          [0,64,64],
+          [1,64,64],
+          [2,0,0]
+        ]
+      }
+    ]
   }
 }
