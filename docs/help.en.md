@@ -163,7 +163,9 @@ Use device notes for model, firmware or sanitized protocol details. Copying the 
 
 Select Import profile and choose a file or paste a trusted profile for the same model and version. Profiles use `JSON` text and have a 65,536-byte limit. Check the device model, choose Save and test or Read once, then select Enable monitoring if the result is correct. Avoid profiles for other models that just look similar.
 
-Search **Device library** by name or VID:PID. You can change a built-in rule’s name and icon locally or restore it under **Deleted rules**. Sharing a built-in rule requires the same protocol on the receiving PC. Review its name and ID when importing.
+Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. Check the hardware and protocol before importing. The receiving PC needs compatible protocol support.
+
+Open **USB capture**, follow the USBPcap installation prompt and choose your device. Capture runs until you stop it unless you select a 5, 15 or 30 second countdown. The live view keeps the latest 1,000 matching vendor HID reports. Sending works with or without capture. Select an Output or Feature channel and enter the hexadecimal payload only. BatteryHub adds the report ID and pads the end with zeros. Send only commands you understand. Unknown commands may change device settings.
 
 In **Device library → My rules**, select **Edit** to rename the device and parts, choose an icon and adjust the read interval. Open **Advanced** to edit reports or queries. **Export profile** saves one JSON file. To remove an unused rule, select **Delete** and check its name and VID:PID. Battery history and exported files are kept. Check it for personal information before selecting **Share**. Press Ctrl+V in the GitHub attachment field, or drag in the exported .json file. Review the title and upload before posting. Use **Import profile → Choose file** to load a shared rule.
 
@@ -219,7 +221,7 @@ If you cannot identify the board, lack sensor information or have no recovery pl
 
 ## App and device library updates
 
-**App updates** upgrade BatteryHub and its built-in drivers. **Device library updates** add or fix read-only rules for specific models. Neither update flashes device firmware.
+**App updates** upgrade BatteryHub and its protocol implementations. **Device library updates** can independently change device matching, report decoding and battery parameters. Neither update flashes device firmware.
 
 1. BatteryHub checks for app and library updates at every launch. Reopening the window from the tray skips this step. In Settings → Updates, check manually or enable periodic checks for either product. The default interval is 24 hours.
 2. If you want support for a new device, try updating the library first. When a new version appears, select Download and enable. Once verified, the rules take effect immediately. Refresh the Dashboard without reinstalling BatteryHub.

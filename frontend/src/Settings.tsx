@@ -701,7 +701,7 @@ function Updates({ snap, change, run, pending, openLibrary }: GroupProps & { ope
         </>}
       </Section>
       <Section title={t("设备库更新")} icon={Database}>
-        <p className="pt-1 pb-3 text-xs leading-5 text-muted">{t("设备库为内置驱动补充适配规则，通过 Cloudflare R2 或 GitHub 独立更新。")}</p>
+        <p className="pt-1 pb-3 text-xs leading-5 text-muted">{t("设备库包含型号匹配、报告模板和电量参数，可通过 Cloudflare R2 或 GitHub 独立更新。")}</p>
         <Row
           title={
             active

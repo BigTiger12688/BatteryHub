@@ -1,3 +1,4 @@
+import { RuleChoice } from "./RuleChoice"
 import { useEffect, useState } from "react"
 import { Button, Card, Input, Spinner } from "@heroui/react"
 import {
@@ -6,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  Database,
   Pencil,
   RotateCcw,
   Share2,
@@ -26,7 +26,8 @@ type Row = { id: string; enabled: boolean; profile: Profile }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
 const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: { vid: number; pid: number }) => hex(d.vid) + ":" + hex(d.pid)
-const size = 8
+const sizes = [8, 16, 32, 50, 100]
+const preference = "batteryhub.library.pageSize"
 
 export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?: Device[] }) {
   const [personal, setPersonal] = useState<Row[]>([])
@@ -36,6 +37,8 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
   const [native, setNative] = useState<NativeRule>()
   const [query, search] = useState("")
   const [page, setPage] = useState(0)
+  const [size, resize] = useState(() => sizes.find((n) => n === Number(localStorage.getItem(preference))) ?? 8)
+  const [draft, jump] = useState<string>()
   const [view, show] = useState(0)
   const [busy, setBusy] = useState(false)
   const [message, tell] = useState("")
@@ -135,6 +138,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
               onPress={() => {
                 show(i)
                 setPage(0)
+                jump(undefined)
               }}
             >
               {label}{" "}
@@ -153,6 +157,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
             onChange={(e) => {
               search(e.target.value)
               setPage(0)
+              jump(undefined)
             }}
           />
           <Button variant="secondary" size="sm" isDisabled={blocked} onPress={() => setImporting(true)}>
@@ -257,13 +262,17 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                 </li>
               ) : (
                 <li key={r.id} className="library-row">
-                  {r.icon ? (
-                    <RuleIcon profile={{ kind: "other", icon: r.icon }} />
-                  ) : (
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface-secondary">
-                      <Database size={19} strokeWidth={1.6} />
-                    </span>
-                  )}
+                  <RuleIcon
+                    profile={{
+                      kind: "other",
+                      icon:
+                        r.icon ??
+                        devices.find((d) => d.libraryRule === r.id)?.icon ??
+                        devices.find((d) => d.libraryRule === r.id)?.kind ??
+                        r.defaultIcon ??
+                        "battery",
+                    }}
+                  />
                   <div className="library-description">
                     <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
                     <p dir="ltr">
@@ -355,32 +364,82 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
             {!list.length && <li className="py-8 text-sm text-muted text-center">{t("未找到设备")}</li>}
           </ul>
         )}
-        <div className="flex items-center justify-between gap-2 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+          <div className="flex gap-2 items-center text-sm">
+            <span>{t("每页")}</span>
+            <div className="w-24">
+              <RuleChoice
+                label={t("每页")}
+                value={String(size)}
+                options={sizes.map((n) => [String(n), String(n)])}
+                change={(v) => {
+                  localStorage.setItem(preference, v)
+                  resize(Number(v))
+                  setPage(Math.floor(start / Number(v)))
+                  jump(undefined)
+                }}
+              />
+            </div>
+          </div>
           <span dir="ltr" className="text-xs text-muted tabular-nums">
             {list.length ? start + 1 : 0}–{Math.min(list.length, start + size)} / {list.length}
           </span>
-          <div className="flex gap-2">
+          <form
+            className="flex gap-2 items-center"
+            onSubmit={(e) => {
+              e.preventDefault()
+              setPage(Math.min(last, Math.max(0, (Number(draft) || current + 1) - 1)))
+              jump(undefined)
+            }}
+          >
             <Button
+              type="button"
               size="sm"
               isIconOnly
               variant="secondary"
               isDisabled={!current}
               aria-label={t("上一页")}
-              onPress={() => setPage(current - 1)}
+              onPress={() => {
+                setPage(current - 1)
+                jump(undefined)
+              }}
             >
               <ChevronLeft size={16} />
             </Button>
+            <Input
+              dir="ltr"
+              className="w-[4.75rem] text-center tabular-nums"
+              aria-label={t("页码")}
+              inputMode="numeric"
+              maxLength={5}
+              value={draft ?? String(current + 1)}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => jump(e.target.value.replace(/[^0-9]/g, ""))}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") jump(undefined)
+              }}
+            />
+            <span dir="ltr" className="text-sm tabular-nums text-muted">
+              / {last + 1}
+            </span>
+            <Button type="submit" size="sm" variant="secondary">
+              {t("跳转")}
+            </Button>
             <Button
+              type="button"
               size="sm"
               isIconOnly
               variant="secondary"
               isDisabled={current >= last}
               aria-label={t("下一页")}
-              onPress={() => setPage(current + 1)}
+              onPress={() => {
+                setPage(current + 1)
+                jump(undefined)
+              }}
             >
               <ChevronRight size={16} />
             </Button>
-          </div>
+          </form>
         </div>
       </Card>
       {native && (

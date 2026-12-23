@@ -4,7 +4,7 @@
 
 BatteryHub updates the app and its [device library](../device-library/library.json) separately. The bundled library works offline. Verified library updates take effect without reinstalling the app. App installation still requires your confirmation.
 
-Open **Settings → Version and updates → Device library updates → Browse library** for the source, version, date and changes. Search by model, `VID:PID`, protocol or issue number. The count represents matching rules. One product can have separate receiver and cable IDs, and receivers can support several models. Bluetooth, standard battery interfaces and some dedicated drivers work outside this list.
+Open **Device library** in the sidebar to search by name, `VID:PID` or protocol. The rule count includes hardware matches, shared receivers and system interfaces. A single model can use several rules. Library updates can revise existing report templates and battery parameters. New communication methods still require app support. Local edits leave the signed file intact.
 
 | Setting | What happens when enabled |
 | --- | --- |
@@ -51,6 +51,8 @@ If no manifest is available, BatteryHub continues using the bundled library. The
 | Rule | How it works |
 | --- | --- |
 | Hardware binding | An uppercase hexadecimal `VID:PID` selects an existing protocol. The native poller keeps the same device identity and history. Fixed layouts live in `protocols`. Rust handles complex checksums, pairing, interface selection and sleep detection. |
+| Protocol adapter | An `adapter` entry connects a hardware ID or Windows provider to the installed transport code. A shared receiver can use different channels for its paired devices. |
+| Per-rule settings | `config.reports` selects report templates. A frame defines the battery byte, bit mask and state tests. Other rules can define raw scales, transaction IDs or battery learning parameters. |
 | Tested profile | Uses the [custom device engine](custom-devices.en.md) with an exact hardware revision, collection and report match. You can disable individual profiles. A personal rule reserves the device even when disabled, preventing duplicate queries. |
 
 Reviewed profiles can use read-only vendor queries, multiple reports, handshakes, fragmented replies, dynamic parameters and persistent sessions. Each query profile needs a unique `id`, an exact USB `release`, issue number, sample count and profile fingerprint. Follow the [device request and review process](../.github/DEVICE_REQUESTS.md) to inspect the commands and hardware observations. Importing a personal profile still requires local approval before sending commands.

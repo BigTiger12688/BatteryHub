@@ -41,17 +41,9 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
     )
 }
 
+#[cfg(test)]
 fn ajazz_mouse(r: &[u8]) -> Option<Reading> {
-    if r.len() < 21
-        || !matches!(r[0], 10 | 11)
-        || r[1] != 0x13
-        || r[2] < 18
-        || r[3] != 0
-        || r[18] == 0
-    {
-        return None;
-    }
-    Reading::new(r[18], r[17] == 1 && r[20] != 1)
+    super::engine::report((0, 0), "AJ").decode(r)
 }
 
 fn sonix(r: &[u8], f99: bool) -> Option<Reading> {
@@ -424,7 +416,13 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             Some(hero(&open()?)?.device(key, "AULA HERO 68 Air", "keyboard", false))
         }
         (0x363C, _, (0xFFA0, 2)) if (i, o) == (128, 128) => {
-            let level = query(&open()?, &[11, 0x13, 0], 500, ajazz_mouse)?;
+            let w = super::engine::report((vid, pid), "AJ");
+            let level = query(
+                &open()?,
+                &w.request,
+                super::engine::timeout((vid, pid), 500),
+                |r| w.decode(r),
+            )?;
             Some(level.device(key, &name("AJAZZ AJ200 / AJ200P"), "mouse", false))
         }
         (0x0C45, 0xFEFC, (0xFF80, 1)) if (i, o) == (33, 33) => {

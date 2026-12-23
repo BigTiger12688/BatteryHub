@@ -150,7 +150,7 @@ $body = @{
 
 BatteryHub uses standard battery readings when Windows provides them. Built-in drivers handle proprietary protocols for supported models. The official device library contains reviewed, read-only decoding rules stored separately from **My rules**. The model, USB device revision, interface, report type, ID and length must all match. If the device is busy, returns an invalid value or exposes duplicate interfaces, BatteryHub leaves the reading unavailable. You can disable individual library rules.
 
-**Built-in drivers still work when the library is empty.** An empty library says nothing about whether an unsupported model has been tested. A personal rule takes priority over a library rule for the same model. You can run **Auto-detect** again for the same model while the personal rule is paused. To resume automatic monitoring from the library, back up and remove the model’s personal rules.
+BatteryHub uses the bundled library until it installs a signed update. A personal rule takes priority over a library rule for the same model. You can run **Auto-detect** again for the same model while the personal rule is paused. To resume automatic monitoring from the library, back up and remove the model’s personal rules.
 
 For devices without a known rule, the local assistant checks the value ranges in the device's report descriptor. Without a reference reading, only an individually declared 8-bit vendor-defined value with a range of 0–100 can qualify as a candidate. **Verify that the percentage actually represents battery charge.** Signal strength and volume can also use percentages. Check the reading against the manufacturer's app or the device display before enabling monitoring.
 
@@ -261,7 +261,9 @@ For fragmented Input replies use identical query objects with join=true and disj
 
 ### Share a profile you tested
 
-Search **Device library** by name or VID:PID. You can change a built-in rule’s name and icon locally or restore it under **Deleted rules**. Sharing a built-in rule requires the same protocol on the receiving PC. Review its name and ID when importing.
+Search **Device library** by name or VID:PID. Personal rules appear first. Change the page size or jump to a page at the bottom. Choose **Edit** to see which settings the rule offers, such as reporting steps and the sleep delay. Rules with report templates also let you edit battery offsets, masks and status checks. Changes apply to that rule alone. You can reset edits or restore deleted built-in rules. Copying, exporting or sharing includes current settings. Check the hardware and protocol before importing. The receiving PC needs compatible protocol support.
+
+Open **USB capture**, follow the USBPcap installation prompt and choose your device. Capture runs until you stop it unless you select a 5, 15 or 30 second countdown. The live view keeps the latest 1,000 matching vendor HID reports. Sending works with or without capture. Select an Output or Feature channel and enter the hexadecimal payload only. BatteryHub adds the report ID and pads the end with zeros. Send only commands you understand. Unknown commands may change device settings.
 
 1. In **Device library → My rules**, choose **Edit**. Check the device and part names, icon and interval. The same options appear on AI candidates before enrollment. For a saved rule, **Advanced** opens the report editor. Changing the protocol requires a new test.
 2. Remove personal names before sharing. Check the query bytes for private identifiers. Keep sensitive profiles, logs and the full `profiles.json` private.

@@ -215,6 +215,31 @@ pub(super) fn listen(
     if vid == 0 || !(1..=super::USB_MAX_MS).contains(&duration_ms) {
         return Err(BAD.into());
     }
+    run(
+        vid,
+        pid,
+        Some(duration_ms),
+        cancelled,
+        false,
+        |data, a, c| progress(data, a, c),
+    )
+}
+pub(super) fn stream(
+    vid: u16,
+    pid: u16,
+    ms: Option<u32>,
+    progress: impl FnMut(&mut Vec<u8>, u16, &[u8]) -> Result<bool, String>,
+) -> Result<(), String> {
+    run(vid, pid, ms, &AtomicBool::new(false), true, progress).map(|_| ())
+}
+fn run(
+    vid: u16,
+    pid: u16,
+    duration_ms: Option<u32>,
+    cancelled: &AtomicBool,
+    streaming: bool,
+    mut progress: impl FnMut(&mut Vec<u8>, u16, &[u8]) -> Result<bool, String>,
+) -> Result<Trace, String> {
     match status() {
         "missing" | "inactive" => return Err(MISSING.into()),
         "access" => return Err(ACCESS.into()),
@@ -239,16 +264,20 @@ pub(super) fn listen(
     // Keep one allocation even when more bytes arrive during shutdown.
     let mut pcap = Zeroizing::new(Vec::with_capacity(MAX));
     dev.control(START, &filter, &mut []).ok_or(DRIVER)?;
-    let end = Instant::now() + Duration::from_millis(duration_ms.into());
+    let end = duration_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
     // Keep the same address filter and pending transfers across progress ticks.
     let result = (|| {
-        while Instant::now() < end {
-            let tick = (Instant::now() + Duration::from_millis(500)).min(end);
+        if streaming && progress(&mut pcap, selected.address, &selected.config)? {
+            return Ok(());
+        }
+        while end.is_none_or(|e| Instant::now() < e) {
+            let next = Instant::now() + Duration::from_millis(if streaming { 200 } else { 500 });
+            let tick = end.map_or(next, |e| next.min(e));
             read_window(&mut pcap, tick, cancelled, |buf, until, flag| {
                 dev.read(buf, until, flag)
             })?;
             check(cancelled)?;
-            if progress(&pcap, selected.address, &selected.config)? {
+            if progress(&mut pcap, selected.address, &selected.config)? {
                 break;
             }
         }
@@ -272,6 +301,9 @@ pub(super) fn listen(
         return Err(TARGET.into());
     }
     check(cancelled)?;
+    if streaming {
+        progress(&mut pcap, selected.address, &selected.config)?;
+    }
     Ok(Trace {
         address: selected.address,
         config: selected.config,

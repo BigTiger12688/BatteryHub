@@ -2,49 +2,26 @@
 //! uses the FF02 request and a dedicated FF01 reply collection.
 use super::{CABLE, Device, DeviceInfo, HidApi, WIRELESS, lengths, read_until, special::sibling};
 
-// Receiver, cable (zero if unknown), display name.
-const MODELS: &[(u16, u16, &str)] = &[
-    (0x1410, 0x4610, "VT0"),
-    (0x1420, 0x4620, "VT0 Max"),
-    (0x1415, 0x4615, "VT1"),
-    (0x1444, 0x4644, "VT1 Max"),
-    (0x1422, 0x4622, "VT2"),
-    (0x1423, 0x4623, "VT2 Max"),
-    (0x1412, 0x4612, "VT3"),
-    (0x1417, 0x4617, "VT3 Max (Gen 2)"),
-    (0x1B06, 0x4B06, "VT3 Max V2"),
-    (0x1411, 0x4611, "VT3S"),
-    (0x1421, 0x4621, "VT3S Max"),
-    (0x1413, 0x4613, "VT7"),
-    (0x1416, 0x4616, "VT7 Max"),
-    (0x1414, 0x4614, "VT9 (Gen 2)"),
-    (0x1418, 0x4618, "VT9 Max"),
-    (0x1215, 0x4415, "VT3 Pro"),
-    (0x1233, 0x4433, "VT1 Pro Max"),
-    (0x1244, 0, "VT3 Pro Max"),
-    (0x185A, 0, "VT9 PRO"),
-    (0x1200, 0, "VT9 Air"),
-    (0x1214, 0, "wireless mouse"),
-];
-
-fn model(pid: u16) -> Option<(u16, u16, &'static str)> {
-    MODELS
-        .iter()
-        .copied()
-        .find(|(rx, cable, _)| pid != 0 && (pid == *rx || pid == *cable))
+fn model(pid: u16) -> Option<(u16, u16, String)> {
+    let s = super::engine::snapshot();
+    let a = s.adapters.get(&format!("24AE:{pid:04X}"))?;
+    let pair = a.pair.as_ref()?;
+    Some((
+        u16::from_str_radix(&pair.receiver, 16).ok()?,
+        u16::from_str_radix(&pair.cable, 16).ok()?,
+        a.name.clone(),
+    ))
 }
-
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    vid == 0x24AE && (model(pid).is_some() || pid == 0x189F)
+    super::custom::native::engine((vid, pid)).as_deref() == Some("Rapoo")
 }
-
 fn legacy(pid: u16) -> bool {
-    matches!(
-        pid,
-        0x1215 | 0x4415 | 0x1233 | 0x4433 | 0x1244 | 0x185A | 0x1200
-    )
+    super::engine::snapshot()
+        .adapters
+        .get(&format!("24AE:{pid:04X}"))
+        .and_then(|a| a.pair.as_ref())
+        .is_some_and(|p| p.legacy)
 }
-
 fn decode(pid: u16, r: &[u8]) -> Option<Device> {
     let (rx, cable, name) = model(pid)?;
     let (via, status, level, id) = match r {
@@ -72,17 +49,19 @@ fn decode(pid: u16, r: &[u8]) -> Option<Device> {
     if !matches!(status, 1 | 2) {
         return None;
     }
+    let template = super::engine::report((0x24ae, pid), "Push");
+    let reading = template.decode(r);
     let percent = match level {
-        0..=100 => i32::from(level),
+        0..=100 => i32::from(reading?.percent),
         0x7F if r.len() == 7 && status == 2 => -1,
         _ => return None,
     };
     Some(Device {
         key: format!("rapoo:{rx:04X}"),
-        name: format!("Rapoo {name}"),
+        name,
         via: via.into(),
         kind: "mouse".into(),
-        charging: status == 2,
+        charging: reading.map_or(status == 2, |v| v.charging),
         percent,
         grace_sec: 1800,
         ..Device::default()
@@ -90,10 +69,11 @@ fn decode(pid: u16, r: &[u8]) -> Option<Device> {
 }
 
 fn vt3se(report: &[u8]) -> Option<u8> {
-    match report {
-        [6, 0x56, pct @ 0..=100, ..] => Some(*pct),
-        _ => None,
-    }
+    Some(
+        super::engine::report((0x24AE, 0x189F), "VT")
+            .decode(report)?
+            .percent,
+    )
 }
 
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
@@ -108,9 +88,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
         let rx = info.open_device(api).ok()?;
         let tx = trigger.open_device(api).ok()?;
-        tx.send_feature_report(&[0, 0x80, 1, 0, 0, 0, 0, 0, 0x7E])
+        tx.send_feature_report(&super::engine::report((0x24ae, pid), "VT").request)
             .ok()?;
-        let pct = read_until(&rx, 2000, vt3se)?;
+        let pct = read_until(&rx, super::engine::timeout((0x24ae, pid), 2000), vt3se)?;
         return Some(super::Reading::new(pct, false)?.device(
             "rapoo:189F".into(),
             "Rapoo VT3SE",

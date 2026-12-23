@@ -206,23 +206,13 @@ fn slots(payload: &[u8], max: usize, big_endian: bool) -> impl Iterator<Item = u
         })
 }
 
+#[cfg(test)]
 fn qmk(r: &[u8]) -> Option<Reading> {
-    let [0xA4, pct, lo, hi, state, _, _, ..] = r else {
-        return None;
-    };
-    let mv = u16::from_le_bytes([*lo, *hi]);
-    if *state > 2 || (mv != 0 && !(2000..=5000).contains(&mv)) || r[1..].iter().all(|b| *b == 0) {
-        return None;
-    }
-    Some(Reading::new(*pct, *state == 1)?.voltage(mv))
+    super::engine::report((0, 0), "QMK").decode(r)
 }
-
+#[cfg(test)]
 fn zmk(r: &[u8]) -> Option<Reading> {
-    // Stock firmware can echo the command with a zero payload.
-    match r {
-        [0xA7, 0x31, pct @ 1..=100, ch @ 0..=1, ..] => Reading::new(*pct, *ch == 1),
-        _ => None,
-    }
+    super::engine::report((0, 0), "ZMK").decode(r)
 }
 
 fn keyboard_slot(pid: u16, r: &[u8]) -> Option<u16> {
@@ -254,6 +244,13 @@ fn raw(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
     } else {
         300
     };
+    let id = (0x3434, pid);
+    let read = |k, timeout| {
+        let w = super::engine::report(id, k);
+        query(d, &w.request, super::engine::timeout(id, timeout), |r| {
+            w.decode(r)
+        })
+    };
     raw_result(
         pid,
         product,
@@ -262,8 +259,8 @@ fn raw(d: &HidDevice, pid: u16, product: &str) -> Option<Device> {
                 (r.first() == Some(&0xb2) && r.len() >= 7).then(|| keyboard_slot(pid, r))
             })
         },
-        |timeout| query(d, &[0, 0xa4], timeout, qmk),
-        || query(d, &[0, 0xa7, 0x31], 600, zmk),
+        |timeout| read("QMK", timeout),
+        || read("ZMK", 600),
     )
 }
 

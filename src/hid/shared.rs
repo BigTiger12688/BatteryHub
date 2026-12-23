@@ -14,33 +14,17 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use std::sync::LazyLock;
-
-#[derive(serde::Deserialize, PartialEq, Eq, Copy, Clone)]
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Family {
     Rongyuan,
     BitMouse,
     DriverCore,
 }
-static FAMILIES: LazyLock<BTreeMap<(u16, u16), Family>> = LazyLock::new(|| {
-    let ids: BTreeMap<String, Family> =
-        serde_json::from_str(include_str!("../../device-library/shared.json"))
-            .expect("shared protocols");
-    ids.into_iter()
-        .map(|(k, f)| {
-            let (v, p) = k.split_once(':').unwrap();
-            (
-                (
-                    u16::from_str_radix(v, 16).unwrap(),
-                    u16::from_str_radix(p, 16).unwrap(),
-                ),
-                f,
-            )
-        })
-        .collect()
-});
 fn belongs(v: u16, p: u16, f: Family) -> bool {
-    FAMILIES.get(&(v, p)) == Some(&f)
+    super::engine::snapshot()
+        .shared
+        .get(&super::engine::key((v, p)))
+        == Some(&format!("{f:?}"))
 }
 
 fn rawm_receiver(pid: u16) -> Option<bool> {
@@ -56,7 +40,9 @@ fn rawm_receiver(pid: u16) -> Option<bool> {
 }
 
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
-    FAMILIES.contains_key(&(vid, pid))
+    super::engine::snapshot()
+        .shared
+        .contains_key(&super::engine::key((vid, pid)))
         || (vid == 0x1915 && rawm_receiver(pid).is_some())
         || matches!((vid,pid),
             (0x1915,0x723|0x725|0x727|0x72D|0x734)
@@ -77,25 +63,17 @@ fn sum(r: &[u8]) -> u8 {
     r.iter().copied().fold(0u8, u8::wrapping_add)
 }
 
+#[cfg(test)]
 fn decode_slots(r: &[u8]) -> [Option<Reading>; 2] {
-    if r.len() < 7 || r[2..7].iter().all(|v| *v == 0) {
-        return [None, None];
-    }
-    [0, 1].map(|i| {
-        if r[4 + i] == 0 && r[2 + i] != 0 {
-            Reading::new(r[2 + i], false)
-        } else {
-            None
-        }
-    })
+    let w = super::engine::report((0, 0), "Slots");
+    [0, 1].map(|i| w.frames[i].decode(r))
 }
-
-fn slot_status(d: &HidDevice, len: usize) -> Option<Vec<u8>> {
+fn slot_status(d: &HidDevice, len: usize, req: &[u8]) -> Option<Vec<u8>> {
     for n in 0..3 {
         if n != 0 {
             thread::sleep(Duration::from_millis(100));
         }
-        if let Some(r) = feature(d, len, &[0, 0xF7], 20)
+        if let Some(r) = feature(d, len, req, 20)
             && r.len() >= 7
             && r[2..7].iter().any(|&b| b != 0)
         {
@@ -211,10 +189,11 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let Ok(d) = c.open_device(api) else { continue };
-        let Some(r) = slot_status(&d, usize::from(len)) else {
+        let w = super::engine::report((v, p), "Slots");
+        let Some(r) = slot_status(&d, usize::from(len), &w.request) else {
             continue;
         };
-        let [keyboard, mouse] = decode_slots(&r);
+        let [keyboard, mouse] = [0, 1].map(|i| w.frames[i].decode(&r));
         let path = super::opaque(c.path().to_bytes());
         let (mut model, mut tries) = (None, 0);
         if v == 0x3151 && mouse.is_some() {
@@ -1025,16 +1004,16 @@ pub(super) fn poll(api: &HidApi, c: &DeviceInfo, usage: (u16, u16)) -> Option<De
         }
         (0x0BDA, _, (page, _)) if iface == 4 && page >= 0xFF00 && o >= 21 && i >= 21 => {
             name = "Motospeed X6".into();
-            query(&open()?, &[0xB5, 6], 1000, |r| {
-                if r.first() != Some(&0xB4) {
-                    return None;
-                }
-                let pct = *r.get(20)?;
-                Reading::new(pct & 127, pct & 128 != 0)
-            })?
+            let w = super::engine::report((vid, pid), "Motospeed");
+            query(
+                &open()?,
+                &w.request,
+                super::engine::timeout((vid, pid), 1000),
+                |r| w.decode(r),
+            )?
         }
         (_, _, (0xFFFF, 0)) if belongs(vid, pid, Family::DriverCore) && f == 65 => {
-            mice::driver_core(&open()?, false)?
+            mice::driver_core_for(&open()?, false, (vid, pid))?
         }
         _ => return None,
     };
@@ -1159,13 +1138,14 @@ mod tests {
             "MonsGeek keyboard"
         );
         assert_eq!(
-            FAMILIES
+            super::super::engine::snapshot()
+                .shared
                 .values()
-                .filter(|&&f| f == Family::Rongyuan)
+                .filter(|f| f.as_str() == "Rongyuan")
                 .count(),
             86
         );
-        assert_eq!(FAMILIES.len(), 235);
+        assert_eq!(super::super::engine::snapshot().shared.len(), 235);
         assert_eq!(
             decode_slots(&[0, 0xF7, 44, 66, 0, 0, 1]),
             [Reading::new(44, false), Reading::new(66, false)]

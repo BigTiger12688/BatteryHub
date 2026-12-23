@@ -198,18 +198,20 @@ export function UsbSetup() {
 
 // Mounted only when the user opens the shortcut. This check never creates
 // a device task, grants report access, or starts the installer.
-function UsbStatus() {
+export function UsbStatus({onStatus}:{onStatus?:(s:DriverStatus)=>void}={}) {
   const [status, setStatus] = useState<DriverStatus>()
   const [error, setError] = useState("")
   async function refresh() {
-    setStatus(await action<DriverStatus>("usbpcapStatus"))
+    const next=await action<DriverStatus>("usbpcapStatus")
+    setStatus(next)
+    onStatus?.(next)
   }
   useEffect(() => {
     void refresh().catch((e) => setError(localizeMessage(e)))
   }, [])
   return (
     <>
-      {error ? <p role="alert">{error}</p> : status === "missing" ? (
+      {onStatus && status==="ready" ? null : error ? <p role="alert">{error}</p> : status === "missing" ? (
         <UsbInstaller refresh={refresh} />
       ) : <p role="status">{status ? driverMessage(status) : local(
         "正在检查 USBPcap…", "正在檢查 USBPcap…", "Checking USBPcap…",

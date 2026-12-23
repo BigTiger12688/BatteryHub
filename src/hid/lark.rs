@@ -62,15 +62,16 @@ fn decode(r: &[u8], key: &str) -> Option<Device> {
         connected: false,
         ..Device::default()
     };
-    for i in 0..2 {
-        let online = r[7 + i] == 1;
-        let level = r[9 + i];
-        // Status is the last byte of the first 16-byte payload, not byte 21.
-        let charging = online && r[22] & (4 << i) != 0;
-        let muted = online && r[22] & (1 << i) != 0;
+    let report = super::engine::report((VID, RX), "Dual");
+    for part in &report.frames {
+        let value = part.decode(r)?;
+        let online = part.online(r);
+        let level = value.percent;
+        let charging = online && value.charging;
+        let muted = online && part.muted(r);
         let percent = if online { i32::from(level) } else { -1 };
         d.batteries.push(Component {
-            name: format!("TX{}", i + 1),
+            name: part.label.clone()?,
             percent,
             level: String::new(),
             status: String::new(),
@@ -121,7 +122,18 @@ pub fn poll_lark() -> Vec<Device> {
     } else {
         None
     };
-    let timeout = custom.as_ref().map_or(750, |rule| rule.timeout());
+    let timeout = custom
+        .as_ref()
+        .map_or(super::engine::timeout((VID, RX), 750), |rule| {
+            rule.timeout()
+        });
+    // Personal profiles are approved against the exact shared request.
+    let template = super::engine::report((VID, RX), "Dual");
+    let request: &[u8] = if custom.is_some() {
+        INPUT.output
+    } else {
+        &template.request
+    };
     for info in receivers {
         let Some(size) = lengths(info) else { continue };
         if !accepts(
@@ -137,7 +149,7 @@ pub fn poll_lark() -> Vec<Device> {
         };
         let key = format!("lark:a2:{}", opaque(info.path().to_bytes()));
         if !ignored(VID, RX)
-            && let Some(reading) = query(&device, &HEART_GET, timeout, |r| match &custom {
+            && let Some(reading) = query(&device, request, timeout, |r| match &custom {
                 Some(rule) => rule.decode(r, &key).map(|mut d| {
                     if r[13] <= 3 {
                         d.detail = format!("Noise reduction {}", r[13]);

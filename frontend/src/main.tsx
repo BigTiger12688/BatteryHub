@@ -1,3 +1,4 @@
+import { CapturePage } from "./DeviceCapture"
 import { DeviceLibrary } from "./Library"
 import { Analysis } from "./Analysis"
 import { ContextMenu } from "./ContextMenu"
@@ -9,6 +10,7 @@ import { Button, Toast, Tooltip } from "@heroui/react"
 import { MotionConfig, motion } from "motion/react"
 import {
   Database,
+  Usb,
   Moon,
   Sun,
   Lightbulb,
@@ -50,6 +52,7 @@ const pages = [
   ["overview", "设备总览", LayoutGrid],
   ["history", "电量历史", ChartNoAxesCombined],
   ["profiles", "自定义设备", Cable],
+  ["capture", "USB 抓包", Usb],
   ["library", "设备库", Database],
   ["help", "使用帮助", BookOpen],
   ["author", "关于作者", UserRound],
@@ -124,7 +127,9 @@ function App() {
   const [busy, setBusy] = useState(false)
   const pane = useRef<HTMLDivElement>(null)
   const [request, setRequest] = useState<string>()
+  const [usb,pickUsb]=useState<{product?:string}>()
   function route(to: string) {
+    if(to==="capture"&&!usb)pickUsb({})
     if (to === "support") {
       setRequest("")
       return
@@ -288,6 +293,7 @@ function App() {
             )}
           </header>
           {snap.error && <Feedback message={localizeMessage(snap.error)} />}
+          {usb && <div hidden={page!=="capture"}><CapturePage preference={usb} demo={snap.demo}/></div>}
           <motion.div
             key={page + snap.locale}
             initial={{ opacity: 0, y: 5 }}
@@ -323,6 +329,7 @@ function App() {
           key={chosen.key}
           snap={snap}
           d={chosen}
+          capture={()=>{route("capture");pickUsb({product:chosen.captureProduct})}}
           close={() => setInspect("")}
           history={() => {
             select(chosen.key)

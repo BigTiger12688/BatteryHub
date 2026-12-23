@@ -168,68 +168,27 @@ impl Family {
         input >= 8 && output as usize >= self.request().len()
     }
 
+    pub fn template(self) -> String {
+        match self {
+            BeiyingFeature(i) => format!("Feature{i}"),
+            _ => format!("{self:?}"),
+        }
+    }
     pub fn usage(self) -> (u16, u16) {
-        match self {
-            Da => (0xFF02, 2),
-            BeiyingFeature(_) => (0xff00, 1),
-            King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying => {
-                super::models::wire(self).collection
-            }
-
-            ByKeyboard => (0xFF60, 0x61),
-            Rongyuan => (0xFFFF, 2),
-        }
+        super::models::wire(self).collection
     }
-
     fn request(self) -> Vec<u8> {
-        match self {
-            Da => da_request(4).to_vec(),
-            BeiyingFeature(id) => {
-                let mut r = vec![0; 521];
-                r[..7].copy_from_slice(&[id, 0x87, 0, 0, 1, 0, 2]);
-                r
-            }
-            King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying => {
-                super::models::wire(self).request.clone()
-            }
-
-            ByKeyboard => {
-                let mut req = vec![0; 64];
-                req[..5].copy_from_slice(&[9, 0x87, 0, 0, 1]);
-                req[63] = !sum(&req[..63]);
-                req
-            }
-            Rongyuan => vec![0, 0x82, 0, 0, 0, 0, 0, 0, !0x82],
-        }
+        super::models::wire(self).request
     }
-
+    #[cfg(test)]
     pub(super) fn decode(self, r: &[u8]) -> Option<Reading> {
-        // hidapi removes only the zero ID on input. Feature reports retain it.
-        match (self, r) {
-            (Da, [8, 4, _, _, _, 1..=16, pct, ch, hi, lo, ..]) if valid_da_reply(r, 4) => {
-                Some(Reading::new(*pct, *ch == 1)?.voltage(u16::from_be_bytes([*hi, *lo])))
-            }
-            (King | Kc2 | LdMs | Yongjiaxin | Tjx | Weisheng | Beiying, _) => {
-                super::models::wire(self).decode(r)
-            }
-
-            (BeiyingFeature(_), [6 | 9, ..]) if r.len() >= 10 && r[1..].iter().any(|v| *v != 0) => {
-                Reading::new(r[9], false)
-            }
-            (ByKeyboard, [9, 0x87, 0, _, 1, 0, 2..=254, ..])
-                if r.len() >= 64 && sum(&r[..64]) == 255 =>
-            {
-                Reading::new(r[7], r[8] & 0xF0 != 0)
-            }
-            (Rongyuan, [0, 0x82, pct, ..]) => Reading::new(*pct, false),
-            (Rongyuan, [0, pct @ 1..=100, ..]) => Reading::new(*pct, false),
-            _ => None,
-        }
+        super::models::wire(self).decode(r)
     }
 }
 
 impl Model {
-    fn feature(&self, d: &HidDevice, req: &[u8], size: u16) -> Option<Reading> {
+    fn feature(&self, d: &HidDevice, wire: &super::models::Wire, size: u16) -> Option<Reading> {
+        let req = &wire.request;
         let mut buf = vec![0; usize::from(size)];
         let mut receive = || {
             d.send_feature_report(req).ok()?;
@@ -243,7 +202,7 @@ impl Model {
                 if got.starts_with(&req[..req.len().min(n)]) {
                     continue;
                 }
-                if let Some(r) = self.family.decode(got) {
+                if let Some(r) = wire.decode(got) {
                     return Some(r);
                 }
             }
@@ -279,7 +238,8 @@ impl Model {
     }
     pub fn poll(&self, d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
         let f = self.family;
-        let req = f.request();
+        let id = (info.vendor_id(), info.product_id());
+        let wire = super::engine::report(id, &f.template());
         let name = super::product(info, &self.name);
         let display_name = if name.contains("Dragonfly") && !name.contains("Receiver") {
             name.as_str()
@@ -298,10 +258,16 @@ impl Model {
         );
         let battery = || {
             if matches!(f, Rongyuan | BeiyingFeature(_)) {
-                self.feature(d, &req, super::lengths(info)?.2)
+                self.feature(d, &wire, super::lengths(info)?.2)
             } else {
-                query(d, &req, 1000, |r| f.decode(r))
-                    .or_else(|| query(d, &req, 900, |r| f.decode(r)))
+                query(d, &wire.request, super::engine::timeout(id, 1000), |r| {
+                    wire.decode(r)
+                })
+                .or_else(|| {
+                    query(d, &wire.request, super::engine::timeout(id, 900), |r| {
+                        wire.decode(r)
+                    })
+                })
             }
         };
         if self.receiver && f == Da {

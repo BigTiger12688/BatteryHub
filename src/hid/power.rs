@@ -36,6 +36,8 @@ impl Channel {
 }
 #[derive(Default)]
 struct Stream {
+    id: Pair,
+    compx: bool,
     link: Option<(Instant, bool)>,
     battery: Option<Instant>,
     requested: Option<Instant>,
@@ -50,9 +52,10 @@ impl Stream {
             }
             return None;
         }
-        let reading = vgn::Family::Da.decode(frame)?;
-        if frame[5] != 2
-            || frame[7] > 1
+        let reading = super::engine::report(self.id, if self.compx { "Compx" } else { "Da" })
+            .decode(frame)?;
+        if frame.get(5) != Some(&2)
+            || frame.get(7).is_none_or(|b| *b > 1)
             || receiver
                 && !self
                     .link
@@ -110,7 +113,20 @@ fn watch(
     thread::Builder::new()
         .name("battery-power".into())
         .spawn(move || {
-            let mut state = Stream::default();
+            let compx = models::lookup(id.0, id.1).is_some_and(|b| {
+                matches!(
+                    b.driver,
+                    models::Driver::Mouse {
+                        protocol: mice::Protocol::Compx,
+                        ..
+                    }
+                )
+            });
+            let mut state = Stream {
+                id,
+                compx,
+                ..Default::default()
+            };
             let mut frame = [0u8; 17];
             let mut rejected = false;
             while worker.running() && !ignored(id.0, id.1) {
@@ -146,7 +162,16 @@ fn watch(
                     && !custom::configured(id.0, id.1)
                     && !ignored(id.0, id.1)
                     && worker.running()
-                    && device.write(&vgn::da_request(command)).is_err()
+                    && if command == 4 {
+                        device
+                            .write(
+                                &super::engine::report(id, if compx { "Compx" } else { "Da" })
+                                    .request,
+                            )
+                            .is_err()
+                    } else {
+                        device.write(&vgn::da_request(command)).is_err()
+                    }
                 {
                     break;
                 }

@@ -142,8 +142,7 @@ fn check_siblings(
     }
     Ok(())
 }
-/// Device details can passively observe an already monitored product, including
-/// BatteryHub's own normal polling. No command is constructed or replayed here.
+/// Recheck descriptor permissions and the physical path before sending and after capture.
 #[derive(PartialEq, Eq)]
 struct DetailScope {
     path: Vec<u8>,
@@ -200,9 +199,143 @@ fn detail_scopes(api: &HidApi, pair: Product) -> Result<Vec<DetailScope>> {
     Ok(scopes)
 }
 
-pub fn capture_device(pair: Product, ms: u32) -> Result<Value> {
-    use zeroize::Zeroizing;
-    if !matches!(ms, 5000 | 15000 | 30000) {
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Endpoint {
+    interface: u8,
+    kind: String,
+    id: u8,
+    length: u16,
+    release: u16,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendOnce {
+    endpoint: Endpoint,
+    payload: Vec<u8>,
+}
+fn endpoints(scopes: &[DetailScope]) -> Vec<(usize, Endpoint)> {
+    let mut all = vec![];
+    for (index, scope) in scopes.iter().enumerate() {
+        for permit in &scope.permits {
+            if matches!(permit.kind, "output" | "feature") {
+                all.push((
+                    index,
+                    Endpoint {
+                        interface: scope.interface,
+                        kind: permit.kind.to_owned(),
+                        id: permit.id,
+                        length: permit.length,
+                        release: scope.release,
+                    },
+                ));
+            }
+        }
+    }
+    all
+}
+fn prepare(scopes: &[DetailScope], send: &SendOnce) -> Result<(usize, Vec<u8>)> {
+    let e = &send.endpoint;
+    let found = endpoints(scopes)
+        .into_iter()
+        .filter(|(_, v)| v == e)
+        .collect::<Vec<_>>();
+    let [(index, _)] = found.as_slice() else {
+        return Err(STALE.into());
+    };
+    if send.payload.is_empty() || send.payload.len() >= usize::from(e.length) {
+        return Err("USB 采集参数无效。".into());
+    }
+    let mut bytes = vec![0; usize::from(e.length)];
+    bytes[0] = e.id;
+    bytes[1..=send.payload.len()].copy_from_slice(&send.payload);
+    Ok((*index, bytes))
+}
+fn token(pair: Product, scopes: &[DetailScope]) -> String {
+    let mut data = vec![];
+    for scope in scopes {
+        data.extend(&scope.path);
+        data.push(0);
+        data.extend(scope.release.to_le_bytes());
+    }
+    format!(
+        "{}-{}",
+        crate::hid::engine::key(pair),
+        crate::hid::opaque(&data)
+    )
+}
+pub fn device_targets() -> Result<Value> {
+    let api = HidApi::new().map_err(|_| STALE)?;
+    let mut rows = BTreeMap::new();
+    for info in api.device_list().filter(|i| {
+        matches!(i.bus_type(), hidapi::BusType::Usb) && i.usage_page() >= 0xff00 && !blocked(i)
+    }) {
+        let pair = (info.vendor_id(), info.product_id());
+        rows.entry(pair)
+            .or_insert_with(|| crate::hid::product(info, "USB HID"));
+    }
+    Ok(Value::Array(rows.into_iter().filter_map(|(pair,name)|{
+ let scopes=detail_scopes(&api,pair).ok()?;
+ Some(json!({"key":token(pair,&scopes),"title":format!("{name} · {}",crate::hid::engine::key(pair))}))
+ }).collect()))
+}
+pub fn resolve_device(key: &str) -> Result<Product> {
+    let (id, _) = key.split_once('-').ok_or(STALE)?;
+    let (v, p) = id.split_once(':').ok_or(STALE)?;
+    let pair = (
+        u16::from_str_radix(v, 16).map_err(|_| STALE)?,
+        u16::from_str_radix(p, 16).map_err(|_| STALE)?,
+    );
+    let scopes = detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)?;
+    if token(pair, &scopes) != key {
+        return Err(STALE.into());
+    }
+    Ok(pair)
+}
+pub fn device_reports(pair: Product) -> Result<Value> {
+    let scopes = detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)?;
+    let all = endpoints(&scopes);
+    Ok(json!(
+        all.iter()
+            .filter(|(_, e)| all.iter().filter(|(_, v)| v == e).count() == 1)
+            .map(|(_, e)| e)
+            .collect::<Vec<_>>()
+    ))
+}
+pub fn device_send(pair: Product, key: &str, data: Value) -> Result<Value> {
+    let s: SendOnce = serde_json::from_value(data).map_err(|_| "USB 采集参数无效。")?;
+    let api = HidApi::new().map_err(|_| STALE)?;
+    let scopes = detail_scopes(&api, pair)?;
+    if token(pair, &scopes) != key {
+        return Err(STALE.into());
+    }
+    let (index, bytes) = prepare(&scopes, &s)?;
+    let info = api
+        .device_list()
+        .find(|d| same(d, pair) && d.path().to_bytes() == scopes[index].path)
+        .ok_or(STALE)?;
+    let d = info.open_device(&api).map_err(|_| STALE)?;
+    let failed = "USB 发送失败。";
+    if s.endpoint.kind == "output" {
+        let n = d.write(&bytes).map_err(|_| failed)?;
+        if n != 0 && n != bytes.len() {
+            return Err(failed.into());
+        }
+    } else {
+        d.send_feature_report(&bytes).map_err(|_| failed)?;
+    }
+    Ok(json!(bytes.len()))
+}
+static FINISH: AtomicBool = AtomicBool::new(false);
+pub fn finish_detail_capture() {
+    FINISH.store(true, Ordering::Release);
+}
+pub fn capture_device(
+    pair: Product,
+    ms: u32,
+    mut live: impl FnMut(Value) -> Result<()>,
+) -> Result<Value> {
+    if !matches!(ms, 0 | 5000 | 15000 | 30000) {
         return Err("USB 采集参数无效。".into());
     }
     static BUSY: AtomicBool = AtomicBool::new(false);
@@ -216,38 +349,229 @@ pub fn capture_device(pair: Product, ms: u32) -> Result<Value> {
         }
     }
     let _guard = Guard;
-    let scopes = detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)?;
-    let trace = transport::listen(pair.0, pair.1, ms, &AtomicBool::new(false), |_, _, _| {
-        Ok(false)
-    })?;
-    let data = Zeroizing::new(trace.pcap);
-    if scopes != detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)? {
-        return Err(STALE.into());
-    }
-    let mut events = vec![];
-    for scope in scopes {
-        let interface = scope.interface;
-        for p in wire::parse(
-            &data,
-            trace.address,
-            &trace.config,
-            interface,
-            &scope.permits,
-        )? {
-            let hex = p
-                .bytes
-                .iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            events.push(json!({"ms":p.ms,"interface":interface,"kind":p.kind,"incoming":p.incoming,"hex":hex}));
-        }
-    }
-    events.sort_by_key(|p| p["ms"].as_u64());
-    events.truncate(128);
-    Ok(Value::Array(events))
+    FINISH.store(false, Ordering::Release);
+    let api = HidApi::new().map_err(|_| STALE)?;
+    let scopes = detail_scopes(&api, pair)?;
+    // Keep input collections open between standalone Output writes. Windows
+    // may otherwise cancel queued interrupt reads as the last handle closes.
+    let _listeners: Vec<_> = api
+        .device_list()
+        .filter(|i| {
+            same(i, pair)
+                && scopes.iter().any(|s| {
+                    s.path == i.path().to_bytes() && s.permits.iter().any(|p| p.kind == "input")
+                })
+        })
+        .filter_map(|i| i.open_device(&api).ok())
+        .collect();
+    let mut streams = vec![];
+    let mut started = None;
+    let mut recent = std::collections::VecDeque::new();
+    let mut check = Instant::now();
+    transport::stream(
+        pair.0,
+        pair.1,
+        (ms != 0).then_some(ms),
+        |buf, address, config| {
+            let t = started.get_or_insert_with(Instant::now);
+            if streams.is_empty() {
+                for scope in &scopes {
+                    streams.push((
+                        wire::Stream::live(config, scope.interface)?,
+                        zeroize::Zeroizing::new(Vec::new()),
+                    ));
+                }
+            }
+            let mut events = vec![];
+            for ((stream, pending), scope) in streams.iter_mut().zip(&scopes) {
+                pending.extend_from_slice(buf);
+                if pending.len() < 24 {
+                    continue;
+                }
+                for p in stream.consume(pending, address, &scope.permits, usize::MAX)? {
+                    let hex = p
+                        .bytes
+                        .iter()
+                        .map(|b| format!("{b:02X}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    events.push(json!({"ms":p.ms,"interface":scope.interface,"kind":p.kind,"incoming":p.incoming,"hex":hex}));
+                }
+            }
+            zeroize::Zeroize::zeroize(buf);
+            if check.elapsed() >= Duration::from_secs(1) || !events.is_empty() {
+                if detail_scopes(&HidApi::new().map_err(|_| STALE)?, pair)? != scopes {
+                    return Err(STALE.into());
+                }
+                check = Instant::now();
+            }
+            events.sort_by_key(|p| p["ms"].as_u64());
+            for row in &events {
+                if recent.len() == 1000 {
+                    recent.pop_front();
+                }
+                recent.push_back(row.clone());
+            }
+            live(json!({"elapsed":t.elapsed().as_millis() as u64,"packets":events}))?;
+            Ok(FINISH.load(Ordering::Acquire))
+        },
+    )?;
+    Ok(json!(recent))
 }
 
+#[test]
+fn sends_are_exact_unique_and_descriptor_bound() {
+    let scope = || DetailScope {
+        interface: 3,
+        release: 6,
+        path: vec![1],
+        permits: vec![
+            wire::Permit {
+                kind: "output",
+                id: 0,
+                length: 5,
+            },
+            wire::Permit {
+                kind: "feature",
+                id: 5,
+                length: 4,
+            },
+            wire::Permit {
+                kind: "input",
+                id: 1,
+                length: 8,
+            },
+        ],
+    };
+    let mut s = SendOnce {
+        endpoint: endpoints(&[scope()])[0].1.clone(),
+        payload: vec![9, 7],
+    };
+    assert_eq!(prepare(&[scope()], &s).unwrap().1, [0, 9, 7, 0, 0]);
+    assert!(prepare(&[scope(), scope()], &s).is_err());
+    s.endpoint = endpoints(&[scope()])[1].1.clone();
+    assert_eq!(prepare(&[scope()], &s).unwrap().1, [5, 9, 7, 0]);
+    s.payload = vec![1; 4];
+    assert!(prepare(&[scope()], &s).is_err());
+    s.payload = vec![1];
+    s.endpoint.kind = "input".into();
+    assert!(prepare(&[scope()], &s).is_err());
+    s.endpoint.kind = "feature".into();
+    s.endpoint.release += 1;
+    assert!(prepare(&[scope()], &s).is_err());
+}
+#[test]
+#[ignore = "Read-only slot and power queries on the selected, awake test receiver"]
+fn attached_detail_send() {
+    assert_eq!(
+        std::env::var("BATTERYHUB_TEST_USB").as_deref(),
+        Ok("3434:D030")
+    );
+    let pair = (0x3434, 0xd030);
+    let data = device_reports(pair).unwrap();
+    let e = data
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["interface"] == 3 && x["kind"] == "output" && x["length"] == 33 && x["id"] == 0)
+        .expect("missing output");
+    let report = crate::hid::engine::report(pair, "QMK");
+    assert_eq!(report.request, [0, 0xa4]);
+    let api = HidApi::new().unwrap();
+    let key = token(pair, &detail_scopes(&api, pair).unwrap());
+    let listener = api
+        .device_list()
+        .find(|i| {
+            same(i, pair)
+                && i.interface_number() == 3
+                && i.usage_page() == 0xff60
+                && i.usage() == 0x61
+        })
+        .unwrap()
+        .open_device(&api)
+        .unwrap();
+    let mut hid_power = 0;
+    let mut hid_slots = 0;
+    let mut queries = 0;
+    let start = Instant::now();
+    let mut last = Instant::now();
+    let mut tick = 0;
+    let mut observed = false;
+    let mut stopping = false;
+    let events = capture_device(pair, 0, |update| {
+        tick += 1;
+        for _ in 0..8 {
+            let mut bytes = [0; 64];
+            let n = listener.read_timeout(&mut bytes, 2).map_err(|_| STALE)?;
+            if n == 0 {
+                break;
+            }
+            let input = &bytes[..n];
+            hid_slots += usize::from(input.first() == Some(&0xb2));
+            hid_power += usize::from(report.decode(input).is_some());
+        }
+        if tick == 1
+            || (queries == 0 && (hid_slots > 0 || last.elapsed() >= Duration::from_millis(600)))
+            || (queries == 1 && hid_power == 0 && last.elapsed() >= Duration::from_millis(1500))
+        {
+            device_send(
+                pair,
+                &key,
+                json!({"endpoint":e,"payload":[if tick==1{178}else{164}]}),
+            )?;
+            if tick != 1 {
+                queries += 1;
+            }
+            last = Instant::now();
+        }
+        if start.elapsed() >= Duration::from_secs(7) && !stopping {
+            finish_detail_capture();
+            stopping = true;
+        }
+        if update["packets"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|r| r["incoming"] == true))
+        {
+            observed = true
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut ordered = events.as_array().unwrap().clone();
+    ordered.sort_by_key(|r| r["ms"].as_u64());
+    let events = &ordered;
+    let mut sent = 0;
+    let mut decoded = 0;
+    let mut slots = 0;
+    let mut levels = 0;
+    for row in events {
+        if row["interface"] != 3 {
+            continue;
+        }
+        let bytes: Vec<_> = row["hex"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .map(|s| u8::from_str_radix(s, 16).unwrap())
+            .collect();
+        let payload = bytes.strip_prefix(&[0]).unwrap_or(&bytes);
+        if row["incoming"] == false && payload.starts_with(&[0xa4]) {
+            sent += 1
+        }
+        if row["incoming"] == true {
+            slots += usize::from(payload.starts_with(&[178]));
+            levels += usize::from(payload.starts_with(&[164]));
+        }
+        if sent > 0 && row["incoming"] == true && report.decode(payload).is_some() {
+            decoded += 1
+        }
+    }
+    eprintln!(
+        "HID slots {hid_slots}, HID battery {hid_power}, attempts {queries}, USB slot replies {slots}, battery frames {levels}, outgoing {sent}, matched battery replies {decoded}, inbound {}",
+        events.iter().filter(|p| p["incoming"] == true).count()
+    );
+    assert!(sent >= 1 && slots >= 1 && levels >= 1 && decoded >= 1 && observed && stopping);
+}
 #[test]
 #[ignore = "Requires a connected USB HID device and USBPcap"]
 fn attached_detail_capture() {
@@ -269,7 +593,7 @@ fn attached_detail_capture() {
             }
         })
     });
-    let rows = capture_device(pair, 15000).unwrap();
+    let rows = capture_device(pair, 15000, |_| Ok(())).unwrap();
     if let Some(worker) = poll {
         worker.join().unwrap()
     }

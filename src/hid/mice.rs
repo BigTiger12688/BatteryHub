@@ -68,10 +68,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
 }
 
 pub(super) fn compx_battery(r: &[u8]) -> Option<Reading> {
-    if !vgn::valid_da_reply(r, 4) || r[5] == 0 {
-        return None;
-    }
-    Some(Reading::new(r[6], r[7] != 0)?.voltage(u16::from_be_bytes([r[8], r[9]])))
+    super::engine::report((0, 0), "Compx").decode(r)
 }
 
 fn bit_request(command: u8, zero: bool, cable: bool) -> [u8; 8] {
@@ -108,24 +105,28 @@ pub(super) fn bitmouse(d: &HidDevice, pid: u16, wired: bool) -> Option<Reading> 
     Reading::new(level, charging)
 }
 
+#[cfg(test)]
 fn driver_core_reading(r: &[u8], wired: bool) -> Option<Reading> {
-    let p = r.strip_prefix(&[0]).unwrap_or(r);
-    match p {
-        [0xA1 | 0xA2, _, _, 2, _, 0x83, charging, pct, ..] if *pct > 0 || wired => {
-            Reading::new(*pct, *charging == 1)
-        }
-        _ => None,
-    }
+    let w = super::engine::report((0, 0), "Core");
+    w.decode(r.strip_prefix(&[0]).unwrap_or(r))
+        .filter(|v| v.percent > 0 || wired)
 }
-
 pub(super) fn driver_core(d: &HidDevice, wired: bool) -> Option<Reading> {
-    d.send_feature_report(&[0, 0, 0, 2, 2, 0, 0x83]).ok()?;
+    driver_core_for(d, wired, (0, 0))
+}
+pub(super) fn driver_core_for(d: &HidDevice, wired: bool, id: ProductId) -> Option<Reading> {
+    let w = super::engine::report(id, "Core");
+    d.send_feature_report(&w.request).ok()?;
     for wait in [100, 60, 60] {
         thread::sleep(Duration::from_millis(wait));
-        let mut r = [0u8; 65];
+        let mut r = [0; 65];
         let len = d.get_feature_report(&mut r).ok()?;
-        if let Some(value) = driver_core_reading(r.get(..len)?, wired) {
-            return Some(value);
+        let r = r.get(..len)?;
+        if let Some(v) = w
+            .decode(r.strip_prefix(&[0]).unwrap_or(r))
+            .filter(|v| v.percent > 0 || wired)
+        {
+            return Some(v);
         }
     }
     None
@@ -329,9 +330,11 @@ fn decode_core(proto: Core, r: &[u8], wired: bool) -> Option<Device> {
     Some(s)
 }
 
-fn core_status(d: &HidDevice, proto: Core, len: u16, vid: u16, wired: bool) -> Option<Device> {
+fn core_status(d: &HidDevice, proto: Core, len: u16, id: ProductId, wired: bool) -> Option<Device> {
     let mut req = vec![0; usize::from(len)];
-    req[3..7].copy_from_slice(&[2, 2, 0, 0x83]);
+    let vid = id.0;
+    let w = super::engine::report(id, "Core");
+    req.get_mut(..w.request.len())?.copy_from_slice(&w.request);
     let wait = match (proto, vid) {
         (Core::Wl, _) => 60,
         (_, 0x258a) => 50,
@@ -351,7 +354,22 @@ fn core_status(d: &HidDevice, proto: Core, len: u16, vid: u16, wired: bool) -> O
             {
                 continue;
             }
-            let s = decode_core(proto, r, wired)?;
+            let mut s = decode_core(proto, r, wired)?;
+            if s.percent >= 0 {
+                let p = if proto == Core::Lamzu {
+                    r.strip_prefix(&[0]).unwrap_or(r)
+                } else {
+                    r.get(1..)?
+                };
+                let frame = w.frames.first()?;
+                let v = frame.fields(p)?;
+                s.percent = i32::from(if proto == Core::Glorious {
+                    v.percent.max(1)
+                } else {
+                    v.percent
+                });
+                s.charging = v.charging || proto == Core::Glorious && wired;
+            }
             if proto == Core::Glorious && r[1] == 0xa0 && attempt == 0 {
                 thread::sleep(Duration::from_millis(400));
                 break;
@@ -362,7 +380,7 @@ fn core_status(d: &HidDevice, proto: Core, len: u16, vid: u16, wired: bool) -> O
     None
 }
 
-fn compx_status(d: &HidDevice) -> Option<Device> {
+fn compx_status(d: &HidDevice, id: ProductId) -> Option<Device> {
     let link = vgn::da_link(d, 500);
     if !link.allows_battery() {
         return Some(Device {
@@ -372,8 +390,17 @@ fn compx_status(d: &HidDevice) -> Option<Device> {
             ..Device::default()
         });
     }
-    let battery = query(d, &vgn::da_request(4), 500, |r| {
-        (vgn::valid_da_reply(r, 4) && r[5] != 0).then(|| Device {
+    let w = super::engine::report(id, "Compx");
+    let battery = query(d, &w.request, super::engine::timeout(id, 500), |r| {
+        if let Some(v) = w.decode(r) {
+            return Some(Device {
+                percent: v.percent.into(),
+                charging: v.charging,
+                millivolts: v.mv.into(),
+                ..Device::default()
+            });
+        }
+        (vgn::valid_da_reply(r, 4) && r[5] != 0 && r[6] > 100).then(|| Device {
             percent: if r[6] <= 100 { i32::from(r[6]) } else { -1 },
             charging: r[7] != 0,
             millivolts: i32::from(u16::from_be_bytes([r[8], r[9]])),
@@ -455,9 +482,9 @@ fn family_device(
                 continue;
             };
             let Some(mut s) = (if compx {
-                compx_status(&d)
+                compx_status(&d, id)
             } else {
-                core_status(&d, proto?, sizes.2, vid, wired)
+                core_status(&d, proto?, sizes.2, id, wired)
             }) else {
                 continue;
             };
@@ -575,13 +602,17 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
     let m = model(info.vendor_id(), pid)?;
     let (input, output, feature) = lengths(info)?;
     let open = || info.open_device(api).ok();
+    let id = (info.vendor_id(), pid);
     let value = match (m.protocol, usage) {
         (Compx, (0xFF02, 2)) if input >= 17 && output >= 17 => {
             let d = open()?;
             if !m.wired && !vgn::da_link(&d, 500).allows_battery() {
                 return None;
             }
-            query(&d, &vgn::da_request(4), 500, compx_battery)?
+            let w = super::engine::report(id, "Compx");
+            query(&d, &w.request, super::engine::timeout(id, 500), |r| {
+                w.decode(r)
+            })?
         }
         (BitMouse, (0xFF05, 1))
             if (input, output) == (64, 64)
@@ -591,23 +622,20 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
         }
         (Holtek, (0xFF10, 1)) if input >= 11 && (9..=128).contains(&feature) => {
             let d = open()?;
-            d.send_feature_report(&[0, 0x82]).ok()?;
-            read_until(&d, 700, |r| {
-                if r.len() < 10 || r[0] != 0x82 || r[9] == 0 || r[8] & 0x7F == 0 {
-                    return None;
-                }
-                Reading::new(r[8] & 0x7F, r[8] & 0x80 != 0)
-            })?
+            let w = super::engine::report(id, "Holtek");
+            d.send_feature_report(&w.request).ok()?;
+            read_until(&d, super::engine::timeout(id, 700), |r| w.decode(r))?
         }
-        (DriverCore, (0xFFFF, 0)) if feature == 65 => driver_core(&open()?, m.wired)?,
+        (DriverCore, (0xFFFF, 0)) if feature == 65 => driver_core_for(&open()?, m.wired, id)?,
         (Vaxee, (0xFF05, 1)) if feature == 64 => vaxee(&open()?)?,
         (Thunderobot, (0xFFA0, 2)) if input == 64 && output == 64 => {
-            query(&open()?, &[0xA0, 2], 1000, |r| {
-                if r.len() != 64 || !r.starts_with(&[0xA1, 2]) || r[20..22] != [2, 37] {
-                    return None;
-                }
-                Reading::new(r[22], false)
-            })?
+            let w = super::engine::report(id, "Thunderobot");
+            query(
+                &open()?,
+                &w.request,
+                super::engine::timeout(id, 1000),
+                |r| w.decode(r),
+            )?
         }
         _ => return None,
     };

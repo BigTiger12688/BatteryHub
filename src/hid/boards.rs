@@ -85,18 +85,9 @@ pub(super) fn semico(d: &HidDevice) -> Option<Reading> {
     })
 }
 
+#[cfg(test)]
 fn sonix_reply(r: &[u8], flow: bool) -> Option<Reading> {
-    if !r.starts_with(&[0x20, 1, 0]) || r.len() < 4 {
-        return None;
-    }
-    if flow {
-        if r.len() != 32 || r[4..9] != [1, b'L', b'F', b'2', 1] || r[31] != sum(&r[..31]) {
-            return None;
-        }
-    } else if r[3] == 0 {
-        return None;
-    }
-    Reading::new(r[3], false)
+    super::engine::report((0, 0), if flow { "Flow" } else { "Sonix" }).decode(r)
 }
 
 static STOCK: Mutex<BTreeMap<String, ()>> = Mutex::new(BTreeMap::new());
@@ -122,13 +113,15 @@ fn sonix(d: &HidDevice, info: &DeviceInfo) -> Option<Option<Reading>> {
     if flow && STOCK.lock().ok()?.contains_key(&key) {
         return None;
     }
-    let mut req = [0; 33];
-    req[1..3].copy_from_slice(&[0x20, 1]);
-    req[32] = 0x21;
+    let pair = (vid, info.product_id());
+    let wire = super::engine::report(pair, if flow { "Flow" } else { "Sonix" });
     let ask = || {
-        query(d, &req, if flow { 2000 } else { 500 }, |r| {
-            (r.len() >= 4 && r.starts_with(&[0x20, 1, 0])).then(|| r.to_vec())
-        })
+        query(
+            d,
+            &wire.request,
+            super::engine::timeout(pair, if flow { 2000 } else { 500 }),
+            |r| (r.len() >= 4 && r.starts_with(&[0x20, 1, 0])).then(|| r.to_vec()),
+        )
     };
     let r = ask().or_else(ask)?;
     if flow {
@@ -136,10 +129,10 @@ fn sonix(d: &HidDevice, info: &DeviceInfo) -> Option<Option<Reading>> {
             STOCK.lock().ok()?.insert(key, ());
             return None;
         }
-        return sonix_reply(&r, true).map(Some);
+        return wire.decode(&r).map(Some);
     }
     if r[3] != 0 || vid != 0x0C45 {
-        return Some(sonix_reply(&r, false));
+        return Some(wire.decode(&r));
     }
     let page = |addr: u8| {
         query(

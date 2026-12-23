@@ -1,41 +1,43 @@
 //! The local library is an overlay. An imported rule can customize an
 //! installed binding, never retarget a native protocol to arbitrary hardware.
 use super::*;
-use crate::DeviceIcon;
+use crate::{
+    DeviceIcon,
+    hid::{engine as library, models::Wire},
+};
 use std::sync::{LazyLock, RwLock};
 
 const FILE: &str = "library-overrides.json";
-static NATIVE: LazyLock<BTreeMap<String, (String, String)>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../device-library/native.json"))
-        .expect("native bindings")
-});
-static IDS: LazyLock<BTreeMap<Product, &'static str>> = LazyLock::new(|| {
-    NATIVE
-        .iter()
-        .filter_map(|(id, (engine, _))| {
-            let (v, p) = id.split_once(':')?;
-            Some((
-                (
-                    u16::from_str_radix(v, 16).ok()?,
-                    u16::from_str_radix(p, 16).ok()?,
-                ),
-                engine.as_str(),
-            ))
-        })
-        .collect()
-});
-
-pub(crate) fn engine(pair: Product) -> Option<&'static str> {
-    IDS.get(&pair).copied()
+pub(crate) fn engine(pair: Product) -> Option<String> {
+    library::snapshot()
+        .adapters
+        .get(&library::key(pair))
+        .map(|a| a.adapter.clone())
 }
 pub(crate) fn registered(pair: Product) -> bool {
-    IDS.contains_key(&pair)
+    library::snapshot()
+        .adapters
+        .contains_key(&library::key(pair))
+}
+pub(in crate::hid) fn options(id: &str) -> Option<library::Config> {
+    CHANGES.read().ok()?.as_ref().ok()?.get(id)?.config.clone()
+}
+pub(in crate::hid) fn report(id: &str, k: &str) -> Option<Wire> {
+    CHANGES
+        .read()
+        .ok()?
+        .as_ref()
+        .ok()?
+        .get(id)?
+        .templates
+        .get(k)
+        .cloned()
 }
 
 pub(crate) fn binding((v, p): Product) -> String {
     if !registered((v, p)) && super::super::models::lookup(v, p).is_none() {
         let family = format!("{v:04X}:*");
-        if NATIVE.contains_key(&family) {
+        if library::snapshot().adapters.contains_key(&family) {
             return family;
         }
     }
@@ -48,6 +50,8 @@ struct Patch {
     name: Option<String>,
     icon: Option<DeviceIcon>,
     deleted: bool,
+    config: Option<library::Config>,
+    templates: BTreeMap<String, Wire>,
 }
 
 type Changes = BTreeMap<String, Patch>;
@@ -85,7 +89,7 @@ pub fn rule_id(d: &Device) -> Option<&str> {
         return Some(id);
     }
     let id = d.key.split(':').next()?;
-    NATIVE.contains_key(id).then_some(id)
+    library::snapshot().adapters.contains_key(id).then_some(id)
 }
 pub fn visible(d: &Device) -> bool {
     !rule_id(d).is_some_and(deleted)
@@ -95,6 +99,14 @@ pub fn apply(d: &mut Device) {
     if let Some((name, icon)) = d.library_base.take() {
         d.name = name;
         d.icon = icon;
+    }
+    if let Some(previous) = d.library_grace_base.take() {
+        d.grace_sec = previous;
+    }
+    let Some(id) = rule_id(d) else { return };
+    if let Some(sec) = library::config(id).grace_sec {
+        d.library_grace_base = Some(d.grace_sec);
+        d.grace_sec = sec;
     }
     let Some(id) = rule_id(d) else { return };
     let changes = CHANGES.read().unwrap_or_else(|e| e.into_inner());
@@ -117,7 +129,6 @@ fn rows() -> Result<Vec<Value>> {
     let Value::Array(mut rows) = info["rows"].take() else {
         return Err("设备库规则不存在".into());
     };
-    let mut seen = BTreeSet::new();
     for row in &mut rows {
         if !row["id"].is_string() {
             row["id"] = row["product"].clone();
@@ -125,16 +136,14 @@ fn rows() -> Result<Vec<Value>> {
         if !row["engine"].is_string() {
             row["engine"] = "HID".into();
         }
-        seen.insert(row["id"].as_str().unwrap().to_owned());
     }
-    for (id, (engine, name)) in NATIVE.iter() {
-        if !seen.contains(id) {
-            rows.push(json!({"id":id,"name":name,"engine":engine,"product":id}));
-        }
-    }
+    let snapshot = library::snapshot();
     let changes = CHANGES.read().map_err(|e| e.to_string())?;
     let map = changes.as_ref().map_err(Clone::clone)?;
     for row in &mut rows {
+        let cfg = snapshot.configs.get(row["id"].as_str().unwrap());
+        row["defaultIcon"] = json!(cfg.and_then(|c| c.icon));
+        row["formats"] = json!(cfg.map(|c| c.reports.len()).unwrap_or_default());
         row["baseName"] = row["name"].clone();
         if let Some(p) = map.get(row["id"].as_str().unwrap()) {
             if let Some(n) = &p.name {
@@ -142,7 +151,11 @@ fn rows() -> Result<Vec<Value>> {
             }
             row["icon"] = json!(p.icon);
             row["deleted"] = p.deleted.into();
-            row["edited"] = (p.name.is_some() || p.icon.is_some()).into();
+            row["edited"] = (p.name.is_some()
+                || p.icon.is_some()
+                || p.config.is_some()
+                || !p.templates.is_empty())
+            .into();
         }
     }
     Ok(rows)
@@ -156,6 +169,26 @@ struct Portable {
     engine: String,
     name: String,
     icon: Option<DeviceIcon>,
+    #[serde(default)]
+    config: Option<library::Config>,
+    #[serde(default)]
+    templates: BTreeMap<String, Wire>,
+    #[serde(default)]
+    source: Option<Value>,
+}
+fn source(id: &str) -> Option<Value> {
+    let s = library::snapshot();
+    if let Some(a) = s.adapters.get(id) {
+        return Some(
+            json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"channels":a.channels}),
+        );
+    }
+    let (v, p) = id.split_once(':')?;
+    let b = crate::hid::models::lookup(
+        u16::from_str_radix(v, 16).ok()?,
+        u16::from_str_radix(p, 16).ok()?,
+    )?;
+    Some(json!({"driver":b.driver,"shared":b.shared,"curve":b.curve}))
 }
 fn validate(row: &Value, file: Portable) -> Result<Patch> {
     if file.batteryhub_rule != 1
@@ -165,10 +198,32 @@ fn validate(row: &Value, file: Portable) -> Result<Patch> {
     {
         return Err("配置格式错误".into());
     }
+    let snapshot = library::snapshot();
+    let base = snapshot.configs.get(&file.id).cloned().unwrap_or_default();
+    if file.source.is_some() && file.source != source(&file.id) {
+        return Err("设备型号、版本或规则状态已变化".into());
+    }
+    let config = file.config.unwrap_or_else(|| base.clone());
+    if config.icon != base.icon || !config.compatible(&base) {
+        return Err("配置格式错误".into());
+    }
+    let mut templates = BTreeMap::new();
+    for (k, t) in file.templates {
+        let w = snapshot
+            .protocols
+            .get(&k)
+            .filter(|w| base.reports.contains(&k) && t.compatible(w))
+            .ok_or("配置格式错误")?;
+        if &t != w {
+            templates.insert(k, t);
+        }
+    }
     let name = file.name.trim();
     Ok(Patch {
         name: (row["baseName"] != name).then(|| name.to_owned()),
         icon: file.icon,
+        config: (config != base).then_some(config),
+        templates,
         deleted: false,
     })
 }
@@ -194,10 +249,27 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             .unwrap_or_else(|| preview["baseName"].clone());
         preview["icon"] = json!(patch.icon);
         preview["edited"] = false.into();
+        preview["imported"] = data["file"].clone();
         return Ok(preview);
     }
     if action == "ruleFile" {
+        let config = library::config(id);
+        let snapshot = library::snapshot();
         let file = Portable {
+            templates: config
+                .reports
+                .iter()
+                .map(|k| {
+                    (
+                        k.clone(),
+                        report(id, k)
+                            .filter(|w| w.compatible(&snapshot.protocols[k]))
+                            .unwrap_or_else(|| snapshot.protocols[k].clone()),
+                    )
+                })
+                .collect(),
+            config: Some(config),
+            source: source(id),
             batteryhub_rule: 1,
             id: id.into(),
             engine: row["engine"].as_str().unwrap().into(),
@@ -248,15 +320,47 @@ mod tests {
     use super::*;
     #[test]
     fn every_exact_native_route_matches_the_protocol_dispatch() {
-        for &(v, p) in IDS.keys() {
+        let snapshot = library::snapshot();
+        for id in snapshot.adapters.keys() {
+            let Some((v, p)) = id.split_once(':').and_then(|(v, p)| {
+                Some((
+                    u16::from_str_radix(v, 16).ok()?,
+                    u16::from_str_radix(p, 16).ok()?,
+                ))
+            }) else {
+                continue;
+            };
             let key = format!("{v:04X}:{p:04X}");
             assert_eq!(
                 super::super::super::models::polling_routes(v, p).join("+"),
-                NATIVE[&key].0,
+                snapshot.adapters[&key].adapter,
                 "{key}"
             );
             assert_eq!(binding((v, p)), key);
         }
+    }
+    #[test]
+    fn exported_template_changes_a_real_field_without_changing_shared_layout() {
+        let target = json!({"rule":"3434:D030"});
+        let export = command("ruleFile", &target).unwrap();
+        let mut file: Value = serde_json::from_str(export["json"].as_str().unwrap()).unwrap();
+        let row = rows()
+            .unwrap()
+            .into_iter()
+            .find(|r| r["id"] == file["id"])
+            .unwrap();
+        let check = |f: &Value| validate(&row, serde_json::from_value(f.clone()).unwrap());
+        let frame = [164, 86, 160, 15, 0, 36, 0];
+        let percent = |w: &Wire| w.decode(&frame).unwrap().percent;
+        assert_eq!(percent(&library::snapshot().protocols["QMK"]), 86);
+        file["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
+        assert_eq!(percent(&check(&file).unwrap().templates["QMK"]), 36);
+        assert_eq!(percent(&library::snapshot().protocols["QMK"]), 86);
+        file["templates"]["QMK"]["frames"][0]["percent"] = json!(99);
+        assert!(check(&file).is_err());
+        file["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
+        file["templates"]["QMK"]["request"][1] = json!(0);
+        assert!(check(&file).is_err());
     }
     #[test]
     fn library_overlays_cannot_change_protocol_or_target() {

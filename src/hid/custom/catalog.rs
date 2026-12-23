@@ -2,7 +2,7 @@
 //! bytes before activation. This module also validates the entire document,
 //! including every layout, and never merges it into personal profiles.
 use super::*;
-use crate::hid::models;
+use crate::hid::{engine, models};
 use std::sync::Arc;
 
 const BUNDLED: &[u8] = include_bytes!("../../../device-library/library.json");
@@ -33,7 +33,8 @@ struct Changes {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Entry {
-    Binding(models::Binding),
+    Binding(Box<models::Binding>),
+    Adapter(Box<engine::Adapter>),
     Profile(Box<Rule>),
 }
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -47,6 +48,7 @@ pub(super) struct Review {
 #[derive(Default)]
 pub(super) struct Details {
     models: BTreeMap<Product, Arc<models::Binding>>,
+    snapshot: Arc<engine::Snapshot>,
     meta: Value,
 }
 
@@ -86,9 +88,17 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     let mut rules = Vec::new();
     let mut ids = BTreeSet::new();
     let mut targets = BTreeSet::new();
+    let mut snapshot = engine::Snapshot::default();
     for row in doc.rules {
         let mut rule = match row {
-            Entry::Binding(mut b) => {
+            Entry::Adapter(a) => {
+                snapshot.insert(&a.id, a.config.clone(), a.shared.clone())?;
+                snapshot.adapters.insert(a.id.clone(), *a);
+                continue;
+            }
+            Entry::Binding(b) => {
+                let mut b = *b;
+                snapshot.insert(&b.product, b.config.clone(), b.shared.clone())?;
                 b.resolve(&doc.curves)?;
                 if !valid_label(&b.name, 128)
                     || details.models.insert(b.ids()?, Arc::new(b)).is_some()
@@ -135,11 +145,16 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
         return Err("设备库目标冲突".into());
     }
     models::validate(&details.models, &doc.protocols, &doc.curves)?;
+    snapshot.protocols = doc.protocols;
+    if (!snapshot.configs.is_empty() || !details.models.is_empty()) && !snapshot.check() {
+        return Err("设备库配置与接口不匹配".into());
+    }
+    details.snapshot = Arc::new(snapshot);
     Ok((rules, details))
 }
 
 pub fn validate_library(bytes: &[u8]) -> Result<usize> {
-    parse(bytes).map(|(rules, details)| rules.len() + details.models.len())
+    parse(bytes).map(|(rules, details)| rules.len() + details.snapshot.configs.len())
 }
 
 // A partial profile document is useful for layout validation. Only a complete
@@ -149,7 +164,7 @@ pub(crate) fn validate_snapshot(bytes: &[u8]) -> Result<usize> {
     if details.models.is_empty() {
         return Err("设备库缺少基础型号".into());
     }
-    Ok(rules.len() + details.models.len())
+    Ok(rules.len() + details.snapshot.configs.len())
 }
 
 struct Catalog {
@@ -218,12 +233,13 @@ pub fn activate_library(bytes: &[u8]) -> Result<usize> {
         let owned = state.records.iter().map(|r| r.profile.ids()).collect();
         locked(|lib| {
             models::activate(&details.models, &owned);
+            engine::install(details.snapshot.clone());
             lib.details = details;
             lib.rules = parsed;
             lib.sessions.clear();
             lib.cache.clear();
             lib.attempted.clear();
-            Ok(lib.rules.len() + lib.details.models.len())
+            Ok(lib.rules.len() + lib.details.snapshot.configs.len())
         })
     })?;
     super::super::notify_change();
@@ -234,7 +250,7 @@ pub(super) fn info() -> Result<Value> {
     let owned = personal()?;
     locked(|lib| {
         let mut info = lib.details.meta.clone();
-        let mut rows = Vec::with_capacity(lib.rules.len() + lib.details.models.len());
+        let mut rows = Vec::with_capacity(lib.rules.len() + lib.details.snapshot.configs.len());
         for r in &lib.rules {
             let (v, p) = r.profile.ids();
             rows.push(json!({
@@ -250,6 +266,9 @@ pub(super) fn info() -> Result<Value> {
             rows.push(json!({
                 "name":b.name,"product":b.product,"engine":b.engine(),"personal":owned.contains(pair)
             }));
+        }
+        for (id, a) in &lib.details.snapshot.adapters {
+            rows.push(json!({"id":id,"name":a.name,"engine":a.adapter,"product":id}));
         }
         info["rows"] = Value::Array(rows);
         Ok(info)
@@ -527,6 +546,21 @@ mod tests {
         assert!(validate_snapshot(&d.to_string().into_bytes()).is_err());
     }
 
+    #[test]
+    fn signed_library_updates_decoder_fields_with_bounds_checks() {
+        let mut doc: Value = serde_json::from_slice(BUNDLED).unwrap();
+        let validate = |d: &Value| validate_snapshot(&serde_json::to_vec(d).unwrap());
+        doc["protocols"]["QMK"]["frames"][0]["percent"] = json!(5);
+        assert_eq!(
+            validate(&doc).unwrap(),
+            doc["rules"].as_array().unwrap().len()
+        );
+        doc["protocols"]["QMK"]["frames"][0]["mask"] = json!(0);
+        assert!(validate(&doc).is_err());
+        doc["protocols"]["QMK"]["frames"][0]["mask"] = json!(255);
+        doc["protocols"]["QMK"]["collection"] = json!("FF00:0001");
+        assert!(validate(&doc).is_err());
+    }
     #[test]
     fn signed_data_can_tune_readings_but_not_the_polling_route() {
         let mut doc: Value = serde_json::from_slice(BUNDLED).unwrap();

@@ -121,28 +121,22 @@ impl Permit {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Data<'a> {
+struct Data {
     time: u64,
     // The byte position preserves ordering when timestamps are identical.
     order: usize,
-    bytes: &'a [u8],
+    bytes: zeroize::Zeroizing<Vec<u8>>,
 }
 
-struct Pending<'a> {
+struct Pending {
     endpoint: u8,
     // Modern reads and both kinds of legacy requests have no data at setup.
     report: Permit,
-    data: Option<Data<'a>>,
+    data: Option<Data>,
     legacy: bool,
 }
 
-fn setup<'a>(
-    interface: u8,
-    allowed: &[Permit],
-    endpoint: u8,
-    mut data: Data<'a>,
-) -> Option<Pending<'a>> {
+fn setup(interface: u8, allowed: &[Permit], endpoint: u8, mut data: Data) -> Option<Pending> {
     let s = data.bytes.get(..8)?;
     if word(s, 4) != u16::from(interface) {
         return None;
@@ -156,10 +150,10 @@ fn setup<'a>(
     let report = *allowed
         .iter()
         .find(|r| r.kind == kind && r.id == s[2] && r.wire_length() == usize::from(word(s, 6)))?;
-    data.bytes = &data.bytes[8..];
+    data.bytes.drain(..8);
     let payload = if data.bytes.is_empty() {
         None
-    } else if endpoint == 0 && report.matches(data.bytes) {
+    } else if endpoint == 0 && report.matches(&data.bytes) {
         Some(data)
     } else {
         return None;
@@ -172,16 +166,17 @@ fn setup<'a>(
     })
 }
 
-struct Decoder<'a> {
+struct Decoder {
+    short_inputs: bool,
     interface: Interface,
     // All pending transfers refer to one bus and address. The numeric IRP
     // may be reused after completion, including by another HID function.
-    pending: HashMap<u64, Pending<'a>>,
-    packets: Vec<(Data<'a>, Permit, bool)>,
+    pending: HashMap<u64, Pending>,
+    packets: Vec<(Data, Permit, bool)>,
 }
 
-impl<'a> Decoder<'a> {
-    fn transfer(&mut self, raw: &'a [u8], time: u64, order: usize, allowed: &[Permit]) {
+impl Decoder {
+    fn transfer(&mut self, raw: &[u8], time: u64, order: usize, allowed: &[Permit]) {
         // The caller has already validated the common 27 byte header.
         let irp = u64::from_le_bytes(raw[2..10].try_into().unwrap());
         let pending = self.pending.remove(&irp);
@@ -198,18 +193,27 @@ impl<'a> Decoder<'a> {
         {
             return;
         }
-        let data = Data { time, order, bytes };
+        let data = || Data {
+            time,
+            order,
+            bytes: zeroize::Zeroizing::new(bytes.to_vec()),
+        };
         let next = match (raw[22], len) {
             (1, 27) if self.interface.interrupt.contains(&endpoint) => {
                 // Interrupt reads can already be queued when capture starts.
                 // The endpoint and successful completion identify the Input.
                 if incoming {
                     if completed
-                        && let Some(r) = allowed
-                            .iter()
-                            .find(|r| r.kind == "input" && r.matches(bytes))
+                        && let Some(r) = allowed.iter().find(|r| {
+                            r.kind == "input"
+                                && (r.matches(bytes)
+                                    || (self.short_inputs
+                                        && !bytes.is_empty()
+                                        && bytes.len() < r.wire_length()
+                                        && (r.id == 0 || bytes.first() == Some(&r.id))))
+                        })
                     {
-                        self.packets.push((data, *r, true));
+                        self.packets.push((data(), *r, true));
                     }
                     return;
                 }
@@ -231,18 +235,18 @@ impl<'a> Decoder<'a> {
                     .map(|&report| Pending {
                         endpoint,
                         report,
-                        data: Some(data),
+                        data: Some(data()),
                         legacy: false,
                     })
             }
             (2, 28) if matches!(endpoint, 0 | 0x80) => match (raw[27], completed, pending) {
-                (0, false, None) => setup(self.interface.number, allowed, endpoint, data),
+                (0, false, None) => setup(self.interface.number, allowed, endpoint, data()),
                 // Before USBPcap 1.5 DATA was separate. Wait for STATUS
                 // before exposing it, even when the DATA packet succeeded.
                 (1, post, Some(mut p))
                     if post == incoming && p.data.is_none() && p.report.matches(bytes) =>
                 {
-                    p.data = Some(data);
+                    p.data = Some(data());
                     p.legacy = true;
                     Some(p)
                 }
@@ -254,7 +258,7 @@ impl<'a> Decoder<'a> {
                 }
                 (3, true, Some(p)) if !p.legacy => {
                     if incoming && p.report.matches(bytes) {
-                        self.packets.push((data, p.report, true));
+                        self.packets.push((data(), p.report, true));
                     } else if !incoming
                         && bytes.is_empty()
                         && let Some(sent) = p.data
@@ -292,85 +296,125 @@ pub(super) fn parse(
     {
         return Err(BOUNDS.into());
     }
-    let mut decoder = Decoder {
-        interface: interface_for(config, interface).ok_or(INTERFACE)?,
-        pending: HashMap::new(),
-        packets: Vec::new(),
-    };
-    // The Windows driver emits little-endian PCAP v2.4, microsecond times,
-    // LINKTYPE_USBPCAP (249). It may cut the last record at the read deadline.
-    if pcap.len() < 24
-        || dword(pcap, 0) != 0xa1b2c3d4
-        || word(pcap, 4) != 2
-        || word(pcap, 6) != 4
-        || dword(pcap, 20) != 249
-        || dword(pcap, 16) < 27
-    {
-        return Err(INVALID.into());
-    }
-    let snaplen = dword(pcap, 16) as usize;
-    let mut rest = &pcap[24..];
-    let mut bus = None;
-    let mut start = None;
-    while rest.len() >= 16 {
-        let included = dword(rest, 8) as usize;
-        let original = dword(rest, 12) as usize;
-        if included < 27 || included > snaplen || included > original || dword(rest, 4) >= 1_000_000
-        {
-            return Err(INVALID.into());
-        }
-        let time = u64::from(dword(rest, 0)) * 1_000_000 + u64::from(dword(rest, 4));
-        let order = pcap.len() - rest.len();
-        let Some(raw) = rest[16..].get(..included) else {
-            break;
-        };
-        rest = &rest[16 + included..];
-        if word(raw, 19) != address {
-            continue;
-        }
-        if bus
-            .replace(word(raw, 17))
-            .is_some_and(|n| n != word(raw, 17))
-        {
-            return Err(INVALID.into());
-        }
-        start.get_or_insert(time);
-        if decoder.packets.len() < MAX_PACKETS {
-            // A shortened packet must never be combined with a later completion.
-            // dataLength is checked against the captured bytes once more below.
-            if original != included {
-                decoder
-                    .pending
-                    .remove(&u64::from_le_bytes(raw[2..10].try_into().unwrap()));
-            } else {
-                decoder.transfer(raw, time, order, allowed);
-            }
-        }
-    }
-
-    // OUT traffic uses submission time, even if it completed after the
-    // corresponding reply. IN traffic uses the time the data was received.
-    decoder
-        .packets
-        .sort_unstable_by_key(|(d, _, _)| (d.time, d.order));
-    let base = start.unwrap_or_default();
-    Ok(decoder
-        .packets
-        .into_iter()
-        .map(|(data, report, incoming)| {
-            let mut bytes = Vec::with_capacity(usize::from(report.length));
-            if report.id == 0 {
-                bytes.push(0);
-            }
-            bytes.extend_from_slice(data.bytes);
-            Packet {
-                ms: (data.time.saturating_sub(base) / 1000).min(u64::from(u32::MAX)) as u32,
-                kind: report.kind,
-                incoming,
-                bytes,
-            }
+    let mut stream = Stream::new(config, interface)?;
+    let mut bytes = zeroize::Zeroizing::new(pcap.to_vec());
+    stream.consume(&mut bytes, address, allowed, MAX_PACKETS)
+}
+#[derive(Default)]
+pub(super) struct Stream {
+    decoder: Option<Decoder>,
+    bus: Option<u16>,
+    start: Option<u64>,
+    order: usize,
+}
+impl Stream {
+    pub(super) fn new(config: &[u8], interface: u8) -> Result<Self, String> {
+        Ok(Self {
+            decoder: Some(Decoder {
+                short_inputs: false,
+                interface: interface_for(config, interface).ok_or(INTERFACE)?,
+                pending: HashMap::new(),
+                packets: vec![],
+            }),
+            ..Default::default()
         })
-        .collect())
+    }
+    // For the user-facing trace only, show successful short vendor transfers
+    // without zero-filling them or treating them as complete battery samples.
+    pub(super) fn live(config: &[u8], interface: u8) -> Result<Self, String> {
+        let mut s = Self::new(config, interface)?;
+        s.decoder.as_mut().ok_or(INTERFACE)?.short_inputs = true;
+        Ok(s)
+    }
+    pub(super) fn consume(
+        &mut self,
+        pcap: &mut Vec<u8>,
+        address: u16,
+        allowed: &[Permit],
+        limit: usize,
+    ) -> Result<Vec<Packet>, String> {
+        let decoder = self.decoder.as_mut().ok_or(INTERFACE)?;
+        // The Windows driver emits little-endian PCAP v2.4, microsecond times,
+        // LINKTYPE_USBPCAP (249). It may cut the last record at the read deadline.
+        if pcap.len() < 24
+            || dword(pcap, 0) != 0xa1b2c3d4
+            || word(pcap, 4) != 2
+            || word(pcap, 6) != 4
+            || dword(pcap, 20) != 249
+            || !(27..=65536).contains(&dword(pcap, 16))
+        {
+            return Err(INVALID.into());
+        }
+        let snaplen = dword(pcap, 16) as usize;
+        let mut rest = &pcap[24..];
+        let bus = &mut self.bus;
+        let start = &mut self.start;
+        while rest.len() >= 16 {
+            let included = dword(rest, 8) as usize;
+            let original = dword(rest, 12) as usize;
+            if included < 27
+                || included > snaplen
+                || included > original
+                || dword(rest, 4) >= 1_000_000
+            {
+                return Err(INVALID.into());
+            }
+            let time = u64::from(dword(rest, 0)) * 1_000_000 + u64::from(dword(rest, 4));
+            let order = self.order;
+            self.order = self.order.wrapping_add(1);
+            let Some(raw) = rest[16..].get(..included) else {
+                break;
+            };
+            rest = &rest[16 + included..];
+            if word(raw, 19) != address {
+                continue;
+            }
+            if bus
+                .replace(word(raw, 17))
+                .is_some_and(|n| n != word(raw, 17))
+            {
+                return Err(INVALID.into());
+            }
+            start.get_or_insert(time);
+            if decoder.packets.len() < limit {
+                // A shortened packet must never be combined with a later completion.
+                // dataLength is checked against the captured bytes once more below.
+                if original != included {
+                    decoder
+                        .pending
+                        .remove(&u64::from_le_bytes(raw[2..10].try_into().unwrap()));
+                } else {
+                    decoder.transfer(raw, time, order, allowed);
+                }
+            }
+        }
+
+        // OUT traffic uses submission time, even if it completed after the
+        // corresponding reply. IN traffic uses the time the data was received.
+        let consumed = pcap.len() - rest.len();
+        pcap.drain(24..consumed);
+        decoder
+            .packets
+            .sort_unstable_by_key(|(d, _, _)| (d.time, d.order));
+        let base = start.unwrap_or_default();
+        Ok(decoder
+            .packets
+            .drain(..)
+            .map(|(data, report, incoming)| {
+                let mut bytes = Vec::with_capacity(usize::from(report.length));
+                if report.id == 0 {
+                    bytes.push(0);
+                }
+                bytes.extend_from_slice(&data.bytes);
+                Packet {
+                    ms: (data.time.saturating_sub(base) / 1000).min(u64::from(u32::MAX)) as u32,
+                    kind: report.kind,
+                    incoming,
+                    bytes,
+                }
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -565,6 +609,70 @@ mod tests {
                 }]
             );
         }
+    }
+
+    #[test]
+    fn short_vendor_transfers_are_visible_but_never_fabricated() {
+        let permit = Permit {
+            kind: "input",
+            id: 0,
+            length: 33,
+        };
+        let mut buf = trace([
+            record(1, 0x81, true, None, &[2, 65]),
+            record(2, 0x81, true, None, &[]),
+        ]);
+        assert!(parse(&buf, 7, &CONFIG, 3, &[permit]).unwrap().is_empty());
+        let mut stream = Stream::live(&CONFIG, 3).unwrap();
+        let rows = stream.consume(&mut buf, 7, &[permit], 100).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].bytes, [0, 2, 65]);
+    }
+    #[test]
+    fn stream_keeps_pending_transfers_across_ticks_and_long_sessions() {
+        let input = Permit {
+            kind: "input",
+            id: 0,
+            length: 3,
+        };
+        let output = Permit {
+            kind: "output",
+            ..input
+        };
+        let records = trace(
+            [
+                record(
+                    7,
+                    0,
+                    false,
+                    Some(0),
+                    &[0x21, 9, 0, 2, 3, 0, 2, 0, 0x11, 0x23],
+                ),
+                record(7, 0, true, Some(3), &[]),
+            ]
+            .into_iter()
+            .chain((0..300).map(|i| record(20 + i, 0x81, true, None, &[0x15, 88]))),
+        );
+        let mut stream = Stream::new(&CONFIG, 3).unwrap();
+        let mut buf = vec![];
+        let mut all = vec![];
+        for bytes in records.chunks(31) {
+            buf.extend_from_slice(bytes);
+            all.extend(
+                stream
+                    .consume(&mut buf, 7, &[input, output], usize::MAX)
+                    .unwrap(),
+            );
+            assert!(buf.len() < 100);
+        }
+        assert_eq!(all.len(), 301);
+        assert_eq!(buf.len(), 24);
+        assert!(!all[0].incoming);
+        assert!(
+            all[1..]
+                .iter()
+                .all(|p| p.incoming && p.bytes == [0, 21, 88])
+        );
     }
 
     #[test]

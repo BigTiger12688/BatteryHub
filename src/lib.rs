@@ -112,6 +112,8 @@ pub struct Device {
     pub library_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_base: Option<(String, Option<DeviceIcon>)>,
+    #[serde(skip)]
+    pub library_grace_base: Option<u32>,
     /// Receiver replied but cannot distinguish sleeping from powered off.
     #[serde(skip)]
     pub radio_silent: bool,
@@ -155,6 +157,7 @@ impl Default for Device {
             usb_id: None,
             library_id: None,
             library_base: None,
+            library_grace_base: None,
             radio_silent: false,
             sleep_hold_until: None,
             connected: true,

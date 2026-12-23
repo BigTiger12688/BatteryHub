@@ -25,14 +25,9 @@ fn is_keyboard(pid: u16) -> bool {
 }
 
 fn keyboard_tid(pid: u16) -> Option<u8> {
-    match pid {
-        0x025c | 0x0271 | 0x0290 | 0x0296 | 0x02ba | 0x02c9 | 0x02d2 | 0x02d5 => Some(0x9f),
-        0x0258 | 0x0292 | 0x0298 | 0x02b9 | 0x02cd | 0x02d4 | 0x02d7 => Some(0x1f),
-        0x025a => Some(0x3f),
-        _ => None,
-    }
+    let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
+    (config.transactions.len() == 1 && is_keyboard(pid)).then(|| config.transactions[0])
 }
-
 fn headset(pid: u16) -> Option<&'static str> {
     match pid {
         0x051c => Some("Razer Nari"),
@@ -253,16 +248,17 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 fn peripheral(d: &HidDevice, info: &DeviceInfo) -> Option<Device> {
     let pid = info.product_id();
     let keyboard = keyboard_tid(pid);
-    let tids: &[u8] = match &keyboard {
-        Some(tid) => std::slice::from_ref(tid),
-        None => &[0x1f, 0x3f, 0xff, 0x08, 0x9f],
-    };
-    for &tid in tids {
+    let config = crate::hid::engine::config(&format!("1532:{pid:04X}"));
+    let max = u16::from(config.raw_max?);
+    for &tid in &config.transactions {
         let Some(Reply::Value(raw)) = get::<91>(d, tid, 0x80) else {
             continue;
         };
-        let charging = get::<91>(d, tid, 0x84) == Some(Reply::Value(1));
-        let percent = ((u16::from(raw) * 100 + 127) / 255) as u8;
+        if u16::from(raw) > max {
+            continue;
+        }
+        let charging = get::<91>(d, tid, 0x84) == Some(Reply::Value(config.charging_value?));
+        let percent = ((u16::from(raw) * 100 + max / 2) / max) as u8;
         let name = product(info, "Razer device");
         let name = [
             " HyperSpeed Dongle",

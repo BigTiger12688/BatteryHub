@@ -538,7 +538,7 @@ impl Tracker {
             }
             return;
         }
-        let profile = calibration::lookup(d.input_id);
+        let profile = crate::hid::models::device_power(d);
         let key = &d.key;
         let state = self.sessions.entry(key.clone()).or_default();
         if state.profile.as_ref().is_some_and(|old| **old != *profile) {

@@ -269,6 +269,9 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["live"] = d.live().into();
             row["holding"] = d.holding().into();
             row["asleep"] = (d.asleep && !d.holding()).into();
+            if let Some((v, p)) = d.usb_id.or(d.input_id) {
+                row["captureProduct"] = json!(format!("{v:04X}:{p:04X}"));
+            }
             row["canCapture"] =
                 (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
@@ -509,27 +512,62 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
-    if name == "deviceCapture" {
-        let pair = {
-            let rt = app.state::<Runtime>();
-            let m = rt.guard();
-            let key = data["key"].as_str().ok_or("请选择设备")?;
-            if window.label() != "main" || m.demo {
-                return Err("USBPcap 不可用".into());
-            }
-            m.devices
-                .iter()
-                .find(|d| {
-                    d.key == key && d.connected && batteryhub::hid::custom::native::visible(d)
-                })
-                .and_then(|d| d.usb_id.or(d.input_id))
-                .ok_or("未找到设备")?
-        };
+    if name == "deviceStop" && window.label() == "main" {
+        batteryhub::hid::custom::finish_detail_capture();
+        return Ok(Value::Null);
+    }
+    if matches!(
+        name.as_str(),
+        "deviceCapture" | "deviceReports" | "deviceTargets" | "deviceSend"
+    ) {
+        if window.label() != "main" || app.state::<Runtime>().guard().demo {
+            return Err("USBPcap 不可用".into());
+        }
+        if name == "deviceTargets" {
+            return background(batteryhub::hid::custom::device_targets).await;
+        }
+        let key = data["key"].as_str().ok_or("请选择设备")?.to_string();
+        if name == "deviceReports" {
+            return background(move || {
+                batteryhub::hid::custom::device_reports(batteryhub::hid::custom::resolve_device(
+                    &key,
+                )?)
+            })
+            .await;
+        }
+        if name == "deviceSend" {
+            return background(move || {
+                batteryhub::hid::custom::device_send(
+                    batteryhub::hid::custom::resolve_device(&key)?,
+                    &key,
+                    data["send"].clone(),
+                )
+            })
+            .await;
+        }
         let ms = data["ms"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("USB 采集参数无效。")?;
-        return background(move || batteryhub::hid::custom::capture_device(pair, ms)).await;
+        let session = data["session"]
+            .as_str()
+            .ok_or("USB 采集参数无效。")?
+            .to_owned();
+        return background(move || {
+            batteryhub::hid::custom::capture_device(
+                batteryhub::hid::custom::resolve_device(&key)?,
+                ms,
+                |progress| {
+                    window
+                        .emit(
+                            "usb-detail",
+                            serde_json::json!({"session":session,"progress":progress}),
+                        )
+                        .map_err(|e| e.to_string())
+                },
+            )
+        })
+        .await;
     }
     if name == "usbpcapStatus" {
         if window.label() != "main"

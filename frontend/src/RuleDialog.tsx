@@ -1,10 +1,280 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { call } from "./model"
 import { localizeMessage, t } from "./i18n"
 import { Feedback } from "./Feedback"
 import { IconPicker } from "./ProfileEditor"
+import { RuleChoice } from "./RuleChoice"
+type Test = number[]
+type Frame = {
+  length: number
+  percent: number
+  mask: number
+  label?: string
+  voltage?: number[]
+  when: Test[]
+  charging: Test[]
+  online: Test[]
+  muted: Test[]
+  invertLast?: boolean
+}
+type Template = { collection: string; request: number[]; frames: Frame[] }
+type Settings = {
+  reports: string[]
+  transactions: number[]
+  graceSec: number | null
+  sampleSeconds: number | null
+  stepPercent: number | null
+  chargeSignal: boolean | null
+  intervalSec: number | null
+  timeoutMs: number | null
+  rawMax: number | null
+  chargingValue: number | null
+}
+type FileRule = { config: Settings; templates: Record<string, Template>; source: unknown }
+const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
+function Numeric({
+  label,
+  value,
+  change,
+  min = 0,
+  max = 255,
+  optional = false,
+}: {
+  label: string
+  value: number | null
+  change: (v: number) => void
+  min?: number
+  max?: number
+  optional?: boolean
+}) {
+  return (
+    <label className="flex min-w-0 flex-col justify-end gap-1 text-xs text-muted wrap-anywhere">
+      {label}
+      <Input
+        dir="ltr"
+        className="text-foreground tabular-nums w-full min-w-0"
+        type="number"
+        value={value == null || Number.isNaN(value) ? "" : value}
+        min={min}
+        max={max}
+        step={1}
+        required={!optional}
+        placeholder={optional ? "—" : undefined}
+        onChange={(e) => change(e.target.value === "" ? Number.NaN : Number(e.target.value))}
+      />
+    </label>
+  )
+}
+function Conditions({
+  name,
+  tests,
+  length,
+  change,
+  invert,
+}: {
+  name: string
+  tests: Test[]
+  length: number
+  change: (v: Test[]) => void
+  invert?: boolean
+}) {
+  return (
+    <details className="rounded-xl bg-surface p-3">
+      <summary className="cursor-pointer text-sm font-medium">
+        {name} · {tests.length}
+      </summary>
+      {tests.map((test, i) => {
+        const values = [test[0], test[1], test[2] ?? test[1], test[3] ?? 255]
+        return (
+          <div key={i} className="flex items-end gap-1 mt-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
+              {values.map((v, j) => (
+                <Numeric
+                  key={j}
+                  label={
+                    [t("字节位置"), t("最小值"), t("最大值"), t("掩码")][j] +
+                    (invert && i === tests.length - 1 && j === 1 ? " ≠" : "")
+                  }
+                  value={v}
+                  max={j ? 255 : length - 1}
+                  min={j === 3 ? 1 : 0}
+                  change={(n) => {
+                    values[j] = n
+                    change(tests.map((t, k) => (k === i ? values : t)))
+                  }}
+                />
+              ))}
+            </div>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label={t("删除")}
+              isDisabled={invert || (name === t("匹配条件") && tests.length === 1)}
+              onPress={() => change(tests.filter((_, k) => k !== i))}
+            >
+              −
+            </Button>
+          </div>
+        )
+      })}
+      {!invert && (
+        <Button
+          className="mt-2"
+          size="sm"
+          variant="secondary"
+          isDisabled={tests.length >= 32}
+          onPress={() => change([...tests, [0, 1]])}
+        >
+          + {name}
+        </Button>
+      )}
+    </details>
+  )
+}
+function Parameters({ file, change }: { file: FileRule; change: (next: FileRule) => void }) {
+  const c = file.config
+  const set = (patch: Partial<Settings>) => change({ ...file, config: { ...c, ...patch } })
+  const names = Object.keys(file.templates)
+  const number = (key: keyof Settings, label: string, min: number, max: number, optional = true) => (
+    <Numeric
+      label={label}
+      value={c[key] as number | null}
+      min={min}
+      max={max}
+      optional={optional}
+      change={(v) => set({ [key]: Number.isNaN(v) ? null : v })}
+    />
+  )
+  return (
+    <>
+      <div className="flex flex-col gap-3 rounded-2xl bg-surface-secondary p-4">
+        <strong className="text-sm">{t("电量参数")}</strong>
+        <div className="grid grid-cols-2 gap-3">
+          {number("sampleSeconds", t("采样间隔") + " (s)", 1, 1799)}
+          {number("stepPercent", t("电量步长") + " (%)", 1, 50)}
+          {number("graceSec", t("缓存时长") + " (s)", 0, 86400)}
+          <div className="min-w-0 flex flex-col justify-end gap-1">
+            <span className="text-xs text-muted">{t("解析充电状态")}</span>
+            <RuleChoice
+              label={t("解析充电状态")}
+              value={c.chargeSignal == null ? "auto" : String(c.chargeSignal)}
+              options={[
+                ["auto", t("自动学习")],
+                ["true", t("已启用")],
+                ["false", t("已停用")],
+              ]}
+              change={(v) => set({ chargeSignal: v === "auto" ? null : v === "true" })}
+            />
+          </div>
+          {c.intervalSec != null && number("intervalSec", t("读取间隔（秒）"), 1, 3600, false)}
+          {names.some((k) => !["Slots", "Push", "Core"].includes(k)) &&
+            number("timeoutMs", t("响应超时") + " (ms)", 50, 5000)}
+          {c.rawMax != null && number("rawMax", t("原始电量") + " · " + t("最大值"), 1, 255, false)}
+          {c.chargingValue != null && number("chargingValue", t("充电中"), 0, 255, false)}
+        </div>
+        <p className="text-xs text-muted leading-5">
+          {t("采样间隔和步长用于辅助学习。缓存时长决定读取失败后保留上次电量的时间。")}
+        </p>
+        {c.transactions.length > 0 && (
+          <div dir="ltr" className="text-xs text-muted">
+            HID · TID {c.transactions.map(hex).join(" → ")}
+          </div>
+        )}
+      </div>
+      {names.map((key) => {
+        const w = file.templates[key]
+        function update(i: number, patch: Partial<Frame>) {
+          change({
+            ...file,
+            templates: {
+              ...file.templates,
+              [key]: { ...w, frames: w.frames.map((v, k) => (k === i ? { ...v, ...patch } : v)) },
+            },
+          })
+        }
+        return (
+          <section key={key} className="bg-surface-secondary p-4 flex flex-col gap-3 rounded-2xl">
+            <div className="flex flex-wrap justify-between gap-2">
+              <strong className="text-sm">
+                {t("电量报告")} · {key}
+              </strong>
+              <span dir="ltr" className="text-xs text-muted">
+                {w.collection}
+              </span>
+            </div>
+            {!!w.request.length && (
+              <code dir="ltr" className="text-xs wrap-anywhere select-text max-h-20 overflow-y-auto">
+                {w.request.map(hex).join(" ")}
+              </code>
+            )}
+            {w.frames.map((frame, i) => (
+              <div key={i} className="flex flex-col gap-3 border-t border-separator pt-3">
+                {frame.label != null ? (
+                  <TextField
+                    value={frame.label}
+                    onChange={(label) => update(i, { label })}
+                    isRequired
+                    maxLength={40}
+                  >
+                    <Label>{t("部件名称")}</Label>
+                    <Input />
+                  </TextField>
+                ) : (
+                  <span dir="ltr" className="text-xs font-medium">
+                    #{i + 1} · {frame.length} B
+                  </span>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <Numeric
+                    label={t("电量位置")}
+                    value={frame.percent}
+                    max={frame.length - 1}
+                    change={(percent) => update(i, { percent })}
+                  />
+                  <Numeric
+                    label={t("电量掩码")}
+                    value={frame.mask}
+                    min={1}
+                    change={(mask) => update(i, { mask })}
+                  />
+                  {frame.voltage?.map((v, j) => (
+                    <Numeric
+                      key={j}
+                      label={"mV · " + (j ? "LSB" : "MSB")}
+                      value={v}
+                      max={frame.length - 1}
+                      change={(n) => update(i, { voltage: frame.voltage!.map((p, k) => (k === j ? n : p)) })}
+                    />
+                  ))}
+                </div>
+                {(["when", "charging", "online", "muted"] as const).map((prop, index) => {
+                  if (!frame[prop] || (index > 1 && frame.label == null) || (prop === "when" && key === "Core"))
+                    return null
+                  return (
+                    <Conditions
+                      key={prop}
+                      name={[t("匹配条件"), t("充电中"), t("已连接"), t("已静音")][index]}
+                      tests={frame[prop]}
+                      length={frame.length}
+                      invert={prop === "charging" && frame.invertLast}
+                      change={(v) => update(i, { [prop]: v })}
+                    />
+                  )
+                })}
+              </div>
+            ))}
+          </section>
+        )
+      })}
+    </>
+  )
+}
 export type NativeRule = {
+  defaultIcon?: string
+  formats?: number
+  imported?: FileRule
   id: string
   name: string
   engine: string
@@ -21,12 +291,38 @@ const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles",
 export function RuleDialog({ rule, close, done }: { rule: NativeRule; close: () => void; done: () => void }) {
   const [name, setName] = useState(rule.name)
   const [icon, setIcon] = useState(rule.icon ?? undefined)
+  const [params, setParams] = useState<FileRule>()
+  useEffect(() => {
+    let active = true
+    void profiles<{ json: string }>("ruleFile", { rule: rule.id })
+      .then((result) => {
+        if (!active) return
+        const base = JSON.parse(result.json) as FileRule
+        const imported = rule.imported
+        setParams(
+          imported?.config
+            ? { ...base, ...imported, templates: { ...base.templates, ...imported.templates } }
+            : base,
+        )
+      })
+      .catch((e) => tell(localizeMessage(e)))
+    return () => {
+      active = false
+    }
+  }, [rule])
   const [busy, setBusy] = useState(false)
   const [error, tell] = useState("")
   async function submit(action: string) {
     setBusy(true)
     try {
-      const file = { batteryhubRule: 1, id: rule.id, engine: rule.engine, name: name.trim(), icon: icon ?? null }
+      const file = {
+        ...params,
+        batteryhubRule: 1,
+        id: rule.id,
+        engine: rule.engine,
+        name: name.trim(),
+        icon: icon ?? null,
+      }
       await profiles(action, { rule: rule.id, file })
       done()
     } catch (e) {
@@ -43,22 +339,31 @@ export function RuleDialog({ rule, close, done }: { rule: NativeRule; close: () 
       }}
     >
       <Modal.Container scroll="inside">
-        <Modal.Dialog className="sm:max-w-[510px]">
+        <Modal.Dialog className="sm:max-w-[620px]">
           <Modal.Header>
             <Modal.Heading>
               {t("编辑")} · {t("设备库规则")}
             </Modal.Heading>
           </Modal.Header>
-          <Modal.Body className="flex flex-col gap-4">
-            <p dir="ltr" className="text-sm text-muted wrap-anywhere">
-              {rule.product} · {rule.engine}
-            </p>
-            <TextField value={name} onChange={setName} isDisabled={busy} maxLength={96}>
-              <Label>{t("设备名称")}</Label>
-              <Input />
-            </TextField>
-            <IconPicker value={icon} kind="other" change={setIcon} disabled={busy} />
-            <p className="text-xs leading-5 text-muted">{t("此规则使用内置协议，修改仅在本机生效。")}</p>
+          <Modal.Body>
+            <form
+              id="library-rule-form"
+              className="flex flex-col gap-4"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (params && !busy && name.trim()) void submit("ruleEdit")
+              }}
+            >
+              <p dir="ltr" className="text-sm text-muted wrap-anywhere">
+                {rule.product} · {rule.engine}
+              </p>
+              <TextField value={name} onChange={setName} isDisabled={busy} maxLength={96}>
+                <Label>{t("设备名称")}</Label>
+                <Input />
+              </TextField>
+              <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
+              {params && <Parameters file={params} change={setParams} />}
+            </form>
             <Feedback message={error} />
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
@@ -75,7 +380,7 @@ export function RuleDialog({ rule, close, done }: { rule: NativeRule; close: () 
             <Button variant="secondary" isDisabled={busy} onPress={close}>
               {t("取消")}
             </Button>
-            <Button isDisabled={busy || !name.trim()} onPress={() => void submit("ruleEdit")}>
+            <Button type="submit" form="library-rule-form" isDisabled={busy || !params || !name.trim()}>
               {t("保存")}
             </Button>
           </Modal.Footer>

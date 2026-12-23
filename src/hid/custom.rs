@@ -18,7 +18,10 @@ use std::{
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
 mod assistant;
 pub(crate) use assistant::capture::{CaptureBinding, USB_MAX_MS, UsbProgress, captured_test};
-pub use assistant::capture::{capture_device, usb_status};
+pub use assistant::capture::{
+    capture_device, device_reports, device_send, device_targets, finish_detail_capture,
+    resolve_device, usb_status,
+};
 mod catalog;
 pub(crate) mod flow;
 mod lab;
@@ -877,8 +880,17 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant, background: bool) 
 }
 
 pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration {
-    let seconds =
-        override_for(driver).map_or(u32::from(driver.interval_sec), |rule| rule.0.interval_sec);
+    let seconds = override_for(driver).map_or_else(
+        || {
+            let key = super::engine::key(driver.product);
+            u32::from(
+                super::engine::config(&key)
+                    .interval_sec
+                    .unwrap_or(driver.interval_sec),
+            )
+        },
+        |rule| rule.0.interval_sec,
+    );
     Duration::from_secs(seconds.into())
 }
 

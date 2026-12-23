@@ -2,7 +2,7 @@
 //! transport arbitration and sleep handling). No second polling loop.
 use super::{Reading, mice::Protocol, vgn::Family};
 use crate::battery::calibration::Profile;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{Arc, LazyLock, RwLock},
@@ -11,7 +11,7 @@ use std::{
 type Pair = (u16, u16);
 type Index = BTreeMap<Pair, Arc<Binding>>;
 pub(super) type Curves = BTreeMap<String, [u16; 21]>;
-pub(super) type Protocols = BTreeMap<Family, Wire>;
+pub(super) type Protocols = BTreeMap<String, Wire>;
 
 fn pair(s: &str) -> Option<Pair> {
     let (a, b) = s.split_once(':')?;
@@ -25,7 +25,7 @@ fn hex_pair<'de, D: Deserializer<'de>>(d: D) -> Result<Pair, D::Error> {
     pair(&String::deserialize(d)?).ok_or_else(|| serde::de::Error::custom("expected XXXX:XXXX"))
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub(super) enum Driver {
     Vgn {
@@ -34,7 +34,7 @@ pub(super) enum Driver {
     },
     Mouse {
         protocol: Protocol,
-        #[serde(deserialize_with = "hex_pair")]
+        #[serde(deserialize_with = "hex_pair", serialize_with = "pair_text")]
         canonical: Pair,
         wired: bool,
     },
@@ -52,6 +52,9 @@ pub(super) enum Driver {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
+    #[serde(default)]
+    pub config: super::engine::Config,
+    pub shared: Option<String>,
     pub product: String,
     pub name: String,
     pub driver: Driver,
@@ -95,25 +98,108 @@ impl Binding {
     }
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+fn pair_text<S: serde::Serializer>(pair: &Pair, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&super::engine::key(*pair))
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Wire {
-    #[serde(deserialize_with = "hex_pair")]
+    #[serde(deserialize_with = "hex_pair", serialize_with = "pair_text")]
     pub collection: Pair,
     pub request: Vec<u8>,
-    frames: Vec<Frame>,
+    pub frames: Vec<Frame>,
 }
-#[derive(Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-struct Frame {
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Frame {
     length: u8,
-    percent: u8,
+    pub percent: u8,
     mask: u8,
     when: Vec<Test>,
     charging: Vec<Test>,
+    #[serde(default)]
+    online: Vec<Test>,
+    #[serde(default)]
+    muted: Vec<Test>,
+    pub label: Option<String>,
+    #[serde(default)]
+    exact: bool,
+    #[serde(default)]
+    trailing_sum: bool,
+    #[serde(default)]
+    invert_last: bool,
+    sum: Option<u8>,
+    nonzero: Option<u8>,
+    voltage: Option<[u8; 2]>,
+    millivolts: Option<[u16; 2]>,
+}
+impl Frame {
+    pub fn online(&self, r: &[u8]) -> bool {
+        self.online.iter().all(|t| t.matches(r))
+    }
+    pub fn muted(&self, r: &[u8]) -> bool {
+        !self.muted.is_empty() && self.muted.iter().all(|t| t.matches(r))
+    }
+    fn valid(&self) -> bool {
+        let n = self.length;
+        n > 0
+            && self.percent < n
+            && self.mask != 0
+            && !self.when.is_empty()
+            && self.nonzero.is_none_or(|i| i < n)
+            && self.voltage.is_none_or(|[h, l]| h < n && l < n && h != l)
+            && self
+                .millivolts
+                .is_none_or(|[a, b]| a < b && self.voltage.is_some())
+            && self.label.as_ref().is_none_or(|v| {
+                !v.trim().is_empty() && v.chars().count() <= 40 && !v.chars().any(char::is_control)
+            })
+            && [&self.when, &self.charging, &self.online, &self.muted]
+                .iter()
+                .all(|a| {
+                    a.len() <= 32
+                        && a.iter().all(|t| match *t {
+                            Test::Equal(i, _) => i < n,
+                            Test::Range(i, a, b) => i < n && a <= b,
+                            Test::Mask(i, a, b, m) => i < n && a <= b && m != 0,
+                        })
+                })
+    }
+    pub fn decode(&self, r: &[u8]) -> Option<Reading> {
+        let n = self.length as usize;
+        let bytes = r.get(..n)?;
+        let sum = |b: &[u8]| b.iter().copied().fold(0u8, u8::wrapping_add);
+        if self.exact && r.len() != n
+            || !self.when.iter().all(|t| t.matches(r))
+            || self
+                .nonzero
+                .is_some_and(|i| r[i as usize..].iter().all(|b| *b == 0))
+            || self.sum.is_some_and(|v| sum(bytes) != v)
+            || self.trailing_sum && sum(&bytes[..n - 1]) != bytes[n - 1]
+        {
+            return None;
+        }
+        self.fields(r)
+    }
+    pub fn fields(&self, r: &[u8]) -> Option<Reading> {
+        let charging =
+            !self.charging.is_empty()
+                && self.charging.iter().enumerate().all(|(i, t)| {
+                    t.matches(r) != (self.invert_last && i + 1 == self.charging.len())
+                });
+        let mut value = Reading::new(*r.get(self.percent as usize)? & self.mask, charging)?;
+        if let Some([h, l]) = self.voltage {
+            let mv = u16::from_be_bytes([*r.get(h as usize)?, *r.get(l as usize)?]);
+            if mv != 0 && self.millivolts.is_some_and(|[a, b]| !(a..=b).contains(&mv)) {
+                return None;
+            }
+            value = value.voltage(mv);
+        }
+        Some(value)
+    }
 }
 /// [offset, value], [offset, min, max], or [offset, min, max, mask].
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 enum Test {
     Equal(u8, u8),
@@ -132,15 +218,25 @@ impl Test {
     }
 }
 impl Wire {
+    pub fn compatible(&self, base: &Self) -> bool {
+        self.request == base.request && self.same_layout(base)
+    }
+    fn same_layout(&self, base: &Self) -> bool {
+        self.collection == base.collection
+            && self.request.len() == base.request.len()
+            && self.request.first() == base.request.first()
+            && self.frames.len() == base.frames.len()
+            && self
+                .frames
+                .iter()
+                .zip(&base.frames)
+                .all(|(f, b)| f.valid() && f.label.is_some() == b.label.is_some())
+    }
     pub fn decode(&self, r: &[u8]) -> Option<Reading> {
-        let f = self
-            .frames
+        self.frames
             .iter()
-            .find(|f| r.len() >= usize::from(f.length) && f.when.iter().all(|t| t.matches(r)))?;
-        Reading::new(
-            *r.get(f.percent as usize)? & f.mask,
-            !f.charging.is_empty() && f.charging.iter().all(|t| t.matches(r)),
-        )
+            .find(|f| r.len() >= usize::from(f.length) && f.when.iter().all(|t| t.matches(r)))?
+            .decode(r)
     }
 }
 
@@ -175,10 +271,24 @@ static BASE: LazyLock<(Index, Protocols, Curves)> = LazyLock::new(|| {
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
 pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
-    Some(lookup(v, p)?.power.clone())
+    lookup(v, p).map(|b| b.power.clone())
 }
-pub(super) fn wire(f: Family) -> &'static Wire {
-    &BASE.1[&f]
+pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
+    let mut profile = crate::battery::calibration::lookup(d.input_id);
+    if let Some(id) = super::custom::native::rule_id(d) {
+        let cfg = super::engine::config(id);
+        if cfg.step_percent.is_some() || cfg.sample_seconds.is_some() || cfg.charge_signal.is_some()
+        {
+            let p = Arc::make_mut(&mut profile);
+            p.step_percent = cfg.step_percent.or(p.step_percent);
+            p.sample_seconds = cfg.sample_seconds.or(p.sample_seconds);
+            p.charge_signal = cfg.charge_signal.or(p.charge_signal);
+        }
+    }
+    profile
+}
+pub(super) fn wire(f: Family) -> Wire {
+    super::engine::snapshot().protocols[&f.template()].clone()
 }
 pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
     EXTRA
@@ -211,13 +321,16 @@ pub(super) fn validate(
                 || c[20] > 20000
                 || !c.windows(2).all(|w| w[0] < w[1])
         })
-        || !BASE.2.iter().all(|(k, c)| curves.get(k) == Some(c))
-        || *protocols != BASE.1
-        || !BASE.0.iter().all(|(p, b)| {
-            index
-                .get(p)
-                .is_some_and(|n| n.driver == b.driver && n.name == b.name)
-        })
+        || !BASE.2.keys().all(|k| curves.contains_key(k))
+        || protocols.len() != BASE.1.len()
+        || !BASE
+            .1
+            .iter()
+            .all(|(k, w)| protocols.get(k).is_some_and(|p| p.same_layout(w)))
+        || !BASE
+            .0
+            .iter()
+            .all(|(p, b)| index.get(p).is_some_and(|n| n.driver == b.driver))
     {
         return Err("设备库不得删除或覆盖随应用提供的协议与设备".into());
     }

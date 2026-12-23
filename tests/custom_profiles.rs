@@ -143,10 +143,34 @@ fn personal_profile_roundtrip() {
         ..Default::default()
     };
     use batteryhub::hid::custom::native;
+    let export = |id: &str| -> Value {
+        let v = command("ruleFile", json!({"rule":id})).unwrap();
+        serde_json::from_str(v["json"].as_str().unwrap()).unwrap()
+    };
+    let id = "3434:D030";
+    if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
+        let mut r = export(id);
+        r["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
+        r["config"]["graceSec"] = json!(77);
+        let update = json!({"rule":id,"file":r});
+        command("rulePreview", update.clone()).unwrap();
+        assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
+        command("ruleEdit", update).unwrap();
+    } else {
+        assert_eq!(export(id)["config"]["graceSec"], 77);
+        assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 5);
+        assert_eq!(
+            export("3434:D031")["templates"]["QMK"]["frames"][0]["percent"],
+            1
+        );
+        command("ruleReset", json!({"rule":id})).unwrap();
+        assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
+    }
     let target = json!({"rule":"xinput"});
     if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
         let file = command("ruleFile", target.clone()).unwrap();
         let mut rule: Value = serde_json::from_str(file["json"].as_str().unwrap()).unwrap();
+        rule["config"]["graceSec"] = json!(88);
         rule["name"] = "Game night".into();
         rule["icon"] = "gamepad".into();
         let update = json!({"rule":"xinput","file":rule});
@@ -172,10 +196,12 @@ fn personal_profile_roundtrip() {
         assert!(native::visible(&d));
         native::apply(&mut d);
         assert_eq!(d.name, "Game night");
+        assert_eq!(d.grace_sec, 88);
         command("ruleReset", target).unwrap();
         native::apply(&mut d);
         assert_eq!(d.name, "Controller");
         assert_eq!(d.icon, None);
+        assert_eq!(d.grace_sec, 0);
     }
     if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
         for kind in ["earbuds", "dual-mic"] {

@@ -6,6 +6,7 @@ mod boards;
 mod controllers;
 pub mod custom;
 mod dareu;
+mod engine;
 mod events;
 mod gaming;
 mod headsets;
@@ -222,7 +223,10 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     // and the signed model catalog on their existing layout-aware predicates.
     let engine = custom::native::engine((vid, pid));
     let routes = |name: &str, predicate: fn(u16, u16) -> bool| {
-        engine.is_none_or(|key| key.split('+').any(|e| e == name)) && predicate(vid, pid)
+        engine
+            .as_deref()
+            .is_none_or(|key| key.split('+').any(|e| e == name))
+            && predicate(vid, pid)
     };
     if routes("Controller", controllers::matched) {
         return controllers::poll(api, info, usage);
