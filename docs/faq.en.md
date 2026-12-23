@@ -2,6 +2,30 @@
 
 <p align="center"><a href="faq.md">简体中文</a> · <strong>English</strong> · <a href="faq.zh-TW.md">繁體中文</a>　|　<a href="https://bigtiger12688.github.io/BatteryHub/faq.html">🌐 Online docs</a></p>
 
+### Why does the battery level differ from the manufacturer’s app?
+
+**The manufacturer’s app may also adjust the reported level.** We once saw three readings at the same time for one Dragonfly F2 Master+ mouse. VGN HUB showed 73% on the web and 74% on the desktop, while BatteryHub showed 75%. Those numbers alone can’t tell us which was closest to the actual remaining charge.
+
+Some devices report a percentage. Others provide only a few bars or a voltage reading. Manufacturers can apply their own calibration curves and spread a change over several screen updates. Rounding and refresh times can also affect what you see.
+
+**Consider a separate charging replay.** The device reports 95% and “charging” every five seconds, with no voltage data. In the late charging stage of the VGN HUB web code we checked, a timer can advance the display from 95% to 99% by one percentage point per minute. The timer supplies the 96%, 97%, 98% and 99% steps.
+
+**With the same input, BatteryHub still showed 95% after four minutes, matching the device.** BatteryHub learns how often each battery reports and how quickly it charges and drains. It uses those patterns to decide when to double-check a sudden change. Elapsed charging time alone never adds percentage points.
+
+To check your own device, right-click its card and open **Battery analysis → Sample log**. Compare **Raw level**, **Voltage calibration** and **Displayed**. BatteryHub uses a voltage estimate only when it has a matching curve and a valid reading. When comparing apps, check the sample times and connection types too.
+
+### Why does the battery level go up when I’m not charging?
+
+**The estimate can rise without the battery gaining charge.** A mouse may draw more power while you move it, lowering its voltage slightly. When it sits idle, the load drops and the voltage can recover. A device or app that estimates charge from voltage may then revise its reading upward.
+
+In one replay, the device reported 65% and no charging three times. Voltage rose from 3.960 V to 3.980 V and then returned to 3.960 V. The calibration curve for that device gave **65% → 70% → 65%**. The raw level stayed the same and the voltage rose only briefly, so BatteryHub displayed **65%** throughout.
+
+BatteryHub waits for fresh readings to confirm a rebound like this. If higher readings persist, it can revise the estimate upward so one low reading doesn’t keep the display too low. A rise alone never changes the status to “Charging.”
+
+**What if the battery really is low?** A direct low reading takes priority. Even if an earlier voltage estimate was higher, BatteryHub won’t delay a low reading to smooth the graph. [See the replay tests for both examples](https://github.com/BigTiger12688/BatteryHub/blob/main/src/battery/smoothing_tests.rs)
+
+**When should I report a problem?** If the same battery repeatedly makes large jumps during normal use, or reads high when nearly empty, please include the model, connection type, sample log around the change and manufacturer’s readings from the same time. These help us check the raw data, calibration curve and display logic.
+
 ### Why does the device work but not appear in the list?
 
 Clear the dashboard search and choose All. Check Hidden and the ignored devices under Settings → Device detection. Wake the device and press F5. For a USB receiver, unplug it and reconnect it once. See which entry appears in Custom devices. A device that reports only input events may provide no battery interface.

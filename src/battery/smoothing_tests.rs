@@ -15,6 +15,25 @@ fn tick(t: &mut Tracker, time: i64, raw: i32, mv: i32, charging: bool) -> Device
 }
 
 #[test]
+fn faq_replays_constant_charging_and_brief_voltage_recovery() {
+    // Both examples in docs/faq*.md use fresh samples five seconds apart.
+    let mut charging = Tracker::default();
+    for at in (0..=240).step_by(5) {
+        let d = tick(&mut charging, at, 95, 0, true);
+        assert_eq!(d.percent, 95, "at {at}s");
+        assert!(!d.inferred_full);
+    }
+
+    let mut idle = Tracker::default();
+    for (at, mv, estimate) in [(0, 3960, 65), (5, 3980, 70), (10, 3960, 65)] {
+        assert_eq!(tick(&mut idle, at, 65, mv, false).percent, 65);
+        let report = idle.study.report();
+        let samples = report["batteries"][0]["recent"].as_array().unwrap();
+        assert_eq!(samples.last().unwrap()["candidate"], estimate);
+    }
+}
+
+#[test]
 fn boundary_noise_and_source_loss_require_independent_evidence() {
     let mut t = Tracker::default();
     for (at, mv, shown) in [

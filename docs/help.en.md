@@ -227,6 +227,14 @@ If the check fails, visit [GitHub releases](https://github.com/BigTiger12688/Bat
 
 ## Frequently asked questions
 
+### Why does the battery level differ from the manufacturer’s app?
+
+Apps can use different calibration curves and refresh intervals. BatteryHub never adds percentage points based on charging time alone. Right-click the device card and open Battery analysis to compare the raw level, voltage calibration and displayed level.
+
+### Why does the battery level go up when I’m not charging?
+
+A mouse’s voltage can recover at rest, raising the estimated charge. BatteryHub checks subsequent readings before accepting this kind of rise. Open the Sample log to compare readings and charging status before and after the change.
+
 ### Why can I use my mouse or keyboard but see no battery level?
 
 Movement and key presses may use a different interface from battery data. Check the selected device, receiver and connection type. If several devices of the same model are detected, unplug the extra receivers temporarily. If an interface is busy, note the current level, close the manufacturer’s app and retry.

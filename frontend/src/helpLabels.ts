@@ -38,12 +38,17 @@ export const helpLabels: Record<string, string> = {
   "BatteryHub 仓库": "BatteryHub repository",
 }
 
-// The standalone GitHub guides link to the FAQ. Offline we put those questions
-// directly in the final chapter and retain every other reference.
+// Keep the guide's order, replacing short answers with their full FAQ entries.
 function guide(markdown: string, faq: string) {
   const text = markdown.replace(/\r/g, "").replace(/^\[[^\]]+\]\(faq(?:\.[\w-]+)?\.md\)\s*$/m, "")
   const pages = text.split(/^## /m).slice(1)
-  pages[pages.length - 1] += "\n" + faq.replace(/\r/g, "").replace(/^[\s\S]*?(?=^### )/m, "")
+  const [intro, ...short] = pages[pages.length - 1].split(/^### /m)
+  const full = faq.replace(/\r/g, "").split(/^### /m).slice(1)
+  const questions = new Map<string, string>()
+  for (const entry of [...short, ...full]) {
+    questions.set(entry.split("\n", 1)[0].trim(), "### " + entry.trim())
+  }
+  pages[pages.length - 1] = [intro, ...questions.values()].join("\n\n")
   return pages.map((page) => page.trim().split("\n").map((line) => line.trim()).filter(Boolean))
 }
 

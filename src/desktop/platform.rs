@@ -189,6 +189,9 @@ pub(super) fn help_reference(topic: &str) -> io::Result<()> {
         "faq.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.md",
         "faq.zh-TW.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.zh-TW.md",
         "faq.en.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/faq.en.md",
+        "https://github.com/BigTiger12688/BatteryHub/blob/main/src/battery/smoothing_tests.rs" => {
+            topic
+        }
         "ai.md" => "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/ai.md",
         "custom-devices.md" => {
             "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/custom-devices.md"
