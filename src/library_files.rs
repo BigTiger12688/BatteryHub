@@ -46,9 +46,9 @@ fn load(dir: &Path, cache: &Path) -> io::Result<Vec<u8>> {
     if !valid(&bytes) {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    if let Some(folder) = cache.parent()
-        && fs::create_dir_all(folder).is_ok()
-    {
+    // Read-only CLI tools and tests must never create a user's application profile.
+    // The monitor creates it when it saves its own settings.
+    if cache.parent().is_some_and(Path::is_dir) {
         use std::io::Write;
         let stage = cache.with_extension(format!("{}.tmp", std::process::id()));
         if let Ok(mut f) = fs::File::create_new(&stage) {
@@ -98,6 +98,9 @@ fn installed_files_and_warm_cache_match_the_binary_index() {
     let start = std::time::Instant::now();
     let one = load(&dir, &cache).unwrap();
     let cold = start.elapsed();
+    let missing = cache.with_extension("absent");
+    assert_eq!(load(&dir, &missing.join("cache.bin")).unwrap(), one);
+    assert!(!missing.exists());
     let start = std::time::Instant::now();
     assert_eq!(
         load(&dir.join("deliberately-unavailable"), &cache).unwrap(),
