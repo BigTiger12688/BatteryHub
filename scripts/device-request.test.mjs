@@ -100,6 +100,10 @@ test("only unambiguous candidates produce applicable numeric patches",()=>{
   for(const [id,layout] of [["342D:BEEF",sonix],["41E4:BEEF",by]]) {
     const patch=candidatePatch(body(id,layout))
     assert.ok(!patch.includes("@someone"))
+    assert.match(patch,/\+\+\+ b\/device-library\/rules\//)
+    const row=JSON.parse(patch.trimEnd().split("\n").slice(3).map(line=>line.slice(1)).join("\n"))
+    assert.equal(row.product??row.id,id)
+    assert.ok(row.templates?.Sonix?.request.length || row.config.flows[0].steps.length)
     execFileSync("git",["apply","--check","-"],{input:patch})
   }
   assert.throws(()=>candidatePatch(body("342D:E479",sonix)))

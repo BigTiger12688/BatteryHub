@@ -183,35 +183,27 @@ function candidate(driver,c) {
 export function candidatePatch(body) {
   const {status,key,drivers}=classify(body)
   if (status!=="pid-add") throw Error("No unique candidate for this request")
-  const id=key.split(":").map(v=>"0x"+v).join(", ")
   const driver=drivers[0]
   const {iface,page,sizes}=parse(body).layouts.find(c=>candidate(driver,c))
+  const path="device-library/rules/"+key.replace(":","-")+".json"
+  // Clone the reviewed transaction, never interpolate issue text into code.
+  const base=driver==="SONiX"?"342D-E479":"41E4-2001"
+  const rule=JSON.parse(readFileSync("device-library/rules/"+base+".json","utf8"))
   if(driver==="SONiX"){
-    const path="device-library/rules/"+key.replace(":","-")+".json"
-    const row=JSON.stringify({driver:{interface:iface,type:"Sonix"},name:"SONiX",product:key,config:{icon:"keyboard"}},null,2).split("\n")
-    return ["--- /dev/null","+++ b/"+path,"@@ -0,0 +1,"+row.length+" @@",...row.map(line=>"+"+line),""].join("\n")
+    rule.product=key
+    rule.driver.interface=iface
+  }else{
+    rule.id=key
+    rule.name="Receiver · "+key
+    const [flow]=rule.config.flows
+    flow.key="hid:"+key
+    flow.name="Wireless keyboard"
+    flow.pages=[page]
+    flow.interface=iface
+    flow.sizes=sizes.map((n,i)=>[i,n,n])
   }
-  const file="src/hid/receivers.rs"
-  const lines=readFileSync(file,"utf8").split(/\r?\n/)
-  const diff=["--- a/"+file,"+++ b/"+file]
-  let added=0
-  function before(anchor,extra) {
-    const at=lines.indexOf(anchor)
-    if (at<3 || at!==lines.lastIndexOf(anchor)) throw Error("Driver changed: check insertion point")
-    const start=at-2
-    diff.push("@@ -"+start+",6 +"+(start+added)+","+(6+extra.length)+" @@",
-      ...lines.slice(at-3,at).map(x=>" "+x),...extra.map(x=>"+"+x),...lines.slice(at,at+3).map(x=>" "+x))
-    added+=extra.length
-  }
-  {
-    before("            | (0x38A6, 1)",["            | ("+id+")"])
-    before("        (0x3554 | 0x41E4, _, (0xFF02 | 0xFF04, 2))",[
-      "        ("+id+", (0x"+page.toString(16).toUpperCase()+", 2))",
-      "            if iface == "+iface+" && (i, o, f) == ("+sizes.join(", ")+") =>",
-      "        {","            by_poll(api, info, key)","        }"
-    ])
-  }
-  return diff.join("\n")+"\n"
+  const row=JSON.stringify(rule,null,2).split("\n")
+  return ["--- /dev/null","+++ b/"+path,"@@ -0,0 +1,"+row.length+" @@",...row.map(line=>"+"+line),""].join("\n")
 }
 export function writeCandidate(body) {
   writeFileSync("candidate.patch",candidatePatch(body),{flag:"wx"})
