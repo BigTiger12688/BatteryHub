@@ -14,7 +14,11 @@ static BUNDLED: OnceLock<Vec<u8>> = OnceLock::new();
 fn root() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().ok_or(io::ErrorKind::NotFound)?;
-    let dir = if matches!(
+    let dir = if dir.ends_with("out")
+        && let Some(profile) = files::cargo_profile(dir)
+    {
+        profile
+    } else if matches!(
         dir.parent()
             .and_then(Path::file_name)
             .and_then(|v| v.to_str()),
@@ -71,6 +75,19 @@ pub fn bundled() -> &'static [u8] {
 }
 pub fn source(root: &Path) -> io::Result<Vec<u8>> {
     files::assemble(root, &files::paths(root)?)
+}
+
+#[test]
+fn cargo_layouts_share_the_profile_resource_directory() {
+    for dir in [
+        "target/debug/build/batteryhub-a/out",
+        "target/debug/build/batteryhub/a/out",
+    ] {
+        assert_eq!(
+            files::cargo_profile(Path::new(dir)),
+            Some(Path::new("target/debug"))
+        );
+    }
 }
 
 #[test]

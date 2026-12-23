@@ -2,6 +2,12 @@
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path};
 
+// Cargo can put both OUT_DIR and test executables under build/<crate>/<hash>/out.
+// Older toolchains use build/<crate>-<hash>/out.
+pub fn cargo_profile(dir: &Path) -> Option<&Path> {
+    dir.ancestors().find(|p| p.ends_with("build"))?.parent()
+}
+
 pub fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }

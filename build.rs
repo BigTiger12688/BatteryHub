@@ -29,7 +29,9 @@ fn prepare_library() -> std::io::Result<()> {
     );
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("library.index"), paths.join("\n"))?;
-    let stage = out.ancestors().nth(3).unwrap().join("device-library");
+    let stage = files::cargo_profile(&out)
+        .expect("Cargo build directory")
+        .join("device-library");
     fs::create_dir_all(stage.join("rules"))?;
     for p in paths {
         let dest = stage.join(&p);
