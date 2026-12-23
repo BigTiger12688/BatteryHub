@@ -97,7 +97,7 @@ groups 中 request 和 reply 是 [记录序号,从零开始的事件索引]。co
 | `diff` | 按报告位置比对最近两次过滤后的候选值，查看哪些读数发生了变化。 |
 | `template` | 按选定部件和已核实的字节位置生成草稿，支持 1 至 8 个任意名称和顺序的部件。跨报告时，`reportIndices` 与 `offsets` 一一对应。 可选的 `fields` 按部件顺序设置格数、状态码、掩码和充电等标志。 |
 | `compose` | 将同一接口各报告中独立确认的候选位置与部件名称一一配对，合并为一条规则。 |
-| `calibration` | 在任务中读取设备校准证据。传入 `profile` 与按时间排列的 `frames` 可离线复算。每帧提供秒级 `time` 与完整报告 `hex`。用 `library` 预览更改后的设备库文件。已监测设备也可执行 `BatteryHub assist calibration offline:VID:PID --json`，将 VID、PID 换成各四位大写十六进制。MCP 使用 `task=offline:VID:PID`。只读本地记录，不访问硬件。共用 ID 可能返回多个电池，按 group 分开核对。 |
+| `calibration` | 在任务中读取设备校准证据。传入 `profile` 与按时间排列的 `frames` 可离线复算。每帧提供秒级 `time` 与完整报告 `hex`。用 `library` 生成可供核对的设备库配置文件。已监测设备也可执行 `BatteryHub assist calibration offline:VID:PID --json`，将 VID、PID 换成各四位大写十六进制。MCP 使用 `task=offline:VID:PID`。只读本地记录，不访问硬件。共用 ID 可能返回多个电池，按 group 分开核对。 |
 | `replay` | 用 `observed=capture` 或 `observed=usb` 回放本次授权记录，检查 `incompleteReasons` 和读数冲突。也可单独传 `frames` 核对最多 8 组样本。 |
 | `cycleLab` | 传 `{}` 取得模拟样本，再传 `{profile}` 评分。不会读写硬件或保存配置。 |
 | `audit` | 检查试读部件、读数类型和在线状态。不能证明字段含义。 |
