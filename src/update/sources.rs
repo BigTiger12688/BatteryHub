@@ -18,7 +18,10 @@ impl Source {
         name: &str,
     ) -> (&'static str, String, bool) {
         match self {
-            Self::R2 => (MIRROR, format!("/{product}/releases/{tag}/{name}"), false),
+            Self::R2 => {
+                let tag = tag.to_ascii_lowercase();
+                (MIRROR, format!("/{product}/releases/{tag}/{name}"), false)
+            }
             Self::GitHub => (
                 "github.com",
                 format!("/{REPO}/releases/download/{tag}/{name}"),
@@ -34,6 +37,7 @@ impl Source {
             "software"
         };
         let (host, path) = match self {
+            Self::R2 if !library => (MIRROR, "/software/current.json".to_owned()),
             Self::R2 => (MIRROR, format!("/{product}/latest.json")),
             Self::GitHub => {
                 let branch = if library {

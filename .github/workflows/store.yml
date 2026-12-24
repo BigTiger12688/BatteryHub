@@ -52,7 +52,7 @@ jobs:
        (github.event.workflow_run.event == 'release' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
-        startsWith(github.event.workflow_run.head_branch, 'v') &&
+        startsWith(github.event.workflow_run.head_branch, 'V') &&
         github.event.workflow_run.path == '.github/workflows/sync-updates.yml'))
     runs-on: windows-2025
     timeout-minutes: 45
@@ -65,7 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_run') {
-            if ($env:TAG -cnotmatch '^v\d+\.\d+\.\d+$') { return }
+            if ($env:TAG -cnotmatch '^[vV]\d+\.\d+\.\d+$') { return }
             $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
             if ($LASTEXITCODE) { throw 'Cannot verify latest release' }
             if ($latest -cne $env:TAG) { return }

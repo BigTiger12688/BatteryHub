@@ -168,7 +168,7 @@ The client can test queries corroborated by current USB traffic. Even repeated c
 
 ### Should I import a profile if my LARK A2 already works?
 
-The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
+The bundled profile monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
 ### Why is a personal rule still active after a library update?
 

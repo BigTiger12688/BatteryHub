@@ -7,8 +7,8 @@ export function downloads(release) {
   const links = {}
   if (release?.draft !== false || release.prerelease !== false || !Array.isArray(release.assets)) return links
   const tag = release.tag_name
-  if (typeof tag !== "string" || !/^v?(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag)) return links
-  const version = tag.replace(/^v/, "")
+  if (typeof tag !== "string" || !/^[vV]?(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(tag)) return links
+  const version = tag.replace(/^[vV]/, "")
   for (const [id, suffix] of Object.entries(packages)) {
     const name = "BatteryHub-" + version + "-windows-x64" + suffix
     const url = "https://github.com/" + repository + "/releases/download/" + tag + "/" + name

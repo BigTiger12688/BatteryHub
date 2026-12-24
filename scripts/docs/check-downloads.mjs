@@ -24,7 +24,7 @@ export function checkDownloads(docs, base, repo) {
   // Synthetic fixtures intentionally use an unrelated tag so that no current
   // application version or release URL needs to be stored in site content.
   const version = [37, 8, 42].join(".")
-  const tag = "v" + version
+  const tag = "V" + version
   const asset = suffix => {
     const name = "BatteryHub-" + version + "-windows-x64" + suffix
     return { name, browser_download_url: repo + "/releases/download/" + tag + "/" + name, size: 512, state: "uploaded" }

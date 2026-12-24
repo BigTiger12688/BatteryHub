@@ -4,7 +4,7 @@
 
 If the **Dashboard** already shows the right battery level, you can skip this guide. **Custom devices** is for USB peripherals and 2.4 GHz receivers that BatteryHub has yet to recognize. Many of these devices exchange information with Windows using HID (Human Interface Device). Each message from the device is called a *report*. Some reports include a battery reading.
 
-Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information, built-in drivers and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
+Plug in the receiver and wake the peripheral. BatteryHub first checks Windows battery information and the local copy of its official device library. **If a match is available, you can use the device without setting up AI or finding someone else's profile.** Otherwise, open **Custom devices** and find your device. Choose the approach that fits what you know.
 
 > [!TIP]
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
@@ -92,7 +92,7 @@ Under **Try sample devices**, choose an example below. Each uses a fixed set of 
 
 1. Select **Earbuds and case → Right charging**. Left is at 84%, Right is charging at 38% and Case is at 71%. The tray uses the lowest valid online level, so it shows 38%.
 2. Expand **Inspect report and profile**, then select **Edit this template**. In **Test report**, change `26` in `01 AA 54 26 47 07 02 00` to `14`. Hexadecimal `14` means decimal 20. The right earbud should change to 20% while the two other readings stay the same. Now change `07` to `05`. The right earbud goes offline, making the case the lowest at 71%.
-3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. The demo decodes locally. For hardware, use the [built-in driver](lark-a2.en.md) or see the [profile with a query](custom-device.lark-a2.json).
+3. Go back to the samples and select **Dual microphones**. Compare **TX2 at 0%** with **All offline**. The first has a live 0% reading. The second has no live reading. The first microphone frame uses a LARK A2 reply and sample device IDs. The demo decodes locally. For hardware, use the [bundled profile](lark-a2.en.md) or see the [profile with a query](custom-device.lark-a2.json).
 
 **Two gamepads with one report ID.** In **Try sample devices → Paired gamepads**, switch between charging, sleep, empty and disconnected. Both synthetic reports have ID `09`. `A1 ?? 01` identifies P1 and `A1 ?? 02` identifies P2. `??` skips the rolling counter. The last byte holds bars (mask `70` hex) and status (`03` hex). The [example profile](custom-device.gamepads.json) uses a short passive Input stream and sends no command. Only incoming prefixes allow wildcards. Use distinct selectors and keep at least one full byte. The receiver must report both slots within the same read window, including an offline status for missing pads.
 
@@ -148,7 +148,7 @@ $body = @{
 
 ## How automatic detection works
 
-BatteryHub uses standard battery readings when Windows provides them. Built-in drivers handle proprietary protocols for supported models. The official device library contains reviewed, read-only decoding rules stored separately from **My rules**. The model, USB device revision, interface, report type, ID and length must all match. If the device is busy, returns an invalid value or exposes duplicate interfaces, BatteryHub leaves the reading unavailable. You can disable individual library rules.
+BatteryHub uses standard battery readings when Windows provides them. Device library profiles define vendor queries and decoding rules. You can edit and reset bundled profiles separately from **My rules**. The model, USB device revision, interface, report type, ID and length must all match. If the device is busy, returns an invalid value or exposes duplicate interfaces, BatteryHub leaves the reading unavailable. You can disable individual library rules.
 
 BatteryHub uses the bundled library until it installs a signed update. A personal rule takes priority over a library rule for the same model. You can run **Auto-detect** again for the same model while the personal rule is paused. To resume automatic monitoring from the library, back up and remove the model’s personal rules.
 
@@ -211,9 +211,9 @@ $profile = Get-Content -LiteralPath '.\custom-device.multi-report.json' -Raw -En
 
 ### Devices that need a vendor query
 
-The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
+The bundled profile monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
-The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. Every three seconds the receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the built-in polling cycle. The `0412` camera receiver is incompatible.
+The [LARK A2 profile](custom-device.lark-a2.json) targets `3547:0411` on `FF90:0001`. Every three seconds the receiver gets a fixed 64-byte `HEART_GET` request starting with `55 AA DD 10 40` and padded with zeros. The reply begins with `55 BB DD 10`. Offsets 7 and 8 indicate presence, 9 and 10 hold TX1 and TX2 levels, and 22 holds mute and charging flags. The enabled profile shares the library rule’s polling cycle. The `0412` camera receiver is incompatible.
 
 Try this profile without hardware. Download the JSON above into the folder containing `BatteryHub.exe`. Replay the four replies from the built-in dual microphone example. Expect `isolated` to be true and `levels` to show `96, 18, 0, -1`. The third frame contains an online empty battery. Both transmitters are offline in the fourth. No command reaches the receiver.
 

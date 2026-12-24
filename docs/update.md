@@ -24,7 +24,9 @@ BatteryHub 分别更新软件和[设备库](../device-library/rules/)。设备�
 
 ## 软件更新
 
-软件清单位于 `/software/latest.json`，GitHub 副本位于 `update-feed` 分支的 `software/latest.json`。默认只接收正式版。选择「所有公开版本」也可接收其他公开通道的较新版本。程序校验签名、文件名和[版本顺序](../src/update.rs)。两份静态清单均不可用时才回退到 GitHub Releases API。草稿不会触发更新。
+软件清单位于 `/software/current.json`，GitHub 副本位于 `update-feed` 分支的 `software/latest.json`。默认只接收正式版。选择「所有公开版本」也可接收其他公开通道的较新版本。程序校验签名、文件名和[版本顺序](../src/update.rs)。两份静态清单均不可用时才回退到 GitHub Releases API。草稿不会触发更新。
+
+软件发布标题和 Git 标签统一使用大写 `V`。R2 保留小写目录和 `/software/latest.json` 供旧客户端使用，两份索引指向相同的安装包。旧客户端如果只能访问 GitHub，请先从[发布页](https://github.com/BigTiger12688/BatteryHub/releases/latest)手动升级一次。
 
 如果 GitHub 的正式版查询返回 404，界面提示暂未发现发布版本。未配置有效公钥、签名无效、资产缺失或架构不匹配时，程序不会启动或预下载对应安装包。可以在 [GitHub 发布页](https://github.com/BigTiger12688/BatteryHub/releases) 手动核实。
 
@@ -101,7 +103,7 @@ cargo test --locked --lib -- hid::custom::catalog:: update::
 
 ## 维护者配置自动同步
 
-1. 在管理 `tiger007.com` 的 Cloudflare 账户创建标准 R2 桶 `batteryhub`。在桶的「设置 → 自定义域」中[绑定域名](https://developers.cloudflare.com/r2/buckets/public-buckets/) `update.tiger007.com`。保持文件可公开读取，不启用浏览器验证。若有全站缓存规则，请对两个 `latest.json` 路径绕过缓存。
+1. 在管理 `tiger007.com` 的 Cloudflare 账户创建标准 R2 桶 `batteryhub`。在桶的「设置 → 自定义域」中[绑定域名](https://developers.cloudflare.com/r2/buckets/public-buckets/) `update.tiger007.com`。保持文件可公开读取，不启用浏览器验证。若有全站缓存规则，请对所有 `latest.json` 和 `current.json` 路径绕过缓存。
 2. 在 R2 概览中[创建 API 令牌](https://developers.cloudflare.com/r2/api/tokens/)，权限为「对象读和写」，仅授权该桶。将 S3 的 Access Key ID 和 Secret Access Key 分别保存到 GitHub 仓库的 Actions Secrets `R2_ACCESS_KEY_ID` 和 `R2_SECRET_ACCESS_KEY`。将 Cloudflare 账户 ID 保存到 Actions 变量 `R2_ACCOUNT_ID`。如另取桶名，增加变量 `R2_BUCKET_NAME`。签名私钥始终保留在本地。
 3. 在主仓库发布已经签名的 GitHub Release 时，[同步工作流](../.github/workflows/sync-updates.yml)会验证附件、更新 GitHub 静态清单，再上传到 R2。各文件从自定义域名回读并通过校验后，才替换对应的 R2 清单。设备库使用 `device-library-v{序号}` 标签，发布时标记为非正式版本，避免占用软件的最新发布入口。
 4. 首次配置或重试时，在 Actions 中选择同步工作流，点击 Run workflow，分支选 `main`。标签留空同步最新正式软件，设备库需填已发布的完整标签。若其他工作流用 `GITHUB_TOKEN` 发布，请从主分支工作流显式调用本工作流，传入 `tag` 及对应 Secrets。

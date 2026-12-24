@@ -20,9 +20,9 @@ export function packages(releases) {
   for (const release of releases) {
     for (const [kind,url] of Object.entries(downloads(release))) {
       const asset = release.assets.find(a => a.browser_download_url === url)
-      const path = '/software/releases/' + release.tag_name + '/' + asset.name
+      const path = '/software/releases/' + release.tag_name.toLowerCase() + '/' + asset.name
       assert(!paths.has(path),'Duplicate release asset')
-      paths.set(path,kind)
+      paths.set(path,{kind,tag:release.tag_name})
       assets.push({kind,tag:release.tag_name,id:asset.id,raw:asset.download_count,
         created:asset.created_at.slice(0,10),published:release.published_at.slice(0,10)})
       add(github,kind,asset.download_count)
@@ -78,8 +78,8 @@ export function snapshot(previous,range,inventory,rows,checks) {
   }
   for (const {count,dimensions:{date:d,clientRequestPath:path}} of rows) {
     assert(d>=start && Object.hasOwn(cloud,d),'Unexpected analytics date')
-    const kind=paths.get(path)
-    if (kind) add(cloud[d][path.split('/')[3]]??=empty(),kind,count)
+    const asset=paths.get(path)
+    if (asset) add(cloud[d][asset.tag]??=empty(),asset.kind,count)
   }
   const github=empty(),r2=empty(),excluded={github:empty(),r2:empty()}
   const versions={},days={}, baseline=empty()

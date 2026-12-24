@@ -4,7 +4,7 @@
 
 [Home](../README.md) · [Connection requirements](../src/hid/README.en.md) · [Custom devices](custom-devices.en.md) · [FAQ](faq.en.md)
 
-BatteryHub’s built-in drivers list **547 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
+The BatteryHub device index lists **547 named models and variants**. Use `Ctrl + F` to search for a model such as `Q10 Max`, `H9 II` or `LARK A2`.
 
 **Check the connection mode.** Switch to Bluetooth or receiver mode, wake the device and press `F5`. The last column links to the driver's matching rules. Hardware revisions, firmware and receivers may affect readings. The list is based on the drivers. Only some devices have been tested in person.
 

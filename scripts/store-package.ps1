@@ -11,7 +11,7 @@ try {
     if (!$tools) { throw 'Install the Windows SDK with MakeAppx.exe' }
     $version = (Get-Content -Raw tauri.conf.json | ConvertFrom-Json).version
     if ($version -cnotmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
-        ($Tag -and $Tag -cne "v$version")) { throw "Expected a matching stable tag for $version" }
+        ($Tag -and $Tag -ne "V$version")) { throw "Expected a matching stable tag for $version" }
     $cargoVersion = [regex]::Match((Get-Content -Raw Cargo.toml),'(?m)^version = "([^"]+)"').Groups[1].Value
     if ($cargoVersion -ne $version -or (Get-Content -Raw frontend/package.json | ConvertFrom-Json).version -ne $version) {
         throw 'Version mismatch across Rust, Tauri and frontend'

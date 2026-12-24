@@ -3,7 +3,7 @@
 
 <p align="center">
   See which Bluetooth or 2.4 GHz device needs charging right from the Windows tray.<br>
-  BatteryHub learns how each battery charges and drains. See <a href="#-battery-analysis-adaptive-learning-and-smart-calibration"><strong>why the level changed</strong></a> and <a href="#-alerts-and-battery-life"><strong>how much time you have left</strong></a>.<br>
+  Find your device among <strong>1,500+ editable rules</strong>, see why the battery level changed and check how much time you have left.<br>
   <strong>Can’t find your model? Import a community profile or create and share your own.</strong>
 </p>
 
@@ -39,6 +39,41 @@
   <a href="docs/social-main.png"><img src="docs/social-main.png" width="100%" alt="BatteryHub dashboard · Add a custom battery profile for an unlisted device"></a>
 </p>
 
+## 🌟 Highlights
+
+| Feature | What you can do |
+| --- | --- |
+| 🗂️ **Editable device library** | Search 1,500+ rules by name or VID:PID. Adjust how a device is recognized and how its battery is read. Export one profile or restore the original. |
+| 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
+| 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
+| 🔋 **One tray icon** | See the lowest live battery level across visible devices. Hover for the full list. Connected devices come first, with last known readings for sleeping and offline devices. |
+| 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
+| 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
+| 📈 **[History and runtime](#-alerts-and-battery-life)** | Compare discharge curves over up to 30 days. Once the estimate has enough evidence, check time remaining on the Dashboard and in the tray panel. |
+| 🔔 **Per-device alerts** | Adjust three low battery thresholds, set a charge target or get a warning when estimated runtime falls below eight hours. |
+| 🔌 **Live USB capture** | Inspect outgoing queries and incoming reports side by side in the log. Send an exact HID report on a compatible channel with or without capture running. |
+| 🌐 **[26 languages](src/lang/README.en.md) and light or dark themes** | Switch languages in Settings. [View the Chinese interface](docs/dashboard.png). Monitoring, history and help work offline without an account. |
+
+## 🗂️ Inside the device library
+
+**The device rules that used to be hard-coded in BatteryHub now ship as editable JSON files.** The library updates independently of the app. Use the same editor for a bundled rule and your own profile.
+
+1. **Find your receiver.** Search by model or VID:PID in **Device library**. Personal rules appear first. If several models share an ID, check the interface and hardware revision.
+2. **Adjust the rule.** Start with the name, icon and parts. Depending on the protocol, you can also edit query bytes, battery fields, charging flags, calibration and polling intervals. For example, if a firmware revision moves the charging flag, edit the field and check it by plugging and unplugging the charger.
+3. **Keep or share it.** Copy, export or share the current rule as a single file. You can reset a bundled rule or restore one you removed.
+
+### 🍃 See how often BatteryHub contacts your device
+
+Open **Device details → Communication and power** to compare active queries, incoming reports, cache use and failed reads over the last 24 hours. A possible wake-up means activity followed a query. Moving the device can produce the same pattern.
+
+Idle polling reduction is on by default. After five minutes without mouse or keyboard input, eligible devices get fewer active queries. A mouse can stay on its idle schedule while another device charges. Choose adaptive, fixed or normal polling for supported rules. Compare discharge rates under similar workloads once enough history is available.
+
+### 🔌 Inspect a report before editing a rule
+
+Open **USB capture** and follow the USBPcap setup prompt for live capture. Select a device to watch matching vendor HID traffic in both directions. Stop manually or use a timer. The log keeps the latest 1,000 matching reports. Sending is separate. Enter the complete report, including any report ID and trailing zeros. BatteryHub never pads, trims or splits it. Only send commands you understand, as they can change device settings.
+
+**[AirPods and Beats](docs/help.en.md#airpods-and-beats-battery-levels)** can report in 10% steps over Bluetooth. With a compatible AAP bridge installed and valid notifications, BatteryHub can display 1% steps. Broadcast readings remain available if the bridge is busy or missing.
+
 ## 🧩 Custom devices and community profiles
 
 **Set it up once. Share it with anyone who owns the same model.** A profile is a small JSON file that tells BatteryHub how to read a device’s battery. You can try it without rebuilding or reinstalling the app.
@@ -46,7 +81,7 @@
 ### Find a profile for your model
 
 1. Search [Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell) for your model. Check the receiver revision and connection type, then download the attached `.json` file.
-2. Go to **Custom devices → Import profile → Choose file**. Select **Validate and import**, review any device queries, then choose **Save and test**.
+2. Go to **Device library → Import profile → Choose file**. Select **Validate and import**, review any device queries, then choose **Save and test**.
 3. Compare the readings with the device or vendor app as the battery level and charging state change. Enable monitoring once they match.
 
 For example, this [Hollyland LARK A2 profile](https://github.com/BigTiger12688/BatteryHub/discussions/1) tracks a single microphone. Even with the same model name, different receivers or firmware can require different profiles.
@@ -86,7 +121,7 @@ Explore the [keyboard and mouse example](docs/custom-device.multi-report.json) o
 | 🧠 **Adaptive learning** | BatteryHub learns how often each battery reports, how much the reading usually changes and how fast it charges or drains. It keeps these patterns on your PC, tracking each earbud separately when both report their levels. |
 | 🎯 **Smart calibration** | When a matching curve and a valid voltage reading are available, BatteryHub can estimate the charge from voltage. It checks fresh samples before accepting a rebound and gives direct low readings priority. |
 | 🔍 **Battery analysis** | Compare the raw level, voltage estimate and displayed percentage side by side. Select a sample to see the voltage, charging status and why BatteryHub chose that reading. |
-| ⏳ **[Estimated runtime](#-alerts-and-battery-life)** | Open Battery history to see how long your device could last at its recent drain rate and how much runtime to expect from a full charge. |
+| ⏳ **[Estimated runtime](#-alerts-and-battery-life)** | Check remaining time on the Dashboard and in the tray panel. Battery history can also estimate full-charge runtime or when you usually recharge. |
 
 <p align="center">
   <a href="docs/screenshots-en/analysis.png"><img src="docs/screenshots-en/analysis.png" width="49%" alt="Battery analysis in light mode showing a raw level of 65%, a voltage estimate of 70%, a displayed level of 65% and learned patterns"></a>
@@ -98,21 +133,6 @@ The screenshots illustrate a voltage rebound from a [replay test](src/battery/sm
 **Check your own readings**　Right-click a device card and choose **Battery analysis → Sample log**. Filter the log to show only changes or export your samples as CSV.
 
 [Why does the level differ from the manufacturer’s app?](docs/faq.en.md#why-does-the-battery-level-differ-from-the-manufacturers-app) · [Why does the level rise without charging?](docs/faq.en.md#why-does-the-battery-level-go-up-when-im-not-charging)
-
-## 🌟 Highlights
-
-- 🧩 **[Custom devices](docs/custom-devices.en.md)**　Track the battery, charging state and connection of each device on a shared receiver.
-- 🤝 **[Community profiles](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)**　Find a profile by model, try it on your hardware and share individual rules that work.
-- 🔍 **[Adaptive learning and smart calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)**　BatteryHub checks sudden jumps against each battery’s usual behavior. Open Battery analysis to see which readings it adjusted and why.
-- 🔋 **Lowest battery first**　The tray icon tracks the lowest current reading among visible, connected devices. Old readings never trigger a low battery warning.
-- 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
-- 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
-- 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
-- 🎵 **[AirPods and Beats battery levels](docs/help.en.md#airpods-and-beats-battery-levels)**　Bluetooth broadcasts report in 10% steps without extra drivers. When you connect your headphones, BatteryHub automatically detects installed AAP bridges and can show 1% steps from valid notifications. Broadcasts still work if the bridge is missing or busy.
-- 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
-- ⏳ **[Estimated runtime](#-alerts-and-battery-life)**　See how much time you have left based on discharge history. Get an optional alert when runtime falls below eight hours.
-- 📈 **Up to 30 days of history**　Review charging sessions and compare discharge curves for two devices.
-- 🔒 **Works offline**　Monitor devices, check your history and read the guide without an account. The app and device library update independently.
 
 ## 🖥️ Which device needs charging?
 
@@ -141,7 +161,7 @@ Choose a Windows x64 download from [GitHub Releases](https://github.com/BigTiger
 | Download | How to use it |
 | --- | --- |
 | 📦 [Installer · EXE](https://bigtiger12688.github.io/BatteryHub/en/download.html#installer) | Select the file ending in `-Setup.exe`. Run it and open BatteryHub from the Start menu. |
-| 🗂️ [Portable · ZIP](https://bigtiger12688.github.io/BatteryHub/en/download.html#portable) | Download the `.zip` file, extract it to its own folder and run `BatteryHub.exe`. |
+| 🗂️ [Portable · ZIP](https://bigtiger12688.github.io/BatteryHub/en/download.html#portable) | Download the `.zip` file, extract it to its own folder and keep the `device-library` folder alongside `BatteryHub.exe`. |
 
 1. Connect your Bluetooth device in Windows or plug in its 2.4 GHz receiver.
 2. Launch BatteryHub, wake the device and press `F5` to refresh.
@@ -151,12 +171,12 @@ If Windows is missing the [WebView2 Runtime](https://developer.microsoft.com/en-
 
 ## 🔎 How do I check compatibility?
 
-The built-in drivers cover **[82 brands and 547 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
+The model index lists **[82 brands and 547 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
 
 | Connection | How to check the battery |
 | --- | --- |
 | 🔵 Bluetooth | Pair and connect in Windows. Devices that report standard battery levels often work automatically. |
-| 📡 2.4 GHz receiver | Plug in the receiver and select its wireless mode. BatteryHub checks its built-in drivers and device library. |
+| 📡 2.4 GHz receiver | Plug in the receiver and select its wireless mode. BatteryHub matches your receiver against the device library. |
 | 🔌 Unrecognized USB device | Open [Custom devices](docs/custom-devices.en.md), look for the battery level in readable HID reports and verify it before saving. |
 
 Readings can vary with the receiver, firmware and connection mode. [Check the connection requirements →](src/hid/README.en.md)

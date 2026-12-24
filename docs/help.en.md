@@ -145,7 +145,7 @@ Select **Add battery** or enter a name to add a custom part. A profile can conta
 **Try sample devices** includes two sets of fixed reports for checking how the readings change across scenarios.
 
 - **Earbuds and case** — In “Right charging”, the left earbud reads 84%, the right 38% and the case 71%. The sample tray level shows the lowest reading, 38%.
-- **Dual microphones** — In “TX1 only”, the first microphone reads 96% and TX2 is offline. Compare “TX2 at 0%” with “All offline” to see how an empty battery differs from a disconnected one. BatteryHub uses a built-in driver for the actual LARK A2.
+- **Dual microphones** — In “TX1 only”, the first microphone reads 96% and TX2 is offline. Compare “TX2 at 0%” with “All offline” to see how an empty battery differs from a disconnected one. BatteryHub uses a bundled profile for the actual LARK A2.
 
 **Simulated setup passed** means BatteryHub saved and reloaded the profile in memory, tested the readings and verified that monitoring could be enabled. Samples stay out of live monitoring.
 
@@ -192,15 +192,15 @@ Select the receiver in **Advanced**, then open **Battery settings** or **Build y
 
 If your device works but the Dashboard shows no battery level, BatteryHub can try reading the receiver’s USB interface.
 
-**Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a built-in driver and those with no suitable interface may be absent from this list. You can run Auto-detect again without deleting a disabled personal rule for the same model.
+**Identify the right device.** Connect only one device of that model. If you’re unsure of its name, unplug the receiver, select Rescan, reconnect it and rescan. Look for the item that reappears. Devices already managed by Windows or a bundled profile and those with no suitable interface may be absent from this list. You can run Auto-detect again without deleting a disabled personal rule for the same model.
 
 1. Open Custom devices. Under Choose device, find the device and select Auto-detect next to it.
-2. BatteryHub checks the battery level reported by Windows, built-in drivers and the official device library. If an official rule matches, monitoring starts automatically. Check the Dashboard for the result.
+2. BatteryHub checks the battery level reported by Windows and the official device library. If an official rule matches, monitoring starts automatically. Check the Dashboard for the result.
 3. A candidate is a number that might represent the battery level. Signal strength and volume can also be percentages. Check the device display or the manufacturer’s app before accepting it.
 4. Select the receiver, choose **Auto-detect → Copy prompt** and give the prompt to a client that can run commands on this PC. Keep BatteryHub running.
 5. Once you have a candidate rule, select Test again. If the reading matches, choose Confirm and monitor. Repeat the test if the device has reconnected or the rule has changed.
 
-The native driver monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
+The bundled profile monitors the LARK A2 PC receiver. Custom device sessions do not preload its protocol.
 
 ### How can I give AI the manufacturer’s protocol?
 

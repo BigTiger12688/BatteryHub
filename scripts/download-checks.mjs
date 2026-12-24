@@ -21,10 +21,10 @@ export function receipts(workflow, log) {
       if (store) result.push([day,'github','v'+store[1],'installer'])
     }
     if (workflow!=='sync-updates.yml' || job!=='synchronize') continue
-    const hit=message.match(/^Package read (github|r2) (v\d+\.\d+\.\d+) (installer|portable)$/)
+    const hit=message.match(/^Package read (github|r2) ([vV]\d+\.\d+\.\d+) (installer|portable)$/)
     if (hit) result.push([day,...hit.slice(1)])
     // Pre-receipt versions downloaded both packages separately in each stage.
-    const verified=message.match(/^Verified (v\d+\.\d+\.\d+) including 5 published assets$/)
+    const verified=message.match(/^Verified ([vV]\d+\.\d+\.\d+) including 5 published assets$/)
     if (verified) {
       mirrorTag=verified[1]
       for (const kind of ['installer','portable']) legacy.push([day,'github',verified[1],kind])
@@ -48,7 +48,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     for (const run of pages.flatMap(p=>p.workflow_runs)) {
       if (run.created_at<'2026-12-21T09:14:39Z' || run.status!=='completed') continue
       if (!(run.head_branch==='main' && ['push','workflow_dispatch'].includes(run.event)) &&
-          !(workflow==='sync-updates.yml' && run.event==='release' && /^v\d+\.\d+\.\d+$/.test(run.head_branch))) continue
+          !(workflow==='sync-updates.yml' && run.event==='release' && /^[vV]\d+\.\d+\.\d+$/.test(run.head_branch))) continue
       assert(Number.isSafeInteger(run.id) && Number.isSafeInteger(run.run_attempt))
       for (let attempt=1;attempt<=run.run_attempt;attempt++) {
         const key=run.id+'-'+attempt

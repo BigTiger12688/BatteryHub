@@ -103,9 +103,9 @@ fn version(s: &str) -> Option<([u32; 3], Channel)> {
 }
 
 fn newer(tag: &str, current: &str) -> Option<String> {
-    let s = tag.strip_prefix('v').unwrap_or(tag);
+    let s = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
     let candidate = version(s)?;
-    if candidate.1 != Channel::Stable && !tag.starts_with('v') {
+    if candidate.1 != Channel::Stable && !tag.starts_with(['v', 'V']) {
         return None;
     }
     (candidate > version(current)?).then(|| s.to_string())
@@ -365,13 +365,13 @@ fn selected(releases: Vec<Latest>, preview: bool) -> Option<Latest> {
             if r.draft || (r.prerelease && !preview) {
                 return false;
             }
-            let raw = r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name);
+            let raw = r.tag_name.strip_prefix(['v', 'V']).unwrap_or(&r.tag_name);
             version(raw).is_some_and(|(_, channel)| match channel {
                 Channel::Stable => !r.prerelease,
-                _ => r.prerelease && r.tag_name.starts_with('v'),
+                _ => r.prerelease && r.tag_name.starts_with(['v', 'V']),
             })
         })
-        .max_by_key(|r| version(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)))
+        .max_by_key(|r| version(r.tag_name.strip_prefix(['v', 'V']).unwrap_or(&r.tag_name)))
 }
 
 #[derive(Deserialize)]
@@ -401,7 +401,7 @@ fn from_index(bytes: &[u8], preview: bool, public: &VerifyingKey) -> Option<Rele
         .releases
         .into_iter()
         .filter_map(|entry| {
-            let raw = entry.tag.strip_prefix('v')?;
+            let raw = entry.tag.strip_prefix(['v', 'V'])?;
             let rank = version(raw)?;
             if !preview && rank.1 != Channel::Stable {
                 return None;
@@ -426,7 +426,7 @@ fn from_index(bytes: &[u8], preview: bool, public: &VerifyingKey) -> Option<Rele
 }
 
 fn newest(a: Release, b: Release) -> Result<Release, String> {
-    if a.tag == b.tag
+    if a.version == b.version
         && a.proof.as_ref().map(|p| (&p.checksum, p.size))
             != b.proof.as_ref().map(|p| (&p.checksum, p.size))
     {
@@ -793,6 +793,20 @@ mod tests {
             from_index(doc.to_string().as_bytes(), preview, &signer.verifying_key())
         };
         assert_eq!(read(&doc, false).unwrap().tag, "v1.2.0");
+        doc["releases"][0]["tag"] = serde_json::json!("V1.2.0");
+        assert_eq!(read(&doc, false).unwrap().tag, "V1.2.0");
+        assert_eq!(newer("V1.2.0", "1.0.0").as_deref(), Some("1.2.0"));
+        let name = "installer.exe";
+        assert_eq!(
+            Source::R2.endpoint("software", "V1.2.0", name).1,
+            "/software/releases/v1.2.0/installer.exe"
+        );
+        assert!(
+            Source::GitHub
+                .endpoint("software", "V1.2.0", name)
+                .1
+                .contains("/download/V1.2.0/")
+        );
         assert_eq!(read(&doc, true).unwrap().tag, "v1.3.0-rc.1");
         let first = read(&doc, false).unwrap();
         doc["releases"][0]["size"] = serde_json::json!(10);

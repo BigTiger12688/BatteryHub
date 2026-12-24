@@ -7,9 +7,9 @@ const {publicKey, privateKey} = generateKeyPairSync('ed25519')
 const name = 'BatteryHub-1.2.10-windows-x64-Setup.exe'
 const hash = 'ab'.repeat(32)
 const checksum = hash + '  ' + name + '\n'
-const entry = {tag:'v1.2.10',size:4096,checksum,signature:sign(null,Buffer.from(checksum),privateKey).toString('hex')}
+const entry = {tag:'V1.2.10',size:4096,checksum,signature:sign(null,Buffer.from(checksum),privateKey).toString('hex')}
 const base = 'https://github.com/BigTiger12688/BatteryHub'
-const asset = {name,size:4096,digest:'sha256:' + hash,state:'uploaded',browser_download_url:base + '/releases/download/v1.2.10/' + name}
+const asset = {name,size:4096,digest:'sha256:' + hash,state:'uploaded',browser_download_url:base + '/releases/download/V1.2.10/' + name}
 const release = {tag_name:entry.tag,draft:false,prerelease:false,published_at:'2026-12-01T10:00:00Z',assets:[asset]}
 const folder = 'manifests/b/BigTiger/BatteryHub/'
 const id = 'BigTiger.BatteryHub'
@@ -43,7 +43,7 @@ function catalog({latest='1.2.9',ours=[],other=[],files=source}={}) {
     if (path.includes('/pulls?state=all&head=BigTiger12688:bigtiger-batteryhub-1.2.10')) return ours
     if (path.startsWith('search/issues?')) return {items:other,total_count:other.length,incomplete_results:false}
     if (path.includes('/pulls/77/files?')) return [{filename:folder + '1.2.10/' + id + '.yaml'}]
-    if (path.endsWith('/releases/tags/v1.2.10')) return release
+    if (path.endsWith('/releases/tags/V1.2.10')) return release
     assert.fail(path)
   }
 }
@@ -115,6 +115,7 @@ test('create just one version directory and recover a matching branch without re
       assert.equal(path,'repos/microsoft/winget-pkgs/pulls')
       assert.equal(body.head,'BigTiger12688:bigtiger-batteryhub-1.2.10')
       assert.equal(body.base,'master')
+      assert(body.body.includes('/releases/tag/V1.2.10)'))
       return {number:42}
     }
     if (previous === 'different') {

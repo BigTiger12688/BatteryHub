@@ -56,7 +56,7 @@ if ($Product -eq 'library') {
     if ($version -cnotmatch "\A$digits\.$digits\.$digits(?:-(?:beta|rc)\.$digits)?\z") {
         throw 'Invalid software version.'
     }
-    $tag = "v$version"
+    $tag = "V$version"
     $arch = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
     if ($arch -notin 'x64','arm64') { throw 'Unsupported architecture.' }
     $fileName = "BatteryHub-$version-windows-$arch-Setup.exe"

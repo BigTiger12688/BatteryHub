@@ -16,9 +16,9 @@ if (mode !== 'verify') {
 }
 const tmp = mkdtempSync(join(tmpdir(),'batteryhub-sync-'))
 // Only record real package transfers. Local rechecks and manifests do not count.
-function receipt(channel,name) {
+function receipt(channel,name,tag) {
   const hit=name.match(/^BatteryHub-(\d+\.\d+\.\d+)-windows-x64(-Setup\.exe|\.zip)$/)
-  if (hit) console.log('Package read '+channel+' v'+hit[1]+' '+(hit[2]==='.zip'?'portable':'installer'))
+  if (hit) console.log('Package read '+channel+' '+tag+' '+(hit[2]==='.zip'?'portable':'installer'))
 }
 const run = (program,args,options={}) => execFileSync(program,args,{
   encoding:'utf8',maxBuffer:8*1024*1024,stdio:['pipe','pipe','pipe'],...options
@@ -75,7 +75,7 @@ function github(spec,contents,entry,key) {
   console.log('Published ' + spec.branch + ' at ' + commit.sha)
 }
 
-function r2() {
+function r2(tag) {
   const bucket = env.R2_BUCKET_NAME || 'batteryhub'
   assert.match(env.R2_ACCOUNT_ID,/^[a-f0-9]{32}$/i)
   assert.match(bucket,/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
@@ -106,7 +106,7 @@ function r2() {
           const response=await fetch(origin + path, {redirect:'error',signal:AbortSignal.timeout(60000)})
           assert.equal(response.status,200)
           const got=Buffer.from(await response.arrayBuffer())
-          receipt('r2',path.split('/').at(-1))
+          receipt('r2',path.split('/').at(-1),tag)
           assert.equal(digest(got),digest(bytes))
           return
         } catch {
@@ -137,7 +137,7 @@ try {
   const dir=reuse?staging:tmp
   if (!reuse) {
     run('gh',['release','download',tag,'--repo',repo,'--dir',dir,...spec.files.flatMap(name=>['--pattern',name])])
-    for (const name of spec.files) receipt('github',name)
+    for (const name of spec.files) receipt('github',name,tag)
   }
   const contents=new Map(spec.files.map(name=>{
     const bytes=readFileSync(join(dir,name))
@@ -157,7 +157,7 @@ try {
     }
   }
   if (mode==='r2') {
-    const updated=await publishMirror(spec,contents,entry,key,r2())
+    const updated=await publishMirror(spec,contents,entry,key,r2(tag))
     console.log(updated?'R2 public downloads verified':'Newer R2 index already published')
   }
   if (mode==='verify') console.log(JSON.stringify(merge(spec,entry,null,key)))

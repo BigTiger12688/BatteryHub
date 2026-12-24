@@ -13,7 +13,7 @@ export function describe(tag) {
     return { tag, product: 'device-library', branch: 'device-library', rank: [+lib[1]],
       index: 'standalone/latest.json', files: ['library.json', 'manifest.json', 'manifest.json.sig'] }
   }
-  const match = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(beta|rc)\.(0|[1-9]\d{0,8}))?$/.exec(tag)
+  const match = /^[vV](0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(beta|rc)\.(0|[1-9]\d{0,8}))?$/.exec(tag)
   assert(match, 'Unexpected release tag')
   const base = 'BatteryHub-' + tag.slice(1) + '-windows-x64'
   const exe = base + '-Setup.exe'
@@ -101,19 +101,29 @@ export function merge(spec, entry, current, key) {
 
 export async function publishMirror(spec, contents, entry, key, store) {
   const pointer = spec.product === 'device-library' ? 'device-library/' + spec.index : spec.index
-  const previous = await store.read(pointer)
+  // Older Windows clients only understand lowercase v. Keep their existing
+  // pointer and object keys, and preserve GitHub's exact tag for new clients.
+  const software = spec.product === 'software'
+  const canonical = software ? 'software/current.json' : pointer
+  const previous = await store.read(canonical) ?? (software && await store.read(pointer))
   const index = merge(spec, entry, previous && JSON.parse(previous), key)
   if (!index) return false
   for (const name of spec.files) {
-    const path = spec.product + '/releases/' + spec.tag + '/' + name
+    const path = spec.product + '/releases/' + spec.tag.toLowerCase() + '/' + name
     const bytes = contents.get(name)
     await store.upload(path,bytes,false)
     await store.check(path,bytes)
   }
   // One atomic update. The pointer carries its signature, so an edge cache
   // can never combine a new manifest with an old detached signature.
-  const bytes = Buffer.from(JSON.stringify(index) + '\n')
-  await store.upload(pointer,bytes,true)
-  await store.check(pointer,bytes)
+  async function put(path, value) {
+    const bytes = Buffer.from(JSON.stringify(value) + '\n')
+    await store.upload(path,bytes,true)
+    await store.check(path,bytes)
+  }
+  await put(canonical, index)
+  if (software) {
+    await put(pointer, {...index, releases:index.releases.map(r => ({...r, tag:r.tag.toLowerCase()}))})
+  }
   return true
 }

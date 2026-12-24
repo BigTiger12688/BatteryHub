@@ -9,6 +9,11 @@ const release={published_at:'2026-12-23T00:00:00Z',tag_name:tag,draft:false,prer
   ['-Setup.exe','.zip','.zip.sha256','-Setup.exe.sha256.sig','.sig','-source.zip','-Setup.exe.bak']
     .map((ext,i)=>({id:i+1,created_at:'2026-12-23T00:00:00Z',name:base+ext,browser_download_url:'https://github.com/BigTiger12688/BatteryHub/releases/download/'+tag+'/'+base+ext,
       state:'uploaded',size:888,download_count:i+1}))}
+test('uppercase release counts lowercase R2 objects against the same version',()=>{
+  const upper = {...release,tag_name:'V1.2.3',assets:release.assets.map(a=>({...a,browser_download_url:a.browser_download_url.replace(tag,'V1.2.3')}))}
+  const stats=snapshot(null,range,packages([upper]),[row('.zip',3)],[[range.today,'r2','V1.2.3','portable']])
+  assert.equal(stats.versions['V1.2.3'].r2.portable,2)
+})
 const inventory=packages([release,{...release,draft:true},{...release,prerelease:true}])
 const {github,paths}=inventory
 const range={start:'2026-12-22',today:'2026-12-23'}

@@ -24,7 +24,9 @@ Library updates use one authenticated download. Personal rules are stored separa
 
 ## App updates
 
-The app index lives at `/software/latest.json` and on the GitHub `update-feed` branch at `software/latest.json`. Stable is the default. All public releases also accepts newer versions from other public channels. BatteryHub checks signatures, file names and [version ordering](../src/update.rs). It falls back to the GitHub Releases API if neither static index is usable. Drafts are excluded.
+The app index lives at `/software/current.json` and on the GitHub `update-feed` branch at `software/latest.json`. Stable is the default. All public releases also accepts newer versions from other public channels. BatteryHub checks signatures, file names and [version ordering](../src/update.rs). It falls back to the GitHub Releases API if neither static index is usable. Drafts are excluded.
+
+Software release titles and Git tags use uppercase `V`. R2 retains lowercase directories and `/software/latest.json` for older clients. Both indexes point to the same installer. Older clients with access to GitHub alone need a one-time manual upgrade from [Releases](https://github.com/BigTiger12688/BatteryHub/releases/latest).
 
 If GitHub returns 404 for the stable release query, BatteryHub reports that no release was found. It will neither launch nor automatically download an installer if the public key is missing or invalid, the signature is invalid, a required asset is missing or the architecture does not match. You can check the [GitHub releases page](https://github.com/BigTiger12688/BatteryHub/releases) manually.
 
@@ -103,7 +105,7 @@ Run the offline unit tests with `cargo test --locked --lib update::`. They use f
 
 ## Automatic synchronization for maintainers
 
-1. Create a Standard R2 bucket named `batteryhub` in the Cloudflare account managing `tiger007.com`. Under Settings → Custom Domains, [connect](https://developers.cloudflare.com/r2/buckets/public-buckets/) `update.tiger007.com`. Allow public reads without browser challenges. If you cache everything, bypass both `latest.json` paths.
+1. Create a Standard R2 bucket named `batteryhub` in the Cloudflare account managing `tiger007.com`. Under Settings → Custom Domains, [connect](https://developers.cloudflare.com/r2/buckets/public-buckets/) `update.tiger007.com`. Allow public reads without browser challenges. If you cache everything, bypass all `latest.json` and `current.json` paths.
 2. In R2 Overview, [create a token](https://developers.cloudflare.com/r2/api/tokens/) with Object Read & Write scoped to this bucket. Store the S3 access key ID and secret access key in GitHub Actions secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Set repository variable `R2_ACCOUNT_ID` to the Cloudflare account ID. Set `R2_BUCKET_NAME` only for a different bucket name. Keep signing keys offline.
 3. Publishing a signed GitHub release in the upstream repository runs the [sync workflow](../.github/workflows/sync-updates.yml). It validates the assets, updates the static GitHub index, uploads files to R2 and verifies public downloads before replacing the R2 index. Publish libraries as prereleases tagged `device-library-v{number}` to keep the latest stable release link pointing to the app.
 4. To initialize or retry, select Run workflow on `main`. Leave the tag empty for the latest stable app or enter a published library tag. When publishing through another workflow using `GITHUB_TOKEN`, call the sync workflow explicitly from the main branch with the tag and required secrets.

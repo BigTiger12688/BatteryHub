@@ -57,7 +57,7 @@ export function compare(a, b) {
 
 export function stable(feed, key) {
   assert(feed.schema === 1 && Array.isArray(feed.releases))
-  const candidates = feed.releases.filter(r => /^v/.test(r.tag) && versionPattern.test(r.tag.slice(1)))
+  const candidates = feed.releases.filter(r => /^[vV]/.test(r.tag) && versionPattern.test(r.tag.slice(1)))
   assert.equal(candidates.length, 1, 'Expected one stable signed update')
   const entry = candidates[0]
   // Reuse the application feed verifier. A GitHub release alone is insufficient.
@@ -77,7 +77,7 @@ export function installer(entry, release) {
   assert.equal(asset.digest, 'sha256:' + hash, 'Release digest differs from signed checksum')
   const date = new Date(release.published_at).toISOString().slice(0,10)
   assert(release.published_at && release.published_at.startsWith(date))
-  return {version:entry.tag.slice(1), url, hash:hash.toUpperCase(), date}
+  return {tag:entry.tag, version:entry.tag.slice(1), url, hash:hash.toUpperCase(), date}
 }
 
 // Only update the four reviewed multi-file manifests. Fail closed if the upstream
@@ -101,19 +101,21 @@ export function render(source, prior, target) {
     assert(raw.includes('\nPackageIdentifier: ' + id + '\n') || raw.startsWith('PackageIdentifier: ' + id + '\n'))
     assert.equal(field('PackageVersion', versionPattern, target.version), prior)
     const base = 'https://github.com/' + project
-    raw = raw.replaceAll(base + '/blob/v' + prior + '/', base + '/blob/v' + target.version + '/')
-      .replaceAll(base + '/releases/tag/v' + prior + '\n', base + '/releases/tag/v' + target.version + '\n')
+    for (const prefix of ['v','V']) {
+      raw = raw.replaceAll(base + '/blob/' + prefix + prior + '/', base + '/blob/' + target.tag + '/')
+        .replaceAll(base + '/releases/tag/' + prefix + prior + '\n', base + '/releases/tag/' + target.tag + '\n')
+    }
     if (suffix === '.installer') {
       field('Architecture', /^x64$/)
       field('InstallerType', /^nullsoft$/)
       field('Scope', /^user$/)
       field('Silent', /^\/S$/)
       field('SilentWithProgress', /^\/S$/)
-      field('InstallerUrl', /^https:\/\/github\.com\/BigTiger12688\/BatteryHub\/releases\/download\/v[\d.]+\/BatteryHub-[\d.]+-windows-x64-Setup\.exe$/, target.url)
+      field('InstallerUrl', /^https:\/\/github\.com\/BigTiger12688\/BatteryHub\/releases\/download\/[vV][\d.]+\/BatteryHub-[\d.]+-windows-x64-Setup\.exe$/, target.url)
       field('InstallerSha256', /^[a-f0-9]{64}$/i, target.hash)
       field('ReleaseDate', /^\d{4}-\d\d-\d\d$/, target.date)
     }
-    assert(!raw.includes('v' + prior + '/') && !raw.includes('/tag/v' + prior + '\n'))
+    assert(!raw.toLowerCase().includes('v' + prior + '/') && !raw.toLowerCase().includes('/tag/v' + prior + '\n'))
     files[name] = raw
   }
   assert.deepEqual(Object.keys(files).sort(), Object.keys(source).sort())
@@ -171,7 +173,7 @@ export async function plan(api, dry = false, key = feedKey) {
   const source = Object.fromEntries(await Promise.all(files.map(async f =>
     [f.name, await file(api, repo, dir + '/' + f.name, ref)])))
   note((first.merged ? 'Official catalog' : 'Dry run using #513410 only') + ' · ' + prior + ' → ' + version)
-  return {version, branch, files:render(source, prior, target)}
+  return {version, tag:entry.tag, branch, files:render(source, prior, target)}
 }
 
 export async function checkFork(api) {
@@ -210,7 +212,7 @@ export async function submit(api, candidate, parent) {
   const pr = await api('repos/' + upstream + '/pulls', {
     title, head:owner + ':' + branch, base:'master',
     body:[
-      'Updates BigTiger.BatteryHub to [' + version + '](https://github.com/' + project + '/releases/tag/v' + version + ').',
+      'Updates BigTiger.BatteryHub to [' + version + '](https://github.com/' + project + '/releases/tag/' + candidate.tag + ').',
       'The x64 installer digest matches the signed BatteryHub update feed. The English and Chinese manifests retain the published installer settings.',
       'Validated with `winget validate` on Windows. No installation test was run by this workflow.',
       '[Release automation](https://github.com/' + project + '/actions/runs/' + env.GITHUB_RUN_ID + ')'
