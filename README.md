@@ -62,17 +62,33 @@
 2. **Adjust the rule.** Start with the name, icon and parts. Depending on the protocol, you can also edit query bytes, battery fields, charging flags, calibration and polling intervals. For example, if a firmware revision moves the charging flag, edit the field and check it by plugging and unplugging the charger.
 3. **Keep or share it.** Copy, export or share the current rule as a single file. You can reset a bundled rule or restore one you removed.
 
+Click any screenshot below to enlarge it. Battery levels, runtime estimates and communication statistics are examples.
+
+<p align="center">
+  <a href="docs/screenshots-en/library.png"><img src="docs/screenshots-en/library.png" width="49%" alt="Device library with personal rules first and search by model or VID:PID"></a>
+  <a href="docs/screenshots-en/rule-editor-dark.png"><img src="docs/screenshots-en/rule-editor-dark.png" width="49%" alt="Rule editor with query bytes, component name, battery offset and status flags"></a>
+</p>
+
 ### 🍃 See how often BatteryHub contacts your device
 
 Open **Device details → Communication and power** to compare active queries, incoming reports, cache use and failed reads over the last 24 hours. A possible wake-up means activity followed a query. Moving the device can produce the same pattern.
 
 Idle polling reduction is on by default. After five minutes without mouse or keyboard input, eligible devices get fewer active queries. A mouse can stay on its idle schedule while another device charges. Choose adaptive, fixed or normal polling for supported rules. Compare discharge rates under similar workloads once enough history is available.
 
-### 🔌 Inspect a report before editing a rule
+<p align="center">
+  <a href="docs/screenshots-en/power-policy.png"><img src="docs/screenshots-en/power-policy.png" width="49%" alt="Idle polling policy and minimum interval for one device"></a>
+  <a href="docs/screenshots-en/energy-dark.png"><img src="docs/screenshots-en/energy-dark.png" width="49%" alt="Communication and power showing queries, device reports, cache reads and possible wakes over 24 hours"></a>
+</p>
+
+### 🔌 USB capture · Match requests with replies
 
 Open **USB capture** and follow the USBPcap setup prompt for live capture. Select a device to watch matching vendor HID traffic in both directions. Stop manually or use a timer. The log keeps the latest 1,000 matching reports. Sending is separate. Enter the complete report, including any report ID and trailing zeros. BatteryHub never pads, trims or splits it. Only send commands you understand, as they can change device settings.
 
-**[AirPods and Beats](docs/help.en.md#airpods-and-beats-battery-levels)** can report in 10% steps over Bluetooth. With a compatible AAP bridge installed and valid notifications, BatteryHub can display 1% steps. Broadcast readings remain available if the bridge is busy or missing.
+<p align="center">
+  <a href="docs/screenshots-en/usb-capture.png"><img src="docs/screenshots-en/usb-capture.png" width="100%" alt="USB capture with incoming and outgoing 64-byte HID reports and the send panel below"></a>
+</p>
+
+This example replays two pairs of 64-byte HID reports. A solid line marks a request from the PC and a dashed line marks the device’s reply. Use the arrow beside a request to load it into the send panel. Review the bytes before you click **Send**.
 
 ## 🧩 Custom devices and community profiles
 
@@ -94,6 +110,13 @@ If your USB device or receiver reports battery data, select it in **Custom devic
 > Setting up a custom device can be complex and requires capturing data exchanged with the device. We recommend starting with AI assistance.
 
 [Capture device reports with AI](docs/custom-devices.en.md#let-ai-capture-device-reports) · [Configure fields manually](docs/custom-devices.en.md#choose-parts-for-a-real-device) · [What if the vendor app shows no battery level?](docs/help.en.md#no-battery-level-in-the-manufacturers-app)
+
+You can also select **Request device support**. Review the model and interface details before opening the GitHub draft. When you receive a profile, return to this window and select **Try a proposed profile** to test it on your device.
+
+<p align="center">
+  <a href="docs/screenshots-en/custom-devices.png"><img src="docs/screenshots-en/custom-devices.png" width="49%" alt="Custom devices with auto-detection, profile import and support requests"></a>
+  <a href="docs/screenshots-en/device-request-dark.png"><img src="docs/screenshots-en/device-request-dark.png" width="49%" alt="Review the detected model, VID:PID and HID interfaces before requesting support"></a>
+</p>
 
 ### Share a profile you’ve tested
 
@@ -138,10 +161,10 @@ The screenshots illustrate a voltage rebound from a [replay test](src/battery/sm
 
 <p align="center">
   <a href="docs/screenshots-en/dashboard.png"><img src="docs/screenshots-en/dashboard.png" width="49%" alt="Light dashboard with six devices"></a>
-  <a href="docs/screenshots-en/dashboard-dark.png"><img src="docs/screenshots-en/dashboard-dark.png" width="49%" alt="Dark dashboard with two microphone battery levels"></a>
+  <a href="docs/screenshots-en/dashboard-dark.png"><img src="docs/screenshots-en/dashboard-dark.png" width="49%" alt="Dark dashboard with one microphone at 96% and the other offline"></a>
 </p>
 
-Just before you go live, one microphone has **96%** left and the other has **18%**. The tray icon reflects the lower reading. Hover to see that it’s **TX1**.
+In the tray example below, both microphones are online. TX1 has **18%** left and TX2 has **96%**. The icon reflects the lower reading. Hover to see which one needs charging first.
 
 <p align="center">
   <a href="docs/screenshots-en/hover.png"><img src="docs/screenshots-en/hover.png" width="40%" alt="Tray list with separate earbud and microphone readings"></a>
@@ -169,6 +192,15 @@ Choose a Windows x64 download from [GitHub Releases](https://github.com/BigTiger
 
 If Windows is missing the [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), install the Evergreen Runtime.
 
+### ⚙️ Monitoring and updates
+
+Open **Settings → Monitoring and alerts** to adjust polling, notifications and local history. Under **Updates**, you can check the app and the device library separately.
+
+<p align="center">
+  <a href="docs/screenshots-en/monitoring.png"><img src="docs/screenshots-en/monitoring.png" width="49%" alt="Polling, notification and local history settings"></a>
+  <a href="docs/screenshots-en/updates-dark.png"><img src="docs/screenshots-en/updates-dark.png" width="49%" alt="Separate controls for app and device library updates"></a>
+</p>
+
 ## 🔎 How do I check compatibility?
 
 The model index lists **[82 brands and 547 models and variants →](docs/devices.en.md)**. Standard protocols can also work with devices outside the index. Connect your device, wake it and press `F5`. If the Dashboard shows the right battery level, you’re ready.
@@ -181,6 +213,8 @@ The model index lists **[82 brands and 547 models and variants →](docs/devices
 
 Readings can vary with the receiver, firmware and connection mode. [Check the connection requirements →](src/hid/README.en.md)
 
+**[AirPods and Beats](docs/help.en.md#airpods-and-beats-battery-levels)** can report in 10% steps over Bluetooth. With a compatible AAP bridge installed and valid notifications, BatteryHub can display 1% steps. Broadcast readings remain available if the bridge is busy or missing.
+
 ## 📊 Alerts and battery life
 
 **Warn me at 30% for my mouse and 10% for my keyboard.** Select a device card to change its thresholds. Use **Settings → Low battery alert** to see tray icons and try notifications for all three levels.
@@ -192,7 +226,7 @@ Readings can vary with the receiver, firmware and connection mode. [Check the co
 
 **Will 40% last through the workday?** BatteryHub compares recent drain with previous charge cycles. If the battery only reports a few large jumps, you’ll see “Not enough samples” until it has enough evidence.
 
-Turn on **Record battery history** in **Settings → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. If you normally recharge early, BatteryHub can learn the time to your next charge from partial discharges. Check past prediction errors in **Battery analysis**. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
+Turn on **Record battery history** in **Settings → Monitoring and alerts → Local history**. Open **Battery history** to compare remaining time with full-charge runtime. If a device repeatedly disconnects before reaching 0%, you can see the measured time from a full charge to disconnection. If you normally recharge early, BatteryHub can learn the time to your next charge from partial discharges. Check past prediction errors in **Battery analysis**. [How estimates work](docs/faq.en.md#why-are-there-gaps-in-history-and-no-runtime-estimate)
 
 Even if your keyboard lasts months between charges, BatteryHub keeps learning across months. Once verified against later readings, a short-term drain range can appear before your first recharge.
 
@@ -220,6 +254,11 @@ In Settings → Low battery alert, choose a threshold or Fully charged, then cli
 | 🧰 Device profiles | [Custom devices](docs/custom-devices.en.md) · [Feature example](docs/custom-device.example.json) · [Input example](docs/custom-device.input.json) · [Client skill](skills/batteryhub/SKILL.en.md) |
 | 🛠️ Development | [Build, CLI and diagnostics](docs/development.en.md) · [Local data and privacy](docs/development.en.md#local-data-and-privacy) · [Updates](docs/update.en.md) |
 | 💬 Feedback | [Device requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [Report a problem](https://github.com/BigTiger12688/BatteryHub/issues) · [BigTiger](https://ibigtiger.com/) |
+
+<p align="center">
+  <a href="docs/screenshots-en/help.png"><img src="docs/screenshots-en/help.png" width="49%" alt="Offline help with search and frequently asked questions"></a>
+  <a href="docs/screenshots-en/author-dark.png"><img src="docs/screenshots-en/author-dark.png" width="49%" alt="About the author, the story behind BatteryHub and contact links"></a>
+</p>
 
 ## ⭐ Support BatteryHub
 

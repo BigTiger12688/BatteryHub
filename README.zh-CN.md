@@ -62,17 +62,33 @@
 2. **调整规则。** 除了名称、图标和部件，还能根据协议修改查询数据、电量字段、充电标志、校准参数和轮询间隔。例如，固件更新后充电标志换了位置，就能改动对应字段，再插拔充电线核对状态。
 3. **保留或分享。** 复制、导出或分享都会带上当前设置，一条规则只需一个文件。改错了可以重置，删除过的内置规则也能恢复。
 
+点击截图可查看原图。图中的电量、续航和通信统计均为示例。
+
+<p align="center">
+  <a href="docs/library.png"><img src="docs/library.png" width="49%" alt="设备库中个人规则排在前面，可按型号或 VID:PID 搜索"></a>
+  <a href="docs/rule-editor-dark.png"><img src="docs/rule-editor-dark.png" width="49%" alt="可视化编辑查询报文、部件名称、电量位置和状态标志"></a>
+</p>
+
 ### 🍃 软件多久会主动查询一次设备？
 
 打开**设备详情 → 通信与节能**，查看近 24 小时的主动查询、设备上报、缓存复用和读取失败次数。「可能唤醒」表示查询后不久设备恢复了读数，移动鼠标也会产生相同现象。
 
 「空闲时降低轮询频率」默认开启。电脑连续 5 分钟没有键鼠操作后，符合条件的设备会减少主动查询。即使耳机正在充电，闲置的鼠标也能单独降低查询频率。支持的规则可以选择自适应、固定间隔或保持常规间隔。历史样本足够后，还可以对比相似使用强度下的放电速度。
 
-### 🔌 想知道设备实际返回了什么？
+<p align="center">
+  <a href="docs/power-policy.png"><img src="docs/power-policy.png" width="49%" alt="在设备规则里设置空闲时的查询方式和最短间隔"></a>
+  <a href="docs/energy-dark.png"><img src="docs/energy-dark.png" width="49%" alt="设备详情中近 24 小时的查询、上报、缓存和可能唤醒次数"></a>
+</p>
+
+### 🔌 USB 抓包 · 对照查询与回复
 
 打开「USB 抓包」，按提示安装 USBPcap 后选择设备，实时查看两个方向的厂商 HID 通信。可以手动停止或设置倒计时，列表保留最近 1,000 条匹配报告。发送功能独立可用，按通道要求填入完整数据，包括适用的报告 ID 和末尾的零。程序不会补零、截断或拆包。未知指令可能更改设备设置，请先确认用途。
 
-**[AirPods 和 Beats](docs/help.md#airpods-和-beats-电量)** 可通过蓝牙广播读取 10% 一档的电量。已安装兼容的 AAP 桥接驱动且收到有效通知时，可显示 1% 步长的读数。桥接驱动缺失或通道被占用时，仍可使用广播。
+<p align="center">
+  <a href="docs/usb-capture.png"><img src="docs/usb-capture.png" width="100%" alt="USB 抓包窗口，实时收发记录、64 字节 HID 报文与底部发送区"></a>
+</p>
+
+图中回放了两组 64 字节 HID 报文。实线标出电脑发出的查询，虚线标出设备回复。点击查询右侧的箭头可将报文填入发送区，核对后再点「发送」。
 
 ## 🧩 自定义设备与配置分享
 
@@ -94,6 +110,13 @@
 > 自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成
 
 [让 AI 抓取设备报告](docs/custom-devices.md#让-ai-抓取设备报告) · [手动配置电量与状态](docs/custom-devices.md#为实际设备组合部件) · [厂商软件也不显示电量怎么办？](docs/help.md#厂商软件不显示电量)
+
+也可以点 **申请设备支持**，核对型号和接口信息后再打开 GitHub 草稿。收到配置文件后，回到同一窗口点 **试用候选配置**，用自己的设备验证。
+
+<p align="center">
+  <a href="docs/custom-devices.png"><img src="docs/custom-devices.png" width="49%" alt="自定义设备中的自动识别、配置导入与申请设备支持入口"></a>
+  <a href="docs/device-request-dark.png"><img src="docs/device-request-dark.png" width="49%" alt="申请设备支持时核对自动填写的型号、VID:PID 和 HID 接口"></a>
+</p>
 
 ### 把实测成果分享给同款用户
 
@@ -138,10 +161,10 @@
 
 <p align="center">
   <a href="docs/dashboard.png"><img src="docs/dashboard.png" width="49%" alt="浅色设备总览，六台外设的电量和连接状态"></a>
-  <a href="docs/dark.png"><img src="docs/dark.png" width="49%" alt="深色设备总览，麦克风 TX1 剩余 18%，TX2 剩余 96%"></a>
+  <a href="docs/dark.png"><img src="docs/dark.png" width="49%" alt="深色设备总览，麦克风 TX1 剩余 96%，TX2 离线"></a>
 </p>
 
-开播前，两支麦克风一支还剩 **96%**，另一支只剩 **18%**。托盘会按 18% 提醒你。悬停就能看到是 **TX1**，不用逐个打开厂商软件。
+再看下方的托盘列表。两支麦克风同时在线，TX1 剩 **18%**，TX2 剩 **96%**。托盘图标按较低的电量显示，悬停就知道该先给哪一支充电。
 
 <p align="center">
   <a href="docs/hover.png"><img src="docs/hover.png" width="40%" alt="浅色托盘悬停列表，显示两支麦克风及耳机各部件的电量"></a>
@@ -169,6 +192,15 @@
 
 如果系统缺少 [WebView2 运行时](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)，请安装 Evergreen Runtime。
 
+### ⚙️ 监控与更新
+
+在 **设置 → 监控与提醒** 调整轮询间隔、通知和历史记录。在 **更新** 中可以分别检查软件和设备库更新。
+
+<p align="center">
+  <a href="docs/monitoring.png"><img src="docs/monitoring.png" width="49%" alt="监控与提醒中的轮询频率、通知和本地历史选项"></a>
+  <a href="docs/updates-dark.png"><img src="docs/updates-dark.png" width="49%" alt="软件更新和设备库更新的独立检查选项"></a>
+</p>
+
 ## 🔎 怎么确认我的设备能用？
 
 型号索引列出了 **[82 个品牌、547 个型号与版本 →](docs/devices.md)**。通用协议还能读取清单之外的设备。先连接、唤醒，再按 `F5`，总览中电量正确就可以直接使用。
@@ -181,6 +213,8 @@
 
 同一款设备换用不同接收器、固件或连接方式，能读到的数据可能不同。[查看连接条件与限制 →](src/hid/README.md)
 
+**[AirPods 和 Beats](docs/help.md#airpods-和-beats-电量)** 可通过蓝牙广播读取 10% 一档的电量。已安装兼容的 AAP 桥接驱动且收到有效通知时，可显示 1% 步长的读数。桥接驱动缺失或通道被占用时，仍可使用广播。
+
 ## 📊 提醒与续航
 
 **鼠标剩 30% 就提醒，键盘剩 10% 再提醒。** 点击设备卡片设置单独的低电阈值，或在「设置 → 低电提醒」修改全局三档，查看托盘图标并试发通知。
@@ -192,7 +226,7 @@
 
 **还剩 40%，够用一整天吗？** BatteryHub 会对照近期耗电速度和这块电池过去的充放电周期。如果设备只上报过几次跳变，就会显示「样本不足」。
 
-在 **设置 → 本地历史** 中开启「记录电量变化」，在 **电量历史** 查看「预计剩余」和「预计满电续航」。如果设备多次在相近电量断开后接电，还能看到从满电到断开的实测时长。习惯提前充电也可以从部分放电记录学习「预计下次充电」，在 **电量分析** 查看以往的预测误差。[了解续航估算条件](docs/faq.md#历史记录怎么有空白为什么不显示预计续航)
+在 **设置 → 监控与提醒 → 本地历史** 中开启「记录电量变化」，在 **电量历史** 查看「预计剩余」和「预计满电续航」。如果设备多次在相近电量断开后接电，还能看到从满电到断开的实测时长。习惯提前充电也可以从部分放电记录学习「预计下次充电」，在 **电量分析** 查看以往的预测误差。[了解续航估算条件](docs/faq.md#历史记录怎么有空白为什么不显示预计续航)
 
 即使键盘几个月才充一次电，BatteryHub 也会跨月学习。通过多次回测后，可以先看到未来几天的预计耗电范围。
 
@@ -220,6 +254,11 @@
 | 🧰 设备接入 | [自定义设备教程](docs/custom-devices.md) · [Feature 示例](docs/custom-device.example.json) · [Input 示例](docs/custom-device.input.json) · [客户端 Skill](skills/batteryhub/SKILL.md) |
 | 🛠️ 开发与维护 | [构建、命令行与诊断](docs/development.md) · [本地数据与隐私](docs/development.md#本地数据与隐私) · [软件和设备库更新](docs/update.md) |
 | 💬 反馈 | [查看设备申请](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [提交问题](https://github.com/BigTiger12688/BatteryHub/issues) · [作者 BigTiger](https://ibigtiger.com/) |
+
+<p align="center">
+  <a href="docs/help.png"><img src="docs/help.png" width="49%" alt="使用帮助中的离线搜索和常见问题"></a>
+  <a href="docs/author-dark.png"><img src="docs/author-dark.png" width="49%" alt="关于作者，项目初衷与联系方式"></a>
+</p>
 
 ## ⭐ 支持 BatteryHub
 
