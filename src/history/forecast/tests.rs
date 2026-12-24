@@ -282,6 +282,31 @@ fn confidence_requires_repeated_evidence_and_range_uses_real_rates() {
     assert_eq!(candidate(&h, &d, NOW + DAY).confidence, 2);
 }
 #[test]
+fn charge_eta_needs_independent_consistent_rises_and_recent_evidence() {
+    let sequence = |points: &[(i64, i32)], now| {
+        let mut h = History::default();
+        let mut d = Device {
+            charging: true,
+            ..reading(40)
+        };
+        for &(time, pct) in points {
+            d.percent = pct;
+            h.record(&d, NOW + time);
+        }
+        h.forecast(&d, NOW + now).to_full
+    };
+    assert_eq!(sequence(&[(0, 55), (600, 80)], 600), None);
+    assert_eq!(sequence(&[(0, 55), (15, 80), (600, 81)], 600), None);
+    assert_eq!(sequence(&[(0, 55), (300, 75), (600, 76)], 600), None);
+    let steady = [(0, 55), (30, 80), (330, 85), (630, 90)];
+    assert_eq!(sequence(&steady, 630), Some(10));
+    assert_eq!(sequence(&steady, 2500), None);
+    assert_eq!(
+        sequence(&[(0, 50), (300, 55), (600, 60), (3000, 62)], 3000),
+        None
+    );
+}
+#[test]
 fn brief_charge_breaks_discharge_and_stalled_charge_expires() {
     let mut h = History::default();
     let d = feed(&mut h, &[60, 55, 50, 45, 40], HOUR, NOW);
@@ -296,6 +321,8 @@ fn brief_charge_breaks_discharge_and_stalled_charge_expires() {
     h.record(&d, NOW + 15);
     assert!(h.forecast(&d, NOW + 15).hours.is_none());
     h.record(&plugged, NOW + 300);
+    plugged.percent = 45;
+    h.record(&plugged, NOW + 600);
     plugged.percent = 50;
     h.record(&plugged, NOW + 900);
     assert_eq!(h.forecast(&plugged, NOW + 900).to_full, Some(50));
@@ -712,4 +739,81 @@ fn old_sessions_without_a_second_plugged_reading_do_not_count() {
         .retain(|p| !p.charging || s.sessions.iter().any(|session| session.start == p.time));
     let f = partial(&mut h, &mut time, 80, 60, 1800, false);
     assert_eq!(f.learning.unwrap().charges, 0);
+}
+
+#[test]
+fn full_receiver_does_not_become_offline_or_count_a_sleeping_zero() {
+    let h = History::default();
+    let mut d = reading(100);
+    d.batteries = vec![
+        Component {
+            name: "active".into(),
+            percent: 100,
+            full: true,
+            ..Default::default()
+        },
+        Component {
+            name: "standby".into(),
+            percent: 0,
+            status: "sleeping".into(),
+            ..Default::default()
+        },
+    ];
+    d.summarize_batteries();
+    assert_eq!(d.percent, 100);
+    assert_eq!(h.forecast(&d, NOW).reason, "full");
+    assert_eq!(h.forecast(&d, NOW).to_full, Some(0));
+    d.batteries[0].full = false;
+    assert_eq!(h.forecast(&d, NOW).reason, "samples");
+    d.batteries[0].full = true;
+    d.cached_at = Some(NOW - 60);
+    assert_eq!(h.forecast(&d, NOW).to_full, None);
+}
+
+#[test]
+fn per_cell_calibration_jump_is_not_consumption_or_a_battery_swap() {
+    let mut h = History::default();
+    let mut tracker = crate::battery::Tracker::default();
+    let mut d = reading(65);
+    d.calibration = Some(std::sync::Arc::new(crate::battery::options::Options {
+        curve: Some(std::array::from_fn(|i| 3000 + i as u16 * 50)),
+        ..Default::default()
+    }));
+    for i in 0..=35 {
+        let now = NOW + i * 60;
+        d.batteries = vec![
+            Component {
+                name: "a".into(),
+                percent: 65,
+                millivolts: if i < 31 { 3920 } else { 3760 },
+                ..Default::default()
+            },
+            Component {
+                name: "b".into(),
+                percent: 55,
+                millivolts: 3550,
+                ..Default::default()
+            },
+        ];
+        d.summarize_batteries();
+        tracker.adjust(&mut d, now);
+        h.observe(&d, now, &tracker.study);
+        if i == 0 {
+            assert_eq!(d.batteries[0].percent, 92);
+        }
+        assert_eq!(tracker.study.gauge("sample", "a", now), Some(65));
+    }
+    assert_eq!(d.batteries[0].percent, 76);
+    let samples = &h.series[&part_id("sample", "a")].samples;
+    let last = samples.back().unwrap();
+    assert_eq!(last.percent, 76);
+    assert!(last.gap);
+    assert!(
+        !h.series[&part_id("sample", "b")]
+            .samples
+            .back()
+            .unwrap()
+            .gap
+    );
+    assert_eq!(h.forecast(&d, NOW + 35 * 60).hours, None);
 }

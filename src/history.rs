@@ -42,9 +42,7 @@ struct Series {
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     capacity: VecDeque<Capacity>,
     #[serde(skip)]
-    charge_start: Option<(i64, i32)>,
-    #[serde(skip)]
-    last_rise: Option<i64>,
+    charge_points: VecDeque<(i64, i32)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     interrupted: bool,
     #[serde(skip)]
@@ -118,14 +116,11 @@ impl Series {
         if let Some(last) = self.sessions.back_mut().filter(|s| s.active) {
             if now - last.end > MAX_GAP {
                 last.active = false;
-                self.charge_start = None;
+                self.charge_points.clear();
                 changed = true;
             } else {
-                if d.percent < last.to || self.charge_start.is_none() {
-                    self.charge_start = Some((now, d.percent));
-                }
-                if d.percent > last.to {
-                    self.last_rise = Some(now);
+                if d.percent < last.to || now - last.end > 1800 {
+                    self.charge_points.clear();
                 }
                 last.end = now;
                 last.to = d.percent;
@@ -138,9 +133,9 @@ impl Series {
             }
         }
         if !d.charging {
-            self.charge_start = None;
+            self.charge_points.clear();
         } else if !self.sessions.back().is_some_and(|s| s.active) {
-            self.last_rise = None;
+            self.charge_points.clear();
             self.sessions.push_back(Session {
                 start: now,
                 end: now,
@@ -149,21 +144,54 @@ impl Series {
                 completed,
                 active: true,
             });
-            self.charge_start = Some((now, d.percent));
             changed = true;
+        }
+        if d.charging {
+            let points = &mut self.charge_points;
+            if let Some(&(at, last)) = points.back() {
+                // Repeated reports are not independent increases. A plug spike
+                // or a long plateau cannot supply the rate for the next rise.
+                if now - at > 1800
+                    || (d.percent - last > 1 && i64::from(d.percent - last) * 60 > 5 * (now - at))
+                {
+                    points.clear();
+                } else if d.percent == last {
+                    return changed;
+                } else if now == at {
+                    points.pop_back();
+                }
+            }
+            points.push_back((now, d.percent));
+            if points.len() > 32 {
+                points.pop_front();
+            }
         }
         changed
     }
 
-    fn minutes_to_full(&self) -> Option<i32> {
+    fn minutes_to_full(&self, now: i64) -> Option<i32> {
         let session = self.sessions.back().filter(|s| s.active)?;
-        if session.to == 100 {
-            return Some(0);
-        }
-        let (time, level) = self.charge_start?;
+        let points = &self.charge_points;
+        let &(time, level) = points.front()?;
+        let &(at, _) = points.back()?;
         let elapsed = session.end - time;
         let rise = session.to - level;
-        if elapsed < 600 || rise < 3 || session.end - self.last_rise? > 1800 {
+        if session.to >= 100
+            || points.len() < 3
+            || elapsed < 600
+            || rise < 3
+            || !(0..=1800).contains(&now.saturating_sub(at))
+        {
+            return None;
+        }
+        // The first and second half must independently support the slope.
+        // Ignore sub-percent rounding, but abstain on a plateau or taper.
+        let (middle, value) = points[points.len() / 2];
+        let fraction = (middle - time) as f64 / elapsed as f64;
+        let expected = f64::from(rise) * fraction;
+        if !(0.15..=0.85).contains(&fraction)
+            || (f64::from(value - level) - expected).abs() > (f64::from(rise) * 0.2).max(1.)
+        {
             return None;
         }
         let rate = f64::from(rise) * 60.0 / elapsed as f64;
@@ -242,10 +270,16 @@ impl History {
 
     /// Returns true when a new sample or charge boundary should be saved.
     pub fn record(&mut self, device: &Device, now: i64) -> bool {
-        self.record_gauge(device, now, device.percent)
+        self.record_gauge(device, now, device.percent, None)
     }
 
-    fn record_gauge(&mut self, device: &Device, now: i64, gauge: i32) -> bool {
+    fn record_gauge(
+        &mut self,
+        device: &Device,
+        now: i64,
+        gauge: i32,
+        study: Option<&crate::battery::Study>,
+    ) -> bool {
         if !valid_key(&device.key)
             || !valid_time(now)
             || !device.live()
@@ -254,7 +288,7 @@ impl History {
         {
             return false;
         }
-        let changed = self.record_parts(device, now);
+        let changed = self.record_parts(device, now, study);
         self.record_one(&device.key, device, now, gauge) || changed
     }
 
@@ -747,6 +781,7 @@ mod tests {
     fn charge_sessions_track_polls_between_chart_samples() {
         let mut history = History::default();
         history.record(&device(60, true), NOW);
+        history.record(&device(65, true), NOW + 300);
         let d = device(70, true);
         history.record(&d, NOW + 600);
         let summary = history.summary(&d, NOW + 600, 1);

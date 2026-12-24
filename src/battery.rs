@@ -49,7 +49,7 @@ impl Device {
         let valid = || {
             self.batteries
                 .iter()
-                .filter(|c| c.online && (0..=100).contains(&c.percent))
+                .filter(|c| c.reporting() && (0..=100).contains(&c.percent))
         };
         let selected = match self.battery_summary {
             Lowest => valid().min_by_key(|c| (c.percent, c.charging)),
@@ -63,6 +63,7 @@ impl Device {
         self.level = selected.map_or_else(String::new, |c| c.level.clone());
         self.charging = selected.is_some_and(|c| c.charging);
         self.inferred_full = selected.is_some_and(|c| c.inferred_full);
+        self.low_signal = selected.is_some_and(|c| c.low_signal);
         match self.battery_summary {
             Buds | Pair => {
                 self.detail = valid()
@@ -464,7 +465,9 @@ impl Source<'_> {
             } else {
                 None
             };
-            if let Some(p) = estimate {
+            // An explicit low flag rules out a voltage-based upward correction.
+            // Do not synthesize a percentage for the alarm threshold.
+            if let Some(p) = estimate.filter(|p| !cell.low_signal || *p <= raw) {
                 calibrated = true;
                 cell.percent = p;
             }
@@ -532,8 +535,12 @@ impl Source<'_> {
                 !sample.charging
                     && !base.charging
                     && !cell.full
-                    && base.calibrated != sample.calibrated
                     && base.display != sample.display
+                    && (base.calibrated != sample.calibrated
+                        || (sample.calibrated
+                            && !sample.voltage_only
+                            && base.raw == sample.raw
+                            && base.display.abs_diff(sample.display) >= LARGE_SHIFT as u32))
             });
             state.accepted = Some(sample);
         }
@@ -680,11 +687,9 @@ impl Tracker {
             });
         }
         let mut process = |c: &mut Component| {
-            if !c.online
-                || !(0..=100).contains(&c.percent)
-                || matches!(c.status.as_str(), "unknown" | "sleeping" | "error")
-            {
+            if !c.reporting() || !(0..=100).contains(&c.percent) {
                 if !d.replayed {
+                    state.parts.remove(&c.name);
                     self.study.reset_part(key, &c.name);
                 }
                 return;

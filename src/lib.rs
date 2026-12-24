@@ -25,6 +25,16 @@ pub struct Component {
     pub low_signal: bool,
 }
 
+impl Component {
+    pub(crate) fn reporting(&self) -> bool {
+        self.online
+            && !matches!(
+                self.status.as_str(),
+                "unknown" | "sleeping" | "error" | "offline"
+            )
+    }
+}
+
 impl Default for Component {
     fn default() -> Self {
         Self {
@@ -226,7 +236,9 @@ impl Device {
             .and_then(serde_json::Value::as_array_mut)
         {
             for (part, cell) in parts.iter_mut().zip(&self.batteries) {
-                if !cell.level.is_empty() {
+                // Keep the offline -1 sentinel used by profile replay. Hide
+                // stale numeric bytes from invalid reports, including zero.
+                if !cell.level.is_empty() || (!cell.reporting() && cell.percent >= 0) {
                     part["percent"] = serde_json::Value::Null;
                 }
             }
@@ -265,7 +277,7 @@ impl Device {
         self.batteries
             .iter()
             .find(|cell| {
-                cell.online
+                cell.reporting()
                     && cell.percent == self.percent
                     && cell.charging == self.charging
                     && cell.level == self.level
@@ -408,6 +420,7 @@ fn collect(all: bool) -> Vec<Device> {
         // Keep the same transition handling across consecutive --watch scans.
         static TRACKER: std::sync::LazyLock<std::sync::Mutex<battery::Tracker>> =
             std::sync::LazyLock::new(Default::default);
+        let settings = monitor::Settings::load_current();
         let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let now = chrono::Utc::now().timestamp();
         tracker.prune(now);
@@ -415,7 +428,8 @@ fn collect(all: bool) -> Vec<Device> {
             if !d.connected && !d.radio_silent && !d.replayed {
                 tracker.forget(&d.key);
             } else {
-                tracker.adjust(d, now);
+                let low = settings.display_levels(&d.key)[0];
+                tracker.adjust_with_limit(d, now, low);
             }
         }
     }

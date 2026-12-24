@@ -204,11 +204,11 @@ fn overnight_sleep_does_not_turn_into_online_time() {
 fn voltage_reacquisition_preserves_learning_and_breaks_chart_line() {
     let mut h = History::default();
     for i in 0..=48 {
-        h.record_gauge(&device(76), START + i * HOUR, 70);
+        h.record_gauge(&device(76), START + i * HOUR, 70, None);
     }
     let t = START + 48 * HOUR;
-    h.record_gauge(&device(92), t + 120, 70);
-    h.record_gauge(&device(92), t + 190, 70);
+    h.record_gauge(&device(92), t + 120, 70, None);
+    h.record_gauge(&device(92), t + 190, 70, None);
     let s = h.summary(&device(92), t + 190, 30);
     assert_eq!(s.latest, Some(92));
     assert!(s.points.last().unwrap().gap);

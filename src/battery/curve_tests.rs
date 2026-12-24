@@ -287,3 +287,27 @@ fn preferences_and_learning_switch_do_not_fabricate_evidence() {
     assert_eq!(r.tick(&p, 60, 4400, false).candidate, 60);
     assert_eq!(r.tick(&p, 8, 3900, false).display, 8);
 }
+
+#[test]
+fn a_hardware_low_flag_cannot_be_lifted_to_full_by_a_curve() {
+    let mut d = Device {
+        key: "generic".into(),
+        percent: 32,
+        low_signal: true,
+        millivolts: 4000,
+        calibration: Some(std::sync::Arc::new(options::Options {
+            curve: profile().discharge,
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let mut tracker = Tracker::default();
+    let mut before = d.clone();
+    before.low_signal = false;
+    tracker.adjust(&mut before, START);
+    assert_eq!(before.percent, 100);
+    tracker.adjust(&mut d, START + 60);
+    assert_eq!(d.percent, 32);
+    assert!(!d.inferred_full);
+    assert_eq!(tracker.study.gauge(&d.key, "", START + 60), Some(32));
+}

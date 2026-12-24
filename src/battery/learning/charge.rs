@@ -46,7 +46,7 @@ impl Stats {
         }
         // A maximum rank or a voltage-derived endpoint cannot establish a
         // charge plateau. Missing, repeated and stale samples add no evidence.
-        if !eligible {
+        if !eligible || s.hardware_low {
             self.run = None;
             return if s.charging { Charging } else { Idle };
         }

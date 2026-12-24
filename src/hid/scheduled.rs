@@ -21,6 +21,9 @@ impl SharedInput {
             // Retain the receiver identity for history and input tracking,
             // without applying the deleted factory rule to the personal decoder.
             device.library_id = None;
+            // Shared receivers use a stable scheduled key rather than
+            // custom:<id>. Do not inherit the library curve through input_id.
+            device.calibration.get_or_insert_with(Default::default);
         }
         device
     }
@@ -191,7 +194,21 @@ mod tests {
                 ..Default::default()
             };
             let factory = driver.attach(reading.clone(), false);
-            let personal = driver.attach(reading, true);
+            let personal = driver.attach(reading.clone(), true);
+            assert!(factory.calibration.is_none());
+            assert_eq!(personal.calibration.as_deref(), Some(&Default::default()));
+            let explicit = std::sync::Arc::new(crate::battery::options::Options {
+                learning: false,
+                ..Default::default()
+            });
+            let configured = driver.attach(
+                Device {
+                    calibration: Some(explicit.clone()),
+                    ..reading
+                },
+                true,
+            );
+            assert_eq!(configured.calibration, Some(explicit));
             assert!(super::super::custom::native::rule_id(&factory).is_some());
             assert!(super::super::custom::native::rule_id(&personal).is_none());
             assert_eq!(personal.key, key);

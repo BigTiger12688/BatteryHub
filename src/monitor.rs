@@ -940,7 +940,7 @@ impl Monitor {
                         && Severity::reading(&d.level, d.percent, limits) != Severity::Normal
                 } else {
                     d.batteries.iter().any(|part| {
-                        part.online
+                        part.reporting()
                             && !part.charging
                             && !part.full
                             && Severity::reading(&part.level, part.percent, limits)
@@ -1482,6 +1482,35 @@ mod tests {
         assert_eq!(m.minimum(), None);
         m.receive(Feed::Custom, vec![row("custom:z", 0)], now + 14);
         assert_eq!(m.minimum(), Some(0));
+    }
+
+    #[test]
+    fn stale_sleeping_part_cannot_lower_the_public_reading() {
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "custom:dual".into(),
+            percent: 0,
+            batteries: vec![
+                crate::Component {
+                    name: "sleep".into(),
+                    percent: 0,
+                    status: "sleeping".into(),
+                    ..Default::default()
+                },
+                crate::Component {
+                    name: "awake".into(),
+                    percent: 83,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(m.receive(Feed::Custom, vec![d], 1_760_000_000).is_empty());
+        assert_eq!(m.tray_reading().0, Some(83));
+        let item = &m.status()["devices"][0];
+        assert_eq!(item["low"], false);
+        assert!(item["batteries"][0]["percent"].is_null());
+        assert_eq!(item["batteries"][1]["percent"], 83);
     }
 
     #[test]

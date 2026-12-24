@@ -410,15 +410,15 @@ impl Study {
                         && s.candidate <= 100)
             })
     }
-    pub(crate) fn rebased(&self, key: &str, now: i64) -> bool {
+    pub(crate) fn rebased(&self, key: &str, part: &str, now: i64) -> bool {
         self.0
             .get(key)
-            .and_then(|parts| parts.get(""))
+            .and_then(|parts| parts.get(part))
             .and_then(|s| s.recent.back())
             .is_some_and(|e| e.sample.time == now && e.sample.rebased)
     }
-    pub(crate) fn gauge(&self, key: &str, now: i64) -> Option<i32> {
-        let sample = self.0.get(key)?.get("")?.recent.back()?.sample;
+    pub(crate) fn gauge(&self, key: &str, part: &str, now: i64) -> Option<i32> {
+        let sample = self.0.get(key)?.get(part)?.recent.back()?.sample;
         (sample.time == now && !sample.voltage_only && (0..=100).contains(&sample.raw))
             .then_some(sample.raw)
     }

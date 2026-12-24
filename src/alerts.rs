@@ -139,7 +139,7 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         name: device.name.clone(),
         kind: device.kind.clone(),
         via: device.via.clone(),
-        connected: device.connected && cell.online,
+        connected: device.connected && cell.reporting(),
         asleep: device.asleep,
         cached_at: device.cached_at,
         percent: cell.percent,
@@ -643,5 +643,47 @@ mod tests {
         assert_eq!(at(100, true), None);
         assert_eq!(at(75, false), None);
         assert_eq!(at(100, true), Some(Alert::ChargeLimit));
+    }
+}
+
+#[test]
+fn unavailable_cells_never_send_a_low_or_full_alert() {
+    for status in ["sleeping", "unknown", "error", "offline"] {
+        let mut alerts = Alerts::default();
+        let mut d = Device {
+            key: "dual".into(),
+            percent: 80,
+            batteries: vec![
+                crate::Component {
+                    name: "a".into(),
+                    percent: 80,
+                    ..Default::default()
+                },
+                crate::Component {
+                    name: "b".into(),
+                    percent: 85,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false),
+            None
+        );
+        d.batteries[0].status = status.into();
+        d.batteries[0].percent = 0;
+        d.summarize_batteries();
+        assert_eq!(d.percent, 85);
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false),
+            None
+        );
+        d.batteries[0].full = true;
+        d.batteries[0].percent = 100;
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false),
+            None
+        );
     }
 }

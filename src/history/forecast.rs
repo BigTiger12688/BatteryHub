@@ -52,14 +52,10 @@ fn part_id(key: &str, part: &str) -> String {
     }
 }
 fn usable(d: &Device, c: &Component) -> bool {
-    c.online
+    c.reporting()
         && valid_key(&c.name)
         && (0..=100).contains(&c.percent)
         && c.level.is_empty()
-        && !matches!(
-            c.status.as_str(),
-            "unknown" | "sleeping" | "error" | "offline"
-        )
         && d.batteries
             .iter()
             .filter(|other| other.name == c.name)
@@ -68,7 +64,12 @@ fn usable(d: &Device, c: &Component) -> bool {
 }
 
 impl History {
-    pub(super) fn record_parts(&mut self, d: &Device, now: i64) -> bool {
+    pub(super) fn record_parts(
+        &mut self,
+        d: &Device,
+        now: i64,
+        study: Option<&crate::battery::Study>,
+    ) -> bool {
         let mut changed = false;
         for c in d.batteries.iter().filter(|c| usable(d, c)) {
             let cell = Device {
@@ -79,7 +80,10 @@ impl History {
                 inferred_full: c.inferred_full,
                 ..Default::default()
             };
-            changed |= self.record_one(&part_id(&d.key, &c.name), &cell, now, c.percent);
+            let gauge = study
+                .and_then(|s| s.gauge(&d.key, &c.name, now))
+                .unwrap_or(c.percent);
+            changed |= self.record_one(&part_id(&d.key, &c.name), &cell, now, gauge);
         }
         changed
     }
@@ -199,24 +203,32 @@ impl History {
             changed |= self.trim(now);
         }
         // A change of measurement source is not energy consumed or restored.
-        if study.rebased(&d.key, now)
-            && let Some(s) = self.series.get_mut(&d.key)
-        {
-            if let Some(t) = &mut s.trend {
-                t.pause(false);
+        let parts = d
+            .batteries
+            .iter()
+            .filter(|c| usable(d, c) && study.rebased(&d.key, &c.name, now));
+        let mut aggregate = study.rebased(&d.key, "", now);
+        for c in parts {
+            aggregate = true;
+            if let Some(s) = self.series.get_mut(&part_id(&d.key, &c.name)) {
+                s.break_measurement();
+                changed = true;
             }
-            if let Some(h) = &mut s.habits {
-                h.interrupt(false);
-            }
-            s.cycles.break_trace();
-            s.interrupted = true;
+        }
+        if aggregate && let Some(s) = self.series.get_mut(&d.key) {
+            s.break_measurement();
             changed = true;
         }
         changed |= if d.level.is_empty() {
             // A voltage correction alone is not evidence of a battery swap.
-            self.record_gauge(d, now, study.gauge(&d.key, now).unwrap_or(d.percent))
+            self.record_gauge(
+                d,
+                now,
+                study.gauge(&d.key, "", now).unwrap_or(d.percent),
+                Some(study),
+            )
         } else {
-            self.record_parts(d, now)
+            self.record_parts(d, now, Some(study))
         };
         for name in std::iter::once("").chain(d.batteries.iter().map(|c| c.name.as_str())) {
             if let Some(s) = self.series.get_mut(&part_id(&d.key, name)) {
@@ -309,14 +321,27 @@ impl History {
         }
         // A minimum percentage may come from a different cell to the shortest
         // remaining time. Never run the predictor on a switching minimum.
-        let eligible = |c: &&Component| {
-            c.online
-                && !c.full
+        let included = |c: &&Component| {
+            c.reporting()
                 && !(matches!(
                     d.battery_summary,
                     BatterySummary::Buds | BatterySummary::DischargingBuds
                 ) && c.name == "Case")
         };
+        let mut online = d.batteries.iter().filter(included).peekable();
+        if d.live()
+            && !d.replayed
+            && !d.holding()
+            && online.peek().is_some()
+            && online.all(|c| c.full && usable(d, c))
+        {
+            return Forecast {
+                reason: "full",
+                to_full: Some(0),
+                ..Default::default()
+            };
+        }
+        let eligible = |c: &&Component| included(c) && !c.full;
         let charging = d.batteries.iter().filter(eligible).all(|c| c.charging);
         let multiple = d
             .batteries
@@ -518,6 +543,17 @@ fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
 }
 
 impl Series {
+    fn break_measurement(&mut self) {
+        if let Some(t) = &mut self.trend {
+            t.pause(false);
+        }
+        if let Some(h) = &mut self.habits {
+            h.interrupt(false);
+        }
+        self.cycles.break_trace();
+        self.interrupted = true;
+    }
+
     pub(super) fn pause(&mut self) -> bool {
         if let (Some(last), Some(p)) = (self.samples.back(), self.last_observed.take())
             && !p.charging
@@ -527,7 +563,7 @@ impl Series {
         {
             self.samples.push_back(p);
         }
-        self.charge_start = None;
+        self.charge_points.clear();
         if let Some(last) = self.sessions.back_mut() {
             last.active = false;
         }
@@ -582,7 +618,7 @@ impl Series {
                 .back()
                 .is_some_and(|s| s.active && (0..=MAX_AGE).contains(&(now - s.end)) && s.to == pct)
             {
-                f.to_full = self.minutes_to_full().filter(|m| *m > 0);
+                f.to_full = self.minutes_to_full(now).filter(|m| *m > 0);
             }
             f.reason = if f.to_full.is_some() {
                 "charging"
