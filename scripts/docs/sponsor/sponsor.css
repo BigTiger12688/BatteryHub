@@ -145,7 +145,8 @@ input:checked + .option {
   .presets label:hover .option {transform: translateY(-2px)}
 }
 .presets .option {height: 86px; flex-direction: column; justify-content: center; gap: 9px; font-size: 22px; line-height: 1.2}
-.presets b {font-weight: 650; letter-spacing: -.035em}
+.presets b {font-weight: 650; letter-spacing: -.035em; white-space: nowrap}
+.presets b:lang(en) {font-size: clamp(13px, 4.1vw, 17px)}
 .presets input:checked + .option {color: var(--accent)}
 .battery {
   width: 26px; height: 15px; padding: 2px; border: 1.6px solid currentColor; border-radius: 4px;
@@ -160,9 +161,10 @@ input:checked + span .battery {color: var(--accent)}
 input:checked + span .battery i {animation: charge .42s ease-out; transform-origin: left}
 @keyframes charge {from {transform: scaleX(.05)}}
 .custom {margin-top: 12px; padding-inline: 17px; height: 52px; gap: 12px; cursor: text; font-weight: 600; font-size: 18px}
-.custom input {border: 0; padding: 0; outline: 0; width: 100%; height: 100%; background: none; color: var(--ink); font-size: 16px}
+.custom input {border: 0; padding: 0; outline: 0; width: 100%; min-width: 0; height: 100%; background: none; color: var(--ink); font-size: 16px}
 .custom input::placeholder {color: var(--secondary); font-size: 15px; font-weight: 400; opacity: 1}
-#currency {font-size: 13px; color: var(--secondary)}
+#currency {font-size: 13px; color: var(--secondary); white-space: nowrap}
+#action-amount {white-space: nowrap}
 .custom:has(input[aria-invalid="true"]) {border-color: var(--error); outline-color: var(--error)}
 #amount-error:not(:empty) {color: var(--error); font-size: 13px; margin-top: 8px}
 .wallets .option {height: 60px; padding: 0 16px; gap: 10px; font-size: 16px; font-weight: 600}

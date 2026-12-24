@@ -61,6 +61,9 @@ function updateLanguage() {
   $(".close").setAttribute("aria-label", copy("关闭", "Close"))
   custom.placeholder = copy("自定义金额", "Custom amount")
   custom.setAttribute("aria-label", custom.placeholder + " CNY")
+  document.querySelectorAll(".presets b").forEach((node, index) => {
+    node.textContent = formatCny(presets[index])
+  })
   form.elements.region.value = copy("cn", "intl")
   showRegion()
   updateTheme()
@@ -75,34 +78,39 @@ function showRegion() {
 
 function showPresets() {
   const options = $(".presets")
-  presets.forEach((amount, index) => {
+  presets.forEach((_, index) => {
     const label = $("#preset").content.firstElementChild.cloneNode(true)
     const radio = label.querySelector("input")
     radio.value = index
     radio.checked = state.choice === index
     label.querySelector(".battery i").style.width = [20, 50, 80, 100][index] + "%"
-    label.querySelector("b").textContent = "¥" + amount
     options.append(label)
   })
 }
 
-// Keep at most two decimals. A preset and a custom value are mutually exclusive.
-function amountText() {
-  if (state.choice !== null) return "¥" + presets[state.choice]
+// Keep the clipboard value independent of the localized unit. The ¥ sign alone
+// is ambiguous between CNY and JPY for browsers translating individual amounts.
+function formatCny(value) {
+  return value ? copy(value + " 元", "CNY " + value) : ""
+}
+
+function amountValue() {
+  if (state.choice !== null) return String(presets[state.choice])
   const raw = state.custom.trim().normalize("NFKC")
   if (!/^(?:\d{1,5}(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw) || Number(raw) <= 0) return ""
-  return "¥" + Number(raw).toFixed(2)
+  return Number(raw).toFixed(2)
 }
 
 function updateAction(submitted = false) {
-  const amount = amountText()
+  const amount = amountValue()
   const invalid = !amount && (submitted || !!state.custom)
   custom.setAttribute("aria-invalid", String(invalid))
   $("#amount-error").textContent = invalid
     ? copy("请输入 0.01 到 99999.99 之间的金额，最多两位小数。", "Enter 0.01 to 99999.99, with up to two decimal places.")
     : ""
   const show = wallet().value === "wechat" ? copy("查看赞赏码", "Show tip code") : copy("查看收款码", "Show QR code")
-  $("#action").textContent = [show, amount].filter(Boolean).join(" ")
+  $("#action-label").textContent = show
+  $("#action-amount").textContent = formatCny(amount)
   $("#notice").textContent = copy("赞赏完全自愿，实际金额在扫码后确认", "Choose the final amount in your payment app.")
 }
 
@@ -119,8 +127,17 @@ systemTheme.addEventListener("change", event => {
 })
 $("#language").addEventListener("click", () => {
   en = !en
-  preference("lang", copy("zh", "en"))
   updateLanguage()
+  if (window.__BATTERYHUB_SPONSOR_LANG__) return
+  const lang = document.documentElement.lang
+  preference("lang", lang)
+  // A README link can carry an explicit language. Keep it in sync on reload,
+  // including when browser storage is blocked, without adding a history entry.
+  if (location.protocol === "https:" || location.protocol === "http:") {
+    const url = new URL(location.href)
+    url.searchParams.set("lang", lang)
+    history.replaceState(history.state, "", url)
+  }
 })
 if (window.__BATTERYHUB_SPONSOR_LANG__) {
   window.addEventListener("batteryhub-language", () => {
@@ -169,7 +186,7 @@ function showCode() {
   const instructions = $("#instructions")
   $("#details-title use").setAttribute("href", "#" + method.value)
   $("#details-title span").textContent = title
-  $("#total").textContent = amountText()
+  $("#total").textContent = formatCny(amountValue())
   $("#copy-amount span").textContent = copy("复制金额", "Copy amount")
   instructions.textContent = copy("正在加载收款码…", "Loading QR code…")
   qr.alt = title
@@ -200,7 +217,7 @@ $("#alternate").addEventListener("click", () => {
   $(".close").focus()
 })
 $("#copy-amount").addEventListener("click", async () => {
-  const value = amountText().slice(1)
+  const value = amountValue()
   try {
     await navigator.clipboard.writeText(value)
     $("#copy-amount span").textContent = copy("已复制", "Copied")
@@ -208,8 +225,10 @@ $("#copy-amount").addEventListener("click", async () => {
     $("#copy-amount span").textContent = copy("手动复制", "Select amount")
     const selection = window.getSelection()
     const range = document.createRange()
-    range.setStart($("#total").firstChild, 1)
-    range.setEnd($("#total").firstChild, value.length + 1)
+    const text = $("#total").firstChild
+    const start = text.data.indexOf(value)
+    range.setStart(text, start)
+    range.setEnd(text, start + value.length)
     selection.removeAllRanges()
     selection.addRange(range)
   }
@@ -217,7 +236,7 @@ $("#copy-amount").addEventListener("click", async () => {
 form.addEventListener("submit", event => {
   event.preventDefault()
   if ($("#domestic").disabled) return
-  if (!amountText()) {
+  if (!amountValue()) {
     updateAction(true)
     custom.focus()
     return

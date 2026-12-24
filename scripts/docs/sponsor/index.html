@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
-  <title>给 BatteryHub 充个电</title>
+  <title translate="no" class="notranslate">给 BatteryHub 充个电</title>
   <link rel="icon" href="../batteryhub.svg">
   <link rel="stylesheet" href="./sponsor.css">
 </head>
@@ -24,7 +24,7 @@
     </symbol>
   </svg>
   <header class="wrap">
-    <a class="brand" href="https://bigtiger12688.github.io/BatteryHub/" target="_blank" rel="noopener">
+    <a class="brand notranslate" translate="no" href="https://bigtiger12688.github.io/BatteryHub/" target="_blank" rel="noopener">
       <img src="../batteryhub.svg" alt="" width="40" height="40">
       BatteryHub
     </a>
@@ -35,7 +35,7 @@
       </a>
       <button id="language" type="button">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M2.5 12h19"/></svg>
-        <span data-en="中文" lang="en">English</span>
+        <span class="notranslate" translate="no" data-en="中文" lang="en">English</span>
       </button>
       <button id="theme" type="button" aria-label="切换深色模式">
         <svg class="icon moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 13.2a9.1 9.1 0 0 1-10.2-10A9.2 9.2 0 1 0 21 13.2Z"/></svg>
@@ -45,9 +45,9 @@
   </header>
   <main class="wrap">
     <section class="intro">
-      <h1><span data-en="Power up">给</span> <strong>BatteryHub</strong> <span data-en="">充个电</span></h1>
-      <p data-en="Your support gives me time to maintain BatteryHub, improve low-battery alerts and test more wireless devices.">你的支持让我能持续维护 BatteryHub，
-把电量提醒做得更准，适配更多无线外设。</p>
+      <h1><span data-en="Power up">给</span> <strong class="notranslate" translate="no">BatteryHub</strong> <span data-en="">充个电</span></h1>
+      <p><span data-en="Your support gives me time to maintain">你的支持让我能持续维护</span> <span class="notranslate" translate="no">BatteryHub</span><span data-en=", improve low-battery alerts and test more wireless devices.">，
+把电量提醒做得更准，适配更多无线外设。</span></p>
       <div class="art">
         <img src="./charge.png" width="1536" height="1024" alt="">
         <svg class="emblem" viewBox="0 0 1536 1024" aria-hidden="true">
@@ -83,16 +83,16 @@
       <fieldset class="regions">
         <legend class="sr" data-en="Support options">赞赏方式</legend>
         <label><input type="radio" name="region" value="cn" checked>
-          <span><span data-en="WeChat / Alipay">微信 / 支付宝</span><small>CNY</small></span>
+          <span class="notranslate" translate="no"><span data-en="WeChat / Alipay">微信 / 支付宝</span><small>CNY</small></span>
         </label>
         <label><input type="radio" name="region" value="intl">
-          <span><span>Ko-fi</span><small>USD</small></span>
+          <span class="notranslate" translate="no"><span>Ko-fi</span><small>USD</small></span>
         </label>
       </fieldset>
       <fieldset id="domestic">
         <fieldset class="amounts">
           <legend data-en="Choose an amount">赞赏金额</legend>
-          <div class="presets"></div>
+          <div class="presets notranslate" translate="no"></div>
           <template id="preset">
             <label>
               <input type="radio" name="amount">
@@ -103,9 +103,8 @@
             </label>
           </template>
           <label class="custom">
-            <span aria-hidden="true">¥</span>
             <input type="text" id="custom" inputmode="decimal" aria-describedby="amount-error" spellcheck="false">
-            <span id="currency">CNY</span>
+            <span id="currency" class="notranslate" translate="no" data-en="CNY">人民币</span>
           </label>
           <p id="amount-error" role="alert"></p>
         </fieldset>
@@ -124,7 +123,7 @@
         </fieldset>
         <button class="primary" type="submit" aria-haspopup="dialog">
           <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.7 5.2a5.5 5.5 0 0 0-7.8 0l-.9.9-.9-.9a5.5 5.5 0 0 0-7.8 7.8l.9.9L12 21.5l7.8-7.6.9-.9a5.5 5.5 0 0 0 0-7.8Z"/></svg>
-          <span id="action" aria-live="polite"></span>
+          <span id="action" aria-live="polite"><span id="action-label"></span> <span id="action-amount" class="notranslate" translate="no"></span></span>
         </button>
         <p class="note">
           <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 8 3.5v6c0 4.6-3.4 8.5-8 10.5-4.6-2-8-5.9-8-10.5v-6Z"/><path d="m8.8 11.8 2.3 2.3 4.5-4.6"/></svg>
@@ -146,7 +145,7 @@
           <a class="goal" href="https://ko-fi.com/bigtiger12688" target="_blank" rel="noopener noreferrer">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4a2 2 0 0 1 2-2h11l-3 5 3 5H5"/></svg>
             <span data-en="Maintenance goal">持续维护目标</span>
-            <strong>$300</strong>
+            <strong class="notranslate" translate="no">$300</strong>
             <span class="progress-link" data-en="View progress">查看进度</span>
             <svg class="icon" aria-hidden="true"><use href="#external"/></svg>
           </a>
@@ -163,7 +162,7 @@
   <footer class="wrap">
     <a href="https://github.com/BigTiger12688" target="_blank" rel="noopener">
       <img width="28" height="28" src="../bigtiger.webp" alt="">
-      <b>BigTiger</b><span data-en="BatteryHub developer">BatteryHub 开发者</span>
+      <b translate="no" class="notranslate">BigTiger</b><span><span translate="no" class="notranslate">BatteryHub</span> <span data-en="developer">开发者</span></span>
     </a>
     <a class="star" href="https://github.com/BigTiger12688/BatteryHub" target="_blank" rel="noopener">
       <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2.4 3 6 6.7 1-4.8 4.7 1.1 6.7-6-3.2-6 3.2 1.1-6.7-4.8-4.7 6.7-1Z"/></svg>
@@ -175,7 +174,7 @@
     <form method="dialog">
       <button class="close" aria-label="关闭" autofocus><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       <h2 id="details-title"><svg aria-hidden="true"><use/></svg><span></span></h2>
-      <p id="total"></p>
+      <p id="total" class="notranslate" translate="no"></p>
       <div class="code-box" hidden>
         <div class="code-viewport"><img id="code" alt=""></div>
       </div>
