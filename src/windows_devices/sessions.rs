@@ -1,5 +1,6 @@
 //! Cache by physical device, limiting concurrent sessions and retries. A slow
 //! peripheral must never stall the poll worker or prompt another concurrent read.
+use super::reception::{Observed, Stamp};
 use super::{
     atk_serial,
     bluetooth::{Group, Receivers},
@@ -8,6 +9,12 @@ use super::{
     rfcomm::{self, Model},
 };
 use crate::Device;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+static STOP: AtomicBool = AtomicBool::new(false);
+static CACHE: LazyLock<Mutex<BTreeMap<Key, Slot>>> = LazyLock::new(Default::default);
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{LazyLock, Mutex},
@@ -21,7 +28,7 @@ enum Key {
     Classic(String, u64),
     Paired(String, u64),
     Scanned(String),
-    Serial(u16),
+    Serial(u16, String),
 }
 #[derive(Clone)]
 enum Job {
@@ -32,6 +39,14 @@ enum Job {
 }
 use super::spec::Polling;
 impl Job {
+    fn source(&self) -> &'static str {
+        match self {
+            Self::Audio(m) if m.transport == "accessory" => "AAP",
+            Self::Audio(m) if m.transport == "rfcomm" => "RFCOMM",
+            Self::Serial(_) => "Serial",
+            _ => "GATT",
+        }
+    }
     fn policy(&self) -> Option<Polling> {
         let id = match self {
             Self::Audio(m) => m.rule(),
@@ -40,14 +55,18 @@ impl Job {
         };
         crate::hid::system::source(id)?.polling
     }
-    fn run(self, key: Key) -> Option<Reading> {
+    fn run(self, key: Key, feed: &Feed) -> Option<Reading> {
         let _apt = super::Apartment::new();
         match (self, key) {
-            (Self::Audio(m), Key::Classic(_, addr)) if rfcomm::paired(addr) => {
-                rfcomm::read(addr, m).map(Reading::Split)
+            (Self::Audio(m), Key::Classic(_, addr)) => {
+                if !rfcomm::paired(addr) {
+                    feed.status("disconnected", None);
+                    return None;
+                }
+                rfcomm::read(addr, m, feed).map(|p| Reading::Split(Box::new(feed.observe(p))))
             }
             (Self::Paired(rule, dongle), Key::Paired(id, addr)) => {
-                let mut d = gatt::paired_notify(&rule, addr)?;
+                let mut d = gatt::paired_notify(&rule, addr, feed)?;
                 d.key = format!("bt:{id}");
                 d.library_id = Some(rule);
                 if dongle {
@@ -58,7 +77,7 @@ impl Job {
             (Self::Scanned(rule), Key::Scanned(_)) => Some(Reading::Whole(Box::new(
                 crate::hid::system::decode(&rule, &[gatt::scan_battery(&rule)?])?,
             ))),
-            (Self::Serial(path), Key::Serial(pid)) => atk_serial::read(pid, &path)
+            (Self::Serial(path), Key::Serial(pid, _)) => atk_serial::read(pid, &path)
                 .map(Box::new)
                 .map(Reading::Whole),
             _ => None,
@@ -84,8 +103,100 @@ impl Polling {
 }
 
 enum Reading {
-    Split(Parts),
+    Split(Box<Observed>),
     Whole(Box<Device>),
+}
+// One bounded mailbox per physical endpoint. A notification never waits for
+// the global scan lock. Partial packets only refresh the fields they carry.
+#[derive(Default)]
+struct Mail {
+    pending: Option<(Instant, Reading)>,
+    bridge: Option<&'static str>,
+    state: &'static str,
+    published: bool,
+}
+pub(super) struct Feed {
+    revision: u64,
+    pub listen: bool,
+    pub idle: Duration,
+    cancelled: AtomicBool,
+    mail: Mutex<Mail>,
+    source: &'static str,
+}
+impl Feed {
+    fn new(revision: u64, policy: &Polling, source: &'static str) -> Self {
+        Self {
+            revision,
+            listen: policy.listen,
+            idle: Duration::from_secs(policy.interval.min(policy.expiry).into()),
+            cancelled: AtomicBool::new(false),
+            mail: Mutex::new(Mail::default()),
+            source,
+        }
+    }
+    pub fn stopped(&self) -> bool {
+        STOP.load(Ordering::Acquire)
+            || self.cancelled.load(Ordering::Acquire)
+            || self.revision != crate::hid::system::revision()
+    }
+    pub fn published(&self) -> bool {
+        self.mail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .published
+    }
+    pub fn status(&self, state: &'static str, bridge: Option<&'static str>) {
+        let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
+        m.state = state;
+        m.bridge = bridge;
+    }
+    fn observe(&self, p: Parts) -> Observed {
+        Observed::new(
+            p,
+            Instant::now(),
+            self.source,
+            (self.source == "AAP").then_some(1),
+        )
+    }
+    pub fn split(&self, p: Parts) {
+        self.post(Reading::Split(Box::new(self.observe(p))))
+    }
+    pub fn whole(&self, mut d: Device, rule: &str) {
+        d.library_id = Some(rule.to_owned());
+        self.post(Reading::Whole(Box::new(d)))
+    }
+    fn post(&self, mut result: Reading) {
+        if self.stopped() {
+            return;
+        }
+        let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some((_, Reading::Split(previous))), Reading::Split(value)) =
+            (&m.pending, &mut result)
+        {
+            **value = value.combine(**previous, Duration::ZERO);
+        }
+
+        m.pending = Some((Instant::now(), result));
+        m.published = true;
+        m.state = "listening";
+    }
+}
+pub fn shutdown() {
+    STOP.store(true, Ordering::Release);
+    earbuds::shutdown();
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        if let Ok(mut cache) = CACHE.try_lock() {
+            cache.retain(|_, s| {
+                s.ready();
+                s.pending.is_some()
+            });
+            if cache.is_empty() {
+                break;
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 #[derive(Default)]
 struct Trend {
@@ -133,6 +244,9 @@ struct Slot {
     next: Instant,
     failures: u8,
     trend: Trend,
+    feed: Option<Arc<Feed>>,
+    dongle: bool,
+    context: Option<(String, Group)>,
     policy: Polling,
 }
 impl Slot {
@@ -144,20 +258,59 @@ impl Slot {
             next: Instant::now(),
             failures: 0,
             trend: Trend::default(),
+            feed: None,
+            dongle: false,
+            context: None,
             policy,
         }
     }
     fn ready(&mut self) {
-        if self.pending.as_ref().is_none_or(|j| !j.is_finished()) {
-            return;
+        let done = self.pending.as_ref().is_some_and(|j| j.is_finished());
+        let mut answer = done.then(|| {
+            self.pending
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| (Instant::now(), None))
+        });
+        if let Some(feed) = &self.feed {
+            if feed.stopped() {
+                self.last = None;
+                return;
+            }
+            let mut mail = feed.mail.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((time, value)) = mail.pending.take() {
+                answer = Some((time, Some(value)));
+            }
+            if done && mail.published {
+                mail.state = "received";
+                if answer.as_ref().is_some_and(|(_, v)| v.is_none()) {
+                    // Silence after one successful subscription should not double
+                    // the interval; rapid link failures still respect retry backoff.
+                    if self
+                        .last
+                        .as_ref()
+                        .is_none_or(|(t, _)| t.elapsed() < feed.idle)
+                    {
+                        self.next = Instant::now() + self.policy.gap(1);
+                    }
+                    return;
+                }
+            } else if done && mail.state == "waiting" {
+                mail.state = if answer.as_ref().is_some_and(|(_, v)| v.is_some()) {
+                    "received"
+                } else {
+                    "unavailable"
+                };
+            }
         }
-        let (at, answer) = self
-            .pending
-            .take()
-            .unwrap()
-            .join()
-            .unwrap_or_else(|_| (Instant::now(), None));
+        let Some((at, answer)) = answer else { return };
         if let Some(mut result) = answer {
+            if let (Reading::Split(current), Some((_, Reading::Split(previous)))) =
+                (&mut result, &self.last)
+            {
+                **current = current.combine(**previous, Duration::ZERO);
+            }
             if let Some(trend) = self.policy.trend
                 && let Reading::Whole(device) = &mut result
             {
@@ -178,8 +331,20 @@ impl Slot {
     }
     fn apply(&self, key: &Key, groups: &mut Groups, devices: &mut Vec<Device>, revision: u64) {
         // A pending worker from before a rule edit can finish during this poll.
-        if self.revision != revision {
+        if self.revision != revision || self.feed.as_ref().is_some_and(|f| f.stopped()) {
             return;
+        }
+        let mut report = super::Reception::default();
+        if let Some(feed) = &self.feed {
+            let m = feed.mail.lock().unwrap_or_else(|e| e.into_inner());
+            report.state = m.state.into();
+            report.bridge = m.bridge.map(String::from);
+        }
+        if let Key::Classic(id, addr) = key
+            && let Some(g) = groups.get_mut(id)
+            && g.classic_addr == Some(*addr)
+        {
+            g.reception = report.clone();
         }
         let Some((at, result)) = &self.last else {
             return;
@@ -192,29 +357,67 @@ impl Slot {
                 if let Key::Classic(id, addr) = key
                     && let Some(group) = groups.get_mut(id)
                     && group.classic_addr == Some(*addr)
+                    && let Some(mut parts) = value.expire(Instant::now(), self.policy.expiry())
                 {
-                    let mut parts = *value;
-                    if !parts.single
-                        && let Some(passive) = group.parts
-                        && !passive.single
-                    {
-                        for (v, p) in parts.levels.iter_mut().zip(passive.levels) {
-                            *v = v.or(p);
-                        }
+                    if let Some(passive) = group.parts {
+                        let hold = self
+                            .policy
+                            .freshness_sec
+                            .unwrap_or(10)
+                            .min(self.policy.expiry);
+                        parts = parts.combine(passive, Duration::from_secs(hold.into()));
                     }
                     group.parts = Some(parts);
                 }
             }
             Reading::Whole(d) => {
+                let mut device = d.as_ref().clone();
                 if let Key::Paired(id, _) = key {
                     groups.remove(id);
+                    device.key = format!("bt:{id}");
+                    if self.dongle {
+                        device.via = crate::hid::WIRELESS.into()
+                    }
                 }
-                devices.push(d.as_ref().clone())
+                let source = if matches!(key, Key::Serial(..)) {
+                    "Serial"
+                } else {
+                    "GATT"
+                };
+                let stamp = Stamp {
+                    time: *at,
+                    source,
+                    step: None,
+                };
+                if device.batteries.is_empty() {
+                    report.samples.push(stamp.sample(
+                        String::new(),
+                        None,
+                        device.percent,
+                        device.charging,
+                    ));
+                } else {
+                    report.samples.extend(
+                        device
+                            .batteries
+                            .iter()
+                            .filter(|b| b.reporting())
+                            .map(|b| stamp.sample(b.name.clone(), None, b.percent, b.charging)),
+                    );
+                }
+                device.reception = Some(report);
+                devices.push(device)
             }
         }
     }
 }
-
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if let Some(feed) = &self.feed {
+            feed.cancelled.store(true, Ordering::Release)
+        }
+    }
+}
 fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
     let mut jobs = BTreeMap::new();
     for r in &receivers.devices {
@@ -222,14 +425,26 @@ fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
             jobs.insert(Key::Scanned(r.id.clone()), Job::Scanned(r.id.clone()));
         }
     }
-    for (pid, path) in atk_serial::enumerate() {
+    let ports = atk_serial::enumerate();
+    for (pid, path) in &ports {
+        let pid = *pid;
+        // A PID-only rule cannot disambiguate two serial endpoints.
+        if ports.iter().filter(|(id, _)| *id == pid).count() != 1 {
+            continue;
+        }
         if let Some((driver, _)) = crate::hid::system::serial(pid)
             && !crate::hid::custom::native::deleted(&driver)
         {
-            jobs.insert(Key::Serial(pid), Job::Serial(path));
+            jobs.insert(
+                Key::Serial(pid, super::opaque_id(path)),
+                Job::Serial(path.clone()),
+            );
         }
     }
     for (id, group) in groups {
+        if group.connected() == Some(false) {
+            continue;
+        }
         if let Some(addr) = group.classic_addr
             && let Some(model) = rfcomm::identify(group)
             && !crate::hid::custom::native::deleted(model.rule())
@@ -247,33 +462,137 @@ fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
     }
     jobs
 }
+/// AI diagnostics resolve a single installed route. No candidate packets,
+/// arbitrary addresses, path strings or identifiers cross the interface.
+pub(super) fn probe(rule: &str) -> Result<serde_json::Value, String> {
+    let _apt = super::Apartment::new().ok_or("Windows runtime unavailable")?;
+    let mut receivers = Receivers::default();
+    let mut groups = super::bluetooth::enumerate(&mut receivers);
+    let jobs: Vec<_> = targets(&groups, &receivers)
+        .into_iter()
+        .filter(|(k, j)| match (j, k) {
+            (Job::Audio(m), _) => m.rule() == rule,
+            (Job::Paired(id, _) | Job::Scanned(id), _) => id == rule,
+            (Job::Serial(_), Key::Serial(pid, _)) => {
+                crate::hid::system::serial(*pid).is_some_and(|(id, _)| id == rule)
+            }
+            _ => false,
+        })
+        .collect();
+    if jobs.len() > 1 {
+        return Err("Multiple matching endpoints".into());
+    }
+    let Some((key, job)) = jobs.into_iter().next() else {
+        return Ok(serde_json::json!([]));
+    };
+    let revision = crate::hid::system::revision();
+    let mut policy = match key {
+        Key::Serial(pid, _) => {
+            crate::hid::system::serial(pid).and_then(|(_, f)| f.source()?.polling.clone())
+        }
+        _ => job.policy(),
+    }
+    .ok_or("Missing policy")?;
+    policy.listen = false;
+    let feed = Feed::new(revision, &policy, job.source());
+    feed.status("waiting", None);
+    let read = job.run(key.clone(), &feed);
+    let mut report = super::Reception::default();
+    {
+        let mail = feed.mail.lock().unwrap_or_else(|e| e.into_inner());
+        report.state = if mail.state != "waiting" {
+            mail.state
+        } else if read.is_some() {
+            "received"
+        } else {
+            "unavailable"
+        }
+        .into();
+        report.bridge = mail.bridge.map(String::from);
+    }
+    let mut sample = None;
+    match read {
+        Some(Reading::Split(v)) => sample = Some(*v),
+        Some(Reading::Whole(v)) => {
+            if v.live() {
+                report.samples.push(
+                    Stamp {
+                        time: Instant::now(),
+                        source: feed.source,
+                        step: None,
+                    }
+                    .sample(String::new(), None, v.percent, v.charging),
+                );
+            }
+            return Ok(
+                serde_json::json!([{"state":report.state,"samples":report.samples,"percent":v.percent,"charging":v.charging}]),
+            );
+        }
+        None => {}
+    }
+    if let Key::Classic(id, _) = key
+        && sample.is_none()
+    {
+        earbuds::read(&mut groups, Instant::now() + Duration::from_secs(3));
+        sample = groups.get(&id).and_then(|g| g.parts);
+    }
+    let mut cells = Vec::new();
+    if let Some(p) = sample {
+        p.describe(rule, &mut report);
+        for cell in p.value.levels.iter().flatten() {
+            cells.push(serde_json::json!({"percent":cell.percent,"charging":cell.charging}));
+        }
+    }
+    Ok(
+        serde_json::json!([{"state":report.state,"bridge":report.bridge,"samples":report.samples,"readings":cells}]),
+    )
+}
 pub fn collect(
     groups: &mut Groups,
     devices: &mut Vec<Device>,
     stop: Instant,
     receivers: &Receivers,
 ) {
-    static CACHE: LazyLock<Mutex<BTreeMap<Key, Slot>>> = LazyLock::new(Default::default);
+    if STOP.load(Ordering::Acquire) {
+        return;
+    }
     let revision = crate::hid::system::revision();
+    for g in groups
+        .values_mut()
+        .filter(|g| g.connected() == Some(false) && g.broadcast_model.is_some())
+    {
+        g.reception.state = "disconnected".into();
+    }
     let jobs = targets(groups, receivers);
     // This is only called by the single guarded poll thread. A worker never
     // needs to take CACHE, even if its result arrives after this poll ends.
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|k, slot| {
         slot.ready();
-        if slot.revision == revision && jobs.contains_key(k) {
+        if slot.revision == revision
+            && jobs.contains_key(k)
+            && slot.feed.as_ref().is_none_or(|f| !f.stopped())
+        {
             return true;
         }
+        if let Some(feed) = &slot.feed {
+            feed.cancelled.store(true, Ordering::Release)
+        }
         slot.last = None;
+        slot.context = None;
         slot.pending.is_some()
     });
     let mut active = cache.values().filter(|s| s.pending.is_some()).count();
+    let mut listening = cache
+        .values()
+        .filter(|s| s.pending.is_some() && s.feed.as_ref().is_some_and(|f| f.listen))
+        .count();
     let mut wait = false;
     for (key, job) in &jobs {
         let slot = match cache.entry(key.clone()) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => {
-                let policy = if let Key::Serial(pid) = key {
+                let policy = if let Key::Serial(pid, _) = key {
                     crate::hid::system::serial(*pid).and_then(|(_, f)| f.source()?.polling.clone())
                 } else {
                     job.policy()
@@ -282,21 +601,37 @@ pub fn collect(
                 e.insert(Slot::new(policy, revision))
             }
         };
-        if slot.pending.is_some() || slot.next > Instant::now() || active >= 8 {
+        if slot.pending.is_some()
+            || slot.next > Instant::now()
+            || active >= 8
+            || slot.revision != revision
+        {
             continue;
         }
         let target = key.clone();
         let request = job.clone();
+        let source = job.source();
+        slot.dongle = matches!(job, Job::Paired(_, true));
+        let mut stream = Feed::new(revision, &slot.policy, source);
+        // Always reserve half the workers for devices requiring one-shot reads.
+        stream.listen &= listening < 4;
+        stream.status("waiting", None);
+        let stream = Arc::new(stream);
+        let worker = stream.clone();
         let handle = thread::Builder::new()
             .name("battery-device".into())
             .spawn(move || {
-                let result = request.run(target);
+                let result = request.run(target, &worker);
                 (Instant::now(), result)
             });
         if let Ok(handle) = handle {
+            if stream.listen {
+                listening += 1;
+            }
+            slot.feed = Some(stream);
             slot.pending = Some(handle);
             active += 1;
-            wait |= slot.last.is_none() && slot.failures == 0 || matches!(key, Key::Serial(_));
+            wait |= slot.last.is_none() && slot.failures == 0 || matches!(key, Key::Serial(..));
         }
     }
     earbuds::read(groups, stop);
@@ -304,22 +639,115 @@ pub fn collect(
         for slot in cache.values_mut() {
             slot.ready()
         }
-        if !wait || Instant::now() >= stop || cache.values().all(|slot| slot.pending.is_none()) {
+        if !wait
+            || Instant::now() >= stop
+            || cache
+                .values()
+                .all(|slot| slot.pending.is_none() || slot.last.is_some())
+        {
             break;
         }
         thread::sleep(Duration::from_millis(15));
     }
     let current = crate::hid::system::revision();
-    for key in jobs.keys() {
-        if let Some(slot) = cache.get(key) {
+    for (key, job) in &jobs {
+        if let Some(slot) = cache.get_mut(key) {
+            if let (Key::Classic(id, _), Job::Audio(model)) = (key, job) {
+                slot.context = groups.get(id).map(|g| (model.rule().to_owned(), g.clone()));
+            }
             slot.apply(key, groups, devices, current)
         }
     }
 }
 
+/// Drain only notification mail. A Bluetooth update must never cause
+/// unrelated HID devices to be queried or wake sleeping receivers.
+pub fn pending_events() -> Vec<Device> {
+    let mut rows = vec![];
+    let Ok(mut cache) = CACHE.try_lock() else {
+        return rows;
+    };
+    let revision = crate::hid::system::revision();
+    let mut updates = earbuds::updates();
+    for (key, slot) in cache.iter_mut() {
+        if slot.revision != revision || slot.feed.as_ref().is_none_or(|f| f.stopped()) {
+            continue;
+        }
+        let passive = if let Key::Classic(id, _) = key {
+            updates.remove(id)
+        } else {
+            None
+        };
+        if passive.is_none()
+            && slot.feed.as_ref().is_none_or(|f| {
+                f.mail
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pending
+                    .is_none()
+            })
+        {
+            continue;
+        }
+        slot.ready();
+        let mut groups = Groups::new();
+        if let (Key::Classic(id, _), Some((_, g))) = (key, &mut slot.context) {
+            if let Some(update) = passive {
+                *g = update;
+            }
+            let mut group = g.clone();
+            group.parts = group
+                .parts
+                .and_then(|p| p.expire(Instant::now(), Duration::from_secs(15)));
+            groups.insert(id.clone(), group);
+        }
+        slot.apply(key, &mut groups, &mut rows, revision);
+        if let (Some((rule, _)), Some((id, g))) = (&slot.context, groups.pop_first())
+            && let Some(d) = super::audio_device(id, g, Some(rule))
+        {
+            rows.push(d);
+        }
+    }
+    for (id, g) in updates {
+        let model = rfcomm::identify(&g);
+        if let Some(d) = super::audio_device(id, g, model.as_ref().map(|m| m.rule())) {
+            rows.push(d);
+        }
+    }
+    for d in &mut rows {
+        crate::hid::custom::native::apply(d)
+    }
+    rows
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn endpoint_mailbox_retains_only_latest_parts_and_discards_cancelled_reads() {
+        use super::super::parts::Level;
+        let rev = crate::hid::system::revision();
+        let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), rev);
+        slot.policy.trend = None;
+        let feed = Arc::new(Feed::new(rev, &slot.policy, "GATT"));
+        slot.feed = Some(feed.clone());
+        feed.split(Parts::buds([Level::new(10, true), None, None]).unwrap());
+        feed.split(Parts::buds([None, Level::new(50, false), None]).unwrap());
+        slot.ready();
+        let Some((t, Reading::Split(data))) = &slot.last else {
+            panic!()
+        };
+        assert_eq!(
+            data.value.levels,
+            [Level::new(10, true), Level::new(50, false), None]
+        );
+        let previous = *t;
+        slot.ready();
+        assert_eq!(slot.last.as_ref().unwrap().0, previous);
+        feed.split(Parts::buds([Level::new(11, true), None, None]).unwrap());
+        feed.cancelled.store(true, Ordering::Release);
+        slot.ready();
+        assert!(slot.last.is_none());
+    }
     #[test]
     fn late_results_do_not_cross_library_revisions() {
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), 12);

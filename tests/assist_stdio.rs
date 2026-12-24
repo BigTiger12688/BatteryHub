@@ -1,5 +1,5 @@
 //! Exercise both transports on the packaged binary without creating a desktop
-//! session. No hardware discovery, network access, settings or valid token.
+//! session. The policy tool enumerates local bridge counts but never opens a device here.
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -128,6 +128,7 @@ fn initialize_and_list_match_local_tool_contract() {
         names,
         BTreeSet::from([
             "inspect",
+            "monitorPolicy",
             "sample",
             "capture",
             "selectReports",
@@ -225,4 +226,39 @@ fn mcp_only_serves_embedded_guides_without_a_device_task() {
         assert_eq!(content["text"], document.trim());
     }
     assert_eq!(replies[4]["error"]["code"], -32002);
+}
+
+#[test]
+fn local_session_policy_exports_validated_rules_and_rejects_transport_changes() {
+    let call = |id, rule: &str, patch: Value| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+        "params":{"name":"monitorPolicy","arguments":{"task":"local:system","rule":rule,"patch":patch}}})
+    };
+    let results = messages(&[
+        call(1, "galaxy", json!({"listen":true,"freshnessSec":3})),
+        call(2, "gamesir", json!({"listen":true})),
+        call(3, "apple", json!({"listen":false})),
+        call(4, "sony", json!({"listen":true})),
+        call(5, "galaxy", json!({"transport":"gatt"})),
+        call(6, "apple", json!({"expiry":4,"freshnessSec":5})),
+        call(7, "apple", json!({"retry":[]})),
+    ]);
+    for (i, r) in results.iter().enumerate() {
+        let answer = &r["result"];
+        assert_eq!(answer["isError"], i >= 3, "{answer}");
+        if i >= 3 {
+            continue;
+        }
+        let value: Value =
+            serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(value["hardwareRead"], false);
+        assert_eq!(value["applied"], false);
+        let file: Value = serde_json::from_str(value["json"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            file["config"]["flows"][0]["system"]["polling"]["listen"]
+                .as_bool()
+                .unwrap_or(false),
+            i != 2
+        );
+    }
 }

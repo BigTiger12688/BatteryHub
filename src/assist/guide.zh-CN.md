@@ -50,3 +50,5 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 已在监测的设备可直接用 BatteryHub assist calibration offline:VID:PID --json，或 MCP calibration 传 task=offline:VID:PID。标识使用大写十六进制。离线模式只读本地记录、回放和预览文件，导入前核对桌面端设备库版本。
 
 没有独立充满或低电信号时，查看 adaptive.bands。raw 和 curve 分别统计每下降一个百分点的秒数和后续预测误差。tests 是预先固定修正后在后续区间上的回测次数。rawMae、curveMae、adjustedMae 仅以区间耗时为参照，不能证明实际容量。plateau 和 tail 是线索，禁止写入 full、low 或 lowAt。先检查 state 和 suggestedSettings。校准选项 validationRuns 为 3–12 次，maxCorrection 为 0–3 个百分点，0 仅观察局部修正，learnEndpoints 控制端点学习。用带 time 和 event 的帧代替 hex 可模拟 sleep 或 offline。对照同一批帧，保留未知字段，不得把个人学习记录写入共享配置。
+
+Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule 列出支持的规则和桥接接口数量；传 rule 查看生效的个人或设备库策略。用 patch（listen、interval、retry、expiry、freshnessSec、clearOnFailure）生成已校验的导入文件，不自动启用。probe:true 仅按已安装规则试读一次，不执行预览。避免重复试读，尤其是监测中。按部件核对采集时间和充电状态来源。桥接缺失和 BLE 档位不能归因于校准错误。

@@ -18,7 +18,7 @@ use tokio::{
 const REQUEST_FRAME: usize = super::MAX_TOOL_ARGS + 4096;
 // Up to 6 USB windows of 128 reports plus authorized snapshots and profile.
 const LIMIT: usize = 1280 * 1024;
-const HELP: &str = "BatteryHub assist calibration offline:VID:PID [--stdin] [--json]\nBatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|calibration|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
+const HELP: &str = "BatteryHub assist monitorPolicy local:system [--stdin] [--json]\nBatteryHub assist calibration offline:VID:PID [--stdin] [--json]\nBatteryHub assist open TASK --json\nBatteryHub assist <inspect|sample|exportProfile|selectReports|capture|usbCapture|cycleLab|diff|schema|template|compose|calibration|replay|audit|validate|propose|test|status> TASK [--stdin] [--json]\n--stdin reads a single UTF-8 JSON object on one line. Start in BatteryHub > Add device > My AI client.\nBatteryHub mcp --stdio";
 fn pipe(token: &str) -> Result<String> {
     if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("无效的任务编号".into());
@@ -101,7 +101,13 @@ pub(super) fn start(token: String) -> Result<()> {
     Ok(())
 }
 fn request(token: &str, name: &str, args: Value) -> Result<Value> {
-    // Only this explicitly offline tool works with an already monitored device.
+    if name == "monitorPolicy" {
+        if token != "local:system" {
+            return Err("Expected local:system".into());
+        }
+        return crate::windows_devices::policy::invoke(args);
+    }
+    // Offline calibration uses only the selected product.
     // No live session, HID operation, rule activation or file write is involved.
     if name == "calibration"
         && let Some(id) = token.strip_prefix("offline:")
@@ -184,6 +190,7 @@ fn mcp_tools() -> Value {
             .push(json!("task"));
         exposed.push(json!({"name":f["name"],"description":f["description"],"inputSchema":schema}));
     }
+    exposed.push(crate::windows_devices::policy::schema());
     json!({"tools":exposed})
 }
 // Static resources only. A client-provided URI never becomes a file path.
@@ -229,10 +236,11 @@ fn dispatch(msg: &Value) -> Option<Value> {
             let Some(name) = params["name"].as_str() else {
                 return error(-32602, "Tool name required");
             };
-            if !tools()
-                .as_array()?
-                .iter()
-                .any(|v| v["function"]["name"] == name)
+            if name != "monitorPolicy"
+                && !tools()
+                    .as_array()?
+                    .iter()
+                    .any(|v| v["function"]["name"] == name)
             {
                 return error(-32602, "Unknown tool");
             }
@@ -320,7 +328,7 @@ mod tests {
     fn mcp_never_exposes_enable_or_credentials() {
         let t = mcp_tools();
         let exposed = t["tools"].as_array().unwrap();
-        assert_eq!(exposed.len(), 18);
+        assert_eq!(exposed.len(), 19);
         for tool in exposed {
             assert!(!matches!(
                 tool["name"].as_str(),

@@ -24,6 +24,9 @@ impl Confirm {
         if let Some(ttl) = field.confirm_for {
             if self.candidate.replace(d.percent) == Some(d.percent) {
                 self.confirmed = Some((Instant::now(), d.percent))
+            } else {
+                // A single candidate cannot renew the last confirmed frame.
+                d.replayed = true;
             }
             let (t, v) = self.confirmed?;
             if t.elapsed().as_secs() > ttl.into() {
@@ -170,8 +173,18 @@ mod tests {
         let mut state = Confirm::default();
         let cfg = engine::config("1D57:FA60");
         let f = &cfg.flows[0];
-        for (b, want) in [(51, None), (51, Some(50)), (115, Some(50)), (115, Some(75))] {
-            assert_eq!(state.feed(f, &[3, 0, 64, b, 7]).map(|d| d.percent), want)
+        for (b, want) in [
+            (51, None),
+            (51, Some((50, false))),
+            (115, Some((50, true))),
+            (115, Some((75, false))),
+        ] {
+            assert_eq!(
+                state
+                    .feed(f, &[3, 0, 64, b, 7])
+                    .map(|d| (d.percent, d.replayed)),
+                want
+            )
         }
         let mut pair = |b| {
             let r = [3, 16, 64, 1, b];

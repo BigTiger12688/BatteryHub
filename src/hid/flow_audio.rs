@@ -103,8 +103,31 @@ struct Gate {
     peak: u16,
     cached: Option<Device>,
 }
+static GATES: Mutex<BTreeMap<String, Gate>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn sync_receivers(api: &HidApi) {
+    if let Ok(mut gates) = GATES.lock()
+        && !gates.is_empty()
+    {
+        let present: std::collections::BTreeSet<_> = api
+            .device_list()
+            .filter(|c| !super::super::blocked(c))
+            .map(super::super::identity::cache_key)
+            .collect();
+        gates.retain(|path, _| present.contains(path));
+    }
+}
 
 impl Gate {
+    fn waiting(&mut self, now: Instant) -> bool {
+        if self.due.is_some_and(|t| t > now) {
+            return true;
+        }
+        // Once the next read is due, neither an audio deferral nor a failed
+        // transaction may re-arm the successful sample's replay window.
+        self.cached = None;
+        false
+    }
     fn observe(&mut self, mv: u16, now: Instant, [ttl, rise, fall]: [u16; 3]) -> bool {
         let charging = if let Some((time, last)) = self.last
             && now.duration_since(time).as_secs() <= ttl.into()
@@ -129,19 +152,18 @@ pub(super) fn gate(
     (token, [startup, busy, success, miss, ttl, rise, fall]): &(String, [u16; 7]),
     read: impl FnOnce() -> Option<Device>,
 ) -> Option<Device> {
-    static GATES: Mutex<BTreeMap<String, Gate>> = Mutex::new(BTreeMap::new());
     if !super::super::safety::EXPERIMENTAL.load(Ordering::Acquire) {
         return None;
     }
     let now = Instant::now();
     let mut gates = GATES.lock().ok()?;
     let g = gates
-        .entry(super::super::opaque(info.path().to_bytes()))
+        .entry(super::super::identity::cache_key(info))
         .or_insert_with(|| Gate {
             due: Some(now + Duration::from_secs((*startup).into())),
             ..Default::default()
         });
-    if g.due.is_some_and(|t| t > now) {
+    if g.waiting(now) {
         return g.cached.clone();
     }
     let mut s = shell(flow);
@@ -149,22 +171,23 @@ pub(super) fn gate(
         g.due = Some(now + Duration::from_secs((*busy).into()));
         s.detail = "等待音频暂停后读取电量".into();
         s.asleep = true;
-        return g.cached.clone().or(Some(s));
+        return Some(s);
     }
     let value = read();
     g.due = Some(
         Instant::now() + Duration::from_secs(if value.is_some() { *success } else { *miss }.into()),
     );
-    let Some(mut s) = value else {
-        return g.cached.clone();
-    };
+    let mut s = value?;
     if s.millivolts > 0 {
         s.charging = g.observe(s.millivolts.try_into().ok()?, now, [*ttl, *rise, *fall]);
         if s.charging {
             s.detail = "根据电压上升推测正在充电".into()
         }
     }
-    g.cached = Some(s.clone());
+    g.cached = Some(Device {
+        replayed: true,
+        ..s.clone()
+    });
     Some(s)
 }
 
@@ -330,6 +353,26 @@ pub(super) fn estimate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_deferral_cannot_renew_a_previous_reading() {
+        let now = Instant::now();
+        let due = now + Duration::from_secs(900);
+        let mut gate = Gate {
+            due: Some(due),
+            cached: Some(Device {
+                percent: 53,
+                replayed: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(gate.waiting(now));
+        assert!(gate.cached.as_ref().unwrap().replayed);
+        assert!(!gate.waiting(due));
+        gate.due = Some(due + Duration::from_secs(30));
+        assert!(gate.waiting(due));
+        assert!(gate.cached.is_none());
+    }
     #[test]
     fn bridge_voltage_and_interpolation() {
         let cfg = engine::config("046D:0ADF");

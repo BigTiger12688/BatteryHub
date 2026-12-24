@@ -108,6 +108,7 @@ The screenshots illustrate a voltage rebound from a [replay test](src/battery/sm
 - 🌐 **[26 interface languages](src/lang/README.en.md)**　Switch between English, Chinese, Japanese, Korean, German, French, Spanish and more in Settings. [See the Chinese interface](docs/dashboard.png).
 - 🖱️ **Hover for details**　Connected devices appear first. Sleeping and offline devices keep their last known readings.
 - 🎧 **Separate batteries**　Check individual earbuds and the case on supported models. Both transmitters on the [Hollyland LARK A2](docs/lark-a2.en.md) get their own readings.
+- 🎵 **[AirPods and Beats battery levels](docs/help.en.md#airpods-and-beats-battery-levels)**　Bluetooth broadcasts report in 10% steps without extra drivers. When you connect your headphones, BatteryHub automatically detects installed AAP bridges and can show 1% steps from valid notifications. Broadcasts still work if the bridge is missing or busy.
 - 🔔 **Three alert levels**　Start with 20%, 10% and 5%. Get earlier alerts for your mouse, turn them off for your headphones or set a charging target.
 - ⏳ **[Estimated runtime](#-alerts-and-battery-life)**　See how much time you have left based on discharge history. Get an optional alert when runtime falls below eight hours.
 - 📈 **Up to 30 days of history**　Review charging sessions and compare discharge curves for two devices.

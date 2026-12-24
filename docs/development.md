@@ -86,6 +86,20 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 运行 `cargo test --locked --lib individual_files_import_without_a_protocol_directory` 检查每份文件能否导出并重新导入。随后在真实设备上核对查询是否生效、插拔充电线后状态是否变化、断开时是否保留上次读数。
 
+### 节能与本机 AI 诊断
+
+[空闲调度](../src/idle.rs)仅调整轮询时间。默认连续 300 秒未检测到输入时，常规扫描间隔至少 120 秒，定时接收器与自定义规则调度间隔至少 30 秒。原有更长间隔不缩短。充电、低电量和待确认状态保留正常检查。支持额外电量查询的键鼠若有唯一输入来源，在最后一次活动证据过去 60 秒后可单独暂停额外发包。被动监听仍接收新数据，主动读取型设备的状态变化可能要等下次查询。
+
+[MCP 工具](../src/windows_devices/policy.rs) `monitorPolicy` 接受以下三种独立调用。第一行只枚举策略和接口。第二行生成可导入的个人副本，第三行按现有规则试读一次。请先用第一行的结果选取已启用的规则，确认 `listenSupported`，避免在监测时循环试读。
+
+```jsonl
+{"task":"local:system"}
+{"task":"local:system","rule":"apple","patch":{"listen":true,"freshnessSec":10}}
+{"task":"local:system","rule":"apple","probe":true}
+```
+
+将返回的 `json` 按 `filename` 保存，导入设备库后核对并保存。生成文件不会启用规则，试读也不会执行尚未导入的配置。接口存在只能说明 Windows 能枚举它。按部件核对 `source`、`step`、`at` 和独立的 `statusSource`、`statusAt`。时间为 Unix 秒，步长不代表测量误差。
+
 ## 驱动索引
 
 四份清单按[上游固定版本](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers)的 **143 个驱动源文件**整理。每行列出上游文件名、从仓库根目录起算的 Rust 路径、移植状态与实现范围。兼容性还取决于产品批次、接口和固件。
@@ -97,7 +111,29 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 | [蓝牙与系统接口](driver-bt.tsv) | 20 | 蓝牙、串口、系统电池、手机连接 |
 | [外部辅助程序](driver-helper.tsv) | 1 | HeadsetControl 只读电量查询 |
 
-AirPods 广播提供近似分档，AAP 模式需要兼容桥。使用可选的 HeadsetControl 时，将环境变量 `BATTERYHUB_HEADSETCONTROL` 设为可信的本机 `headsetcontrol.exe` 绝对路径并重启 BatteryHub。新增 USB HID 规则可参考 [Feature 示例](custom-device.example.json) 和 [Input 示例](custom-device.input.json)。内置协议示例见 [LARK A2 报告格式与测试](lark-a2.md)。
+[AirPods 和 Beats](help.md#airpods-和-beats-电量) 的 BLE 广播按 10% 分档。经典蓝牙连接后，BatteryHub 自动查找本机已有的 NTPodsAAP、PodPilotAap 或 MagicAAP 接口，收到有效的 AAP 电量通知时可显示 1% 步长。未找到驱动、通道忙或读取失败时，仍可采用匹配的广播。详见 [Windows 桥接驱动、签名与分发调研](airpods-aap.md)。
+
+使用可选的 HeadsetControl 时，将环境变量 `BATTERYHUB_HEADSETCONTROL` 设为可信的本机 `headsetcontrol.exe` 绝对路径并重启 BatteryHub。新增 USB HID 规则可参考 [Feature 示例](custom-device.example.json) 和 [Input 示例](custom-device.input.json)。内置协议示例见 [LARK A2 报告格式与测试](lark-a2.md)。
+
+### 设备读取依赖
+
+[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 1,569 份规则，包含 20 份 Windows 规则、23 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。这里记录代码依赖，具体硬件批次仍需实测。
+
+| 读取方式 | 前提与检查方法 |
+| --- | --- |
+| [常规 HID 与接收器](../src/hid/README.md) | 其余 1,549 份规则包括厂商协议和型号映射。检查 [Windows HID 接口](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports)、接收器、VID/PID 和固件。部分 Keychron 键盘需固件响应电量查询，VGN 规则直接解析设备报告。 |
+| [`hidUsage`、`batteryClass`](../src/windows_devices/generic.rs) | 使用系统 HID 电量字段或电池类接口。电池类规则只匹配 QCY H3 Pro（3654:4A55）。 |
+| [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows 蓝牙设备属性和[可匹配的广播](../src/windows_devices/earbuds.rs)。先配对并检查系统是否有百分比。 |
+| [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore 和 Marshall 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |
+| [`gatt`、`batteryService`](../src/windows_devices/gatt.rs) | Windows BLE 服务。GameSir Cyclone Pro 需配对，JBL Flip 7 需地址匹配。Armor X Pro 需 045E:0B12 接收器和唯一广播目标。 |
+| [`gamingInput`、`xInput`](../src/windows_devices/controllers.rs) | Windows 手柄接口。系统只给出高低档位时无法获得逐百分比读数。 |
+| [`serial`](../src/windows_devices/atk_serial.rs) | 需要未被占用的虚拟 COM 口。ATK N9 Pro（373B:11CA、11CB）、N9 Ultra（373B:1203、1204）、Sony INZONE H7/H9（054C:0E53）、Razer Kraken V3 Pro（1532:052C）。Razer 另需 HID，Synapse 运行时跳过。符合条件的 USB CDC 设备可用 [Windows 串口驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)，其他设备依厂商要求。 |
+| [`adaptiveCard`](../src/windows_devices/phonelink.rs) | 依赖“手机连接”生成的本地开始菜单卡片。目前识别英文或日文的已连接格式。文件超过三小时未更新时标记为休眠。 |
+| [`accessory`](airpods-aap.md) | 只有 AAP 增强读取需要额外桥接驱动。Apple 的 10% 广播无需该驱动。 |
+| [HeadsetControl](../src/headset.rs)、[USBPcap](../src/hid/custom/assistant/capture/transport.rs) | 前者为可选耳机读取程序，后者为 USB 抓包驱动。常规读取无需 USBPcap。 |
+| 未知设备或新固件 | 先核对接口和厂商支持情况。没有有效回复时，不能据此认定缺驱动或推算电量。 |
+
+[通知监听](../src/hid/flow_windows.rs)由 `system.polling.listen` 控制。内置规则中仅 Apple 默认开启。可选范围包括 AAP、GATT，以及 RFCOMM 的 `framed` 和 `scaled` 被动通道。关闭后仍可能定时查询。[会话管理](../src/windows_devices/sessions.rs)按规则控制读取间隔、失败重试和缓存期限。`freshnessSec` 用于同一部件不同步长的读数竞争，独立于缓存期限。详见[耗电与关闭方法](help.md#监听会更耗电吗)。
 
 ## 本地数据与隐私
 

@@ -20,6 +20,15 @@ use super::{models, vgn};
 #[cfg(test)]
 const PERIOD: Duration = Duration::from_secs(5);
 
+pub(crate) fn conserve_power(quiet: &std::collections::BTreeSet<Pair>) {
+    if let Ok(channels) = CHANNELS.try_lock() {
+        for (pair, channel) in channels.iter() {
+            channel
+                .passive
+                .store(quiet.contains(pair), Ordering::Release);
+        }
+    }
+}
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CHANNELS: Mutex<BTreeMap<Pair, Arc<Channel>>> = Mutex::new(BTreeMap::new());
 
@@ -31,6 +40,7 @@ struct Channel {
     path: String,
     identity: Option<String>,
     plan: Plan,
+    passive: AtomicBool,
     stop: AtomicBool,
     sample: Mutex<Option<(Instant, Reading)>>,
 }
@@ -187,6 +197,7 @@ fn watch(
         path,
         identity: super::identity::signature(info),
         plan: plan.clone(),
+        passive: AtomicBool::new(false),
         stop: AtomicBool::new(false),
         sample: Mutex::new(None),
     });
@@ -228,7 +239,8 @@ fn watch(
                         *pending = Some((now, value));
                     }
                 }
-                if let Some(command) = state.due(now)
+                if !worker.passive.load(Ordering::Acquire)
+                    && let Some(command) = state.due(now)
                     && !custom::configured(id.0, id.1)
                     && !ignored(id.0, id.1)
                     && worker.running()
@@ -605,6 +617,7 @@ mod tests {
             plan,
             identity: None,
             path: String::new(),
+            passive: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             sample: Mutex::new(None),
         };

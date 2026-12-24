@@ -1,4 +1,4 @@
-//! Short, bounded WinRT GATT sessions. Vendor write paths permit only the two
+//! WinRT GATT reads and cancellable notification subscriptions. Vendor write paths permit only the two
 //! read-only information requests recognized below. No firmware service discovery.
 use super::earbuds::{Level, Parts, bytes};
 use std::{
@@ -123,6 +123,7 @@ fn notifications<T>(
     accumulate: bool,
     end: Instant,
     parse: impl Fn(&[u8]) -> Option<T>,
+    stream: (&super::sessions::Feed, impl Fn(T)),
 ) -> Option<T> {
     let props = tx.CharacteristicProperties().ok()?;
     if !rx.CharacteristicProperties().ok()?.contains(Props::Notify) {
@@ -157,7 +158,12 @@ fn notifications<T>(
         .and_then(|op| wait(op, end))
         .filter(|r| r.Status() == Ok(Status::Success))
         .and_then(|r| r.ClientCharacteristicConfigurationDescriptor().ok());
+    if stream.0.stopped() || (stream.0.listen && initial.is_none()) {
+        let _ = rx.RemoveValueChanged(token);
+        return None;
+    }
     let change = initial != Some(Config::Notify);
+    let mut modified = false;
     let reply = (|| {
         if change
             && wait(
@@ -168,16 +174,23 @@ fn notifications<T>(
         {
             return None;
         }
-        if Instant::now() >= end
+        modified = change;
+        if stream.0.stopped()
+            || Instant::now() >= end
             || wait(tx.WriteValueWithOptionAsync(&payload, mode).ok()?, end)? != Status::Success
         {
             return None;
         }
         let mut buffer = Vec::new();
-        loop {
-            let msg = recv
-                .recv_timeout(end.checked_duration_since(Instant::now())?)
-                .ok()?;
+        let (feed, publish) = stream;
+        let mut until = end;
+        while !feed.stopped() {
+            let left = until.checked_duration_since(Instant::now())?;
+            let msg = match recv.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(v) => v,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            };
             if !accumulate {
                 buffer.clear()
             }
@@ -186,12 +199,18 @@ fn notifications<T>(
             }
             buffer.extend(msg);
             if let Some(reading) = parse(&buffer) {
-                return Some(reading);
+                if !feed.listen {
+                    return Some(reading);
+                }
+                publish(reading);
+                buffer.clear();
+                until = Instant::now() + feed.idle;
             }
         }
+        None
     })();
     let _ = rx.RemoveValueChanged(token);
-    if change
+    if modified
         && let Ok(op) = rx
             .WriteClientCharacteristicConfigurationDescriptorAsync(initial.unwrap_or(Config::None))
     {
@@ -205,7 +224,11 @@ fn cyclone(data: &[u8]) -> Option<(i32, bool)> {
     let d = crate::hid::system::decode("gamesir", data)?;
     Some((d.percent, d.charging))
 }
-pub fn paired_notify(rule: &str, address: u64) -> Option<crate::Device> {
+pub fn paired_notify(
+    rule: &str,
+    address: u64,
+    feed: &super::sessions::Feed,
+) -> Option<crate::Device> {
     let cfg = crate::hid::system::source(rule)?;
     let end = Instant::now() + Duration::from_secs(7);
     let dev = Address {
@@ -231,9 +254,15 @@ pub fn paired_notify(rule: &str, address: u64) -> Option<crate::Device> {
     }
     let svc = service(&dev, uuid((*cfg.values.first()?).try_into().ok()?), end)?;
     let ch = characteristic(&svc, uuid((*cfg.values.get(1)?).try_into().ok()?), end)?;
-    notifications(&ch, &ch, rule, false, end, |r| {
-        crate::hid::system::decode(rule, r)
-    })
+    notifications(
+        &ch,
+        &ch,
+        rule,
+        false,
+        end,
+        |r| crate::hid::system::decode(rule, r),
+        (feed, |d| feed.whole(d, rule)),
+    )
 }
 
 enum Filter {
@@ -351,6 +380,7 @@ pub fn addressed(
     cfg: &crate::hid::system::Source,
     expected: u64,
     end: Instant,
+    feed: &super::sessions::Feed,
 ) -> Option<Parts> {
     let stream = cfg.audio.as_ref()?.stream.as_ref()?;
     let [company, hi, lo, ..] = cfg.values.as_slice() else {
@@ -379,9 +409,15 @@ pub fn addressed(
         GUID::from_u128(id.checked_add((*cfg.values.get(5)?).into())?),
         end,
     )?;
-    notifications(&rx, &tx, rule, true, end, |p| {
-        stream.addressed(p, expected, addr.number)
-    })
+    notifications(
+        &rx,
+        &tx,
+        rule,
+        true,
+        end,
+        |p| stream.addressed(p, expected, addr.number),
+        (feed, |p| feed.split(p)),
+    )
 }
 #[cfg(test)]
 mod tests {

@@ -15,9 +15,51 @@ use std::{
 #[derive(Default)]
 struct Listener {
     event: Option<Notification>,
-    sample: Mutex<Option<(Instant, Device)>>,
+    sample: Mutex<Option<Frame>>,
     changed: Condvar,
     stop: AtomicBool,
+}
+struct Frame {
+    received: Instant,
+    timestamp: i64,
+    value: Device,
+    delivered: Option<bool>,
+}
+impl Frame {
+    fn new(value: Device) -> Self {
+        Self {
+            received: Instant::now(),
+            timestamp: chrono::Utc::now().timestamp(),
+            value,
+            delivered: None,
+        }
+    }
+    fn expired(&self, ttl: u64) -> bool {
+        self.received.elapsed().as_secs() > ttl
+            || self.value.cached_at.is_some_and(|at| {
+                let age = chrono::Utc::now().timestamp().saturating_sub(at);
+                age < 0 || age as u64 >= ttl
+            })
+    }
+    fn read(&mut self, peer: Option<bool>) -> Device {
+        let mut row = self.value.clone();
+        if let Some(charging) = peer {
+            row.charging = charging;
+        }
+        // A cable transition can be new even when the radio level is old.
+        // Leave offline/sleep reports available for link debouncing.
+        if let Some(charging) = self.delivered.replace(row.charging)
+            && row.connected
+            && !row.asleep
+        {
+            if charging != row.charging {
+                row.cached_at = Some(self.timestamp);
+            } else {
+                row.replayed = true;
+            }
+        }
+        row
+    }
 }
 static WATCHERS: Mutex<BTreeMap<String, Arc<Listener>>> = Mutex::new(BTreeMap::new());
 
@@ -115,7 +157,7 @@ fn start(
         && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
         && let Some(d) = decode(&r)
     {
-        *watcher.sample.lock().ok()? = Some((Instant::now(), d))
+        *watcher.sample.lock().ok()? = Some(Frame::new(d))
     }
     let worker = watcher.clone();
     thread::Builder::new()
@@ -132,12 +174,13 @@ fn start(
                     break;
                 }
                 if let Some(value) = decode(&frame[..n])
+                    && !value.replayed
                     && let Ok(mut guard) = worker.sample.lock()
                 {
-                    if guard.as_ref().is_none_or(|(_, last)| *last != value) {
+                    if guard.as_ref().is_none_or(|last| last.value != value) {
                         notify_change();
                     }
-                    *guard = Some((Instant::now(), value));
+                    *guard = Some(Frame::new(value));
                     worker.changed.notify_all();
                 }
             }
@@ -155,34 +198,32 @@ pub(super) fn sample(
     first_ms: u64,
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
-    configured(api, c, first_ms, None, decode)
+    configured(api, c, first_ms, None, 35, None, decode)
 }
 pub(super) fn configured(
     api: &HidApi,
     c: &DeviceInfo,
     first_ms: u64,
     initial: Option<u8>,
+    ttl: u64,
+    peer: Option<bool>,
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
-    let ttl = if initial.is_some() { u64::MAX } else { 35 };
     let w = start(api, c, initial, None, decode)?;
     let sample = w.sample.lock().ok()?;
-    let (sample, _) = w
+    let (mut sample, _) = w
         .changed
         .wait_timeout_while(sample, Duration::from_millis(first_ms), |value| {
-            !w.stop.load(Ordering::Acquire)
-                && value
-                    .as_ref()
-                    .is_none_or(|(t, _)| t.elapsed().as_secs() > ttl)
+            !w.stop.load(Ordering::Acquire) && value.as_ref().is_none_or(|frame| frame.expired(ttl))
         })
         .ok()?;
     if w.stop.load(Ordering::Acquire) {
         return None;
     }
     sample
-        .as_ref()
-        .filter(|(t, _)| t.elapsed().as_secs() <= ttl)
-        .map(|(_, d)| d.clone())
+        .as_mut()
+        .filter(|frame| !frame.expired(ttl))
+        .map(|frame| frame.read(peer))
 }
 
 pub(super) fn sync_receivers(api: &HidApi) {
@@ -250,6 +291,26 @@ pub(super) fn sync_receivers(api: &HidApi) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_another_report_refreshes_the_sample() {
+        let d = Device {
+            percent: 52,
+            ..Default::default()
+        };
+        let mut frame = Frame::new(d.clone());
+        assert!(!frame.read(Some(false)).replayed);
+        assert!(frame.read(Some(false)).replayed);
+        let plugged = frame.read(Some(true));
+        assert!(plugged.charging && !plugged.replayed && !plugged.live());
+        assert_eq!(plugged.cached_at, Some(frame.timestamp));
+        assert!(frame.read(Some(true)).replayed);
+        frame.received -= Duration::from_secs(36);
+        assert!(frame.expired(35));
+        assert!(!frame.expired(3600));
+        assert!(!Frame::new(d).read(None).replayed);
+        frame.value.connected = false;
+        assert!(!frame.read(None).replayed);
+    }
     #[test]
     fn notifications_exclude_replies() {
         let mut event = logitech::indexed(&super::super::engine::BASE.configs["046D:C547"])

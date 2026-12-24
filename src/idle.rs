@@ -468,6 +468,119 @@ impl Reader {
 
 // GetLastInputInfo is session-wide. Any input resets the timer for all
 // Bluetooth keyboards and mice. We never open an input stream or read keys.
+/// The active Windows session only supplies a scheduling hint. Never infer a
+/// peripheral's sleep/charge state from absence of keyboard or pointer input.
+#[derive(Default)]
+pub struct PollBudget {
+    last: Option<(u32, Instant)>,
+    used: BTreeMap<String, Instant>,
+    idle: bool,
+    pub conserving: bool,
+}
+impl PollBudget {
+    pub fn update(
+        &mut self,
+        now: Instant,
+        m: &crate::monitor::Monitor,
+        feed: crate::monitor::Feed,
+    ) {
+        self.observe(now, input_stamp(), m, feed);
+        if feed == crate::monitor::Feed::Standard {
+            let recent = crate::activity::recent_keys(&m.devices);
+            let quiet = self.quiet_channels(now, m, &recent);
+            crate::hid::conserve_power(&quiet);
+        }
+    }
+    fn urgent(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
+        let low = m.settings.display_levels(&d.key)[0];
+        d.live()
+            && (d.charging
+                || d.low_signal
+                || d.percent <= low
+                || d.batteries
+                    .iter()
+                    .any(|b| b.reporting() && (b.charging || b.low_signal || b.percent <= low)))
+    }
+
+    // Suppress only supplemental requests. Keep the normal inventory scan
+    // and event listener even if a different endpoint needs frequent checks.
+    fn quiet_channels(
+        &mut self,
+        now: Instant,
+        m: &crate::monitor::Monitor,
+        recent: &std::collections::HashSet<String>,
+    ) -> BTreeSet<(u16, u16)> {
+        if !m.settings.adaptive_poll || self.last.is_none() {
+            self.used.clear();
+            return BTreeSet::new();
+        }
+        self.used
+            .retain(|key, _| m.devices.iter().any(|d| d.key == *key));
+        let mut quiet = BTreeSet::new();
+        let mut exempt = BTreeSet::new();
+        for d in &m.devices {
+            let Some(pair) = d.input_id else { continue };
+            if recent.contains(&d.key) {
+                self.used.insert(d.key.clone(), now);
+            }
+            let idle = self.idle
+                || self
+                    .used
+                    .get(&d.key)
+                    .is_some_and(|t| now.saturating_duration_since(*t) >= Duration::from_secs(60));
+            if idle && !Self::urgent(m, d) {
+                quiet.insert(pair);
+            } else {
+                exempt.insert(pair);
+            }
+        }
+        quiet.retain(|pair| !exempt.contains(pair));
+        quiet
+    }
+    fn observe(
+        &mut self,
+        now: Instant,
+        stamp: Option<u32>,
+        m: &crate::monitor::Monitor,
+        feed: crate::monitor::Feed,
+    ) {
+        self.idle = false;
+        self.conserving = false;
+        let Some(value) = stamp else {
+            self.last = None;
+            return;
+        };
+        if !m.settings.adaptive_poll {
+            self.last = None;
+            return;
+        }
+        let Some((_, since)) = self.last.filter(|(v, _)| *v == value) else {
+            self.last = Some((value, now));
+            return;
+        };
+        if now.saturating_duration_since(since) < Duration::from_secs(300) {
+            return;
+        }
+        self.idle = true;
+        self.conserving = !m
+            .devices
+            .iter()
+            .any(|d| crate::monitor::Feed::of(&d.key) == feed && Self::urgent(m, d));
+    }
+    pub fn delay(&self, feed: crate::monitor::Feed, normal: Duration) -> Duration {
+        if !self.conserving {
+            return normal;
+        }
+        normal.max(Duration::from_secs(
+            if feed == crate::monitor::Feed::Standard {
+                120
+            } else {
+                30
+            },
+        ))
+    }
+}
+
 fn input_stamp() -> Option<u32> {
     let mut session = 0;
     let mut info = LASTINPUTINFO {
@@ -667,6 +780,90 @@ fn disconnect(address: u64, cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_reads_follow_the_specific_endpoint_without_changing_connectivity() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut budget = PollBudget::default();
+        let now = Instant::now();
+        for n in [1, 2] {
+            m.devices.push(crate::Device {
+                key: format!("port{n}"),
+                input_id: Some((1, n)),
+                charging: n == 2,
+                percent: 70,
+                ..Default::default()
+            });
+        }
+        budget.observe(now, Some(1), &m, Feed::Standard);
+        assert!(
+            budget
+                .quiet_channels(now, &m, &["port1".to_owned()].into())
+                .is_empty()
+        );
+        let t = now + Duration::from_secs(61);
+        budget.observe(t, Some(2), &m, Feed::Standard);
+        assert!(!budget.conserving);
+        assert_eq!(
+            budget.quiet_channels(t, &m, &Default::default()),
+            [(1, 1)].into()
+        );
+        m.devices[0].charging = true;
+        assert!(budget.quiet_channels(t, &m, &Default::default()).is_empty());
+        m.devices[0].charging = false;
+        assert!(
+            budget
+                .quiet_channels(t, &m, &["port1".to_owned()].into())
+                .is_empty()
+        );
+        assert!(m.devices.iter().all(crate::Device::live));
+    }
+    #[test]
+    fn idle_budget_coalesces_queries_without_guessing_at_device_state() {
+        use crate::monitor::{Feed::*, Monitor};
+        let mut m = Monitor::default();
+        assert!(m.settings.adaptive_poll);
+        let t = Instant::now();
+        let mut budget = PollBudget::default();
+        budget.observe(t, Some(1), &m, Standard);
+        budget.observe(t + Duration::from_secs(299), Some(1), &m, Standard);
+        assert!(!budget.conserving);
+        let later = t + Duration::from_secs(300);
+        budget.observe(later, Some(1), &m, Standard);
+        assert!(budget.conserving);
+        for (feed, base, expected) in [
+            (Standard, 60, 30),
+            (Scheduled, 3, 120),
+            (Custom, 5, 120),
+            (Standard, 300, 12),
+        ] {
+            assert_eq!(
+                3600 / budget.delay(feed, Duration::from_secs(base)).as_secs(),
+                expected
+            );
+        }
+        m.devices.push(crate::Device {
+            key: "example".into(),
+            percent: 85,
+            charging: true,
+            ..Default::default()
+        });
+        budget.observe(later, Some(1), &m, Standard);
+        assert!(!budget.conserving);
+        m.devices[0].charging = false;
+        m.devices[0].percent = 5;
+        budget.observe(later, Some(1), &m, Standard);
+        assert!(!budget.conserving);
+        m.devices[0].percent = 66;
+        budget.observe(later, Some(1), &m, Standard);
+        assert!(budget.conserving);
+        budget.observe(later, Some(2), &m, Standard);
+        assert!(!budget.conserving);
+        m.settings.adaptive_poll = false;
+        budget.observe(later + Duration::from_secs(301), Some(2), &m, Standard);
+        assert!(!budget.conserving);
+    }
 
     #[test]
     fn wake_scan_only_triggers_on_resume_and_coalesces_activity() {

@@ -95,6 +95,8 @@ impl DeviceIcon {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reception: Option<windows_devices::Reception>,
     pub key: String,
     pub name: String,
     pub via: String,
@@ -177,6 +179,7 @@ impl Default for Device {
             full_signal: false,
             inferred_full: false,
             asleep: false,
+            reception: None,
             cached_at: None,
             replayed: false,
             input_id: None,

@@ -108,6 +108,8 @@
           },
           "polling": {
             "interval": 120,
+            "listen": true,
+            "freshnessSec": 10,
             "retry": [30],
             "expiry": 360,
             "clearOnFailure": false

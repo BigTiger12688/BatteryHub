@@ -77,8 +77,8 @@ export const extra: Record<string, string> = {
   固定电量列表: "Pin device list",
   "移开鼠标后仍保留列表。": "Keep the list open when the pointer moves away.",
   监控频率: "Monitoring frequency",
-  "常规设备每 5–3600 秒读取一次。LARK A2 单独每 3 秒读取。":
-    "Check devices every 5–3600 seconds. LARK A2 updates separately every 3 seconds.",
+  "正常轮询间隔为 5–3600 秒。部分设备使用独立间隔。":
+    "Normal polling interval of 5–3600 seconds. Some devices use their own interval.",
   秒: "sec",
   "已在 Windows 中禁用，请在启动应用中开启。": "Disabled in Windows. Enable it in Startup apps.",
   "其他启动项已指向本程序。": "Another startup entry already launches this copy.",

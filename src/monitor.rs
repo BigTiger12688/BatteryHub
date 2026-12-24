@@ -79,6 +79,7 @@ impl Preference {
 #[serde(default)]
 pub struct Settings {
     pub interval: u64,
+    pub adaptive_poll: bool,
     #[serde(deserialize_with = "global_levels")]
     pub levels: [i32; 3],
     pub low_alerts: bool,
@@ -108,6 +109,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             interval: 60,
+            adaptive_poll: true,
             levels: DEFAULT_LEVELS,
             low_alerts: true,
             system_notifications: false,
@@ -329,10 +331,21 @@ impl Cache {
             } else if let Some((time, old)) = self.0.get(&d.key) {
                 // Preserve the driver's link state. In particular, a Keychron
                 // B2 online reply is authoritative even when A4 times out.
-                d.percent = old.percent;
-                d.level.clone_from(&old.level);
-                d.cached_at = Some(*time);
+                // A fresh power-source report can carry its own dated level.
+                // Keep that timestamp and charge bit, never the old telemetry.
+                let reported = d.cached_at.is_some()
+                    && d.usb_id.is_some()
+                    && !d.asleep
+                    && !d.replayed
+                    && d.percent >= 0;
+                let charging = reported && d.charging;
+                if !reported {
+                    d.percent = old.percent;
+                    d.level.clone_from(&old.level);
+                    d.cached_at = Some(*time);
+                }
                 clear_telemetry(d);
+                d.charging = charging;
             }
         }
         for (key, (time, old)) in &self.0 {
@@ -377,6 +390,9 @@ fn disconnect(mut d: Device) -> Device {
 }
 
 fn clear_telemetry(d: &mut Device) {
+    if let Some(r) = &mut d.reception {
+        r.state = "disconnected".into()
+    }
     d.millivolts = 0;
     d.full_signal = false;
     d.low_signal = false;
@@ -601,11 +617,24 @@ impl Monitor {
         rows.retain(|row| {
             row.live()
                 && Feed::of(&row.key) == Feed::Standard
-                && self.devices.iter().any(|old| {
-                    old.key == row.key
-                        && old.input_id == row.input_id
-                        && old.battery_identity == row.battery_identity
-                })
+                && self
+                    .devices
+                    .iter()
+                    .find(|old| old.key == row.key)
+                    .map_or_else(
+                        || {
+                            row.input_id.is_none()
+                                && row.library_id.is_some()
+                                && row
+                                    .reception
+                                    .as_ref()
+                                    .is_some_and(|r| !r.samples.is_empty())
+                        },
+                        |old| {
+                            old.input_id == row.input_id
+                                && old.battery_identity == row.battery_identity
+                        },
+                    )
         });
         if rows.is_empty() {
             return vec![];
@@ -658,6 +687,27 @@ impl Monitor {
         }
         let mut replayed = HashSet::new();
         input.retain_mut(|d| {
+            // Connection and diagnostics may change independently of the
+            // sample. Do not learn, notify or lengthen grace from cached data.
+            if let Some(new) = &mut d.reception
+                && !new.samples.is_empty()
+                && let Some(old) = self.devices.iter_mut().find(|o| o.key == d.key)
+                && old.connected == d.connected
+                && old.asleep == d.asleep
+                && old.library_id == d.library_id
+                && old.cached_at.is_none()
+                && let Some(previous) = &old.reception
+                && new.mark_repeats(previous)
+                && old.charging == d.charging
+                && old
+                    .batteries
+                    .iter()
+                    .map(|c| (&c.name, c.charging))
+                    .eq(d.batteries.iter().map(|c| (&c.name, c.charging)))
+            {
+                old.reception.clone_from(&d.reception);
+                d.replayed = true;
+            }
             if !d.replayed {
                 return true;
             }
@@ -1079,6 +1129,11 @@ impl Monitor {
 
     pub fn analysis(&self, key: &str) -> serde_json::Value {
         let mut report = self.charge.study.select(Some(key));
+        if let Some(d) = self.devices.iter().find(|d| d.key == key)
+            && let Some(r) = &d.reception
+        {
+            report["reception"] = serde_json::json!(r);
+        }
         let now = if self.demo || self.dir.is_none() {
             self.updated
         } else {
@@ -1202,6 +1257,31 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn charging_report_does_not_renew_a_retained_level() {
+        let mut cache = Cache::default();
+        let mut d = Device {
+            key: "headset".into(),
+            percent: 42,
+            grace_sec: 60,
+            usb_id: Some((0x054c, 0x0d5e)),
+            ..Default::default()
+        };
+        cache.update(vec![d.clone()], 100);
+        d.cached_at = Some(99);
+        d.charging = true;
+        d.millivolts = 3900;
+        let row = &cache.update(vec![d.clone()], 120)[0];
+        assert_eq!(
+            (row.percent, row.cached_at, row.millivolts),
+            (42, Some(99), 0)
+        );
+        assert!(row.charging && !row.live());
+        d.asleep = true;
+        assert!(!cache.update(vec![d], 121)[0].charging);
+        assert!(cache.update(vec![], 161).is_empty());
+    }
 
     #[test]
     fn swapped_unit_does_not_replay_another_batterys_cache_or_accept_late_events() {
@@ -1387,6 +1467,34 @@ mod tests {
             m.accept(vec![quiet], 2000);
             assert!(!m.devices[0].connected);
         }
+    }
+
+    #[test]
+    fn late_notifications_are_accepted_once_and_never_refresh_other_devices() {
+        let mut m = Monitor::default();
+        m.accept(
+            vec![Device {
+                key: "other".into(),
+                percent: 56,
+                ..Default::default()
+            }],
+            100,
+        );
+        let sample = |at| {
+            Device{
+            key:"bt:sample".into(),name:"test".into(),kind:"headset".into(),percent:65,
+            library_id:Some("test".into()),
+            reception:Some(serde_json::from_value(serde_json::json!({"state":"listening","samples":[{"name":"","source":"GATT","raw":65,"at":at}]})).unwrap()),
+            ..Default::default()
+        }
+        };
+        m.receive_power(vec![sample(102)], 102);
+        assert_eq!(m.last["bt:sample"].time, Some(102));
+        m.receive_power(vec![sample(102)], 107);
+        assert_eq!(m.last["bt:sample"].time, Some(102));
+        m.receive_power(vec![sample(109)], 109);
+        assert_eq!(m.last["bt:sample"].time, Some(109));
+        assert_eq!(m.last["other"].time, Some(100));
     }
 
     #[test]

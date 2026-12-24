@@ -1820,6 +1820,7 @@ type Cached = (std::time::Instant, Flow, Option<Device>);
 static CACHE: std::sync::Mutex<std::collections::BTreeMap<String, Cached>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub(super) fn sync_receivers(api: &HidApi) {
+    audio::sync_receivers(api);
     if let Ok(mut cache) = CACHE.lock()
         && !cache.is_empty()
     {
@@ -1874,14 +1875,35 @@ fn input_output_descriptor(report: u8, mut data: &[u8]) -> bool {
     input && output
 }
 
+// A change in power source does not provide a new battery level.
+struct RetainedLevel {
+    received: std::time::Instant,
+    timestamp: i64,
+    percent: i32,
+}
+impl RetainedLevel {
+    fn new(percent: i32) -> Self {
+        Self {
+            received: std::time::Instant::now(),
+            timestamp: chrono::Utc::now().timestamp(),
+            percent,
+        }
+    }
+    fn restore(&self, row: &mut Device, ttl: u32) {
+        if row.connected && !row.asleep && self.received.elapsed().as_secs() < ttl.into() {
+            row.percent = self.percent;
+            row.cached_at = Some(self.timestamp);
+        }
+    }
+}
 fn presence(
     api: &HidApi,
     info: &DeviceInfo,
     flow: &Flow,
     [rx, tx, iface, page, usage, i, o, ttl]: [u16; 8],
 ) -> Option<Device> {
-    use std::{collections::BTreeMap, sync::Mutex, time::Instant};
-    static LAST: Mutex<BTreeMap<String, (Instant, i32)>> = Mutex::new(BTreeMap::new());
+    use std::{collections::BTreeMap, sync::Mutex};
+    static LAST: Mutex<BTreeMap<String, RetainedLevel>> = Mutex::new(BTreeMap::new());
     let allowed = |c: &&DeviceInfo| c.vendor_id() == info.vendor_id() && !super::blocked(c);
     let receiver = api.device_list().filter(allowed).find(|c| {
         c.product_id() == rx
@@ -1902,18 +1924,12 @@ fn presence(
         flow.execute(|s, q, a, test| s.transfer(&dev, q, 0, a, test))
     });
     let mut last = LAST.lock().ok()?;
-    if let Some(v) = &fresh {
-        last.insert(flow.key.clone(), (Instant::now(), v.percent));
+    if let Some(v) = &fresh
+        && v.live()
+    {
+        last.insert(flow.key.clone(), RetainedLevel::new(v.percent));
     }
-    let percent = fresh
-        .as_ref()
-        .map(|v| v.percent)
-        .or_else(|| {
-            last.get(&flow.key)
-                .filter(|(t, _)| cable.is_some() && t.elapsed().as_secs() < ttl.into())
-                .map(|v| v.1)
-        })
-        .unwrap_or(-1);
+    let missing = fresh.is_none();
     let connected = cable.is_some() || fresh.is_some();
     let mut d = fresh.unwrap_or_else(|| Device {
         key: flow.key.clone(),
@@ -1923,11 +1939,13 @@ fn presence(
         grace_sec: flow.grace.unwrap_or(60),
         ..Device::default()
     });
-    d.percent = percent;
     d.connected = connected;
     if cable.is_some() {
+        if missing && let Some(level) = last.get(&flow.key) {
+            level.restore(&mut d, ttl.into());
+        }
         d.via = super::CABLE.into();
-        d.charging = percent != 100
+        d.charging = d.percent != 100
     }
     Some(d)
 }
@@ -1964,12 +1982,29 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         let mut symbols = sessions::Symbols::default();
         let key = engine::key((info.vendor_id(), info.product_id()));
         let index = engine::config(&key).flows.iter().position(|v| v == flow)?;
-        let mut last = None;
+        let mut last: Option<RetainedLevel> = None;
+        let ttl = if flow.initial_input.is_some() {
+            u64::from(flow.grace.unwrap_or(3600))
+        } else {
+            u64::from(
+                flow.fields
+                    .iter()
+                    .filter_map(|v| v.confirm_for)
+                    .max()
+                    .unwrap_or(35),
+            )
+        };
+        let peer = flow.power_peer.map(|[v, p]| {
+            api.device_list()
+                .any(|dev| dev.vendor_id() == v && dev.product_id() == p)
+        });
         let mut d = super::events::configured(
             api,
             info,
             flow.listen_ms.unwrap_or(flow.steps[0].timeout).into(),
             flow.initial_input,
+            ttl,
+            peer,
             move |r| {
                 let cfg = engine::config(&key);
                 let selected = cfg.flows.get(index).filter(|f| f.listen)?;
@@ -1986,10 +2021,13 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 let mut d =
                     selected.execute(|_, _, _, accept| accept(frame).then(|| frame.to_vec()))?;
                 if selected.retain_level {
-                    if d.percent >= 0 {
-                        last = Some(d.percent)
-                    } else if let Some(n) = last {
-                        d.percent = n
+                    if !d.connected {
+                        last = None;
+                    } else if d.live() {
+                        last = Some(RetainedLevel::new(d.percent));
+                    } else if let Some(level) = &last {
+                        let grace = d.grace_sec;
+                        level.restore(&mut d, grace);
                     }
                 }
                 Some(d)
@@ -1997,11 +2035,6 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         )?;
         if flow.product_name {
             d.name = super::product(info, &d.name)
-        }
-        if let Some([v, p]) = flow.power_peer {
-            d.charging = api
-                .device_list()
-                .any(|dev| dev.vendor_id() == v && dev.product_id() == p);
         }
         return Some(d);
     }
@@ -2478,6 +2511,21 @@ impl Burst {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn power_only_reports_do_not_renew_a_retained_level() {
+        let mut level = RetainedLevel::new(55);
+        let mut d = Device {
+            charging: true,
+            ..Default::default()
+        };
+        level.restore(&mut d, 900);
+        assert_eq!((d.percent, d.cached_at), (55, Some(level.timestamp)));
+        assert!(d.charging && !d.live());
+        level.received -= Duration::from_secs(900);
+        let mut expired = Device::default();
+        level.restore(&mut expired, 900);
+        assert_eq!((expired.percent, expired.cached_at), (-1, None));
+    }
     fn route(id: &str, i: usize) -> Flow {
         engine::BASE.configs[id].flows[i].clone()
     }

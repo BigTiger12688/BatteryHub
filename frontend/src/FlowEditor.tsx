@@ -1,8 +1,8 @@
-import { Button, Input, Label, TextField } from "@heroui/react"
+import { Button, Input, Label, Switch, TextField } from "@heroui/react"
 import { Plus, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { ProtocolEditor } from "./ProtocolEditor"
-import { t } from "./i18n"
+import { localeCode, t } from "./i18n"
 import { risk } from "./ReportPlan"
 
 type Test = [number, number, number, number, number]
@@ -63,9 +63,18 @@ type AudioPlan = {
   negotiation?: { probe:number; budgetMs:number; branches:Branch[] }
   reading?: { identity:number; levels:number; charging:number; fallback:number; passive:number; commandAt:number }
 }
+type Polling = {
+  interval: number
+  retry: number[]
+  expiry: number
+  clearOnFailure: boolean
+  listen?: boolean
+  freshnessSec?: number
+  trend?: number[] | null
+}
 export type Flow = {
   kind?:string
-  system?: {transport:string; product?:number[]; serial?:number[]; services?:string[]; audio?:AudioPlan; usages?:number[][]}
+  system?: {transport:string; product?:number[]; serial?:number[]; services?:string[]; audio?:AudioPlan; usages?:number[][]; polling?:Polling}
   pages?:number[]
   aliases?:[string,string][]
   minInterval?:number
@@ -105,6 +114,60 @@ function NumberBox({ label, n, min = 0, max = 255, set }: {label: string; n: num
       onChange={e => set(e.target.valueAsNumber)} />
   </label>
 }
+function PollingEditor({ system, policy, change }: {
+  system: NonNullable<Flow["system"]>
+  policy: Polling
+  change: (policy: Polling) => void
+}) {
+  const { transport, audio } = system
+  const notifications = transport === "accessory" || transport === "gatt" ||
+    (transport === "rfcomm" && (audio?.codec === "framed" || audio?.codec === "scaled"))
+  const { retry, expiry } = policy
+  const set = (patch: Partial<Polling>) => change({ ...policy, ...patch })
+  return <section className="grid gap-3 bg-surface rounded-xl p-3 min-w-0"
+    dir={["ar", "fa", "he"].includes(localeCode()) ? "rtl" : "ltr"}>
+    {notifications && <Switch size="sm" isSelected={policy.listen ?? false} onChange={listen => set({ listen })}>
+      <Switch.Content className="text-sm wrap-anywhere">
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+        {t("监听蓝牙电量通知")}
+      </Switch.Content>
+    </Switch>}
+    <div className="grid grid-cols-2 gap-3">
+      <NumberBox label={t("读取间隔（秒）")} min={5} max={65535} n={policy.interval} set={interval => set({ interval })} />
+      <NumberBox label={t("缓存时长") + " (s)"} min={1} max={65535} n={expiry} set={expiry => set({ expiry })} />
+    </div>
+    {notifications && <div className="grid gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-end">
+      <NumberBox label={t("优先保留精细读数") + " (s)"} max={Number.isFinite(expiry) ? expiry : 65535}
+        n={policy.freshnessSec ?? (Number.isFinite(expiry) ? Math.min(10, expiry) : 10)}
+        set={freshnessSec => set({ freshnessSec })} />
+      <p className="text-xs text-muted leading-5 wrap-anywhere">{t("电量接近时，短暂保留更精细的读数。充电状态始终取最新值。")}</p>
+    </div>}
+    <Switch size="sm" isSelected={policy.clearOnFailure} onChange={clearOnFailure => set({ clearOnFailure })}>
+      <Switch.Content className="text-sm wrap-anywhere">
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+        {t("读取失败时清空缓存")}
+      </Switch.Content>
+    </Switch>
+    <fieldset className="grid min-w-0 gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,135px),1fr))] border-t border-separator pt-2">
+      <legend className="text-xs text-muted pe-2">{t("重试间隔")} (s)</legend>
+      {retry.map((n, index) => (
+        <div key={index} className="flex gap-1 items-end min-w-0">
+          <NumberBox label={"#" + (index + 1)} n={n} min={5} max={65535}
+            set={v => set({ retry: retry.map((old, i) => i === index ? v : old) })} />
+          <Button type="button" isIconOnly size="sm" variant="ghost" isDisabled={retry.length === 1}
+            aria-label={t("删除") + " · " + t("重试间隔") + " #" + (index + 1)}
+            onPress={() => set({ retry: retry.filter((_, i) => i !== index) })}><Trash2 size={14} /></Button>
+        </div>
+      ))}
+      <Button type="button" size="sm" variant="secondary" className="self-end justify-self-start"
+        isDisabled={retry.length >= 16} onPress={() => set({ retry: [...retry, retry.at(-1) ?? 5] })}>
+        <Plus size={14} />{t("添加")}
+      </Button>
+    </fieldset>
+    {policy.trend && <ProtocolEditor data={policy} keys={["trend"]} change={change} />}
+  </section>
+}
+
 function Filters({ name, tests, slots, change }: {name:string;tests:Test[];slots:number;change:(v:Test[])=>void}) {
   return <details className="rounded-xl bg-surface px-3 py-2">
     <summary className="cursor-pointer text-sm">{name} · {tests.length}</summary>
@@ -187,10 +250,11 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
           {sys.usages?.map(row=><span key={row.join(":")}>{row.map(x=>hex(x,4)).join(":")}</span>)}
           {audio && <span>RX #0 · {(flow.kind==="speaker"?[t("电池")]:["L","R",t("充电盒")]).map((v,i)=>v+" ["+2*i+":%, "+(2*i+1)+":"+t("充电中")+"]").join(" · ")}</span>}
         </div>}
+        {sys?.polling && <PollingEditor system={sys} policy={sys.polling} change={polling=>patch({system:{...sys,polling}})}/>}
         {sys?.audio && <AudioRoutes plan={sys.audio} steps={flow.steps} change={audio=>patch({system:{...sys,audio}})}/>}
         {flow.interval!=null && <NumberBox label={t("读取间隔（秒）")} n={flow.interval} min={flow.minInterval||1} max={3600} set={interval=>patch({interval})}/>}
         <ProtocolEditor data={flow} keys={["deadlineMs"]} change={patch}/>
-        {sys && <ProtocolEditor data={sys} keys={["broadcast","dedup","polling"]} change={system=>patch({system})}/>}
+        {sys && <ProtocolEditor data={sys} keys={["broadcast","dedup"]} change={system=>patch({system})}/>}
         {sys?.audio && <ProtocolEditor data={sys.audio} keys={["packets","requestCheck","stream","accessory","scales","codes","dual"]} change={audio=>patch({system:{...sys,audio}})}/>}
         {Object.entries({bus:["scanStep","maskAt"], directory:["scanStep","pidBytes"], address:["levelStep","nameStep"],slotTable:["scanStep","rowFields"]}).map(([key,keys])=>{
           const data=flow[key as keyof Flow]

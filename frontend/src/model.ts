@@ -12,6 +12,7 @@ export type Preference = {
 }
 export type Settings = {
   interval: number
+  adaptive_poll: boolean
   levels: Levels
   low_alerts: boolean
   system_notifications: boolean
@@ -100,7 +101,20 @@ export type Forecast = {
   confidence: number
   reason: string
 }
+export type Reception = {
+  state: "missing" | "busy" | "unavailable" | "waiting" | "listening" | "received" | "disconnected"
+  bridge?: string
+  samples: {
+    name: string
+    source: string
+    at: number
+    step?: number
+    statusAt?: number
+    statusSource?: string
+  }[]
+}
 export type Device = {
+  reception?: Reception
   forecast?: Forecast
   key: string
   name: string

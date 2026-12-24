@@ -81,6 +81,11 @@ struct Tracker {
 }
 impl Tracker {
     fn active(&self, devices: &[Device], now: Instant) -> HashSet<String> {
+        let mut active = self.recent_keys(devices, now);
+        active.retain(|k| devices.iter().any(|d| d.key == *k && !d.live()));
+        active
+    }
+    fn recent_keys(&self, devices: &[Device], now: Instant) -> HashSet<String> {
         let mut active = HashSet::new();
         for ((path, kind), at) in &self.recent {
             if now.saturating_duration_since(*at) >= FRESH {
@@ -94,7 +99,6 @@ impl Tracker {
                 .filter(|d| d.kind == *kind && self.inventory.group(d) == Some(group.as_str()));
             // A receiver may have several slots. Even a live sibling counts.
             if let Some(d) = matched.next()
-                && !d.live()
                 && matched.next().is_none()
             {
                 active.insert(d.key.clone());
@@ -108,6 +112,13 @@ pub(crate) fn active(devices: &[Device]) -> HashSet<String> {
     TRACKER
         .lock()
         .map(|t| t.active(devices, Instant::now()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn recent_keys(devices: &[Device]) -> HashSet<String> {
+    TRACKER
+        .lock()
+        .map(|t| t.recent_keys(devices, Instant::now()))
         .unwrap_or_default()
 }
 

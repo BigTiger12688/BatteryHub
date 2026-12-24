@@ -353,12 +353,18 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
       <Section title={t("监控频率")} icon={ScanLine}>
         <Amount
           title={t("轮询间隔")}
-          hint={t("常规设备每 5–3600 秒读取一次。LARK A2 单独每 3 秒读取。")}
+          hint={t("正常轮询间隔为 5–3600 秒。部分设备使用独立间隔。")}
           value={s.interval}
           min={5}
           max={3600}
           unit={t("秒")}
           set={(interval) => change({ interval })}
+        />
+        <Toggle
+          title={t("空闲时降低轮询频率")}
+          hint={t("恢复操作后按正常间隔读取。充电或低电量时不降频。")}
+          value={s.adaptive_poll ?? true}
+          set={(adaptive_poll) => change({ adaptive_poll })}
         />
         <Row title={t("蓝牙设备闲置断开")} hint={t("适用于支持的键盘、鼠标、手柄和音频设备，详见使用帮助。")}>
           <Choice

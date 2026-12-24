@@ -3,6 +3,11 @@ import { t } from "./i18n"
 
 type Reading = { level?: string; percent: number; charging?: boolean; full?: boolean; batteries?: Cell[] }
 
+export function cellName(name: string, kind: string) {
+  if (kind !== "headset") return name
+  return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
+}
+
 // Translations are applied at render time so language changes also update cached readings.
 export function stateLabel(level?: string): string | undefined {
   switch (level) {

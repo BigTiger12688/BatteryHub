@@ -310,7 +310,9 @@ impl Dedup {
     }
 }
 spec!(Polling {
-    interval:u16, retry:Vec<u16>, expiry:u16, clear_on_failure:bool, trend:Option<[u8;4]>
+    interval:u16, retry:Vec<u16>, expiry:u16, clear_on_failure:bool, trend:Option<[u8;4]>,
+    #[serde(default,skip_serializing_if="std::ops::Not::not")] listen:bool,
+    #[serde(default,skip_serializing_if="Option::is_none")] freshness_sec:Option<u16>
 });
 impl Polling {
     pub fn valid(&self) -> bool {
@@ -318,6 +320,7 @@ impl Polling {
             && (1..=16).contains(&self.retry.len())
             && self.retry.iter().all(|&v| v >= 5)
             && self.expiry > 0
+            && self.freshness_sec.is_none_or(|s| s <= self.expiry)
             && self
                 .trend
                 .is_none_or(|[a, b, c, d]| a > 0 && b > 0 && c > 0 && d <= 100)

@@ -21,7 +21,8 @@ import {
 import { runtimeDuration, runtimeMetrics, runtimeValue } from "./RuntimeEstimate"
 import { action, type Device, type Forecast } from "./model"
 import { dateLocale, localeCode, localizeMessage, t } from "./i18n"
-import { formatReading } from "./reading"
+import { cellName, formatReading } from "./reading"
+import { ReceptionInfo } from "./ReceptionInfo"
 import { copy } from "./clipboard"
 import { Feedback, ConfirmAction } from "./Feedback"
 import "./analysis.css"
@@ -403,11 +404,7 @@ export function Analysis({
                           choose(x.part)
                         }}
                       >
-                        {d.kind === "headset"
-                          ? (({ Left: t("左耳"), Right: t("右耳"), Case: t("充电盒") } as Record<string, string>)[
-                              x.part
-                            ] ?? x.part)
-                          : x.part}
+                        {cellName(x.part, d.kind)}
                       </button>
                     ))}
                   </div>
@@ -435,6 +432,7 @@ export function Analysis({
                     </Tabs.List>
                   </Tabs.ListContainer>
                   <Tabs.Panel id="analysis">
+                    {d.reception && !pinned && <ReceptionInfo data={d.reception} kind={d.kind} part={series?.part} />}
                     {!s && forecast && <Prediction forecast={forecast} record={record} />}
                     {series && s && (
                       <>

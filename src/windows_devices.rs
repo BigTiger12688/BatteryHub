@@ -10,9 +10,20 @@ mod generic;
 mod parts;
 mod phonelink;
 pub(crate) mod pnp;
+pub(crate) mod policy;
 mod protocols;
+mod reception;
 mod rfcomm;
 mod sessions;
+/// Keep the desktop poller's MTA alive between short inventory workers.
+/// Never move this thread-bound guard to another apartment.
+pub fn enable_broadcasts() -> Option<impl Drop> {
+    let apt = Apartment::new()?;
+    earbuds::enable_broadcasts();
+    Some(apt)
+}
+pub use reception::{Reception, Sample};
+pub use sessions::{pending_events, shutdown};
 pub(crate) mod spec;
 
 use crate::Device;
@@ -83,12 +94,12 @@ fn poll(diagnostic: bool) -> (Vec<Device>, String) {
     })
 }
 
-struct Apartment;
+struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Apartment {
     fn new() -> Option<Self> {
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
             .ok()
-            .map(|()| Self)
+            .map(|()| Self(Default::default()))
     }
 }
 impl Drop for Apartment {
@@ -129,6 +140,7 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
                 let _ = writeln!(out, "  {vid:04X}:{pid:04X}");
             }
         }
+        let _ = writeln!(out, "Accessory interfaces: {}", aap::diagnostics());
         let _ = writeln!(out, "Bluetooth containers: {}", bluetooth.len());
         for (i, group) in bluetooth.values().enumerate() {
             let _ = writeln!(out, "  #{} {}", i + 1, group.summary());
@@ -153,20 +165,12 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
         } else {
             rfcomm::identify(&group)
         };
-        let rule = model
-            .as_ref()
-            .map(|m| m.rule())
-            .or_else(|| pad.map(|r| r.id.as_str()))
-            .or_else(|| crate::hid::system::provider_id("bluetooth"))?;
-        let parts = group.parts;
-        let mut d = group.device(id)?;
-        if let Some(parts) = parts
-            && model.is_some()
-        {
-            parts.configure(rule, &mut d)?;
+        if let Some(pad) = pad {
+            let mut d = group.device(id)?;
+            d.library_id = Some(pad.id.clone());
+            return Some(d);
         }
-        d.library_id = Some(rule.to_owned());
-        Some(d)
+        audio_device(id, group, model.as_ref().map(|m| m.rule()))
     }));
     let n = devices.len();
     controllers::append(&mut devices, runtime.is_some());
@@ -174,6 +178,20 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
         let _ = writeln!(out, "Gaming.Input / XInput readings: {}", devices.len() - n);
     }
     (devices, out)
+}
+
+fn audio_device(id: String, group: bluetooth::Group, model: Option<&str>) -> Option<Device> {
+    let rule = model.or_else(|| crate::hid::system::provider_id("bluetooth"))?;
+    let parts = group.parts;
+    let mut d = group.device(id)?;
+    if let Some(parts) = parts {
+        if model.is_some() {
+            parts.value.configure(rule, &mut d)?
+        }
+        parts.describe(rule, d.reception.get_or_insert_default());
+    }
+    d.library_id = Some(rule.into());
+    Some(d)
 }
 
 /// Stable, non-secret identity for devices without a Windows container ID.
@@ -200,6 +218,33 @@ mod tests {
         );
         assert_eq!(usb_product(r"USB\VID_ABCD&PID_12345\private"), None);
         assert_eq!(usb_product(r"BTH\VID_ABCD&PID_1234\private"), None);
+    }
+
+    #[test]
+    #[ignore = "Enumerates hardware on this Windows computer"]
+    fn desktop_subscription_lifecycle() {
+        let _apt = enable_broadcasts().expect("WinRT");
+        let first = scan();
+        let mut count = 0;
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(200));
+            for event in pending_events() {
+                assert!(event.reception.is_some());
+                assert!((-1..=100).contains(&event.percent));
+                count += 1;
+            }
+        }
+        let second = scan();
+        println!(
+            "Windows inventory {} -> {}, live notifications {}, BLE subscription {}",
+            first.len(),
+            second.len(),
+            count,
+            earbuds::running()
+        );
+        shutdown();
+        assert!(!earbuds::running());
+        assert!(pending_events().is_empty());
     }
 
     #[test]

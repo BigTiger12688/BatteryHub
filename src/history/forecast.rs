@@ -73,6 +73,9 @@ impl History {
     ) -> bool {
         let mut changed = false;
         for c in d.batteries.iter().filter(|c| usable(d, c)) {
+            if d.reception.as_ref().is_some_and(|r| r.repeated(&c.name)) {
+                continue;
+            }
             let cell = Device {
                 percent: c.percent,
                 charging: c.charging,

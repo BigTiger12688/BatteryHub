@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { call } from "./model"
 import { localizeMessage, t } from "./i18n"
@@ -393,6 +393,7 @@ export function RuleDialog({
   const [name, setName] = useState(rule.name)
   const [icon, setIcon] = useState(rule.icon ?? undefined)
   const [params, setParams] = useState<FileRule | undefined>(rule.imported)
+  const form = useRef<HTMLFormElement>(null)
   const [revision, setRevision] = useState(rule.revision)
   useEffect(() => {
     if (rule.imported) return
@@ -422,6 +423,11 @@ export function RuleDialog({
   const blocked = busy || !params || !name.trim() || revision == null
   async function submit(action: string) {
     if (blocked) return
+    // Imported files use a confirmation button outside the native submit path.
+    if (rule.imported && action === "ruleEdit" && form.current && !form.current.checkValidity()) {
+      requestAnimationFrame(() => form.current?.reportValidity())
+      return
+    }
     setBusy(true)
     try {
       await profiles(action, { rule: rule.id, file, revision })
@@ -448,6 +454,7 @@ export function RuleDialog({
           </Modal.Header>
           <Modal.Body>
             <form
+              ref={form}
               id="library-rule-form"
               className="flex flex-col gap-4"
               onSubmit={(e) => {

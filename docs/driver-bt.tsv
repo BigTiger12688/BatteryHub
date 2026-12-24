@@ -1,5 +1,5 @@
 airpods	src/windows_devices/earbuds.rs	ported	AirPods、Beats 与 Pill 的 Apple Continuity 近场广播，按配对型号、信号与时间匹配并拆分左右耳及盒
-airpods_aap	src/windows_devices/aap.rs	ported	已安装的 NTPodsAAP、PodPilotAap、MagicAAP 桥，限时建立 L2CAP 会话读取通知，结束后释放
+airpods_aap	src/windows_devices/aap.rs	ported	自动识别已有的 NTPodsAAP、PodPilotAap、MagicAAP 桥，读取或持续监听 L2CAP 电量通知，缺失或占用时保留 BLE 广播
 armorx	src/windows_devices/gatt.rs	ported	仅检测到 045E:0B12 接收器且 ARMOR-X 广播唯一时读取标准电量，使用中位数及趋势推断充电
 atk_serial	src/windows_devices/atk_serial.rs	ported	N9 Pro、初代 Ultra 的四个 USB 串口型号，先读连接状态再查电量
 ble_adverts	src/windows_devices/earbuds.rs	ported	WinRT 短时被动扫描与缓存，JBL、Armor X 在 gatt.rs 按需主动扫描

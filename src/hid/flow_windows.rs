@@ -158,7 +158,31 @@ impl Flow {
         }
     }
 }
+pub(crate) fn part_names(id: &str) -> [String; 3] {
+    let mut names = ["Left", "Right", "Case"].map(String::from);
+    engine::with_config(id, |cfg| {
+        for f in &cfg.flows.first()?.fields {
+            if let Some(label) = &f.label
+                && let Some(slot) = names.get_mut(usize::from(f.from[1]) / 2)
+            {
+                slot.clone_from(label);
+            }
+        }
+        Some(())
+    });
+    names
+}
 impl Source {
+    pub(crate) fn supports_listen(&self) -> bool {
+        match self.transport.as_str() {
+            "accessory" | "gatt" => true,
+            "rfcomm" => self
+                .audio
+                .as_ref()
+                .is_some_and(|a| matches!(a.codec.as_str(), "framed" | "scaled")),
+            _ => false,
+        }
+    }
     pub(super) fn valid(&self, steps: &[Step]) -> bool {
         (!(self.audio.is_some()
             || self.serial.is_some()
@@ -179,7 +203,10 @@ impl Source {
             })
             && self.broadcast.as_ref().is_none_or(Broadcast::valid)
             && self.dedup.as_ref().is_none_or(Dedup::valid)
-            && self.polling.as_ref().is_none_or(Polling::valid)
+            && self
+                .polling
+                .as_ref()
+                .is_none_or(|p| p.valid() && (!p.listen || self.supports_listen()))
             && self.audio.as_ref().is_none_or(|a| {
                 a.valid(steps)
                     && a.packets.iter().all(|p| p.valid(self.services.len()))
@@ -282,7 +309,7 @@ impl Audio {
 // Windows transports are sealed by Config::compatible and Snapshot::extension.
 // Only their ID mapping is immutable. Always read the active configuration,
 // including personal overrides and disabled state, when using a provider.
-fn windows_sources() -> &'static [(&'static str, &'static str)] {
+pub(crate) fn windows_sources() -> &'static [(&'static str, &'static str)] {
     static SOURCES: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
         engine::BASE
             .adapters

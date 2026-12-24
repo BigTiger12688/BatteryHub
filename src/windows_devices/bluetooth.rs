@@ -63,7 +63,7 @@ pub(super) fn guess_kind(name: &str) -> &'static str {
         .unwrap_or("other")
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Group {
     classic: bool,
     ble: bool,
@@ -76,7 +76,8 @@ pub(super) struct Group {
     online: Option<bool>,
     pub(super) addresses: Vec<u64>,
     pub(super) broadcast_model: Option<u16>,
-    pub(super) parts: Option<super::earbuds::Parts>,
+    pub(super) reception: super::Reception,
+    pub(super) parts: Option<super::reception::Observed>,
     // Prefer services explicitly connected over unknown, then disconnected.
     battery: Option<(u8, u8, String)>,
 }
@@ -119,7 +120,7 @@ impl Group {
         }
     }
 
-    fn connected(&self) -> Option<bool> {
+    pub(super) fn connected(&self) -> Option<bool> {
         // HFP can be idle while A2DP is playing. The main BT node always wins.
         self.online.or_else(|| match self.battery.as_ref()?.0 {
             1 => Some(false),
@@ -199,8 +200,9 @@ impl Group {
             ..Device::default()
         };
         if let Some(parts) = self.parts {
-            parts.apply(&mut device);
-            device.grace_sec = if parts.speaker {
+            parts.value.apply(&mut device);
+
+            device.grace_sec = if parts.value.speaker {
                 120
             } else if self.broadcast_model.is_some() {
                 300
@@ -212,6 +214,9 @@ impl Group {
                 device.grace_sec = 0;
                 device.via = "BLE advertisement".into();
             }
+        }
+        if !self.reception.state.is_empty() || self.parts.is_some() {
+            device.reception = Some(self.reception);
         }
         Some(device)
     }

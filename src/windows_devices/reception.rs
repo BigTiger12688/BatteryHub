@@ -1,0 +1,224 @@
+//! Keep the observation time of each field across cache hits and partial packets.
+//! Monotonic time controls precedence; Unix time is only for diagnostics.
+use super::parts::Parts;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reception {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<String>,
+    pub samples: Vec<Sample>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    pub name: String,
+    #[serde(default)]
+    pub raw: i32,
+    #[serde(default)]
+    pub charging: bool,
+    #[serde(skip)]
+    pub(crate) repeated: bool,
+    pub source: String,
+    pub at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_source: Option<String>,
+}
+impl Reception {
+    pub(crate) fn mark_repeats(&mut self, previous: &Self) -> bool {
+        for s in &mut self.samples {
+            s.repeated = previous.samples.iter().any(|old| {
+                old.name == s.name
+                    && old.source == s.source
+                    && old.at == s.at
+                    && old.raw == s.raw
+                    && old.charging == s.charging
+            });
+        }
+        !self.samples.is_empty() && self.samples.iter().all(|s| s.repeated)
+    }
+    pub(crate) fn repeated(&self, part: &str) -> bool {
+        self.samples.iter().any(|s| s.repeated && s.name == part)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Stamp {
+    pub time: Instant,
+    pub source: &'static str,
+    pub step: Option<u8>,
+}
+fn unix(at: Instant) -> i64 {
+    // A single fixed origin avoids rounding the same cached event into
+    // different seconds during subsequent polls.
+    static CLOCK: std::sync::OnceLock<(Instant, i64)> = std::sync::OnceLock::new();
+    let (start, epoch) =
+        *CLOCK.get_or_init(|| (Instant::now(), chrono::Utc::now().timestamp_millis()));
+    (epoch + at.saturating_duration_since(start).as_millis() as i64
+        - start.saturating_duration_since(at).as_millis() as i64)
+        / 1000
+}
+impl Stamp {
+    pub fn sample(self, name: String, status: Option<Stamp>, raw: i32, charging: bool) -> Sample {
+        Sample {
+            name,
+            raw,
+            charging,
+            repeated: false,
+            source: self.source.into(),
+            at: unix(self.time),
+            step: self.step,
+            status_at: status.map(|s| unix(s.time)),
+            status_source: status.map(|s| s.source.into()),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Observed {
+    pub value: Parts,
+    pub stamps: [Option<Stamp>; 3],
+    status: [Option<Stamp>; 3],
+}
+impl Observed {
+    pub fn new(value: Parts, time: Instant, source: &'static str, step: Option<u8>) -> Self {
+        Self {
+            value,
+            stamps: value
+                .levels
+                .map(|l| l.map(|_| Stamp { time, source, step })),
+            status: [None; 3],
+        }
+    }
+    pub fn expire(mut self, now: Instant, ttl: Duration) -> Option<Self> {
+        for i in 0..3 {
+            if self.stamps[i].is_some_and(|s| now.saturating_duration_since(s.time) >= ttl) {
+                self.value.levels[i] = None;
+                self.stamps[i] = None;
+                self.status[i] = None;
+            }
+        }
+        self.value
+            .levels
+            .iter()
+            .any(Option::is_some)
+            .then_some(self)
+    }
+    pub fn combine(mut self, other: Self, window: Duration) -> Self {
+        if self.value.single != other.value.single {
+            return self;
+        }
+        for i in 0..3 {
+            let (Some(candidate), Some(new)) = (other.value.levels[i], other.stamps[i]) else {
+                continue;
+            };
+            if let (Some(current), Some(old)) = (self.value.levels[i].as_mut(), self.stamps[i]) {
+                if new.time <= old.time {
+                    continue;
+                }
+                // A nearby, coarser measurement can retain a recent fine level,
+                // never an old charge flag, nor an incompatible level.
+                if let (Some(a), Some(b)) = (old.step, new.step)
+                    && a < b
+                    && current.percent.abs_diff(candidate.percent) < b
+                    && Instant::now().max(new.time).duration_since(old.time) <= window
+                {
+                    current.charging = candidate.charging;
+                    self.status[i] = Some(new);
+                    continue;
+                }
+            }
+            self.value.levels[i] = Some(candidate);
+            self.stamps[i] = Some(new);
+            self.status[i] = other.status[i];
+        }
+        self
+    }
+    pub fn describe(self, rule: &str, report: &mut Reception) {
+        let names = crate::hid::system::part_names(rule);
+        for (i, name) in names.into_iter().enumerate() {
+            if let (Some(stamp), Some(level)) = (self.stamps[i], self.value.levels[i]) {
+                report.samples.push(stamp.sample(
+                    if self.value.single {
+                        String::new()
+                    } else {
+                        name
+                    },
+                    self.status[i],
+                    level.percent.into(),
+                    level.charging,
+                ));
+            }
+        }
+        if report.state.is_empty() {
+            report.state = "received".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parts::Level;
+    use super::*;
+    #[test]
+    fn compare_resolution_per_part_without_freezing_charge_or_expired_values() {
+        let now = Instant::now();
+        let before = now - Duration::from_secs(2);
+        let detail = Observed::new(
+            Parts::buds([Level::new(87, false), None, Level::new(40, true)]).unwrap(),
+            before,
+            "fine",
+            Some(1),
+        );
+        let broadcast = |level| {
+            Observed::new(
+                Parts::buds([Level::new(level, true), Level::new(70, false), None]).unwrap(),
+                now,
+                "coarse",
+                Some(10),
+            )
+        };
+        let merged = detail.combine(broadcast(80), Duration::from_secs(10));
+        assert_eq!(
+            merged.value.levels,
+            [
+                Level::new(87, true),
+                Level::new(70, false),
+                Level::new(40, true)
+            ]
+        );
+        assert_eq!(merged.stamps[0].unwrap().time, before);
+        assert_eq!(merged.status[0].unwrap().time, now);
+        assert_eq!(
+            detail
+                .combine(broadcast(60), Duration::from_secs(10))
+                .value
+                .levels[0],
+            Level::new(60, true)
+        );
+        assert_eq!(
+            detail
+                .combine(broadcast(80), Duration::from_secs(1))
+                .value
+                .levels[0],
+            Level::new(80, true)
+        );
+        assert_eq!(
+            merged
+                .expire(now, Duration::from_secs(2))
+                .unwrap()
+                .value
+                .levels,
+            [None, Level::new(70, false), None]
+        );
+        assert!(
+            merged
+                .expire(now + Duration::from_secs(3), Duration::from_secs(2))
+                .is_none()
+        );
+    }
+}

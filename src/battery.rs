@@ -842,7 +842,7 @@ impl Tracker {
                 }
                 return;
             }
-            if d.replayed {
+            if d.replayed || d.reception.as_ref().is_some_and(|r| r.repeated(&c.name)) {
                 if let Some(Some(r)) = state.parts.get(&c.name) {
                     r.value.apply(c);
                 }

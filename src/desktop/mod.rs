@@ -160,10 +160,22 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut revision = 0;
         let mut wake = batteryhub::idle::WakeScan::default();
         let mut watch_input = false;
-        if feed == Feed::Standard {
+        let mut budget = batteryhub::idle::PollBudget::default();
+        let mut check_budget = Instant::now();
+        let _broadcasts = (feed == Feed::Standard).then(|| {
             batteryhub::hid::enable_power_events();
-        }
+            batteryhub::windows_devices::enable_broadcasts()
+        });
         while !rt.stopped.load(Ordering::Acquire) {
+            let now = Instant::now();
+            if now >= check_budget {
+                check_budget = now + Duration::from_secs(1);
+                let was = budget.conserving;
+                budget.update(now, &rt.guard(), feed);
+                if was && !budget.conserving {
+                    next = now
+                }
+            }
             let recovered = feed == Feed::Standard
                 && batteryhub::activity::changed()
                 && rt.guard().reconcile_activity();
@@ -183,7 +195,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 && !(feed == Feed::Standard && batteryhub::hid::take_change())
             {
                 if feed == Feed::Standard {
-                    let rows = batteryhub::hid::power_events(&rt.guard().devices);
+                    let mut rows = batteryhub::hid::power_events(&rt.guard().devices);
+                    rows.extend(batteryhub::windows_devices::pending_events());
                     if !rows.is_empty() {
                         handle_readings(&app, feed, rows, true);
                     }
@@ -236,6 +249,13 @@ fn poller(app: AppHandle, feed: Feed) {
                 Feed::Scheduled => start + batteryhub::hid::receiver_interval(),
                 Feed::Custom => batteryhub::hid::custom::next_due(start + Duration::from_secs(3)),
             };
+            if budget.conserving {
+                let m = rt.guard();
+                budget.update(Instant::now(), &m, feed);
+                if !m.needs_confirmation(feed) {
+                    next = start + budget.delay(feed, next.saturating_duration_since(start));
+                }
+            }
         }
     });
 }
@@ -372,9 +392,15 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
     if patch.get("language").is_some() {
         sponsor::language_changed(&app, &state.locale());
     }
-    if ["experimental", "ignored", "interval", "idle_minutes"]
-        .iter()
-        .any(|k| patch.get(k).is_some())
+    if [
+        "experimental",
+        "ignored",
+        "interval",
+        "idle_minutes",
+        "adaptive_poll",
+    ]
+    .iter()
+    .any(|k| patch.get(k).is_some())
     {
         state.request()
     }
@@ -928,6 +954,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             if let tauri::RunEvent::Exit = event {
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
+                batteryhub::windows_devices::shutdown();
                 rt.guard().close();
             }
         });

@@ -86,6 +86,20 @@ The app ships each [device file](../device-library/rules/) separately. Windows b
 
 Run `cargo test --locked --lib individual_files_import_without_a_protocol_directory` to check that every file exports and imports. On the actual hardware, check that the query works, the charging state changes on cable removal and the last reading survives disconnection.
 
+### Power management and local AI diagnostics
+
+[Idle scheduling](../src/idle.rs) changes query timing only. After 300 seconds without input, the default minimum intervals are 120 seconds for standard scans and 30 seconds for scheduled receivers and custom checks. Longer intervals remain in effect. Detected charging, low batteries and pending confirmations retain their normal checks. For supported keyboards and mice with unambiguous input activity, extra requests can pause 60 seconds after the last activity evidence. Passive reports continue. Query-only devices may show changes at the next check.
+
+The [MCP tool](../src/windows_devices/policy.rs) `monitorPolicy` accepts the following independent calls. First list policies and bridge interfaces, then select an enabled rule and check `listenSupported`. The second example returns a personal file for import. The last reads the installed rule once. Avoid looping probes during monitoring.
+
+```jsonl
+{"task":"local:system"}
+{"task":"local:system","rule":"apple","patch":{"listen":true,"freshnessSec":10}}
+{"task":"local:system","rule":"apple","probe":true}
+```
+
+Save `json` using `filename`, import it into the device library, review and save. Generating a file leaves the active rule unchanged. A probe only uses the installed rule. Interface enumeration alone cannot establish device compatibility. Compare each part’s `source`, `step` and `at` with optional `statusSource` and `statusAt`. Times are Unix seconds. Step size describes reporting granularity, not accuracy.
+
 ## Driver index
 
 The four tables below cover **143 driver source files** in the [pinned upstream revision](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). Each row lists the upstream filename, the Rust file path relative to the repository root, the porting status and the scope of the implementation. Compatibility also depends on the production batch, interface and firmware.
@@ -97,7 +111,29 @@ The four tables below cover **143 driver source files** in the [pinned upstream 
 | [Bluetooth and system interfaces](driver-bt.tsv) | 20 | Bluetooth, serial ports, system batteries and Phone Link |
 | [External helper](driver-helper.tsv) | 1 | Read-only battery queries through HeadsetControl |
 
-AirPods broadcasts provide approximate battery levels in steps. AAP mode requires a compatible bridge. To use the optional HeadsetControl helper, set `BATTERYHUB_HEADSETCONTROL` to the absolute path of a trusted local copy of `headsetcontrol.exe` and restart BatteryHub. For new USB HID rules, see the [Feature example](custom-device.example.json) and [Input example](custom-device.input.json). For an example of a built-in protocol, see [LARK A2 report format and tests](lark-a2.en.md).
+[AirPods and Beats](help.en.md#airpods-and-beats-battery-levels) broadcast approximate levels in 10% steps over BLE. With Bluetooth Classic connected, BatteryHub automatically looks for an installed NTPodsAAP, PodPilotAap or MagicAAP interface. Valid AAP notifications can provide 1% steps. Matching broadcasts remain available if the bridge is missing, busy or fails to return a reading. See the [Windows bridge, signing and redistribution review](airpods-aap.en.md).
+
+To use the optional HeadsetControl helper, set `BATTERYHUB_HEADSETCONTROL` to the absolute path of a trusted local copy of `headsetcontrol.exe` and restart BatteryHub. For new USB HID rules, see the [Feature example](custom-device.example.json) and [Input example](custom-device.input.json). For an example of a built-in protocol, see [LARK A2 report format and tests](lark-a2.en.md).
+
+### Device dependencies
+
+A “driver” in the [device library](../device-library/rules) usually means protocol code inside BatteryHub. This review covered 1,569 rule files, including 20 Windows rules with 23 system flows and all 11 values of `config.flows[].system.transport`. A rule may cover several models or flows. The table describes code dependencies. Individual hardware revisions still need testing.
+
+| Reading path | Requirements and checks |
+| --- | --- |
+| [HID and receivers](../src/hid/README.en.md) | The other 1,549 rules include vendor protocols and model mappings. Check the [Windows HID interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/hid-transports), receiver, VID/PID and firmware. Some Keychron keyboards need firmware that answers battery queries. VGN rules read device reports directly. |
+| [`hidUsage`, `batteryClass`](../src/windows_devices/generic.rs) | Windows HID battery fields or the system battery class. The battery class rule only matches QCY H3 Pro (3654:4A55). |
+| [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows Bluetooth properties and [matching broadcasts](../src/windows_devices/earbuds.rs). Pair first and check for a percentage in Windows. |
+| [`rfcomm`](../src/windows_devices/rfcomm.rs) | Supported Galaxy Buds, Huawei, Motorola, Nothing, Sony, Soundcore and Marshall models need an authenticated Bluetooth Classic connection and matching services. Marshall also reads BLE battery data. [Windows Bluetooth sockets](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket) need no AAP bridge. |
+| [`gatt`, `batteryService`](../src/windows_devices/gatt.rs) | Windows BLE services. GameSir Cyclone Pro requires pairing. JBL Flip 7 needs a matching address. Armor X Pro requires a 045E:0B12 receiver and a unique broadcast target. |
+| [`gamingInput`, `xInput`](../src/windows_devices/controllers.rs) | Windows controller APIs. A controller that supplies only broad levels cannot provide a precise percentage through that path. |
+| [`serial`](../src/windows_devices/atk_serial.rs) | A free virtual COM port for ATK N9 Pro (373B:11CA, 11CB), N9 Ultra (373B:1203, 1204), Sony INZONE H7/H9 (054C:0E53) or Razer Kraken V3 Pro (1532:052C). Razer also requires HID and skips queries when Synapse runs. Compatible USB CDC devices can use the [Windows serial driver](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids). Check vendor requirements for other devices. |
+| [`adaptiveCard`](../src/windows_devices/phonelink.rs) | Requires a local Start menu card from Phone Link. The reader recognizes connected cards in English or Japanese and marks data older than three hours as asleep. |
+| [`accessory`](airpods-aap.en.md) | Only enhanced AAP readings need a separate bridge driver. Apple broadcasts in 10% steps work without it. |
+| [HeadsetControl](../src/headset.rs), [USBPcap](../src/hid/custom/assistant/capture/transport.rs) | The former is an optional headset helper. The latter is a driver for USB capture. Ordinary monitoring does not require USBPcap. |
+| Unknown models or firmware | Check available interfaces and vendor support. A missing reply alone cannot establish that a driver is missing or provide a battery estimate. |
+
+[`system.polling.listen`](../src/hid/flow_windows.rs) enables notification listening. Only the built-in Apple rule enables it by default. Options include AAP, GATT and the RFCOMM `framed` and passive `scaled` paths. Turning it off still allows periodic queries. [Session management](../src/windows_devices/sessions.rs) uses rule-specific intervals, retries and cache lifetimes. `freshnessSec` governs competing readings at different resolutions for the same part, independently of cache expiry. See [power use and how to stop listening](help.en.md#does-listening-use-more-power).
 
 ## Local data and privacy
 

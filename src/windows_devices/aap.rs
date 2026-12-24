@@ -78,9 +78,12 @@ fn mac(path: &str) -> Option<u64> {
     }
     None
 }
-use super::spec::{Accessory, Broadcast};
+use super::{
+    sessions::Feed,
+    spec::{Accessory, Broadcast},
+};
 
-fn notifications(mut data: &[u8], model: u16, plan: &Accessory, speaker: &[u16]) -> Option<Parts> {
+fn parse(data: &mut &[u8], model: u16, plan: &Accessory, speaker: &[u16]) -> Option<Parts> {
     let mut levels = [None; 4];
     while let Some(pos) = data
         .windows(plan.prefix.len().max(1))
@@ -92,7 +95,7 @@ fn notifications(mut data: &[u8], model: u16, plan: &Accessory, speaker: &[u16])
         else {
             break;
         };
-        data = rest;
+        *data = rest;
     }
     super::protocols::parts(levels, speaker.contains(&model))
 }
@@ -103,9 +106,55 @@ fn battery(data: &[u8], model: u16) -> Option<Parts> {
     let Broadcast::Manufacturer { speakers, .. } = src.broadcast? else {
         return None;
     };
-    notifications(data, model, &src.audio?.accessory?, &speakers)
+    parse(&mut &data[..], model, &src.audio?.accessory?, &speakers)
 }
 
+// Retain only the incomplete tail. Re-parsing a previous battery packet
+// here would refresh missing parts on every unrelated notification.
+fn consume(buffer: &mut Vec<u8>, model: u16, plan: &Accessory, speakers: &[u16]) -> Option<Parts> {
+    let mut tail = buffer.as_slice();
+    let parts = parse(&mut tail, model, plan, speakers);
+    let keep = tail
+        .windows(plan.prefix.len().max(1))
+        .position(|w| w == plan.prefix)
+        .map_or_else(
+            || tail.len().min(plan.prefix.len().saturating_sub(1)),
+            |offset| tail.len() - offset,
+        );
+    buffer.drain(..buffer.len() - keep);
+    parts
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::NtPods => "NTPodsAAP",
+            Self::PodPilot => "PodPilotAap",
+            Self::Magic => "MagicAAP",
+        }
+    }
+}
+pub(super) fn diagnostics() -> serde_json::Value {
+    serde_json::Value::Array(BRIDGES.iter().map(|&(kind,guid)|{
+        let mut available=0;
+        let mut problems=0;
+        let list=Devices::present(Some(&guid));
+        if let Some(nodes)=&list {
+            for (_,node) in nodes.interfaces(guid) {
+                if node.has_problem(){problems+=1}else{available+=1}
+            }
+        }
+        serde_json::json!({"bridge":kind.name(),"enumerated":list.is_some(),"available":available,"problems":problems})
+    }).collect())
+}
+fn pod_info(info: &[u8], addr: u64) -> Result<(), &'static str> {
+    if info.len() < 16 || info[..4] != 1u32.to_le_bytes() || info[8..16] != addr.to_le_bytes() {
+        return Err("unavailable");
+    }
+    if info[4..8] != [0; 4] {
+        return Err("busy");
+    }
+    Ok(())
+}
 enum Op {
     Control(u32),
     Read,
@@ -128,13 +177,17 @@ impl Drop for Channel {
     }
 }
 impl Channel {
-    fn open(path: &str) -> Option<Self> {
+    fn open(path: &str, kind: Kind, feed: &Feed) -> Option<Self> {
         let name: Vec<_> = path.encode_utf16().chain([0]).collect();
         let h = unsafe {
             CreateFileW(
                 name.as_ptr(),
                 GENERIC_READ | GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                if matches!(kind, Kind::PodPilot) {
+                    0
+                } else {
+                    FILE_SHARE_READ | FILE_SHARE_WRITE
+                },
                 null(),
                 OPEN_EXISTING,
                 FILE_FLAG_OVERLAPPED,
@@ -142,6 +195,10 @@ impl Channel {
             )
         };
         if h == INVALID_HANDLE_VALUE || h.is_null() {
+            if unsafe { GetLastError() } == windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION
+            {
+                feed.status("busy", Some(kind.name()));
+            }
             return None;
         }
         Some(Self {
@@ -151,6 +208,8 @@ impl Channel {
     }
     fn io(&self, op: Op, src: &[u8], dst: &mut [u8], end: Instant) -> Option<usize> {
         let left = end.checked_duration_since(Instant::now())?;
+        let waiting = matches!(op, Op::Control(NT_RECEIVE | POD_RECEIVE) | Op::Read);
+        let idle = |code| (waiting && matches!(code, 121 | 1460)).then_some(0);
         let h = self.handle.as_raw_handle();
         // SAFETY: the file, event, OVERLAPPED and both buffers live until the
         // operation completes, including when cancellation wins the timeout race.
@@ -194,17 +253,23 @@ impl Channel {
                 Op::Write => WriteFile(h, src.as_ptr(), src.len() as u32, &mut n, &mut overlapped),
             };
             if result == 0 {
-                if GetLastError() != ERROR_IO_PENDING {
-                    return None;
+                let code = GetLastError();
+                if code != ERROR_IO_PENDING {
+                    return idle(code);
                 }
                 if WaitForSingleObject(event, left.as_millis() as u32) != WAIT_OBJECT_0 {
                     CancelIoEx(h, &overlapped);
-                    GetOverlappedResult(h, &overlapped, &mut n, 1);
-                    return None;
+                    if GetOverlappedResult(h, &overlapped, &mut n, 1) != 0 {
+                        return Some(n as usize);
+                    }
+                    return (waiting
+                        && GetLastError()
+                            == windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED)
+                        .then_some(0);
                 }
             }
             if GetOverlappedResult(h, &overlapped, &mut n, 0) == 0 {
-                return None;
+                return idle(GetLastError());
             }
             Some(n as usize)
         }
@@ -214,10 +279,11 @@ impl Channel {
         kind: Kind,
         addr: u64,
         model: u16,
-        end: Instant,
+        context: (Instant, &Feed),
         steps: &[(Vec<u8>, u64, u64)],
         src: &crate::hid::system::Source,
     ) -> Option<Parts> {
+        let (end, feed) = context;
         let plan = src.audio.as_ref()?.accessory.as_ref()?;
         let Broadcast::Manufacturer { speakers, .. } = src.broadcast.as_ref()? else {
             return None;
@@ -246,8 +312,8 @@ impl Channel {
                 if self.io(Op::Control(POD_INFO), &[], &mut info, timeout(1500))? < 16 {
                     return None;
                 }
-                let target = u64::from_le_bytes(info[8..16].try_into().ok()?);
-                if target != 0 && target != addr {
+                if let Err(state) = pod_info(&info, addr) {
+                    feed.status(state, Some(kind.name()));
                     return None;
                 }
                 self.io(Op::Control(POD_CONNECT), &[], &mut [], timeout(5000))?;
@@ -257,6 +323,9 @@ impl Channel {
         }
         for (bytes, ms, delay) in steps {
             thread::sleep(Duration::from_millis(*delay));
+            if feed.stopped() {
+                return None;
+            }
             let op = match kind {
                 Kind::NtPods => Op::Control(NT_SEND),
                 Kind::PodPilot => Op::Control(POD_SEND),
@@ -270,25 +339,38 @@ impl Channel {
         let mut stream = Vec::new();
         let mut result = None;
         let mut until = timeout(plan.receive_ms.into());
-        while stream.len() < 4096 && Instant::now() < until {
+        while stream.len() < 4096 && !feed.stopped() && Instant::now() < until {
+            let slice = until.min(Instant::now() + Duration::from_millis(1100));
             let mut buffer = [0u8; 2048];
             let incoming = match kind {
                 Kind::NtPods => self.io(
                     Op::Control(NT_RECEIVE),
                     &1000u32.to_le_bytes(),
                     &mut buffer[..1024],
-                    until,
+                    slice,
                 ),
                 Kind::PodPilot => {
-                    self.io(Op::Control(POD_RECEIVE), &[], &mut buffer[..1024], until)
+                    self.io(Op::Control(POD_RECEIVE), &[], &mut buffer[..1024], slice)
                 }
-                Kind::Magic => self.io(Op::Read, &[], &mut buffer, until),
+                Kind::Magic => self.io(Op::Read, &[], &mut buffer, slice),
             };
-            let Some(n) = incoming.filter(|n| *n != 0) else {
+            let Some(n) = incoming else {
                 break;
             };
+            if n == 0 {
+                thread::sleep(Duration::from_millis(25));
+                continue;
+            }
             stream.extend(buffer.get(..n)?);
-            if let Some(parts) = notifications(&stream, model, plan, speakers) {
+            if feed.listen {
+                if let Some(parts) = consume(&mut stream, model, plan, speakers) {
+                    feed.split(parts);
+                    until = Instant::now() + feed.idle;
+                    result = Some(parts);
+                }
+                continue;
+            }
+            if let Some(parts) = parse(&mut stream.as_slice(), model, plan, speakers) {
                 result = Some(parts);
                 if parts.single || parts.levels.iter().all(Option::is_some) {
                     break;
@@ -302,26 +384,42 @@ impl Channel {
 pub fn read(
     addr: u64,
     model: u16,
+    feed: &Feed,
     steps: &[(Vec<u8>, u64, u64)],
     src: &crate::hid::system::Source,
 ) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(10);
+    feed.status("missing", None);
     for (kind, guid) in BRIDGES {
         let Some(devices) = Devices::present(Some(&guid)) else {
             continue;
         };
         let paths: Vec<_> = devices
             .interfaces(guid)
-            .filter(|(_, node)| !node.has_problem())
+            .filter(|(_, node)| {
+                if node.has_problem() {
+                    feed.status("unavailable", Some(kind.name()));
+                    false
+                } else {
+                    true
+                }
+            })
             .map(|(path, _)| path)
             .collect();
         for path in &paths {
             if !mac(path).map_or(paths.len() == 1, |n| n == addr) {
                 continue;
             }
-            if let Some(parts) =
-                Channel::open(path).and_then(|c| c.run(kind, addr, model, end, steps, src))
+            if feed.stopped() || Instant::now() >= end {
+                return None;
+            }
+            feed.status("waiting", Some(kind.name()));
+            if let Some(parts) = Channel::open(path, kind, feed)
+                .and_then(|c| c.run(kind, addr, model, (end, feed), steps, src))
             {
+                if feed.listen {
+                    return None;
+                }
                 return Some(parts);
             }
         }
@@ -332,6 +430,44 @@ pub fn read(
 mod tests {
     use super::super::parts::Level;
     use super::*;
+    #[test]
+    fn incomplete_tail_is_not_replayed_after_a_complete_frame() {
+        let plan = crate::hid::system::provider("accessory")
+            .unwrap()
+            .src
+            .audio
+            .unwrap()
+            .accessory
+            .unwrap();
+        let data = [4, 0, 4, 0, 4, 0, 1, 2, 1, 76, 5, 1];
+        for split in 1..data.len() {
+            let mut buf = data[..split].to_vec();
+            assert!(consume(&mut buf, 0, &plan, &[]).is_none());
+            buf.extend(&data[split..]);
+            buf.extend(&data[..split]);
+            assert_eq!(
+                consume(&mut buf, 0, &plan, &[]).unwrap().levels[1],
+                Level::new(76, true)
+            );
+            buf.extend(&data[split..]);
+            assert!(consume(&mut buf, 0, &plan, &[]).is_some());
+            buf.extend([0xAA; 20]);
+            assert!(consume(&mut buf, 0, &plan, &[]).is_none());
+        }
+    }
+    #[test]
+    fn only_idle_matching_bridge_can_be_opened() {
+        let mut info = [0; 16];
+        info[0] = 1;
+        info[8] = 3;
+        assert_eq!(pod_info(&info, 3), Ok(()));
+        assert!(pod_info(&info, 4).is_err());
+        info[4] = 1;
+        assert_eq!(pod_info(&info, 3), Err("busy"));
+        info[0] = 2;
+        assert_eq!(pod_info(&info, 3), Err("unavailable"));
+        assert!(pod_info(&info[..15], 3).is_err());
+    }
     #[test]
     fn address_outside_interface_uuid() {
         assert_eq!(mac(r"dev\{C0FFEE00-1337-4A5B-9E6F-A1B2C3D4E5F6}"), None);

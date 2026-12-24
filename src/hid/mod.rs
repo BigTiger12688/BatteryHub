@@ -21,6 +21,7 @@ pub(crate) mod models;
 
 mod power;
 mod scheduled;
+pub(crate) use power::conserve_power;
 pub use power::{enable_power_events, power_events};
 mod profile_policy;
 mod rapoo;

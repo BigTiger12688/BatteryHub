@@ -3,7 +3,7 @@
 use crate::Device;
 use crate::hid::system::{Provider, provider};
 use serde::Deserialize;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{fs::File, io::Read, path::PathBuf, sync::Mutex, time::SystemTime};
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -79,6 +79,28 @@ fn parse_card(rule: &Provider, json: &str) -> Option<Device> {
     Some(d)
 }
 pub fn read() -> Option<Device> {
+    static PREVIOUS: Mutex<Option<(SystemTime, u64)>> = Mutex::new(None);
+    let mut previous = PREVIOUS.lock().ok()?;
+    observe(&mut previous, read_card(), SystemTime::now())
+}
+fn observe(
+    previous: &mut Option<(SystemTime, u64)>,
+    card: Option<(SystemTime, Device)>,
+    now: SystemTime,
+) -> Option<Device> {
+    let Some((modified, mut device)) = card else {
+        *previous = None;
+        return None;
+    };
+    device.asleep = now.duration_since(modified).unwrap_or_default().as_secs() > 3 * 3600;
+    // Do not suppress the transition into sleep, or the reconnect after a
+    // missing card. A newly written card is a new observation even at 50% twice.
+    let version = (modified, crate::hid::system::revision());
+    device.replayed = !device.asleep && *previous == Some(version);
+    *previous = (!device.asleep).then_some(version);
+    Some(device)
+}
+fn read_card() -> Option<(SystemTime, Device)> {
     let rule = provider("adaptiveCard").filter(Provider::enabled)?;
     const LIMIT: u64 = 4 * 1024 * 1024;
     let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(
@@ -93,19 +115,35 @@ pub fn read() -> Option<Device> {
     if file.take(LIMIT).read_to_string(&mut text).ok()? as u64 != metadata.len() {
         return None;
     }
-    let mut device = parse_card(&rule, &text)?;
-    device.asleep = metadata
-        .modified()
-        .ok()?
-        .elapsed()
-        .unwrap_or_default()
-        .as_secs()
-        > 3 * 3600;
-    Some(device)
+    Some((metadata.modified().ok()?, parse_card(&rule, &text)?))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeats_are_versions_not_percentages() {
+        use std::time::Duration;
+        let mut previous = None;
+        let t = SystemTime::now();
+        let next = t + Duration::from_secs(10);
+        let card = |at| {
+            Some((
+                at,
+                Device {
+                    percent: 51,
+                    ..Default::default()
+                },
+            ))
+        };
+        assert!(!observe(&mut previous, card(t), t).unwrap().replayed);
+        assert!(observe(&mut previous, card(t), next).unwrap().replayed);
+        assert!(!observe(&mut previous, card(next), next).unwrap().replayed);
+        assert!(observe(&mut previous, None, next).is_none());
+        assert!(!observe(&mut previous, card(next), next).unwrap().replayed);
+        let stale = next + Duration::from_secs(10801);
+        let d = observe(&mut previous, card(next), stale).unwrap();
+        assert!(d.asleep && !d.replayed);
+    }
     fn parse(json: &str) -> Option<Device> {
         parse_card(&provider("adaptiveCard")?, json)
     }

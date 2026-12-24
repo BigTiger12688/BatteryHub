@@ -2,7 +2,8 @@ import { RuntimeEstimate } from "./RuntimeEstimate"
 import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useState } from "react"
-import { formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
+import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
+import { ReceptionInfo } from "./ReceptionInfo"
 import { motion } from "motion/react"
 import { Button, Card, Input, Modal, Switch } from "@heroui/react"
 import {
@@ -90,10 +91,6 @@ function color(d: Device, low: number) {
   if (d.hardwareLow) return "critical"
   if (d.charging) return "charging"
   return lowReading(d, low) ? "critical" : "normal"
-}
-function cellName(name: string, kind: string) {
-  if (kind !== "headset") return name
-  return name === "Left" ? t("左耳") : name === "Right" ? t("右耳") : name === "Case" ? t("充电盒") : name
 }
 function Connection({ d }: { d: Device }) {
   const Icon = /bluetooth|^bt|ble/i.test(d.via) ? Bluetooth : /usb|hid/i.test(d.via) ? Usb : Radio
@@ -551,6 +548,7 @@ export function Details({
                     )}
                   </div>
                 ) : null}
+                {d.reception && <ReceptionInfo data={d.reception} kind={d.kind} />}
                 <div className="grid grid-cols-[1.65fr_1fr] gap-3">
                   <label className="field">
                     {t("设备别名")}

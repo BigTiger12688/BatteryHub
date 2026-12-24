@@ -196,6 +196,11 @@ impl Socket {
             .min(Instant::now() + Duration::from_millis(ms))
     }
     fn wait(&self, write: bool, until: Instant) -> Option<()> {
+        self.ready(write, until)?.then_some(())
+    }
+    // A quiet select slice keeps a subscription open. A socket error or
+    // remote close ends it immediately, regardless of clock granularity.
+    fn ready(&self, write: bool, until: Instant) -> Option<bool> {
         let left = until
             .min(self.deadline)
             .checked_duration_since(Instant::now())?;
@@ -215,7 +220,10 @@ impl Socket {
             (&mut set as *mut _, null_mut())
         };
         let result = unsafe { select(0, r, w, &mut err, &timeout) };
-        (result > 0 && err.fd_count == 0 && set.fd_count != 0).then_some(())
+        if result == 0 {
+            return Some(false);
+        }
+        (result > 0 && err.fd_count == 0 && set.fd_count != 0).then_some(true)
     }
     fn send(&self, mut data: &[u8]) -> Option<()> {
         let until = self.until(1000);
@@ -231,6 +239,9 @@ impl Socket {
     }
     fn receive(&mut self, end: Instant) -> Option<()> {
         self.wait(false, end)?;
+        self.read_ready()
+    }
+    fn read_ready(&mut self) -> Option<()> {
         let mut bytes = [0; 512];
         let n = unsafe { recv(self.fd, bytes.as_mut_ptr(), bytes.len() as i32, 0) };
         if n <= 0 || self.data.len() + n as usize > 8192 {
@@ -254,6 +265,35 @@ impl Socket {
                 return Some(decoded);
             }
         }
+    }
+    fn subscribe(
+        &mut self,
+        request: &[u8],
+        timeout: u64,
+        feed: &super::sessions::Feed,
+        decode: impl Fn(&[u8]) -> Option<Parts>,
+    ) -> Option<Parts> {
+        let first = self.query(request, timeout, &decode)?;
+        if !feed.listen {
+            return Some(first);
+        }
+        feed.split(first);
+        self.data.clear();
+        self.deadline = Instant::now() + feed.idle;
+        while !feed.stopped() && Instant::now() < self.deadline {
+            let slice = self.until(250);
+            match self.ready(false, slice) {
+                Some(false) => continue,
+                Some(true) if self.read_ready().is_some() => {}
+                _ => break,
+            }
+            if let Some(value) = decode(&self.data) {
+                feed.split(value);
+                self.data.clear();
+                self.deadline = Instant::now() + feed.idle;
+            }
+        }
+        Some(first)
     }
     fn ask(
         &mut self,
@@ -340,7 +380,7 @@ fn negotiated(
     }
     None
 }
-pub fn read(address: u64, model: Model) -> Option<Parts> {
+pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<Parts> {
     let end = Instant::now() + Duration::from_secs(11);
     let flow = system::routes(&model.id).into_iter().next()?;
     let src = flow.source()?;
@@ -348,8 +388,8 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
     let steps = flow.commands()?;
     let (q, ms, _) = steps.first()?;
     match model.transport.as_str() {
-        "accessory" => return super::aap::read(address, model.product?, &steps, src),
-        "gatt" => return super::gatt::addressed(&model.id, src, address, end),
+        "accessory" => return super::aap::read(address, model.product?, feed, &steps, src),
+        "gatt" => return super::gatt::addressed(&model.id, src, address, end, feed),
         "rfcomm" => {}
         _ => return None,
     }
@@ -359,7 +399,10 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
         .map(|s| uuid(s))
         .collect::<Option<Vec<_>>>()?;
     let mut services = model.services.into_iter().chain(service.iter().copied());
-    services.find_map(|id| {
+    let result = services.find_map(|id| {
+        if feed.stopped() {
+            return None;
+        }
         let mut socket = Socket::open(address, id, end)?;
         match a.codec.as_str() {
             "framed" => {
@@ -368,7 +411,9 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
                     .packets
                     .iter()
                     .filter(|p| p.service.is_none_or(|index| Some(index) == service_index));
-                socket.query(q, *ms, |data| packets.clone().find_map(|p| p.decode(data)))
+                socket.subscribe(q, *ms, feed, |data| {
+                    packets.clone().find_map(|p| p.decode(data))
+                })
             }
             "negotiated" => {
                 let plan = a.negotiation.as_ref()?;
@@ -379,7 +424,9 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
             }
             "scaled" if service.get(a.reading.as_ref()?.passive_service) == Some(&id) => {
                 let (req, timeout, _) = steps.get(a.reading.as_ref()?.passive)?;
-                socket.query(req, *timeout, |p| a.stream.as_ref()?.decode(p).battery)
+                socket.subscribe(req, *timeout, feed, |p| {
+                    a.stream.as_ref()?.decode(p).battery
+                })
             }
             "scaled" => socket.scaled(&model.name, src, &steps),
             "streamGatt" => {
@@ -391,7 +438,8 @@ pub fn read(address: u64, model: Model) -> Option<Parts> {
             }
             _ => None,
         }
-    })
+    });
+    if feed.published() { None } else { result }
 }
 
 #[cfg(test)]

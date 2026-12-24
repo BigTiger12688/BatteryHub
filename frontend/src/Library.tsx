@@ -28,6 +28,7 @@ const hex = (x: number) => x.toString(16).toUpperCase().padStart(4, "0")
 const id = (d: { vid: number; pid: number }) => hex(d.vid) + ":" + hex(d.pid)
 const sizes = [8, 16, 32, 50, 100]
 const preference = "batteryhub.library.pageSize"
+const localWindowsRule = (r: NativeRule) => r.engine === "Windows" && r.edited
 
 export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?: Device[] }) {
   const [personal, setPersonal] = useState<Row[]>([])
@@ -125,9 +126,11 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
         Number(known.has(b.id)) - Number(known.has(a.id)) || Number(b.edited ?? false) - Number(a.edited ?? false),
     )
   const removed = all.filter((r) => r.deleted)
+  // A local Windows override has one identity, even when visible in both filters.
+  const overrides = active.filter(localWindowsRule)
   const list: (Row | NativeRule)[] = [
     ...(view < 2 ? mine : []),
-    ...(view === 3 ? removed : view === 1 ? [] : active),
+    ...(view === 3 ? removed : view === 1 ? overrides : active),
   ]
   const last = Math.max(0, Math.ceil(list.length / size) - 1)
   const current = Math.min(page, last)
@@ -151,7 +154,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
             >
               {label}{" "}
               <span className="text-xs text-muted">
-                {[mine.length + active.length, mine.length, active.length, removed.length][i]}
+                {[mine.length + active.length, mine.length + overrides.length, active.length, removed.length][i]}
               </span>
             </Button>
           ))}
@@ -181,7 +184,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
           <ul className="divide-y divide-separator">
             {list.slice(start, start + size).map((r) =>
               "profile" in r ? (
-                <li key={r.id} className="library-row" data-personal-rule={r.profile.name}>
+                <li key={"profile:" + r.id} className="library-row" data-personal-rule={r.profile.name}>
                   <RuleIcon profile={r.profile} />
                   <div className="library-description">
                     <strong>{r.profile.name}</strong>
@@ -283,6 +286,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                   />
                   <div className="library-description">
                     <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
+                    {localWindowsRule(r) && <p>{t("已在本机修改")}</p>}
                     {r.personal && <p>{t("设备正在使用个人规则")}</p>}
                     <p dir="ltr">
                       {r.product} · {r.engine}

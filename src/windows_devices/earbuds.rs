@@ -1,7 +1,6 @@
-//! Passive advertisements for paired audio devices. A short-lived
-//! listener avoids continuously receiving nearby devices' advertisements.
+//! One passive watcher shared by paired audio devices. Only matching battery fields enter the queue.
 //! Layouts follow upstream fastpair.cpp and airpods_protocol.h.
-use super::bluetooth::Group;
+use super::{bluetooth::Group, reception::Observed};
 #[cfg(test)]
 use crate::Device;
 use std::{
@@ -138,7 +137,7 @@ pub(super) fn bytes(buf: IBuffer) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Targets {
     service: Option<Broadcast>,
     manufacturer: Option<Broadcast>,
@@ -216,6 +215,10 @@ impl BroadcastSample {
 }
 #[derive(Default)]
 struct AdvertCache {
+    watcher: Option<Subscription>,
+    paired: BTreeMap<String, Group>,
+    last_push: Option<Instant>,
+    delivered: BTreeMap<String, (Instant, Parts)>,
     revision: u64,
     exact: BTreeMap<u64, (Instant, Parts)>,
     rotating: BTreeMap<(u16, u64), BroadcastSample>,
@@ -257,7 +260,11 @@ impl AdvertCache {
             }
         }
     }
+    #[cfg(test)]
     fn best(&self, model: u16, connected: bool, now: Instant) -> Option<Parts> {
+        self.latest(model, connected, now, 10).map(|v| v.value)
+    }
+    fn latest(&self, model: u16, connected: bool, now: Instant, factor: u8) -> Option<Observed> {
         let age = Duration::from_secs(if connected { 300 } else { 90 });
         let threshold = if connected { -90 } else { -80 };
         self.rotating
@@ -271,11 +278,112 @@ impl AdvertCache {
                 let recent = now.saturating_duration_since(sample.at) < Duration::from_secs(10);
                 (recent, if recent { sample.signal } else { 0 }, sample.at)
             })
-            .and_then(|(_, sample)| sample.current(now))
+            .and_then(|(_, sample)| {
+                let mut parts = Observed::new(sample.current(now)?, sample.at, "BLE", Some(factor));
+                for (stamp, original) in parts.stamps.iter_mut().zip(sample.observed) {
+                    if let (Some(s), Some(t)) = (stamp, original) {
+                        s.time = t;
+                    }
+                }
+                Some(parts)
+            })
     }
 }
+static CACHE: LazyLock<Mutex<AdvertCache>> = LazyLock::new(Default::default);
+static CONTINUOUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn enable_broadcasts() {
+    CONTINUOUS.store(true, std::sync::atomic::Ordering::Release);
+}
+#[cfg(test)]
+pub(super) fn running() -> bool {
+    CACHE
+        .lock()
+        .unwrap()
+        .watcher
+        .as_ref()
+        .is_some_and(Subscription::running)
+}
+pub(super) fn shutdown() {
+    CONTINUOUS.store(false, std::sync::atomic::Ordering::Release);
+    if let Ok(mut cache) = CACHE.try_lock() {
+        cache.watcher = None;
+    }
+}
+impl AdvertCache {
+    fn should_send(&self, id: &str, at: Instant, parts: Parts) -> bool {
+        self.delivered.get(id).is_none_or(|(old, previous)| {
+            at > *old && (parts != *previous || at.duration_since(*old) >= Duration::from_secs(30))
+        })
+    }
+    fn take_events(&mut self, wait: Option<Instant>) -> bool {
+        let mut changed = false;
+        if let Some(end) = wait
+            && let Some(listener) = &self.watcher
+            && let Ok((event, at)) = listener
+                .rx
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            self.remember(event, at);
+            changed = true;
+        }
+        for _ in 0..32 {
+            let Some((event, at)) = self.watcher.as_ref().and_then(|w| w.rx.try_recv().ok()) else {
+                break;
+            };
+            self.remember(event, at);
+            changed = true;
+        }
+        self.rotating
+            .retain(|_, r| r.at.elapsed() < Duration::from_secs(300));
+        changed
+    }
+    fn find(&self, g: &Group) -> Option<Observed> {
+        let factor = match self.watcher.as_ref()?.targets.manufacturer.as_ref() {
+            Some(Broadcast::Manufacturer { factor, .. }) => *factor,
+            _ => 1,
+        };
+        g.addresses
+            .iter()
+            .filter_map(|addr| self.exact.get(addr))
+            .filter(|(t, _)| t.elapsed() < Duration::from_secs(300))
+            .max_by_key(|(at, _)| *at)
+            .map(|&(at, p)| Observed::new(p, at, "BLE", Some(1)))
+            .or_else(|| self.latest(g.broadcast_model?, g.audio_target(), Instant::now(), factor))
+    }
+}
+pub(super) fn updates() -> BTreeMap<String, Group> {
+    let Ok(mut cache) = CACHE.try_lock() else {
+        return Default::default();
+    };
+    if cache.watcher.is_none()
+        || cache.revision != crate::hid::system::revision()
+        || cache
+            .last_push
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+        || !cache.take_events(None)
+    {
+        return Default::default();
+    }
+    cache.last_push = Some(Instant::now());
+    let mut rows = BTreeMap::new();
+    let mut changed = Vec::new();
+    for (id, g) in &cache.paired {
+        let Some(parts) = cache.find(g) else { continue };
+        let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max() else {
+            continue;
+        };
+        if !cache.should_send(id, at, parts.value) {
+            continue;
+        }
+        changed.push((id.clone(), (at, parts.value)));
+        let mut group = g.clone();
+        group.parts = Some(parts);
+        rows.insert(id.clone(), group);
+    }
+    cache.delivered.extend(changed);
+    rows
+}
 pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
-    static CACHE: LazyLock<Mutex<AdvertCache>> = LazyLock::new(Default::default);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let revision = crate::hid::system::revision();
     if cache.revision != revision {
@@ -306,64 +414,134 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
     cache.rotating.retain(|(model, _), sample| {
         targets.rotating.contains(model) && sample.at.elapsed() < Duration::from_secs(300)
     });
-    if targets.paired.is_empty() && targets.rotating.is_empty() {
-        return;
-    }
     if !targets.configure(crate::hid::custom::native::deleted) {
+        cache.watcher = None;
+        cache.paired.clear();
+        cache.delivered.clear();
         return;
     }
-    listen(targets, stop, &mut cache);
+    let continuous = CONTINUOUS.load(std::sync::atomic::Ordering::Acquire);
+    let replace = cache
+        .watcher
+        .as_ref()
+        .is_none_or(|w| w.targets != targets || !w.running());
+    if replace {
+        cache.watcher = None;
+        cache.watcher = Subscription::start(targets);
+    }
+    if cache.watcher.is_none() {
+        return;
+    }
+    let first = stop.min(Instant::now() + Duration::from_millis(2300));
+    cache.take_events(replace.then_some(first));
+    if !continuous {
+        while Instant::now() < first && cache.take_events(Some(first)) {}
+    }
     if revision != crate::hid::system::revision() {
+        cache.watcher = None;
         return;
     }
-    for group in groups
-        .values_mut()
-        .filter(|g| g.audio_target() || g.paired_model())
+    cache.paired.clear();
+    cache.delivered.clear();
+    for (id, group) in groups
+        .iter_mut()
+        .filter(|(_, g)| g.audio_target() || g.paired_model())
     {
-        group.parts = group
-            .addresses
-            .iter()
-            .find_map(|addr| cache.exact.get(addr).map(|(_, p)| *p))
-            .or_else(|| cache.best(group.broadcast_model?, group.audio_target(), Instant::now()));
+        if continuous {
+            cache.paired.insert(id.clone(), group.clone());
+        }
+        group.parts = cache.find(group);
+        if continuous
+            && let Some(parts) = group.parts
+            && let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max()
+        {
+            cache.delivered.insert(id.clone(), (at, parts.value));
+        }
+    }
+    if !continuous {
+        cache.watcher = None
     }
 }
-fn listen(targets: Targets, stop: Instant, cache: &mut AdvertCache) {
-    if Instant::now() >= stop {
-        return;
+struct Subscription {
+    watcher: Watcher,
+    token: i64,
+    targets: Targets,
+    rx: mpsc::Receiver<(Match, Instant)>,
+}
+impl Subscription {
+    fn running(&self) -> bool {
+        use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStatus as State;
+        matches!(self.watcher.Status(), Ok(State::Started | State::Created))
     }
-    let Ok(watcher) = Watcher::new() else { return };
-    if watcher
-        .SetScanningMode(BluetoothLEScanningMode::Passive)
-        .is_err()
-    {
-        return;
-    }
-    let (tx, rx) = mpsc::sync_channel(32);
-    let callback = TypedEventHandler::<Watcher, Args>::new(move |_, args| {
-        if let Some(found) = args.as_ref().and_then(|a| targets.decode(a)) {
-            let _ = tx.try_send(found);
-        }
-        Ok(())
-    });
-    let Ok(token) = watcher.Received(&callback) else {
-        return;
-    };
-    if watcher.Start().is_ok() {
-        let deadline = stop.min(Instant::now() + Duration::from_millis(2300));
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            match rx.recv_timeout(left) {
-                Ok(event) => cache.remember(event, Instant::now()),
-                Err(_) => break,
+    fn start(targets: Targets) -> Option<Self> {
+        let watcher = Watcher::new().ok()?;
+        watcher
+            .SetScanningMode(BluetoothLEScanningMode::Passive)
+            .ok()?;
+        let (tx, rx) = mpsc::sync_channel(32);
+        let filter = targets.clone();
+        let cb = TypedEventHandler::<Watcher, Args>::new(move |_, args| {
+            if let Some(found) = args.as_ref().and_then(|a| filter.decode(a)) {
+                let _ = tx.try_send((found, Instant::now()));
             }
-        }
-        let _ = watcher.Stop();
+            Ok(())
+        });
+        let token = watcher.Received(&cb).ok()?;
+        let subscription = Self {
+            watcher,
+            token,
+            targets,
+            rx,
+        };
+        subscription.watcher.Start().ok()?;
+        Some(subscription)
     }
-    let _ = watcher.RemoveReceived(token);
+}
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let _ = self.watcher.Stop();
+        let _ = self.watcher.RemoveReceived(self.token);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires a Windows Bluetooth radio. No device connection or battery query."]
+    fn passive_watcher_starts_and_releases_on_this_pc() {
+        let _apt = super::super::Apartment::new().unwrap();
+        // Empty targets reject all advertisements before reading payloads.
+        let s = Subscription::start(Targets::default()).unwrap();
+        let watcher = s.watcher.clone();
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(s.running());
+        assert_eq!(
+            watcher.ScanningMode().unwrap(),
+            BluetoothLEScanningMode::Passive
+        );
+        drop(s);
+        use windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStatus as State;
+        for _ in 0..40 {
+            if watcher.Status() == Ok(State::Stopped) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(watcher.Status(), Ok(State::Stopped));
+    }
+    #[test]
+    fn broadcast_throttle_never_delays_charge_or_level_changes() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let v = |n, c| Parts::buds([Level::new(n, c), None, None]).unwrap();
+        cache.delivered.insert("a".into(), (t, v(60, false)));
+        assert!(!cache.should_send("a", t + Duration::from_secs(1), v(60, false)));
+        assert!(cache.should_send("a", t + Duration::from_secs(1), v(60, true)));
+        assert!(cache.should_send("a", t + Duration::from_secs(1), v(50, false)));
+        assert!(cache.should_send("a", t + Duration::from_secs(30), v(60, false)));
+        assert!(cache.should_send("b", t, v(60, false)));
+    }
     #[test]
     fn rotating_addresses_use_recent_signal_and_expire() {
         let model = 0x2014;

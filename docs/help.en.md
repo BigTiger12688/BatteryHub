@@ -21,6 +21,45 @@ Click the tray icon to open the main window. Closing the window keeps BatteryHub
 
 ![Five tray icon states on light and dark taskbars](screenshots-en/tray.png)
 
+## AirPods and Beats battery levels
+
+Pair and connect your headphones in Windows, then select **Refresh** on the Dashboard. Open the device card and check **Reading source** for each part’s source, reception time and battery step. You can also right-click the card and select **Battery analysis** to see the latest readings.
+
+- **Bluetooth broadcasts (BLE)** need no extra driver. Supported models report in 10% steps, such as 80% followed by 70%. Refreshing more often cannot reveal 76% from that broadcast.
+- **Headphone notifications (AAP)** require a Bluetooth Classic connection. BatteryHub automatically detects an installed NTPodsAAP, PodPilotAap or MagicAAP bridge. Valid notifications can provide 1% steps for supported parts. The step describes the smallest increment the headphones report. They decide when to send updates.
+
+**To check the case**, put the earbuds back in, open the lid near the PC and refresh. The case may stop reporting when closed. If the PC has multiple pairs of the same model, BatteryHub skips broadcasts it cannot match to a single pair.
+
+### Check whether notifications are arriving
+
+- **AAP driver not detected, Channel busy or Channel unavailable** — BatteryHub falls back to matching broadcasts when available. If another headphone app is using the channel, try exiting it from its tray menu and reconnecting the headphones. You can keep using broadcasts for an approximate level.
+- **Offline** — Check that the headphones are connected to this PC in Windows. The PC may still receive broadcasts if the headphones are only paired or connected to a phone.
+- **Waiting for a battery reading or Listening** — Wake the headphones and give them time to report. Once you see **Reading received**, check the source and time for each part. Earbuds and the case may update at different times.
+
+BatteryHub does not include or install AAP drivers. Keep Secure Boot, memory integrity and driver signature enforcement enabled. If Windows blocks a driver, continue using broadcasts.
+
+### Why the battery level and charging status can have different times
+
+Suppose the left earbud reports 76% over AAP. A broadcast then reports 80% and says it’s charging. When levels are close, the default AirPods rule prefers 76% for up to 10 seconds after it arrived and uses the new charging status immediately. **Charging status** then shows its own source or time.
+
+To adjust this behavior, search for AirPods in **Device library**, select **Edit** and expand **Battery report**. Look for **Listen for Bluetooth battery notifications** and **Prefer finer readings**. Listening still requires a compatible AAP driver.
+
+## Do other devices need drivers?
+
+- **Keyboards, mice, headphones and controllers** usually use HID, Bluetooth or controller interfaces already recognized by Windows. Check your connection, receiver and model, then look up the rule in **Device library**. Working keys, audio or game controls do not guarantee that the firmware reports a battery level.
+- **Virtual serial ports** are used by some ATK N9 Pro, N9 Ultra, Sony INZONE H7, H9 and Razer Kraken V3 Pro models. Check **Device Manager → Ports (COM & LPT)** for a matching device and warnings. The Kraken also needs its HID interface. BatteryHub skips the serial query while Synapse runs.
+- **Companion software** — Phone battery readings depend on a local card from Phone Link. HeadsetControl is optional for some headsets. USBPcap is only needed for USB capture. If a device is missing, check the hardware revision and available interfaces with the manufacturer.
+
+### Does listening use more power?
+
+**Poll less often when idle** is on by default in Settings. After five minutes without keyboard or pointer activity, BatteryHub spaces out active checks. Input resumes normal polling. Detected charging or low levels keep the corresponding checks at their normal rate. Some keyboards and mice can be identified individually. After about a minute of inactivity, BatteryHub pauses their extra requests. It still accepts incoming reports and never assumes a peripheral is asleep solely because it was idle.
+
+If a device only replies to queries, you may have to wait until the next check to see a new charging state or low battery. Use **Refresh** on the dashboard for an immediate check.
+
+Receiving existing Bluetooth broadcasts sends no battery query to the headphones, though scanning uses power on the PC. Active queries can wake a peripheral. Notifications can reduce repeated queries, but connecting, staying connected and reconnecting can also use power. The impact depends on the device and how you use it.
+
+To stop continuous listening, find the rule in **Device library**, select **Edit**, expand **Battery report**, turn off **Listen for Bluetooth battery notifications** and save. Rules with this option may still poll periodically. Increase **Read interval** if needed. Hiding a card only changes visibility and alerts. To stop all monitoring, exit BatteryHub from the system tray.
+
 ## Alerts and history
 
 ### Low battery and full charge notifications
