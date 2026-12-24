@@ -52,6 +52,8 @@ pub(super) enum Driver {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Binding {
+    #[serde(default, rename = "powerPolicy")]
+    pub power_policy: Option<crate::energy::PowerPolicy>,
     #[serde(default)]
     pub config: super::engine::Config,
     pub shared: Option<String>,

@@ -209,6 +209,7 @@ pub use battery::BatterySummary;
 pub mod activity;
 pub mod alerts;
 pub mod assist;
+pub mod energy;
 pub mod hid;
 pub mod history;
 pub mod library_files;

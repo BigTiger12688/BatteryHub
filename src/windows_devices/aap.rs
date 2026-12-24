@@ -331,6 +331,7 @@ impl Channel {
                 Kind::PodPilot => Op::Control(POD_SEND),
                 Kind::Magic => Op::Write,
             };
+            feed.query();
             let n = self.io(op, bytes, &mut [], timeout(*ms))?;
             if matches!(kind, Kind::Magic) && n != bytes.len() {
                 return None;

@@ -404,6 +404,7 @@ pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<
             return None;
         }
         let mut socket = Socket::open(address, id, end)?;
+        feed.query();
         match a.codec.as_str() {
             "framed" => {
                 let service_index = service.iter().position(|s| *s == id);

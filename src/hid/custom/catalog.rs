@@ -88,6 +88,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
     for row in doc.rules {
         let mut rule = match row {
             Entry::Adapter(mut a) => {
+                snapshot.register_policy(&a.id, a.power_policy);
                 snapshot.register(&a.id, std::mem::take(&mut a.templates));
                 snapshot.insert(&a.id, a.config.clone(), a.shared.clone())?;
                 snapshot.adapters.insert(a.id.clone(), *a);
@@ -96,6 +97,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
             Entry::Binding(b) => {
                 let mut b = *b;
                 snapshot.insert(&b.product, b.config.clone(), b.shared.clone())?;
+                snapshot.register_policy(&b.product, b.power_policy);
                 snapshot.register(&b.product, std::mem::take(&mut b.templates));
                 b.resolve()?;
                 if !valid_label(&b.name, 128)
@@ -136,6 +138,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
             return Err("设备库规则标识、版本或目标冲突".into());
         }
         rule.id.insert_str(0, "official-");
+        snapshot.register_policy(&rule.id, rule.profile.power_policy);
         rules.push(rule);
     }
     if targets.iter().any(|(pair, _)| {
@@ -499,7 +502,8 @@ pub(super) fn poll(
             let time = lib.attempted.get(&r.id).copied();
             if force
                 || time.is_none_or(|t| {
-                    started.saturating_duration_since(t) >= r.profile.cadence(&r.id, plan)
+                    r.profile
+                        .due(&r.id, plan, started.saturating_duration_since(t))
                 })
             {
                 pending.push((time, r))
@@ -516,7 +520,7 @@ pub(super) fn poll(
         let result = if assistant::has_standard_battery(api, rule.profile.ids()) {
             None
         } else {
-            read(api, rule, deadline, true).ok()
+            super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
         };
         let _ = locked(|lib| {
             if lib.active(rule) {
@@ -572,6 +576,32 @@ mod tests {
     }
     fn doc(rules: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
+    }
+    #[test]
+    fn library_power_policy_is_scoped_to_its_profile_and_validated() {
+        let mut entry = rule();
+        entry["profile"]["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":83});
+        let parse_one = |entry: &Value| parse(&doc(json!([entry])));
+        let (rules, details) = parse_one(&entry).unwrap();
+        let rule = &rules[0];
+        assert_eq!(
+            details.snapshot.power_policies[&rule.id].idle_interval_sec,
+            83
+        );
+        assert_eq!(
+            rule.profile
+                .cadence(&rule.id, &QueryPlan::resting(&[]))
+                .as_secs(),
+            83
+        );
+        assert_eq!(
+            rule.profile
+                .cadence(&rule.id, &QueryPlan::default())
+                .as_secs(),
+            60
+        );
+        entry["profile"]["powerPolicy"]["idleIntervalSec"] = json!(121);
+        assert!(parse_one(&entry).is_err());
     }
     #[test]
     fn signed_extensions_cannot_retarget_or_remove_native_bindings() {
@@ -689,6 +719,7 @@ mod tests {
             .unwrap();
         let profile = json!({"stepPercent":5,"sampleSeconds":20,"chargeSignal":false});
         doc["rules"][binding]["power"] = profile;
+        doc["rules"][binding]["powerPolicy"] = json!({"mode":"normal","idleIntervalSec":30});
         let validate = |d: &Value| validate_snapshot(&serde_json::to_vec(d).unwrap());
         assert!(validate(&doc).is_ok());
         for bad in [

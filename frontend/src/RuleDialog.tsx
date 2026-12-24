@@ -10,7 +10,8 @@ import { SlidersHorizontal } from "lucide-react"
 import { ByteInput, FlowEditor, type Flow } from "./FlowEditor"
 import { ProtocolEditor } from "./ProtocolEditor"
 import { libraryDraft } from "./libraryDraft"
-import type { Profile } from "./multiProfile"
+import type { PowerPolicy, Profile } from "./multiProfile"
+import { PowerEditor } from "./Energy"
 type Test = number[]
 export type Frame = {
   exact?: boolean
@@ -56,7 +57,7 @@ type Settings = {
   rawMax: number | null
   chargingValue: number | null
 }
-export type FileRule = { config: Settings; templates: Record<string, Template>; source: unknown }
+export type FileRule = { powerPolicy?: PowerPolicy; config: Settings; templates: Record<string, Template>; source: unknown }
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
 function Numeric({
   label,
@@ -482,6 +483,8 @@ export function RuleDialog({
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
+              {params && <PowerEditor value={params.powerPolicy} disabled={busy}
+                change={powerPolicy => setParams(old => old && ({ ...old, powerPolicy }))} />}
               {exact && params && (!params.config.flows?.length || params.config.reports.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
                   {params.config.reports.length > 1 && (

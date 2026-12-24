@@ -742,7 +742,11 @@ impl Route {
             });
         let wire = engine::report_by_id(id, &self.report)?;
         let d = info.open_device(api).ok()?;
-        let mut s = self.read(&d, &wire, sz.2, wired, timeout)?;
+        let scan = super::power::begin(info);
+        let Some(mut s) = self.read(&d, &wire, sz.2, wired, timeout) else {
+            super::meter::result(info, 0, None);
+            return None;
+        };
         let canonical = model.map_or(pair, |m| m.canonical);
         s.key = if self.key.contains(':') {
             self.key.clone()
@@ -786,6 +790,10 @@ impl Route {
         if id.starts_with("auto:") {
             s.library_id = Some(id.into())
         }
+        if let Some(scan) = scan {
+            scan.identify(&s.key);
+        }
+        super::meter::result(info, 0, Some(&s));
         Some(s)
     }
 }

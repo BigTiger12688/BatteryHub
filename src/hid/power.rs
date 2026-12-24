@@ -5,6 +5,7 @@ use super::{
     Device, DeviceInfo, HidApi, Reading, blocked, custom, engine, ignored, lengths, mice,
     notify_change,
 };
+use crate::energy::{Event, observe};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -23,9 +24,18 @@ const PERIOD: Duration = Duration::from_secs(5);
 pub(crate) fn conserve_power(quiet: &std::collections::BTreeSet<Pair>) {
     if let Ok(channels) = CHANNELS.try_lock() {
         for (pair, channel) in channels.iter() {
-            channel
-                .passive
-                .store(quiet.contains(pair), Ordering::Release);
+            let paused = quiet.contains(pair);
+            channel.passive.store(paused, Ordering::Release);
+            if let Ok(traffic) = channel.traffic.try_lock()
+                && let Some(key) = &traffic.key
+            {
+                crate::energy::supplement(
+                    key,
+                    channel
+                        .running()
+                        .then_some((channel.plan.stream.period_ms, paused)),
+                );
+            }
         }
     }
 }
@@ -43,8 +53,60 @@ struct Channel {
     passive: AtomicBool,
     stop: AtomicBool,
     sample: Mutex<Option<(Instant, Reading)>>,
+    traffic: Mutex<Traffic>,
+}
+// A separate HID handle can receive the same reply as the foreground
+// scan. Keep that data available, but do not count it as a passive report.
+#[derive(Default)]
+struct Traffic {
+    key: Option<String>,
+    scanning: bool,
+    finished: Option<Instant>,
+}
+pub(super) struct Scan(Arc<Channel>);
+pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
+    let id = (info.vendor_id(), info.product_id());
+    let channel = CHANNELS.lock().ok()?.get(&id)?.clone();
+    if channel.path != super::identity::cache_key(info) || !channel.running() {
+        return None;
+    }
+    channel.traffic.lock().ok()?.scanning = true;
+    Some(Scan(channel))
+}
+impl Scan {
+    pub(super) fn identify(&self, key: &str) {
+        let Ok(mut traffic) = self.0.traffic.lock() else {
+            return;
+        };
+        if traffic.key.as_deref() == Some(key) {
+            return;
+        }
+        if let Some(old) = traffic.key.replace(key.to_owned()) {
+            crate::energy::supplement(&old, None);
+        }
+    }
+}
+impl Drop for Scan {
+    fn drop(&mut self) {
+        if let Ok(mut traffic) = self.0.traffic.lock() {
+            traffic.scanning = false;
+            traffic.finished = Some(Instant::now());
+        }
+    }
 }
 impl Channel {
+    fn independent(&self, now: Instant) -> Option<String> {
+        let traffic = self.traffic.lock().ok()?;
+        if traffic.scanning
+            || traffic.finished.is_some_and(|last| {
+                now.saturating_duration_since(last)
+                    <= Duration::from_millis(self.plan.stream.read_ms.into())
+            })
+        {
+            return None;
+        }
+        traffic.key.clone()
+    }
     fn running(&self) -> bool {
         !self.stop.load(Ordering::Acquire) && self.plan.revision == custom::native::revision()
     }
@@ -105,6 +167,7 @@ struct Stream {
     battery: Option<Instant>,
     requested: Option<Instant>,
     waiting: Option<Instant>,
+    skipped: bool,
 }
 impl Stream {
     fn new(plan: Plan) -> Self {
@@ -114,6 +177,7 @@ impl Stream {
             battery: None,
             requested: None,
             waiting: None,
+            skipped: false,
         }
     }
     fn decode(&mut self, frame: &[u8], now: Instant) -> Option<Reading> {
@@ -146,6 +210,7 @@ impl Stream {
         reading.low = d.low_signal;
         reading.full = d.full_signal.then_some(d.full);
         self.battery = Some(now);
+        self.skipped = false;
         self.waiting = None;
         Some(reading)
     }
@@ -154,6 +219,22 @@ impl Stream {
             Request::Link => Some(&self.plan.route.link.as_ref()?.request),
             Request::Battery => Some(&self.plan.wire.request),
         }
+    }
+    fn ready(&self, now: Instant) -> bool {
+        self.battery.is_some_and(|last| {
+            now.duration_since(last) >= Duration::from_millis(self.plan.stream.period_ms.into())
+                && self.requested.is_none_or(|t| t < last)
+                && (!self.plan.requires_link() || self.link.is_some_and(|(_, up)| up))
+        })
+    }
+    // A silent receiver is not queried repeatedly: one new valid battery
+    // report rearms at most one supplement, even across many timer ticks.
+    fn skip(&mut self, now: Instant) -> bool {
+        if !self.skipped && self.ready(now) {
+            self.skipped = true;
+            return true;
+        }
+        false
     }
     fn due(&mut self, now: Instant) -> Option<Request> {
         let receiver = self.plan.requires_link();
@@ -168,11 +249,7 @@ impl Stream {
         }
         // Never start polling a dormant receiver or chase an unanswered
         // request. A full scan or fresh external traffic rearms the timer.
-        let last = self.battery?;
-        if now.duration_since(last) < Duration::from_millis(self.plan.stream.period_ms.into())
-            || self.requested.is_some_and(|t| t >= last)
-            || receiver && !self.link.is_some_and(|(_, up)| up)
-        {
+        if !self.ready(now) {
             return None;
         }
         self.requested = Some(now);
@@ -200,6 +277,7 @@ fn watch(
         passive: AtomicBool::new(false),
         stop: AtomicBool::new(false),
         sample: Mutex::new(None),
+        traffic: Mutex::default(),
     });
     let worker = channel.clone();
     thread::Builder::new()
@@ -209,6 +287,7 @@ fn watch(
             let mut frame = vec![0u8; plan.stream.size.into()];
             let mut state = Stream::new(plan);
             let mut rejected = false;
+            let mut pending_query: Option<(String, Instant)> = None;
             while worker.running() && !ignored(id.0, id.1) {
                 let Ok(n) = device.read_timeout(&mut frame, state.plan.stream.read_ms.into())
                 else {
@@ -221,6 +300,16 @@ fn watch(
                 if n == frame.len() {
                     let previous = state.link;
                     let sample = state.decode(&frame, now);
+                    if sample.is_some() {
+                        if pending_query.take().is_none()
+                            && let Some(key) = worker.independent(now)
+                        {
+                            observe(&key, Event::Passive);
+                        }
+                    } else if receiver && state.link == Some((now, false)) {
+                        // A negative link answer is valid, not a transport failure.
+                        pending_query = None;
+                    }
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
                         if let Ok(mut pending) = worker.sample.lock() {
                             pending.take();
@@ -239,17 +328,55 @@ fn watch(
                         *pending = Some((now, value));
                     }
                 }
-                if !worker.passive.load(Ordering::Acquire)
-                    && let Some(command) = state.due(now)
+                if let Some((key, _)) = pending_query.take_if(|(_, deadline)| now > *deadline) {
+                    observe(&key, Event::Failed);
+                }
+                if worker.passive.load(Ordering::Acquire) {
+                    if state.skip(now)
+                        && let Some(key) = worker.independent(now)
+                    {
+                        observe(&key, Event::Skipped);
+                    }
+                    continue;
+                }
+                if let Some(command) = state.due(now)
                     && !custom::configured(id.0, id.1)
                     && !ignored(id.0, id.1)
                     && worker.running()
-                    && state
+                {
+                    // Link and battery are one logical query, even on two writes.
+                    let key = if command == Request::Link || !receiver {
+                        let key = worker.traffic.lock().ok().and_then(|v| v.key.clone());
+                        if let Some(key) = &key {
+                            observe(key, Event::Query);
+                        }
+                        key
+                    } else {
+                        pending_query.take().map(|(key, _)| key)
+                    };
+                    let timeout = if command == Request::Link {
+                        Duration::from_millis(state.plan.stream.wait_ms.into())
+                    } else {
+                        state.plan.fresh()
+                    };
+                    if state
                         .request(command)
                         .is_none_or(|q| device.write(q).is_err())
-                {
-                    break;
+                    {
+                        if let Some(key) = key {
+                            observe(&key, Event::Failed);
+                        }
+                        pending_query = None;
+                        break;
+                    }
+                    pending_query = key.map(|k| (k, now + timeout));
                 }
+            }
+            if worker.running()
+                && !ignored(id.0, id.1)
+                && let Some((key, _)) = pending_query
+            {
+                observe(&key, Event::Failed);
             }
             worker.stop.store(true, Ordering::Release);
         })
@@ -306,6 +433,11 @@ pub(super) fn sync(api: &HidApi) {
                 .is_some_and(|(_, plan, p)| p == &w.path && plan == &w.plan);
         if !keep {
             w.stop.store(true, Ordering::Release);
+            if let Ok(traffic) = w.traffic.lock()
+                && let Some(key) = &traffic.key
+            {
+                crate::energy::supplement(key, None);
+            }
         }
         keep
     });
@@ -378,6 +510,40 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires a supported receiver with a secondary HID status stream"]
+    fn attached_scan_and_supplement_have_distinct_schedules() {
+        use crate::energy::{cadence, report};
+        enable_power_events();
+        let rows = crate::hid::scan();
+        let ids = CHANNELS.lock().unwrap().keys().copied().collect();
+        conserve_power(&ids);
+        let mut seen = 0;
+        for d in rows {
+            let Some(r) = report(&d.key) else { continue };
+            let Some(period) = r["supplementalMs"].as_u64() else {
+                continue;
+            };
+            cadence(&d.key, Duration::from_secs(60), Duration::from_secs(60));
+            let quiet = report(&d.key).unwrap();
+            assert_eq!(quiet["supplementalPaused"], true);
+            assert_eq!(quiet["intervalSec"], 60);
+            println!(
+                "{} scan=60s, supplemental={}ms, paused=true",
+                d.kind, period
+            );
+            seen += 1;
+        }
+        assert!(seen > 0);
+        conserve_power(&Default::default());
+        for c in CHANNELS.lock().unwrap().values() {
+            if let Some(k) = &c.traffic.lock().unwrap().key
+                && let Some(r) = report(k)
+            {
+                assert_eq!(r["supplementalPaused"], false);
+            }
+        }
+    }
     #[test]
     #[ignore = "Requires an awake, supported receiver on this PC"]
     fn attached_power_stream() {
@@ -620,6 +786,7 @@ mod tests {
             passive: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             sample: Mutex::new(None),
+            traffic: Mutex::default(),
         };
         assert!(!old.running());
     }
@@ -730,6 +897,52 @@ mod tests {
         s.decode(&down, next);
         assert!(s.decode(&level, next).is_none());
         assert!(s.due(next + PERIOD).is_none());
+    }
+    #[test]
+    fn skipped_supplements_require_fresh_evidence_and_count_once() {
+        let mut stream = sample_stream();
+        let t = Instant::now();
+        let up = frame(3, &[1]);
+        let down = frame(3, &[0]);
+        let value = frame(4, &[75, 0, 15, 155]);
+        assert!(!stream.skip(t));
+        stream.decode(&up, t);
+        stream.decode(&value, t).unwrap();
+        assert!(!stream.skip(t + PERIOD / 2));
+        assert!(stream.skip(t + PERIOD));
+        assert!(!stream.skip(t + PERIOD * 3));
+        assert_eq!(stream.due(t + PERIOD * 4), Some(Request::Link));
+        assert!(!stream.skip(t + PERIOD * 5));
+        stream.decode(&up, t + PERIOD * 6);
+        stream.decode(&value, t + PERIOD * 6).unwrap();
+        assert!(stream.skip(t + PERIOD * 7));
+        stream.decode(&down, t + PERIOD * 8);
+        assert!(!stream.skip(t + PERIOD * 9));
+    }
+    #[test]
+    fn listener_distinguishes_own_query_from_external_report() {
+        let channel = Arc::new(Channel {
+            plan: sample_stream().plan,
+            identity: None,
+            path: String::new(),
+            passive: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            sample: Mutex::default(),
+            traffic: Mutex::new(Traffic {
+                scanning: true,
+                ..Default::default()
+            }),
+        });
+        let scan = Scan(channel.clone());
+        scan.identify("final:key");
+        assert!(channel.independent(Instant::now()).is_none());
+        drop(scan);
+        let t = channel.traffic.lock().unwrap().finished.unwrap();
+        assert!(channel.independent(t).is_none());
+        assert_eq!(
+            channel.independent(t + Duration::from_secs(66)).as_deref(),
+            Some("final:key")
+        );
     }
     #[test]
     fn external_reports_suppress_duplicate_queries_and_reject_bad_frames() {

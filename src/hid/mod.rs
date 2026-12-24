@@ -16,6 +16,7 @@ mod identity;
 pub(crate) use identity::distinct as distinct_identity;
 
 mod logitech;
+mod meter;
 mod mice;
 pub(crate) mod models;
 
@@ -152,6 +153,7 @@ fn query<T>(
     timeout_ms: u64,
     decode: impl Fn(&[u8]) -> Option<T>,
 ) -> Option<T> {
+    meter::active();
     d.write(request).ok()?;
     read_until(d, timeout_ms, decode)
 }
@@ -208,7 +210,9 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
         return endpoints::poll(api, info, usage);
     }
     if !cfg.flows.is_empty() {
-        if let Some(d) = engine::with_config(&id, |c| flow::poll(api, info, &c.flows)) {
+        if let Some(d) = engine::with_config(&id, |c| {
+            meter::flow(info, || flow::poll(api, info, &c.flows))
+        }) {
             mice::remember(info, &d);
             return Some(d);
         }

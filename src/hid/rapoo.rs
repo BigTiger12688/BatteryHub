@@ -115,11 +115,13 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
             return None;
         }
         let rx = info.open_device(api).ok()?;
-        tx.open_device(api)
-            .ok()?
+        let tx = tx.open_device(api).ok()?;
+        let result = tx
             .send_feature_report(&wire.request)
-            .ok()?;
-        return read_until(&rx, timeout, |r| n.decode(id, &name, &wire, r));
+            .ok()
+            .and_then(|_| read_until(&rx, timeout, |r| n.decode(id, &name, &wire, r)));
+        super::meter::result(info, 0, result.as_ref());
+        return result;
     }
     super::events::sample(api, info, timeout, move |r| n.decode(id, &name, &wire, r))
 }

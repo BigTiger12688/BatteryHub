@@ -324,6 +324,45 @@ trait Transport {
     fn receive(&mut self, unnumbered: bool, deadline: Instant) -> Result<Vec<u8>>;
 }
 
+// A handshake, retries and multiple replies belong to one logical read.
+// Scope this flag to the synchronous polling thread. Discovery, a missing
+// interface and a rejected permission never count as a sent query.
+thread_local! {
+    static ACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+    static SNAPSHOT:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+    static FALLBACK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+pub(super) fn snapshot_request(input: bool) {
+    ACTIVE.set(true);
+    if input {
+        SNAPSHOT.set(true);
+    }
+}
+pub(super) fn interrupt_fallback() {
+    FALLBACK.set(true);
+}
+pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Result<Device> {
+    use crate::energy::{Event, observe};
+    ACTIVE.set(false);
+    SNAPSHOT.set(false);
+    FALLBACK.set(false);
+    let result = read();
+    let key = format!("custom:{id}");
+    let fallback = FALLBACK.replace(false);
+    let snapshot = SNAPSHOT.replace(false);
+    crate::energy::input_snapshot(&key, snapshot && !fallback && result.is_ok());
+    let active = ACTIVE.replace(false);
+    if active {
+        observe(&key, Event::Query);
+        if result.is_err() {
+            observe(&key, Event::Failed);
+        }
+    }
+    if (!active || fallback) && result.is_ok() {
+        observe(&key, Event::Passive);
+    }
+    result
+}
 struct Usb<'a> {
     api: &'a HidApi,
     info: &'a DeviceInfo,
@@ -343,6 +382,7 @@ impl Transport for Usb<'_> {
     }
     fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>> {
         if r.query.is_some() {
+            ACTIVE.set(true);
             // Feature responses must use the same handle as the preceding request.
             let mut bytes = vec![0; usize::from(r.length)];
             bytes[0] = r.id;
@@ -379,6 +419,7 @@ impl Transport for Usb<'_> {
     }
     fn send(&mut self, q: &Query) -> Result<()> {
         let dev = self.device.as_ref().ok_or(MISMATCH)?;
+        ACTIVE.set(true);
         match q.mode {
             SendMode::Output => {
                 // The native hidapi backend returns 0 on synchronous WriteFile success.
@@ -1169,6 +1210,37 @@ mod tests {
         assert!(io.sends.is_empty());
         v["source"]["reports"][0]["prefix"] = json!([]);
         assert!(parse_profile(&json!({"profile":v})).is_err());
+    }
+    #[test]
+    fn snapshots_and_interrupt_fallback_have_distinct_activity() {
+        let id = "energy-snapshot-fallback";
+        let key = format!("custom:{id}");
+        let get = || {
+            snapshot_request(true);
+            Ok(Device::default())
+        };
+        measured(id, get).unwrap();
+        assert!(crate::energy::uses_input_snapshot(&key));
+        measured(id, || {
+            snapshot_request(true);
+            interrupt_fallback();
+            Ok(Device::default())
+        })
+        .unwrap();
+        assert!(!crate::energy::uses_input_snapshot(&key));
+        measured(id, || Ok(Device::default())).unwrap();
+        assert!(measured(id, || Err("missing".into())).is_err());
+        assert!(
+            measured(id, || {
+                snapshot_request(false);
+                Err("unavailable".into())
+            })
+            .is_err()
+        );
+        let r = crate::energy::report(&key).unwrap();
+        assert_eq!(r["active"], 3);
+        assert_eq!(r["passive"], 2);
+        assert_eq!(r["failed"], 1);
     }
     #[test]
     fn passive_input_and_feature_read_on_one_collection_without_any_send() {

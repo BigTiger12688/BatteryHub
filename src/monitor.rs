@@ -223,7 +223,7 @@ fn load<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
     }
 }
 
-fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let data = serde_json::to_vec(value)?;
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?
@@ -712,6 +712,11 @@ impl Monitor {
                 return true;
             }
             if self.devices.iter().any(|old| old.key == d.key) {
+                // Bare scheduler placeholders and absent siblings of a partial
+                // event are not actual reads from the measurement cache.
+                if !d.name.is_empty() {
+                    crate::energy::observe(&d.key, crate::energy::Event::Cached);
+                }
                 replayed.insert(d.key.clone());
             }
             false
@@ -742,11 +747,13 @@ impl Monitor {
                 .iter()
                 .any(|old| old.key == d.key && crate::hid::distinct_identity(old, d))
             {
+                crate::energy::forget(Some(&d.key));
                 self.last.remove(&d.key);
                 self.charge.forget(&d.key);
                 self.warned.remove(&d.key);
                 self.alerts.forget(&d.key);
             }
+            crate::energy::sample(d, now);
             if (d.radio_silent || (d.connected && d.asleep && d.batteries.is_empty()))
                 && let Some(last) = self.last.get(&d.key)
             {
@@ -1054,6 +1061,7 @@ impl Monitor {
         if !self.devices.iter().any(|d| d.key == key && !d.connected) {
             return false;
         }
+        crate::energy::forget(Some(key));
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
         self.warned.remove(key);
@@ -1166,6 +1174,7 @@ impl Monitor {
     }
 
     pub fn reset_learning(&mut self, key: &str) {
+        crate::energy::forget(Some(key));
         self.charge.reset_learning(key);
         self.history.forget_hints(key);
         self.dirty = true;
@@ -1180,6 +1189,7 @@ impl Monitor {
     }
 
     pub fn clear(&mut self, key: Option<&str>) {
+        crate::energy::forget(key);
         self.dirty |= self.history.clear(key);
         if let Some(k) = key {
             self.charge.reset_learning(k)
@@ -1203,6 +1213,8 @@ impl Monitor {
         if due {
             self.charge.study.prune(now);
         }
+        // A diagnostic file error must never prevent saving user data.
+        let metrics = crate::energy::persist(dir, self.settings.record, settings_changed);
         let write = || -> io::Result<()> {
             if !self.settings.record && settings_changed {
                 for file in [STUDY, "runtime-learning.json"] {
@@ -1244,7 +1256,7 @@ impl Monitor {
             }
             self.catalog_dirty = false;
             self.dirty = false;
-            self.error = None
+            self.error = metrics.err().map(|err| err.to_string())
         }
     }
 
@@ -1253,6 +1265,7 @@ impl Monitor {
             if self.settings.record {
                 let _ = save(&dir.join(STUDY), &self.charge.study);
             }
+            let _ = crate::energy::persist(dir, self.settings.record, true);
             let _ = fs::remove_file(dir.join("status.json"));
         }
     }

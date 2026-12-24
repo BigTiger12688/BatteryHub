@@ -159,6 +159,7 @@ fn poller(app: AppHandle, feed: Feed) {
         let rt = app.state::<Runtime>();
         let mut next = Instant::now();
         let mut normal_deadline = next;
+        let mut standard_anchor = None;
         let mut revision = 0;
         let mut manual = 0;
         let mut receivers = batteryhub::hid::ReceiverSchedule::default();
@@ -176,6 +177,11 @@ fn poller(app: AppHandle, feed: Feed) {
                 check_budget = now + Duration::from_secs(1);
                 let was = budget.conserving;
                 budget.update(now, &rt.guard(), feed);
+                if let Some((last, base)) = standard_anchor {
+                    // A stream can go silent while Windows remains idle.
+                    // Shorten the existing deadline, never push it forward.
+                    next = next.min(last + budget.delay(feed, base));
+                }
                 if was && !budget.conserving {
                     // A passive charging notification restores normal cadence,
                     // but is not itself a reason to wake other peripherals.
@@ -229,7 +235,11 @@ fn poller(app: AppHandle, feed: Feed) {
                 rt.polling.store(true, Ordering::Relaxed);
                 let _ = app.emit("changed", ());
             }
-            let plan = budget.plan(&rt.guard(), feed);
+            let plan = if feed == Feed::Standard {
+                Default::default()
+            } else {
+                budget.plan(&rt.guard(), feed)
+            };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => batteryhub::scan_slow(),
                 Feed::Scheduled => receivers.poll(&plan, force || reconfigured),
@@ -253,7 +263,11 @@ fn poller(app: AppHandle, feed: Feed) {
             // for a previously scheduled long idle deadline.
             let m = rt.guard();
             budget.update(Instant::now(), &m, feed);
-            let plan = budget.plan(&m, feed);
+            let plan = if feed == Feed::Standard {
+                Default::default()
+            } else {
+                budget.plan(&m, feed)
+            };
             let normal = match feed {
                 Feed::Standard => {
                     watch_input = m.needs_wake_scan();
@@ -268,7 +282,6 @@ fn poller(app: AppHandle, feed: Feed) {
                 Feed::Scheduled | Feed::Custom => 3,
             };
             let confirming = m.needs_confirmation(feed);
-            drop(m);
             let base = if feed == Feed::Scheduled {
                 batteryhub::hid::receiver_interval()
             } else {
@@ -279,12 +292,25 @@ fn poller(app: AppHandle, feed: Feed) {
             } else {
                 budget.delay(feed, base)
             };
+            if feed == Feed::Standard {
+                for d in m
+                    .devices
+                    .iter()
+                    .filter(|d| d.connected && Feed::of(&d.key) == feed)
+                {
+                    batteryhub::energy::cadence(&d.key, base, gap);
+                }
+            }
+            drop(m);
             let anchor = if feed == Feed::Standard {
                 Instant::now()
             } else {
                 start
             };
             normal_deadline = anchor + base;
+            if feed == Feed::Standard {
+                standard_anchor = Some((anchor, base));
+            }
             next = match feed {
                 Feed::Standard => anchor + gap,
                 Feed::Scheduled => receivers.next_due(start + gap, &plan),
@@ -322,6 +348,11 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
             row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
             row.as_object_mut().unwrap().remove("library_base");
             row["title"] = m.settings.name(d).into();
+            if !m.demo
+                && let Some(report) = batteryhub::energy::report(&d.key)
+            {
+                row["energy"] = report;
+            }
             row["health"] = d.health().into();
             if m.settings.record
                 && (m.settings.card_runtime || m.settings.hover_runtime)
@@ -884,6 +915,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     let m = Monitor::open(demo);
     let locale = language(&m.settings);
     if !demo {
+        batteryhub::energy::start(m.settings.record);
         m.settings.configure_drivers();
         let _ = thread::Builder::new()
             .name("library-recovery".into())

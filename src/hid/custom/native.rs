@@ -72,6 +72,8 @@ pub(crate) fn binding((v, p): Product) -> String {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 struct Patch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    power_policy: Option<PowerPolicy>,
     name: Option<String>,
     icon: Option<DeviceIcon>,
     deleted: bool,
@@ -132,6 +134,35 @@ fn load() -> Result<Changes> {
             serde_json::from_reader(file.take(16 * 1024 * 1024 + 1)).map_err(|e| e.to_string())
         }
     }
+}
+// CLI and MCP run outside the desktop monitor. Refresh the overlay only for
+// those explicit requests, never in the polling path.
+pub(crate) fn refresh_for_assistant() -> Result<()> {
+    let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;
+    let latest = load()?;
+    let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
+    if changes.as_ref().ok() != Some(&latest) {
+        *changes = Ok(latest);
+        invalidate();
+    }
+    Ok(())
+}
+
+pub(crate) fn policy_info(id: &str) -> Result<Value> {
+    summary(|(_, rows, index)| {
+        let row = &rows[*index.get(id).ok_or("Unknown library rule")?];
+        Ok(
+            json!({"rule":id, "deleted":row["deleted"]==true, "powerPolicy":power_policy(id).unwrap_or_default()}),
+        )
+    })
+}
+
+pub(crate) fn power_policy(id: &str) -> Option<PowerPolicy> {
+    let personal = CHANGES
+        .read()
+        .ok()
+        .and_then(|c| c.as_ref().ok()?.get(id)?.power_policy);
+    personal.or_else(|| library::snapshot().power_policies.get(id).copied())
 }
 pub(crate) fn deleted(id: &str) -> bool {
     CHANGES
@@ -259,6 +290,7 @@ fn rows() -> Result<Vec<Value>> {
             row["deleted"] = p.deleted.into();
             row["edited"] = (p.name.is_some()
                 || p.icon.is_some()
+                || p.power_policy.is_some()
                 || p.config.is_some()
                 || !p.templates.is_empty())
             .into();
@@ -270,6 +302,8 @@ fn rows() -> Result<Vec<Value>> {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Portable {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    power_policy: Option<PowerPolicy>,
     batteryhub_rule: u8,
     id: String,
     engine: String,
@@ -312,12 +346,13 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         }
         return Ok(portable);
     }
-    let (key, name, config, templates, origin) = if file.get("adapter").is_some() {
+    let (key, name, power_policy, config, templates, origin) = if file.get("adapter").is_some() {
         let a: library::Adapter =
             serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
         (
             a.id,
             a.name,
+            a.power_policy,
             a.config,
             a.templates,
             json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}),
@@ -327,7 +362,14 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
             serde_json::from_value(file.clone()).map_err(|_| "配置格式错误")?;
         b.resolve()?;
         let source = b.portable_source();
-        (b.product, b.name, b.config, b.templates, source)
+        (
+            b.product,
+            b.name,
+            b.power_policy,
+            b.config,
+            b.templates,
+            source,
+        )
     };
     if id != key
         || templates.len() != config.reports.len()
@@ -338,6 +380,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
     Ok(Portable {
         batteryhub_rule: 1,
         id: key,
+        power_policy,
         engine: row["engine"].as_str().ok_or("配置格式错误")?.into(),
         name,
         icon: None,
@@ -385,6 +428,9 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
     }
     let name = file.name.trim();
     Ok(Patch {
+        power_policy: file
+            .power_policy
+            .filter(|p| Some(p) != snapshot.power_policies.get(&file.id)),
         name: (row["baseName"] != name).then(|| name.to_owned()),
         icon: file.icon,
         changed_fields: (config != base).then(|| config.changed_fields(&base)),
@@ -429,6 +475,12 @@ fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable>
         ),
     };
     Ok(Portable {
+        power_policy: match incoming {
+            Some(p) => p
+                .power_policy
+                .or_else(|| snapshot.power_policies.get(id).copied()),
+            None => power_policy(id),
+        },
         config: Some(config),
         templates,
         source: source(id),

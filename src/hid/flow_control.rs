@@ -139,6 +139,7 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
     let mut wrote = false;
     let result = f.execute(|step, q, _, accept| {
         let pipe = step.pipe.as_ref()?;
+        crate::hid::meter::active();
         let get = || dev.input(pipe.id, pipe.size.into());
         let mut before = None;
         for _ in 0..pipe.flush {

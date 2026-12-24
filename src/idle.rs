@@ -472,6 +472,7 @@ impl Reader {
 pub struct QueryPlan {
     idle: bool,
     exempt: BTreeSet<String>,
+    minimum: BTreeMap<String, u64>,
 }
 impl QueryPlan {
     #[cfg(test)]
@@ -479,14 +480,27 @@ impl QueryPlan {
         Self {
             idle: true,
             exempt: exceptions.iter().map(|s| s.to_string()).collect(),
+            minimum: Default::default(),
         }
     }
     pub(crate) fn interval(&self, key: &str, normal: Duration) -> Duration {
-        if self.idle && !self.exempt.contains(key) {
-            normal.max(Duration::from_secs(30))
-        } else {
-            normal
+        self.for_policy(key, normal, Default::default())
+    }
+    pub(crate) fn for_policy(
+        &self,
+        key: &str,
+        normal: Duration,
+        policy: crate::energy::PowerPolicy,
+    ) -> Duration {
+        if !self.idle || self.exempt.contains(key) || policy.mode == crate::energy::Mode::Normal {
+            return normal;
         }
+        let floor = self
+            .minimum
+            .get(key)
+            .copied()
+            .unwrap_or(u64::from(policy.idle_interval_sec));
+        normal.max(Duration::from_secs(floor))
     }
 }
 
@@ -498,6 +512,7 @@ pub struct PollBudget {
     used: BTreeMap<String, Instant>,
     idle: bool,
     pub conserving: bool,
+    standard_floor: Option<u64>,
 }
 impl PollBudget {
     pub fn update(
@@ -517,23 +532,35 @@ impl PollBudget {
         if !self.idle || !m.settings.adaptive_poll {
             return QueryPlan::default();
         }
-        let exempt = m
+        let mut plan = QueryPlan {
+            idle: true,
+            ..Default::default()
+        };
+        for d in m
             .devices
             .iter()
-            .filter(|d| {
-                crate::monitor::Feed::of(&d.key) == feed
-                    && (Self::urgent(m, d) || m.confirming(feed, &d.key))
-            })
-            .map(|d| d.key.clone())
-            .collect();
-        QueryPlan { idle: true, exempt }
+            .filter(|d| crate::monitor::Feed::of(&d.key) == feed)
+        {
+            let policy = crate::hid::custom::power_policy(d);
+            if policy.mode == crate::energy::Mode::Normal
+                || Self::urgent(m, d)
+                || m.confirming(feed, &d.key)
+            {
+                plan.exempt.insert(d.key.clone());
+            } else {
+                plan.minimum
+                    .insert(d.key.clone(), crate::energy::learned(&d.key, policy));
+            }
+        }
+        plan
     }
     fn urgent(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
-        let low = m.settings.display_levels(&d.key)[0];
+        let low = (m.settings.display_levels(&d.key)[0] + 2).min(100);
         // Some wired peers report a fresh charge state with a cached level.
         (d.connected && !d.asleep && d.charging)
             || d.live()
-                && (d.low_signal
+                && (crate::energy::changing(&d.key)
+                    || d.low_signal
                     || d.percent <= low
                     || d.batteries
                         .iter()
@@ -566,7 +593,11 @@ impl PollBudget {
                     .used
                     .get(&d.key)
                     .is_some_and(|t| now.saturating_duration_since(*t) >= Duration::from_secs(60));
-            if idle && !Self::urgent(m, d) {
+            if idle
+                && !Self::urgent(m, d)
+                && !m.confirming(crate::monitor::Feed::Standard, &d.key)
+                && crate::hid::custom::power_policy(d).mode != crate::energy::Mode::Normal
+            {
                 quiet.insert(pair);
             } else {
                 exempt.insert(pair);
@@ -583,6 +614,7 @@ impl PollBudget {
         feed: crate::monitor::Feed,
     ) {
         self.idle = false;
+        self.standard_floor = None;
         self.conserving = false;
         let Some(value) = stamp else {
             self.last = None;
@@ -604,6 +636,20 @@ impl PollBudget {
             .devices
             .iter()
             .any(|d| crate::monitor::Feed::of(&d.key) == feed && Self::urgent(m, d));
+        // A shared inventory scan uses the shortest applicable deadline.
+        // An offline record must not pin every other device to its interval.
+        if self.conserving && feed == crate::monitor::Feed::Standard {
+            let plan = self.plan(m, feed);
+            self.standard_floor = m
+                .devices
+                .iter()
+                .filter(|d| d.connected && crate::monitor::Feed::of(&d.key) == feed)
+                .map(|d| plan.interval(&d.key, Duration::ZERO).as_secs())
+                .min();
+            if self.standard_floor == Some(0) {
+                self.conserving = false;
+            }
+        }
     }
     pub fn delay(&self, feed: crate::monitor::Feed, normal: Duration) -> Duration {
         if !self.conserving {
@@ -611,7 +657,7 @@ impl PollBudget {
         }
         normal.max(Duration::from_secs(
             if feed == crate::monitor::Feed::Standard {
-                120
+                self.standard_floor.unwrap_or(120)
             } else {
                 30
             },

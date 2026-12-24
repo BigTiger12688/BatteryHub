@@ -285,10 +285,13 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         };
         let Ok(d) = c.open_device(api) else { continue };
         let Some(r) = s.read(&d, len, &w.request) else {
+            for slot in 0..s.parts.len() {
+                super::meter::result(c, slot as u8, None);
+            }
             continue;
         };
         let path = super::opaque(c.path().to_bytes());
-        for part in &s.parts {
+        for (slot, part) in s.parts.iter().enumerate() {
             let Some(level) = w.frames.get(part.frame).and_then(|f| f.decode(&r)) else {
                 continue;
             };
@@ -311,10 +314,9 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
                 seen.insert(cache_key, (model, tries));
             }
             let name = part.display(&product(c, ""), model, tries > 0);
-            if tx
-                .send(level.device(device_key, &name, kind, false).with_hid(c))
-                .is_err()
-            {
+            let d = level.device(device_key, &name, kind, false).with_hid(c);
+            super::meter::result(c, slot as u8, Some(&d));
+            if tx.send(d).is_err() {
                 return;
             }
         }

@@ -1,0 +1,663 @@
+//! Device communication accounting. Never edits a reading or starts a probe.
+//! All measurements refer to logical monitor operations, not individual USB
+//! packets, radio transmissions, or coulombs. No payloads are retained.
+use crate::Device;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    #[default]
+    Adaptive,
+    Fixed,
+    Normal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PowerPolicy {
+    pub mode: Mode,
+    #[serde(deserialize_with = "idle_interval")]
+    pub idle_interval_sec: u32,
+}
+fn idle_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if (3..=120).contains(&v) {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom("idleIntervalSec must be 3..120"))
+    }
+}
+impl Default for PowerPolicy {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Adaptive,
+            idle_interval_sec: 30,
+        }
+    }
+}
+#[derive(Copy, Clone, Debug)]
+pub enum Event {
+    Query,
+    Failed,
+    Passive,
+    Cached,
+    Skipped,
+}
+const FILE: &str = "communication.json";
+const DAY: i64 = 86400;
+const BIN: i64 = 300;
+const LIMIT: usize = 512;
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Day {
+    seconds: [u32; 2],
+    loss: [u32; 2],
+}
+#[derive(Default, Clone)]
+struct Trace {
+    start: i64,
+    last: i64,
+    pct: i32,
+    stable: u32,
+    part: Vec<(String, i32)>,
+    // Only commit net drops from contiguous runs. A rebound is not
+    // evidence of a charge cycle or another full percentage point spent.
+    segment: Option<(bool, i64, i32)>,
+    sleeping: bool,
+    probe: Option<i64>,
+    changed: Option<i64>,
+    last_passive: Option<i64>,
+    passive_streak: u32,
+    broadcast: Option<std::time::Instant>,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Meter {
+    bins: BTreeMap<i64, [u32; 6]>,
+    days: BTreeMap<i64, Day>,
+    query: Option<i64>,
+    interval: Option<u64>,
+    conserving: bool,
+    supplement: Option<(u16, bool)>,
+    rule: Option<String>,
+    #[serde(skip)]
+    trace: Trace,
+    #[serde(skip)]
+    deferred: Option<std::time::Instant>,
+    #[serde(skip)]
+    input_snapshot: bool,
+}
+#[derive(Default)]
+struct Book {
+    meters: BTreeMap<String, Meter>,
+    started: bool,
+    recording: bool,
+    dirty: bool,
+    saved: i64,
+}
+static BOOK: Mutex<Book> = Mutex::new(Book {
+    meters: BTreeMap::new(),
+    started: false,
+    recording: false,
+    dirty: false,
+    saved: 0,
+});
+fn book() -> std::sync::MutexGuard<'static, Book> {
+    BOOK.lock().unwrap_or_else(|e| e.into_inner())
+}
+impl Meter {
+    fn prune(&mut self, t: i64) {
+        let bucket = t / BIN;
+        self.bins
+            .retain(|&k, _| k <= bucket && k > bucket - DAY / BIN);
+        self.days.retain(|&k, _| k <= t / DAY && k > t / DAY - 30);
+        if self.query.is_some_and(|q| q > t) {
+            self.query = None;
+        }
+    }
+    fn increment(&mut self, t: i64, i: usize) {
+        let bucket = t / BIN;
+        if self.bins.last_key_value().map(|v| *v.0) != Some(bucket) {
+            self.prune(t);
+        }
+        let n = &mut self.bins.entry(bucket).or_default()[i];
+        *n = n.saturating_add(1);
+    }
+    fn event(&mut self, event: Event, t: i64) {
+        let index = match event {
+            Event::Query => {
+                self.deferred = None;
+                self.query = Some(t);
+                self.trace.probe = self.trace.sleeping.then_some(t);
+                0
+            }
+            Event::Failed => {
+                self.trace.probe = None;
+                self.trace.stable = 0;
+                self.trace.start = t;
+                1
+            }
+            Event::Passive => {
+                self.trace.probe = None;
+                let s = &mut self.trace;
+                if s.last_passive != Some(t) {
+                    s.passive_streak =
+                        if s.last_passive.is_some_and(|p| (1..=60).contains(&(t - p))) {
+                            s.passive_streak.saturating_add(1)
+                        } else {
+                            1
+                        };
+                    s.last_passive = Some(t);
+                }
+                2
+            }
+            Event::Cached => 3,
+            Event::Skipped => 4,
+        };
+        self.increment(t, index);
+    }
+    fn sample(&mut self, d: &Device, t: i64, record: bool) {
+        if !d.live() || d.replayed {
+            if !d.replayed {
+                self.trace = Trace {
+                    sleeping: d.asleep || d.radio_silent,
+                    ..Default::default()
+                };
+            }
+            return;
+        }
+        if self
+            .trace
+            .probe
+            .take()
+            .is_some_and(|at| (0..=3).contains(&(t - at)))
+        {
+            self.increment(t, 5);
+        }
+        self.trace.sleeping = false;
+        let s = &mut self.trace;
+        let gap = t - s.last;
+        let parts: Vec<_> = d
+            .batteries
+            .iter()
+            .map(|p| (p.name.clone(), p.percent))
+            .collect();
+        let charging = d.charging || d.batteries.iter().any(|p| p.charging);
+        let valid = !charging && !d.low_signal && !d.batteries.iter().any(|p| p.low_signal);
+        let continuous = s.last != 0 && (0..=300).contains(&gap);
+        if continuous && (d.percent != s.pct || parts != s.part || charging) {
+            s.changed = Some(t);
+        }
+        if !continuous || !valid || d.percent != s.pct || parts != s.part {
+            s.stable = 0;
+            s.start = t;
+        } else if gap > 0 {
+            s.stable = s.stable.saturating_add(1);
+        }
+        // A changing minimum across cells is not one discharging battery.
+        // Exclude categorical levels and voltage-only estimates.
+        if !record
+            || !valid
+            || !parts.is_empty()
+            || d.voltage_only
+            || !d.level.is_empty()
+            || self.query.is_none_or(|q| !(0..=300).contains(&(t - q)))
+        {
+            s.segment = None;
+        } else {
+            let mode = self.conserving || self.supplement.is_some_and(|v| v.1);
+            let span = if continuous {
+                s.segment.filter(|(m, _, _)| *m == mode)
+            } else {
+                None
+            };
+            let (_, begin, initial) = span.unwrap_or((mode, t, d.percent));
+            let elapsed = t - begin;
+            let drop = initial - d.percent;
+            s.segment = Some((mode, begin, initial));
+            if d.percent > s.pct || s.pct - d.percent > 5 || !continuous {
+                s.segment = Some((mode, t, d.percent));
+            } else if elapsed >= 1800 {
+                let day = self.days.entry(t / DAY).or_default();
+                let i = mode as usize;
+                day.seconds[i] = day.seconds[i].saturating_add(elapsed as u32);
+                day.loss[i] = day.loss[i].saturating_add(drop as u32);
+                s.segment = Some((mode, t, d.percent));
+            }
+        }
+        s.last = t;
+        s.pct = d.percent;
+        s.part = parts;
+    }
+    fn learned(&self, t: i64, policy: PowerPolicy) -> u64 {
+        let base = u64::from(policy.idle_interval_sec);
+        let s = &self.trace;
+        if policy.mode != Mode::Adaptive || !(0..=300).contains(&(t - s.last)) {
+            return base;
+        }
+        // Stable percentages alone are not proof that a device will tell
+        // us when it starts charging. Only stretch beyond the idle minimum
+        // with a recent, continuous, independent stream of battery messages.
+        if s.passive_streak < 5 || s.last_passive.is_none_or(|p| !(0..=60).contains(&(t - p))) {
+            return base;
+        }
+        let span = s.last - s.start;
+        let factor = if s.stable >= 20 && span >= 3600 {
+            4
+        } else if s.stable >= 10 && span >= 900 {
+            2
+        } else {
+            1
+        };
+        (base * factor).min(120)
+    }
+    fn report(&self, t: i64) -> Option<Value> {
+        let mut totals = [0u64; 6];
+        for (_, counts) in self.bins.range(t / BIN - DAY / BIN + 1..=t / BIN) {
+            for (sum, v) in totals.iter_mut().zip(counts) {
+                *sum += u64::from(*v);
+            }
+        }
+        let mut seconds = [0u64; 2];
+        let mut loss = [0u64; 2];
+        for (_, day) in self.days.range(t / DAY - 29..=t / DAY) {
+            for i in 0..2 {
+                seconds[i] += u64::from(day.seconds[i]);
+                loss[i] += u64::from(day.loss[i]);
+            }
+        }
+        if totals[..3].iter().all(|v| *v == 0) && totals[4] == 0 && seconds == [0, 0] {
+            return None;
+        }
+        let hours = seconds.map(|v| v as f64 / 3600.0);
+        let rate = |i: usize| (hours[i] >= 6.0 && loss[i] >= 3).then(|| loss[i] as f64 / hours[i]);
+        Some(json!({
+            "active":totals[0],"failed":totals[1],"passive":totals[2],
+            "cached":totals[3],"skipped":totals[4],"wakeRisk":totals[5],
+            "lastQuery":self.query,
+            "intervalSec":self.interval.filter(|_|totals[0]>0),
+            "supplementalMs":self.supplement.map(|v|v.0),
+            "supplementalPaused":self.supplement.is_some_and(|v|v.1),
+            "conserving":self.conserving && totals[0]>0,
+            "rule":self.rule,
+            "comparison":{"normalHours":hours[0],"idleHours":hours[1],
+                          "normalRate":rate(0),"idleRate":rate(1)}
+        }))
+    }
+}
+impl Book {
+    fn entry(&mut self, key: &str) -> Option<&mut Meter> {
+        if key.is_empty()
+            || key.len() > 1024
+            || (self.meters.len() >= LIMIT && !self.meters.contains_key(key))
+        {
+            return None;
+        }
+        self.dirty = true;
+        Some(self.meters.entry(key.to_string()).or_default())
+    }
+}
+pub fn observe(key: &str, event: Event) {
+    if let Some(m) = book().entry(key) {
+        m.event(event, now())
+    }
+}
+pub(crate) fn broadcast(key: &str, at: std::time::Instant) {
+    if let Some(m) = book().entry(key)
+        && m.trace.broadcast.is_none_or(|old| at > old)
+    {
+        m.trace.broadcast = Some(at);
+        m.event(Event::Passive, now());
+    }
+}
+pub(crate) fn sample(d: &Device, t: i64) {
+    let rule = crate::hid::custom::power_rule(d);
+    let mut b = book();
+    let record = b.recording;
+    if let Some(m) = b.entry(&d.key) {
+        if rule.is_some() {
+            m.rule = rule;
+        }
+        m.sample(d, t, record)
+    }
+}
+/// Input collections can be polled via GET_INPUT_REPORT or be entirely
+/// interrupt driven. Never slow a passive stream on descriptor type alone.
+pub(crate) fn uses_input_snapshot(key: &str) -> bool {
+    book().meters.get(key).is_some_and(|m| m.input_snapshot)
+}
+pub(crate) fn input_snapshot(key: &str, available: bool) {
+    let mut b = book();
+    if !available && !b.meters.contains_key(key) {
+        return;
+    }
+    if let Some(m) = b.entry(key) {
+        if m.input_snapshot && !available {
+            m.conserving = false;
+            m.interval = None;
+            m.trace.segment = None;
+        }
+        m.input_snapshot = available;
+    }
+}
+pub(crate) fn deferred(key: &str, base: Duration) {
+    if let Some(m) = book().entry(key)
+        && m.deferred.is_none_or(|at| at.elapsed() >= base)
+    {
+        m.deferred = Some(std::time::Instant::now());
+        m.event(Event::Skipped, now());
+    }
+}
+pub(crate) fn changing(key: &str) -> bool {
+    book()
+        .meters
+        .get(key)
+        .and_then(|m| m.trace.changed)
+        .is_some_and(|t| (0..120).contains(&(now() - t)))
+}
+pub(crate) fn learned(key: &str, policy: PowerPolicy) -> u64 {
+    book()
+        .meters
+        .get(key)
+        .map_or(u64::from(policy.idle_interval_sec), |m| {
+            m.learned(now(), policy)
+        })
+}
+/// A scheduled scan and an independent receiver listener can coexist.
+/// Changing either schedule ends the current discharge comparison segment.
+pub(crate) fn supplement(key: &str, state: Option<(u16, bool)>) {
+    let mut b = book();
+    if let Some(m) = b.meters.get_mut(key)
+        && m.supplement != state
+    {
+        m.supplement = state;
+        m.trace.segment = None;
+        b.dirty = true;
+    }
+}
+pub fn cadence(key: &str, base: Duration, effective: Duration) {
+    let mut b = book();
+    if let Some(m) = b.entry(key) {
+        m.interval = Some(effective.as_secs());
+        if m.conserving != (effective > base) {
+            m.trace.segment = None;
+        }
+        m.conserving = effective > base;
+    }
+}
+pub fn report(key: &str) -> Option<Value> {
+    book().meters.get(key)?.report(now())
+}
+fn read(dir: &Path) -> BTreeMap<String, Meter> {
+    let file = dir.join(FILE);
+    let mut entries: BTreeMap<String, Meter> =
+        if file.metadata().is_ok_and(|m| m.len() <= 16 * 1024 * 1024) {
+            std::fs::read(file)
+                .ok()
+                .and_then(|v| serde_json::from_slice(&v).ok())
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
+    let t = now();
+    entries.retain(|key, m| {
+        m.prune(t);
+        key.len() <= 1024 && (!m.bins.is_empty() || !m.days.is_empty())
+    });
+    entries.into_iter().take(LIMIT).collect()
+}
+pub fn start(record: bool) {
+    let mut b = book();
+    if b.started {
+        return;
+    }
+    if record {
+        b.meters = read(&crate::monitor::data_dir());
+        for m in b.meters.values_mut() {
+            m.conserving = false;
+            m.supplement = None;
+            m.interval = None;
+        }
+    }
+    b.started = true;
+    b.recording = record;
+}
+pub(crate) fn forget(key: Option<&str>) {
+    let mut b = book();
+    if let Some(k) = key {
+        b.meters.remove(k);
+    } else {
+        b.meters.clear()
+    }
+    b.saved = 0;
+    b.dirty = true;
+}
+pub(crate) fn persist(dir: &Path, record: bool, force: bool) -> std::io::Result<()> {
+    let t = now();
+    let data = {
+        let mut b = book();
+        if !b.started || dir != crate::monitor::data_dir() {
+            return Ok(());
+        }
+        if b.recording != record {
+            b.recording = record;
+            b.meters.clear();
+            b.saved = 0;
+            b.dirty = true;
+        }
+        if !record {
+            if force || b.saved == 0 {
+                if let Err(e) = std::fs::remove_file(dir.join(FILE))
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(e);
+                }
+                b.saved = t;
+            }
+            return Ok(());
+        }
+        if !b.dirty || (!force && (0..60).contains(&(t - b.saved))) {
+            return Ok(());
+        }
+        b.meters.retain(|_, m| {
+            m.prune(t);
+            !m.bins.is_empty() || !m.days.is_empty() || m.trace.last > 0
+        });
+        b.dirty = false;
+        b.saved = t;
+        b.meters.clone()
+    };
+    let result = crate::monitor::save(&dir.join(FILE), &data);
+    if result.is_err() {
+        book().dirty = true;
+    }
+    result
+}
+/// The local AI process reads the last monitor checkpoint. Omit device paths,
+/// addresses, personal aliases and any raw samples from the response.
+pub fn all() -> Value {
+    let t = now();
+    let b = book();
+    let from_disk;
+    let entries = if b.started {
+        &b.meters
+    } else {
+        drop(b);
+        from_disk = read(&crate::monitor::data_dir());
+        &from_disk
+    };
+    let summaries: Vec<_> = entries
+        .iter()
+        .filter_map(|(k, m)| {
+            let mut item = m.report(t)?;
+            use sha2::{Digest, Sha256};
+            item["device"] = json!(format!("{:x}", Sha256::digest(k.as_bytes()))[..16].to_owned());
+            Some(item)
+        })
+        .collect();
+    json!({"devices":summaries,"windowHours":24,"bucketMinutes":5,"comparisonDays":30,"checkpointSeconds":60})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn raw(percent: i32) -> Device {
+        Device {
+            key: "trace".into(),
+            percent,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn supplemental_intervals_do_not_replace_the_inventory_cadence() {
+        let key = "energy-test-two-clocks";
+        observe(key, Event::Query);
+        cadence(key, Duration::from_secs(60), Duration::from_secs(60));
+        supplement(key, Some((5000, false)));
+        let before = report(key).unwrap();
+        assert_eq!(before["intervalSec"], 60);
+        assert_eq!(before["supplementalMs"], 5000);
+        assert_eq!(before["supplementalPaused"], false);
+        supplement(key, Some((5000, true)));
+        let paused = report(key).unwrap();
+        assert_eq!(paused["supplementalPaused"], true);
+        assert_eq!(paused["intervalSec"], 60);
+        supplement(key, None);
+        assert!(report(key).unwrap()["supplementalMs"].is_null());
+    }
+    #[test]
+    fn passive_evidence_and_fresh_stable_reports_are_both_required() {
+        let mut m = Meter::default();
+        let policy = PowerPolicy::default();
+        let t = 100000;
+        for i in 0..=120 {
+            let at = t + i * 30;
+            m.sample(&raw(70), at, true);
+        }
+        assert_eq!(m.learned(t + 3600, policy), 30, "no independent stream");
+        for i in 1..=5 {
+            m.event(Event::Passive, t + 3600 + 10 * i);
+            m.sample(&raw(70), t + 3600 + 10 * i, true);
+        }
+        assert_eq!(m.learned(t + 3650, policy), 120);
+        assert_eq!(
+            m.learned(
+                t + 3650,
+                PowerPolicy {
+                    mode: Mode::Fixed,
+                    idle_interval_sec: 48
+                }
+            ),
+            48
+        );
+        assert_eq!(m.learned(t + 3711, policy), 30, "passive reports stopped");
+        m.sample(&raw(69), t + 3651, true);
+        assert_eq!(m.learned(t + 3651, policy), 30);
+        assert_eq!(m.trace.changed, Some(t + 3651));
+        assert_eq!(m.trace.pct, 69);
+    }
+    #[test]
+    fn sleeping_then_query_is_only_a_temporal_correlation() {
+        let mut m = Meter::default();
+        let asleep = Device {
+            asleep: true,
+            ..raw(50)
+        };
+        for i in 0..4 {
+            let t = 2000 + 10 * i;
+            m.sample(&asleep, t, false);
+            m.event(Event::Query, t + 1);
+            match i {
+                1 => m.event(Event::Passive, t + 2),
+                2 => m.event(Event::Failed, t + 2),
+                _ => {}
+            }
+            m.sample(&raw(50), t + if i == 3 { 8 } else { 3 }, false);
+        }
+        let report = m.report(2099).unwrap();
+        assert_eq!(report["wakeRisk"], 1);
+        assert_eq!(report["active"], 4);
+        assert_eq!(report["passive"], 1);
+        assert_eq!(report["failed"], 1);
+        assert!(m.report(2100 + DAY).is_none());
+    }
+    #[test]
+    fn discharge_segments_never_cross_charging_gaps_or_strategy_changes() {
+        let mut m = Meter::default();
+        let start = DAY;
+        for mode in [false, true] {
+            m.conserving = mode;
+            for i in 0..=360 {
+                let t = start + (mode as i64) * 21660 + i * 60;
+                m.event(Event::Query, t);
+                m.sample(
+                    &raw(95 - (i / 60) as i32 * if mode { 2 } else { 1 }),
+                    t,
+                    true,
+                );
+            }
+        }
+        let end = start + 43260;
+        let report = m.report(end).unwrap();
+        assert_eq!(report["comparison"]["normalRate"], 1.0);
+        assert_eq!(report["comparison"]["idleRate"], 2.0);
+        for i in 0..=45 {
+            let t = end + i * 60 + 3600;
+            m.event(Event::Query, t);
+            let mut d = raw(50 - (i / 5) as i32);
+            match i % 5 {
+                0 => d.charging = true,
+                1 => d.cached_at = Some(t - 1),
+                2 => d.asleep = true,
+                3 => d.replayed = true,
+                _ => d.batteries.push(Default::default()),
+            }
+            m.sample(&d, t, true);
+        }
+        assert_eq!(
+            report["comparison"],
+            m.report(end + 6300).unwrap()["comparison"]
+        );
+        let loaded: Meter = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(loaded.trace.last, 0);
+        assert_eq!(
+            loaded.report(end + 6300).unwrap()["comparison"],
+            report["comparison"]
+        );
+        assert!(loaded.report(end + 31 * DAY).is_none());
+    }
+    #[test]
+    fn new_state_and_partial_history_cannot_claim_savings() {
+        let mut m = Meter::default();
+        for i in 0..=60 {
+            m.event(Event::Query, 100000 + i * 60);
+            m.sample(&raw(90 - (i / 10) as i32), 100000 + i * 60, true);
+        }
+        let r = m.report(103600).unwrap();
+        assert_eq!(r["comparison"]["normalHours"], 1.0);
+        assert!(r["comparison"]["normalRate"].is_null());
+        assert!(r["comparison"]["idleRate"].is_null());
+        for i in 1..60 {
+            m.sample(&raw(60), 103600 + i * 60, false);
+        }
+        assert_eq!(m.report(107200).unwrap()["comparison"], r["comparison"]);
+    }
+    #[test]
+    fn policy_rejects_unknown_modes_out_of_range_and_incomplete_files() {
+        for p in [
+            json!({"mode":"always","idleIntervalSec":30}),
+            json!({"mode":"adaptive","idleIntervalSec":121}),
+            json!({"mode":"fixed","idleIntervalSec":2}),
+            json!({"mode":"fixed"}),
+            json!({"mode":"normal","idleIntervalSec":3,"extra":true}),
+        ] {
+            assert!(serde_json::from_value::<PowerPolicy>(p).is_err());
+        }
+    }
+}

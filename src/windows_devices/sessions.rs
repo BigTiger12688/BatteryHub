@@ -122,6 +122,8 @@ pub(super) struct Feed {
     cancelled: AtomicBool,
     mail: Mutex<Mail>,
     source: &'static str,
+    energy_key: Option<String>,
+    attempted: AtomicBool,
 }
 impl Feed {
     fn new(revision: u64, policy: &Polling, source: &'static str) -> Self {
@@ -132,6 +134,15 @@ impl Feed {
             cancelled: AtomicBool::new(false),
             mail: Mutex::new(Mail::default()),
             source,
+            energy_key: None,
+            attempted: AtomicBool::new(false),
+        }
+    }
+    pub(super) fn query(&self) {
+        if let Some(k) = &self.energy_key
+            && !self.attempted.swap(true, Ordering::Relaxed)
+        {
+            crate::energy::observe(k, crate::energy::Event::Query);
         }
     }
     pub fn stopped(&self) -> bool {
@@ -170,6 +181,11 @@ impl Feed {
             return;
         }
         let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = &self.energy_key
+            && (m.published || !self.attempted.load(Ordering::Relaxed))
+        {
+            crate::energy::observe(key, crate::energy::Event::Passive);
+        }
         if let (Some((_, Reading::Split(previous))), Reading::Split(value)) =
             (&m.pending, &mut result)
         {
@@ -616,6 +632,9 @@ pub fn collect(
         let mut stream = Feed::new(revision, &slot.policy, source);
         // Always reserve half the workers for devices requiring one-shot reads.
         stream.listen &= listening < 4;
+        if let Key::Classic(id, _) | Key::Paired(id, _) = &target {
+            stream.energy_key = Some(format!("bt:{id}"));
+        }
         stream.status("waiting", None);
         let stream = Arc::new(stream);
         let worker = stream.clone();
@@ -623,6 +642,18 @@ pub fn collect(
             .name("battery-device".into())
             .spawn(move || {
                 let result = request.run(target, &worker);
+                if let Some(k) = &worker.energy_key
+                    && worker.attempted.load(Ordering::Relaxed)
+                    && !worker.stopped()
+                    && result.is_none()
+                    && !worker.published()
+                {
+                    crate::energy::observe(k, crate::energy::Event::Failed);
+                } else if worker.energy_key.is_none()
+                    && let Some(Reading::Whole(d)) = &result
+                {
+                    crate::energy::observe(&d.key, crate::energy::Event::Query);
+                }
                 (Instant::now(), result)
             });
         if let Ok(handle) = handle {

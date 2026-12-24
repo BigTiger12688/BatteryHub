@@ -539,7 +539,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
             })
     })?;
     if e.flow {
-        let mut d = super::flow::poll(api, info, &cfg.flows)?;
+        let mut d = super::meter::flow(info, || super::flow::poll(api, info, &cfg.flows))?;
         if let Some(model) = d
             .key
             .rsplit(':')
@@ -580,6 +580,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
         },
         |q, ms, accept| query(&d, q, ms, |r| accept(r).then(|| r.to_vec())),
     );
+    super::meter::result(info, 0, result.as_ref());
     if result.is_some() && e.usb_only {
         super::safety::detected(id.0, id.1)
     }

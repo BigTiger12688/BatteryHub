@@ -85,6 +85,7 @@ export function libraryDraft(
     }
   }
   return {
+    powerPolicy: file.powerPolicy,
     calibration: file.config.calibration || (file.source as {curve?:number[]})?.curve
       ? {curve:(file.source as {curve?:number[]})?.curve??undefined, ...file.config.calibration} : undefined,
     name: name.slice(0, 64),

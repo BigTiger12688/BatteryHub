@@ -143,7 +143,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
                 .is_some_and(|cfg| cfg.flows.iter().any(|v| v.address_matches(pid))))
 }
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option<Device> {
-    rog::poll(api, info, usage)
+    super::meter::flow(info, || rog::poll(api, info, usage))
 }
 #[cfg(test)]
 mod tests {

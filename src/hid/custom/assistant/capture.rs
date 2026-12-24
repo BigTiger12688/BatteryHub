@@ -896,6 +896,7 @@ pub(in crate::hid::custom) fn read_passive(
         {
             return Err(NO_SNAPSHOT.into());
         }
+        super::super::transaction::interrupt_fallback();
         input_event(api, info, desc, id, length, deadline)
     })
 }

@@ -220,6 +220,7 @@ pub(super) fn invalidate() {
         }
         watchers.clear();
     }
+    super::meter::retain(&BTreeSet::new());
     logitech::invalidate();
 }
 
@@ -307,6 +308,7 @@ fn start(
         && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
         && let Some(d) = decode(&r)
     {
+        super::meter::result(c, 0, Some(&d));
         watcher.sample.lock().ok()?.frame = Some(Frame::new(d))
     }
     let worker = watcher.clone();
@@ -325,12 +327,17 @@ fn start(
                 }
                 if let Some(value) = decode(&frame[..n])
                     && !value.replayed
-                    && let Ok(mut guard) = worker.sample.lock()
                     && !worker.stop.load(Ordering::Acquire)
-                    && guard.push(value)
                 {
-                    schedule(Instant::now());
-                    worker.changed.notify_all();
+                    if value.live() {
+                        crate::energy::observe(&value.key, crate::energy::Event::Passive);
+                    }
+                    if let Ok(mut guard) = worker.sample.lock()
+                        && guard.push(value)
+                    {
+                        schedule(Instant::now());
+                        worker.changed.notify_all();
+                    }
                 }
             }
             worker.stop.store(true, Ordering::Release);
@@ -381,6 +388,7 @@ pub(super) fn sync_receivers(api: &HidApi) {
         .filter(|c| !blocked(c))
         .map(super::identity::cache_key)
         .collect();
+    super::meter::retain(&present);
     if let Ok(mut watchers) = WATCHERS.lock() {
         watchers.retain(|path, w| {
             if !present.contains(path) {

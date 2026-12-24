@@ -175,10 +175,11 @@ fn notifications<T>(
             return None;
         }
         modified = change;
-        if stream.0.stopped()
-            || Instant::now() >= end
-            || wait(tx.WriteValueWithOptionAsync(&payload, mode).ok()?, end)? != Status::Success
-        {
+        if stream.0.stopped() || Instant::now() >= end {
+            return None;
+        }
+        stream.0.query();
+        if wait(tx.WriteValueWithOptionAsync(&payload, mode).ok()?, end)? != Status::Success {
             return None;
         }
         let mut buffer = Vec::new();

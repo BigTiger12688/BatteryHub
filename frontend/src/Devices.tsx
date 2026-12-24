@@ -3,6 +3,7 @@ import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
 import { useState } from "react"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
+import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
 import { motion } from "motion/react"
 import { Button, Card, Input, Modal, Switch } from "@heroui/react"
@@ -548,6 +549,7 @@ export function Details({
                     )}
                   </div>
                 ) : null}
+                <EnergyDetails energy={d.energy} />
                 {d.reception && <ReceptionInfo data={d.reception} kind={d.kind} />}
                 <div className="grid grid-cols-[1.65fr_1fr] gap-3">
                   <label className="field">

@@ -149,7 +149,8 @@ fn profile_schema() -> Value {
             "kind":{"type":"string","enum":KINDS},
             "icon":{"type":"string","enum":["mouse","keyboard","headset","microphone","speaker","gamepad","phone","laptop","tablet","battery"]},
             "intervalSec":{"type":"integer","minimum":3,"maximum":3600},
-            "source":source,"calibration":calibration_schema()
+            "source":source,"calibration":calibration_schema(),
+            "powerPolicy":crate::windows_devices::policy::power_schema()
         }
     })
 }

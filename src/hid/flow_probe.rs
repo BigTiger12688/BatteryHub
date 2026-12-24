@@ -23,6 +23,7 @@ impl Probe {
         let d = c.open_device(api).ok()?;
         let first = &flows[0];
         let read = |s: &Step| {
+            crate::hid::meter::active();
             d.send_feature_report(&s.request).ok()?;
             for _ in 0..s.reads? {
                 thread::sleep(Duration::from_millis(s.delay.into()));

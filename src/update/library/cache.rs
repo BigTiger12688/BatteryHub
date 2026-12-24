@@ -181,13 +181,19 @@ impl Cache {
     }
 
     pub(super) fn document(&self, dir: &Path) -> Option<Vec<u8>> {
+        self.read_document(dir, true)
+    }
+
+    pub(super) fn read_document(&self, dir: &Path, migrate: bool) -> Option<Vec<u8>> {
         let m = self.floor.as_ref()?;
         if let Ok(bytes) = m.reassemble(&m.folder(dir)) {
             return Some(bytes);
         }
         let bytes = self.legacy.as_deref()?;
         // A read-only profile must not lose a previously verified library.
-        let _ = self.store(dir, m, &self.proof, bytes);
+        if migrate {
+            let _ = self.store(dir, m, &self.proof, bytes);
+        }
         Some(bytes.to_vec())
     }
 

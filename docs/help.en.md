@@ -54,7 +54,13 @@ To adjust this behavior, search for AirPods in **Device library**, select **Edit
 
 **Poll less often when idle** is on by default in Settings. After five minutes without keyboard or pointer activity, BatteryHub spaces out active checks. Input resumes normal polling. Detected charging or low levels keep the corresponding checks at their normal rate. Some keyboards and mice can be identified individually. After about a minute of inactivity, BatteryHub pauses their extra requests. It still accepts incoming reports and never assumes a peripheral is asleep solely because it was idle.
 
-Scheduled receivers and custom rules have independent timers. If one device is charging, other idle devices can still be queried less often. Rules that only listen for Input reports keep their usual read interval.
+Scheduled receivers and custom rules have independent timers. If one device is charging, other idle devices can still be queried less often. Rules that only listen for Input events keep their usual read interval. A Windows request for an Input snapshot counts as an active query. If that request fails and the device sends a report, both operations count.
+
+Expand **Communication and power** in device details. If an extra query channel is available, its minimum interval or paused status appears separately from the scan interval. The last 24 hours count monitoring operations that can be attributed to the device. A handshake with several packets counts as one query. A receiver reporting an offline peripheral is a valid reply. A possible wake means a sleeping device returned a fresh reading shortly after a query. Moving a mouse can produce the same result.
+
+Edit a library or personal rule to choose adaptive, fixed or normal polling. Adaptive mode extends the idle interval further only while readings stay stable and independent reports keep arriving. Shared scans honor the shortest required interval. Custom rules that maintain a session keep their usual timing.
+
+Discharge rates use continuous single-battery percentages over the last 30 days. Each mode needs at least six hours of qualifying intervals and a drop of three percentage points. Compare similar workloads. Statistics stay local. Turning history off clears saved communication statistics.
 
 If a device only replies to queries, you may have to wait until the next check to see a new charging state or low battery. Use **Refresh** on the dashboard for an immediate check.
 

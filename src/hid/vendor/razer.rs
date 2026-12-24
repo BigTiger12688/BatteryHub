@@ -387,7 +387,17 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                     .or_else(|| p.names.get(&format!("{target:04X}")).cloned())
                     .unwrap_or_else(|| format!("{} ({target:04X})", s.name));
                 let device = p.device(target, &s.kind, name, &p.child_via);
-                if let Some(out) = q.sample(&d, s.transaction, device, active)
+                // A directory record for an inactive child does not itself
+                // cause a battery query on that child.
+                if active {
+                    crate::energy::observe(&device.key, crate::energy::Event::Query);
+                }
+                let key = device.key.clone();
+                let result = q.sample(&d, s.transaction, device, active);
+                if active && result.is_none() {
+                    crate::energy::observe(&key, crate::energy::Event::Failed);
+                }
+                if let Some(out) = result
                     && tx.send(out.with_hid(info)).is_err()
                 {
                     return;
@@ -406,12 +416,22 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             .as_ref()
             .and_then(|s| u16::from_str_radix(s, 16).ok())
             .unwrap_or(pid);
+        let mut replied = false;
         let Some(direct) = cfg.transactions.iter().find_map(|&t| {
-            q.sample(&d, t, p.device(id, &p.kind, name.into(), &p.via), true)
-                .filter(|v| v.connected)
+            let out = q.sample(&d, t, p.device(id, &p.kind, name.into(), &p.via), true)?;
+            replied = true;
+            out.connected.then_some(out)
         }) else {
+            if !cfg.transactions.is_empty() {
+                let key = p.device(id, &p.kind, name.into(), &p.via).key;
+                crate::energy::observe(&key, crate::energy::Event::Query);
+                if !replied {
+                    crate::energy::observe(&key, crate::energy::Event::Failed);
+                }
+            }
             continue;
         };
+        crate::energy::observe(&direct.key, crate::energy::Event::Query);
         seen.insert(pair);
         if tx.send(direct.with_hid(info)).is_err() {
             return;
@@ -433,6 +453,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 };
                 if out.connected {
                     out.key.push_str(&format!(":{t:02x}"));
+                    crate::energy::observe(&out.key, crate::energy::Event::Query);
                     if tx.send(out.with_hid(info)).is_err() {
                         return;
                     }

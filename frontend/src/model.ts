@@ -113,7 +113,27 @@ export type Reception = {
     statusSource?: string
   }[]
 }
+export type Energy = {
+  active: number
+  passive: number
+  cached: number
+  failed: number
+  skipped: number
+  wakeRisk: number
+  lastQuery: number | null
+  intervalSec: number | null
+  supplementalMs?: number | null
+  supplementalPaused?: boolean
+  conserving: boolean
+  comparison: {
+    normalHours: number
+    idleHours: number
+    normalRate: number | null
+    idleRate: number | null
+  }
+}
 export type Device = {
+  energy?: Energy | null
   reception?: Reception
   forecast?: Forecast
   key: string

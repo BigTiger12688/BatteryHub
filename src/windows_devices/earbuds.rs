@@ -384,6 +384,7 @@ pub(super) fn updates() -> BTreeMap<String, Group> {
         if !cache.should_send(id, at, parts.value) {
             continue;
         }
+        crate::energy::broadcast(&format!("bt:{id}"), at);
         changed.push((id.clone(), (at, parts.value)));
         let mut group = g.clone();
         group.parts = Some(parts);
@@ -464,6 +465,7 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
             && let Some(parts) = group.parts
             && let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max()
         {
+            crate::energy::broadcast(&format!("bt:{id}"), at);
             cache.delivered.insert(id.clone(), (at, parts.value));
         }
     }

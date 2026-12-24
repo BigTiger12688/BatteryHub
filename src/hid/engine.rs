@@ -113,6 +113,12 @@ pub(super) struct Pairing {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Adapter {
+    #[serde(
+        default,
+        rename = "powerPolicy",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub power_policy: Option<crate::energy::PowerPolicy>,
     #[serde(default)]
     pub templates: Protocols,
     pub id: String,
@@ -126,6 +132,7 @@ pub(super) struct Adapter {
 }
 #[derive(Default, Clone)]
 pub(super) struct Snapshot {
+    pub power_policies: BTreeMap<String, crate::energy::PowerPolicy>,
     pub adapters: BTreeMap<String, Adapter>,
     pub configs: BTreeMap<String, Config>,
     pub discovery: Vec<String>,
@@ -137,6 +144,11 @@ pub(super) struct Snapshot {
     pub per_device: BTreeMap<String, Protocols>,
 }
 impl Snapshot {
+    pub fn register_policy(&mut self, id: &str, policy: Option<crate::energy::PowerPolicy>) {
+        if let Some(value) = policy {
+            self.power_policies.insert(id.to_owned(), value);
+        }
+    }
     pub fn register(&mut self, id: &str, templates: Protocols) {
         for (name, wire) in &templates {
             self.protocols
@@ -253,6 +265,19 @@ pub(super) static BASE: LazyLock<Arc<Snapshot>> = LazyLock::new(|| {
     let doc: serde_json::Value = serde_json::from_slice(crate::library_files::bundled()).unwrap();
     let mut s = Snapshot::default();
     for row in doc["rules"].as_array().unwrap() {
+        if let Some(policy) = row.get("powerPolicy") {
+            let id = row["id"].as_str().or(row["product"].as_str()).unwrap();
+            s.register_policy(
+                id,
+                serde_json::from_value(policy.clone()).expect("power policy"),
+            );
+        } else if let Some(policy) = row.pointer("/profile/powerPolicy") {
+            let id = format!("official-{}", row["id"].as_str().unwrap());
+            s.register_policy(
+                &id,
+                serde_json::from_value(policy.clone()).expect("power policy"),
+            );
+        }
         if let Some(w) = row.get("templates") {
             let id = row["id"].as_str().or(row["product"].as_str()).unwrap();
             s.register(id, serde_json::from_value(w.clone()).unwrap());

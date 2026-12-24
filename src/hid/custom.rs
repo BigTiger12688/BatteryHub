@@ -1,6 +1,7 @@
 //! Custom USB profiles. Discovery reads descriptors only. Complete vendor reports require a scoped capture binding.
 use super::profile_policy;
 use super::{Device, DeviceInfo, HidApi, endpoints, matched, product, safety::blocked};
+use crate::energy::PowerPolicy;
 use crate::idle::QueryPlan;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -52,6 +53,8 @@ struct Profile {
     icon: Option<crate::DeviceIcon>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     calibration: Option<crate::battery::options::Options>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    power_policy: Option<PowerPolicy>,
     interval_sec: u32,
     source: Source,
 }
@@ -140,15 +143,42 @@ impl Profile {
         }
     }
 
+    fn scheduled_read(&self, id: &str) -> bool {
+        matches!(self.source, Source::Feature(_))
+            || self.layout().active_reads()
+            || crate::energy::uses_input_snapshot(&format!("custom:{id}"))
+    }
     fn cadence(&self, id: &str, plan: &QueryPlan) -> Duration {
         let normal = Duration::from_secs(self.interval_sec.into());
-        if matches!(self.source, Source::Feature(_)) || self.layout().active_reads() {
-            plan.interval(&format!("custom:{id}"), normal)
+        if self.scheduled_read(id) {
+            // Extending a stateful session beyond its keep-alive would
+            // force another initialization. Retain its negotiated cadence.
+            if self.layout().session_polls().is_some() {
+                return normal;
+            }
+            let policy = if id.starts_with("official-") {
+                native::power_policy(id).or(self.power_policy)
+            } else {
+                self.power_policy
+            };
+            plan.for_policy(&format!("custom:{id}"), normal, policy.unwrap_or_default())
         } else {
             normal
         }
     }
 
+    fn due(&self, id: &str, plan: &QueryPlan, elapsed: Duration) -> bool {
+        let base = Duration::from_secs(self.interval_sec.into());
+        let interval = self.cadence(id, plan);
+        if self.scheduled_read(id) {
+            let key = format!("custom:{id}");
+            crate::energy::cadence(&key, base, interval);
+            if elapsed >= base && elapsed < interval {
+                crate::energy::deferred(&key, base);
+            }
+        }
+        elapsed >= interval
+    }
     fn ids(&self) -> (u16, u16) {
         let f = self.layout();
         (f.vid, f.pid)
@@ -229,6 +259,10 @@ impl Profile {
             return Err("候选结果已变化，请重新核对。".into());
         }
         let mut next = self.clone();
+        if let Some(policy) = data.get("powerPolicy") {
+            next.power_policy =
+                serde_json::from_value(policy.clone()).map_err(|_| "配置格式错误")?;
+        }
         if let Some(opt) = data.get("calibration") {
             next.calibration = serde_json::from_value(opt.clone()).map_err(|_| "配置格式错误")?;
         }
@@ -436,17 +470,70 @@ fn with_state<T>(f: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
     f(guard.as_mut().ok_or("无法访问自定义设备配置")?)
 }
 
-static OWNED: std::sync::RwLock<Option<BTreeSet<Product>>> = std::sync::RwLock::new(None);
+#[derive(Default)]
+struct Overrides {
+    owned: BTreeSet<Product>,
+    personal: BTreeMap<String, PowerPolicy>,
+    shared: BTreeMap<Product, String>,
+}
+impl Overrides {
+    fn from_records(records: &[Record]) -> Self {
+        let mut index = Self::default();
+        for r in records.iter().filter(|r| r.enabled) {
+            let p = &r.profile;
+            let policy = p.power_policy.unwrap_or_default();
+            if p.layout().library_rule.is_some() {
+                index.owned.insert(p.ids());
+            }
+            if p.layout().shared_input().is_some() {
+                index.shared.insert(p.ids(), r.id.clone());
+            }
+            index.personal.insert(r.id.clone(), policy);
+        }
+        index
+    }
+    fn personal_id<'a>(&'a self, d: &'a Device) -> Option<&'a str> {
+        if let Some(id) = d.key.strip_prefix("custom:") {
+            return self.personal.contains_key(id).then_some(id);
+        }
+        if d.library_id.is_none() && d.usb_id.is_some() && super::scheduled::scheduled_key(&d.key) {
+            return self.shared.get(&d.usb_id?).map(String::as_str);
+        }
+        None
+    }
+    fn policy(&self, d: &Device) -> Option<PowerPolicy> {
+        self.personal.get(self.personal_id(d)?).copied()
+    }
+}
+static OWNED: std::sync::RwLock<Option<Overrides>> = std::sync::RwLock::new(None);
 
 fn publish_overrides(records: &[Record]) {
     native::invalidate();
-    *OWNED.write().unwrap_or_else(|e| e.into_inner()) = Some(
-        records
-            .iter()
-            .filter(|r| r.enabled && r.profile.layout().library_rule.is_some())
-            .map(|r| r.profile.ids())
-            .collect(),
-    );
+    let index = Overrides::from_records(records);
+    *OWNED.write().unwrap_or_else(|e| e.into_inner()) = Some(index);
+}
+
+/// Return the public rule selector used by monitorPolicy, never an HID path.
+pub(crate) fn power_rule(d: &Device) -> Option<String> {
+    if let Ok(index) = OWNED.read()
+        && let Some(id) = index.as_ref().and_then(|i| i.personal_id(d))
+    {
+        return Some(format!("custom:{id}"));
+    }
+    native::rule_id(d).map(str::to_owned)
+}
+
+/// A scheduled receiver keeps its hardware key even when a personal decoder
+/// owns it. Never apply that decoder's policy to another endpoint sharing IDs.
+pub fn power_policy(d: &Device) -> PowerPolicy {
+    if let Ok(index) = OWNED.read()
+        && let Some(policy) = index.as_ref().and_then(|i| i.policy(d))
+    {
+        return policy;
+    }
+    native::rule_id(d)
+        .and_then(native::power_policy)
+        .unwrap_or_default()
 }
 // This index is kept separate from STATE: polling a USB interface must never
 // acquire the profile store lock while a transaction is in progress.
@@ -454,7 +541,13 @@ pub(super) fn replaced(pair: Product) -> bool {
     if SAMPLING.lock().is_ok_and(|s| *s == Some(pair)) {
         return true;
     }
-    let selected = || OWNED.read().ok()?.as_ref().map(|ids| ids.contains(&pair));
+    let selected = || {
+        OWNED
+            .read()
+            .ok()?
+            .as_ref()
+            .map(|index| index.owned.contains(&pair))
+    };
     if let Some(active) = selected() {
         return active;
     }
@@ -709,6 +802,37 @@ impl State {
     }
 }
 
+// MCP is a separate, often long-lived process. Inspect the latest committed
+// personal rules, not the first in-process cache or unsaved desktop drafts.
+fn personal_policy(r: &Record) -> Value {
+    let (vid, pid) = r.profile.ids();
+    json!({"rule":format!("custom:{}",r.id),"product":format!("{vid:04X}:{pid:04X}"),
+        "intervalSec":r.profile.interval_sec,"enabled":r.enabled,"powerPolicy":r.profile.power_policy.unwrap_or_default()})
+}
+pub(crate) fn personal_policies() -> Result<Value> {
+    Ok(Value::Array(
+        load()?.records.iter().map(personal_policy).collect(),
+    ))
+}
+pub(crate) fn personal_policy_preview(
+    id: &str,
+    policy: Option<Value>,
+    mut result: Value,
+) -> Result<Value> {
+    let saved = load()?;
+    let r = saved.lookup(id)?;
+    result["current"] = personal_policy(r);
+    if let Some(policy) = policy {
+        let mut next = r.profile.clone();
+        next.power_policy = Some(serde_json::from_value(policy).map_err(|e| e.to_string())?);
+        let exported = portable_profile(&json!({"profile":next}))?;
+        result["identical"] = json!(next == r.profile);
+        result["filename"] = exported["filename"].clone();
+        result["json"] = exported["json"].clone();
+    }
+    Ok(result)
+}
+
 /// Build one portable file and verify it through the same parser as file import.
 /// No record, trial, log, task token or HID path is part of this format.
 pub fn portable_profile(data: &Value) -> Result<Value> {
@@ -954,6 +1078,7 @@ impl Descriptor {
         }
         let mut r = vec![0; usize::from(len)];
         r[0] = report_id;
+        transaction::snapshot_request(input);
         // SAFETY: the report ID and byte length match capabilities from this
         // very handle. Neither of these Win32 calls sends an output payload.
         if !unsafe {
@@ -1257,7 +1382,8 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
                     && r.profile.layout().shared_input().is_none()
                     && (force
                         || s.cache.get(&r.id).is_none_or(|(t, _)| {
-                            started.saturating_duration_since(*t) >= r.profile.cadence(&r.id, plan)
+                            r.profile
+                                .due(&r.id, plan, started.saturating_duration_since(*t))
                         }))
             })
             .map(|r| (s.cache.get(&r.id).map(|v| v.0), r.clone()))
@@ -1274,7 +1400,8 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let d = read_one(api, &r, deadline, true).unwrap_or_else(|_| r.offline());
+                let d = transaction::measured(&r.id, || read_one(api, &r, deadline, true))
+                    .unwrap_or_else(|_| r.offline());
                 with_state(|s| {
                     if s.records.contains(&r) && Instant::now() < deadline {
                         s.cache.insert(r.id, (started, d));
@@ -1419,6 +1546,10 @@ mod tests {
         assert_eq!(p.cadence("charging", &plan).as_secs(), 5);
         p.source = Source::Input(p.layout().clone());
         assert_eq!(p.cadence("idle", &plan).as_secs(), 5);
+        crate::energy::input_snapshot("custom:snapshot-test", true);
+        assert_eq!(p.cadence("snapshot-test", &plan).as_secs(), 30);
+        crate::energy::input_snapshot("custom:snapshot-test", false);
+        assert_eq!(p.cadence("snapshot-test", &plan).as_secs(), 5);
         if let Source::Input(layout) = &mut p.source {
             layout.query =
                 Some(serde_json::from_value(json!({"type":"output","bytes":[1,0,0,0]})).unwrap());
@@ -1492,12 +1623,19 @@ mod tests {
             ("parts", json!(["A"])),
             ("intervalSec", json!(2)),
             ("intervalSec", json!(3601)),
+            ("powerPolicy", json!({"mode":"forever","idleIntervalSec":3})),
+            ("powerPolicy", json!({"mode":"fixed","idleIntervalSec":2})),
+            (
+                "powerPolicy",
+                json!({"mode":"adaptive","idleIntervalSec":121}),
+            ),
             ("icon", json!("unknown")),
         ] {
             let mut bad = data.clone();
             bad[key] = invalid;
             assert!(state.replace("personalize", &bad).is_err());
         }
+        data["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":76});
         data["source"] = json!({"query":{"bytes":[255,1]}});
         let rows = state.apply("personalize", &data, |_| Ok(())).unwrap();
         assert_eq!(rows[0]["id"], id);
@@ -1506,6 +1644,24 @@ mod tests {
         assert_eq!(after["name"], "Studio");
         assert_eq!(after["kind"], original["kind"]);
         assert_eq!(after["intervalSec"], 17);
+        assert_eq!(after["powerPolicy"], data["powerPolicy"]);
+        let index = Overrides::from_records(&state.records);
+        let mut hardware = state.records[0].offline();
+        assert_eq!(index.policy(&hardware).unwrap().idle_interval_sec, 76);
+        hardware.usb_id = hardware.input_id;
+        hardware.key = format!(
+            "{}-test",
+            state.records[0]
+                .profile
+                .layout()
+                .shared_input()
+                .unwrap()
+                .spec
+                .identity
+        );
+        assert_eq!(index.policy(&hardware).unwrap().idle_interval_sec, 76);
+        hardware.library_id = Some("factory".into());
+        assert!(index.policy(&hardware).is_none());
         assert_eq!(after["source"]["query"], original["source"]["query"]);
         assert_eq!(after["source"]["batteries"][1]["name"], "Guest");
         assert_eq!(after["source"]["batteries"][0]["role"], "microphone");

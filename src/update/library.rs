@@ -168,8 +168,22 @@ static WRITER: Mutex<()> = Mutex::new(());
 
 /// Load the built-in catalog or a newer authenticated cached copy, offline.
 pub fn load() -> Result<Status, String> {
+    load_catalog(true)
+}
+
+/// A long-lived MCP process sees newly signed rules without triggering an
+/// update, migrating cache files, or reloading thousands of unchanged rules.
+pub(crate) fn assistant_snapshot() -> Result<Status, String> {
+    load_catalog(false)
+}
+
+fn load_catalog(migrate: bool) -> Result<Status, String> {
     let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
-    let base = document(bundled())?;
+    let base = if migrate {
+        document(bundled())?
+    } else {
+        status()
+    };
     let Some(key) = key() else {
         return Ok(base);
     };
@@ -182,7 +196,7 @@ pub fn load() -> Result<Status, String> {
         return Ok(status());
     }
     m.ensure_current(None, status().version)?;
-    let Some(bytes) = cache.document(&dir) else {
+    let Some(bytes) = cache.read_document(&dir, migrate) else {
         if let Some(data) =
             cache::previous_data(&dir, &key, base.version.max(status().version), m.version)
         {
@@ -622,6 +636,12 @@ mod tests {
         )
         .unwrap();
         let c = Cache::read(&dir, &key).unwrap();
+        assert_eq!(
+            c.read_document(&dir, false).as_deref(),
+            Some(TEST_DOC.as_slice())
+        );
+        assert!(dir.join("library.mirror").exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         assert_eq!(c.document(&dir).as_deref(), Some(TEST_DOC.as_slice()));
         assert!(!dir.join("library.mirror").exists());
         assert_eq!(

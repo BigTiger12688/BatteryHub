@@ -1,5 +1,6 @@
 import { RuleDialog, type NativeRule } from "./RuleDialog"
 import { LibraryEndpoint } from "./LibraryEndpoint"
+import { PowerEditor } from "./Energy"
 import {CalibrationEditor, SensorFields} from "./Calibration"
 import { IconPicker } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
@@ -156,6 +157,7 @@ function example(type: Mode): Profile {
 function fields(p?: Profile) {
   const s = p && !p.source.batteries ? p.source : undefined
   return {
+    powerPolicy: p?.powerPolicy,
     calibration:p?.calibration, voltage:s?.voltage, low:s?.low, full:s?.full,
     batteries: p?.source.batteries ? editParts(p.source.batteries) : undefined,
     connection: p?.source.connection,
@@ -202,6 +204,7 @@ function build(report: Report, d: Draft): Profile {
     ...(d.connection ? { connection: d.connection } : {}),
   }
   return {
+    powerPolicy: d.powerPolicy,
     calibration:d.calibration,
     name: d.name.trim(),
     kind: d.kind,
@@ -1063,6 +1066,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
                                 name: draft.name,
                                 kind: draft.kind,
                                 interval: draft.interval,
+                                powerPolicy: draft.powerPolicy,
                               })
                               setPacket("")
                             }
@@ -1241,6 +1245,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
                 <p className={caption}>{sends ? queryHint() : t("测试读数与实际电量一致后，再启用自动读取。")}</p>
               </div>
             </div>
+            <PowerEditor value={draft.powerPolicy} change={powerPolicy => change({ powerPolicy })} disabled={busy} />
             <div className={columns}>
               <SelectField
                 value={draft.connection ?? "usb"}

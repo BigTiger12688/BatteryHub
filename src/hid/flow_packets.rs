@@ -80,6 +80,7 @@ impl Link<'_> {
         let p = s.packets.as_ref()?;
         self.seq = self.seq % 127 + 1;
         let bytes = p.build(q, self.seq)?;
+        crate::hid::meter::active();
         let Some([id, offset, ok, busy]) = p.ack else {
             return self.dev.write(&bytes).ok().map(|_| ());
         };

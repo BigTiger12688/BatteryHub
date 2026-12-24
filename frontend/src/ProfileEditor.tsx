@@ -3,7 +3,8 @@ import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { Battery, Laptop, MonitorSmartphone, Pencil, SlidersHorizontal } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { deviceKinds } from "./PartsPicker"
-import { type Profile } from "./multiProfile"
+import { type PowerPolicy, type Profile } from "./multiProfile"
+import { PowerEditor } from "./Energy"
 
 function icons() {
   return [
@@ -40,7 +41,7 @@ export function IconPicker({ value, kind, change, disabled }: {
 }
 
 import {CalibrationEditor, type Calibration} from "./Calibration"
-type Settings = { calibration: Calibration|null; original: Profile; name: string; icon: string | null; intervalSec: number; parts: string[] }
+type Settings = { powerPolicy?: PowerPolicy; calibration: Calibration|null; original: Profile; name: string; icon: string | null; intervalSec: number; parts: string[] }
 type Props = {
   profile: Profile; disabled: boolean
   onSave: (settings: Settings) => Promise<void>
@@ -61,6 +62,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
   const src = profile.source
   const hex = (n: number, width = 4) => n.toString(16).toUpperCase().padStart(width, "0")
   const [name, rename] = useState(profile.name)
+  const [powerPolicy, setPowerPolicy] = useState(profile.powerPolicy)
   const [calibration,setCalibration]=useState(profile.calibration)
   const [icon, choose] = useState(profile.icon)
   const [interval, setInterval] = useState(String(profile.intervalSec))
@@ -72,13 +74,14 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
     new Set(trimmed.map(p => p.toLowerCase())).size !== parts.length
   const invalidInterval = !/^\d{1,4}$/.test(interval) || +interval < 3 || +interval > 3600
   const invalidName = !name.trim() || Array.from(name.trim()).length > 64
-  const dirty = JSON.stringify(calibration)!==JSON.stringify(profile.calibration) || name !== profile.name || icon !== profile.icon || +interval !== profile.intervalSec ||
+  const dirty = powerPolicy?.mode !== profile.powerPolicy?.mode || powerPolicy?.idleIntervalSec !== profile.powerPolicy?.idleIntervalSec ||
+    JSON.stringify(calibration)!==JSON.stringify(profile.calibration) || name !== profile.name || icon !== profile.icon || +interval !== profile.intervalSec ||
     parts.some((p,i) => p !== profile.source.batteries?.[i].name)
   async function save() {
     if (busy || disabled || invalidName || invalidInterval || invalidParts) return
     setBusy(true)
     try {
-      await onSave({ original: profile, calibration:calibration??null, name: name.trim(), icon: icon ?? null, intervalSec: +interval, parts: trimmed })
+      await onSave({ original: profile, powerPolicy, calibration:calibration??null, name: name.trim(), icon: icon ?? null, intervalSec: +interval, parts: trimmed })
       close()
     } catch (e) {
       show(localizeMessage(e))
@@ -111,6 +114,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
             <Label>{t("读取间隔（秒）")}</Label><Input inputMode="numeric" />
           </TextField>
           <p className="text-xs leading-5 text-muted">{t("范围为 3 至 3600 秒。间隔越长，唤醒设备的次数越少。")}</p>
+          <PowerEditor value={powerPolicy} change={setPowerPolicy} disabled={busy || disabled} />
           {(invalidName || invalidParts || invalidInterval || error) && <p role="alert" className="text-sm">
             {invalidName ? t("请填写设备名称")+" (1–64)" : invalidParts ? t("部件名称需为 1 至 24 个字符，不能含控制字符或重复") :
               invalidInterval ? t("读取间隔须为 3 至 3600 秒。") : error}

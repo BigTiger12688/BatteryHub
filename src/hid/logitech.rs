@@ -603,6 +603,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 .battery(slot, pair, register, &cfg.flows, &mut d)
                 .is_none()
             {
+                super::meter::result(info, slot, None);
                 continue;
             }
             if !register {
@@ -614,6 +615,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                     retry.remove(&key);
                 }
             }
+            super::meter::result(info, slot, Some(&d));
             if tx.send(d.with_hid(info)).is_err() {
                 return;
             }

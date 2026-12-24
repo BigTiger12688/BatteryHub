@@ -69,7 +69,11 @@ pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<&'sta
 }
 fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
     let config = super::engine::config(&format!("auto:{family}"));
-    let d = super::flow::poll(api, c, &config.flows)?;
+    let d = super::meter::flow(c, || {
+        let mut d = super::flow::poll(api, c, &config.flows)?;
+        d.key = format!("auto:{family}:{:04X}:{:04X}", c.vendor_id(), c.product_id());
+        Some(d)
+    })?;
     Reading::new(u8::try_from(d.percent).ok()?, d.charging)
 }
 

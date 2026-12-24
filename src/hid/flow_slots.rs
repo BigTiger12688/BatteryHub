@@ -241,9 +241,12 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 if t.scan.is_some() {
                     d = d.with_child(info, slot, child.into());
                 }
+                crate::hid::meter::result(info, slot, Some(&d));
                 if tx.send(d).is_err() {
                     return;
                 }
+            } else {
+                crate::hid::meter::result(info, slot, None);
             }
         }
     }

@@ -262,3 +262,103 @@ fn local_session_policy_exports_validated_rules_and_rejects_transport_changes() 
         );
     }
 }
+
+#[test]
+fn communication_policy_previews_are_scoped_and_never_probe() {
+    let call = |id, rule: &str, patch: Value| {
+        json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"monitorPolicy","arguments":{"task":"local:system","diagnostics":true,"rule":rule,"patch":patch}}})
+    };
+    let policy = json!({"mode":"fixed","idleIntervalSec":43});
+    let replies = messages(&[
+        call(1, "3434:D030", json!({"powerPolicy":policy})),
+        call(2, "galaxy", json!({"listen":true,"powerPolicy":policy})),
+        call(3, "3434:D030", json!({"listen":true})),
+        call(
+            4,
+            "3434:D030",
+            json!({"powerPolicy":{"mode":"fixed","idleIntervalSec":121}}),
+        ),
+        call(
+            5,
+            "galaxy",
+            json!({"powerPolicy":{"mode":"fixed","idleIntervalSec":0}}),
+        ),
+        call(
+            6,
+            "galaxy",
+            json!({"powerPolicy":{"mode":"fixed","idleIntervalSec":43,"query":[1]}}),
+        ),
+        call(7, "custom:../unknown", json!({"powerPolicy":policy})),
+    ]);
+    for (i, r) in replies.iter().enumerate() {
+        let answer = &r["result"];
+        assert_eq!(answer["isError"], i >= 2, "{answer}");
+        if i >= 2 {
+            continue;
+        }
+        let value: Value =
+            serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(value["hardwareRead"], false);
+        assert_eq!(value["applied"], false);
+        assert_eq!(value["diagnostics"]["windowHours"], 24);
+        let file: Value = serde_json::from_str(value["json"].as_str().unwrap()).unwrap();
+        assert_eq!(file["powerPolicy"], policy);
+        assert_eq!(file["id"], value["current"]["rule"]);
+    }
+}
+
+#[test]
+fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
+    let tmp = std::env::temp_dir().join(format!("batteryhub-assist-policy-{}", std::process::id()));
+    std::fs::create_dir(&tmp).unwrap();
+    let store = tmp.join("BatteryHub-Rust");
+    std::fs::create_dir(&store).unwrap();
+    let input: Value =
+        serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
+    let original = json!([{"profile":input,"id":"abc123","enabled":false}]).to_string();
+    let path = store.join("profiles.json");
+    std::fs::write(&path, &original).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
+        .args([
+            "assist",
+            "monitorPolicy",
+            "local:system",
+            "--stdin",
+            "--json",
+        ])
+        .env("LOCALAPPDATA", &tmp)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let policy = json!({"mode":"normal","idleIntervalSec":39});
+    let request = json!({"rule":"custom:abc123","patch":{"powerPolicy":policy}});
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let after = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&store).unwrap();
+    std::fs::remove_dir(&tmp).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(after, original);
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["applied"], false);
+    assert_eq!(reply["hardwareRead"], false);
+    assert_eq!(reply["current"]["enabled"], false);
+    let preview: Value = serde_json::from_str(reply["json"].as_str().unwrap()).unwrap();
+    assert_eq!(preview["powerPolicy"], policy);
+    let decode =
+        |v: Value| batteryhub::hid::custom::command("validate", json!({"profile":v})).unwrap();
+    assert_eq!(decode(preview)["source"], decode(input)["source"]);
+}

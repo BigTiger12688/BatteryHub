@@ -153,18 +153,32 @@ fn personal_profile_roundtrip() {
         let mut r = export(id);
         r["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         r["config"]["graceSec"] = json!(77);
+        r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73});
         let update = json!({"rule":id,"file":r});
         command("rulePreview", update.clone()).unwrap();
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
         command("ruleEdit", update).unwrap();
     } else {
         assert_eq!(export(id)["config"]["graceSec"], 77);
+        assert_eq!(export(id)["powerPolicy"]["idleIntervalSec"], 73);
+        let reader = batteryhub::Device {
+            library_id: Some(id.into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            batteryhub::hid::custom::power_policy(&reader).idle_interval_sec,
+            73
+        );
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 5);
         assert_eq!(
             export("3434:D031")["templates"]["QMK"]["frames"][0]["percent"],
             1
         );
         command("ruleReset", json!({"rule":id})).unwrap();
+        assert_eq!(
+            batteryhub::hid::custom::power_policy(&reader),
+            Default::default()
+        );
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
     }
     // Simulate another user sharing a modified factory snapshot. No HID I/O.

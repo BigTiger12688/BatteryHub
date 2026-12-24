@@ -60,7 +60,8 @@ export type PartDraft = Part<string> & { suspendedStatus?: Part<string>["status"
 type Source = Report & Reply & { reports?: Reply[]; connection?: "usb" | "2.4g" }
 export type MultiLayout = Source & { batteries: Part<number>[] }
 export type Layout = Source & Level<number> & { full?:Signal; batteries?: undefined }
-export type Profile = { calibration?:Calibration; name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
+export type PowerPolicy = { mode: "adaptive" | "fixed" | "normal"; idleIntervalSec: number }
+export type Profile = { powerPolicy?: PowerPolicy; calibration?:Calibration; name: string; kind: string; icon?: string; intervalSec: number; source: Layout | MultiLayout }
 
 // Only bundled fixtures enter here. All external files use the Rust import validator.
 export function exampleProfile(data: unknown): Profile {

@@ -182,7 +182,17 @@ impl ReceiverSchedule {
             for info in receivers {
                 let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
                 present.insert(key.clone());
+                let effective = plan.interval(&key, interval);
+                crate::energy::cadence(&key, interval, effective);
                 if guard.is_err() || !self.due(&key, start, interval, plan, force) {
+                    if guard.is_ok()
+                        && self
+                            .attempts
+                            .get(&key)
+                            .is_some_and(|(at, _)| start.saturating_duration_since(*at) >= interval)
+                    {
+                        crate::energy::deferred(&key, interval);
+                    }
                     out.push(Device {
                         key,
                         replayed: true,
@@ -197,20 +207,24 @@ impl ReceiverSchedule {
                 let Ok(device) = info.open_device(&api) else {
                     continue;
                 };
-                if !ignored(vid, pid)
-                    && let Some(reading) = query(&device, request, timeout, |r| match &custom {
-                        Some(rule) => rule.decode(r, &key).map(|mut d| {
-                            input.detail(r, &mut d);
-                            d
-                        }),
-                        None => input.decode(r, &key),
-                    })
-                {
+                if ignored(vid, pid) {
+                    continue;
+                }
+                crate::energy::observe(&key, crate::energy::Event::Query);
+                if let Some(reading) = query(&device, request, timeout, |r| match &custom {
+                    Some(rule) => rule.decode(r, &key).map(|mut d| {
+                        input.detail(r, &mut d);
+                        d
+                    }),
+                    None => input.decode(r, &key),
+                }) {
                     out.push(
                         input
                             .attach(reading, custom.is_some())
                             .with_hid_identity(info),
                     );
+                } else {
+                    crate::energy::observe(&key, crate::energy::Event::Failed);
                 }
             }
         }
@@ -289,7 +303,16 @@ mod tests {
                 .is_some_and(|(t, _)| *t >= deadline)
         );
         assert!(due.iter().any(|d| d.key == *key && !d.replayed));
-        println!("fresh receiver response after {:?}", first_at.elapsed());
+        let summary =
+            crate::energy::report(key).expect("missing receiver communication statistics");
+        assert_eq!(summary["active"], 2);
+        assert_eq!(summary["failed"], 0);
+        assert_eq!(summary["intervalSec"], 30);
+        println!(
+            "fresh receiver response after {:?}, stats {}",
+            first_at.elapsed(),
+            summary
+        );
     }
     const VID: u16 = 0x3547;
     const RX: u16 = 0x0411;

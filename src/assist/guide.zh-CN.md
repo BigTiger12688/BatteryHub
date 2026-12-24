@@ -52,3 +52,7 @@ validate 后优先用 replay，传 profile 和 observed="capture"（被动采样
 没有独立充满或低电信号时，查看 adaptive.bands。raw 和 curve 分别统计每下降一个百分点的秒数和后续预测误差。tests 是预先固定修正后在后续区间上的回测次数。rawMae、curveMae、adjustedMae 仅以区间耗时为参照，不能证明实际容量。plateau 和 tail 是线索，禁止写入 full、low 或 lowAt。先检查 state 和 suggestedSettings。校准选项 validationRuns 为 3–12 次，maxCorrection 为 0–3 个百分点，0 仅观察局部修正，learnEndpoints 控制端点学习。用带 time 和 event 的帧代替 hex 可模拟 sleep 或 offline。对照同一批帧，保留未知字段，不得把个人学习记录写入共享配置。
 
 Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule 列出支持的规则和桥接接口数量；传 rule 查看生效的个人或设备库策略。用 patch（listen、interval、retry、expiry、freshnessSec、clearOnFailure）生成已校验的导入文件，不自动启用。probe:true 仅按已安装规则试读一次，不执行预览。避免重复试读，尤其是监测中。按部件核对采集时间和充电状态来源。桥接缺失和 BLE 档位不能归因于校准错误。
+
+先用 monitorPolicy，task=local:system，diagnostics=true 查看本机通信统计。按 diagnostics.devices[].rule 对照设备库 ID（如 VID:PID）或个人规则 custom:<id>。硬件 ID 共用时核对具体规则。统计按操作分类，不代表数据包数量或实际耗电。wakeRisk 表示向静默设备查询后短时间内收到新读数，也可能是用户活动造成的。仅在使用条件相近时对照 normalRate 和 idleRate（每小时下降的百分点），null 表示证据不足。不要据此断言节省了多少电或反复试读。 intervalSec 是计划扫描间隔，supplementalMs 是额外查询的最短间隔，单位毫秒。先看 supplementalPaused 判断额外查询是否暂停。不要用配置间隔推算实际次数。
+
+预览示例 {"rule":"<id>","patch":{"powerPolicy":{"mode":"adaptive","idleIntervalSec":30}}}。保留用户原有设置。个人配置也在根级填写同一 powerPolicy。normal 保持正常节奏，fixed 设置空闲最小间隔（3–120 秒），adaptive 可根据连续稳定的实测读数延长间隔。设备原有更长间隔仍然有效。保留被动上报和充电、低电量的及时检查。只导入返回的 json，避免分享个人诊断记录。

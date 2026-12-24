@@ -161,6 +161,7 @@ impl Port<'_> {
                 }
                 Some(v)
             }) else {
+                crate::hid::meter::result(info, target, None);
                 continue;
             };
             found = true;
@@ -169,6 +170,7 @@ impl Port<'_> {
             if target == bus.base {
                 d.via = bus.root_via.clone()
             }
+            crate::hid::meter::result(info, target, Some(&d));
             send(d.with_hid(info).with_child(info, target, child))
         }
     }

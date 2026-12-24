@@ -626,6 +626,11 @@ impl Step {
         accept: impl Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         match self.op {
+            Op::Input => super::meter::listening(),
+            Op::Output | Op::Send | Op::Feature | Op::Get | Op::Prime => super::meter::active(),
+            _ => {}
+        }
+        match self.op {
             Op::Output | Op::Send => {
                 d.write(q).ok()?;
             }
@@ -1691,6 +1696,7 @@ fn start_control(
     // SAFETY: the verified HID descriptor gives the complete padded feature
     // size, the handle and buffer outlive each synchronous call. On a shared
     // keyboard/mouse receiver only a feature-only handle may be available.
+    super::meter::active();
     if !unsafe {
         HidD_SetFeature(
             handle.as_raw_handle(),
@@ -2078,18 +2084,23 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         }
     };
     if !flow.budgets.is_empty() {
+        super::meter::active();
         return sample::timed(&dev, flow);
     }
     if let Some(w) = &flow.watch {
+        super::meter::active();
         return sample::watch(&dev, flow, w);
     }
     if let Some(params) = flow.ranked {
+        super::meter::active();
         return sample::ranked(api, info, flow, &dev, f, params);
     }
     if let Some(stream) = &flow.stream {
+        super::meter::active();
         return stream.run(flow, &dev);
     }
     if let Some(queue) = &flow.queue {
+        super::meter::active();
         return queue.run(flow, &dev).or_else(|| {
             Some(Device {
                 key: flow.key.clone(),
@@ -2169,6 +2180,9 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     let mut asleep = false;
     let mut d = flow
         .execute(|step, q, a, accept| {
+            if step.op != Op::Input || !step.enter.is_empty() || step.send_on.is_some() {
+                super::meter::active();
+            }
             if !step.leave.is_empty() && step.enter.is_empty() {
                 guard.release = &step.leave
             }
