@@ -1418,6 +1418,24 @@
   height: clamp(76px, 12vh, 136px);
   overflow: auto;
 }
+.usb-example {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.usb-example > span { flex: none; max-width: 34%; overflow-wrap: anywhere; }
+.usb-example code {
+  flex: 1;
+  min-width: 0;
+  max-height: 54px;
+  overflow: auto;
+  font-size: inherit;
+  line-height: inherit;
+}
+.usb-example code b { color: var(--accent); }
 .usb-actions [data-invalid="true"] { color: var(--accent); font-weight: 700; }
 .shell .usb-actions p { font-size: 12px; line-height: 1.5; }
 .usb-actions > span { margin-inline-start: auto; }

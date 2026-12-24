@@ -193,6 +193,8 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
   const current = channels[selected]
   const frame = useMemo(() => parse(text), [text])
   const size = current ? wireSize(current) : 0
+  // This read-only example never participates in validation or sending.
+  const exampleData = useMemo(() => "00 ".repeat(current ? current.length - 1 : 0).trimEnd(), [current])
   const wrongId = !!current?.id && frame.length > 0 && frame[0] !== current.id
   const valid = !!current && frame.length === size && !wrongId
   const matches = valid ? [] : channels.filter((c) =>
@@ -347,6 +349,12 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
             <Label>{t("发送数据")} · HEX · {current.id ? "ID + DATA" : "DATA"}</Label>
             <TextArea dir="ltr" className="font-mono text-sm" rows={3} placeholder={current.id ? hex(current.id) + " …" : "HEX"} />
           </TextField>
+          <div className="usb-example" dir="ltr">
+            <span dir="auto">{t("格式示例")} · {size} B</span>
+            <code className="select-text" key={channel(current)}>
+              {current.id !== 0 && <b>{hex(current.id)} </b>}{exampleData}
+            </code>
+          </div>
           {matches.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {matches.map((c) => (

@@ -27,6 +27,7 @@ const labels: Record<string, string> = {
   "发送": "Send",
   "已发送": "Sent",
   "发送数据": "Data to send",
+  "格式示例": "Format example",
   "填入发送区": "Fill send field",
   "电量参数": "Battery parameters",
   "电量步长": "Battery step",
