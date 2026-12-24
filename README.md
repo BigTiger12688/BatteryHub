@@ -1,4 +1,4 @@
-<p align="center"><img src="icons/128x128.png" width="72" height="72" alt=""></p>
+<p align="center"><img src="docs/batteryhub-cover.png" width="100%" alt="BatteryHub · Wireless battery monitor for Windows"></p>
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
@@ -14,6 +14,7 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/tree/download-stats" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FBigTiger12688%2FBatteryHub%2Fdownload-stats%2Fbadge.json&amp;label=downloads&amp;style=flat" alt="Installer and portable downloads across GitHub and Cloudflare R2"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/stargazers" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer" title="Ctrl-click or middle-click to open in a new tab"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="license · GPL-3.0-or-later"></a>
+  <a href="https://ko-fi.com/bigtiger12688" target="_blank" rel="noopener noreferrer" title="Donate to BatteryHub on Ko-fi"><img src="https://img.shields.io/badge/Donate%20to%20BatteryHub-be185d?style=flat&amp;logo=githubsponsors&amp;logoColor=white" alt="Donate to BatteryHub"></a>
 </p>
 <!-- github-badges:end -->
 
@@ -202,6 +203,8 @@ In Settings → Low battery alert, choose a threshold or Fully charged, then cli
 ## ⭐ Support BatteryHub
 
 If BatteryHub saves you a trip to a vendor app, give it a **Star** on [GitHub](https://github.com/BigTiger12688/BatteryHub) to help others find it.
+
+If BatteryHub has helped you, you can [donate to BatteryHub](https://ko-fi.com/bigtiger12688). Your support gives me more time to fix inaccurate battery readings, improve low-battery alerts, and add support for more wireless devices. Donations are optional and every feature is free.
 
 ### Recommend BatteryHub to a friend or community
 
