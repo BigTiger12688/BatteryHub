@@ -248,3 +248,135 @@ fn continuity_a_deeper_dip_requires_new_support() {
     assert_eq!(read(&mut t, 200, 60, 9, 20), 85);
     assert_eq!(read(&mut t, 205, 60, 17, 20), 85);
 }
+
+fn cold_device(kind: &str, identity: &str) -> Device {
+    Device {
+        kind: kind.into(),
+        usb_id: Some((0x1111, 0x2222)),
+        battery_identity: Some(format!("1111:2222:{identity}")),
+        ..packet(60, 17, 20)
+    }
+}
+
+fn cold_copy(t: &Tracker, d: &Device, now: i64) -> Tracker {
+    let mut study: Study = serde_json::from_slice(&serde_json::to_vec(&t.study).unwrap()).unwrap();
+    study.retain_scan_matches(std::slice::from_ref(d), now);
+    Tracker {
+        study,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn cold_scan_quiet_link_is_a_timestamped_non_live_reading_across_kinds() {
+    for kind in ["mouse", "keyboard", "headset", "controller", "other"] {
+        let mut t = Tracker::default();
+        let mut d = cold_device(kind, "s=unit");
+        t.adjust(&mut d, AT);
+        let mut quiet = Device {
+            connected: false,
+            radio_silent: true,
+            percent: -1,
+            charging: true,
+            full: true,
+            inferred_full: true,
+            low_signal: true,
+            full_signal: true,
+            ..d.clone()
+        };
+        let mut c = cold_copy(&t, &quiet, AT + 20);
+        for at in [20, 450, 1799] {
+            let mut row = quiet.clone();
+            crate::monitor::adjust_scan(&mut c, &mut row, AT + at);
+            assert!(row.asleep && row.connected && !row.live() && !row.holding());
+            assert_eq!(
+                (row.percent, row.cached_at, row.millivolts),
+                (85, Some(AT), 0)
+            );
+            assert!(
+                !row.full
+                    && !row.charging
+                    && !row.low_signal
+                    && !row.inferred_full
+                    && !row.full_signal
+            );
+            let public = row.external_reading();
+            assert_eq!(public["live"], false);
+            assert_eq!(public["radioSilent"], true);
+            assert!(!public.to_string().contains("s=unit"));
+        }
+        crate::monitor::adjust_scan(&mut c, &mut quiet, AT + 1800);
+        assert!(!quiet.connected && quiet.cached_at.is_none());
+    }
+}
+
+#[test]
+fn cold_scan_honors_explicit_sleep_and_shorter_grace_without_overriding_removal() {
+    let mut t = Tracker::default();
+    let mut d = cold_device("keyboard", "s=keyboard");
+    t.adjust(&mut d, AT);
+    let sleep = Device {
+        percent: -1,
+        asleep: true,
+        grace_sec: 40,
+        ..d
+    };
+    for dt in [1, 39, 40] {
+        let mut row = sleep.clone();
+        let mut c = cold_copy(&t, &row, AT + dt);
+        crate::monitor::adjust_scan(&mut c, &mut row, AT + dt);
+        assert!(!row.live() && row.asleep);
+        assert_eq!(row.cached_at, (dt < 40).then_some(AT));
+    }
+}
+
+#[test]
+fn cold_scan_rejects_wrong_units_clock_changes_removal_and_edited_profiles() {
+    for id in ["s=unit", "r=revision"] {
+        let mut t = Tracker::default();
+        let mut d = cold_device("other", id);
+        t.adjust(&mut d, AT);
+        for case in 0..7 {
+            let mut q = Device {
+                connected: false,
+                radio_silent: true,
+                percent: -1,
+                ..d.clone()
+            };
+            let mut at = AT + 30;
+            match case {
+                0 => q.battery_identity = Some("1111:2222:s=different".into()),
+                1 => q.usb_id = Some((1, 1)),
+                2 => q.calibration = packet(60, 17, 40).calibration,
+                3 => q.radio_silent = false,
+                4 => at = AT - 5,
+                5 => q.battery_identity = None,
+                _ if id.starts_with("r=") => {}
+                _ => continue,
+            }
+            let mut c = cold_copy(&t, &q, at);
+            crate::monitor::adjust_scan(&mut c, &mut q, at);
+            assert!(
+                !q.connected && !q.live() && q.cached_at.is_none(),
+                "case {case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cold_scan_reuses_matching_wake_evidence_without_masking_a_real_low() {
+    let mut t = Tracker::default();
+    let mut prev = cold_device("mouse", "s=unit");
+    t.adjust(&mut prev, AT);
+    let mut d = cold_device("mouse", "s=unit");
+    d.millivolts = 2780;
+    let mut c = cold_copy(&t, &d, AT + 90);
+    crate::monitor::adjust_scan(&mut c, &mut d, AT + 90);
+    assert_eq!(d.percent, 85);
+    let mut low = cold_device("mouse", "s=unit");
+    low.percent = 5;
+    low.low_signal = true;
+    crate::monitor::adjust_scan(&mut c, &mut low, AT + 95);
+    assert!(low.live() && low.percent == 5);
+}

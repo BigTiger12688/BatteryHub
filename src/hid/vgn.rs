@@ -104,7 +104,9 @@ impl Link {
         Some(self.frame.raw(r)? == self.online)
     }
     pub fn probe(&self, d: &HidDevice) -> LinkState {
-        self.confirm(|delay| {
+        let mut attempts = 0u8;
+        let state = self.confirm(|delay| {
+            attempts += 1;
             if delay > 0 {
                 thread::sleep(Duration::from_millis(delay))
             }
@@ -114,7 +116,9 @@ impl Link {
                 self.retry_timeout
             };
             query(d, &self.request, timeout.into(), |r| self.online(r))
-        })
+        });
+        crate::trace(&format!("receiver link={state:?} attempts={attempts}"));
+        state
     }
     pub fn status(&self, link: LinkState) -> Option<Device> {
         (self.emit_status != Some(false) && link != LinkState::NoReply).then(|| Device {
@@ -130,25 +134,20 @@ impl Link {
         })
     }
     fn confirm(&self, mut probe: impl FnMut(u64) -> Option<bool>) -> LinkState {
-        match probe(0) {
-            Some(true) => return LinkState::Online,
-            None => return LinkState::NoReply,
-            Some(false) => {}
-        }
-        // The first status after waking can still describe the sleeping radio.
-        // Recheck within this poll instead of waiting for the next minute.
-        let mut confirmed = false;
-        for &delay in &self.delays {
+        // A timeout is not a vote for either state. Use only the retries
+        // explicitly configured for this route, including on a cold handle.
+        let mut negative = 0;
+        for delay in std::iter::once(0).chain(self.delays.iter().copied()) {
             match probe(delay.into()) {
                 Some(true) => return LinkState::Online,
-                Some(false) => confirmed = true,
+                Some(false) => negative += 1,
                 None => {}
             }
         }
-        if confirmed {
-            LinkState::Offline
-        } else {
-            LinkState::Unconfirmed
+        match negative {
+            0 => LinkState::NoReply,
+            1 => LinkState::Unconfirmed,
+            _ => LinkState::Offline,
         }
     }
 }
@@ -244,12 +243,16 @@ mod tests {
     }
 
     #[test]
-    fn da_link_rechecks_only_negative_reports_and_never_counts_timeouts() {
+    fn link_retries_missing_or_negative_reports_and_never_counts_timeouts() {
         let up = Some(true);
         let down = Some(false);
         for (replies, expected) in [
             (vec![up], LinkState::Online),
-            (vec![None], LinkState::NoReply),
+            (vec![None, None, None], LinkState::NoReply),
+            (vec![None, up], LinkState::Online),
+            (vec![None, down, up], LinkState::Online),
+            (vec![None, None, down], LinkState::Unconfirmed),
+            (vec![None, down, down], LinkState::Offline),
             (vec![down, up], LinkState::Online),
             (vec![down, down, up], LinkState::Online),
             (vec![down, None, up], LinkState::Online),

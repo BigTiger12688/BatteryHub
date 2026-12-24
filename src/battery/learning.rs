@@ -432,6 +432,46 @@ impl Stats {
 #[serde(transparent)]
 pub(crate) struct Study(BTreeMap<String, BTreeMap<String, Stats>>);
 impl Study {
+    // A product ID or firmware revision alone cannot identify a physical
+    // unit across processes. Never expose the local identity in CLI output.
+    fn scan_sample(stats: &Stats, d: &crate::Device, now: i64) -> Option<Sample> {
+        let (domain, token) = d.battery_identity.as_deref()?.split_once('=')?;
+        let e = stats.recent.back()?;
+        let s = e.sample;
+        (domain.ends_with(":s")
+            && !token.is_empty()
+            && stats.identity.get(domain).is_some_and(|id| id == token)
+            && stats.hardware.is_some()
+            && stats.hardware == d.input_id.or(d.usb_id)
+            && d.batteries.is_empty()
+            && d.level.is_empty()
+            && stats.scale == "Percent"
+            && e.level.is_empty()
+            && e.raw_level.is_empty()
+            && (0..=100).contains(&s.display)
+            && (0..=100).contains(&s.raw)
+            && (0..1800).contains(&now.saturating_sub(s.time))
+            && stats.same_calibration(&crate::hid::models::device_power(d)))
+        .then_some(s)
+    }
+
+    pub(crate) fn last_verified(&self, d: &crate::Device, now: i64) -> Option<(i32, i64)> {
+        let stats = self.0.get(&d.key)?.get("")?;
+        Self::scan_sample(stats, d, now).map(|s| (s.display, s.time))
+    }
+
+    pub(crate) fn retain_scan_matches(&mut self, devices: &[crate::Device], now: i64) {
+        self.0.retain(|key, parts| {
+            let Some(d) = devices.iter().find(|d| &d.key == key) else {
+                return false;
+            };
+            parts.retain(|name, stats| {
+                name.is_empty() && Self::scan_sample(stats, d, now).is_some()
+            });
+            !parts.is_empty()
+        });
+    }
+
     // A saved display value alone cannot establish the previous input. Only
     // resume recent evidence from this battery. A held recovery retains its
     // displayed baseline, never the unconfirmed candidate or a running timer.

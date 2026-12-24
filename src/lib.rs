@@ -231,6 +231,10 @@ impl Device {
         if let Some(row) = value.as_object_mut() {
             row.remove("library_base");
             row.remove("library_id");
+            row.insert("live".into(), self.live().into());
+            if self.radio_silent {
+                row.insert("radioSilent".into(), true.into());
+            }
         }
         if !self.level.is_empty() {
             value["percent"] = serde_json::Value::Null;
@@ -422,17 +426,16 @@ fn collect(all: bool) -> Vec<Device> {
     let mut devices = monitor::normalize(devices);
     if all {
         // Keep the same transition handling across consecutive --watch scans.
-        static TRACKER: std::sync::LazyLock<std::sync::Mutex<battery::Tracker>> =
-            std::sync::LazyLock::new(Default::default);
-        let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+        static TRACKER: std::sync::OnceLock<std::sync::Mutex<battery::Tracker>> =
+            std::sync::OnceLock::new();
         let now = chrono::Utc::now().timestamp();
+        let mut tracker = TRACKER
+            .get_or_init(|| std::sync::Mutex::new(monitor::scan_tracker(&devices, now)))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         tracker.prune(now);
         for d in &mut devices {
-            if !d.connected && !d.radio_silent && !d.replayed {
-                tracker.forget(&d.key);
-            } else {
-                tracker.adjust(d, now);
-            }
+            monitor::adjust_scan(&mut tracker, d, now);
         }
     }
     devices

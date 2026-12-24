@@ -18,6 +18,8 @@ pub(super) fn track_disconnect(api: &HidApi, tx: &std::sync::mpsc::Sender<Device
             }
             if !super::ignored(vid, pid) {
                 device.connected = false;
+                device.radio_silent = false;
+                device.asleep = false;
                 device.charging = false;
                 device.percent = -1;
                 let _ = tx.send(device.clone());
@@ -707,6 +709,13 @@ impl Route {
                 }
             })
         };
+        if link.is_some() {
+            crate::trace(if result.as_ref().is_some_and(Device::live) {
+                "receiver battery=live"
+            } else {
+                "receiver battery=no-valid-report"
+            });
+        }
         result.or_else(|| self.link.as_ref()?.status(link?))
     }
     fn run(
@@ -945,9 +954,15 @@ fn family_device(
 }
 
 type FamilyMap = BTreeMap<String, Device>;
+fn keep_receiver_replies(off: &mut FamilyMap) {
+    // A verified negative link reply is current evidence from a USB endpoint.
+    // Do not discard it when all radios in this scan are quiet. Never invent
+    // a row for an absent receiver from the previous inventory.
+    off.retain(|_, row| row.radio_silent && !row.connected && !row.replayed);
+}
 fn hide_silent(live: &FamilyMap, off: &mut FamilyMap, last: &mut FamilyMap) {
     if live.is_empty() {
-        off.clear();
+        keep_receiver_replies(off);
         return;
     }
     for (key, s) in last.iter() {
@@ -999,7 +1014,7 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
     if let Ok(mut last) = LAST.lock() {
         hide_silent(&live, &mut off, &mut last);
     } else {
-        off.clear();
+        keep_receiver_replies(&mut off);
     }
     for (_, s) in live.into_iter().chain(off) {
         let _ = tx.send(s);
@@ -1118,6 +1133,45 @@ mod tests {
                 .contains(&" Wireless Receiver".into())
         );
     }
+    #[test]
+    fn group_preserves_only_current_receiver_evidence_without_other_online_products() {
+        let quiet = Device {
+            key: "quiet".into(),
+            radio_silent: true,
+            connected: false,
+            percent: -1,
+            ..Default::default()
+        };
+        let stale = Device {
+            key: "cached".into(),
+            replayed: true,
+            ..quiet.clone()
+        };
+        let missing = Device {
+            key: "gone".into(),
+            radio_silent: false,
+            ..quiet.clone()
+        };
+        let mut off = FamilyMap::from([quiet.clone(), stale, missing].map(|d| (d.key.clone(), d)));
+        let mut last = FamilyMap::new();
+        hide_silent(&FamilyMap::new(), &mut off, &mut last);
+        assert_eq!(off.len(), 1);
+        assert!(!off["quiet"].live() && off["quiet"].radio_silent);
+        let active = Device {
+            key: quiet.key.clone(),
+            percent: 75,
+            ..Default::default()
+        };
+        hide_silent(
+            &FamilyMap::from([(active.key.clone(), active)]),
+            &mut off,
+            &mut last,
+        );
+        assert!(off.is_empty());
+        hide_silent(&FamilyMap::new(), &mut off, &mut last);
+        assert!(off.is_empty());
+    }
+
     #[test]
     fn sleeping_kysona_is_held_until_a_live_device_replaces_it() {
         let old = Device {

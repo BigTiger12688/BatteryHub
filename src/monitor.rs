@@ -241,6 +241,33 @@ pub(crate) fn read_study(dir: &Path) -> crate::battery::Study {
     study.prune(Utc::now().timestamp());
     study
 }
+/// Cold scans share measurement evidence with the desktop, but never write
+/// to the desktop's files or backfill devices absent from the USB inventory.
+pub(crate) fn scan_tracker(devices: &[Device], now: i64) -> crate::battery::Tracker {
+    let mut tracker = crate::battery::Tracker::default();
+    if Settings::load_current().record {
+        tracker.study = read_study(&data_dir());
+        tracker.study.retain_scan_matches(devices, now);
+    }
+    tracker
+}
+pub(crate) fn adjust_scan(tracker: &mut crate::battery::Tracker, d: &mut Device, now: i64) {
+    if (d.radio_silent || (d.connected && d.asleep))
+        && let Some((percent, time)) = tracker.study.last_verified(d, now)
+    {
+        LastReading {
+            percent,
+            level: String::new(),
+            time: Some(time),
+        }
+        .restore_quiet(d, now);
+    }
+    if !d.connected && !d.radio_silent && !d.replayed {
+        tracker.forget(&d.key);
+    } else {
+        tracker.adjust(d, now);
+    }
+}
 pub fn battery_study() -> serde_json::Value {
     read_study(&data_dir()).report()
 }
@@ -367,6 +394,37 @@ struct LastReading {
 }
 
 impl LastReading {
+    // The USB endpoint answered; it cannot distinguish idle radio from
+    // power-off. Never treat this as a new sample or prolong the grace period.
+    fn restore_quiet(&self, d: &mut Device, now: i64) {
+        let quiet = (d.radio_silent && !d.connected) || (d.connected && d.asleep && d.percent < 0);
+        let grace = match d.grace_sec {
+            0 => 1800,
+            seconds => i64::from(seconds.min(1800)),
+        };
+        if !quiet
+            || d.replayed
+            || d.input_id.or(d.usb_id).is_none()
+            || !(0..=100).contains(&self.percent)
+            || !self
+                .time
+                .is_some_and(|t| (0..grace).contains(&now.saturating_sub(t)))
+        {
+            return;
+        }
+        self.restore(d);
+        d.connected = true;
+        d.asleep = true;
+        d.charging = false;
+        d.full = false;
+        d.inferred_full = false;
+        d.full_signal = false;
+        d.low_signal = false;
+        d.detail.clear();
+        d.millivolts = 0;
+        d.batteries.clear();
+    }
+
     fn restore(&self, d: &mut Device) {
         d.percent = self.percent;
         d.level.clone_from(&self.level);
@@ -622,22 +680,10 @@ impl Monitor {
                 self.charge.forget(&d.key);
                 self.warned.remove(&d.key);
             }
-            if d.radio_silent
-                && !d.connected
-                && d.input_id.is_some()
-                && matches!(d.kind.as_str(), "mouse" | "keyboard")
-                && let Some(t) = self.last.get(&d.key).and_then(|r| r.time)
-                && (0..1800).contains(&(now - t))
+            if (d.radio_silent || (d.connected && d.asleep && d.batteries.is_empty()))
+                && let Some(last) = self.last.get(&d.key)
             {
-                // A responding receiver with a quiet radio isn't a USB removal.
-                // Do not treat the last sample as current or renew this window.
-                d.connected = true;
-                d.asleep = true;
-                d.charging = false;
-                d.detail.clear();
-                d.millivolts = 0;
-                d.cached_at = Some(t);
-                d.percent = self.last[&d.key].percent;
+                last.restore_quiet(d, now);
             }
             if d.connected && d.asleep {
                 sleep_reports.insert(d.key.clone());
