@@ -1,11 +1,11 @@
 {
 "changes": {
-"zh": "每个设备独立保存握手、查询、回包解析和连接状态规则。",
-"en": "Store handshake, queries, reply decoding and connection rules in each device file."
+"zh": "支持监听耳机电量变化，近期收到有效通知时减少主动查询。",
+"en": "Listen for earbud battery changes and reduce queries while valid notifications are fresh."
 },
 "schema": 1,
-"updated": "2026-12-23",
-"version": 7
+"updated": "2026-12-24",
+"version": 8
 ,"rules":[{
 "adapter": "Vendor",
 "id": "03F0:018B",
@@ -188558,6 +188558,8 @@ false
 },
 "polling": {
 "interval": 120,
+"listen": true,
+"freshnessSec": 10,
 "retry": [30],
 "expiry": 360,
 "clearOnFailure": false
