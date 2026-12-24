@@ -88,7 +88,14 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
           <ArrowLeft size={15} />
           {t("设备库")}
         </Button>
-        <Profiles demo={demo} importFirst={importing} initialId={editing?.id} initialProfile={editing?.profile} />
+        <Profiles demo={demo} importFirst={importing} onRuleSaved={(rule)=>{
+          setImporting(false)
+          setEditing(undefined)
+          search(rule)
+          setPage(0)
+          show(2)
+          void refresh()
+        }} initialId={editing?.id} initialProfile={editing?.profile} />
       </div>
     )
 
@@ -101,6 +108,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
   const all = (library ?? []).filter((r) =>
     matches(
       known.get(r.id),
+      r.id,
       r.name,
       r.baseName,
       r.product,
@@ -275,6 +283,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                   />
                   <div className="library-description">
                     <strong>{(!r.edited && known.get(r.id)) || r.name}</strong>
+                    {r.personal && <p>{t("设备正在使用个人规则")}</p>}
                     <p dir="ltr">
                       {r.product} · {r.engine}
                       {r.release && " · " + r.release}

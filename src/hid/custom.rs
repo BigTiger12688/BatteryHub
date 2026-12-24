@@ -144,6 +144,34 @@ impl Profile {
         (f.vid, f.pid)
     }
 
+    // Personal files made before the library gained this receiver have no
+    // libraryRule. Match the vendor collection as well as both hardware IDs.
+    // This only supplies the missing binding, never command approval or bytes.
+    fn match_new_binding(&mut self, snapshot: &super::engine::Snapshot) {
+        let pair = self.ids();
+        let layout = match &mut self.source {
+            Source::Input(layout) | Source::Feature(layout) => layout,
+        };
+        if layout.library_rule.is_some()
+            || layout.usage_page < 0xff00
+            || layout.usage == 0
+            || profile_policy::reserved(pair)
+            || profile_policy::shared(pair).is_some()
+        {
+            return;
+        }
+        let key = super::engine::key(pair);
+        if snapshot.configs.contains_key(&key)
+            && snapshot.per_device.get(&key).is_some_and(|wires| {
+                wires
+                    .values()
+                    .any(|w| w.collection == (layout.usage_page, layout.usage))
+            })
+        {
+            layout.library_rule = Some(key);
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         if !valid_label(&self.name, 64) {
             return Err("名称需为 1 至 64 个字符，不能含控制字符".into());
@@ -431,7 +459,23 @@ fn check_records(records: &[Record]) -> Result<()> {
     let mut ids = BTreeSet::new();
     let mut products = BTreeSet::new();
     for r in records {
-        r.profile.validate()?;
+        // A signed catalog is loaded after the personal store. An exact
+        // binding added by a downloaded catalog can therefore be temporarily
+        // unavailable. Validate the independent layout, but retain the binding
+        // on the real record so open_report still requires the actual target.
+        let pair = r.profile.ids();
+        if let Some(id) = &r.profile.layout().library_rule
+            && *id == super::engine::key(pair)
+            && !super::engine::snapshot().configs.contains_key(id)
+            && accepts_product(pair.0, pair.1)
+        {
+            let mut standalone = r.profile.clone();
+            let (Source::Input(layout) | Source::Feature(layout)) = &mut standalone.source;
+            layout.library_rule = None;
+            standalone.validate()?;
+        } else {
+            r.profile.validate()?;
+        }
         if r.id.len() > 32
             || r.id.is_empty()
             || !r.id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -463,8 +507,12 @@ fn load() -> Result<State> {
 }
 
 fn decode_store(bytes: &[u8]) -> Result<State> {
-    let records: Vec<Record> = serde_json::from_slice(bytes)
+    let mut records: Vec<Record> = serde_json::from_slice(bytes)
         .map_err(|e| format!("profiles.json 解析失败，原文件已保留。{e}"))?;
+    let snapshot = super::engine::snapshot();
+    for record in &mut records {
+        record.profile.match_new_binding(&snapshot);
+    }
     check_records(&records)?;
     Ok(State {
         records,
@@ -571,6 +619,9 @@ impl State {
         write: impl FnOnce(&[Record]) -> Result<()>,
     ) -> Result<Value> {
         let next = self.replace(action, data)?;
+        if action == "save" && next == self.records {
+            return Ok(json!(self.records));
+        }
         // A failed disk write must leave the previous binding and read intact.
         write(&next)?;
         self.pending.clear();
@@ -588,6 +639,9 @@ impl State {
         let id = data["id"].as_str().unwrap_or("");
         if action == "save" {
             let profile = parse_profile(data)?;
+            if records.iter().any(|r| r.id != id && r.profile == profile) {
+                return Err("已存在相同的个人规则".into());
+            }
             if id.is_empty() {
                 records.push(Record {
                     id: new_id(),
@@ -599,9 +653,18 @@ impl State {
                     .iter_mut()
                     .find(|r| r.id == id)
                     .ok_or("该设备已删除")?;
-                // Every edited hardware binding must pass a new one-shot read.
-                slot.enabled = false;
-                slot.profile = profile;
+                if data
+                    .get("original")
+                    .is_some_and(|p| *p != json!(slot.profile))
+                {
+                    return Err("候选结果已变化，请重新核对。".into());
+                }
+                // An identical re-import is not an edit. Keep its live reading,
+                // session and approval. Changed bindings must be verified again.
+                if slot.profile != profile {
+                    slot.enabled = false;
+                    slot.profile = profile;
+                }
             }
         } else {
             self.lookup(id)?;
@@ -695,7 +758,11 @@ fn portable_file_roundtrips_through_import_without_task_data() {
 }
 
 fn parse_profile(data: &Value) -> Result<Profile> {
-    let p: Profile = if let Some(raw) = data["json"].as_str() {
+    parse_personal(data, false)
+}
+
+fn parse_personal(data: &Value, importing: bool) -> Result<Profile> {
+    let mut p: Profile = if let Some(raw) = data["json"].as_str() {
         if raw.len() > MAX_IMPORT {
             return Err("导入文件不能超过 64 KiB".into());
         }
@@ -719,6 +786,9 @@ fn parse_profile(data: &Value) -> Result<Profile> {
             format!("配置格式错误。{e}")
         }
     })?;
+    if importing {
+        p.match_new_binding(&super::engine::snapshot());
+    }
     p.validate()?;
     Ok(p)
 }
@@ -1222,6 +1292,19 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         "trialProfile" | "trialRead" => support_trial::command(action, &data),
         "portable" => portable_profile(&data),
         "validate" => Ok(json!(parse_profile(&data)?)),
+        "importProfile" => {
+            let profile = parse_personal(&data, true)?;
+            with_state(|s| {
+                let same = s.records.iter().find(|r| r.profile == profile);
+                let active = s
+                    .records
+                    .iter()
+                    .find(|r| r.enabled && r.profile.ids() == profile.ids());
+                Ok(
+                    json!({"profile":profile,"existing":same,"active":active.map(|r|&r.profile.name)}),
+                )
+            })
+        }
         "preview" => {
             let p = parse_profile(&data)?;
             let frames = packets(&data["packet"])?;
@@ -1339,6 +1422,15 @@ mod tests {
             enabled: true,
             profile,
         });
+        state.verified.insert(id.into());
+        let unchanged = json!({"id":id,"original":original,"profile":original});
+        let rows = state
+            .apply("save", &unchanged, |_| {
+                panic!("identical re-import wrote to disk")
+            })
+            .unwrap();
+        assert_eq!(rows[0]["enabled"], true);
+        assert!(state.verified.contains(id));
         let mut data = json!({"id":id,"original":original,"name":"Studio","icon":"speaker","parts":["Desk","Guest"],"intervalSec":17});
         for (key, invalid) in [
             ("parts", json!(["A", " a "])),
@@ -1443,6 +1535,56 @@ mod tests {
     }
 
     #[test]
+    fn stored_binding_awaits_its_downloaded_catalog_without_breaking_other_records() {
+        let mut waiting = json!(sample());
+        waiting["source"]["libraryRule"] = json!("1234:ABCD");
+        assert!(parse_personal(&json!({"profile":waiting}), true).is_err());
+        let store = json!([
+            {"profile":waiting,"id":"a","enabled":true},
+            {"profile":sample(),"id":"b","enabled":false}
+        ]);
+        let state = decode_store(store.to_string().as_bytes()).unwrap();
+        assert_eq!(state.records.len(), 2);
+        let pending = &state.records[0].profile;
+        assert_eq!(pending.layout().library_rule.as_deref(), Some("1234:ABCD"));
+        assert!(pending.validate().is_err());
+        assert!(state.records[1].profile.validate().is_ok());
+    }
+
+    #[test]
+    fn importing_a_pre_library_profile_requires_the_same_vendor_collection() {
+        let key = "3434:D031";
+        let wire = super::super::engine::snapshot()
+            .wire(key, "QMK")
+            .unwrap()
+            .clone();
+        let mut old = json!(sample());
+        let src = &mut old["source"];
+        src["vid"] = json!("3434");
+        src["pid"] = json!("D031");
+        src["usagePage"] = json!(wire.collection.0);
+        src["usage"] = json!(wire.collection.1);
+        let data = json!({"json":old.to_string()});
+        assert!(parse_profile(&data).is_err());
+        let imported = parse_personal(&data, true).unwrap();
+        assert_eq!(imported.layout().library_rule.as_deref(), Some(key));
+        let mut state = State::default();
+        state
+            .apply("save", &json!({"profile":imported}), |_| Ok(()))
+            .unwrap();
+        assert!(!state.records[0].enabled);
+        let store = json!([{"profile":old,"id":"abc","enabled":false}]);
+        let reopened = decode_store(store.to_string().as_bytes()).unwrap();
+        assert_eq!(reopened.records[0].profile, imported);
+        assert!(!reopened.records[0].enabled);
+        old["source"]["usage"] = json!(0xffff);
+        assert!(parse_personal(&json!({"json":old.to_string()}), true).is_err());
+        old["source"]["usage"] = json!(wire.collection.1);
+        old["source"]["libraryRule"] = json!("3434:D030");
+        assert!(parse_personal(&json!({"json":old.to_string()}), true).is_err());
+    }
+
+    #[test]
     fn invalid_byte_offsets_ranges_masks_and_reserved_devices() {
         for (field, val) in [
             ("vid", 0),
@@ -1516,7 +1658,11 @@ mod tests {
         assert!(!s.verified.contains(&r.id));
         s.verified.insert(r.id.clone());
         s.cache.insert(r.id.clone(), (Instant::now(), r.offline()));
-        let edit = json!({"id":r.id,"profile":sample()});
+        let mut edit = json!({"id":r.id,"profile":sample()});
+        s.apply("save", &edit, |_| panic!("unchanged profile"))
+            .unwrap();
+        assert!(s.records[0].enabled && s.cache.contains_key(&r.id));
+        edit["profile"]["intervalSec"] = json!(120);
         assert!(s.apply("save", &edit, |_| Err("disk full".into())).is_err());
         assert!(s.records[0].enabled);
         assert!(s.cache.contains_key(&r.id));

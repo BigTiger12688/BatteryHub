@@ -229,9 +229,29 @@ pub fn activate_library(bytes: &[u8]) -> Result<usize> {
         return Err("设备库缺少基础型号".into());
     }
     let n = with_state(|state| {
-        let owned = state.records.iter().map(|r| r.profile.ids()).collect();
+        let current = engine::snapshot();
+        let mut records = state.records.clone();
+        for record in &mut records {
+            let profile = &mut record.profile;
+            profile.match_new_binding(&details.snapshot);
+            // Don't install an update that would leave a personal profile
+            // unbound or silently route it to a different HID interface.
+            let key = engine::key(profile.ids());
+            let bound = profile.layout().library_rule.is_some();
+            let available = details.snapshot.configs.contains_key(&key);
+            let lost_target = bound && current.configs.contains_key(&key) && !available;
+            let ambiguous = !bound && available && profile.layout().shared_input().is_none();
+            if lost_target || ambiguous {
+                return Err("设备型号、版本或规则状态已变化".into());
+            }
+        }
         locked(|lib| {
-            models::activate(&details.models, &owned);
+            let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
+            if state.records != records {
+                state.records = records;
+                publish_overrides(&state.records);
+            }
+            models::activate(&details.models, &unbound_products(&state.records));
             engine::install(details.snapshot.clone());
             lib.details = details;
             native::invalidate();
@@ -268,7 +288,10 @@ pub(super) fn info() -> Result<Value> {
             }));
         }
         for (id, a) in &lib.details.snapshot.adapters {
-            rows.push(json!({"id":id,"name":a.name,"engine":a.adapter,"product":id}));
+            let personal = models::pair(id).is_some_and(|pair| owned.contains(&pair));
+            rows.push(
+                json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal}),
+            );
         }
         info["rows"] = Value::Array(rows);
         Ok(info)
@@ -327,8 +350,25 @@ pub(super) fn reserved(pair: Product) -> bool {
     locked(|lib| Ok(lib.rules.iter().any(|r| r.profile.ids() == pair))).unwrap_or(true)
 }
 
+fn active_products(records: &[Record]) -> BTreeSet<Product> {
+    records
+        .iter()
+        .filter(|r| r.enabled)
+        .map(|r| r.profile.ids())
+        .collect()
+}
+// Keep exact model metadata available for exporting a library rule even
+// while a personal binding replaces its reader. replaced() gates polling.
+fn unbound_products(records: &[Record]) -> BTreeSet<Product> {
+    records
+        .iter()
+        .filter(|r| r.enabled && r.profile.layout().library_rule.is_none())
+        .map(|r| r.profile.ids())
+        .collect()
+}
+
 fn personal() -> Result<BTreeSet<Product>> {
-    with_state(|s| Ok(s.records.iter().map(|r| r.profile.ids()).collect()))
+    with_state(|s| Ok(active_products(&s.records)))
 }
 
 pub(super) fn enabled() -> Vec<Rule> {
@@ -364,9 +404,10 @@ pub(super) fn invalidate(pair: Product) {
 
 // Called with STATE held. Keep the same lock order as activate_library.
 pub(super) fn reconcile(records: &[Record]) {
-    let owned: BTreeSet<_> = records.iter().map(|r| r.profile.ids()).collect();
+    let owned = active_products(records);
     let _ = locked(|lib| {
-        models::activate(&lib.details.models, &owned);
+        let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
+        models::activate(&lib.details.models, &unbound_products(records));
         for rule in &lib.rules {
             if owned.contains(&rule.profile.ids()) {
                 lib.cache.remove(&rule.id);
@@ -651,6 +692,18 @@ mod tests {
         doc["rules"][binding]["power"] = json!({});
         doc["rules"][binding]["driver"]["wired"] = json!(true);
         assert!(validate(&doc).is_err());
+    }
+    #[test]
+    fn a_paused_personal_draft_does_not_claim_its_product() {
+        let r: Rule = serde_json::from_value(rule()).unwrap();
+        let mut draft = Record {
+            id: "a".into(),
+            enabled: false,
+            profile: r.profile,
+        };
+        assert!(active_products(std::slice::from_ref(&draft)).is_empty());
+        draft.enabled = true;
+        assert!(active_products(std::slice::from_ref(&draft)).contains(&draft.profile.ids()));
     }
     #[test]
     fn empty_library_and_exact_targets() {

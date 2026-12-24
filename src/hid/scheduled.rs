@@ -1,6 +1,6 @@
 //! Scheduled HID reads with configurable collection, validation and part layout.
 use super::{
-    Device, HidApi, blocked, ignored, lengths, opaque,
+    Device, HidApi, ignored, lengths, opaque,
     profile_policy::{SHARED, SharedInput},
     query,
 };
@@ -15,6 +15,16 @@ pub(crate) fn scheduled_key(key: &str) -> bool {
     SHARED.iter().any(|d| key.starts_with(&d.spec.identity))
 }
 impl SharedInput {
+    fn attach(&self, reading: Device, personal: bool) -> Device {
+        let mut device = reading.with_product(self.product);
+        if personal {
+            // Retain the receiver identity for history and input tracking,
+            // without applying the deleted factory rule to the personal decoder.
+            device.library_id = None;
+        }
+        device
+    }
+
     fn accepts(&self, vid: u16, pid: u16, usage: (u16, u16), sizes: (u16, u16, u16)) -> bool {
         (vid, pid) == self.product
             && usage == self.collection
@@ -90,7 +100,7 @@ pub fn poll_scheduled() -> Vec<Device> {
             continue;
         };
         let (vid, pid) = input.product;
-        if ignored(vid, pid) {
+        if ignored(vid, pid) || super::custom::replaced(input.product) {
             continue;
         }
         let receivers = api
@@ -98,7 +108,7 @@ pub fn poll_scheduled() -> Vec<Device> {
             .filter(|c| {
                 (c.vendor_id(), c.product_id()) == input.product
                     && (c.usage_page(), c.usage()) == input.collection
-                    && !blocked(c)
+                    && !super::safety::blocked(c)
             })
             .collect::<Vec<_>>();
         let custom = if receivers.len() == 1 {
@@ -106,6 +116,11 @@ pub fn poll_scheduled() -> Vec<Device> {
         } else {
             None
         };
+        // A shared personal decoder owns this scheduled read. Hiding the
+        // factory rule must not disable its transport or start a second poller.
+        if custom.is_none() && super::custom::native::disabled(input.product) {
+            continue;
+        }
         let timeout = custom.as_ref().map_or_else(
             || super::engine::timeout(input.product, 750),
             |rule| rule.timeout(),
@@ -137,7 +152,7 @@ pub fn poll_scheduled() -> Vec<Device> {
                     None => input.decode(r, &key),
                 })
             {
-                out.push(reading.with_product(input.product));
+                out.push(input.attach(reading, custom.is_some()));
             }
         }
     }
@@ -165,6 +180,23 @@ mod tests {
             0,
         ]);
         r
+    }
+
+    #[test]
+    fn personal_decoder_keeps_the_receiver_key_without_the_factory_binding() {
+        for driver in SHARED.iter() {
+            let key = format!("{}sample", driver.spec.identity);
+            let reading = Device {
+                key: key.clone(),
+                ..Default::default()
+            };
+            let factory = driver.attach(reading.clone(), false);
+            let personal = driver.attach(reading, true);
+            assert!(super::super::custom::native::rule_id(&factory).is_some());
+            assert!(super::super::custom::native::rule_id(&personal).is_none());
+            assert_eq!(personal.key, key);
+            assert_eq!(personal.usb_id, Some(driver.product));
+        }
     }
 
     #[test]

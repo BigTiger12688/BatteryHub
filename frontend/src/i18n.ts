@@ -8,6 +8,14 @@ import { call } from "./model"
 
 const labels: Record<string, string> = {
   ...helpLabels,
+  "已存在相同的个人规则": "An identical personal rule already exists",
+  "恢复并替换": "Restore and replace",
+  "替换本机规则": "Replace local rule",
+  "停用个人规则后，设备库规则才会生效。": "Pause the personal rule to use the library rule.",
+  "本机将恢复此规则。": "This rule will be restored on this PC.",
+  "与本机规则相同": "Same as the local rule",
+  "将替换本机的整条规则，不会新增副本。": "The entire local rule will be replaced. No copy will be added.",
+  "配置差异": "Changes",
   "请核对接口、查询和回包位置，必要时补充握手和校验。": "Check the interface, query and reply offsets. Add handshake and checksum steps if needed.",
   "保存为个人规则，试读并启用后生效。": "Save as a personal rule. Test and enable it to apply.",
   "每页": "Per page",

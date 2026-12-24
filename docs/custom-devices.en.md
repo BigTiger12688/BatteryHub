@@ -273,8 +273,20 @@ Open **USB capture**, follow the USBPcap installation prompt and choose your dev
 
 1. Check the **exact device model, receiver revision and connection type**. Models from the same brand can return very different data.
 2. Select **Import profile**. Load a UTF-8 JSON file or paste its contents, then select **Validate and import**. Import one device at a time. The file limit is 64 KiB. Try importing the [earbud profile](custom-device.earbuds.json) or [microphone profile](custom-device.dual-mic.json).
-3. Multi-part profiles open in **Find battery level**. Check **Receiver and report**, review each part and use **Test report**. Single-level profiles open in **Verify and enable**. Select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the author.
-4. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state. A profile with `query` includes the request bytes in the export. Review them before use.
+
+**Do I need to delete the existing rule first?** No. Check which editor opens after validation.
+
+| Editor | Before you confirm | What happens next |
+| --- | --- | --- |
+| Library rule | Expand **Changes**. Export the local rule first if you want a backup. | The imported rule replaces the whole local rule. You can restore a deleted rule. An identical rule needs no replacement. |
+| Personal rule | Check the model, receiver revision and query bytes. An exact match opens the existing record. | A new profile starts disabled. Only one personal rule per VID:PID can be active. Pause the old rule before testing and enabling the new one. |
+
+An active personal rule takes priority. Replacing a library rule leaves the personal rule active. If the library or a local rule changes during review, import the file again to see the latest comparison. If the model or protocol does not match, check the revision with the author. Leave the hardware IDs intact.
+
+**Verify a personal rule after import**
+
+1. Multi-part profiles open in **Find battery level**. Check **Receiver and report**, review each part and use **Test report**. Single-level profiles open in **Verify and enable**. Select **Back**, open **Advanced** and use **Simulate** with a test packet supplied by the author.
+2. Before reading the hardware, check that the rule matches the connected device. Importing a profile leaves monitoring off and grants no permissions from the original computer. Exports contain only the name, type, interval and reading rule. They exclude task credentials, test permissions and the enabled state. A profile with `query` includes the request bytes in the export. Review them before use.
 
 ## Example 1. Read a percentage
 

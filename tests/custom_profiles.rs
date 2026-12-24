@@ -167,6 +167,95 @@ fn personal_profile_roundtrip() {
         command("ruleReset", json!({"rule":id})).unwrap();
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
     }
+    // Simulate another user sharing a modified factory snapshot. No HID I/O.
+    let key = "3434:D031";
+    let query = json!({"rule":key});
+    let view =
+        |file: &Value| command("rulePreview", json!({"rule":key,"json":file.to_string()})).unwrap();
+    let commit = |preview: &Value| {
+        command(
+            "ruleEdit",
+            json!({"rule":key,"revision":preview["revision"],"file":preview["imported"]}),
+        )
+    };
+    let hidden = || {
+        command("ruleIndex", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == key)
+            .unwrap()["deleted"]
+            == true
+    };
+    if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
+        let original = export(key);
+        let mut shared = original.clone();
+        shared["config"]["graceSec"] = json!(87);
+        shared["name"] = json!("Shared receiver");
+        let first = view(&shared);
+        assert_eq!(first["current"], original);
+        assert_eq!(first["identical"], false);
+        assert_eq!(export(key), original);
+        commit(&first).unwrap();
+        assert_eq!(export(key), shared);
+        let same = view(&shared);
+        assert_eq!(same["identical"], true);
+        commit(&same).unwrap();
+        assert_eq!(view(&shared)["revision"], same["revision"]);
+        let mut local = shared.clone();
+        local["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
+        commit(&view(&local)).unwrap();
+        command("ruleDelete", query.clone()).unwrap();
+        assert!(hidden());
+        assert!(commit(&first).is_err());
+        assert!(hidden());
+        let mut invalid = shared.clone();
+        invalid["templates"]["QMK"]["request"][0] = json!(255);
+        assert!(command("rulePreview", json!({"rule":key,"file":invalid})).is_err());
+        assert!(command("ruleEdit", json!({"rule":key,"file":invalid})).is_err());
+        let dup = shared
+            .to_string()
+            .replacen('{', "{\"id\":\"3434:D031\",", 1);
+        assert!(command("rulePreview", json!({"rule":key,"json":dup})).is_err());
+        assert!(command("rulePreview", json!({"rule":key,"json":" ".repeat(65537)})).is_err());
+        assert!(hidden());
+        assert_eq!(export(key), local);
+        // Imported templates must not accidentally include the local override.
+        let incoming = view(&shared);
+        assert_eq!(incoming["deleted"], true);
+        assert_eq!(incoming["current"], local);
+        assert_eq!(incoming["imported"], shared);
+        assert!(hidden());
+        commit(&incoming).unwrap();
+        assert!(!hidden());
+        assert_eq!(export(key), shared);
+        assert_eq!(
+            command("ruleIndex", json!({}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            rows.len()
+        );
+    } else {
+        assert!(!hidden());
+        assert_eq!(export(key)["name"], "Shared receiver");
+        assert_eq!(export(key)["config"]["graceSec"], 87);
+        assert_eq!(export(key)["templates"]["QMK"]["frames"][0]["percent"], 1);
+        command("ruleDelete", query.clone()).unwrap();
+        let identical = view(&export(key));
+        assert_eq!(identical["identical"], true);
+        assert_eq!(identical["deleted"], true);
+        command(
+            "ruleRestore",
+            json!({"rule":key,"revision":identical["revision"]}),
+        )
+        .unwrap();
+        assert!(!hidden());
+        command("ruleReset", query).unwrap();
+        assert_ne!(export(key)["name"], "Shared receiver");
+    }
     let target = json!({"rule":"xinput"});
     if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
         let file = command("ruleFile", target.clone()).unwrap();
@@ -219,7 +308,30 @@ fn personal_profile_roundtrip() {
             command("save", json!({"profile":result["profile"]})).unwrap();
         }
         for profile in receiver_profiles() {
-            command("save", json!({"profile":profile})).unwrap();
+            let copy = json!({"profile":profile});
+            let before = command("save", copy.clone()).unwrap();
+            let check = command("importProfile", copy.clone()).unwrap();
+            assert_eq!(check["existing"]["profile"], profile);
+            assert_eq!(check["existing"]["enabled"], false);
+            assert!(check["active"].is_null());
+            assert!(command("save", copy).is_err());
+            assert_eq!(before, command("list", json!({})).unwrap());
+            let mut alternative = profile.clone();
+            alternative["name"] = json!("Alternate mapping");
+            let alt = command("save", json!({"profile":alternative})).unwrap();
+            let last = alt.as_array().unwrap().last().unwrap();
+            assert_eq!(last["enabled"], false);
+            assert!(
+                command(
+                    "save",
+                    json!({"id":last["id"],"profile":alternative,"original":profile})
+                )
+                .is_err()
+            );
+            assert_eq!(
+                before,
+                command("delete", json!({"id":last["id"],"confirm":true})).unwrap()
+            );
         }
     } else {
         let saved = command("list", json!({})).unwrap();

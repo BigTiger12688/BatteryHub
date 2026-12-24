@@ -2,7 +2,8 @@ import { useEffect, useState } from "react"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { call } from "./model"
 import { localizeMessage, t } from "./i18n"
-import { Feedback } from "./Feedback"
+import { ConfirmAction, Feedback } from "./Feedback"
+import { ExportProfile } from "./ExportProfile"
 import { IconPicker } from "./ProfileEditor"
 import { RuleChoice } from "./RuleChoice"
 import { SlidersHorizontal } from "lucide-react"
@@ -344,6 +345,9 @@ export type NativeRule = {
   defaultIcon?: string
   formats?: number
   imported?: FileRule
+  current?: FileRule
+  revision?: number
+  personal?: boolean
   id: string
   name: string
   engine: string
@@ -357,6 +361,22 @@ export type NativeRule = {
   issue?: number
 }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })
+// Compare the complete validated snapshot, including defaults and the user's
+// edits in this dialog. Paths identify the exact flag, request byte or field.
+function differences(before: unknown, after: unknown, path = "", rows: string[] = []): string[] {
+  if (before === after) return rows
+  if (before && after && typeof before === "object" && typeof after === "object" && Array.isArray(before) === Array.isArray(after)) {
+    for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const next = Array.isArray(before) ? path + "[" + key + "]" : (path ? path + "." : "") + key
+      differences(Reflect.get(before, key), Reflect.get(after, key), next, rows)
+    }
+  } else {
+    const show = (v: unknown) => v == null ? "∅" : JSON.stringify(v)
+    if (show(before) !== show(after)) rows.push(path + "  " + show(before) + " → " + show(after))
+  }
+  return rows
+}
+
 export function RuleDialog({
   rule,
   close,
@@ -372,19 +392,19 @@ export function RuleDialog({
   const exact = /^[\dA-F]{4}:[\dA-F]{4}$/.test(rule.id)
   const [name, setName] = useState(rule.name)
   const [icon, setIcon] = useState(rule.icon ?? undefined)
-  const [params, setParams] = useState<FileRule>()
+  const [params, setParams] = useState<FileRule | undefined>(rule.imported)
+  const [revision, setRevision] = useState(rule.revision)
   useEffect(() => {
+    if (rule.imported) return
     let active = true
-    void profiles<{ json: string }>("ruleFile", { rule: rule.id })
+    void profiles<{ json: string; revision: number }>("ruleFile", { rule: rule.id })
       .then((result) => {
         if (!active) return
-        const base = JSON.parse(result.json) as FileRule
-        const imported = rule.imported
-        setParams(
-          imported?.config
-            ? { ...base, ...imported, templates: { ...base.templates, ...imported.templates } }
-            : base,
-        )
+        const base = JSON.parse(result.json)
+        setRevision(result.revision)
+        setName(base.name)
+        setIcon(base.icon ?? undefined)
+        setParams(base)
       })
       .catch((e) => tell(localizeMessage(e)))
     return () => {
@@ -393,18 +413,18 @@ export function RuleDialog({
   }, [rule])
   const [busy, setBusy] = useState(false)
   const [error, tell] = useState("")
+  const file = { ...params, batteryhubRule: 1, id: rule.id, engine: rule.engine, name: name.trim(), icon: icon ?? null }
+  const changes = rule.current ? differences(rule.current, file) : []
+  const same = changes.length === 0
+  const actionText = rule.deleted
+    ? same ? t("恢复读取") : t("恢复并替换")
+    : t("替换本机规则")
+  const blocked = busy || !params || !name.trim() || revision == null
   async function submit(action: string) {
+    if (blocked) return
     setBusy(true)
     try {
-      const file = {
-        ...params,
-        batteryhubRule: 1,
-        id: rule.id,
-        engine: rule.engine,
-        name: name.trim(),
-        icon: icon ?? null,
-      }
-      await profiles(action, { rule: rule.id, file })
+      await profiles(action, { rule: rule.id, file, revision })
       done()
     } catch (e) {
       tell(localizeMessage(e))
@@ -423,7 +443,7 @@ export function RuleDialog({
         <Modal.Dialog className="sm:max-w-[620px]">
           <Modal.Header>
             <Modal.Heading>
-              {t("编辑")} · {t("设备库规则")}
+              {rule.imported ? t("导入配置") : t("编辑")} · {t("设备库规则")}
             </Modal.Heading>
           </Modal.Header>
           <Modal.Body>
@@ -432,12 +452,24 @@ export function RuleDialog({
               className="flex flex-col gap-4"
               onSubmit={(e) => {
                 e.preventDefault()
-                if (params && !busy && name.trim()) void submit("ruleEdit")
+                if (!rule.imported) void submit("ruleEdit")
               }}
             >
               <p dir="ltr" className="text-sm text-muted wrap-anywhere">
                 {rule.product} · {rule.engine}
               </p>
+              {rule.personal && <p className="text-sm text-muted">{t("设备正在使用个人规则")} {t("停用个人规则后，设备库规则才会生效。")}</p>}
+              {rule.imported && <section className="rounded-xl bg-surface-secondary p-3 flex flex-col gap-2 text-sm wrap-anywhere">
+                {rule.deleted && <b>{t("已删除")} · {t("本机将恢复此规则。")}</b>}
+                {same ? <p>{t("与本机规则相同")}</p> : <>
+                  <p>{t("将替换本机的整条规则，不会新增副本。")}</p>
+                  <details>
+                    <summary className="cursor-pointer font-medium">{t("配置差异")} · {changes.length}</summary>
+                    <pre dir="ltr" className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-xs leading-5 select-text">{changes.join("\n")}</pre>
+                  </details>
+                </>}
+                <div><ExportProfile disabled={busy} source={() => ({rule:rule.id})}/></div>
+              </section>}
               <TextField value={name} onChange={setName} isDisabled={busy} maxLength={96}>
                 <Label>{t("设备名称")}</Label>
                 <Input />
@@ -478,7 +510,7 @@ export function RuleDialog({
             <Feedback message={error} />
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
-            {rule.edited && (
+            {rule.edited && !rule.imported && (
               <Button
                 className="me-auto"
                 variant="ghost"
@@ -491,9 +523,19 @@ export function RuleDialog({
             <Button variant="secondary" isDisabled={busy} onPress={close}>
               {t("取消")}
             </Button>
-            <Button type="submit" form="library-rule-form" isDisabled={busy || !params || !name.trim()}>
-              {t("保存")}
-            </Button>
+            {rule.imported ? (
+              (!same || rule.deleted) && <ConfirmAction
+                title={actionText}
+                description={[name.trim(), rule.product, same ? t("本机将恢复此规则。") : t("将替换本机的整条规则，不会新增副本。"), rule.personal && t("停用个人规则后，设备库规则才会生效。")].filter(Boolean).join(" · ")}
+                accept={actionText}
+                onConfirm={() => void submit(same ? "ruleRestore" : "ruleEdit")}
+                disabled={blocked}
+              >
+                <Button type="button" isDisabled={blocked}>{actionText}</Button>
+              </ConfirmAction>
+            ) : (
+              <Button type="submit" form="library-rule-form" isDisabled={blocked}>{t("保存")}</Button>
+            )}
           </Modal.Footer>
         </Modal.Dialog>
       </Modal.Container>

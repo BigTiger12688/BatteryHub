@@ -660,7 +660,11 @@ fn test(
         release: trial.release,
     };
     if let Some(stored) = old {
-        let result = with_state(|s| s.approve(&stored, &d, persist))?;
+        let result = with_state(|s| {
+            let result = s.approve(&stored, &d, persist)?;
+            super::catalog::reconcile(&s.records);
+            Ok(result)
+        })?;
         super::super::notify_change();
         Ok(result)
     } else {

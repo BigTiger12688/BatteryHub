@@ -37,7 +37,15 @@ pub(crate) fn registered(pair: Product) -> bool {
         .contains_key(&library::key(pair))
 }
 pub(in crate::hid) fn options(id: &str) -> Option<library::Config> {
-    CHANGES.read().ok()?.as_ref().ok()?.get(id)?.config.clone()
+    let changes = CHANGES.read().ok()?;
+    let patch = changes.as_ref().ok()?.get(id)?;
+    let mut cfg = patch.config.clone()?;
+    if let Some(fields) = &patch.changed_fields {
+        let snapshot = library::snapshot();
+        let base = snapshot.configs.get(id)?;
+        cfg.restore_unmodified(base, fields);
+    }
+    Some(cfg)
 }
 pub(in crate::hid) fn report(id: &str, k: &str) -> Option<Wire> {
     CHANGES
@@ -68,10 +76,52 @@ struct Patch {
     icon: Option<DeviceIcon>,
     deleted: bool,
     config: Option<library::Config>,
+    // Earlier versions persisted a whole config without field provenance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changed_fields: Option<BTreeSet<String>>,
     templates: BTreeMap<String, Wire>,
 }
 
+// Keep a protocol transaction atomic. Never splice arrays from different
+// revisions. Scalar options outside the transaction can follow future updates.
+macro_rules! overlay_fields {
+    ($($field:ident),+) => {
+        impl library::Config {
+            fn changed_fields(&self, base:&Self)->BTreeSet<String>{
+                let mut fields=BTreeSet::new();
+                $(if self.$field!=base.$field { fields.insert(stringify!($field).to_owned()); })+
+                fields
+            }
+            fn restore_unmodified(&mut self, base:&Self, fields:&BTreeSet<String>){
+                $(if !fields.contains(stringify!($field)){ self.$field.clone_from(&base.$field); })+
+            }
+        }
+    };
+}
+overlay_fields!(
+    flows,
+    wireless,
+    radio,
+    endpoints,
+    notification,
+    icon,
+    reports,
+    transactions,
+    raw_max,
+    charging_value,
+    grace_sec,
+    calibration,
+    step_percent,
+    sample_seconds,
+    charge_signal,
+    interval_sec,
+    timeout_ms
+);
 type Changes = BTreeMap<String, Patch>;
+
+// Synchronize binding changes with validation and commit. Acquire only after
+// building the lightweight catalog view (which needs the personal store).
+pub(super) static COMMIT: Mutex<()> = Mutex::new(());
 static CHANGES: LazyLock<RwLock<Result<Changes>>> = LazyLock::new(|| RwLock::new(load()));
 fn load() -> Result<Changes> {
     let path = crate::monitor::data_dir().join(FILE);
@@ -159,12 +209,17 @@ pub(super) fn invalidate() {
     REV.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 fn summary<T>(read: impl FnOnce(&Summary) -> Result<T>) -> Result<T> {
-    let revision = REV.load(std::sync::atomic::Ordering::Acquire);
+    let mut revision = REV.load(std::sync::atomic::Ordering::Acquire);
     let mut cache = INDEX.lock().map_err(|_| "设备库暂不可用")?;
     if let Some(v) = cache.as_ref().filter(|v| v.0 == revision) {
         return read(v);
     }
-    let list = rows()?;
+    // The first read can initialize personal ownership and advance REV.
+    let mut list = rows()?;
+    if revision != self::revision() {
+        revision = self::revision();
+        list = rows()?;
+    }
     let index = list
         .iter()
         .enumerate()
@@ -332,9 +387,56 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
     Ok(Patch {
         name: (row["baseName"] != name).then(|| name.to_owned()),
         icon: file.icon,
+        changed_fields: (config != base).then(|| config.changed_fields(&base)),
         config: (config != base).then_some(config),
         templates,
         deleted: false,
+    })
+}
+fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable> {
+    let snapshot = library::snapshot();
+    let config = match incoming {
+        None => library::config(id),
+        Some(p) => p
+            .config
+            .clone()
+            .unwrap_or_else(|| snapshot.configs.get(id).cloned().unwrap_or_default()),
+    };
+    let templates = config
+        .reports
+        .iter()
+        .map(|k| {
+            let wire = snapshot
+                .wire(id, k)
+                .ok_or("设备型号、版本或规则状态已变化")?;
+            let value = match incoming {
+                Some(p) => p.templates.get(k).cloned(),
+                None => report(id, k).filter(|w| w.compatible(wire)),
+            };
+            Ok((k.clone(), value.unwrap_or_else(|| wire.clone())))
+        })
+        .collect::<Result<_>>()?;
+    let (name, icon) = match incoming {
+        Some(p) => (
+            p.name
+                .clone()
+                .unwrap_or_else(|| row["baseName"].as_str().unwrap_or_default().to_owned()),
+            p.icon,
+        ),
+        None => (
+            row["name"].as_str().unwrap_or_default().to_owned(),
+            serde_json::from_value(row["icon"].clone()).map_err(|e| e.to_string())?,
+        ),
+    };
+    Ok(Portable {
+        config: Some(config),
+        templates,
+        source: source(id),
+        batteryhub_rule: 1,
+        id: id.into(),
+        engine: row["engine"].as_str().unwrap().into(),
+        name,
+        icon,
     })
 }
 pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
@@ -342,53 +444,58 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         return summary(|(_, rows, _)| Ok(Value::Array(rows.clone())));
     }
     let id = data["rule"].as_str().ok_or("请选择设备库规则")?;
-    let row = summary(|(_, list, index)| {
+    let (version, row) = summary(|(rev, list, index)| {
         index
             .get(id)
-            .map(|i| list[*i].clone())
+            .map(|i| (*rev, list[*i].clone()))
             .ok_or_else(|| "设备库规则不存在".to_string())
     })?;
+    let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;
+    if version != revision()
+        || data
+            .get("revision")
+            .is_some_and(|v| v.as_u64() != Some(version))
+    {
+        return Err("设备型号、版本或规则状态已变化".into());
+    }
     if action == "rulePreview" {
-        let normalized = normalize(&row, id, &data["file"])?;
-        let imported = json!(&normalized);
+        let raw = data.get("json").and_then(Value::as_str);
+        let file = if let Some(raw) = raw {
+            if raw.len() > MAX_IMPORT {
+                return Err("导入文件不能超过 64 KiB".into());
+            }
+            let raw = raw.trim_start_matches('\u{feff}');
+            let value: Value = serde_json::from_str(raw).map_err(|_| "配置格式错误")?;
+            // Reject duplicate structural fields before Value can collapse them.
+            if value.get("batteryhubRule").is_some() {
+                serde_json::from_str::<Portable>(raw).map_err(|_| "配置格式错误")?;
+            } else if value.get("adapter").is_some() {
+                serde_json::from_str::<library::Adapter>(raw).map_err(|_| "配置格式错误")?;
+            } else {
+                serde_json::from_str::<crate::hid::models::Binding>(raw)
+                    .map_err(|_| "配置格式错误")?;
+            }
+            value
+        } else {
+            data["file"].clone()
+        };
+        let normalized = normalize(&row, id, &file)?;
         let patch = validate(&row, normalized)?;
+        // Preview precisely the snapshot that will be applied, including
+        // inherited base defaults. Never mix local templates into another file.
+        let imported = portable(&row, id, Some(&patch))?;
+        let current = portable(&row, id, None)?;
         let mut preview = row;
-        preview["name"] = patch
-            .name
-            .map(Value::from)
-            .unwrap_or_else(|| preview["baseName"].clone());
-        preview["icon"] = json!(patch.icon);
-        preview["edited"] = false.into();
-        preview["imported"] = imported;
+        preview["name"] = json!(imported.name);
+        preview["icon"] = json!(imported.icon);
+        preview["revision"] = json!(version);
+        preview["current"] = json!(current);
+        preview["imported"] = json!(imported);
+        preview["identical"] = json!(preview["current"] == preview["imported"]);
         return Ok(preview);
     }
     if action == "ruleFile" {
-        let config = library::config(id);
-        let snapshot = library::snapshot();
-        let file = Portable {
-            templates: config
-                .reports
-                .iter()
-                .map(|k| {
-                    let wire = snapshot
-                        .wire(id, k)
-                        .ok_or("设备型号、版本或规则状态已变化")?;
-                    Ok((
-                        k.clone(),
-                        report(id, k)
-                            .filter(|w| w.compatible(wire))
-                            .unwrap_or_else(|| wire.clone()),
-                    ))
-                })
-                .collect::<Result<_>>()?,
-            config: Some(config),
-            source: source(id),
-            batteryhub_rule: 1,
-            id: id.into(),
-            engine: row["engine"].as_str().unwrap().into(),
-            name: row["name"].as_str().unwrap().into(),
-            icon: serde_json::from_value(row["icon"].clone()).map_err(|e| e.to_string())?,
-        };
+        let file = portable(&row, id, None)?;
         let safe: String = id
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -397,7 +504,12 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
         if exported.len() > 65536 {
             exported = serde_json::to_string(&file).map_err(|e| e.to_string())?;
         }
-        return Ok(json!({"filename":format!("BatteryHub-{safe}.json"),"json":exported}));
+        if exported.len() > MAX_IMPORT {
+            return Err("配置文件过大".into());
+        }
+        return Ok(
+            json!({"filename":format!("BatteryHub-{safe}.json"),"json":exported,"revision":version}),
+        );
     }
     {
         let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
@@ -409,15 +521,22 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             "ruleRestore" => patch.deleted = false,
             "ruleReset" => patch = Patch::default(),
             "ruleEdit" => {
-                patch = validate(
-                    &row,
-                    serde_json::from_value(data["file"].clone()).map_err(|_| "配置格式错误")?,
-                )?
+                patch = validate(&row, normalize(&row, id, &data["file"])?)?;
+                if serde_json::to_vec(&portable(&row, id, Some(&patch))?)
+                    .map_err(|e| e.to_string())?
+                    .len()
+                    > MAX_IMPORT
+                {
+                    return Err("配置文件过大".into());
+                }
             }
             _ => return Err("配置格式错误".into()),
         }
         if patch != Patch::default() {
             next.insert(id.into(), patch);
+        }
+        if *map == next {
+            return Ok(Value::Null);
         }
         let buf = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
         if buf.len() > 16 * 1024 * 1024 {
@@ -435,6 +554,27 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn updated_defaults_follow_the_library_except_for_local_fields() {
+        let original = library::Config {
+            interval_sec: Some(30),
+            grace_sec: Some(45),
+            ..Default::default()
+        };
+        let mut local = library::Config {
+            grace_sec: Some(75),
+            ..original.clone()
+        };
+        let changed = local.changed_fields(&original);
+        let update = library::Config {
+            interval_sec: Some(5),
+            grace_sec: Some(60),
+            ..original
+        };
+        local.restore_unmodified(&update, &changed);
+        assert_eq!(local.interval_sec, Some(5));
+        assert_eq!(local.grace_sec, Some(75));
+    }
     #[test]
     fn every_exact_native_route_matches_the_protocol_dispatch() {
         let snapshot = library::snapshot();
@@ -481,6 +621,10 @@ mod tests {
             let preview = command("rulePreview", &json!({"rule":key,"file":row}))
                 .unwrap_or_else(|e| panic!("{key}: {e}"));
             assert_eq!(preview["imported"]["id"], key);
+            assert_eq!(preview["current"], file, "preview of current rule {key}");
+            let reopened = command("rulePreview", &json!({"rule":key,"json":data})).unwrap();
+            assert_eq!(reopened["identical"], true, "{key}");
+            assert_eq!(reopened["imported"], file, "{key}");
             for field in ["curve", "power"] {
                 assert_eq!(file["source"][field], row[field], "{key} {field} export");
                 assert_eq!(

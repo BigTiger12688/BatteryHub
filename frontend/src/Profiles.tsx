@@ -320,6 +320,7 @@ function Result({ r, simulated, charging, kind }: { kind: string; r: Reading; si
 type ProfileProps = {
   demo?: boolean
   importFirst?: boolean
+  onRuleSaved?: (id:string) => void
   onBuild?: () => void
   initialId?: string
   initialProfile?: unknown
@@ -328,7 +329,7 @@ type ProfileProps = {
 export function Profiles(props: ProfileProps = {}) {
   return <Wizard key={String(props.demo)} {...props} />
 }
-function Wizard({ demo = false, importFirst = false, initialId, initialProfile, initialPacket, onBuild }: ProfileProps) {
+function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, initialProfile, initialPacket, onBuild }: ProfileProps) {
   // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
   const input = initialProfile as Profile | undefined
   const presetKey = input && !hasQuery(input) && !input.source.reports?.length && templateOf(input.source)
@@ -617,17 +618,19 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
     if (request === "save" || request === "test") {
       setVerified(undefined)
       let id = binding
+      let enabled = current?.enabled
       if (!id || dirty) {
-        const rows = await api<RecordRow[]>("save", { id, profile: reviewed ?? profile() })
+        const rows = await api<RecordRow[]>("save", { id, original: current?.profile, profile: reviewed ?? profile() })
         const row = id ? rows.find((r) => r.id === id) : rows.at(-1)
         setSaved(rows)
         if (!row) throw Error(t("找不到该设备，请刷新列表"))
         id = row.id
+        enabled = row.enabled
         setBinding(id)
         setDirty(false)
       }
       if (request === "test") setVerified(await api<Reading>("read", { id, confirm: true, ...consent }))
-      else setNote(t("已保存为停用状态。测试成功后即可启用。"))
+      else setNote(enabled ? t("已启用") : t("已保存为停用状态。测试成功后即可启用。"))
       return
     }
     if (!current) return
@@ -1406,7 +1409,7 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
           </div>
         )}
       </Card>
-      {nativeRule && <RuleDialog advanced={p=>{setNativeRule(undefined);load(p)}} rule={nativeRule} close={()=>setNativeRule(undefined)} done={()=>{setNativeRule(undefined); setNote(t("设备库")+" · "+nativeRule.name)}}/>}
+      {nativeRule && <RuleDialog advanced={p=>{setNativeRule(undefined);setRaw("");load(p)}} rule={nativeRule} close={()=>{setNativeRule(undefined);setImporting(true)}} done={()=>{setNativeRule(undefined); setRaw(""); if(onRuleSaved) onRuleSaved(nativeRule.id); else setNote(t("设备库")+" · "+nativeRule.id)}}/>}
       <Modal.Backdrop
         isOpen={importing}
         onOpenChange={(v) => {
@@ -1500,19 +1503,24 @@ function Wizard({ demo = false, importFirst = false, initialId, initialProfile, 
                       // Let the existing profile decoder report precise format errors.
                     }
                     if (file?.batteryhubRule === 1 || file?.adapter || file?.driver) {
-                      const rule = await api<NativeRule>("rulePreview", { rule: file.id ?? file.product, file })
+                      const rule = await api<NativeRule>("rulePreview", { rule: file.id ?? file.product, json:raw })
                       setNativeRule(rule)
                       setImporting(false)
-                      setRaw("")
                       return
                     }
-                    const next = await api<Profile>("validate", { json: raw })
+                    const {profile:next,existing,active} = await api<{profile:Profile; existing?:RecordRow; active?:string}>("importProfile", { json: raw })
                     if (!types.includes(next.source.type))
                       throw Error(t("回包需使用 HID Input 或 Feature，配置最大 64 KiB。"))
-                    load(next)
+                    if (existing) {
+                      setSaved(await api<RecordRow[]>("list"))
+                      load(existing.profile, existing.id)
+                      setNote(t("已存在相同的个人规则")+" · "+existing.profile.name)
+                    } else {
+                      load(next)
+                      setNote(active ? active+" · "+t("该 VID:PID 已有启用的配置，请先停用原设备") : t("已导入，请核对设备型号并测试。"))
+                    }
                     setImporting(false)
                     setRaw("")
-                    setNote(t("已导入，请核对设备型号并测试。"))
                   })
                 }
               >
