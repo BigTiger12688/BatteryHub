@@ -1,12 +1,12 @@
 {
   "through": "2026-12-24",
-  "total": 696,
+  "total": 718,
   "github": {
-    "installer": 322,
-    "portable": 364
+    "installer": 331,
+    "portable": 376
   },
   "r2": {
-    "installer": 10,
+    "installer": 11,
     "portable": 0
   },
   "excluded": {
@@ -27,30 +27,30 @@
     "V1.2.0": {
       "published": "2026-12-24",
       "github": {
-        "installer": 45,
-        "portable": 56
+        "installer": 50,
+        "portable": 67
       },
       "r2": {
-        "installer": 4,
+        "installer": 5,
         "portable": 0
       },
       "assets": {
         "installer": {
           "id": 933971458,
-          "raw": 46,
-          "net": 45,
+          "raw": 51,
+          "net": 50,
           "baseline": 0,
           "byDate": {
-            "2026-12-24": 45
+            "2026-12-24": 50
           }
         },
         "portable": {
           "id": 933971462,
-          "raw": 57,
-          "net": 56,
+          "raw": 68,
+          "net": 67,
           "baseline": 0,
           "byDate": {
-            "2026-12-24": 56
+            "2026-12-24": 67
           }
         }
       }
@@ -58,8 +58,8 @@
     "v1.0.0": {
       "published": "2026-12-22",
       "github": {
-        "installer": 143,
-        "portable": 171
+        "installer": 145,
+        "portable": 172
       },
       "r2": {
         "installer": 3,
@@ -68,22 +68,22 @@
       "assets": {
         "installer": {
           "id": 924055998,
-          "raw": 144,
-          "net": 143,
+          "raw": 146,
+          "net": 145,
           "baseline": 30,
           "byDate": {
             "2026-12-23": 33,
-            "2026-12-24": 80
+            "2026-12-24": 82
           }
         },
         "portable": {
           "id": 924055995,
-          "raw": 172,
-          "net": 171,
+          "raw": 173,
+          "net": 172,
           "baseline": 60,
           "byDate": {
             "2026-12-23": 44,
-            "2026-12-24": 67
+            "2026-12-24": 68
           }
         }
       }
@@ -91,7 +91,7 @@
     "v0.6.7": {
       "published": "2026-12-22",
       "github": {
-        "installer": 25,
+        "installer": 27,
         "portable": 10
       },
       "r2": {
@@ -101,13 +101,13 @@
       "assets": {
         "installer": {
           "id": 923265018,
-          "raw": 27,
-          "net": 25,
+          "raw": 29,
+          "net": 27,
           "baseline": 0,
           "byDate": {
             "2026-12-22": 3,
             "2026-12-23": 4,
-            "2026-12-24": 18
+            "2026-12-24": 20
           }
         },
         "portable": {
@@ -294,11 +294,11 @@
     },
     "2026-12-24": {
       "github": {
-        "installer": 144,
-        "portable": 123
+        "installer": 153,
+        "portable": 135
       },
       "r2": {
-        "installer": 5,
+        "installer": 6,
         "portable": 0
       },
       "observed": true
@@ -327,7 +327,7 @@
     },
     "2026-12-24": {
       "V1.2.0": {
-        "installer": 4,
+        "installer": 5,
         "portable": 0
       },
       "v1.0.0": {
@@ -359,7 +359,7 @@
     },
     "2026-12-24": {
       "V1.2.0": {
-        "installer": 5,
+        "installer": 6,
         "portable": 1
       },
       "v1.0.0": {
