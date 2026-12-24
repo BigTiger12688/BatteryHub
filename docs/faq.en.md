@@ -246,4 +246,13 @@ The app has no verified command to disconnect one device on these receivers. Dis
 
 ### Why is the startup switch missing after I disabled startup in Windows?
 
-Return to BatteryHub and open Settings → General. Select Startup apps to change the Windows setting. If another entry already starts this copy, BatteryHub avoids adding a duplicate. If you moved a portable copy and the old path is missing, switch startup on to repair it. Check indirect launches such as scripts and scheduled tasks in their respective tools.
+Check Settings → General in BatteryHub. If you disabled startup in Windows, the place to restore it depends on how you installed the app.
+
+- For a new installation in the default Program Files folder under an administrator account, open Task Scheduler Library and look for the `BatteryHub Login` task for your account. Upgrades preserve a disabled task.
+- For a portable copy, a regular custom folder or a standard account, check Windows Settings → Apps → Startup. If you moved a portable copy and the old path is missing, turn startup on again to repair it. Manage third-party startup entries in the tool that created them.
+
+### Will I see a permission prompt every time I sign in?
+
+With startup enabled in the protected installation above, Windows starts BatteryHub in the tray at sign-in. The desktop shortcut can use the same approved task. Switching startup off inside BatteryHub removes the task. A later manual launch may ask for permission again.
+
+Portable copies and installations in regular folders start at sign-in with normal user rights. Features such as USB capture may require elevation. Updates and uninstall may still ask for permission. Leave User Account Control enabled.

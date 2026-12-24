@@ -2,7 +2,11 @@
 # From PowerShell: ./scripts/test-installer.ps1 -Bundle BatteryHub-0.6.5-windows-x64
 # Default mode compiles the same NSIS source with private profile/registry paths.
 # Only a disposable hosted runner may install the unmodified distribution.
-param([Parameter(Mandatory)][string]$Bundle, [switch]$HostedRunner)
+param([Parameter(Mandatory)][string]$Bundle, [switch]$HostedRunner, [switch]$TestLogin)
+if ($TestLogin -and ($HostedRunner -or !([Security.Principal.WindowsPrincipal]::new(
+    [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)))) {
+    throw 'Use an elevated interactive account with an isolated test installer for -TestLogin'
+}
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell on Windows' }
@@ -120,6 +124,71 @@ if (Get-LoginCommand) { throw 'Existing BatteryHub startup command in test profi
 $before = @(Get-ProgramEntries)
 $hash = (Get-FileHash -LiteralPath $source).Hash
 $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ($TestLogin) {
+    # Keep the production desktop, uninstall registry and monitor isolated. The
+    # protected folder and Scheduler identity must be real and initially unused.
+    $folder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "BigTiger\$owner\BatteryHub"
+    $taskName = "BatteryHub Login $owner"
+    $scheduler = New-Object -ComObject Schedule.Service
+    $scheduler.Connect()
+    $tasks = $scheduler.GetFolder('\')
+    if ((Test-Path -LiteralPath $folder) -or ($tasks.GetTasks(1) | Where-Object Name -eq $taskName)) {
+        throw 'Refusing to touch an existing installation or login task'
+    }
+    $exe = "$folder\BatteryHub.exe"
+    $uninstall = "$folder\Uninstall-BatteryHub.exe"
+    Invoke-SilentPackage $source '--login-enable' 10
+    Invoke-SilentPackage $setup "/S /BH=111 /D=$folder"
+    if ((Get-FileHash -LiteralPath $exe).Hash -ne $hash) { throw 'Wrong protected executable' }
+    Invoke-SilentPackage $exe '--login-status' 1
+    $task = $tasks.GetTask($taskName)
+    $definition = $task.Definition
+    if ($definition.Actions.Count -ne 1 -or $definition.Actions.Item(1).Path -ne $exe -or
+        $definition.Actions.Item(1).Arguments -ne '--tray' -or $definition.Principal.RunLevel -ne 1 -or
+        $definition.Principal.LogonType -ne 3 -or $definition.Triggers.Item(1).Type -ne 9 -or
+        $definition.Settings.DisallowStartIfOnBatteries -or $definition.Settings.StopIfGoingOnBatteries -or
+        $definition.Settings.ExecutionTimeLimit -ne 'PT0S' -or (Get-LoginCommand)) { throw 'Unexpected task definition' }
+    Write-Output 'Protected installation and scoped interactive task verified'
+    $task.Enabled = $false
+    Invoke-SilentPackage $setup
+    Invoke-SilentPackage $exe '--login-status' 2
+    $tasks.GetTask($taskName).Enabled = $true
+    Invoke-SilentPackage $setup
+    Invoke-SilentPackage $exe '--login-status' 1
+    Invoke-SilentPackage $setup '/S /BH=110'
+    Invoke-SilentPackage $exe '--login-status' 0
+    Invoke-SilentPackage $setup '/S /BH=111'
+    Invoke-SilentPackage $exe '--login-status' 1
+    Write-Output 'Upgrade, disabled state and toggling verified'
+    $lock = [IO.File]::OpenRead($exe)
+    try {
+        Invoke-SilentPackage $uninstall "/S _?=$folder" 5
+        Invoke-SilentPackage $source '--login-status' 1
+        if (!(Test-Path -LiteralPath $entry)) { throw 'Locked install lost registration' }
+    } finally { $lock.Dispose() }
+    Write-Output 'Locked protected file retained task and registration'
+    # Let NSIS relocate itself. _?= would lock the very file it must delete.
+    Invoke-SilentPackage $uninstall
+    $limit = [datetime]::UtcNow.AddSeconds(45)
+    while ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry)) {
+        if ([datetime]::UtcNow -gt $limit) { throw 'Protected uninstall incomplete' }
+        Start-Sleep -Milliseconds 200
+    }
+    Invoke-SilentPackage $source '--login-status' 0
+    if ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $entry) -or (Get-LoginCommand) -or
+        (Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$desktop\BatteryHub.lnk")) {
+        throw 'Login uninstall left active registration or links'
+    }
+    foreach ($key in @("$scope\Uninstall", "$scope\Run", $scope)) {
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)
+    }
+    Remove-Item -LiteralPath $setup, "$profileDir/test.nsi"
+    foreach ($dir in @($menu, $desktop, $profileDir)) {
+        if (Test-Path -LiteralPath $dir) { [IO.Directory]::Delete($dir) }
+    }
+    Write-Output 'Protected uninstall verified'
+    return
+}
 $other = 'S-1-0-0'
 Invoke-SilentPackage $setup "/S /BHOWNER=$other /BH=111" 15
 if ((Test-Path -LiteralPath $entry) -or (Test-Path -LiteralPath $folder) -or

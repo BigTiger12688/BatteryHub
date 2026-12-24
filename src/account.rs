@@ -30,7 +30,7 @@ fn query_token(process: HANDLE) -> io::Result<OwnedHandle> {
     }
 }
 
-pub(crate) fn user_sid() -> io::Result<String> {
+pub fn user_sid() -> io::Result<String> {
     // SAFETY: current process pseudo-handle, never closed by query_token.
     token_sid(&query_token(unsafe { GetCurrentProcess() })?)
 }

@@ -16,7 +16,7 @@ use windows_sys::{
     core::w,
 };
 
-pub(super) fn is_admin() -> bool {
+pub(in crate::desktop) fn is_admin() -> bool {
     // SAFETY: reads only the effective token of this process.
     unsafe { IsUserAnAdmin() != 0 }
 }

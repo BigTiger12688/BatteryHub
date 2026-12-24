@@ -223,6 +223,12 @@ fn profile_lab(args: &[String]) -> Result<(), String> {
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
     #[cfg(not(feature = "ms-store"))]
+    if let [mode] = args.as_slice()
+        && let Some(code) = desktop::login::command(mode)
+    {
+        return ExitCode::from(code);
+    }
+    #[cfg(not(feature = "ms-store"))]
     if matches!(
         args.first().map(String::as_str),
         Some("--setup-ui" | "--remove-ui")

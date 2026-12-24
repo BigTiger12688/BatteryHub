@@ -2,6 +2,8 @@
 //! consume the same snapshot and the tray only receives its aggregate.
 mod alert_placement;
 mod battery_alerts;
+#[cfg(not(feature = "ms-store"))]
+pub(crate) mod login;
 mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
@@ -759,7 +761,24 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         return Ok(());
     }
     #[cfg(not(feature = "ms-store"))]
-    if elevate {
+    if elevate && !tray {
+        // A shortcut always points at the app. Reuse an approved logon task
+        // only for a normal launch. CLI clients and diagnostics never use it.
+        if !std::env::args_os().any(|arg| arg == "--trace" || arg == "--experimental")
+            && login::installed().unwrap_or(false)
+            && matches!(login::task(login::Action::Launch), Ok("on"))
+        {
+            for _ in 0..100 {
+                thread::sleep(Duration::from_millis(100));
+                if platform::active(false, false, launch_history) {
+                    return Ok(());
+                }
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "BatteryHub login task did not start",
+            ));
+        }
         return platform::elevation::relaunch(tray, launch_history);
     }
     let m = Monitor::open(demo);

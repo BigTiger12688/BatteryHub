@@ -1,4 +1,5 @@
-//! Only our own per-user Run value is writable. Windows owns StartupApproved.
+//! Only our own registered task or Run value is writable. Windows owns StartupApproved.
+use crate::desktop::login::{self, Action};
 use std::{io, path::Path, sync::Mutex};
 use windows::{
     Win32::{
@@ -247,6 +248,12 @@ fn own_value() -> io::Result<Option<RegValue<'static>>> {
 }
 
 fn inspect(exe: &str, value: Option<&RegValue>) -> io::Result<&'static str> {
+    if login::installed()? {
+        let state = login::task(Action::Status)?;
+        if state != "off" {
+            return Ok(state);
+        }
+    }
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let cmd = value
         .map(|v| command(v).ok_or_else(|| io::Error::other("无法识别启动项")))
@@ -300,7 +307,26 @@ pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
     if optional(key.get_raw_value(name))? != old {
         return Err(io::Error::other("启动项已更改，请刷新后重试"));
     }
-    if enabled {
+    if login::installed()? {
+        let owned = old
+            .as_ref()
+            .and_then(command)
+            .is_some_and(|s| own_status(Some(&s), &exe, true, |_| false) == "on");
+        if enabled {
+            if login::task(Action::Enable)? != "on" {
+                return Err(io::Error::other("BatteryHub login task is disabled"));
+            }
+            if owned && let Err(e) = key.delete_value(name) {
+                let _ = login::task(Action::Remove);
+                return Err(e);
+            }
+        } else {
+            login::task(Action::Remove)?;
+            if owned {
+                key.delete_value(name)?
+            }
+        }
+    } else if enabled {
         key.set_value(name, &cmd)?
     } else {
         key.delete_value(name)?

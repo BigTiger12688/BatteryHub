@@ -44,6 +44,8 @@ Var Existing
 Var RunName
 Var RunValue
 Var WizardOptions
+Var ProtectedDir
+Var LoginState
 
 !macro close_monitor
   FindWindow $0 "BatteryHub.Rust.Monitor"
@@ -221,6 +223,9 @@ Function .onInit
   Call CheckProfile
   IfSilent +2
   Call StartWizard
+  ; The same account must own the desktop, the task and the installation.
+  StrCpy $ProtectedDir "$PROGRAMFILES64\BigTiger\$9\BatteryHub"
+  StrCpy $LoginState 0
   StrCpy $Existing 0
   StrCpy $WizardOptions 0
   StrCpy $MenuLink 1
@@ -250,6 +255,15 @@ Function .onInit
     IfFileExists "$DESKTOP\BatteryHub.lnk" 0 +2
       StrCpy $DesktopLink 1
   ${EndIf}
+  ${If} $Existing == 0
+  ${AndIf} $INSTDIR == "$LOCALAPPDATA\Programs\BatteryHub"
+  ${AndIfNot} ${Silent}
+    UserInfo::GetAccountType
+    Pop $0
+    ${If} $0 == "Admin"
+      StrCpy $INSTDIR $ProtectedDir
+    ${EndIf}
+  ${EndIf}
   StrCpy $RunName "BatteryHub"
   ReadRegStr $RunValue HKCU "${RUN}" "$RunName"
   ${If} $RunValue == ""
@@ -264,6 +278,23 @@ Function .onInit
     StrCpy $Startup 1
   ${ElseIf} $RunValue != ""
     StrCpy $Startup 2
+  ${EndIf}
+  ; Probe with this package's helper, never a path read from HKCU.
+  ${If} $OldPath == $ProtectedDir
+  ${OrIf} $INSTDIR == $ProtectedDir
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File "..\dist\${BUNDLE}\BatteryHub.exe"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\BatteryHub.exe" --login-status' $LoginState
+    IfErrors failed
+    ${If} $LoginState == 1
+      StrCpy $Startup 1
+    ${ElseIf} $LoginState == 2
+      StrCpy $Startup 2
+    ${ElseIf} $LoginState != 0
+      Goto failed
+    ${EndIf}
   ${EndIf}
   IfSilent worker
   SetSilent silent
@@ -372,6 +403,15 @@ Section "BatteryHub" SecApp
     SetErrorLevel 13
     Quit
   allow:
+  ${If} $INSTDIR == $ProtectedDir
+  ${OrIf} $OldPath == $ProtectedDir
+    UserInfo::GetAccountType
+    Pop $0
+    ${If} $0 != "Admin"
+      SetErrorLevel 5
+      Quit
+    ${EndIf}
+  ${EndIf}
   !insertmacro close_monitor
   ClearErrors
   SetOutPath "$INSTDIR"
@@ -385,6 +425,24 @@ Section "BatteryHub" SecApp
   File "..\third_party\usbpcap\USBPcap-NOTICE.txt"
   WriteUninstaller "$INSTDIR\Uninstall-BatteryHub.exe"
   IfErrors fail
+  ; Register before removing an old Run entry. Never recreate a task on a
+  ; plain upgrade, or re-enable a task disabled in Task Scheduler.
+  ${If} $INSTDIR == $ProtectedDir
+  ${AndIf} $Startup == 1
+  ${AndIf} $LoginState == 0
+    ExecWait '"$INSTDIR\BatteryHub.exe" --login-enable' $0
+    IfErrors fail
+    StrCmp $0 0 0 fail
+  ${EndIf}
+  ${If} $OldPath == $ProtectedDir
+  ${AndIf} $LoginState != 0
+    ${If} $INSTDIR != $ProtectedDir
+    ${OrIf} $Startup == 0
+      ExecWait '"$PLUGINSDIR\BatteryHub.exe" --login-remove' $0
+      IfErrors fail
+      StrCmp $0 0 0 fail
+    ${EndIf}
+  ${EndIf}
   ; Register the installed payload before touching optional shell folders.
   ; Use one per-user entry for both interactive setup and Store /S.
   WriteRegStr HKCU "${ARP}" "DisplayName" "BatteryHub"
@@ -428,10 +486,17 @@ Section "BatteryHub" SecApp
   ${If} $0 == $RunValue
     ClearErrors
     ${If} $Startup == 1
-      WriteRegStr HKCU "${RUN}" "$RunName" '"$INSTDIR\BatteryHub.exe" --tray'
-    ${ElseIf} $Startup == 0
-    ${AndIf} $RunValue != ""
-      DeleteRegValue HKCU "${RUN}" "$RunName"
+    ${AndIf} $INSTDIR != $ProtectedDir
+      ${If} $RunValue == ""
+      ${OrIf} $RunValue == '"$OldPath\BatteryHub.exe" --tray'
+      ${OrIf} $RunValue == '"$INSTDIR\BatteryHub.exe" --tray'
+        WriteRegStr HKCU "${RUN}" "$RunName" '"$INSTDIR\BatteryHub.exe" --tray'
+      ${EndIf}
+    ${ElseIf} $Startup != 2
+      ${If} $RunValue == '"$OldPath\BatteryHub.exe" --tray'
+      ${OrIf} $RunValue == '"$INSTDIR\BatteryHub.exe" --tray'
+        DeleteRegValue HKCU "${RUN}" "$RunName"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   IfErrors fail
@@ -581,6 +646,18 @@ Section "Uninstall"
   ${EndIf}
   !insertmacro close_monitor
   ClearErrors
+  ${If} $INSTDIR == "$PROGRAMFILES64\BigTiger\$9\BatteryHub"
+    ; An open handle without FILE_SHARE_DELETE would leave the user
+    ; installed but with no logon task. Check before removing the task.
+    StrCpy $0 "$INSTDIR\BatteryHub.exe"
+    System::Call 'kernel32::CreateFileW(w r0, i 0x10000, i 7, p 0, i 3, i 0, p 0) p .r1'
+    StrCmp $1 -1 remove_failed
+    System::Call 'kernel32::CloseHandle(p r1)'
+    ClearErrors
+    ExecWait '"$INSTDIR\BatteryHub.exe" --login-remove' $0
+    IfErrors remove_failed
+    StrCmp $0 0 0 remove_failed
+  ${EndIf}
   Delete "$INSTDIR\BatteryHub.exe"
   IfErrors remove_failed
   Delete "$INSTDIR\LICENSE"
