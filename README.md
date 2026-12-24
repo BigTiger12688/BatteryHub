@@ -1,6 +1,6 @@
 # BatteryHub · Downloads / 下载统计
 
-**455 downloads / 次下载**　 · 　7 releases / 个正式版　 · 　2026-12-24 UTC
+**465 downloads / 次下载**　 · 　7 releases / 个正式版　 · 　2026-12-24 UTC
 
 ![Daily downloads by channel / 分渠道每日下载趋势](trend.svg)
 
@@ -8,14 +8,14 @@
 
 | Version / 版本 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 195 | 2 | 74 | 123 | 197 |
-| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 19 | 2 | 11 | 10 | 21 |
+| [v1.0.0](https://github.com/BigTiger12688/BatteryHub/releases/tag/v1.0.0) | 203 | 2 | 82 | 123 | 205 |
+| [v0.6.7](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.7) | 21 | 2 | 13 | 10 | 23 |
 | [v0.6.6](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.6) | 144 | 1 | 72 | 73 | 145 |
 | [v0.6.5](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.5) | 66 | 0 | 22 | 44 | 66 |
 | [v0.6.4](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.4) | 8 | 0 | 5 | 3 | 8 |
 | [v0.6.3](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.3) | 9 | 0 | 6 | 3 | 9 |
 | [v0.6.1](https://github.com/BigTiger12688/BatteryHub/releases/tag/v0.6.1) | 9 | 0 | 5 | 4 | 9 |
-| **Total / 合计** | **450** | **5** | **195** | **260** | **455** |
+| **Total / 合计** | **460** | **5** | **205** | **260** | **465** |
 
 ## Daily activity / 每日下载量
 
@@ -23,7 +23,7 @@
 
 | Date / 日期 · UTC | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-24 | 31 | 0 | 12 | 19 | 31 |
+| 2026-12-24 | 41 | 0 | 22 | 19 | 41 |
 | 2026-12-23 | 96 | 1 | 42 | 55 | 97 |
 | 2026-12-22 * | 148 | 4 | 78 | 74 | 152 |
 
@@ -37,7 +37,7 @@ GitHub 按 UTC 采集日记录附件累计值的变化，跨日时可能有偏�
 
 | Source / 来源 | GitHub | R2 | Installer / 安装包 | ZIP / 便携版 | Total / 合计 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Workflow checks / 验证记录](checks.json) | 76 | 8 | 71 | 13 | 84 |
+| [Workflow checks / 验证记录](checks.json) | 77 | 8 | 72 | 13 | 85 |
 
 Only stable Windows installers and portable ZIPs count. Verified publishing, mirror and Store checks are deducted by file. Cloudflare R2 uses GET 200 responses since 2026-12-22 UTC. Sampling, retries and range requests can affect totals.
 

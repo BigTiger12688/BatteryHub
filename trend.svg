@@ -24,9 +24,9 @@
 <rect x="463.5" y="172.68421052631578" width="65" height="1.1578947368420955" rx="0" fill="#50d8b0"/>
 <text x="496" y="163.68421052631578" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">97</text>
 <text x="496" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-23</text>
-<rect x="751.5" y="249.10526315789474" width="65" height="35.89473684210526" rx="0" fill="#76b4ff"/>
-<rect x="751.5" y="249.10526315789474" width="65" height="0" rx="0" fill="#50d8b0"/>
-<text x="784" y="240.10526315789474" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">31</text>
+<rect x="751.5" y="237.5263157894737" width="65" height="47.473684210526315" rx="0" fill="#76b4ff"/>
+<rect x="751.5" y="237.5263157894737" width="65" height="0" rx="0" fill="#50d8b0"/>
+<text x="784" y="228.5263157894737" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">41</text>
 <text x="784" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-24</text>
 <text x="32" y="338" fill="#b8c7db" font-size="12" font-weight="500" text-anchor="start">* Partial data / 部分数据      Today is ongoing / 今日尚未结束</text>
 <text x="926" y="338" fill="#f7faff" font-size="13" font-weight="700" text-anchor="end">BatteryHub</text>
