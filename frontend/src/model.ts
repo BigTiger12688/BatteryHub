@@ -128,6 +128,7 @@ export type Device = {
   canCapture?: boolean
   idleSupported: boolean
   live: boolean
+  hardwareLow?: boolean
   holding?: boolean
   pref: Preference
 }

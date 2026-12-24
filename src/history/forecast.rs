@@ -226,6 +226,31 @@ impl History {
             s.break_measurement();
             changed = true;
         }
+        // Mark the conflict before feeding this frame. Preserve chart readings,
+        // but never train on the disputed interval, including its first point.
+        for (name, charging) in std::iter::once(("", d.charging)).chain(
+            d.batteries
+                .iter()
+                .filter(|c| usable(d, c))
+                .map(|c| (c.name.as_str(), c.charging)),
+        ) {
+            let disputed = study.unresolved_curve(&d.key, name);
+            let id = part_id(&d.key, name);
+            if !disputed && !self.series.contains_key(&id) {
+                continue;
+            }
+            let s = self.series.entry(id).or_default();
+            let unresolved = disputed || (charging && s.unresolved_curve);
+            if s.unresolved_curve != unresolved {
+                s.break_measurement();
+                s.model_start = now;
+                // Do not reconstruct the disputed segment from the chart later.
+                s.trend.get_or_insert_default();
+                s.habits.get_or_insert_default();
+                s.unresolved_curve = unresolved;
+                changed = true;
+            }
+        }
         changed |= if d.level.is_empty() {
             // A voltage correction alone is not evidence of a battery swap.
             self.record_gauge(
@@ -237,17 +262,9 @@ impl History {
         } else {
             self.record_parts(d, now, Some(study))
         };
-        for (name, charging) in std::iter::once(("", d.charging))
-            .chain(d.batteries.iter().map(|c| (c.name.as_str(), c.charging)))
-        {
+        for name in std::iter::once("").chain(d.batteries.iter().map(|c| c.name.as_str())) {
             if let Some(s) = self.series.get_mut(&part_id(&d.key, name)) {
                 s.learned = study.runtime_hint(&d.key, name);
-                // Plugging in suspends discharge calibration. A charging voltage
-                // cannot resolve conflicting discharge estimates.
-                let unresolved =
-                    (charging && s.unresolved_curve) || study.unresolved_curve(&d.key, name);
-                changed |= s.unresolved_curve != unresolved;
-                s.unresolved_curve = unresolved;
             }
         }
         changed
@@ -288,7 +305,8 @@ impl History {
             (cell.percent, cell.charging, cell.full)
         };
         f.charging = charging;
-        let allow = series.is_some_and(|s| !s.interrupted) && !charging && !full;
+        let allow =
+            series.is_some_and(|s| !s.interrupted && !s.unresolved_curve) && !charging && !full;
         f.trend = series
             .and_then(|s| s.trend.as_ref())
             .map(|t| t.report(now, pct, allow));
@@ -312,9 +330,9 @@ impl History {
             }
             s.cycles.qualify(&mut f, pct, now);
             s.cycles.review(&mut f, now);
-            // A validated rate of change can still be informative when the
-            // absolute gauge level is disputed. Keep learning, withhold ETAs.
+            // Keep retrospective diagnostics but withhold all extrapolations.
             if s.unresolved_curve {
+                f.rate = None;
                 f.hours = None;
                 f.low_hours = None;
                 f.high_hours = None;
@@ -589,6 +607,9 @@ impl Series {
     // Use the same forecast as an online device, before its outcome exists.
     // A suppressed estimate can still be tested privately on the next cycle.
     pub(super) fn freeze_runtime(&mut self, now: i64, pct: i32) {
+        if self.unresolved_curve {
+            return;
+        }
         let Some(slot) = self.cycles.checkpoint(pct, now) else {
             return;
         };

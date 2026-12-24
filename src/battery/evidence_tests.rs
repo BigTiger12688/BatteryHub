@@ -282,7 +282,8 @@ fn multi_part_learning_is_independent_and_explicit_low_is_immediate() {
         millivolts: 3990,
         ..device("test", 32)
     };
-    t.adjust_with_limit(&mut low, 120, 35);
+    low.low_signal = true;
+    t.adjust(&mut low, 120);
     assert_eq!(low.percent, 32);
 }
 

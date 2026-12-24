@@ -32,6 +32,9 @@ impl Alert {
     /// are data and must never be interpreted as language-pack keys.
     pub fn notification(self, locale: &str, name: &str, device: &Device) -> (&'static str, String) {
         let title = match self {
+            Self::Low if device.low_signal => {
+                translate(locale, "硬件低电信号", "Hardware low signal")
+            }
             Self::Low => translate(locale, "电量偏低", "Low battery"),
             Self::Critical => translate(locale, "电量不足", "Battery critical"),
             Self::Emergency => translate(locale, "即将耗尽", "Almost empty"),
@@ -101,6 +104,16 @@ impl Severity {
         }
     }
 
+    /// A separate low bit sets a minimum severity, never a made-up percentage.
+    pub fn measured(level: &str, percent: i32, thresholds: [i32; 3], low: bool) -> Self {
+        let numeric = Self::reading(level, percent, thresholds);
+        if low && (0..=100).contains(&percent) {
+            numeric.max(Self::Low)
+        } else {
+            numeric
+        }
+    }
+
     /// Compare the most urgent limit first, including its exact boundary.
     pub fn at(percent: i32, [a, b, c]: [i32; 3]) -> Self {
         match percent {
@@ -145,6 +158,7 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         percent: cell.percent,
         level: cell.level.clone(),
         charging: cell.charging,
+        low_signal: cell.low_signal,
         inferred_full: cell.inferred_full,
         batteries: vec![cell.clone()],
         ..Device::default()
@@ -279,7 +293,7 @@ impl State {
 
         self.full = false;
         self.limit = false;
-        let severity = Severity::reading(&device.level, level, levels);
+        let severity = Severity::measured(&device.level, level, levels, device.low_signal);
         if !low_enabled
             || (severity == Severity::Normal
                 && (level > levels[0] + 10 || !device.level.is_empty()))

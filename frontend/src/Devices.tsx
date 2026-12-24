@@ -75,6 +75,10 @@ function status(d: Device, levels: Levels, compact = false) {
     if (only?.length === 1 && only[0].status) return formatCellStatus(only[0])
     return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
   }
+  if (d.hardwareLow) {
+    if (!d.charging && !stateLabel(d.level) && d.percent <= levels[1]) return warningLabel(d.percent, levels)
+    return t("硬件低电信号")
+  }
   if (d.inferredFull) return t("可能已充满")
   const part = d.batteries?.find((cell) =>
     cell.online && cell.charging === d.charging && cell.percent === d.percent && (cell.level ?? "") === (d.level ?? ""),
@@ -86,6 +90,7 @@ function status(d: Device, levels: Levels, compact = false) {
 }
 function color(d: Device, low: number) {
   if (!d.live && !d.holding) return "faded"
+  if (d.hardwareLow) return "critical"
   if (d.charging) return "charging"
   return lowReading(d, low) ? "critical" : "normal"
 }
@@ -267,7 +272,7 @@ function Tile({ d, snap, open }: { d: Device; snap: Snapshot; open: () => void }
                   <Moon size={13} />
                 ) : d.live && d.charging ? (
                   <Zap size={13} fill="currentColor" />
-                ) : (d.live || d.holding) && lowReading(d, low) ? (
+                ) : (d.live || d.holding) && (d.hardwareLow || lowReading(d, low)) ? (
                   <CircleAlert size={14} strokeWidth={2.3} />
                 ) : (
                   <i />

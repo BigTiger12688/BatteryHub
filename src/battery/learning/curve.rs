@@ -30,6 +30,8 @@ pub(super) struct Voltage {
     #[serde(skip)]
     sag: Option<(i64, i32, i32)>,
     #[serde(skip)]
+    returned: Option<(i32, i64)>,
+    #[serde(skip)]
     start: Option<Pair>,
     curve: Option<[u16; 21]>,
     levels: VecDeque<Pair>,
@@ -86,6 +88,7 @@ impl Voltage {
     }
     pub(super) fn pause(&mut self) {
         self.sag = None;
+        self.returned = None;
         self.start = None;
         self.stable_since = None;
         self.pending.clear();
@@ -175,6 +178,11 @@ impl Voltage {
         }
     }
 
+    // Corroborate only the same observed return, not any past recovery.
+    pub(super) fn recovered(&self, previous: i64) -> bool {
+        self.returned
+            .is_some_and(|(_, at)| (0..=60).contains(&previous.saturating_sub(at)))
+    }
     pub(super) fn sag_delay(&self) -> Option<i64> {
         if self.recoveries.len() < 3 {
             return None;
@@ -196,7 +204,13 @@ impl Voltage {
             || s.time - old.time > 60
         {
             self.sag = None;
+            self.returned = None;
             return;
+        }
+        if self.returned.is_some_and(|(mv, at)| {
+            s.mv.abs_diff(mv) > tolerance as u32 || s.time.saturating_sub(at) > 60
+        }) {
+            self.returned = None;
         }
         if let Some((at, base, min)) = self.sag {
             let dt = s.time.saturating_sub(at);
@@ -207,6 +221,7 @@ impl Voltage {
                     if self.recoveries.len() >= 12 {
                         self.recoveries.pop_front();
                     }
+                    self.returned = Some((base, s.time));
                     self.recoveries.push_back((
                         s.time,
                         dt as u16,
@@ -218,6 +233,7 @@ impl Voltage {
                 self.sag = Some((at, base, min.min(s.mv)))
             }
         } else if old.mv - s.mv > tolerance * 2 && old.candidate - s.candidate >= 5 {
+            self.returned = None;
             self.sag = Some((s.time, old.mv, s.mv))
         }
     }
@@ -308,11 +324,25 @@ impl Voltage {
 }
 
 impl Stats {
+    // This is a confidence check on direction, not a reference for absolute
+    // capacity. Require independent, non-overlapping discharge intervals.
+    pub(super) fn trusted_direction(&self) -> bool {
+        self.anchors.winner(self.resolution()) == Some(false)
+            || (self.voltage.comparisons.len() >= 3
+                && self.voltage.comparisons.iter().rev().take(3).all(|c| {
+                    c.raw_drop >= 10
+                        && c.curve_drop > 0
+                        && c.raw_drop.abs_diff(c.curve_drop) <= (c.raw_drop / 2) as u32
+                }))
+    }
+    pub(in crate::battery) fn same_calibration(&self, p: &Profile) -> bool {
+        self.configured == p.settings && self.voltage.curve == p.discharge
+    }
     pub(super) fn unresolved(&self) -> bool {
         let Some(s) = self.recent.back().map(|e| e.sample) else {
             return false;
         };
-        if !s.calibrated
+        if (!s.calibrated && s.reason != super::Reason::SourceChange)
             || s.voltage_only
             || s.charging
             || !self.numeric()
@@ -321,7 +351,9 @@ impl Stats {
         {
             return false;
         }
-        let gap = s.raw.abs_diff(s.candidate);
+        // A transient candidate closer to the gauge does not resolve a
+        // conflict while the display is still holding the old measurement.
+        let gap = s.raw.abs_diff(s.candidate).max(s.raw.abs_diff(s.display));
         // A weakly sourced table needs positive support even at a smaller
         // difference. No provenance alone can settle a large contradiction.
         let large = match self.configured.curve_source {
@@ -366,7 +398,7 @@ impl Stats {
         serde_json::json!({"applicable":applicable,"scope":scope,"source":self.configured.curve_source,
             "matchingBindings":v.curve.as_ref().map(crate::hid::models::curve_bindings),
             "rangeMv":v.curve.map(|c|[c[0],c[20]]),"evidence":evidence,
-            "comparisons":v.comparisons,"uncertain":self.unresolved()})
+            "comparisons":v.comparisons,"directionSupported":self.trusted_direction(),"uncertain":self.unresolved()})
     }
     pub(in crate::battery) fn observe_voltage(
         &mut self,
@@ -496,6 +528,7 @@ impl Stats {
         let Some(estimate) = profile.estimate(s.mv).filter(|_| {
             curve.is_some()
                 && eligible
+                && !s.hardware_low
                 && !s.charging
                 && steady
                 && calm

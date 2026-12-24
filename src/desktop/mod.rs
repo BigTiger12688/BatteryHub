@@ -269,6 +269,7 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
+            row["hardwareLow"] = batteryhub::monitor::hardware_warning(d).into();
             row["holding"] = d.holding().into();
             row["asleep"] = (d.asleep && !d.holding()).into();
             if let Some((v, p)) = d.usb_id.or(d.input_id) {

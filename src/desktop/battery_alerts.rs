@@ -120,10 +120,11 @@ impl Notice {
                 {
                     return false;
                 }
-                let severity = Severity::reading(
+                let severity = Severity::measured(
                     &device.level,
                     device.percent,
                     settings.display_levels(&device.key),
+                    device.low_signal,
                 );
                 match event {
                     Alert::Today => {
@@ -442,6 +443,29 @@ mod tests {
         d.charging = false;
         s.edit(&d.key).hidden = true;
         assert!(!waiting[0].still_applies(&s, &d));
+    }
+
+    #[test]
+    fn queued_hardware_warning_tracks_the_live_bit_and_respects_mute() {
+        let mut s = Settings {
+            low_alerts: true,
+            ..Default::default()
+        };
+        let mut d = Device {
+            key: "sample".into(),
+            low_signal: true,
+            percent: 42,
+            ..Default::default()
+        };
+        let n = Notice::new("en", &s, &d, Alert::Low);
+        assert!(n.refreshed(&s, &d).is_some());
+        assert_eq!(n.card["title"], "Hardware low signal");
+        assert_eq!(n.card["percent"], 42);
+        d.low_signal = false;
+        assert!(n.refreshed(&s, &d).is_none());
+        d.low_signal = true;
+        s.edit("sample").levels = Some([0; 3]);
+        assert!(n.refreshed(&s, &d).is_none());
     }
 
     #[test]

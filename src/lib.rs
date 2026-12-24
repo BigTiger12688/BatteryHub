@@ -424,7 +424,6 @@ fn collect(all: bool) -> Vec<Device> {
         // Keep the same transition handling across consecutive --watch scans.
         static TRACKER: std::sync::LazyLock<std::sync::Mutex<battery::Tracker>> =
             std::sync::LazyLock::new(Default::default);
-        let settings = monitor::Settings::load_current();
         let mut tracker = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
         let now = chrono::Utc::now().timestamp();
         tracker.prune(now);
@@ -432,8 +431,7 @@ fn collect(all: bool) -> Vec<Device> {
             if !d.connected && !d.radio_silent && !d.replayed {
                 tracker.forget(&d.key);
             } else {
-                let low = settings.display_levels(&d.key)[0];
-                tracker.adjust_with_limit(d, now, low);
+                tracker.adjust(d, now);
             }
         }
     }

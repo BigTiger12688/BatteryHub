@@ -187,6 +187,25 @@ impl Settings {
     }
 }
 
+/// Any live, discharging cell with an independent low flag. Cached readings
+/// must not turn an old flag into a warning on wake.
+pub fn hardware_warning(d: &Device) -> bool {
+    if !d.live() {
+        return false;
+    }
+    if d.batteries.is_empty() {
+        d.low_signal && !d.charging && !d.full
+    } else {
+        d.batteries.iter().any(|c| {
+            c.reporting()
+                && (0..=100).contains(&c.percent)
+                && c.low_signal
+                && !c.charging
+                && !c.full
+        })
+    }
+}
+
 pub fn data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -623,8 +642,7 @@ impl Monitor {
             if d.connected && d.asleep {
                 sleep_reports.insert(d.key.clone());
             }
-            self.charge
-                .adjust_with_limit(d, now, self.settings.display_levels(&d.key)[0]);
+            self.charge.adjust(d, now);
         }
         let mut incoming = self.cache[feed as usize].update_normalized(input, now);
         let before = self.devices.clone();
@@ -776,6 +794,7 @@ impl Monitor {
                     && !p.hidden
                     && !d.charging
                     && d.percent > levels[0]
+                    && !hardware_warning(d)
                     && low_alerts
                     && self
                         .warned
@@ -892,7 +911,7 @@ impl Monitor {
                 (
                     d.percent,
                     levels,
-                    Severity::reading(&d.level, d.percent, levels),
+                    Severity::measured(&d.level, d.percent, levels, hardware_warning(d)),
                 )
             })
             .min_by_key(|&(pct, _, severity)| (pct, std::cmp::Reverse(severity)))
@@ -959,14 +978,19 @@ impl Monitor {
                 let low = if d.batteries.is_empty() {
                     !d.charging
                         && !d.full
-                        && Severity::reading(&d.level, d.percent, limits) != Severity::Normal
+                        && Severity::measured(&d.level, d.percent, limits, d.low_signal)
+                            != Severity::Normal
                 } else {
                     d.batteries.iter().any(|part| {
                         part.reporting()
                             && !part.charging
                             && !part.full
-                            && Severity::reading(&part.level, part.percent, limits)
-                                != Severity::Normal
+                            && Severity::measured(
+                                &part.level,
+                                part.percent,
+                                limits,
+                                part.low_signal,
+                            ) != Severity::Normal
                     })
                 };
                 item["low"] = (d.live() && low).into();

@@ -141,6 +141,8 @@ pub(super) struct Policy {
     pub noise: i32,
     pub voltage_noise: i32,
     pub sag_delay: Option<i64>,
+    pub trusted_direction: bool,
+    pub recovered: bool,
     pub plug_jump: i32,
     pub has_signal: bool,
     pub charge_step: Option<i32>,
@@ -213,6 +215,32 @@ impl Stats {
         }
         self.changed_at == Some(now)
     }
+    // A prior sample can challenge a single wake dip, never supply a new
+    // percentage or extend its own lifetime. Do not cross a curve/scale change.
+    pub(super) fn wake_baseline(
+        &self,
+        p: &Profile,
+        now: i64,
+        raw: i32,
+        candidate: i32,
+    ) -> Option<Sample> {
+        if !self.same_calibration(p) || self.scale != "Percent" {
+            return None;
+        }
+        let old = self.recent.back()?.sample;
+        (old.calibrated
+            && !old.voltage_only
+            && !old.charging
+            && !old.hardware_low
+            && old.raw == raw
+            && (1..=6 * 3600).contains(&now.saturating_sub(old.time))
+            && (0..=100).contains(&old.display)
+            && old.display - candidate >= super::LARGE_SHIFT
+            && old.display == old.candidate
+            && p.estimate(old.mv)
+                .is_some_and(|v| v.abs_diff(old.display) <= 3))
+        .then_some(old)
+    }
     pub(super) fn baseline_changed(&self, now: i64) -> bool {
         self.changed_at == Some(now)
     }
@@ -239,6 +267,8 @@ impl Stats {
                 .max(estimate(&self.wake_rises))
                 .clamp(0, 4),
             sag_delay: self.voltage.sag_delay(),
+            trusted_direction: self.trusted_direction(),
+            recovered: self.voltage.recovered(self.last_seen),
             voltage_noise: self
                 .voltage
                 .discharging

@@ -4,6 +4,8 @@ pub(crate) mod calibration;
 #[cfg(test)]
 mod charging_tests;
 #[cfg(test)]
+mod continuity_tests;
+#[cfg(test)]
 mod curve_tests;
 #[cfg(test)]
 mod evidence_tests;
@@ -164,10 +166,64 @@ impl Rise {
     }
 }
 
+// Collect independent observations across short wakes. Sleeping contributes
+// no seconds. A slowly polled device may instead establish a repeated floor
+// through a bounded number of distinct reports, never a single late packet.
+struct Recovery {
+    floor: Value,
+    last: i64,
+    observed: i64,
+    reports: u8,
+    bursts: u8,
+    raw: i32,
+}
+impl Recovery {
+    fn observe(
+        slot: &mut Option<Self>,
+        cell: &Component,
+        s: Sample,
+        continuous: bool,
+        delay: i64,
+    ) -> Option<Value> {
+        if slot.as_ref().is_some_and(|r| r.raw != s.raw) {
+            *slot = None;
+        }
+        let r = slot.get_or_insert_with(|| Self {
+            floor: Value::read(cell),
+            last: s.time,
+            observed: 0,
+            reports: 1,
+            bursts: 1,
+            raw: s.raw,
+        });
+        if s.time <= r.last {
+            return None;
+        }
+        r.reports = r.reports.saturating_add(1);
+        if continuous {
+            r.observed += s.time - r.last;
+        } else {
+            r.bursts = r.bursts.saturating_add(1);
+        }
+        r.last = s.time;
+        if cell.percent < r.floor.percent {
+            r.floor = Value::read(cell);
+        }
+        if r.reports >= 3
+            && (r.observed >= delay
+                || (r.bursts >= 4 && r.observed >= delay.min(90))
+                || r.bursts >= 12)
+        {
+            return slot.take().map(|r| r.floor);
+        }
+        None
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     drop: Option<Sample>,
-    recovery: Option<Rise>,
+    recovery: Option<Recovery>,
     plug: Option<i64>,
     top: Option<Rise>,
     sustained: Option<Rise>,
@@ -215,12 +271,34 @@ impl Reading {
         let wake = std::mem::take(&mut self.asleep);
         let elapsed = s.time.saturating_sub(self.time);
         let fresh = elapsed <= (policy.cadence * 3).clamp(60, 600);
-        if wake {
-            self.pending = Pending::default();
-        } else if !fresh {
-            self.pending.drop = None;
-            self.pending.recovery = None;
+        // Retain only compatible voltage evidence across a sleep. A stale
+        // plug transition or charging plateau cannot confirm a new one.
+        if wake || !fresh {
+            let recovery = self.pending.recovery.take();
+            let drop = self.pending.drop.filter(|first| {
+                first.calibrated
+                    && !first.charging
+                    && first.raw == s.raw
+                    && !s.charging
+                    && s.calibrated
+            });
+            if wake || cell.charging {
+                self.pending = Pending::default();
+            }
+            self.pending.drop = drop;
+            self.pending.recovery = recovery;
         }
+        let check_voltage = s.calibrated
+            && !s.voltage_only
+            && !s.charging
+            && !low
+            && self.accepted.is_some_and(|p| {
+                p.calibrated
+                    && !p.charging
+                    && p.raw == s.raw
+                    && p.mv > s.mv
+                    && -change >= LARGE_SHIFT
+            });
         self.saw_charging |= cell.charging;
         let accept = |this: &mut Self, c: &Component, why| {
             this.value = Value::read(c);
@@ -231,6 +309,7 @@ impl Reading {
             return accept(self, cell, ExplicitFull);
         }
         if self.restored
+            && !check_voltage
             && change.abs() > LARGE_SHIFT
             && !cell.charging
             && !self
@@ -243,7 +322,7 @@ impl Reading {
             if !low
                 && change < 0
                 && !coarse
-                && fresh
+                && (fresh || check_voltage)
                 && let Some(base) = self.accepted
                 && let Some(why) = policy.check_drop(base, s, elapsed)
             {
@@ -257,6 +336,8 @@ impl Reading {
                     && s.raw == base.raw
                     && -change >= LARGE_SHIFT
                     && s.candidate > limit;
+                // A change of direction invalidates an earlier recovery vote.
+                self.pending.recovery = None;
                 let first = self.pending.drop.filter(|first| {
                     first.charging == s.charging
                         && first.calibrated == s.calibrated
@@ -274,7 +355,7 @@ impl Reading {
                         // A noisy but consistently depressed voltage must not
                         // leave the old value on screen indefinitely.
                         continuing_sag
-                            && (age >= 60
+                            && ((age >= 60 && first.candidate - s.candidate < LARGE_SHIFT)
                                 || (age
                                     >= (policy.cadence * 4)
                                         .clamp(20, 60)
@@ -285,7 +366,10 @@ impl Reading {
                             && (first.candidate - s.candidate < policy.step.max(5) || elapsed >= 30)
                     }
                 });
-                if !confirmed && continuing_sag {
+                if !confirmed
+                    && continuing_sag
+                    && first.is_some_and(|v| v.candidate - s.candidate < LARGE_SHIFT)
+                {
                     self.value.apply(cell);
                     return why;
                 }
@@ -356,17 +440,28 @@ impl Reading {
             && !s.voltage_only
             && self
                 .accepted
-                .is_some_and(|p| p.calibrated && !p.charging && s.raw == p.raw)
+                .is_some_and(|p| p.calibrated && !p.charging && s.raw <= p.raw)
             && prev.is_some_and(|p| !p.charging)
         {
             self.pending.large = None;
             self.pending.sustained = None;
-            let delay = if change <= policy.noise.max(3) {
+            // A falling gauge opposes a voltage rise. Use the per-cell
+            // discharge record to grade the evidence, never to invent a level.
+            let opposed = self.accepted.is_some_and(|base| s.raw < base.raw);
+            let delay = if !opposed && change >= LARGE_SHIFT && policy.recovered {
+                // An independently observed return to the pre-dip voltage.
+                // Still require three real reports with a common floor.
+                (policy.cadence * 2).clamp(10, 30)
+            } else if change <= policy.noise.max(3) || opposed {
                 SESSION
+            } else if policy.trusted_direction {
+                SMALL_SHIFT_SEC / 2
             } else {
                 SMALL_SHIFT_SEC
             };
-            if let Some(value) = Rise::observe(&mut self.pending.recovery, cell, s.time, delay) {
+            if let Some(value) =
+                Recovery::observe(&mut self.pending.recovery, cell, s, fresh && !wake, delay)
+            {
                 value.apply(cell);
                 return accept(self, cell, Reacquired);
             }
@@ -492,6 +587,32 @@ impl Source<'_> {
             voltage_only: self.voltage_only,
             phase: Default::default(),
         };
+        if r.as_ref()
+            .is_some_and(|state| state.restored && state.accepted.is_some_and(|x| x.calibrated))
+            && !stats.same_calibration(self.profile)
+        {
+            *r = None;
+        }
+        if calibrated
+            && !cell.charging
+            && !self.voltage_only
+            && !cell.low_signal
+            && raw > self.low
+            && r.as_ref()
+                .is_none_or(|state| state.restored && state.accepted.is_none())
+            && let Some(old) = stats.wake_baseline(self.profile, now, raw, cell.percent)
+        {
+            let mut prior = Reading::initial(
+                Value {
+                    percent: old.display,
+                    level: String::new(),
+                },
+                old.time,
+            );
+            prior.accepted = Some(old);
+            prior.previous = Some(old);
+            *r = Some(prior);
+        }
         if stats.observe_voltage(
             sample,
             self.profile,
@@ -545,7 +666,8 @@ impl Source<'_> {
                     && (base.calibrated != sample.calibrated
                         || (sample.calibrated
                             && !sample.voltage_only
-                            && base.raw == sample.raw
+                            && (base.raw == sample.raw
+                                || (base.raw > sample.raw && sample.display > base.display))
                             && base.display.abs_diff(sample.display) >= LARGE_SHIFT as u32))
             });
             state.accepted = Some(sample);
@@ -616,9 +738,6 @@ impl Tracker {
         });
     }
     pub fn adjust(&mut self, d: &mut Device, now: i64) {
-        self.adjust_with_limit(d, now, 20)
-    }
-    pub fn adjust_with_limit(&mut self, d: &mut Device, now: i64, low: i32) {
         if d.key.is_empty() {
             return;
         }
@@ -671,6 +790,9 @@ impl Tracker {
             self.study.pause(key, true);
         }
         state.profile = Some(profile.clone());
+        // Protect near-empty gauge values even without a low bit. This is a
+        // measurement safeguard, independent of the user's notification levels.
+        let low = i32::from(profile.settings.low_at.unwrap_or(20));
         let single = d.batteries.is_empty();
         let source = Source {
             now,

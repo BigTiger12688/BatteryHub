@@ -215,3 +215,27 @@ fn voltage_reacquisition_preserves_learning_and_breaks_chart_line() {
     assert!(s.forecast.trend.unwrap().days >= 3);
     assert!(s.sessions.is_empty());
 }
+
+#[test]
+fn continuity_unresolved_measurements_withhold_all_projections() {
+    let mut h = History::default();
+    for j in 0..=60 * 24 {
+        let now = START + j * HOUR;
+        h.record(&device(100 - (j / 24) as i32), now);
+        if j % 24 == 0 {
+            h.prune(now);
+        }
+    }
+    let when = START + 60 * DAY;
+    assert!(
+        h.forecast(&device(40), when)
+            .trend
+            .unwrap()
+            .projection
+            .is_some()
+    );
+    h.series.get_mut("cell").unwrap().unresolved_curve = true;
+    let f = h.forecast(&device(40), when);
+    assert!(f.trend.unwrap().projection.is_none());
+    assert!(f.hours.is_none() && f.full_hours.is_none() && f.learning.unwrap().next.is_none());
+}

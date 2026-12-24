@@ -315,7 +315,9 @@ impl History {
         {
             series.pause();
         }
-        let habit_changed = if device.batteries.is_empty() {
+        let habit_changed = if series.unresolved_curve {
+            false
+        } else if device.batteries.is_empty() {
             if series.trend.as_ref().is_some_and(trend::Trend::is_ordinal) {
                 series.trend = Some(Default::default());
                 series.habits = Some(Default::default());
@@ -347,14 +349,15 @@ impl History {
             series.trend = None;
             series.habits.take().is_some()
         };
-        let cycles_changed = series.cycles.observe(
-            device,
-            series
-                .last_observed
-                .or_else(|| series.samples.back().copied()),
-            series.sessions.back().copied(),
-            now,
-        );
+        let cycles_changed = !series.unresolved_curve
+            && series.cycles.observe(
+                device,
+                series
+                    .last_observed
+                    .or_else(|| series.samples.back().copied()),
+                series.sessions.back().copied(),
+                now,
+            );
         series.last_observed = Some(Point {
             time: now,
             percent: device.percent,
