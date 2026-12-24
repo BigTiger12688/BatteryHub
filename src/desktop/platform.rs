@@ -173,7 +173,7 @@ pub(super) fn author_site() -> io::Result<()> {
     open_page("https://ibigtiger.com")
 }
 pub(super) fn author_email() -> io::Result<()> {
-    open_page("mailto:12688@88.com")
+    open_page("mailto:qq331607639@gmail.com")
 }
 pub(super) fn project() -> io::Result<()> {
     open_page("https://github.com/BigTiger12688/BatteryHub")

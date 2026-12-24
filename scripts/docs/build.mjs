@@ -215,7 +215,7 @@ function helpContents(doc, content) {
 
 const assets = new Set(["icons/128x128.png", ...locales.map(preview)])
 function link(doc, href) {
-  if (href === "mailto:12688@88.com") return href
+  if (href === "mailto:qq331607639@gmail.com") return href
   // Keep GitHub README links absolute in Markdown and local on the docs site.
   if (href.startsWith(base) && href.includes("download.html")) {
     const url = base + route(doc.lang, "download")

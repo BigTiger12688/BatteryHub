@@ -30,4 +30,4 @@ This policy covers the BatteryHub desktop application for Windows by BigTiger. E
 
 ## Contact and changes
 
-To request access, correction or deletion of information you supplied to the developer, email BigTiger at **12688@88.com**. Include a relevant issue link or description. Do not send passwords or credentials. We will update this page and its effective date as features or data practices change.
+To request access, correction or deletion of information you supplied to the developer, email BigTiger at **qq331607639@gmail.com**. Include a relevant issue link or description. Do not send passwords or credentials. We will update this page and its effective date as features or data practices change.

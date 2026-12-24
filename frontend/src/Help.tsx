@@ -275,7 +275,7 @@ export function Help({ route }: { route: (to: string) => void }) {
     </div>
   )
 }
-const email = "12688@88.com"
+const email = "qq331607639@gmail.com"
 export function Author() {
   const [status, setStatus] = useState("")
   useEffect(() => {
