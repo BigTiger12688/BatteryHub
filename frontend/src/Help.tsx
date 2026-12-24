@@ -1,7 +1,7 @@
 import { Feedback } from "./Feedback"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Button, Card, Disclosure, Input, Tooltip } from "@heroui/react"
-import { ArrowUpRight, Check, Copy, Globe, Mail, Search, X } from "lucide-react"
+import { ArrowUpRight, Check, Copy, Globe, Heart, Mail, Search, X } from "lucide-react"
 import { localeCode, t } from "./i18n"
 import { guidePages } from "./helpLabels"
 import { action } from "./model"
@@ -298,6 +298,13 @@ export function Author() {
       setStatus(t("未能打开邮件应用，请复制邮箱地址。"))
     }
   }
+  async function openLink(name: "authorSite" | "author" | "project" | "donate") {
+    try {
+      await action(name)
+    } catch {
+      setStatus(t("无法打开默认浏览器"))
+    }
+  }
   return (
     <Card className="bh-panel bh-author">
       <header className="author-header">
@@ -317,7 +324,7 @@ export function Author() {
               className="author-contact"
               variant="ghost"
               size="sm"
-              onPress={() => void action("authorSite")}
+              onPress={() => void openLink("authorSite")}
               aria-label={t("打开作者网站 ibigtiger.com")}
             >
               <Globe size={15} aria-hidden />
@@ -365,13 +372,18 @@ export function Author() {
         </p>
       </article>
       <div className="bh-bar">
-        <Button onPress={() => void action("author")}>
+        <Button onPress={() => void openLink("author")}>
           {t("GitHub 主页")}
           <ArrowUpRight size={16} />
         </Button>
-        <Button variant="secondary" onPress={() => void action("project")}>
+        <Button variant="secondary" onPress={() => void openLink("project")}>
           {t("BatteryHub 仓库")}
           <ArrowUpRight size={16} />
+        </Button>
+        <Button variant="secondary" onPress={() => void openLink("donate")}>
+          <Heart size={16} aria-hidden />
+          {t("给 BatteryHub 捐赠")}
+          <ArrowUpRight size={16} aria-hidden />
         </Button>
       </div>
     </Card>

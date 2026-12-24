@@ -611,6 +611,7 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         "authorSite" => platform::author_site().map_err(|e| e.to_string())?,
         "authorEmail" => platform::author_email().map_err(|e| e.to_string())?,
         "project" => platform::project().map_err(|e| e.to_string())?,
+        "donate" => platform::donate().map_err(|e| e.to_string())?,
         "helpReference" => platform::help_reference(data["topic"].as_str().unwrap_or_default())
             .map_err(|e| e.to_string())?,
         "helpOnline" => platform::help_online(data["locale"].as_str().unwrap_or("en"))

@@ -36,6 +36,7 @@ export const helpLabels: Record<string, string> = {
     "I also wanted you to be able to add new devices yourself. If a device makes its battery level available, you can try connecting it right away without waiting for me to release an update for that model.",
   "GitHub 主页": "GitHub profile",
   "BatteryHub 仓库": "BatteryHub repository",
+  "给 BatteryHub 捐赠": "Donate to BatteryHub",
 }
 
 // Keep the guide's order, replacing short answers with their full FAQ entries.

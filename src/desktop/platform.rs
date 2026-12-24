@@ -178,6 +178,9 @@ pub(super) fn author_email() -> io::Result<()> {
 pub(super) fn project() -> io::Result<()> {
     open_page("https://github.com/BigTiger12688/BatteryHub")
 }
+pub(super) fn donate() -> io::Result<()> {
+    open_page("https://ko-fi.com/bigtiger12688")
+}
 pub(super) fn help_online(locale: &str) -> io::Result<()> {
     open_page(if batteryhub::localize::is_traditional(locale) {
         "https://github.com/BigTiger12688/BatteryHub/blob/main/docs/help.zh-TW.md"
