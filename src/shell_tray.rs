@@ -31,7 +31,8 @@ use windows_sys::Win32::{
 
 const ID: &str = "batteryhub";
 const TIMER: usize = 0x42485452;
-const DELAY: Duration = Duration::from_millis(450);
+const SHOW_DELAY: Duration = Duration::from_millis(250);
+const HIDE_DELAY: Duration = Duration::from_millis(450);
 const SIDE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +281,9 @@ fn placement(anchor: Bounds, work: Bounds, dpi: u32, count: usize, keep: Option<
 enum Popup {
     #[default]
     Ready,
+    Pending {
+        since: Instant,
+    },
     Menu,
     // Defer restoration by one UI timer turn to let the menu command (notably
     // Unpin or Exit) and queued pre-menu pointer messages finish dispatching.
@@ -294,7 +298,7 @@ impl Popup {
     fn blocks(self, pinned: bool) -> bool {
         match self {
             Self::Ready => false,
-            Self::UntilLeave => !pinned,
+            Self::Pending { .. } | Self::UntilLeave => !pinned,
             Self::Menu | Self::Closing { .. } | Self::Exiting => true,
         }
     }
@@ -325,8 +329,42 @@ impl Panel {
     fn may_preview(self, anchor: Bounds, current: Option<POINT>) -> bool {
         self.enabled
             && !self.pinned
-            && self.popup == Popup::Ready
+            && matches!(self.popup, Popup::Ready | Popup::Pending { .. })
             && current.is_some_and(|p| anchor.contains(p))
+    }
+
+    // Measure dwell from the first entry, not from the most recent Move.
+    fn begin_preview(&mut self, anchor: Bounds, now: Instant) -> bool {
+        if matches!(self.popup, Popup::Pending { .. }) && self.anchor == Some(anchor) {
+            return false;
+        }
+        self.anchor = Some(anchor);
+        self.left = None;
+        self.popup = Popup::Pending { since: now };
+        true
+    }
+
+    fn cancel_preview(&mut self) -> bool {
+        if matches!(self.popup, Popup::Pending { .. }) {
+            self.popup = Popup::Ready;
+            return true;
+        }
+        false
+    }
+
+    fn preview_due(&mut self, current: Option<POINT>, now: Instant) -> bool {
+        let Popup::Pending { since } = self.popup else {
+            return false;
+        };
+        if !self.anchor.is_some_and(|a| self.may_preview(a, current)) {
+            self.popup = Popup::Ready;
+            return false;
+        }
+        if now.saturating_duration_since(since) < SHOW_DELAY {
+            return false;
+        }
+        self.popup = Popup::Ready;
+        true
     }
 }
 
@@ -361,8 +399,15 @@ fn start_timer(hwnd: HWND) -> bool {
     // timer a fresh ID so an old callback cannot dismiss or reopen a panel.
     let id = TIMER_SEQUENCE.get().wrapping_add(1).max(TIMER);
     TIMER_SEQUENCE.set(id);
+    // A first Enter may be the only event. Check the cursor even in the
+    // absence of Move/Leave, using the shorter interval only during dwell.
+    let interval = if matches!(PANEL.get().popup, Popup::Pending { .. }) {
+        25
+    } else {
+        75
+    };
     // SAFETY: static callback, no borrowed data, tied to this window's lifetime.
-    if unsafe { SetTimer(hwnd, id, 75, Some(check_pointer)) } == 0 {
+    if unsafe { SetTimer(hwnd, id, interval, Some(check_pointer)) } == 0 {
         return false;
     }
     ACTIVE_TIMER.set(id);
@@ -382,7 +427,7 @@ fn hide_due(outside: &mut Option<Instant>, inside: bool, now: Instant) -> bool {
         *outside = None;
         return false;
     }
-    now.saturating_duration_since(*outside.get_or_insert(now)) >= DELAY
+    now.saturating_duration_since(*outside.get_or_insert(now)) >= HIDE_DELAY
 }
 
 unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _time: u32) {
@@ -391,6 +436,17 @@ unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _ti
     }
     let mut panel = PANEL.get();
     let previous = panel.popup;
+    if matches!(previous, Popup::Pending { .. }) {
+        let show = panel.preview_due(cursor(), Instant::now());
+        if panel.popup == Popup::Ready {
+            PANEL.set(panel);
+            stop_timer(hwnd);
+            if show {
+                present(hwnd, panel, false);
+            }
+        }
+        return;
+    }
     if matches!(previous, Popup::Closing { .. } | Popup::UntilLeave) {
         let outside = cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
         panel.popup = previous.after_timer(outside || panel.pinned);
@@ -552,22 +608,34 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
                 return;
             }
             let Some(hwnd) = hover(app) else { return };
-            let anchor = Some(rect);
-            let changed = anchor != panel.anchor;
-            panel.anchor = anchor;
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
+                if panel.begin_preview(rect, Instant::now()) {
+                    PANEL.set(panel);
+                    if !start_timer(hwnd) {
+                        panel.cancel_preview();
+                        PANEL.set(panel);
+                    }
+                }
+                return;
+            }
+            let changed = Some(rect) != panel.anchor;
+            panel.anchor = Some(rect);
             panel.left = None;
             PANEL.set(panel);
-            if changed || unsafe { IsWindowVisible(hwnd) } == 0 {
+            if changed {
                 present(hwnd, panel, false);
             }
         }
-        TrayIconEvent::Leave { .. } if panel.popup == Popup::UntilLeave => {
-            if cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p))) {
-                panel.popup = Popup::Ready;
-                PANEL.set(panel);
-                if let Some(hwnd) = hover(app) {
-                    stop_timer(hwnd)
-                }
+        TrayIconEvent::Leave { .. } => {
+            let left_after_menu = panel.popup == Popup::UntilLeave
+                && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
+            if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
+                return;
+            }
+            panel.popup = Popup::Ready;
+            PANEL.set(panel);
+            if let Some(hwnd) = hover(app) {
+                stop_timer(hwnd)
             }
         }
         TrayIconEvent::Click {
@@ -771,6 +839,7 @@ pub fn update(
         panel.rows = count.clamp(1, 7);
         panel.enabled = show_hover;
         panel.pinned = pinned;
+        let cancelled = (!show_hover || pinned) && panel.cancel_preview();
         if previous.pinned != pinned {
             panel.left = None;
         }
@@ -780,6 +849,9 @@ pub fn update(
             return;
         };
         let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        if cancelled {
+            stop_timer(hwnd);
+        }
         if pinned && !visible {
             panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
         }
@@ -1003,13 +1075,77 @@ mod tests {
     }
 
     #[test]
+    fn hover_waits_250_ms_without_restarting_on_motion_or_refresh() {
+        let icon = bounds(-32, 20, -8, 44);
+        let now = Instant::now();
+        let mut panel = PANEL.get();
+        assert!(panel.begin_preview(icon, now));
+        let almost = now + Duration::from_millis(249);
+        assert!(!panel.begin_preview(icon, almost));
+        assert!(!panel.preview_due(Some(icon.center()), almost));
+        let next = Panel { rows: 5, ..panel };
+        assert_eq!(visibility(panel, next, false), Visibility::Keep);
+        assert!(panel.preview_due(Some(icon.center()), now + Duration::from_millis(250)));
+        assert_eq!(panel.popup, Popup::Ready);
+        assert!(!panel.preview_due(Some(icon.center()), now + SHOW_DELAY * 2));
+    }
+
+    #[test]
+    fn passing_over_the_icon_or_losing_the_cursor_cancels_the_preview() {
+        let icon = bounds(10, 10, 34, 34);
+        let now = Instant::now();
+        for point in [None, Some(POINT { x: 34, y: 10 })] {
+            let mut panel = PANEL.get();
+            assert!(panel.begin_preview(icon, now));
+            assert!(!panel.preview_due(point, now + SHOW_DELAY));
+            assert_eq!(panel.popup, Popup::Ready);
+            assert!(panel.begin_preview(icon, now + SHOW_DELAY));
+            assert!(!panel.preview_due(Some(icon.center()), now + SHOW_DELAY));
+            assert!(panel.cancel_preview());
+            assert!(!panel.preview_due(Some(icon.center()), now + SHOW_DELAY * 2));
+        }
+    }
+
+    #[test]
+    fn moving_the_icon_restarts_dwell_and_settings_can_interrupt_it() {
+        let first = bounds(4, 4, 24, 24);
+        let next = bounds(80, 4, 100, 24);
+        let now = Instant::now();
+        let mut panel = PANEL.get();
+        assert!(panel.begin_preview(first, now));
+        assert!(panel.begin_preview(next, now + Duration::from_millis(200)));
+        assert!(!panel.preview_due(Some(next.center()), now + SHOW_DELAY));
+        for pinned in [true, false] {
+            let mut edited = Panel {
+                enabled: false,
+                pinned,
+                ..panel
+            };
+            assert!(edited.cancel_preview());
+            let expected = if pinned {
+                Visibility::Show
+            } else {
+                Visibility::Keep
+            };
+            assert_eq!(visibility(panel, edited, false), expected);
+            assert!(!edited.preview_due(Some(next.center()), now + SHOW_DELAY * 2));
+        }
+        for popup in [Popup::Menu, Popup::UntilLeave, Popup::Exiting] {
+            let mut blocked = Panel { popup, ..panel };
+            assert!(!blocked.cancel_preview());
+            assert!(!blocked.preview_due(Some(next.center()), now + SHOW_DELAY * 2));
+            assert_eq!(blocked.popup, popup);
+        }
+    }
+
+    #[test]
     fn travelling_between_icon_and_preview_does_not_close_it() {
         let mut left = None;
         let now = Instant::now();
         assert!(!hide_due(&mut left, false, now));
         assert!(!hide_due(&mut left, true, now + Duration::from_millis(300)));
-        assert!(!hide_due(&mut left, false, now + DELAY));
-        assert!(hide_due(&mut left, false, now + DELAY * 2));
+        assert!(!hide_due(&mut left, false, now + HIDE_DELAY));
+        assert!(hide_due(&mut left, false, now + HIDE_DELAY * 2));
     }
 
     #[test]
