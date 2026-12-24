@@ -1,6 +1,11 @@
 // English values reuse src/lang/labels.tsv keys whenever their meanings match.
 // Keep keys identical to the Chinese strings in the corresponding views.
 export const extra: Record<string, string> = {
+  "已启用，登录时启动另一份 BatteryHub。": "Another copy of BatteryHub starts at sign-in.",
+  "检测到多个自启动项。": "Multiple startup entries detected.",
+  "自启文件已丢失，请修复安装。": "Startup file missing. Repair the installation.",
+  "仅启动当前版本": "Start only this copy",
+  "替换现有启动项。便携版登录后以普通权限运行。": "Replace existing startup entries? Portable copies start without elevation.",
   申请设备支持: "Request device support",
   "手动填写型号": "Enter model manually",
   "品牌和型号": "Brand and model",

@@ -182,9 +182,15 @@ pub fn load() -> Result<Status, String> {
         return Ok(status());
     }
     m.ensure_current(None, status().version)?;
-    let bytes = cache
-        .document(&dir)
-        .ok_or("设备库缓存已损坏，请重新下载已签名的设备库。")?;
+    let Some(bytes) = cache.document(&dir) else {
+        if let Some(data) =
+            cache::previous_data(&dir, &key, base.version.max(status().version), m.version)
+        {
+            activate(&data, document(&data)?)?;
+        }
+        // Surface the failure so the updater can repair this same generation.
+        return Err("设备库缓存已损坏，请重新下载已签名的设备库。".into());
+    };
     let next = m.verify(&bytes)?;
     activate(&bytes, next)?;
     Ok(status())
@@ -325,6 +331,38 @@ fn remote(install: bool) -> Result<Status, String> {
     let (bytes, next) = download_document(&manifest, |source| download_from(source, &manifest))?;
     cache.store(&dir, &manifest, &proof, &bytes)?;
     activate(&bytes, next)
+}
+
+// A bootstrap copy must match the executable exactly. This path runs
+// before catalog initialization, so never call document() or bundled().
+pub(crate) fn save_bootstrap(dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
+    let manifest = Manifest {
+        schema: 1,
+        version: 0,
+        length: bytes.len(),
+        count:
+            serde_json::from_slice::<serde_json::Value>(bytes).map_err(|e| e.to_string())?["rules"]
+                .as_array()
+                .ok_or("Invalid rules")?
+                .len(),
+        sha256: hash.to_owned(),
+    };
+    cache::stage_files(dir, &dir.join(hash), &manifest, bytes)
+}
+
+pub(crate) fn fetch_bootstrap(hash: &str) -> Result<Vec<u8>, String> {
+    let signed =
+        signed_index(key().ok_or("Missing verification key")?)?.ok_or("Missing library")?;
+    let manifest = signed.manifest;
+    if !manifest.sha256.eq_ignore_ascii_case(hash) {
+        return Err("Library does not match this build".into());
+    }
+    let read = |source| {
+        let bytes = download_from(source, &manifest)?;
+        manifest.check_digest(&bytes)?;
+        Ok(bytes)
+    };
+    read(Source::R2).or_else(|_: String| read(Source::GitHub))
 }
 
 fn download_from(source: Source, manifest: &Manifest) -> Result<Vec<u8>, String> {
@@ -557,7 +595,12 @@ mod tests {
         let (_, proof8) = fixture(8, &newer);
         let m8 = unpack(&proof8, &key).unwrap().0;
         c.store(&dir, &m8, &proof8, &newer).unwrap();
-        assert!(!root.exists());
+        assert!(root.exists());
+        assert_eq!(cache::previous_data(&dir, &key, 6, 8).unwrap(), data);
+        assert!(cache::previous_data(&dir, &key, 7, 8).is_none());
+        assert!(cache::previous_data(&dir, &key, 6, 7).is_none());
+        replace(&path, b"{}").unwrap();
+        assert!(cache::previous_data(&dir, &key, 6, 8).is_none());
         assert_eq!(
             Cache::read(&dir, &key).unwrap().document(&dir).unwrap(),
             newer

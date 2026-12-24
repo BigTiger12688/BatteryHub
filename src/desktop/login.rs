@@ -128,6 +128,10 @@ fn target(base: &Path, sid: &str) -> PathBuf {
         .join("BatteryHub")
         .join("BatteryHub.exe")
 }
+pub(super) fn installed_target() -> io::Result<PathBuf> {
+    Ok(target(&program_files()?, &batteryhub::account::user_sid()?))
+}
+
 pub(super) fn installed() -> io::Result<bool> {
     let exe = env::current_exe()?;
     Ok(exe.as_os_str().eq_ignore_ascii_case(

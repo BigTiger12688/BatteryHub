@@ -239,6 +239,10 @@ fn main() -> ExitCode {
         .iter()
         .any(|arg| matches!(arg.as_str(), "--demo" | "--version" | "--help" | "--quit"))
         && let Err(e) = batteryhub::library_files::verify()
+        && !(args
+            .iter()
+            .all(|arg| matches!(arg.as_str(), "--trace" | "--experimental" | "--history"))
+            && desktop::repair_library())
     {
         console();
         eprintln!(

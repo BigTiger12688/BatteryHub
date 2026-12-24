@@ -194,11 +194,31 @@ impl Targets {
     }
 }
 
+struct BroadcastSample {
+    at: Instant,
+    signal: i16,
+    parts: Parts,
+    // The time of the actual field, not of the last merged packet.
+    observed: [Option<Instant>; 3],
+}
+impl BroadcastSample {
+    fn current(&self, now: Instant) -> Option<Parts> {
+        let mut parts = self.parts;
+        for (slot, seen) in parts.levels.iter_mut().zip(self.observed) {
+            if seen.is_some_and(|t| {
+                t != self.at && now.saturating_duration_since(t) > Duration::from_secs(15)
+            }) {
+                *slot = None;
+            }
+        }
+        parts.levels.iter().any(Option::is_some).then_some(parts)
+    }
+}
 #[derive(Default)]
 struct AdvertCache {
     revision: u64,
     exact: BTreeMap<u64, (Instant, Parts)>,
-    rotating: BTreeMap<(u16, u64), (Instant, i16, Parts)>,
+    rotating: BTreeMap<(u16, u64), BroadcastSample>,
 }
 impl AdvertCache {
     fn remember(&mut self, event: Match, at: Instant) {
@@ -209,16 +229,31 @@ impl AdvertCache {
             Match::Model(model, addr, rssi, mut parts) => {
                 // A later notification can omit the closed case or an idle
                 // bud. Merge only recent updates from the same broadcaster.
-                if let Some((last, signal, previous)) = self.rotating.get(&(model, addr))
+                let mut observed = parts.levels.map(|v| v.map(|_| at));
+                if let Some(previous) = self.rotating.get(&(model, addr))
                     && !parts.single
-                    && at.saturating_duration_since(*last) <= Duration::from_secs(15)
-                    && rssi.abs_diff(*signal) <= 15
+                    && !previous.parts.single
+                    && rssi.abs_diff(previous.signal) <= 15
                 {
-                    for (slot, prior) in parts.levels.iter_mut().zip(previous.levels) {
-                        *slot = slot.or(prior)
+                    for (i, slot) in parts.levels.iter_mut().enumerate() {
+                        if slot.is_none()
+                            && let Some(when) = previous.observed[i]
+                            && at.saturating_duration_since(when) <= Duration::from_secs(15)
+                        {
+                            *slot = previous.parts.levels[i];
+                            observed[i] = Some(when);
+                        }
                     }
                 }
-                self.rotating.insert((model, addr), (at, rssi, parts));
+                self.rotating.insert(
+                    (model, addr),
+                    BroadcastSample {
+                        at,
+                        signal: rssi,
+                        parts,
+                        observed,
+                    },
+                );
             }
         }
     }
@@ -227,14 +262,16 @@ impl AdvertCache {
         let threshold = if connected { -90 } else { -80 };
         self.rotating
             .iter()
-            .filter(|((pid, _), (at, rssi, _))| {
-                *pid == model && *rssi >= threshold && now.saturating_duration_since(*at) <= age
+            .filter(|((pid, _), sample)| {
+                *pid == model
+                    && sample.signal >= threshold
+                    && now.saturating_duration_since(sample.at) <= age
             })
-            .max_by_key(|(_, (at, rssi, _))| {
-                let recent = now.saturating_duration_since(*at) < Duration::from_secs(10);
-                (recent, if recent { *rssi } else { 0 }, *at)
+            .max_by_key(|(_, sample)| {
+                let recent = now.saturating_duration_since(sample.at) < Duration::from_secs(10);
+                (recent, if recent { sample.signal } else { 0 }, sample.at)
             })
-            .map(|(_, (_, _, parts))| *parts)
+            .and_then(|(_, sample)| sample.current(now))
     }
 }
 pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
@@ -266,8 +303,8 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
     cache.exact.retain(|addr, (at, _)| {
         targets.paired.contains(addr) && at.elapsed() < Duration::from_secs(300)
     });
-    cache.rotating.retain(|(model, _), (at, _, _)| {
-        targets.rotating.contains(model) && at.elapsed() < Duration::from_secs(300)
+    cache.rotating.retain(|(model, _), sample| {
+        targets.rotating.contains(model) && sample.at.elapsed() < Duration::from_secs(300)
     });
     if targets.paired.is_empty() && targets.rotating.is_empty() {
         return;
@@ -380,6 +417,29 @@ mod tests {
             assert!(fast_pair(&packet[..len]).is_none());
         }
         assert!(fast_pair(&[0x2c, 0xfe, 0, 0x34, 127, 127, 255]).is_none());
+    }
+
+    #[test]
+    fn independent_case_and_buds_do_not_renew_missing_fields() {
+        let mut packet = [0; 27];
+        packet[..8].copy_from_slice(&[7, 25, 1, 0x14, 0x20, 0x20, 0x57, 0x29]);
+        let (model, all) = apple(&packet).unwrap();
+        let mut device = Device::default();
+        all.apply(&mut device);
+        assert_eq!(device.detail, "L 70%, R 50% ⚡, case 90%");
+        assert_eq!(device.percent, 70);
+        let mut cache = AdvertCache::default();
+        let start = Instant::now();
+        cache.remember(Match::Model(model, 1, -55, all), start);
+        packet[7] = 0x2f;
+        let (_, ears) = apple(&packet).unwrap();
+        for secs in [7, 14, 21, 28] {
+            let at = start + Duration::from_secs(secs);
+            cache.remember(Match::Model(model, 1, -55, ears), at);
+            let seen = cache.best(model, true, at).unwrap();
+            assert_eq!(seen.levels[2].is_some(), secs <= 15);
+            assert_eq!(seen.levels[..2], ears.levels[..2]);
+        }
     }
 
     #[test]

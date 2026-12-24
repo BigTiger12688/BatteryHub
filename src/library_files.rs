@@ -41,6 +41,34 @@ fn load(dir: &Path) -> io::Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+fn recovery_root() -> PathBuf {
+    crate::monitor::data_dir().join("updates/device-library/bundled")
+}
+
+fn read_verified(primary: &Path, recovery: &Path) -> io::Result<Vec<u8>> {
+    load(primary).or_else(|e| load(&recovery.join(HASH)).map_err(|_| e))
+}
+
+// Only the desktop schedules this work, off the UI and polling threads.
+// The recovery image is also split into independent files and checked
+// against the binary's digest before every use. Never write to Program Files.
+pub fn prepare_recovery() -> Result<(), String> {
+    let dir = recovery_root();
+    if load(&dir.join(HASH)).is_ok() {
+        return Ok(());
+    }
+    crate::update::library::save_bootstrap(&dir, HASH, bundled())
+}
+
+pub fn repair() -> Result<(), String> {
+    if verify().is_ok() {
+        return Ok(());
+    }
+    let bytes = crate::update::library::fetch_bootstrap(HASH)?;
+    crate::update::library::save_bootstrap(&recovery_root(), HASH, &bytes)?;
+    verify().map_err(|e| e.to_string())
+}
+
 pub fn verify() -> io::Result<()> {
     static READER: Mutex<()> = Mutex::new(());
     if BUNDLED.get().is_some() {
@@ -48,7 +76,7 @@ pub fn verify() -> io::Result<()> {
     }
     let _guard = READER.lock().unwrap_or_else(|e| e.into_inner());
     if BUNDLED.get().is_none() {
-        let bytes = load(&root()?)?;
+        let bytes = read_verified(&root()?, &recovery_root())?;
         let _ = BUNDLED.set(bytes);
     }
     Ok(())
@@ -59,6 +87,30 @@ pub fn bundled() -> &'static [u8] {
 }
 pub fn source(root: &Path) -> io::Result<Vec<u8>> {
     files::assemble(root, &files::paths(root)?)
+}
+
+#[test]
+fn missing_rule_recovers_only_from_exact_build() {
+    let dir =
+        std::env::temp_dir().join(format!("batteryhub-recovery-{}", getrandom::u64().unwrap()));
+    let primary = dir.join("absent");
+    let bytes = bundled();
+    crate::update::library::save_bootstrap(&dir, HASH, bytes).unwrap();
+    assert_eq!(read_verified(&primary, &dir).unwrap(), bytes);
+    let path = dir.join(HASH).join(INDEX.lines().nth(1).unwrap());
+    std::fs::write(&path, b"{}").unwrap();
+    assert!(read_verified(&primary, &dir).is_err());
+    assert!(crate::update::library::save_bootstrap(&dir, HASH, b"{}").is_err());
+    crate::update::library::save_bootstrap(&dir, HASH, bytes).unwrap();
+    assert_eq!(read_verified(&primary, &dir).unwrap(), bytes);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "Uses signed public device library and isolated app data"]
+fn live_bootstrap_repair() {
+    let bytes = crate::update::library::fetch_bootstrap(HASH).unwrap();
+    assert_eq!(bytes, bundled());
 }
 
 #[test]

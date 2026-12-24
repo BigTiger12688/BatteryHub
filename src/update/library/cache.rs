@@ -199,44 +199,23 @@ impl Cache {
         bytes: &[u8],
     ) -> Result<(), String> {
         m.ensure_current(self.floor.as_ref(), 0)?;
-        m.check_digest(bytes)?;
-        fs::create_dir_all(dir).map_err(io_error)?;
-        let stage = dir.join(format!(
-            "stage-{:032x}",
-            getrandom::u64().map_err(|_| "无法准备更新目录")?
-        ));
-        fs::create_dir(&stage).map_err(io_error)?;
-        let dest = m.folder(dir);
-        let result = m.split(&stage, bytes).and_then(|_| {
-            if !dest.try_exists().map_err(io_error)? {
-                return super::super::rename_retry(&stage, &dest).map_err(io_error);
+        stage_files(dir, &m.folder(dir), m, bytes)?;
+        // Keep one known good predecessor, but never lower the signed
+        // version floor when running temporarily from that generation.
+        let mut retire = None;
+        if let Some(old) = &self.floor
+            && old.version < m.version
+            && old.reassemble(&old.folder(dir)).is_ok()
+        {
+            if let Some(key) = key() {
+                retire = previous(dir, &key).filter(|prev| prev.version < old.version);
             }
-            // Never partially delete an existing generation during repair.
-            // Windows can refuse a directory rename while one member is busy.
-            if m.reassemble(&dest).is_ok() {
-                return Ok(());
-            }
-            let meta = dest.symlink_metadata().map_err(io_error)?;
-            if !meta.is_dir() || is_link(&meta) {
-                return Err("设备库目录无效".into());
-            }
-            let previous = stage.with_extension("previous");
-            super::super::rename_retry(&dest, &previous).map_err(io_error)?;
-            if let Err(e) = super::super::rename_retry(&stage, &dest) {
-                super::super::rename_retry(&previous, &dest).map_err(io_error)?;
-                return Err(io_error(e));
-            }
-            discard(&previous);
-            Ok(())
-        });
-        discard(&stage);
-        result?;
+            replace(&dir.join(PREVIOUS), &self.proof)?;
+        }
         // Version pointers change only after the complete generation is readable.
         replace(&dir.join(FLOOR), proof)?;
         replace(&dir.join(BACKUP), proof)?;
-        if let Some(old) = &self.floor
-            && old != m
-        {
+        if let Some(old) = retire {
             discard(&old.folder(dir));
         }
         for file in LEGACY {
@@ -244,6 +223,72 @@ impl Cache {
         }
         Ok(())
     }
+}
+
+const PREVIOUS: &str = "library.previous";
+pub(super) fn previous(dir: &Path, key: &VerifyingKey) -> Option<Manifest> {
+    let mut proof = Vec::new();
+    File::open(dir.join(PREVIOUS))
+        .ok()?
+        .take((HEADER + MAX_MANIFEST + 1) as u64)
+        .read_to_end(&mut proof)
+        .ok()?;
+    let (m, rest) = unpack(&proof, key)?;
+    rest.is_empty().then_some(m)
+}
+pub(super) fn previous_data(
+    dir: &Path,
+    key: &VerifyingKey,
+    base: u32,
+    floor: u32,
+) -> Option<Vec<u8>> {
+    let previous = previous(dir, key)?;
+    if previous.version <= base || previous.version >= floor {
+        return None;
+    }
+    let data = previous.reassemble(&previous.folder(dir)).ok()?;
+    previous.verify(&data).ok()?;
+    Some(data)
+}
+pub(super) fn stage_files(
+    dir: &Path,
+    dest: &Path,
+    m: &Manifest,
+    bytes: &[u8],
+) -> Result<(), String> {
+    m.check_digest(bytes)?;
+    fs::create_dir_all(dir).map_err(io_error)?;
+    let stage = dir.join(format!(
+        "stage-{:032x}",
+        getrandom::u64().map_err(|_| "无法准备更新目录")?
+    ));
+    fs::create_dir(&stage).map_err(io_error)?;
+
+    let result = m.split(&stage, bytes).and_then(|_| {
+        if !dest.try_exists().map_err(io_error)? {
+            return super::super::rename_retry(&stage, dest).map_err(io_error);
+        }
+        // Never partially delete an existing generation during repair.
+        // Windows can refuse a directory rename while one member is busy.
+        if m.reassemble(dest).is_ok() {
+            return Ok(());
+        }
+        let meta = dest.symlink_metadata().map_err(io_error)?;
+        if !meta.is_dir() || is_link(&meta) {
+            return Err("设备库目录无效".into());
+        }
+        let previous = stage.with_extension("previous");
+        super::super::rename_retry(dest, &previous).map_err(io_error)?;
+        if let Err(e) = super::super::rename_retry(&stage, dest) {
+            super::super::rename_retry(&previous, dest).map_err(io_error)?;
+            return Err(io_error(e));
+        }
+        discard(&previous);
+        Ok(())
+    });
+    discard(&stage);
+    result?;
+    Ok(())
 }
 
 #[test]

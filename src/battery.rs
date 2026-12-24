@@ -64,7 +64,16 @@ impl Device {
         self.percent = selected.map_or(-1, |c| c.percent);
         self.level = selected.map_or_else(String::new, |c| c.level.clone());
         self.charging = selected.is_some_and(|c| c.charging);
-        self.inferred_full = selected.is_some_and(|c| c.inferred_full);
+        self.inferred_full = self
+            .batteries
+            .iter()
+            .any(|c| self.contributes(c) && c.inferred_full)
+            && self
+                .batteries
+                .iter()
+                .filter(|c| self.contributes(c))
+                .all(|c| c.full || c.inferred_full);
+        self.full = self.reported_full() == Some(true);
         self.low_signal = selected.is_some_and(|c| c.low_signal);
         match self.battery_summary {
             Buds | Pair => {
@@ -288,6 +297,10 @@ impl Reading {
             self.pending.drop = drop;
             self.pending.recovery = recovery;
         }
+        // A held display may have an older raw gauge than the last
+        // independent report. Compare both: a previously observed step
+        // must not corroborate an unrelated voltage dip after a gap.
+        let unchanged_gauge = prev.is_some_and(|p| p.calibrated && !p.charging && p.raw == s.raw);
         let check_voltage = s.calibrated
             && !s.voltage_only
             && !s.charging
@@ -295,7 +308,7 @@ impl Reading {
             && self.accepted.is_some_and(|p| {
                 p.calibrated
                     && !p.charging
-                    && p.raw == s.raw
+                    && (p.raw == s.raw || unchanged_gauge)
                     && p.mv > s.mv
                     && -change >= LARGE_SHIFT
             });
@@ -324,7 +337,11 @@ impl Reading {
                 && !coarse
                 && (fresh || check_voltage)
                 && let Some(base) = self.accepted
-                && let Some(why) = policy.check_drop(base, s, elapsed)
+                && let Some(why) = if check_voltage {
+                    Some(ConfirmDip)
+                } else {
+                    policy.check_drop(base, s, elapsed)
+                }
             {
                 // Independent reports must agree on the source and support
                 // the size of the drop. Do not let a new dip confirm itself.
@@ -333,7 +350,7 @@ impl Reading {
                 // Do not delay a low warning or a real change of the raw gauge.
                 let sag = why == ConfirmDip
                     && !s.voltage_only
-                    && s.raw == base.raw
+                    && (s.raw == base.raw || unchanged_gauge)
                     && -change >= LARGE_SHIFT
                     && s.candidate > limit;
                 // A change of direction invalidates an earlier recovery vote.
@@ -667,6 +684,9 @@ impl Source<'_> {
                         || (sample.calibrated
                             && !sample.voltage_only
                             && (base.raw == sample.raw
+                                || state.previous.is_some_and(|p| {
+                                    p.calibrated && !p.charging && p.raw == sample.raw
+                                })
                                 || (base.raw > sample.raw && sample.display > base.display))
                             && base.display.abs_diff(sample.display) >= LARGE_SHIFT as u32))
             });

@@ -171,6 +171,10 @@ pub fn fully_charged(reading: &Device) -> bool {
 }
 
 impl Alerts {
+    pub(crate) fn forget(&mut self, key: &str) {
+        self.states.remove(key);
+    }
+
     pub fn evaluate(
         &mut self,
         device: &Device,

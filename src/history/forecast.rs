@@ -1,6 +1,6 @@
 //! Runtime is an extrapolation of observed discharge, never a countdown.
 use super::*;
-use crate::{BatterySummary, Component};
+use crate::Component;
 
 #[cfg(test)]
 mod long_tests;
@@ -92,6 +92,7 @@ impl History {
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
             series.model_start = series.last_seen().saturating_add(1);
+            series.charge_points.clear();
             series.learned = Default::default();
             series.cycles = Default::default();
             series.habits = Some(Default::default());
@@ -372,13 +373,7 @@ impl History {
         }
         // A minimum percentage may come from a different cell to the shortest
         // remaining time. Never run the predictor on a switching minimum.
-        let included = |c: &&Component| {
-            c.reporting()
-                && !(matches!(
-                    d.battery_summary,
-                    BatterySummary::Buds | BatterySummary::DischargingBuds
-                ) && c.name == "Case")
-        };
+        let included = |c: &&Component| d.contributes(c);
         let mut online = d.batteries.iter().filter(included).peekable();
         if d.live()
             && !d.replayed

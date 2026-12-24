@@ -80,10 +80,7 @@ function status(d: Device, levels: Levels, compact = false) {
     return t("硬件低电信号")
   }
   if (d.inferredFull) return t("可能已充满")
-  const part = d.batteries?.find((cell) =>
-    cell.online && cell.charging === d.charging && cell.percent === d.percent && (cell.level ?? "") === (d.level ?? ""),
-  )
-  if (part?.full ?? d.full) return t("已充满")
+  if (d.full) return t("已充满")
   if (d.charging) return t("充电中")
   if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")

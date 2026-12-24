@@ -158,7 +158,8 @@ export type Snapshot = {
   error: string | null
   polling: boolean
   startup: boolean
-  startupStatus: "on" | "off" | "disabled" | "external" | "stale" | "unknown"
+  startupPath?: string | null
+  startupStatus: "other" | "duplicate" | "broken" | "on" | "off" | "disabled" | "external" | "stale" | "unknown"
   version: string
   locale: string
   languages: [string, string][]

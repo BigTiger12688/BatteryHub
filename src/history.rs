@@ -111,6 +111,16 @@ fn valid_time(time: i64) -> bool {
     (946_684_800..=4_102_444_800).contains(&time)
 }
 
+fn charging_session(d: &Device) -> bool {
+    if d.batteries.is_empty() {
+        d.charging
+    } else {
+        d.batteries
+            .iter()
+            .any(|c| d.contributes(c) && c.charging && !c.full)
+    }
+}
+
 impl Series {
     /// Track the endpoints at poll resolution, even if a chart sample isn't due.
     /// Do not force a disk write for every poll during a long charge.
@@ -118,6 +128,7 @@ impl Series {
         // The same independent completion signal drives alerts and history.
         // Stopping near the upper end of a gauge does not prove completion.
         let completed = crate::alerts::fully_charged(d);
+        let charging = charging_session(d);
         let mut changed = false;
         if let Some(last) = self.sessions.back_mut().filter(|s| s.active) {
             if now - last.end > MAX_GAP {
@@ -131,14 +142,14 @@ impl Series {
                 last.end = now;
                 last.to = d.percent;
                 last.completed |= completed;
-                last.active = d.charging;
-                changed = !d.charging;
+                last.active = charging;
+                changed = !charging;
             }
             if !last.active && last.end - last.start < 60 {
                 self.sessions.pop_back();
             }
         }
-        if !d.charging {
+        if !charging {
             self.charge_points.clear();
         } else if !self.sessions.back().is_some_and(|s| s.active) {
             self.charge_points.clear();
@@ -152,7 +163,7 @@ impl Series {
             });
             changed = true;
         }
-        if d.charging {
+        if charging && d.batteries.is_empty() {
             let points = &mut self.charge_points;
             if let Some(&(at, last)) = points.back() {
                 // Repeated reports are not independent increases. A plug spike
@@ -383,8 +394,12 @@ impl History {
             capacity_changed = true;
         }
         // A short charge can start and end between two chart samples.
-        let ended_charge = !device.charging && series.sessions.back().is_some_and(|s| s.active);
+        // A completed cell can remain the lowest while a second cell
+        // finishes. Keep the aggregate session open until that charge ends,
+        // without attributing its rate to the selected cell.
+        let was_charging = series.sessions.back().is_some_and(|s| s.active);
         let charge_changed = series.observe_charge(device, now);
+        let ended_charge = was_charging && !series.sessions.back().is_some_and(|s| s.active);
         if ended_charge {
             series.interrupted = true;
         }
@@ -612,7 +627,7 @@ impl History {
             .map(|mut s| {
                 s.active &= d.live()
                     && d.level.is_empty()
-                    && d.charging
+                    && charging_session(d)
                     && now.saturating_sub(s.end) <= MAX_GAP;
                 s
             })

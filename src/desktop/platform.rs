@@ -63,6 +63,30 @@ fn message(hwnd: HWND, text: &str, flags: u32) -> i32 {
         )
     }
 }
+pub fn repair_library() -> bool {
+    let locale = batteryhub::localize::system();
+    let t = |cn, en| batteryhub::localize::translate(&locale, cn, en);
+    let prompt = t(
+        "设备库缺失或已损坏。要下载与此版本匹配的设备库吗？将验证签名和文件完整性。",
+        "The device library is missing or damaged. Download a matching copy? Its signature and contents will be verified.",
+    );
+    if message(null_mut(), prompt, MB_OKCANCEL | MB_ICONWARNING) != IDOK {
+        return false;
+    }
+    if batteryhub::library_files::repair().is_ok() {
+        return true;
+    }
+    message(
+        null_mut(),
+        t(
+            "无法恢复匹配的设备库。请重新安装 BatteryHub 或重新解压完整便携包。",
+            "No matching library could be restored. Reinstall BatteryHub or extract the complete portable package.",
+        ),
+        MB_OK | MB_ICONERROR,
+    );
+    false
+}
+
 pub fn request_support(path: &Path) -> io::Result<()> {
     use batteryhub::localize::translate;
     let locale = language(&Settings::load_current());

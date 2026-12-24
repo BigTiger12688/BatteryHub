@@ -17,7 +17,7 @@ use batteryhub::{
     monitor::{Feed, Monitor, Settings, data_dir},
 };
 use chrono::Utc;
-pub use platform::{quit, request_support};
+pub use platform::{quit, repair_library, request_support};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -246,6 +246,10 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
     } else {
         platform::startup_status()
     };
+    #[cfg(not(feature = "ms-store"))]
+    let startup_path = platform::autostart::startup_path();
+    #[cfg(feature = "ms-store")]
+    let startup_path: Option<String> = None;
     let m = state.guard();
     let locale = language(&m.settings);
     let now = if m.demo {
@@ -293,7 +297,8 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
         "error": m.error,
         "polling": state.polling.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
-        "startup": matches!(startup,"on"|"external"),
+        "startup": matches!(startup,"on"|"external"|"other"|"duplicate"),
+        "startupPath": startup_path,
         "startupStatus": startup,
         "locale": locale,
         "languages": batteryhub::localize::languages(),
@@ -519,6 +524,9 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
+    if name == "startupSwitch" && window.label() != "main" {
+        return Err("请在主窗口操作".into());
+    }
     if name == "donate" {
         if window.label() != "main" || !data.as_object().is_some_and(|obj| obj.is_empty()) {
             return Err("请在主窗口操作".into());
@@ -696,6 +704,16 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         )
         .map_err(|e| e.to_string())?,
         _ if demo => return Err("此操作需要退出演示模式".into()),
+        #[cfg(not(feature = "ms-store"))]
+        "startupSwitch" => {
+            let result = platform::autostart::switch_to_current(
+                data["status"].as_str().unwrap_or_default(),
+                data["path"].as_str().unwrap_or_default(),
+            );
+            platform::refresh_startup();
+            present(&app);
+            result.map_err(|e| e.to_string())?;
+        }
         "startup" => {
             let enabled = data["enabled"].as_bool().ok_or("Invalid startup state")?;
             let result = platform::set_startup(enabled);
@@ -804,7 +822,14 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     let m = Monitor::open(demo);
     let locale = language(&m.settings);
     if !demo {
-        m.settings.configure_drivers()
+        m.settings.configure_drivers();
+        let _ = thread::Builder::new()
+            .name("library-recovery".into())
+            .spawn(|| {
+                if let Err(e) = batteryhub::library_files::prepare_recovery() {
+                    eprintln!("BatteryHub: recovery copy unavailable ({e})");
+                }
+            });
     }
     let rt = Runtime {
         monitor: Mutex::new(m),

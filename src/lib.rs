@@ -276,21 +276,27 @@ impl Device {
         })
     }
 
-    /// A device can sit at its top bar while still charging. When its
-    /// protocol supplies a status, use the actual flag on the selected part.
+    pub(crate) fn contributes(&self, c: &Component) -> bool {
+        c.reporting()
+            && !(matches!(
+                self.battery_summary,
+                BatterySummary::Buds | BatterySummary::DischargingBuds
+            ) && c.name == "Case")
+    }
+
+    // The selected percentage is a presentation policy, not evidence
+    // that the other cells have finished charging.
     pub fn reported_full(&self) -> Option<bool> {
         if self.batteries.is_empty() {
             return self.full.then_some(true);
         }
-        self.batteries
+        let mut cells = self
+            .batteries
             .iter()
-            .find(|cell| {
-                cell.reporting()
-                    && cell.percent == self.percent
-                    && cell.charging == self.charging
-                    && cell.level == self.level
-            })
-            .map(|c| c.full)
+            .filter(|c| self.contributes(c))
+            .peekable();
+        cells.peek()?;
+        Some(cells.all(|c| (0..=100).contains(&c.percent) && c.full))
     }
 
     pub fn display_level(&self) -> String {

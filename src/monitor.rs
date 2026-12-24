@@ -332,17 +332,17 @@ impl Cache {
                 d.percent = old.percent;
                 d.level.clone_from(&old.level);
                 d.cached_at = Some(*time);
-                d.charging = false;
+                clear_telemetry(d);
             }
         }
         for (key, (time, old)) in &self.0 {
             if !out.iter().any(|d| &d.key == key) {
-                out.push(Device {
-                    cached_at: Some(*time),
-                    asleep: true,
-                    charging: false,
-                    ..old.clone()
-                })
+                let mut stale = old.clone();
+                stale.cached_at = Some(*time);
+                stale.asleep = true;
+                stale.detail.clear();
+                clear_telemetry(&mut stale);
+                out.push(stale);
             }
         }
         out
@@ -371,9 +371,17 @@ const SLEEP_HOLD_SEC: i64 = 60;
 fn disconnect(mut d: Device) -> Device {
     d.sleep_hold_until = None;
     d.connected = false;
+    d.asleep = false;
+    clear_telemetry(&mut d);
+    d
+}
+
+fn clear_telemetry(d: &mut Device) {
+    d.millivolts = 0;
+    d.full_signal = false;
+    d.low_signal = false;
     d.full = false;
     d.inferred_full = false;
-    d.asleep = false;
     d.charging = false;
     for cell in &mut d.batteries {
         cell.online = false;
@@ -381,8 +389,11 @@ fn disconnect(mut d: Device) -> Device {
         cell.muted = false;
         cell.full = false;
         cell.inferred_full = false;
+        cell.millivolts = 0;
+        cell.full_signal = false;
+        cell.low_signal = false;
+        cell.status.clear();
     }
-    d
 }
 
 // Independent of the short poll grace period. Only the aggregate reading
@@ -655,6 +666,11 @@ impl Monitor {
             }
             false
         });
+        // A scheduler placeholder can coexist with a real report from
+        // another interface. It is only a fallback for an absent device.
+        for d in &input {
+            replayed.remove(&d.key);
+        }
         if feed == Feed::Standard {
             self.observed_inputs.extend(
                 input
@@ -679,6 +695,7 @@ impl Monitor {
                 self.last.remove(&d.key);
                 self.charge.forget(&d.key);
                 self.warned.remove(&d.key);
+                self.alerts.forget(&d.key);
             }
             if (d.radio_silent || (d.connected && d.asleep && d.batteries.is_empty()))
                 && let Some(last) = self.last.get(&d.key)
@@ -706,6 +723,8 @@ impl Monitor {
             } else if feed == Feed::Custom {
                 // Removed and disabled profiles should disappear immediately.
                 self.charge.forget(&old.key);
+                self.alerts.forget(&old.key);
+                self.warned.remove(&old.key);
                 self.charge.study.clear(Some(&old.key));
                 self.study_saved = 0;
                 continue;
@@ -983,6 +1002,8 @@ impl Monitor {
         }
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
+        self.warned.remove(key);
+        self.alerts.forget(key);
         self.charge.forget(key);
         self.charge.study.clear(Some(key));
         self.study_saved = 0;

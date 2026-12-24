@@ -69,7 +69,7 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
     <div className="setting-row flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
       <div className="min-w-0 flex-1 basis-40">
         <div className="text-sm font-medium">{title}</div>
-        {hint && <div className="mt-1 text-xs leading-5 text-muted">{hint}</div>}
+        {hint && <div className="mt-1 text-xs leading-5 text-muted [overflow-wrap:anywhere]">{hint}</div>}
       </div>
       {children}
     </div>
@@ -198,6 +198,7 @@ function Confirm({
   accept,
   disabled,
   danger = false,
+  startup = false,
 }: {
   label: string
   title: string
@@ -205,11 +206,12 @@ function Confirm({
   accept: () => void
   disabled?: boolean
   danger?: boolean
+  startup?: boolean
 }) {
   return (
     <AlertDialog>
       <Button isDisabled={disabled} variant={danger ? "danger-soft" : "primary"} size="sm">
-        {danger ? <Trash2 size={14} aria-hidden /> : <Download size={14} aria-hidden />}
+        {danger ? <Trash2 size={14} aria-hidden /> : startup ? <RefreshCw size={14} aria-hidden /> : <Download size={14} aria-hidden />}
         {label}
       </Button>
       <AlertDialog.Backdrop>
@@ -219,7 +221,7 @@ function Confirm({
               <AlertDialog.Heading>{title}</AlertDialog.Heading>
             </AlertDialog.Header>
             <AlertDialog.Body>
-              <p className="text-sm leading-6 text-muted">{body}</p>
+              <p className="text-sm leading-6 text-muted [overflow-wrap:anywhere]">{body}</p>
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button slot="close" variant="tertiary">
@@ -254,6 +256,7 @@ function General({
 }: GroupProps & { run: Run; busy: boolean }) {
   const s = snap.settings
   const status = snap.startupStatus
+  const alternate = status === "other" || status === "duplicate"
   const managed = status === "disabled" || status === "external" || status === "unknown"
   const startupHint = {
     disabled: t("已在 Windows 中禁用，请在启动应用中开启。"),
@@ -288,7 +291,21 @@ function General({
             set={(v) => change({ language: v === "system" ? null : v })}
           />
         </Row>
-        {managed ? (
+        {alternate || status === "broken" ? (
+          <Row title={t("开机自启")} hint={
+            (status === "broken" ? t("自启文件已丢失，请修复安装。") : status === "duplicate" ? t("检测到多个自启动项。") : t("已启用，登录时启动另一份 BatteryHub。"))
+            + (snap.startupPath ? " " + snap.startupPath : "")
+          }>
+            <div className="flex flex-wrap items-center gap-2">
+              {alternate && <Confirm startup label={t("仅启动当前版本")} title={t("开机自启")}
+                body={t("替换现有启动项。便携版登录后以普通权限运行。")}
+                disabled={busy || snap.demo} accept={() => run("startupSwitch", {status, path: snap.startupPath})} />}
+              <Switch aria-label={t("开机自启")} isSelected={snap.startup} isDisabled>
+                <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+              </Switch>
+            </div>
+          </Row>
+        ) : managed ? (
           <Row title={t("开机自启")} hint={startupHint[status]}>
             <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => run("startupSettings")}>
               {t("启动应用")}

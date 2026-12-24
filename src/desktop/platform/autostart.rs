@@ -38,7 +38,8 @@ pub(in crate::desktop) fn setup_locked(exe: &str) -> bool {
         || other_run(exe).unwrap_or(true)
         || shortcut(exe)
 }
-static STATUS: Mutex<Option<&'static str>> = Mutex::new(None);
+type Status = (&'static str, String);
+static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 
 fn optional<T>(value: io::Result<T>) -> io::Result<Option<T>> {
     match value {
@@ -253,27 +254,77 @@ fn own_value() -> io::Result<Option<RegValue<'static>>> {
     )
 }
 
-fn inspect(exe: &str, value: Option<&RegValue>) -> io::Result<&'static str> {
-    if login::installed()? {
-        let state = login::task(Action::Status)?;
-        if state != "off" {
-            return Ok(state);
-        }
+// A different copy may own the logon task. Inspect its fixed per-user
+// target even in portable builds, without granting them registration rights.
+fn classify(
+    task: &'static str,
+    installed: bool,
+    own: &'static str,
+    external: bool,
+) -> &'static str {
+    let run = matches!(own, "on" | "other");
+    if external {
+        return "external";
     }
+    if task == "on" && run {
+        return "duplicate";
+    }
+    if task == "on" && matches!(own, "unknown" | "disabled") {
+        // The task is enabled but a separate Run entry is not ours to edit.
+        return "external";
+    }
+    match task {
+        "on" if installed => "on",
+        "on" => "other",
+        "disabled" if !run => "disabled",
+        "broken" if !run => "broken",
+        "off" | "disabled" | "broken" => own,
+        _ => "unknown",
+    }
+}
+
+fn inspect(exe: &str, value: Option<&RegValue>) -> io::Result<Status> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     let cmd = value
         .map(|v| command(v).ok_or_else(|| io::Error::other("无法识别启动项")))
         .transpose()?;
-    let own = own_status(
-        cmd.as_deref(),
-        exe,
-        approved(&user, "Run", name_for_run())?,
-        |p| matches!(p.try_exists(), Ok(false)),
-    );
-    if own != "on" && (other_run(exe)? || shortcut(exe)) {
-        return Ok("external");
+    let approved_run = approved(&user, "Run", name_for_run())?;
+    let mut own = own_status(cmd.as_deref(), exe, approved_run, |p| {
+        matches!(p.try_exists(), Ok(false))
+    });
+    let mut path = String::new();
+    if let Some((target, "--tray")) = cmd.as_deref().and_then(split_command) {
+        let p = Path::new(target);
+        if p.is_absolute()
+            && !target.starts_with(r"\\")
+            && p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("BatteryHub.exe"))
+        {
+            path = target.to_owned();
+            if own == "unknown" && p.is_file() {
+                own = if approved_run { "other" } else { "disabled" };
+            }
+        }
     }
-    Ok(own)
+    let target = login::installed_target()?;
+    let registered = target
+        .to_str()
+        .ok_or_else(|| io::Error::other("Invalid login path"))?;
+    let installed = same_path(registered, exe);
+    let mut task = login::task(Action::Status)?;
+    if task == "on" && !target.is_file() {
+        task = "broken";
+    }
+    let external = other_run(exe)?
+        || shortcut(exe)
+        || (!installed && (other_run(registered)? || shortcut(registered)));
+    let status = classify(task, installed, own, external);
+    if status == "duplicate" {
+        path = format!("{registered} · {path}");
+    } else if task == "on" || status == "broken" {
+        path = registered.to_owned();
+    }
+    Ok((status, path))
 }
 
 fn executable() -> io::Result<String> {
@@ -285,11 +336,93 @@ fn executable() -> io::Result<String> {
 
 pub(in crate::desktop) fn startup_status() -> &'static str {
     let mut cache = STATUS.lock().unwrap_or_else(|p| p.into_inner());
-    cache.get_or_insert_with(|| {
-        executable()
-            .and_then(|exe| inspect(&exe, own_value()?.as_ref()))
-            .unwrap_or("unknown")
-    })
+    cache
+        .get_or_insert_with(|| {
+            executable()
+                .and_then(|exe| inspect(&exe, own_value()?.as_ref()))
+                .unwrap_or(("unknown", String::new()))
+        })
+        .0
+}
+pub(in crate::desktop) fn startup_path() -> Option<String> {
+    STATUS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|(_, p)| p.clone())
+        .filter(|s| !s.is_empty())
+}
+
+// Explicit, confirmed switch. Retain the old entry until the new one
+// exists. Never overwrite an unknown Run value or an OS-disabled entry.
+pub(in crate::desktop) fn switch_to_current(expected: &str, previous: &str) -> io::Result<()> {
+    refresh_startup();
+    let exe = executable()?;
+    let old = own_value()?;
+    let (status, path) = inspect(&exe, old.as_ref())?;
+    let changed = || io::Error::other("启动项已更改，请刷新后重试");
+    if !matches!(status, "other" | "duplicate") || expected != status || path != previous {
+        return Err(changed());
+    }
+    let name = name_for_run();
+    let root = RegKey::predef(HKEY_CURRENT_USER);
+    if !approved(&root, "Run", name)? {
+        return Err(changed());
+    }
+    let (key, _) = root.create_subkey(RUN)?;
+    let task = login::task(Action::Status)?;
+    let owned = old.as_ref().and_then(command).is_some_and(|s| {
+        split_command(&s).is_some_and(|(p, args)| {
+            args == "--tray"
+                && Path::new(p).is_absolute()
+                && Path::new(p)
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("BatteryHub.exe"))
+                && !p.starts_with(r"\\")
+        })
+    });
+    if old.is_some() && !owned
+        || optional(key.get_raw_value(name))? != old
+        || !matches!(task, "on" | "off")
+    {
+        return Err(changed());
+    }
+    if login::installed()? {
+        if !owned || (task == "off" && login::task(Action::Create)? != "on") {
+            return Err(changed());
+        }
+        let remove = || {
+            if optional(key.get_raw_value(name))? != old {
+                return Err(changed());
+            }
+            key.delete_value(name)
+        };
+        if let Err(e) = remove() {
+            if task == "off" {
+                login::task(Action::Remove)?;
+            }
+            return Err(e);
+        }
+    } else {
+        let cmd = format!("\"{exe}\" --tray");
+        if cmd.encode_utf16().count() > 260 {
+            return Err(io::Error::other("程序路径过长，无法设置开机启动"));
+        }
+        key.set_value(name, &cmd)?;
+        if task == "on"
+            && let Err(e) = login::task(Action::Remove)
+        {
+            if key.get_value::<String, _>(name).ok().as_ref() == Some(&cmd) {
+                if let Some(v) = old {
+                    key.set_raw_value(name, &v)?;
+                } else {
+                    key.delete_value(name)?;
+                }
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 pub(in crate::desktop) fn refresh_startup() {
     *STATUS.lock().unwrap_or_else(|p| p.into_inner()) = None;
@@ -300,7 +433,7 @@ pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
     let exe = executable()?;
     let old = own_value()?;
     let name = name_for_run();
-    match (inspect(&exe, old.as_ref())?, enabled) {
+    match (inspect(&exe, old.as_ref())?.0, enabled) {
         ("on", true) | ("off", false) => return Ok(()),
         ("off" | "stale", true) | ("on" | "stale", false) => {}
         _ => return Err(io::Error::other("请在 Windows 启动应用中管理此项")),
@@ -345,6 +478,35 @@ pub(in crate::desktop) fn set_startup(enabled: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     const EXE: &str = r"C:\Program Files\BatteryHub\BatteryHub.exe";
+
+    #[test]
+    fn portable_copies_see_registered_tasks_and_run_collisions() {
+        for (task, installed, run, expected) in [
+            ("on", false, "off", "other"),
+            ("on", true, "off", "on"),
+            ("disabled", false, "off", "disabled"),
+            ("broken", true, "off", "broken"),
+            ("on", true, "other", "duplicate"),
+            ("on", false, "on", "duplicate"),
+            ("off", false, "other", "other"),
+            ("off", false, "off", "off"),
+        ] {
+            assert_eq!(classify(task, installed, run, false), expected);
+        }
+        assert_eq!(classify("off", false, "off", true), "external");
+    }
+
+    #[test]
+    #[ignore = "Reads the current Windows user's startup entries"]
+    fn live_startup_inspection() {
+        refresh_startup();
+        let state = startup_status();
+        println!(
+            "startup={state}, target matches installation={}",
+            startup_path().is_some_and(|p| Path::new(&p) == login::installed_target().unwrap())
+        );
+        assert_ne!(state, "unknown");
+    }
 
     #[test]
     fn own_command_requires_exact_target_and_tray_argument() {
