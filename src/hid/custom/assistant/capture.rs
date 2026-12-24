@@ -176,7 +176,9 @@ fn detail_scopes(api: &HidApi, pair: Product) -> Result<Vec<DetailScope>> {
             ("output", HidP_Output, desc.caps.OutputReportByteLength),
             ("feature", HidP_Feature, desc.caps.FeatureReportByteLength),
         ] {
-            if (2..=256).contains(&length) {
+            // Manual trace/send uses the actual HID caps. The smaller rule
+            // engine limits apply only to its own sampling path below.
+            if length >= 2 {
                 for id in desc.safe_ids(ty) {
                     permits.push(wire::Permit { kind, id, length })
                 }
@@ -212,7 +214,7 @@ struct Endpoint {
 #[serde(deny_unknown_fields)]
 struct SendOnce {
     endpoint: Endpoint,
-    payload: Vec<u8>,
+    frame: Vec<u8>,
 }
 fn endpoints(scopes: &[DetailScope]) -> Vec<(usize, Endpoint)> {
     let mut all = vec![];
@@ -243,12 +245,20 @@ fn prepare(scopes: &[DetailScope], send: &SendOnce) -> Result<(usize, Vec<u8>)> 
     let [(index, _)] = found.as_slice() else {
         return Err(STALE.into());
     };
-    if send.payload.is_empty() || send.payload.len() >= usize::from(e.length) {
+    let placeholder = usize::from(e.id == 0);
+    if send.frame.is_empty()
+        || send.frame.len() + placeholder != usize::from(e.length)
+        || (e.id != 0 && send.frame.first() != Some(&e.id))
+    {
         return Err("USB 采集参数无效。".into());
     }
-    let mut bytes = vec![0; usize::from(e.length)];
-    bytes[0] = e.id;
-    bytes[1..=send.payload.len()].copy_from_slice(&send.payload);
+    // Only Windows requires a placeholder for unnumbered reports. Never
+    // change a supplied byte, append padding, or split a user's report.
+    let mut bytes = Vec::with_capacity(usize::from(e.length));
+    if e.id == 0 {
+        bytes.push(0);
+    }
+    bytes.extend_from_slice(&send.frame);
     Ok((*index, bytes))
 }
 fn token(pair: Product, scopes: &[DetailScope]) -> String {
@@ -324,12 +334,32 @@ pub fn device_send(pair: Product, key: &str, data: Value) -> Result<Value> {
     } else {
         d.send_feature_report(&bytes).map_err(|_| failed)?;
     }
-    Ok(json!(bytes.len()))
+    // The caller reports the HID data length, excluding Windows' placeholder.
+    Ok(json!(bytes.len() - usize::from(s.endpoint.id == 0)))
 }
 static FINISH: AtomicBool = AtomicBool::new(false);
 pub fn finish_detail_capture() {
     FINISH.store(true, Ordering::Release);
 }
+fn trace_event(interface: u8, p: wire::Packet) -> Value {
+    let hex = |bytes: &[u8]| {
+        use std::fmt::Write;
+        let mut output = String::with_capacity(bytes.len() * 3);
+        for (i, b) in bytes.iter().enumerate() {
+            if i > 0 {
+                output.push(' ');
+            }
+            write!(output, "{b:02X}").unwrap();
+        }
+        output
+    };
+    json!({
+        "ms": p.ms, "interface": interface, "kind": p.kind, "incoming": p.incoming,
+        "reportId": p.id, "byteLength": p.bytes.len(), "hex": hex(&p.bytes),
+        "setup": p.setup.as_ref().map(|s| hex(s))
+    })
+}
+
 pub fn capture_device(
     pair: Product,
     ms: u32,
@@ -389,13 +419,7 @@ pub fn capture_device(
                     continue;
                 }
                 for p in stream.consume(pending, address, &scope.permits, usize::MAX)? {
-                    let hex = p
-                        .bytes
-                        .iter()
-                        .map(|b| format!("{b:02X}"))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    events.push(json!({"ms":p.ms,"interface":scope.interface,"kind":p.kind,"incoming":p.incoming,"hex":hex}));
+                    events.push(trace_event(scope.interface, p));
                 }
             }
             zeroize::Zeroize::zeroize(buf);
@@ -427,6 +451,14 @@ fn attached_sender_inventory() {
         let key = t["key"].as_str().unwrap();
         let pair = resolve_device(key).unwrap();
         let scopes = detail_scopes(&api, pair).unwrap();
+        for scope in &scopes {
+            for r in &scope.permits {
+                println!(
+                    "HID {:04X}:{:04X} IF {} {} ID {:02X} Windows {} B",
+                    pair.0, pair.1, scope.interface, r.kind, r.id, r.length
+                );
+            }
+        }
         let reports = device_reports(pair).unwrap();
         println!("available {:04X}:{:04X} {}", pair.0, pair.1, reports);
         for row in reports.as_array().unwrap() {
@@ -434,17 +466,18 @@ fn attached_sender_inventory() {
             let size = usize::from(endpoint.length);
             let id = endpoint.id;
             // Exercise the real encoder but never open a write handle.
-            let mut send = SendOnce {
-                endpoint,
-                payload: vec![0xaa],
-            };
+            let mut frame = vec![0xaa; size - usize::from(id == 0)];
+            if id != 0 {
+                frame[0] = id;
+            }
+            let mut send = SendOnce { endpoint, frame };
             let (_, bytes) = prepare(&scopes, &send).unwrap();
             assert_eq!(bytes.len(), size);
             assert_eq!(&bytes[..2], &[id, 0xaa]);
-            assert!(bytes[2..].iter().all(|&b| b == 0));
-            send.payload = vec![0xab; size - 1];
-            assert!(prepare(&scopes, &send).is_ok());
-            send.payload.push(0);
+            assert_eq!(&bytes[usize::from(id == 0)..], send.frame);
+            send.frame.pop();
+            assert!(prepare(&scopes, &send).is_err());
+            send.frame.extend([0, 0]);
             assert!(prepare(&scopes, &send).is_err());
         }
     }
@@ -541,15 +574,38 @@ fn sends_are_exact_unique_and_descriptor_bound() {
     };
     let mut s = SendOnce {
         endpoint: endpoints(&[scope()])[0].1.clone(),
-        payload: vec![9, 7],
+        frame: vec![9, 7, 0, 0],
     };
     assert_eq!(prepare(&[scope()], &s).unwrap().1, [0, 9, 7, 0, 0]);
     assert!(prepare(&[scope(), scope()], &s).is_err());
+    let mut numbered = scope();
+    numbered.permits[0].id = 0x41;
+    numbered.permits[0].length = 64;
+    let mut frame = vec![0; 64];
+    frame[0] = 0x41;
+    let numbered = [numbered];
+    let request = SendOnce {
+        endpoint: endpoints(&numbered)[0].1.clone(),
+        frame,
+    };
+    assert_eq!(prepare(&numbered, &request).unwrap().1, request.frame);
+    let mut large = scope();
+    large.permits[0].length = 1025;
+    let mut long_send = SendOnce {
+        endpoint: endpoints(std::slice::from_ref(&large))[0].1.clone(),
+        frame: vec![0xab; 1024],
+    };
+    let (_, frame) = prepare(std::slice::from_ref(&large), &long_send).unwrap();
+    assert_eq!(frame.len(), 1025);
+    assert_eq!(&frame[1..], long_send.frame);
+    long_send.frame.push(0);
+    assert!(prepare(&[large], &long_send).is_err());
     s.endpoint = endpoints(&[scope()])[1].1.clone();
+    assert!(prepare(&[scope()], &s).is_err()); // correct size, wrong report ID
+    s.frame = vec![5, 9, 7];
+    assert!(prepare(&[scope()], &s).is_err()); // no implicit zero padding
+    s.frame.push(0);
     assert_eq!(prepare(&[scope()], &s).unwrap().1, [5, 9, 7, 0]);
-    s.payload = vec![1; 4];
-    assert!(prepare(&[scope()], &s).is_err());
-    s.payload = vec![1];
     s.endpoint.kind = "input".into();
     assert!(prepare(&[scope()], &s).is_err());
     s.endpoint.kind = "feature".into();
@@ -610,11 +666,9 @@ fn attached_detail_send() {
             || (queries == 0 && (hid_slots > 0 || last.elapsed() >= Duration::from_millis(600)))
             || (queries == 1 && hid_power == 0 && last.elapsed() >= Duration::from_millis(1500))
         {
-            device_send(
-                pair,
-                &key,
-                json!({"endpoint":e,"payload":[if tick==1{178}else{164}]}),
-            )?;
+            let mut frame = [0u8; 32];
+            frame[0] = if tick == 1 { 178 } else { 164 };
+            device_send(pair, &key, json!({"endpoint":e,"frame":frame}))?;
             if tick != 1 {
                 queries += 1;
             }
@@ -650,7 +704,7 @@ fn attached_detail_send() {
             .split_whitespace()
             .map(|s| u8::from_str_radix(s, 16).unwrap())
             .collect();
-        let payload = bytes.strip_prefix(&[0]).unwrap_or(&bytes);
+        let payload = bytes.as_slice();
         if row["incoming"] == false && payload.starts_with(&[0xa4]) {
             sent += 1
         }

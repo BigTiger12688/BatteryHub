@@ -250,7 +250,12 @@ fn run(
     let filter = address_filter(selected.address)?;
     let mut dev = open_filter(&selected.root)?;
     check(cancelled)?;
-    dev.control(SNAPLEN, &4096u32.to_le_bytes(), &mut [])
+    let snaplen = if streaming {
+        super::wire::TRACE_SNAPLEN
+    } else {
+        4096
+    };
+    dev.control(SNAPLEN, &snaplen.to_le_bytes(), &mut [])
         .ok_or(DRIVER)?;
     dev.control(SETUP, &1_048_576u32.to_le_bytes(), &mut [])
         .ok_or(DRIVER)?;

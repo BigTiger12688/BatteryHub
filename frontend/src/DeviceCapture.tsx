@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useMemo } from "react"
 import { Button, Card, TextArea, Label, TextField } from "@heroui/react"
 import { Activity, RefreshCw, Copy, Send, Square, CornerDownLeft } from "lucide-react"
 import { listen } from "@tauri-apps/api/event"
@@ -10,21 +10,36 @@ import { UsbStatus } from "./UsbCapture"
 import { RuleChoice } from "./RuleChoice"
 
 type Channel = { interface: number; kind: string; id: number; length: number; release: number }
-type Packet = { ms: number; interface: number; kind: string; incoming: boolean; hex: string }
+type Packet = {
+  ms: number; interface: number; kind: string; incoming: boolean
+  hex: string; reportId: number; byteLength: number; setup: string | null
+}
 type Progress = { session: string; progress: { elapsed: number; packets: Packet[] } }
 const hex = (v: number) => v.toString(16).padStart(2, "0").toUpperCase()
+const wireSize = (e: Channel) => e.length - Number(e.id === 0)
 function channel(e: Channel) {
-  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, "ID " + hex(e.id), e.length + " B (ID + " + (e.length - 1) + " B)"].join(" · ")
+  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, e.id ? "ID " + hex(e.id) : "ID —", wireSize(e) + " B"].join(" · ")
 }
 function packetInfo(p: Packet) {
   return [p.ms + " ms", p.interface === 255 ? "HID" : "IF " + p.interface].join(" · ")
 }
 const direction = (p: Packet) => (p.incoming ? "USB → PC" : "PC → USB")
-const header = (p: Packet) => [packetInfo(p), direction(p), p.kind].join(" · ")
+function reportInfo(p: Packet) {
+  return [p.kind, p.reportId ? "ID " + hex(p.reportId) : "ID —", p.byteLength + " B"].join(" · ")
+}
+function copyPacket(p: Packet) {
+  const header = [packetInfo(p), direction(p), reportInfo(p)].join(" · ")
+  return [header, ...(p.setup ? ["SETUP PC → USB · 8 B    " + p.setup] : []), p.hex].join("\n")
+}
+function replayIndex(channels: Channel[], p: Packet) {
+  if (p.incoming) return -1
+  return channels.findIndex((c) => c.interface === p.interface && c.kind === p.kind &&
+    c.id === p.reportId && wireSize(c) === p.byteLength)
+}
 function parse(text: string) {
-  const s = text.trim().replace(/\s/g, "")
-  if (!/^(?:[0-9a-f]{2})+$/i.test(s)) return []
-  return s.match(/../g)!.map((v) => Number.parseInt(v, 16))
+  const groups = text.trim().split(/\s+/)
+  if (groups.some((s) => !s || s.length % 2 || /[^0-9a-f]/i.test(s))) return []
+  return groups.join("").match(/../g)!.map((v) => Number.parseInt(v, 16))
 }
 function timer(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":")
@@ -176,17 +191,25 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
     block(busy || sending)
   }, [busy, sending, block])
   const current = channels[selected]
-  const payload = parse(text)
-  const capacity = current ? current.length - 1 : 0
-  const overflow = payload.length > capacity
-  const valid = !!current && payload.length > 0 && !overflow
-  const padding = Math.max(0, capacity - payload.length)
+  const frame = useMemo(() => parse(text), [text])
+  const size = current ? wireSize(current) : 0
+  const wrongId = !!current?.id && frame.length > 0 && frame[0] !== current.id
+  const valid = !!current && frame.length === size && !wrongId
+  const matches = valid ? [] : channels.filter((c) =>
+    c.id !== 0 && frame[0] === c.id && frame.length === wireSize(c))
+  function reuse(p: Packet) {
+    const index = replayIndex(channels, p)
+    if (index === -1) return
+    select(index)
+    edit(p.hex)
+    tell("")
+  }
   async function send() {
     if (!valid || sending) return
     writing(true)
     tell("")
     try {
-      const n = await action<number>("deviceSend", { key: device.key, send: { endpoint: current, payload } })
+      const n = await action<number>("deviceSend", { key: device.key, send: { endpoint: current, frame } })
       tell(t("已发送") + " · " + n + " B")
     } catch (e) {
       tell(localizeMessage(e))
@@ -229,16 +252,6 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
       wait(false)
     }
   }
-  function reuse(p: Packet) {
-    const [id, ...bytes] = parse(p.hex)
-    const i = channels.findIndex(
-      (c) => c.interface === p.interface && c.kind === p.kind && c.id === id && c.length === bytes.length + 1,
-    )
-    if (i !== -1) {
-      select(i)
-      edit(bytes.map(hex).join(" "))
-    }
-  }
   return (
     <>
       <Card className="bh-panel usb-monitor" hidden={!ready && !busy && !error && !packets.length}>
@@ -261,7 +274,7 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
             isIconOnly
             aria-label={t("复制") + " · " + packets.length}
             onPress={() =>
-              void copy(packets.map((p) => header(p) + "\n" + p.hex).join("\n\n"))
+              void copy(packets.map(copyPacket).join("\n\n"))
                 .then(() => tell(t("已复制")))
                 .catch((e) => tell(localizeMessage(e)))
             }
@@ -301,15 +314,17 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <strong className="usb-direction">{direction(p)}</strong>
                   <span className="tabular-nums">
-                    #{count - packets.length + i + 1} · {packetInfo(p)} · {p.kind}
+                    #{count - packets.length + i + 1} · {packetInfo(p)} · {reportInfo(p)}
                   </span>
                 </div>
-                {!p.incoming && (
-                  <Button variant="ghost" size="sm" isIconOnly aria-label={t("填入发送区")} onPress={() => reuse(p)}>
+                {replayIndex(channels, p) >= 0 && (
+                  <Button variant="ghost" size="sm" isIconOnly isDisabled={sending} aria-label={t("填入发送区")}
+                    onPress={() => reuse(p)}>
                     <CornerDownLeft size={14} />
                   </Button>
                 )}
               </div>
+              {p.setup && <div className="usb-setup">SETUP PC → USB · 8 B　{p.setup}</div>}
               <code className="text-xs wrap-anywhere">{p.hex}</code>
             </li>
           ))}
@@ -329,25 +344,29 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
             }}
           />
           <TextField isDisabled={sending} value={text} onChange={edit} isInvalid={!!text && !valid}>
-            <Label>{t("发送数据")} · HEX</Label>
-            <TextArea dir="ltr" className="font-mono text-sm" rows={2} maxLength={1024} placeholder="AA 01 00 …" />
+            <Label>{t("发送数据")} · HEX · {current.id ? "ID + DATA" : "DATA"}</Label>
+            <TextArea dir="ltr" className="font-mono text-sm" rows={3} placeholder={current.id ? hex(current.id) + " …" : "HEX"} />
           </TextField>
-          {(valid || !text.trim()) && (
-            <div className="usb-frame" dir="ltr">
-              <span className="usb-frame-label">PC → USB · {current.length} B</span>
-              <code className="select-text">
-                <b>{hex(current.id)}</b>
-                {payload.length > 0 && " " + payload.map(hex).join(" ")}
-                {padding > 0 && <span>{" " + "00 ".repeat(padding).trimEnd()}</span>}
-              </code>
+          {matches.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {matches.map((c) => (
+                <Button key={channel(c)} variant="secondary" size="sm" isDisabled={sending} onPress={() => select(channels.indexOf(c))}>
+                  <CornerDownLeft size={14} />{channel(c)}
+                </Button>
+              ))}
             </div>
           )}
           <div className="usb-actions">
             <p className="text-xs leading-5 text-muted flex-1 basis-48">
-              {t("仅输入数据，自动添加报告 ID 并补零。未知命令可能改变设备设置。")}
+              {t("输入完整报文，保留报告 ID 和所有零字节。未知命令可能改变设备设置。")}
             </p>
-            <span dir="ltr" className="text-xs font-mono" data-overflow={overflow}>
-              {overflow ? payload.length + " B > " + capacity + " B" : payload.length + "/" + capacity + " B"}
+            <span dir="ltr" className="text-xs font-mono" aria-live="polite" data-invalid={!!text && !valid}>
+              {text.trim() && !frame.length ? "HEX · 00–FF" : (
+                <>
+                  {wrongId && <span>ID {hex(frame[0])} ≠ {hex(current.id)} · </span>}
+                  {frame.length} B{!valid && " / " + size + " B"}
+                </>
+              )}
             </span>
             <Button variant="secondary" isDisabled={!valid || sending} onPress={() => void send()}>
               <Send size={15} />

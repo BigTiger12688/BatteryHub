@@ -114,7 +114,8 @@
     background: #07130c;
   }
   .usb-packet[data-flow="in"] { background:#050c08; border-inline-start-style:dashed; }
-  .usb-packet > div { min-height: 28px; }
+  .usb-packet > div:first-child { min-height: 28px; }
+  .usb-packet .usb-setup { font: 12px/1.6 Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
   .usb-packet code { display: block; font-size:13px; line-height: 1.6; color: var(--packet-ink); }
   .usb-direction {
     color: var(--accent-foreground);
@@ -1410,32 +1411,14 @@
 .usb-sender textarea {
   width: 100%;
   resize: none;
-  min-height: 42px;
-  height: clamp(46px, 8vh, 96px);
+  min-height: 76px;
+  padding-block: 7px;
+  font-size: 13px;
+  line-height: 20px;
+  height: clamp(76px, 12vh, 136px);
   overflow: auto;
 }
-.usb-frame {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.usb-frame-label { white-space: nowrap; }
-.usb-frame code {
-  flex: 1 1 16ch;
-  min-width: 0;
-  max-height: 4.8em;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  font-size: 13px;
-  color: var(--accent);
-}
-.usb-frame code b { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
-.usb-frame code span { color: var(--muted); }
-.usb-actions [data-overflow="true"] { color: var(--accent); font-weight: 700; }
+.usb-actions [data-invalid="true"] { color: var(--accent); font-weight: 700; }
 .shell .usb-actions p { font-size: 12px; line-height: 1.5; }
 .usb-actions > span { margin-inline-start: auto; }
 @container (max-width: 500px) {
@@ -1446,5 +1429,5 @@
 @media (max-height: 690px) {
   .shell[data-page="capture"] .content { --usb-gap: 8px; padding-top: 0; }
   .shell[data-page="capture"] .usb-page .bh-panel { gap: 6px; }
-  .usb-sender textarea { height: 44px; }
+  .usb-sender textarea { height: 76px; }
 }

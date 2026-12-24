@@ -37,7 +37,7 @@ const labels: Record<string, string> = {
   "匹配条件": "Match conditions",
   "仅保留最近 1000 条报告。": "Only the latest 1,000 reports are kept.",
   "USB 发送失败。": "USB send failed.",
-  "仅输入数据，自动添加报告 ID 并补零。未知命令可能改变设备设置。": "Enter payload only. The report ID and padding are added automatically. Unknown commands may change device settings.",
+  "输入完整报文，保留报告 ID 和所有零字节。未知命令可能改变设备设置。": "Enter the full report, including any report ID and all zero bytes. Unknown commands may change device settings.",
   "采样间隔和步长用于辅助学习。缓存时长决定读取失败后保留上次电量的时间。": "Interval and step guide learning. Cache duration sets how long to retain a reading after a failed read.",
 
   "已删除": "Deleted rules",

@@ -1,13 +1,16 @@
 //! Decode a single, address-filtered USBPcap stream in memory.
 //! https://desowin.org/usbpcap/captureformat.html
 //! HID 1.11 sections 7.2.1 and 7.2.2 define the control setup fields.
-//! No raw PCAP headers, setup data, IRP pointers or absolute times leave here.
+//! Only validated HID setup fields and report data are exposed to the trace.
+//! Never expose PCAP headers, IRP pointers or absolute times.
 use std::collections::HashMap;
 
 const INVALID: &str = "USBPcap 数据格式无效，请重新抓取。";
 const INTERFACE: &str = "无法唯一确认所选 USB HID 接口。";
 const BOUNDS: &str = "USB 抓取范围无效，请重新选择报告。";
 const MAX_PACKETS: usize = 128;
+// HIDP_CAPS lengths are USHORT. Include USBPcap control and SETUP headers.
+pub(super) const TRACE_SNAPLEN: u32 = u16::MAX as u32 + 28 + 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Permit {
@@ -22,6 +25,8 @@ pub(super) struct Packet {
     pub(super) kind: &'static str,
     pub(super) incoming: bool,
     pub(super) bytes: Vec<u8>,
+    pub(super) id: u8,
+    pub(super) setup: Option<[u8; 8]>,
 }
 
 fn word(b: &[u8], at: usize) -> u16 {
@@ -116,8 +121,12 @@ impl Permit {
         usize::from(self.length) - usize::from(self.id == 0)
     }
 
-    fn matches(self, data: &[u8]) -> bool {
-        data.len() == self.wire_length() && (self.id == 0 || data.first() == Some(&self.id))
+    fn accepts_length(self, len: usize, live: bool) -> bool {
+        len == self.wire_length() || (live && len > 0 && len < self.wire_length())
+    }
+
+    fn matches(self, data: &[u8], live: bool) -> bool {
+        self.accepts_length(data.len(), live) && (self.id == 0 || data.first() == Some(&self.id))
     }
 }
 
@@ -130,13 +139,29 @@ struct Data {
 
 struct Pending {
     endpoint: u8,
+    setup: Option<[u8; 8]>,
     // Modern reads and both kinds of legacy requests have no data at setup.
     report: Permit,
     data: Option<Data>,
     legacy: bool,
 }
 
-fn setup(interface: u8, allowed: &[Permit], endpoint: u8, mut data: Data) -> Option<Pending> {
+impl Pending {
+    fn matches(&self, bytes: &[u8], live: bool) -> bool {
+        self.report.matches(bytes, live)
+            && self
+                .setup
+                .is_none_or(|s| bytes.len() <= usize::from(word(&s, 6)))
+    }
+}
+
+fn setup(
+    interface: u8,
+    allowed: &[Permit],
+    endpoint: u8,
+    mut data: Data,
+    live: bool,
+) -> Option<Pending> {
     let s = data.bytes.get(..8)?;
     if word(s, 4) != u16::from(interface) {
         return None;
@@ -147,32 +172,42 @@ fn setup(interface: u8, allowed: &[Permit], endpoint: u8, mut data: Data) -> Opt
         (0, 0x21, 9, 2) => "output",
         _ => return None,
     };
+    let requested = usize::from(word(s, 6));
     let report = *allowed
         .iter()
-        .find(|r| r.kind == kind && r.id == s[2] && r.wire_length() == usize::from(word(s, 6)))?;
+        .find(|r| r.kind == kind && r.id == s[2] && r.accepts_length(requested, live))?;
+    let setup = Some(s.try_into().ok()?);
     data.bytes.drain(..8);
     let payload = if data.bytes.is_empty() {
         None
-    } else if endpoint == 0 && report.matches(&data.bytes) {
+    } else if endpoint == 0 && data.bytes.len() == requested && report.matches(&data.bytes, live) {
         Some(data)
     } else {
         return None;
     };
     Some(Pending {
         endpoint,
+        setup,
         report,
         data: payload,
         legacy: false,
     })
 }
 
+struct Transfer {
+    data: Data,
+    report: Permit,
+    incoming: bool,
+    setup: Option<[u8; 8]>,
+}
+
 struct Decoder {
-    short_inputs: bool,
+    live: bool,
     interface: Interface,
     // All pending transfers refer to one bus and address. The numeric IRP
     // may be reused after completion, including by another HID function.
     pending: HashMap<u64, Pending>,
-    packets: Vec<(Data, Permit, bool)>,
+    packets: Vec<Transfer>,
 }
 
 impl Decoder {
@@ -204,16 +239,16 @@ impl Decoder {
                 // The endpoint and successful completion identify the Input.
                 if incoming {
                     if completed
-                        && let Some(r) = allowed.iter().find(|r| {
-                            r.kind == "input"
-                                && (r.matches(bytes)
-                                    || (self.short_inputs
-                                        && !bytes.is_empty()
-                                        && bytes.len() < r.wire_length()
-                                        && (r.id == 0 || bytes.first() == Some(&r.id))))
-                        })
+                        && let Some(r) = allowed
+                            .iter()
+                            .find(|r| r.kind == "input" && r.matches(bytes, self.live))
                     {
-                        self.packets.push((data(), *r, true));
+                        self.packets.push(Transfer {
+                            data: data(),
+                            report: *r,
+                            incoming: true,
+                            setup: None,
+                        });
                     }
                     return;
                 }
@@ -222,7 +257,12 @@ impl Decoder {
                         && let Some(p) = pending
                         && let Some(sent) = p.data
                     {
-                        self.packets.push((sent, p.report, false));
+                        self.packets.push(Transfer {
+                            data: sent,
+                            report: p.report,
+                            incoming: false,
+                            setup: p.setup,
+                        });
                     }
                     return;
                 }
@@ -231,20 +271,23 @@ impl Decoder {
                 }
                 allowed
                     .iter()
-                    .find(|r| r.kind == "output" && r.matches(bytes))
+                    .find(|r| r.kind == "output" && r.matches(bytes, self.live))
                     .map(|&report| Pending {
                         endpoint,
                         report,
+                        setup: None,
                         data: Some(data()),
                         legacy: false,
                     })
             }
             (2, 28) if matches!(endpoint, 0 | 0x80) => match (raw[27], completed, pending) {
-                (0, false, None) => setup(self.interface.number, allowed, endpoint, data()),
+                (0, false, None) => {
+                    setup(self.interface.number, allowed, endpoint, data(), self.live)
+                }
                 // Before USBPcap 1.5 DATA was separate. Wait for STATUS
                 // before exposing it, even when the DATA packet succeeded.
                 (1, post, Some(mut p))
-                    if post == incoming && p.data.is_none() && p.report.matches(bytes) =>
+                    if post == incoming && p.data.is_none() && p.matches(bytes, self.live) =>
                 {
                     p.data = Some(data());
                     p.legacy = true;
@@ -252,18 +295,33 @@ impl Decoder {
                 }
                 (2, true, Some(p)) if p.legacy && bytes.is_empty() => {
                     if let Some(sent) = p.data {
-                        self.packets.push((sent, p.report, incoming));
+                        self.packets.push(Transfer {
+                            data: sent,
+                            report: p.report,
+                            incoming,
+                            setup: p.setup,
+                        });
                     }
                     None
                 }
                 (3, true, Some(p)) if !p.legacy => {
-                    if incoming && p.report.matches(bytes) {
-                        self.packets.push((data(), p.report, true));
+                    if incoming && p.matches(bytes, self.live) {
+                        self.packets.push(Transfer {
+                            data: data(),
+                            report: p.report,
+                            incoming: true,
+                            setup: p.setup,
+                        });
                     } else if !incoming
                         && bytes.is_empty()
                         && let Some(sent) = p.data
                     {
-                        self.packets.push((sent, p.report, false));
+                        self.packets.push(Transfer {
+                            data: sent,
+                            report: p.report,
+                            incoming: false,
+                            setup: p.setup,
+                        });
                     }
                     None
                 }
@@ -311,7 +369,7 @@ impl Stream {
     pub(super) fn new(config: &[u8], interface: u8) -> Result<Self, String> {
         Ok(Self {
             decoder: Some(Decoder {
-                short_inputs: false,
+                live: false,
                 interface: interface_for(config, interface).ok_or(INTERFACE)?,
                 pending: HashMap::new(),
                 packets: vec![],
@@ -323,7 +381,7 @@ impl Stream {
     // without zero-filling them or treating them as complete battery samples.
     pub(super) fn live(config: &[u8], interface: u8) -> Result<Self, String> {
         let mut s = Self::new(config, interface)?;
-        s.decoder.as_mut().ok_or(INTERFACE)?.short_inputs = true;
+        s.decoder.as_mut().ok_or(INTERFACE)?.live = true;
         Ok(s)
     }
     pub(super) fn consume(
@@ -341,7 +399,7 @@ impl Stream {
             || word(pcap, 4) != 2
             || word(pcap, 6) != 4
             || dword(pcap, 20) != 249
-            || !(27..=65536).contains(&dword(pcap, 16))
+            || !(27..=TRACE_SNAPLEN).contains(&dword(pcap, 16))
         {
             return Err(INVALID.into());
         }
@@ -395,24 +453,34 @@ impl Stream {
         pcap.drain(24..consumed);
         decoder
             .packets
-            .sort_unstable_by_key(|(d, _, _)| (d.time, d.order));
+            .sort_unstable_by_key(|t| (t.data.time, t.data.order));
         let base = start.unwrap_or_default();
         Ok(decoder
             .packets
             .drain(..)
-            .map(|(data, report, incoming)| {
-                let mut bytes = Vec::with_capacity(usize::from(report.length));
-                if report.id == 0 {
-                    bytes.push(0);
-                }
-                bytes.extend_from_slice(&data.bytes);
-                Packet {
-                    ms: (data.time.saturating_sub(base) / 1000).min(u64::from(u32::MAX)) as u32,
-                    kind: report.kind,
-                    incoming,
-                    bytes,
-                }
-            })
+            .map(
+                |Transfer {
+                     mut data,
+                     report,
+                     incoming,
+                     setup,
+                 }| {
+                    // Only the rule engine consumes the Windows HID layout. The
+                    // live trace keeps exactly the bytes captured by USBPcap.
+                    let mut bytes = std::mem::take(&mut *data.bytes);
+                    if !decoder.live && report.id == 0 {
+                        bytes.insert(0, 0);
+                    }
+                    Packet {
+                        id: report.id,
+                        setup,
+                        ms: (data.time.saturating_sub(base) / 1000).min(u64::from(u32::MAX)) as u32,
+                        kind: report.kind,
+                        incoming,
+                        bytes,
+                    }
+                },
+            )
             .collect())
     }
 }
@@ -539,12 +607,16 @@ mod tests {
                     ms: 0,
                     kind: "output",
                     incoming: false,
+                    id: 0x55,
+                    setup: None,
                     bytes: out.to_vec()
                 },
                 Packet {
                     ms: 1,
                     kind: "input",
                     incoming: true,
+                    id: 0x55,
+                    setup: None,
                     bytes: reply.to_vec()
                 },
             ]
@@ -572,12 +644,16 @@ mod tests {
                     ms: 0,
                     kind: "feature",
                     incoming: false,
+                    id: 5,
+                    setup: Some(SET),
                     bytes: vec![5, 10, 22, 1]
                 },
                 Packet {
                     ms: 3,
                     kind: "feature",
                     incoming: true,
+                    id: 5,
+                    setup: Some(GET),
                     bytes: vec![5, 10, 22, 97]
                 },
             ]
@@ -605,6 +681,8 @@ mod tests {
                     ms: 1,
                     kind: "feature",
                     incoming: post,
+                    id: 5,
+                    setup: Some(setup),
                     bytes: vec![5, 6, 7, 8]
                 }]
             );
@@ -626,8 +704,101 @@ mod tests {
         let mut stream = Stream::live(&CONFIG, 3).unwrap();
         let rows = stream.consume(&mut buf, 7, &[permit], 100).unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].bytes, [0, 2, 65]);
+        assert_eq!(rows[0].bytes, [2, 65]);
     }
+    #[test]
+    fn live_hid_bytes_survive_pcap_chunks_and_json_without_padding_or_trimming() {
+        let output = Permit {
+            kind: "output",
+            id: 8,
+            length: 17,
+        };
+        let input = Permit {
+            kind: "input",
+            ..output
+        };
+        let unnumbered = Permit {
+            kind: "feature",
+            id: 0,
+            length: 5,
+        };
+        let sent = [8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x4a];
+        let reply = [8, 3, 0, 0, 0, 1, 1, 8, 0x66, 0x49, 0, 0, 0, 0, 0, 0, 0x91];
+        let pcap = trace([
+            record(1, 2, false, None, &sent),
+            record(1, 2, true, None, &[]),
+            record(2, 0x81, true, None, &reply),
+            record(
+                3,
+                0,
+                false,
+                Some(0),
+                &[0x21, 9, 0, 3, 3, 0, 4, 0, 0, 1, 0, 0],
+            ),
+            record(3, 0, true, Some(3), &[]),
+            record(4, 0x80, false, Some(0), &[0xa1, 1, 0, 3, 3, 0, 4, 0]),
+            record(4, 0x80, true, Some(3), &[0, 0]),
+            record(5, 2, false, None, &[8, 4, 0]),
+            record(5, 2, true, None, &[]),
+            record(6, 0x81, true, None, &[9, 1, 2]),
+        ]);
+        let permits = [input, output, unnumbered];
+        assert_eq!(parse(&pcap, 7, &CONFIG, 3, &permits).unwrap().len(), 3);
+        let mut stream = Stream::live(&CONFIG, 3).unwrap();
+        let mut buf = Vec::new();
+        let mut rows = Vec::new();
+        for chunk in pcap.chunks(29) {
+            buf.extend(chunk);
+            rows.extend(
+                stream
+                    .consume(&mut buf, 7, &permits, usize::MAX)
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| super::super::trace_event(3, p)),
+            );
+        }
+        assert_eq!(rows.len(), 5);
+        for (row, bytes) in
+            rows.iter()
+                .zip([&sent[..], &reply[..], &[0, 1, 0, 0], &[0, 0], &[8, 4, 0]])
+        {
+            assert_eq!(row["byteLength"], bytes.len());
+            assert_eq!(
+                row["hex"]
+                    .as_str()
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|b| u8::from_str_radix(b, 16).unwrap())
+                    .collect::<Vec<_>>(),
+                bytes
+            );
+        }
+        assert!(rows[0]["setup"].is_null());
+        assert_eq!(rows[2]["setup"], "21 09 00 03 03 00 04 00");
+        assert_eq!(rows[3]["setup"], "A1 01 00 03 03 00 04 00");
+        assert_eq!(rows[2]["reportId"], 0);
+        assert_eq!(rows[0]["reportId"], 8);
+    }
+
+    #[test]
+    fn large_manual_reports_are_not_limited_by_analysis_or_old_snaplen() {
+        let permit = Permit {
+            kind: "input",
+            id: 12,
+            length: u16::MAX,
+        };
+        let mut frame = vec![0; usize::from(permit.length)];
+        frame[0] = 12;
+        frame[65534] = 99;
+        let mut pc = trace([record(1, 0x81, true, None, &frame)]);
+        pc[16..20].copy_from_slice(&TRACE_SNAPLEN.to_le_bytes());
+        let rows = Stream::live(&CONFIG, 3)
+            .unwrap()
+            .consume(&mut pc, 7, &[permit], usize::MAX)
+            .unwrap();
+        assert_eq!(rows[0].bytes, frame);
+    }
+
     #[test]
     fn stream_keeps_pending_transfers_across_ticks_and_long_sessions() {
         let input = Permit {
