@@ -89,3 +89,92 @@ fn installed_files_and_memory_image_match_the_binary_index() {
         start.elapsed()
     );
 }
+
+/// Run the real updater in two isolated processes. Only the bundled version
+/// number is lowered in this fixture. Network bytes and keys are never mocked.
+#[test]
+#[ignore = "uses the public signed feed and temporary app data"]
+fn published_upgrade_and_restart() {
+    use crate::update::library;
+    use std::{
+        fs,
+        process::Command,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    const PHASE: &str = "BATTERYHUB_TEST_UPGRADE_ROOT";
+    if let Some(path) = std::env::var_os(PHASE) {
+        let dir = PathBuf::from(path);
+        assert_eq!(crate::monitor::data_dir(), dir.join("BatteryHub-Rust"));
+        assert!(dir.starts_with(std::env::temp_dir()) && dir.join("fixture").is_file());
+        let base = String::from_utf8(load(&root().unwrap()).unwrap()).unwrap();
+        let v = serde_json::from_str::<serde_json::Value>(&base).unwrap()["version"]
+            .as_u64()
+            .unwrap();
+        assert!(v > 1);
+        let previous = base.replacen(
+            &format!("\"version\": {v}"),
+            &format!("\"version\": {}", v - 1),
+            1,
+        );
+        assert_ne!(base, previous);
+        assert!(BUNDLED.set(previous.into_bytes()).is_ok());
+        assert_eq!(u64::from(library::status().version), v - 1);
+        if dir.join("restart").exists() {
+            let restored = library::load().unwrap();
+            assert!(u64::from(restored.version) >= v);
+            assert_eq!(restored.version, library::status().version);
+            println!(
+                "Offline restart loaded {} rules from signed library {}",
+                restored.count, restored.version
+            );
+        } else {
+            let available = library::check().unwrap();
+            assert!(available.updated && u64::from(available.version) >= v);
+            let installed = library::refresh().unwrap();
+            assert_eq!(available.version, installed.version);
+            assert!(installed.updated);
+            assert_eq!(library::status().version, installed.version);
+            assert!(!library::refresh().unwrap().updated);
+            println!(
+                "Updated isolated fixture {} -> {}, repeat check unchanged",
+                v - 1,
+                installed.version
+            );
+        }
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "batteryhub-upgrade-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("fixture"), []).unwrap();
+    for restart in [false, true] {
+        if restart {
+            fs::write(dir.join("restart"), []).unwrap()
+        }
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "library_files::published_upgrade_and_restart",
+                "--nocapture",
+            ])
+            .env(PHASE, &dir)
+            .env("LOCALAPPDATA", &dir)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        println!("{out}");
+        assert!(
+            child.status.success() && out.contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
