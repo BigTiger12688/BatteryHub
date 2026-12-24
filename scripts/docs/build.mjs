@@ -6,6 +6,7 @@ import Slugger from "github-slugger"
 import { canonical, entrySummary, metadata, preview, route, sitemap } from "./seo.mjs"
 import { checkDownloads } from "./check-downloads.mjs"
 import { writeDrafts } from "./share.mjs"
+import { buildSponsor } from "./sponsor/build.mjs"
 
 const repo = "https://github.com/BigTiger12688/BatteryHub"
 const base = "https://bigtiger12688.github.io/BatteryHub/"
@@ -312,5 +313,8 @@ write("page-hashes.json", JSON.stringify(fingerprints))
 // Plain-text equivalent for consumers that cannot process the multilingual XML.
 write("sitemap.txt", Object.keys(fingerprints).join("\n")+"\n")
 for (const name of assets) write(name, fs.readFileSync(name))
+// The desktop window and GitHub Pages share the same self-contained page.
+buildSponsor(new URL("../../target/docs-site/sponsor/", import.meta.url))
+for (const file of ["batteryhub.svg", "bigtiger.webp"]) write(file, fs.readFileSync("frontend/public/" + file))
 for (const name of ["style.css","sitemap.css","language.js","download.js","share.js"]) write(name, fs.readFileSync("scripts/docs/"+name))
 console.log("Built",docs.size,"localized pages and",pages.length,"automatic language entry points")

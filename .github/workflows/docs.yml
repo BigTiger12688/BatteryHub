@@ -8,6 +8,8 @@ on:
       - 'src/**/README*.md'
       - 'skills/batteryhub/SKILL*.md'
       - 'scripts/docs/**'
+      - 'frontend/public/batteryhub.svg'
+      - 'frontend/public/bigtiger.webp'
       - 'icons/128x128.png'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

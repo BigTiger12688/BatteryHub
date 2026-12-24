@@ -1,0 +1,382 @@
+:root {
+  color-scheme: light;
+  --canvas: #f6f8fd;
+  --ink: #161c2c;
+  --muted: #58657c;
+  --secondary: #68748a;
+  --surface: #fff;
+  --soft: #f0f3f9;
+  --rule: #dfe5f0;
+  --outline: #e1e6ef;
+  --accent: #245cfa;
+  --selected: #eef4ff;
+  --meter: #7888a3;
+  --halo: #ccddff;
+  --error: #bd283e;
+  --shadow: 0 24px 65px -20px #243e7a22, 0 4px 12px #22355806;
+  font: 16px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: var(--canvas);
+  color: var(--ink);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #10131b;
+  --ink: #f4f7fe;
+  --muted: #b2bfd5;
+  --secondary: #a2aec4;
+  --surface: #1b202d;
+  --soft: #121722;
+  --rule: #313949;
+  --outline: #384256;
+  --accent: #82acff;
+  --selected: #21365d;
+  --meter: #99a9c6;
+  --halo: #21396e;
+  --error: #ff8b9e;
+  --shadow: 0 24px 65px -18px #0007;
+}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+.symbols, .sun, [data-theme="dark"] .moon {display: none}
+[data-theme="dark"] .sun {display: block}
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse 62% 62% at 23% 66%, color-mix(in srgb, var(--halo) 52%, transparent), transparent);
+}
+:where(h1, h2, p, fieldset, legend) {margin: 0; padding: 0; border: 0}
+fieldset {min-width: 0}
+a, button, input {font: inherit; color: inherit; -webkit-tap-highlight-color: transparent}
+button, a, label {cursor: pointer; touch-action: manipulation}
+button {border: 0; padding: 0; background: none}
+a {text-decoration: none}
+a, button {display: inline-flex; align-items: center; justify-content: center; gap: 8px}
+a, button, label > span, .custom {transition: color .18s, background-color .18s, border-color .18s, box-shadow .18s, transform .18s}
+:focus-visible, input[type=radio]:focus-visible + span, .custom:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+button:active, label:active > .option {transform: scale(.978)}
+.icon {width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.9}
+.wrap {width: min(1160px, 88%); margin-inline: auto}
+header, footer {display: flex; align-items: center; justify-content: space-between}
+header {padding-block: 28px}
+.brand {font-size: 23px; font-weight: 700; letter-spacing: -.55px; gap: 10px}
+nav {display: flex; align-items: center; gap: 8px; font-weight: 550; font-size: 15px}
+nav a, nav button, .close {min-width: 40px; min-height: 40px; border-radius: 12px}
+.repo, #language {padding-inline: 10px}
+.repo {margin-right: 16px; position: relative}
+.repo::after {position: absolute; content: ""; right: -12px; width: 1px; height: 18px; background-color: var(--outline)}
+nav button:hover, .repo:hover, .close:hover {background-color: var(--soft); color: var(--accent)}
+main.wrap {
+  flex: 1;
+  width: min(1096px, 88%);
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: clamp(36px, 6vw, 96px);
+  align-items: center;
+  padding-block: 32px 48px;
+}
+.intro {min-width: 0}
+h1 {font-size: clamp(36px, 3.7vw, 50px); line-height: 1.22; letter-spacing: -.025em; font-weight: 700}
+h1 strong {font-weight: inherit; letter-spacing: -.035em}
+h1 span:last-child, :lang(en) h1 span:first-child {color: var(--accent); position: relative; display: inline-block}
+h1 span:empty {display: none}
+h1 span:last-child::after, :lang(en) h1 span:first-child::after {
+  content: "";
+  width: 101%;
+  height: .22em;
+  border-top: .085em solid;
+  position: absolute;
+  left: 0;
+  bottom: -.23em;
+  border-radius: 50%;
+  transform: rotate(-3deg);
+}
+.intro p {font-size: 17px; line-height: 1.95; margin-top: 22px; color: var(--muted); max-width: 28em; text-wrap: balance}
+.intro p:lang(zh) {white-space: pre-line}
+html:lang(en) h1 span:first-child::after {bottom: -.29em}
+.art {position: relative; isolation: isolate; margin: 42px auto 0; width: 96%}
+.art::before {
+  content: ""; position: absolute; inset: 20% 0 -18%; z-index: -1;
+  background: radial-gradient(ellipse 50% 50%, var(--halo), transparent);
+}
+.art img {
+  width: 100%; display: block; height: auto;
+  filter: drop-shadow(0 18px 17px rgb(32 65 164 / 13%)) drop-shadow(0 3px 3px rgb(43 67 128 / 6%));
+}
+.emblem {position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none}
+#support, dialog {
+  width: 100%; padding: 32px; background: var(--surface); border-radius: 28px;
+  box-shadow: var(--shadow); border: 1px solid color-mix(in srgb, var(--rule) 74%, transparent);
+  color: var(--ink);
+}
+.sr, input[type=radio] {
+  position: absolute; width: 1px; height: 1px;
+  clip-path: inset(50%); overflow: hidden; white-space: nowrap; margin: 0;
+}
+label {position: relative; min-width: 0}
+.regions, .presets, .wallets {display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px}
+.regions {padding: 5px; gap: 4px; background: var(--soft); border-radius: 15px}
+.regions label > span {
+  height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--muted); font-size: 15px; font-weight: 600; border-radius: 11px;
+}
+.regions small {font-size: 12px; font-weight: 600; opacity: .87}
+.regions input:checked + span {
+  color: var(--accent); background: var(--surface);
+  box-shadow: 0 2px 5px rgb(32 48 76 / 9%), 0 1px 1px rgb(32 48 76 / 4%);
+}
+.regions label:hover > span {color: var(--accent)}
+.amounts, .methods {margin-top: 26px}
+legend {font-size: 16px; font-weight: 650; margin-bottom: 13px}
+.option, .custom {
+  border-radius: 14px; display: flex; align-items: center; border: 1px solid var(--outline);
+}
+input:checked + .option {
+  border-color: var(--accent); background-color: var(--selected); box-shadow: inset 0 0 0 .6px var(--accent);
+}
+@media (hover: hover) {
+  label:hover .option, .custom:hover {border-color: var(--accent)}
+  .presets label:hover .option {transform: translateY(-2px)}
+}
+.presets .option {height: 86px; flex-direction: column; justify-content: center; gap: 9px; font-size: 22px; line-height: 1.2}
+.presets b {font-weight: 650; letter-spacing: -.035em}
+.presets input:checked + .option {color: var(--accent)}
+.battery {
+  width: 26px; height: 15px; padding: 2px; border: 1.6px solid currentColor; border-radius: 4px;
+  position: relative; color: var(--meter); margin-right: 3px;
+}
+.battery::after {
+  content: ""; width: 2px; height: 45%; background: currentColor; border-radius: 0 3px 3px 0;
+  position: absolute; top: 28%; right: -4.5px;
+}
+.battery i {display: block; height: 100%; background: currentColor; border-radius: 1.5px}
+input:checked + span .battery {color: var(--accent)}
+input:checked + span .battery i {animation: charge .42s ease-out; transform-origin: left}
+@keyframes charge {from {transform: scaleX(.05)}}
+.custom {margin-top: 12px; padding-inline: 17px; height: 52px; gap: 12px; cursor: text; font-weight: 600; font-size: 18px}
+.custom input {border: 0; padding: 0; outline: 0; width: 100%; height: 100%; background: none; color: var(--ink); font-size: 16px}
+.custom input::placeholder {color: var(--secondary); font-size: 15px; font-weight: 400; opacity: 1}
+#currency {font-size: 13px; color: var(--secondary)}
+.custom:has(input[aria-invalid="true"]) {border-color: var(--error); outline-color: var(--error)}
+#amount-error:not(:empty) {color: var(--error); font-size: 13px; margin-top: 8px}
+.wallets .option {height: 60px; padding: 0 16px; gap: 10px; font-size: 16px; font-weight: 600}
+.wallets .option span {white-space: nowrap}
+.wallets svg, h2 svg {width: 28px; height: 28px}
+.wallets .option::after {
+  content: ""; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%;
+  border: 1.5px solid var(--meter); margin-left: auto;
+}
+.wallets input:checked + .option::after {border: 5px solid var(--accent); background: var(--surface)}
+.coffee {min-height: 354px; display: flex; flex-direction: column; justify-content: center; align-items: center; padding-top: 24px; text-align: center}
+.cup {width: 90px; height: 90px; margin-bottom: 23px; filter: drop-shadow(0 9px 18px #3092e128)}
+.coffee h2 {font-size: 25px; letter-spacing: -.03em}
+.coffee p {font-size: 16px; max-width: 24em; margin-top: 13px; line-height: 1.75; color: var(--muted); text-wrap: balance}
+.goal {
+  width: 100%; margin-top: 25px; padding: 14px 16px; gap: 7px; font-size: 14px;
+  background: var(--soft); border-radius: 13px; flex-wrap: wrap; color: var(--muted);
+}
+.goal strong {color: var(--ink); font-size: 16px}
+.goal .icon {width: 17px; height: 17px}
+.goal .icon, .progress-link {color: var(--accent)}
+.progress-link {margin-left: auto; font-weight: 600}
+.goal:hover {background: var(--selected)}
+.primary {
+  width: 100%; min-height: 56px; border-radius: 15px;
+  background: linear-gradient(110deg,#316aff,#2454ef); color: #fff; box-shadow: 0 7px 16px -6px #2558fa69;
+  font-weight: 650; font-size: 18px; gap: 10px; margin-top: 30px;
+}
+.primary:hover {box-shadow: 0 10px 20px -6px #2558fa8a; filter: brightness(1.04)}
+.primary .icon {width: 21px; height: 21px}
+.note {display: flex; align-items: center; justify-content: center; margin-top: 17px; gap: 6px; font-size: 13px; color: var(--secondary); text-align: center}
+.note .icon {width: 16px; height: 16px; flex: none}
+footer {border-top: 1px solid var(--rule); color: var(--muted); font-size: 14px; padding-block: 23px 30px}
+footer b {color: var(--ink); font-size: 15px}
+footer a {min-height: 36px}
+footer a:hover, footer a:hover b {color: var(--accent)}
+footer img {border-radius: 50%}
+.star .icon {width: 17px; height: 17px}
+.star:hover .icon:first-child {fill: #ffc949; color: #eaab15}
+.star .icon:last-child {width: 15px; height: 15px; margin-left: -3px}
+dialog {max-width: min(400px, 92%); text-align: center; padding: 32px 24px 22px; max-height: 94dvh; overscroll-behavior: contain}
+dialog[open] {animation: present .22s ease-out}
+@keyframes present {from {opacity: 0; transform: translateY(8px)}}
+dialog::backdrop {background: #09112b63; backdrop-filter: blur(6px)}
+body:has(dialog[open]) {overflow: hidden}
+.close {position: absolute; top: 14px; right: 14px; color: var(--muted)}
+h2 {display: flex; justify-content: center; align-items: center; font-size: 20px; gap: 10px}
+#total {font-weight: 700; font-size: 38px; letter-spacing: -.04em; margin: 10px 0; font-variant-numeric: tabular-nums}
+.code-box {margin: 8px auto 14px; padding: 12px; width: fit-content; max-width: 100%; background: white; border: 1px solid var(--outline); border-radius: 15px}
+#code {display: block; width: 236px; max-width: 100%; max-height: max(204px, 36dvh); object-fit: contain}
+.code-viewport.poster {
+  position: relative; overflow: hidden; width: clamp(190px, 34dvh, 233px);
+  max-width: 100%; aspect-ratio: 1;
+}
+.code-viewport.poster #code {position: absolute; max-width: none; max-height: none; height: auto}
+#instructions {font-size: 15px; color: var(--muted); white-space: pre-line; line-height: 1.7; text-wrap: pretty}
+.qr-tools {display: flex; margin-top: 14px; gap: 8px; flex-wrap: wrap}
+.qr-tools > *, #alternate {
+  flex: 1 1 auto; min-height: 44px; border-radius: 12px; font-size: 14px; gap: 6px;
+  background: var(--selected); color: var(--accent); font-weight: 600;
+}
+.qr-tools .icon {width: 16px; height: 16px}
+#alternate {margin-top: 16px; width: 100%}
+#mobile-tip {font-size: 13px; color: var(--muted); margin: 12px 3px 0; line-height: 1.65; text-wrap: balance}
+@media (min-width: 901px) and (pointer: fine) {#mobile-tip {display: none}}
+.back {margin-top: 18px; width: 100%; height: 46px; background: var(--soft); color: var(--muted); font-weight: 600; border-radius: 13px}
+.back:hover, .qr-tools > :hover, #alternate:hover {color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent)}
+#alternate:not([hidden]) + .back {margin-top: 10px}
+@media (max-height: 690px) {
+  dialog[open] {padding-block: 17px 14px}
+  dialog #total {margin-block: 4px; font-size: 30px; line-height: 1.2}
+  dialog .code-box {padding: 10px; margin: 4px auto 8px}
+  dialog .qr-tools, dialog .back, dialog #mobile-tip {margin-top: 8px}
+  dialog #mobile-tip {font-size: 12px; line-height: 1.45}
+  dialog #instructions {line-height: 1.45}
+  dialog .close {top: 11px; right: 8px}
+}
+@media (max-width: 1120px) {
+  .wrap, main.wrap {width: 92%}
+  main.wrap {grid-template-columns: 1fr minmax(413px, 1fr); gap: 34px}
+  #support {padding: 25px}
+  h1 {font-size: 3.9vw}
+  .intro p {font-size: 16px}
+  .wallets .option {padding-inline: 13px; gap: 8px}
+}
+@media (min-width: 901px) and (max-height: 800px) {
+  .coffee {min-height: 344px}
+  header {padding-block: 18px}
+  main.wrap {padding-block: 14px 20px}
+  footer {padding-block: 14px 16px}
+  .art {margin-top: 25px; max-width: 445px}
+  .amounts, .methods, .primary {margin-top: 21px}
+  #support {padding-block: 26px}
+}
+@media (min-width: 901px) and (max-height: 750px) {
+  header, footer {padding-block: 12px}
+  main.wrap {padding-block: 10px 14px}
+  .coffee {min-height: 328px; padding-top: 17px}
+}
+@media (max-width: 900px) {
+  .wrap {width: min(92%, 660px)}
+  header {padding-block: 20px}
+  main.wrap {grid-template-columns: 100%; gap: 24px; width: min(92%, 536px); padding-block: 20px 36px; align-content: center}
+  .intro {text-align: center}
+  h1 {font-size: clamp(28px, 7.5vw, 42px)}
+  .intro p {margin: 14px auto 0; font-size: 15px; line-height: 1.7}
+  .art {width: 45%; margin-top: 22px}
+  #support {padding: 25px}
+  footer {padding-block: 18px}
+  .brand {font-size: 21px; gap: 8px}
+  .brand img {width: 34px; height: 34px}
+}
+@media (min-width: 901px) and (max-width: 1210px) {
+  html:lang(en) .wallets .option {font-size: 15px; padding-inline: 12px; gap: 7px}
+}
+@media (min-width: 551px) and (max-width: 900px) and (max-height: 1050px) {
+  .coffee {min-height: 324px}
+  main.wrap {width: min(92%, 585px); padding-block: 12px 24px}
+  .intro {display: grid; grid-template-columns: 1fr 33%; gap: 0 14px; align-items: center; text-align: left}
+  h1 {font-size: min(5.35vw, 35px)}
+  .intro p {font-size: 14px; margin: 12px 0 0}
+  .art {grid-area: 1/2/3/3; width: 100%; margin: 0}
+  .amounts, .methods, .primary {margin-top: 20px}
+  legend {margin-bottom: 10px}
+  .presets .option {height: 76px}
+}
+@media (min-width: 551px) and (max-width: 601px), (max-width: 350px), (max-width: 550px) and (max-height: 829px) {
+  .intro p:lang(zh) {white-space: normal}
+}
+@media (max-width: 550px) {
+  .coffee {min-height: 276px; padding-top: 15px}
+  .coffee h2 {font-size: 21px}
+  .coffee p {font-size: 14px; margin-top: 9px}
+  .goal {gap: 5px; padding: 12px 10px; margin-top: 17px; font-size: 13px}
+  .goal strong {font-size: 14px}
+  .goal .icon {width: 15px; height: 15px}
+  dialog {padding: 25px 17px 17px; border-radius: 23px}
+  #total {font-size: 32px; margin-block: 8px}
+  #instructions {font-size: 14px}
+  .qr-tools > * {font-size: 13px}
+  .cup {width: 72px; height: 72px; margin-bottom: 15px}
+  #kofi-note {font-size: 11px; gap: 4px; flex-wrap: wrap}
+  header {padding-block: 12px}
+  .brand {font-size: 19px}
+  .brand img {width: 32px; height: 32px}
+  nav {font-size: 14px; gap: 0}
+  .repo span, .repo::after, footer a:first-child span {display: none}
+  .repo, #language {margin: 0; padding: 0 6px}
+  #language {gap: 5px}
+  nav .icon {width: 18px; height: 18px}
+  main.wrap {padding-block: 16px 26px; gap: 20px}
+  h1 {font-size: clamp(25px, 7.7vw, 38px)}
+  .intro p {max-width: 26em; font-size: 14px}
+  .art {margin-top: 16px; width: min(48%, 184px)}
+  #support {padding: 18px; border-radius: 23px}
+  .regions {padding: 4px}
+  .regions label > span {font-size: 14px; gap: 6px; height: 39px}
+  .regions small {font-size: 11px}
+  .amounts, .methods, .primary {margin-top: 18px}
+  .presets, .wallets {gap: 8px}
+  legend {margin-bottom: 10px; font-size: 15px}
+  .presets .option {font-size: 19px; height: 70px; gap: 7px}
+  .custom {margin-top: 9px; height: 46px; padding-inline: 13px; gap: 9px}
+  .wallets .option {height: 50px; font-size: 14px; padding-inline: 10px; gap: 6px}
+  .wallets svg {width: 24px; height: 24px}
+  .primary {min-height: 50px; font-size: 17px}
+  .note {font-size: 12px; margin-top: 13px}
+  footer {font-size: 13px}
+}
+@media (max-width: 420px) {
+  :lang(en) .regions label > span {gap: 4px; font-size: 13px}
+  :lang(en) .wallets .option::after {display: none}
+  :lang(en) .wallets .option {justify-content: center}
+}
+@media (max-width: 364px) {
+  .goal .icon:first-child {display: none}
+  .goal {font-size: 12px}
+  #language svg, .wallets .option::after {display: none}
+  .regions small {font-size: 10px}
+  .regions label > span {gap: 4px; font-size: 13px}
+  .wallets .option {justify-content: center; padding-inline: 2px; font-size: 13px}
+  .intro p {font-size: 13px}
+  #support {padding: 14px}
+  .star .icon:last-child {display: none}
+}
+@media (max-width: 550px) and (max-height: 910px) {
+  header {padding-block: 9px}
+  main.wrap {padding-block: 10px 16px; gap: 16px}
+  .art {width: min(43%, 166px); margin-top: 12px}
+  footer {padding-block: 11px}
+}
+@media (max-width: 550px) and (max-height: 829px) {
+  main.wrap {padding-block: 6px 18px; gap: 14px}
+  .intro {display: grid; grid-template-columns: 1fr 30%; align-items: center; gap: 10px 12px}
+  h1 {grid-column: 1 / -1}
+  .intro p {text-align: left; font-size: 13px; line-height: 1.6; margin: 0; text-wrap: pretty}
+  .art {width: 100%; margin: 0}
+  .amounts, .methods, .primary {margin-top: 15px}
+  #support {padding-block: 15px}
+  .note {margin-top: 10px}
+}
+@media (max-width: 550px) and (max-height: 630px) {
+  .intro p {display: none}
+  .intro {display: block}
+  .art {width: 88px; margin: 9px auto 0}
+  .cup {width: 52px; height: 52px; margin-bottom: 8px}
+  .coffee {min-height: 0}
+  .goal {margin-top: 10px; padding-block: 8px}
+  .wallets .option {height: 44px}
+  .custom {height: 42px}
+  legend {margin-bottom: 6px}
+  .amounts, .methods, .primary {margin-top: 12px}
+  .presets .option {height: 60px}
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {animation: none !important; transition: none !important}
+}
