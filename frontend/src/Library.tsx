@@ -89,7 +89,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
           <ArrowLeft size={15} />
           {t("设备库")}
         </Button>
-        <Profiles demo={demo} importFirst={importing} onRuleSaved={(rule)=>{
+        <Profiles demo={demo} importFirst={importing} onCancelImport={() => setImporting(false)} onRuleSaved={(rule)=>{
           setImporting(false)
           setEditing(undefined)
           search(rule)

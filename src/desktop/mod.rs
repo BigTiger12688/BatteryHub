@@ -912,6 +912,10 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         }
         return platform::elevation::relaunch(tray, launch_history);
     }
+    // Claim only in the actual desktop process, never in its UAC launcher.
+    let Some(_instance) = platform::claim_desktop(demo, tray, launch_history)? else {
+        return Ok(());
+    };
     let m = Monitor::open(demo);
     let locale = language(&m.settings);
     if !demo {

@@ -441,6 +441,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
 
 export function Details({
   capture,
+  captureBusy,
   snap,
   d,
   close,
@@ -450,6 +451,7 @@ export function Details({
   d: Device
   close: () => void
   capture?: () => void
+  captureBusy?: boolean
   history: () => void
 }) {
   const [showStudy,study]=useState(false)
@@ -505,7 +507,7 @@ export function Details({
             <Modal.Body>
               <div className="flex flex-col gap-4 text-sm py-1">
                 <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
-                {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" onPress={capture}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
+                {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={capture}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
                 {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
                 {d.batteries?.length || d.detail || d.health != null ? (
                   <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">

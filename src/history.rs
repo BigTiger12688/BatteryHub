@@ -33,6 +33,9 @@ struct Series {
     // feed an older cell's chart back into a new cell's short term baseline.
     #[serde(default)]
     model_start: i64,
+    // The chart outlives the model. Never reuse an old unit's last point.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaiting_sample: bool,
     #[serde(default)]
     unresolved_curve: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,10 +237,12 @@ impl History {
         }
         #[derive(Serialize)]
         struct Chart<'a> {
+            model_start: i64,
             samples: &'a VecDeque<Point>,
             sessions: &'a VecDeque<Session>,
             capacity: &'a VecDeque<Capacity>,
             interrupted: bool,
+            awaiting_sample: bool,
         }
         #[derive(Serialize)]
         struct Model<'a> {
@@ -254,10 +259,12 @@ impl History {
                 chart.insert(
                     key.clone(),
                     Chart {
+                        model_start: s.model_start,
                         samples: &s.samples,
                         sessions: &s.sessions,
                         capacity: &s.capacity,
                         interrupted: s.interrupted,
+                        awaiting_sample: s.awaiting_sample,
                     },
                 );
             }
@@ -279,6 +286,9 @@ impl History {
     pub(crate) fn restore_models(&mut self, models: Self) {
         for (key, data) in models.series {
             let s = self.series.entry(key).or_default();
+            if data.model_start < s.model_start {
+                continue;
+            }
             s.model_start = data.model_start;
             s.unresolved_curve = data.unresolved_curve;
             s.trend = data.trend;
@@ -288,7 +298,8 @@ impl History {
     }
 
     pub(crate) fn last_sample(&self, key: &str) -> Option<Point> {
-        self.series.get(key)?.samples.back().copied()
+        let s = self.series.get(key)?;
+        s.samples.back().copied().filter(|_| !s.awaiting_sample)
     }
 
     /// Returns true when a new sample or charge boundary should be saved.
@@ -329,6 +340,15 @@ impl History {
         let habit_changed = if series.unresolved_curve {
             false
         } else if device.batteries.is_empty() {
+            // If a model file is missing, never rebuild a reset model by
+            // replaying the previous unit's chart or disputed intervals.
+            if (series.model_start > 0 || series.awaiting_sample)
+                && series.trend.is_none()
+                && series.habits.is_none()
+            {
+                series.trend = Some(Default::default());
+                series.habits = Some(Default::default());
+            }
             if series.trend.as_ref().is_some_and(trend::Trend::is_ordinal) {
                 series.trend = Some(Default::default());
                 series.habits = Some(Default::default());
@@ -365,8 +385,13 @@ impl History {
                 device,
                 series
                     .last_observed
-                    .or_else(|| series.samples.back().copied()),
-                series.sessions.back().copied(),
+                    .or_else(|| series.samples.back().copied())
+                    .filter(|p| !series.awaiting_sample && p.time >= series.model_start),
+                series
+                    .sessions
+                    .back()
+                    .copied()
+                    .filter(|s| !series.awaiting_sample && s.start >= series.model_start),
                 now,
             );
         series.last_observed = Some(Point {
@@ -405,12 +430,14 @@ impl History {
         }
         let due = series.samples.back().is_none_or(|last| {
             let elapsed = now - last.time;
-            elapsed >= 1800
+            (series.awaiting_sample && elapsed > 0)
+                || elapsed >= 1800
                 || (!device.charging && elapsed >= 600 && last.percent - device.percent >= 3)
                 || (!device.charging && elapsed >= 60 && device.percent - last.percent >= 5)
                 || (elapsed >= 60 && (series.interrupted || last.charging != device.charging))
         });
         if due {
+            series.awaiting_sample = false;
             series.samples.push_back(Point {
                 time: now,
                 percent: device.percent,

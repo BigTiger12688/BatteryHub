@@ -323,6 +323,7 @@ function Result({ r, simulated, charging, kind }: { kind: string; r: Reading; si
 type ProfileProps = {
   demo?: boolean
   importFirst?: boolean
+  onCancelImport?: () => void
   onRuleSaved?: (id:string) => void
   onBuild?: () => void
   initialId?: string
@@ -332,7 +333,7 @@ type ProfileProps = {
 export function Profiles(props: ProfileProps = {}) {
   return <Wizard key={String(props.demo)} {...props} />
 }
-function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, initialProfile, initialPacket, onBuild }: ProfileProps) {
+function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved, initialId, initialProfile, initialPacket, onBuild }: ProfileProps) {
   // The lab supplies a typed fixture. Pasted and file imports go through Rust first.
   const input = initialProfile as Profile | undefined
   const presetKey = input && !hasQuery(input) && !input.source.reports?.length && templateOf(input.source)
@@ -361,6 +362,16 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
   const [review, setReview] = useState<{ op: "test" | "enable"; profile: Profile }>()
   const [nativeRule, setNativeRule] = useState<NativeRule>()
   const [importing, setImporting] = useState(importFirst)
+  // The initial dialog belongs to the library. Later imports belong to
+  // the current draft, so cancelling them should leave that draft intact.
+  const [initialImport, setInitialImport] = useState(importFirst)
+  function dismissImport() {
+    if (busy) return
+    setError("")
+    setImporting(false)
+    if (initialImport) onCancelImport?.()
+    setInitialImport(false)
+  }
   const [raw, setRaw] = useState("")
   const file = useRef<HTMLInputElement>(null)
   const wizard = useRef<HTMLElement>(null)
@@ -408,7 +419,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
     pause: t("确认暂停"),
   }
   useEffect(() => {
-    if (locked) return
+    if (locked || initialImport) return
     let mounted = true
     setBusy(true)
     Promise.allSettled([api<RecordRow[]>("list"), api<Candidate[]>("candidates", libraryRule ? {rule:libraryRule} : {})])
@@ -449,7 +460,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
     return () => {
       mounted = false
     }
-  }, [locked, libraryRule])
+  }, [locked, libraryRule, initialImport])
 
   function reset() {
     setError("")
@@ -483,6 +494,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
   function load(p?: Profile, id = "", sample = false) {
     reset()
     setDirty(!id)
+    setInitialImport(false)
     setDraft(fields(p))
     setReport(p?.source)
     setBinding(id)
@@ -1414,15 +1426,10 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
           </div>
         )}
       </Card>
-      {nativeRule && <RuleDialog advanced={p=>{setNativeRule(undefined);setRaw("");load(p)}} rule={nativeRule} close={()=>{setNativeRule(undefined);setImporting(true)}} done={()=>{setNativeRule(undefined); setRaw(""); if(onRuleSaved) onRuleSaved(nativeRule.id); else setNote(t("设备库")+" · "+nativeRule.id)}}/>}
+      {nativeRule && <RuleDialog advanced={p=>{setNativeRule(undefined);setRaw("");load(p)}} rule={nativeRule} close={()=>{setNativeRule(undefined);setImporting(true)}} done={()=>{setNativeRule(undefined); setInitialImport(false); setRaw(""); if(onRuleSaved) onRuleSaved(nativeRule.id); else setNote(t("设备库")+" · "+nativeRule.id)}}/>}
       <Modal.Backdrop
         isOpen={importing}
-        onOpenChange={(v) => {
-          if (!busy) {
-            setImporting(v)
-            setError("")
-          }
-        }}
+        onOpenChange={v => { if (!v) dismissImport() }}
       >
         <Modal.Container>
           <Modal.Dialog className="sm:max-w-[500px]" dir="auto">
@@ -1490,10 +1497,7 @@ function Wizard({ demo = false, importFirst = false, onRuleSaved, initialId, ini
               <Button
                 variant="tertiary"
                 isDisabled={busy}
-                onPress={() => {
-                  setError("")
-                  setImporting(false)
-                }}
+                onPress={dismissImport}
               >
                 {t("取消")}
               </Button>

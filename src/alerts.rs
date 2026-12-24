@@ -129,7 +129,7 @@ impl Severity {
 struct State {
     previous: Option<i32>,
     severity: Severity,
-    full: bool,
+    full_at: Option<i32>,
     limit: bool,
 }
 
@@ -272,13 +272,18 @@ impl State {
             if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
                 // the top bar or 100%. Stay quiet on startup and reconnection.
-                let notify = full && !self.full && previous.is_some();
-                self.full = true;
+                let notify = full && self.full_at.is_none() && previous.is_some();
+                self.full_at = Some(level);
                 return notify.then_some(if charged {
                     Alert::Full
                 } else {
                     Alert::LikelyFull
                 });
+            }
+            // A device can discharge while disconnected and reconnect already
+            // charging. Require an observed drop beyond top-off jitter.
+            if self.full_at.is_some_and(|at| level < at - 5) {
+                self.full_at = None;
             }
             if limit_enabled {
                 if level < charge_limit - 5 {
@@ -295,7 +300,7 @@ impl State {
             return None;
         }
 
-        self.full = false;
+        self.full_at = None;
         self.limit = false;
         let severity = Severity::measured(&device.level, level, levels, device.low_signal);
         if !low_enabled
@@ -615,6 +620,24 @@ mod tests {
             d.level = level.into();
             assert!(!fully_charged(&d));
         }
+    }
+
+    #[test]
+    fn reconnecting_mid_charge_rearms_completion_but_a_top_off_does_not() {
+        let mut alerts = Alerts::default();
+        let mut poll = |p, full: bool| {
+            let mut d = reading(p, !full);
+            d.full = full;
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
+        };
+        assert_eq!(poll(92, true), None);
+        assert_eq!(poll(-1, false), None);
+        assert_eq!(poll(91, false), None);
+        assert_eq!(poll(92, true), None);
+        assert_eq!(poll(-1, false), None);
+        assert_eq!(poll(35, false), None);
+        assert_eq!(poll(92, true), Some(Alert::Full));
+        assert_eq!(poll(92, true), None);
     }
 
     #[test]

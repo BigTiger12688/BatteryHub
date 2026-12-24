@@ -1,6 +1,7 @@
 //! Windows process activation, user-scoped startup and external links.
 use super::*;
 use std::{
+    os::windows::io::{FromRawHandle, OwnedHandle},
     path::Path,
     ptr::{null, null_mut},
 };
@@ -294,6 +295,59 @@ pub fn quit(demo: bool) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+// FindWindow alone races simultaneous launches: WebView2 initialization can
+// take seconds, during which no controller exists. Hold a session-local
+// object for the full desktop lifetime, independently of the window.
+fn claim(name: &str) -> io::Result<Option<OwnedHandle>> {
+    let name = wide(name);
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    // SAFETY: the name is a NUL-terminated string. Each successful call
+    // returns one handle for us to close. We never take mutex ownership.
+    let (handle, error) = unsafe {
+        let h = CreateMutexW(null(), 0, name.as_ptr());
+        (h, GetLastError())
+    };
+    if handle.is_null() {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    let guard = unsafe { OwnedHandle::from_raw_handle(handle) };
+    Ok((error != ERROR_ALREADY_EXISTS).then_some(guard))
+}
+
+pub(super) fn claim_desktop(
+    demo: bool,
+    tray: bool,
+    history: bool,
+) -> io::Result<Option<OwnedHandle>> {
+    let name = format!("Local\\{}.Desktop", class(demo));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(guard) = claim(&name)? {
+            return Ok(Some(guard));
+        }
+        if tray || active(demo, false, history) {
+            return Ok(None);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "BatteryHub is still starting",
+            ));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn cold_starts_are_exclusive_before_webview_creation() {
+    let name = format!("Local\\BatteryHub.QA.{}", std::process::id());
+    let first = claim(&name).unwrap().unwrap();
+    assert!(claim(&name).unwrap().is_none());
+    assert!(claim(&name).unwrap().is_none());
+    drop(first);
+    assert!(claim(&name).unwrap().is_some());
 }
 
 pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {

@@ -45,7 +45,11 @@ function timer(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":")
 }
 type Target = { key: string; title: string }
-export function CapturePage({ preference, demo }: { preference: { product?: string }; demo: boolean }) {
+export function CapturePage({ preference, demo, onLocked }: {
+  preference: { product?: string }
+  demo: boolean
+  onLocked?: (key: string) => void
+}) {
   const [driver, setDriver] = useState("")
   const [check, again] = useState(0)
   const [targets, update] = useState<Target[]>([])
@@ -54,8 +58,13 @@ export function CapturePage({ preference, demo }: { preference: { product?: stri
   const [loading, load] = useState(false)
   const [error, tell] = useState("")
   const scanId = useRef(0)
+  // Keep the requested identity even when the scan fails or the receiver
+  // disappears. Repeated scans must not fall back to the first listed device.
+  const intended = useRef<{ product?: string; key?: string }>({})
   async function scan(preferred?: string) {
     if (busy || demo) return
+    if (preferred) intended.current = { product: preferred }
+    const target = intended.current
     const scan = ++scanId.current
     load(true)
     tell("")
@@ -64,23 +73,34 @@ export function CapturePage({ preference, demo }: { preference: { product?: stri
       if (scan !== scanId.current) return
       update(list)
       // Never switch the send target to an unrelated device after a disconnect.
-      const match = preferred
-        ? list.find((x) => x.key.startsWith(preferred + "-"))
-        : key
-          ? list.find((x) => x.key === key)
+      const match = target.product
+        ? list.find((x) => x.key.startsWith(target.product + "-"))
+        : target.key
+          ? list.find((x) => x.key === target.key)
           : list[0]
+      if (match) intended.current = { key: match.key }
       choose(match?.key ?? "")
-      if (!match && (preferred || key)) tell(t("未找到设备"))
+      if (!match && (target.product || target.key)) tell(t("未找到设备"))
     } catch (e) {
-      if (scan === scanId.current) tell(localizeMessage(e))
+      if (scan === scanId.current) {
+        // Never expose stale send channels after a failed discovery.
+        update([])
+        tell(localizeMessage(e))
+      }
     } finally {
       if (scan === scanId.current) load(false)
     }
   }
-  useEffect(() => {
-    void scan(preference.product)
-  }, [preference, demo])
   const device = targets.find((x) => x.key === key)
+  useEffect(() => { onLocked?.(busy ? key : "") }, [busy, key, onLocked])
+  const applied = useRef<typeof preference | null>(null)
+  useEffect(() => {
+    if (demo || busy || applied.current === preference) return
+    applied.current = preference
+    // Returning to this same receiver must preserve the trace and input.
+    if (!loading && preference.product && device?.key.startsWith(preference.product + "-")) return
+    void scan(preference.product)
+  }, [preference, demo, busy])
   return (
     <div className="bh-stack usb-page">
       {!demo && (
@@ -99,6 +119,7 @@ export function CapturePage({ preference, demo }: { preference: { product?: stri
                 value={key}
                 options={targets.map((x) => [x.key, x.title])}
                 change={(v) => {
+                  intended.current = { key: v }
                   choose(v)
                   tell("")
                 }}

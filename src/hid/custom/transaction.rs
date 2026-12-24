@@ -135,7 +135,7 @@ impl Layout {
         self.query.as_ref().map(|q| q.timeout_ms.into())
     }
 
-    pub(super) fn shared_input(&self) -> Option<&'static profile_policy::SharedInput> {
+    pub(super) fn shared_shape(&self) -> Option<&'static profile_policy::SharedInput> {
         if self.library_rule.is_some() {
             return None;
         }
@@ -159,12 +159,20 @@ impl Layout {
             && q.parameters.is_empty()
             && q.checksum.is_none()
             && q.mode == SendMode::Output
-            && (q.bytes == driver.output
-                || crate::hid::engine::report_by_id(
-                    &crate::hid::engine::key(driver.product),
-                    &driver.template,
-                )
-                .is_some_and(|t| t.request == q.bytes)))
+            && q.bytes.len() == driver.output.len()
+            && q.bytes.first() == driver.output.first())
+        .then_some(driver)
+    }
+
+    pub(super) fn shared_input(&self) -> Option<&'static profile_policy::SharedInput> {
+        let driver = self.shared_shape()?;
+        let q = self.query.as_ref()?;
+        (q.bytes == driver.output
+            || crate::hid::engine::report_by_id(
+                &crate::hid::engine::key(driver.product),
+                &driver.template,
+            )
+            .is_some_and(|t| t.request == q.bytes))
         .then_some(driver)
     }
 

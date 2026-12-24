@@ -210,10 +210,13 @@ pub fn installer(app: &AppHandle, version: &str, install: bool) -> Result<Value,
 
 // Each real desktop process checks both products once. The two persistent
 // preferences only control subsequent checks while it remains open.
-fn scheduled(c: &Checks, s: &Settings, startup: bool, now: i64) -> (bool, bool) {
+fn scheduled(c: &Checks, s: &Settings, startup_pending: &mut bool, now: i64) -> (bool, bool) {
     if c.busy {
         return (false, false);
     }
+    // Consume the first available tick even when the Store owns software
+    // updates. Waiting for both products would poll the library every 8 s.
+    let startup = std::mem::take(startup_pending);
     (
         !cfg!(feature = "ms-store")
             && (startup
@@ -227,12 +230,13 @@ fn scheduled(c: &Checks, s: &Settings, startup: bool, now: i64) -> (bool, bool) 
 pub fn schedule(app: AppHandle) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
-        let mut startup = true;
+        let mut startup_pending = true;
         while !rt.stopped.load(Ordering::Acquire) {
             let s = rt.guard().settings.clone();
+            let startup = startup_pending;
             let (software, rules) = {
                 let c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
-                scheduled(&c, &s, startup, Utc::now().timestamp())
+                scheduled(&c, &s, &mut startup_pending, Utc::now().timestamp())
             };
             if software {
                 let _ = run(&app, true, false, true);
@@ -245,9 +249,6 @@ pub fn schedule(app: AppHandle) {
                 if startup || auto {
                     let _ = run(&app, false, apply, true);
                 }
-            }
-            if software && rules {
-                startup = false;
             }
             thread::sleep(Duration::from_secs(8));
         }
@@ -266,7 +267,7 @@ mod tests {
             assert!(s.auto_update && s.auto_library);
             assert_eq!(s.check_hours, 24);
             assert_eq!(
-                scheduled(&Checks::default(), &s, false, 100),
+                scheduled(&Checks::default(), &s, &mut false, 100),
                 (!cfg!(feature = "ms-store"), true)
             );
         }
@@ -287,21 +288,27 @@ mod tests {
                 auto_library: lib,
                 ..Settings::default()
             };
+            let mut pending = true;
+            c.busy = true;
+            assert_eq!(scheduled(&c, &s, &mut pending, 100), (false, false));
+            assert!(pending);
+            c.busy = false;
             assert_eq!(
-                scheduled(&c, &s, true, 101),
+                scheduled(&c, &s, &mut pending, 101),
                 (!cfg!(feature = "ms-store"), true)
             );
-            assert_eq!(scheduled(&c, &s, false, 101), (false, false));
+            assert!(!pending);
+            for tick in 1..=450 {
+                assert_eq!(
+                    scheduled(&c, &s, &mut pending, 101 + 8 * tick),
+                    (false, false)
+                );
+            }
             assert_eq!(
-                scheduled(&c, &s, false, 86500),
+                scheduled(&c, &s, &mut pending, 86500),
                 (app && !cfg!(feature = "ms-store"), lib)
             );
         }
-        c.busy = true;
-        assert_eq!(
-            scheduled(&c, &Settings::default(), true, 101),
-            (false, false)
-        );
     }
     #[test]
     fn check_clock_survives_restart_and_handles_backward_clock() {

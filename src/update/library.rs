@@ -300,6 +300,29 @@ pub fn refresh() -> Result<Status, String> {
     remote(true)
 }
 
+// A new installer may ship before the signed feed catches up. Accept
+// only a no-op in that case. A cached newer generation or a conflict at
+// the signed floor must still fail closed.
+fn already_bundled(
+    manifest: &Manifest,
+    floor: Option<&Manifest>,
+    active: u32,
+    base: u32,
+) -> Result<bool, String> {
+    if manifest.version < base && active == base {
+        manifest.ensure_current(floor, 0)?;
+        return Ok(true);
+    }
+    manifest.ensure_current(floor, active)?;
+    if manifest.version != base {
+        return Ok(false);
+    }
+    manifest
+        .verify(bundled())
+        .map_err(|_| "设备库与同版本内置内容不一致。")?;
+    Ok(true)
+}
+
 fn remote(install: bool) -> Result<Status, String> {
     let key = key().ok_or("此构建未配置设备库验证公钥。")?;
     let Some(Signed { manifest, proof }) = signed_index(key)? else {
@@ -314,16 +337,13 @@ fn remote(install: bool) -> Result<Status, String> {
     let dir = directory();
     let cache = Cache::read(&dir, &key)?;
     let active = status();
-    manifest.ensure_current(cache.floor.as_ref(), active.version)?;
-    if manifest.version == document(bundled())?.version {
-        // The preparation script normalizes CRLF checkouts before signing.
-        // Treat a changed file reusing the bundled version as a conflict, too.
-        let canonical = std::str::from_utf8(bundled())
-            .map_err(|_| "内置设备库编码无效。")?
-            .replace("\r\n", "\n");
-        manifest
-            .verify(canonical.as_bytes())
-            .map_err(|_| "设备库与同版本内置内容不一致。")?;
+    let base = serde_json::from_slice::<Version>(bundled()).map_err(|_| "设备库缺少版本号。")?;
+    if already_bundled(
+        &manifest,
+        cache.floor.as_ref(),
+        active.version,
+        base.version,
+    )? {
         return Ok(active);
     }
     if !install {
@@ -448,10 +468,29 @@ mod tests {
         let signed = signed_index(key).unwrap().unwrap();
         assert_eq!(signed.manifest, expected.unwrap());
         let base = document(bundled()).unwrap();
-        signed.manifest.ensure_current(None, base.version).unwrap();
-        if base.version == signed.manifest.version {
-            signed.manifest.verify(bundled()).unwrap();
-        }
+        assert_eq!(
+            already_bundled(&signed.manifest, None, base.version, base.version).unwrap(),
+            signed.manifest.version <= base.version
+        );
+    }
+
+    #[test]
+    fn newer_bundle_ignores_a_lagging_feed_but_not_conflicts_or_rollbacks() {
+        let v = document(bundled()).unwrap().version;
+        let (key, proof) = fixture(v, bundled());
+        let current = unpack(&proof, &key).unwrap().0;
+        assert!(already_bundled(&current, None, v, v).unwrap());
+        let mut before = current.clone();
+        before.version -= 1;
+        assert!(already_bundled(&before, None, v, v).unwrap());
+        assert!(already_bundled(&before, Some(&before), v, v).unwrap());
+        assert!(already_bundled(&before, Some(&current), v, v).is_err());
+        assert!(already_bundled(&before, None, v + 1, v).is_err());
+        let mut conflict = current.clone();
+        conflict.length += 1;
+        assert!(already_bundled(&conflict, None, v, v).is_err());
+        conflict.version += 1;
+        assert!(!already_bundled(&conflict, None, v, v).unwrap());
     }
 
     fn fixture(v: u32, bytes: &[u8]) -> (VerifyingKey, Vec<u8>) {

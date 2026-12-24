@@ -212,6 +212,27 @@ impl Profile {
         }
     }
 
+    // Never let restoring a factory template make a saved decoder invalid.
+    // Non-factory commands use the existing explicit personal binding. The
+    // factory request keeps the shared transport and stable history key.
+    fn pin_edited_request(&mut self) -> bool {
+        let Source::Input(layout) = &mut self.source else {
+            return false;
+        };
+        let Some(driver) = layout.shared_shape() else {
+            return false;
+        };
+        if layout
+            .query
+            .as_ref()
+            .is_none_or(|q| q.bytes == driver.output)
+        {
+            return false;
+        }
+        layout.library_rule = Some(super::engine::key(driver.product));
+        true
+    }
+
     fn validate(&self) -> Result<()> {
         if !valid_label(&self.name, 64) {
             return Err("名称需为 1 至 64 个字符，不能含控制字符".into());
@@ -615,6 +636,9 @@ fn decode_store(bytes: &[u8]) -> Result<State> {
     let snapshot = super::engine::snapshot();
     for record in &mut records {
         record.profile.match_new_binding(&snapshot);
+        // An older saved request may no longer match the mutable library
+        // template. Keep its original bytes and normal verification boundary.
+        record.profile.pin_edited_request();
     }
     check_records(&records)?;
     Ok(State {
@@ -773,11 +797,15 @@ impl State {
             self.lookup(id)?;
             match action {
                 "personalize" => {
+                    let next = self.lookup(id)?.profile.personalized(data)?;
+                    if records.iter().any(|r| r.id != id && r.profile == next) {
+                        return Err("已存在相同的个人规则".into());
+                    }
                     let slot = records
                         .iter_mut()
                         .find(|r| r.id == id)
                         .ok_or("该设备已删除")?;
-                    slot.profile = slot.profile.personalized(data)?;
+                    slot.profile = next;
                 }
                 "delete" if data["confirm"] == true => records.retain(|r| r.id != id),
                 "toggle" => {
@@ -923,7 +951,12 @@ fn parse_personal(data: &Value, importing: bool) -> Result<Profile> {
     if importing {
         p.match_new_binding(&super::engine::snapshot());
     }
+    // Validate before binding. An arbitrary imported request does not become
+    // trusted just because its report ID and length happen to match.
     p.validate()?;
+    if p.pin_edited_request() {
+        p.validate()?;
+    }
     Ok(p)
 }
 
@@ -1460,7 +1493,13 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
         "importProfile" => {
             let profile = parse_personal(&data, true)?;
             with_state(|s| {
-                let same = s.records.iter().find(|r| r.profile == profile);
+                // Older builds allowed a rename to create an identical disabled
+                // duplicate. Reopening that file must prefer its active record.
+                let same = s
+                    .records
+                    .iter()
+                    .filter(|r| r.profile == profile)
+                    .min_by_key(|r| !r.enabled);
                 let active = s
                     .records
                     .iter()
@@ -1763,6 +1802,30 @@ mod tests {
     }
 
     #[test]
+    fn edited_receiver_binding_is_recovered_only_for_existing_local_records() {
+        let p =
+            parse_profile(&json!({"json":include_str!("../../docs/custom-device.lark-a2.json")}))
+                .unwrap();
+        let mut prior = json!(p);
+        prior["source"]["query"]["bytes"][4] = json!(0x41);
+        assert!(parse_personal(&json!({"profile":prior}), true).is_err());
+        let stored = json!([
+            {"profile":prior,"id":"ab","enabled":false},
+            {"profile":sample(),"id":"cd","enabled":false}
+        ]);
+        let state = decode_store(stored.to_string().as_bytes()).unwrap();
+        assert_eq!(state.records.len(), 2);
+        let edited = &state.records[0];
+        assert!(!edited.enabled);
+        assert_eq!(
+            edited.profile.layout().library_rule.as_deref(),
+            Some("3547:0411")
+        );
+        assert_eq!(json!(edited.profile)["source"]["query"]["bytes"][4], 0x41);
+        assert_eq!(state.records[1].profile, sample());
+    }
+
+    #[test]
     fn importing_a_pre_library_profile_requires_the_same_vendor_collection() {
         let key = "3434:D031";
         let wire = super::super::engine::snapshot()
@@ -1886,6 +1949,26 @@ mod tests {
         assert!(s.replace("delete", &data).unwrap().is_empty());
     }
 
+    #[test]
+    fn rename_cannot_collapse_a_different_personal_rule() {
+        let profile = sample();
+        let mut second = profile.clone();
+        second.name = "Other profile".into();
+        let mut state = State::default();
+        state.records.push(Record {
+            id: "a".into(),
+            enabled: false,
+            profile: profile.clone(),
+        });
+        state.records.push(Record {
+            id: "b".into(),
+            enabled: true,
+            profile: second.clone(),
+        });
+        let edit = json!({"id":"b","name":profile.name,"icon":profile.icon,
+            "intervalSec":profile.interval_sec,"parts":[],"original":second});
+        assert!(state.replace("personalize", &edit).is_err());
+    }
     #[test]
     fn duplicate_bindings_rejected() {
         let a = Record {

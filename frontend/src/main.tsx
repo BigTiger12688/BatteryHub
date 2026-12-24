@@ -128,8 +128,9 @@ function App() {
   const pane = useRef<HTMLDivElement>(null)
   const [request, setRequest] = useState<string>()
   const [usb,pickUsb]=useState<{product?:string}>()
+  const [lockedUsb, lockUsb] = useState("")
   function route(to: string) {
-    if(to==="capture"&&!usb)pickUsb({})
+    if (to === "capture") pickUsb(current => current ?? {})
     if (to === "support") {
       setRequest("")
       return
@@ -293,7 +294,7 @@ function App() {
             )}
           </header>
           {snap.error && <Feedback message={localizeMessage(snap.error)} />}
-          {usb && <div className="usb-host" hidden={page!=="capture"}><CapturePage preference={usb} demo={snap.demo}/></div>}
+          {usb && <div className="usb-host" hidden={page!=="capture"}><CapturePage preference={usb} demo={snap.demo} onLocked={lockUsb}/></div>}
           <motion.div
             key={page + snap.locale}
             initial={{ opacity: 0, y: 5 }}
@@ -329,6 +330,7 @@ function App() {
           key={chosen.key}
           snap={snap}
           d={chosen}
+          captureBusy={!!lockedUsb && !lockedUsb.startsWith(chosen.captureProduct + "-")}
           capture={()=>{route("capture");pickUsb({product:chosen.captureProduct})}}
           close={() => setInspect("")}
           history={() => {

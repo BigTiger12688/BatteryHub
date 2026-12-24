@@ -38,6 +38,13 @@ if ($HostedRunner) {
     $script = $script -replace '(?m)^OutFile .*$', ('OutFile "' + $setup + '"')
     if ($script -match 'Software\\Microsoft|\$LOCALAPPDATA|\$SMPROGRAMS|\$DESKTOP\b|BatteryHub\.Rust\.Monitor' -or
         !$script.Contains("InstallDir `"$profileDir\Programs\BatteryHub`"")) { throw 'Failed to isolate installer' }
+    # Simulate the user's explicit data-deletion choice in this private
+    # uninstaller only. Never run the uninstall UI or touch real app data.
+    if (!$TestLogin) {
+        $remove = @($script -split '\r?\n' | Where-Object { $_ -match 'ExecWait .*--remove-ui' })
+        if ($remove.Count -ne 1) { throw 'Unexpected removal dialog' }
+        $script = $script.Replace($remove[0], '    StrCpy $0 43')
+    }
     $arp = "$scope\Uninstall"
     $run = "$scope\Run"
     $registryRoots += "HKCU:\$arp"
@@ -198,6 +205,7 @@ $data = "$profileDir\BatteryHub-Rust"
 if (Test-Path -LiteralPath $data) { throw 'User data already exists' }
 New-Item -ItemType Directory -Path $data | Out-Null
 $fixtures = @{
+    'communication.json' = '{}'
     'runtime-learning.json' = '{"series":{}}'
     'history.json' = '[{"percent":61}]'
     'settings.json' = '{"language":"zh-CN"}'
@@ -375,11 +383,27 @@ if ($HostedRunner -and $env:GITHUB_REPOSITORY -eq 'BigTiger12688/BatteryHub' -an
     }
 }
 if (!$HostedRunner) {
+    Invoke-SilentPackage $setup
+    Assert-ProfilePreserved
+    $unrelated = Join-Path $data 'exported.json'
+    Set-Content -LiteralPath $unrelated -Value 'export' -NoNewline
+    $removal = Start-Process -FilePath $uninstall -WindowStyle Hidden -PassThru
+    if (!$removal.WaitForExit(90000) -or $removal.ExitCode) { throw 'Explicit data deletion failed' }
+    $deadline = [datetime]::UtcNow.AddSeconds(45)
+    while ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry)) {
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Explicit uninstall incomplete' }
+        Start-Sleep -Milliseconds 150
+    }
+    foreach ($file in $fixtures.Keys) {
+        if (Test-Path -LiteralPath "$data/$file") { throw "Left behind $file after confirmed data deletion" }
+    }
+    if ((Get-Content -LiteralPath $unrelated -Raw) -cne 'export') { throw 'Unrelated data lost' }
+    Remove-Item -LiteralPath $unrelated
+    Write-Output 'Explicit deletion passed, unrelated export preserved'
     foreach ($key in @("$scope\Uninstall", "$scope\Run", $scope)) {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)
     }
     Remove-Item -LiteralPath $setup, "$profileDir/test.nsi"
-    foreach ($file in $fixtures.Keys) { Remove-Item -LiteralPath "$data/$file" }
     Remove-Item -LiteralPath "$profileDir/child.pid", "$profileDir/wizard.pid"
     foreach ($dir in @($menu, $desktop, "$profileDir\Programs", $data, $profileDir)) { [IO.Directory]::Delete($dir) }
 }

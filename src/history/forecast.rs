@@ -92,6 +92,15 @@ impl History {
         changed
     }
 
+    pub(crate) fn replace_device(&mut self, key: &str, now: i64) -> bool {
+        let mut changed = false;
+        for (_, s) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            s.reset_cell(now);
+            changed = true;
+        }
+        changed
+    }
+
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
             series.model_start = series.last_seen().saturating_add(1);
@@ -595,6 +604,7 @@ impl Series {
     fn reset_cell(&mut self, now: i64) {
         self.pause();
         self.model_start = now;
+        self.awaiting_sample = true;
         self.unresolved_curve = false;
         self.cycles = Default::default();
         self.trend = Some(Default::default());

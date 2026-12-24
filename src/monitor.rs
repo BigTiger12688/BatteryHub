@@ -689,9 +689,12 @@ impl Monitor {
         input.retain_mut(|d| {
             // Connection and diagnostics may change independently of the
             // sample. Do not learn, notify or lengthen grace from cached data.
-            if let Some(new) = &mut d.reception
-                && !new.samples.is_empty()
+            if d.reception
+                .as_ref()
+                .is_some_and(|new| !new.samples.is_empty())
                 && let Some(old) = self.devices.iter_mut().find(|o| o.key == d.key)
+                && !crate::hid::distinct_identity(old, d)
+                && let Some(new) = &mut d.reception
                 && old.connected == d.connected
                 && old.asleep == d.asleep
                 && old.library_id == d.library_id
@@ -750,6 +753,9 @@ impl Monitor {
                 crate::energy::forget(Some(&d.key));
                 self.last.remove(&d.key);
                 self.charge.forget(&d.key);
+                self.charge.study.clear(Some(&d.key));
+                self.study_saved = 0;
+                self.dirty |= self.history.replace_device(&d.key, now);
                 self.warned.remove(&d.key);
                 self.alerts.forget(&d.key);
             }
@@ -1342,6 +1348,54 @@ mod tests {
         );
         m.receive_power(vec![before], 103);
         assert_eq!(m.devices[0].percent, 36);
+    }
+
+    #[test]
+    fn silent_replacement_cannot_recover_the_previous_units_chart_after_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-swap-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_micros()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        let now = Utc::now().timestamp() - 60;
+        let before = Device {
+            key: "swap".into(),
+            percent: 82,
+            charging: true,
+            battery_identity: Some("0001:0002:s=a".into()),
+            ..Default::default()
+        };
+        let replacement = Device {
+            key: before.key.clone(),
+            percent: -1,
+            connected: false,
+            radio_silent: true,
+            battery_identity: Some("0001:0002:s=b".into()),
+            ..Default::default()
+        };
+        m.accept(vec![before], now);
+        assert_eq!(m.history.last_sample("swap").unwrap().percent, 82);
+        m.accept(vec![replacement.clone()], now + 1);
+        m.close();
+        fs::write(dir.join("runtime-learning.json"), b"truncated").unwrap();
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        assert_eq!(m.devices[0].percent, -1);
+        assert!(m.history.last_sample("swap").is_none());
+        assert_eq!(m.history.summary(&replacement, now + 2, 1).count, 1);
+        m.accept(
+            vec![Device {
+                percent: 23,
+                connected: true,
+                radio_silent: false,
+                ..replacement
+            }],
+            now + 3,
+        );
+        let next = m.history.last_sample("swap").unwrap();
+        assert_eq!(next.percent, 23);
+        assert!(next.gap);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

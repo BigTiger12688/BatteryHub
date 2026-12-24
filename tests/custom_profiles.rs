@@ -307,6 +307,9 @@ fn personal_profile_roundtrip() {
         assert_eq!(d.icon, None);
         assert_eq!(d.grace_sec, 0);
     }
+    // Changing the installed request must never invalidate an independent
+    // personal decoder created from that template. No command is sent here.
+    let scheduled_id = "3547:0411";
     if std::env::var("BATTERYHUB_TEST_PHASE").unwrap() == "add" {
         for kind in ["earbuds", "dual-mic"] {
             let result = renamed_sample(kind);
@@ -347,7 +350,23 @@ fn personal_profile_roundtrip() {
                 command("delete", json!({"id":last["id"],"confirm":true})).unwrap()
             );
         }
+        let mut file = export(scheduled_id);
+        let report = file["config"]["reports"][0].as_str().unwrap().to_owned();
+        file["templates"][report]["request"][4] = json!(0x41);
+        command("ruleEdit", json!({"rule":scheduled_id,"file":file})).unwrap();
+        let mut draft = receiver_profiles()[1].clone();
+        draft["source"]["query"]["bytes"][4] = json!(0x41);
+        let added = command("save", json!({"profile":draft})).unwrap();
+        let id = &added.as_array().unwrap().last().unwrap()["id"];
+        command("ruleReset", json!({"rule":scheduled_id})).unwrap();
+        let stored = command("export", json!({"id":id})).unwrap();
+        assert!(command("portable", json!({"profile":stored})).is_ok());
     } else {
+        let rows = command("list", json!({})).unwrap();
+        let previous = rows.as_array().unwrap().last().unwrap();
+        assert_eq!(previous["profile"]["source"]["query"]["bytes"][4], 0x41);
+        assert_eq!(previous["enabled"], false);
+        command("delete", json!({"id":previous["id"],"confirm":true})).unwrap();
         let saved = command("list", json!({})).unwrap();
         let profiles = receiver_profiles();
         assert_eq!(saved.as_array().unwrap().len(), 2 + profiles.len());
