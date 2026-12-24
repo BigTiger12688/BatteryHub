@@ -14,7 +14,7 @@ type Packet = { ms: number; interface: number; kind: string; incoming: boolean; 
 type Progress = { session: string; progress: { elapsed: number; packets: Packet[] } }
 const hex = (v: number) => v.toString(16).padStart(2, "0").toUpperCase()
 function channel(e: Channel) {
-  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, "ID " + hex(e.id), e.length + " B"].join(" · ")
+  return [e.interface === 255 ? "HID" : "IF " + e.interface, e.kind, "ID " + hex(e.id), e.length + " B (ID + " + (e.length - 1) + " B)"].join(" · ")
 }
 function packetInfo(p: Packet) {
   return [p.ms + " ms", p.interface === 255 ? "HID" : "IF " + p.interface].join(" · ")
@@ -158,7 +158,8 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
     tell("")
     void action<Channel[]>("deviceReports", { key: device.key })
       .then((v) => {
-        if (alive) setChannels(v)
+        if (alive) setChannels([...v].sort((a, b) => a.interface - b.interface ||
+          Number(a.kind === "feature") - Number(b.kind === "feature") || a.id - b.id))
       })
       .catch((e) => {
         if (alive) tell(localizeMessage(e))
@@ -176,7 +177,10 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
   }, [busy, sending, block])
   const current = channels[selected]
   const payload = parse(text)
-  const valid = !!current && payload.length > 0 && payload.length < current.length
+  const capacity = current ? current.length - 1 : 0
+  const overflow = payload.length > capacity
+  const valid = !!current && payload.length > 0 && !overflow
+  const padding = Math.max(0, capacity - payload.length)
   async function send() {
     if (!valid || sending) return
     writing(true)
@@ -321,19 +325,29 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
             value={String(selected)}
             change={(v) => {
               select(Number(v))
-              edit("")
+              tell("")
             }}
           />
           <TextField isDisabled={sending} value={text} onChange={edit} isInvalid={!!text && !valid}>
             <Label>{t("发送数据")} · HEX</Label>
             <TextArea dir="ltr" className="font-mono text-sm" rows={2} maxLength={1024} placeholder="AA 01 00 …" />
           </TextField>
+          {(valid || !text.trim()) && (
+            <div className="usb-frame" dir="ltr">
+              <span className="usb-frame-label">PC → USB · {current.length} B</span>
+              <code className="select-text">
+                <b>{hex(current.id)}</b>
+                {payload.length > 0 && " " + payload.map(hex).join(" ")}
+                {padding > 0 && <span>{" " + "00 ".repeat(padding).trimEnd()}</span>}
+              </code>
+            </div>
+          )}
           <div className="usb-actions">
             <p className="text-xs leading-5 text-muted flex-1 basis-48">
               {t("仅输入数据，自动添加报告 ID 并补零。未知命令可能改变设备设置。")}
             </p>
-            <span dir="ltr" className="text-xs font-mono">
-              {payload.length}/{current.length - 1} B
+            <span dir="ltr" className="text-xs font-mono" data-overflow={overflow}>
+              {overflow ? payload.length + " B > " + capacity + " B" : payload.length + "/" + capacity + " B"}
             </span>
             <Button variant="secondary" isDisabled={!valid || sending} onPress={() => void send()}>
               <Send size={15} />

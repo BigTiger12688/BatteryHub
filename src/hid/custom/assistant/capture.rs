@@ -420,6 +420,102 @@ pub fn capture_device(
 }
 
 #[test]
+#[ignore = "Read-only inventory of vendor report metadata on attached USB devices"]
+fn attached_sender_inventory() {
+    let api = HidApi::new().unwrap();
+    for t in device_targets().unwrap().as_array().unwrap() {
+        let key = t["key"].as_str().unwrap();
+        let pair = resolve_device(key).unwrap();
+        let scopes = detail_scopes(&api, pair).unwrap();
+        let reports = device_reports(pair).unwrap();
+        println!("available {:04X}:{:04X} {}", pair.0, pair.1, reports);
+        for row in reports.as_array().unwrap() {
+            let endpoint: Endpoint = serde_json::from_value(row.clone()).unwrap();
+            let size = usize::from(endpoint.length);
+            let id = endpoint.id;
+            // Exercise the real encoder but never open a write handle.
+            let mut send = SendOnce {
+                endpoint,
+                payload: vec![0xaa],
+            };
+            let (_, bytes) = prepare(&scopes, &send).unwrap();
+            assert_eq!(bytes.len(), size);
+            assert_eq!(&bytes[..2], &[id, 0xaa]);
+            assert!(bytes[2..].iter().all(|&b| b == 0));
+            send.payload = vec![0xab; size - 1];
+            assert!(prepare(&scopes, &send).is_ok());
+            send.payload.push(0);
+            assert!(prepare(&scopes, &send).is_err());
+        }
+    }
+}
+
+#[test]
+fn only_unmixed_vendor_arrays_are_data_reports() {
+    let field = HIDP_BUTTON_CAPS {
+        UsagePage: 0xff90,
+        LinkUsagePage: 0xff90,
+        ReportID: 0x23,
+        ..Default::default()
+    };
+    let ids = |buttons| {
+        ReportCaps {
+            values: vec![],
+            buttons,
+        }
+        .ids(true)
+    };
+    assert_eq!(ids(vec![field]), [0x23]);
+    for other in [
+        HIDP_BUTTON_CAPS {
+            UsagePage: 9,
+            ..field
+        },
+        HIDP_BUTTON_CAPS {
+            LinkUsagePage: 1,
+            ..field
+        },
+        HIDP_BUTTON_CAPS {
+            BitField: 2,
+            ..field
+        },
+        HIDP_BUTTON_CAPS {
+            BitField: 1,
+            ..field
+        },
+        HIDP_BUTTON_CAPS {
+            IsRange: true,
+            ..field
+        },
+    ] {
+        assert!(ids(vec![other]).is_empty());
+        assert!(ids(vec![field, other]).is_empty());
+        assert_eq!(
+            ids(vec![
+                field,
+                HIDP_BUTTON_CAPS {
+                    ReportID: 3,
+                    ..other
+                }
+            ]),
+            [0x23]
+        );
+    }
+    assert!(
+        ReportCaps {
+            values: vec![HIDP_VALUE_CAPS {
+                ReportID: field.ReportID,
+                UsagePage: field.UsagePage,
+                ..Default::default()
+            }],
+            buttons: vec![field]
+        }
+        .ids(true)
+        .is_empty()
+    );
+}
+
+#[test]
 fn sends_are_exact_unique_and_descriptor_bound() {
     let scope = || DetailScope {
         interface: 3,

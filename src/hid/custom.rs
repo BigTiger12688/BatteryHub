@@ -808,16 +808,33 @@ struct ReportCaps {
 }
 
 impl ReportCaps {
-    fn ids(&self, exclude_buttons: bool) -> Vec<u8> {
+    fn ids(&self, data_only: bool) -> Vec<u8> {
         let mut usages: Vec<_> = self
             .values
             .iter()
             .map(|cap| (cap.ReportID, cap.UsagePage))
             .collect();
         usages.extend(self.buttons.iter().map(|cap| {
+            // Windows also describes byte arrays as button caps. A single
+            // vendor Data/Array field is not a set of keyboard or mouse
+            // buttons. Keep variable, ranged, standard and mixed IDs out.
+            let vendor_array = cap.BitField & 0b11 == 0
+                && !cap.IsRange
+                && cap.LinkUsagePage >= 0xff00
+                && !self.values.iter().any(|v| v.ReportID == cap.ReportID)
+                && self
+                    .buttons
+                    .iter()
+                    .filter(|b| b.ReportID == cap.ReportID)
+                    .count()
+                    == 1;
             (
                 cap.ReportID,
-                if exclude_buttons { 0 } else { cap.UsagePage },
+                if !data_only || vendor_array {
+                    cap.UsagePage
+                } else {
+                    0
+                },
             )
         }));
         vendor_only(&usages)

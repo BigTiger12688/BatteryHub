@@ -1414,6 +1414,28 @@
   height: clamp(46px, 8vh, 96px);
   overflow: auto;
 }
+.usb-frame {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.usb-frame-label { white-space: nowrap; }
+.usb-frame code {
+  flex: 1 1 16ch;
+  min-width: 0;
+  max-height: 4.8em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--accent);
+}
+.usb-frame code b { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; }
+.usb-frame code span { color: var(--muted); }
+.usb-actions [data-overflow="true"] { color: var(--accent); font-weight: 700; }
 .shell .usb-actions p { font-size: 12px; line-height: 1.5; }
 .usb-actions > span { margin-inline-start: auto; }
 @container (max-width: 500px) {
