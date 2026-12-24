@@ -166,6 +166,12 @@ function protocol(body) {
   if (["layout-match","id-only"].includes(result.status) && nativeConflict(data,rules.find(r=>r.product===key),kind))
     result.status="model-review"
   if (incomplete && ["pid-add","auto-detect","vendor"].includes(result.status)) result.status="needs-review"
+  if (result.status==="auto-detect") {
+    // Similar vendor collections can use different commands on mice and keyboards.
+    const rule=rules.find(r=>r.id==="auto:"+result.drivers[0])
+    if (modelConflict(data,rule?.config?.wireless?.discovery?.kind))
+      return {key,status:"model-review",drivers:[],typeConflict:true}
+  }
   if (result.status==="pid-add") {
     const matches=layouts.filter(x=>candidate(result.drivers[0],x))
     if ((data.type && !["keyboard","other"].includes(data.type)) || matches.length!==1 || matches[0].iface<0 || matches[0].iface>255) result.status="needs-review"
@@ -216,6 +222,10 @@ export function response(result, related=[]) {
   const labels=["device-request","status:"+status,label].filter(Boolean)
   const {noReading,limited,unavailable,vendor}=result
   let guidance=advice[status]
+  if (result.typeConflict) guidance=[
+    "接口布局与另一类设备的规则相似，暂不建议开启实验性探测。请确认使用的是接收器还是数据线。如有独立的电量或充电指示，请注明来源。没有对照读数也可以保留申请，等待人工核对。",
+    "This layout matches a rule for a different device type. Leave experimental detection off for now. Please confirm whether you used a receiver or a cable and mention any independent battery or charging indicator. We can review the request even without a reference reading."
+  ]
   if (status==="shared-id") {
     const {missing=[]}=result
     guidance=missing.length ? [

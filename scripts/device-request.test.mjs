@@ -96,6 +96,27 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
   assert.equal(classify(sameModel).status,"layout-match")
   assert.equal(classify(sameModel.replace("if2","Device type: mouse\nif2")).status,"model-review")
 })
+test("a mouse sharing the EVision keyboard layout needs review (issue #7)",()=>{
+  const report=body("17EF:627F",[
+    "HID release: 0110",
+    "if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FF1C:0092 64/64/0",
+    "if1 FFEF:0000 64/64/0","if1 FFFE:0091 64/64/0","Device type: mouse"
+  ].join("\n"),"USB HID").replace(keyboard,"if0 0001:0002 8/0/65")
+    .replace("Test device","Lenovo Legion M220 Wireless RGB Gaming Mouse")
+  const request=report+"\n### Where can you see the battery level? / 在哪里能看到电量？\nNo reading found / 暂未找到"
+  const reply=response(classify(request))
+  assert.deepEqual(reply.labels,["device-request","status:model-review","device:17ef-627f"])
+  assert.match(reply.body,/different device type/)
+  assert.doesNotMatch(reply.body,/try experimental detection|Try a proposed profile|@someone/i)
+  assert.throws(()=>candidatePatch(request))
+  // The declared physical type, not a composite collection, establishes a conflict.
+  for(const type of ["keyboard","other",""]) {
+    const changed=report.replace("Device type: mouse",type ? "Device type: "+type : "")
+    assert.equal(classify(changed).status,"auto-detect")
+  }
+  assert.equal(classify(report.replace("17EF:627F","1234:5678")).status,"model-review")
+  assert.equal(classify(report.replace("64/64/0","64/63/0")).status,"needs-capture")
+})
 test("only unambiguous candidates produce applicable numeric patches",()=>{
   for(const [id,layout] of [["342D:BEEF",sonix],["41E4:BEEF",by]]) {
     const patch=candidatePatch(body(id,layout))
