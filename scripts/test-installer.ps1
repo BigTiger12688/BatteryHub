@@ -213,7 +213,24 @@ function Assert-ProfilePreserved {
         }
     }
 }
-foreach ($stage in @('Clean install', 'In-place reinstall')) {
+$ordinaryFolder = $folder
+$protectedFolder = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "BigTiger\$owner\BatteryHub"
+$protectedLogin = $false
+function Confirm-LoginState([int]$Wanted) {
+    if ($protectedLogin) {
+        if (Get-LoginCommand) { throw 'Duplicate Run entry in protected installation' }
+        Invoke-SilentPackage $source '--login-status' $Wanted
+    }
+}
+foreach ($stage in @('Clean install', 'Upgrade', 'In-place reinstall')) {
+    if ($HostedRunner -and $stage -eq 'Upgrade') {
+        # Hosted Windows runs the actual package with an interactive admin
+        # token. Local tests redirect the registration and must stay isolated.
+        Invoke-SilentPackage $source '--login-plan'
+        $folder = $protectedFolder
+        $uninstall = "$folder\Uninstall-BatteryHub.exe"
+        $protectedLogin = $true
+    }
     $options = if ($stage -eq 'Clean install') { '/S' } else { "/S /BHOWNER=$owner" }
     Invoke-SilentPackage $setup $options
     $added = @(Get-ProgramEntries | Where-Object { $_ -notin $before })
@@ -222,7 +239,11 @@ foreach ($stage in @('Clean install', 'In-place reinstall')) {
     if ($app.DisplayName -cne 'BatteryHub' -or $app.Publisher -cne 'BigTiger' -or
         $app.DisplayVersion -ne $version -or $app.InstallLocation -ne $folder -or $app.EstimatedSize -le 0 -or
         $app.UninstallString -ne ('"' + $uninstall + '"') -or
-        $app.QuietUninstallString -ne ('"' + $uninstall + '" /S')) { throw 'Invalid uninstall entry' }
+        $app.QuietUninstallString -ne ('"' + $uninstall + '" /S')) { throw "Invalid uninstall entry at $stage. Expected $folder, got $($app.InstallLocation)" }
+    Confirm-LoginState 0
+    if ($protectedLogin -and (Test-Path -LiteralPath "$ordinaryFolder\BatteryHub.exe")) {
+        throw 'Old executable left installed after migration'
+    }
     Test-ProductInfo $uninstall
     if ((Get-FileHash -LiteralPath "$folder\BatteryHub.exe").Hash -ne $hash) { throw 'Payload mismatch' }
     if (!(Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$desktop\BatteryHub.lnk") -or
@@ -237,15 +258,17 @@ foreach ($stage in @('Clean install', 'In-place reinstall')) {
 # The wizard passes desktop, menu and login as three flags to the same worker.
 # A plain /S upgrade must preserve both enabled and disabled choices.
 foreach ($login in @(1, 0, 1)) {
-    $expected = if ($login) { '"' + $folder + '\BatteryHub.exe" --tray' } else { $null }
+    $expected = if ($login -and !$protectedLogin) { '"' + $folder + '\BatteryHub.exe" --tray' } else { $null }
     foreach ($options in @("/S /BH=01$login", '/S')) {
         Invoke-SilentPackage $setup $options
+        Confirm-LoginState $login
         if ((Get-LoginCommand) -cne $expected) { throw "Incorrect login setting after $options ($login)" }
     }
 }
 Write-Output 'Autostart passed: enabled, disabled, retained on silent upgrade'
 Invoke-SilentPackage $setup "/S /BHOWNER=$other /BH=000" 15
 if ((Get-LoginCommand) -cne $expected -or !(Test-Path -LiteralPath $link)) { throw 'Cross-account update changed login or shortcuts' }
+Confirm-LoginState 1
 # _?= keeps NSIS in the calling process so we observe the actual exit code.
 Invoke-SilentPackage $uninstall "/S /BHOWNER=$other _?=$folder" 15
 if (!(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $uninstall) -or
@@ -295,7 +318,62 @@ if ((Test-Path -LiteralPath $link) -or (Test-Path -LiteralPath "$desktop\Battery
     throw 'Shortcut or startup command left behind'
 }
 Assert-ProfilePreserved
+Confirm-LoginState 0
 Write-Output 'Silent uninstall passed, settings, profiles and history preserved'
+
+# Exercise the original release installers (pinned by GitHub asset
+# digests) on disposable Windows only. Keep release builds independent of
+# the availability of historical downloads.
+if ($HostedRunner -and $env:GITHUB_REPOSITORY -eq 'BigTiger12688/BatteryHub' -and
+    $env:GITHUB_WORKFLOW -eq 'Windows build and test') {
+    $packages = [ordered]@{
+        '0.6.7' = '41b678999797a8646177e7c923d9d14c997068d5bf8d67798ce68db7b90d4d55'
+        '1.0.0' = '37481e2f131127f346a0f977891a5ebf3046ecb033ead3bc07a9d8cb95b3c5f4'
+    }
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($prior in $packages.Keys) {
+        $asset = "BatteryHub-$prior-windows-x64-Setup.exe"
+        $path = Join-Path $env:RUNNER_TEMP $asset
+        $url = "https://github.com/BigTiger12688/BatteryHub/releases/download/v$prior/$asset"
+        Invoke-WebRequest -Uri $url -OutFile $path -MaximumRetryCount 2 -RetryIntervalSec 5
+        if ((Get-FileHash -LiteralPath $path).Hash -ne $packages[$prior]) { throw "Invalid $asset" }
+        Invoke-SilentPackage $path '/S /BH=111'
+        if ((Get-ItemProperty $entry).DisplayVersion -ne $prior -or
+            (Get-LoginCommand) -cne ('"' + $ordinaryFolder + '\BatteryHub.exe" --tray')) {
+            throw "Unexpected baseline for $asset"
+        }
+        Invoke-SilentPackage $source '--login-plan'
+        $saved = (Get-FileHash -LiteralPath "$desktop\BatteryHub.lnk").Hash
+        $handle = [IO.File]::OpenRead($link)
+        try { Invoke-SilentPackage $setup '/S' 14 } finally { $handle.Dispose() }
+        if ((Get-ItemProperty $entry).InstallLocation -ne $ordinaryFolder -or
+            (Get-LoginCommand) -cne ('"' + $ordinaryFolder + '\BatteryHub.exe" --tray') -or
+            (Get-FileHash -LiteralPath "$desktop\BatteryHub.lnk").Hash -ne $saved -or
+            (Test-Path -LiteralPath $protectedFolder)) { throw "Failed rollback from $prior" }
+        Invoke-SilentPackage $source '--login-status' 0
+        Assert-ProfilePreserved
+        Invoke-SilentPackage $setup
+        Confirm-LoginState 1
+        foreach ($shortcut in @($link, "$desktop\BatteryHub.lnk")) {
+            if ($shell.CreateShortcut($shortcut).TargetPath -ne "$protectedFolder\BatteryHub.exe") {
+                throw "Incorrect migrated shortcut for $prior"
+            }
+        }
+        if ((Get-ItemProperty $entry).InstallLocation -ne $protectedFolder -or
+            (Get-FileHash -LiteralPath "$protectedFolder\BatteryHub.exe").Hash -ne $hash -or
+            (Test-Path -LiteralPath "$ordinaryFolder\BatteryHub.exe")) { throw "Failed migration from $prior" }
+        Assert-ProfilePreserved
+        Invoke-SilentPackage $uninstall
+        $deadline = [datetime]::UtcNow.AddSeconds(45)
+        while ((Test-Path -LiteralPath $protectedFolder) -or (Test-Path -LiteralPath $entry)) {
+            if ([datetime]::UtcNow -gt $deadline) { throw "Failed uninstall after $prior" }
+            Start-Sleep -Milliseconds 200
+        }
+        Confirm-LoginState 0
+        Assert-ProfilePreserved
+        Write-Output "Published $prior installer passed rollback, migration, task, links, user data and uninstall"
+    }
+}
 if (!$HostedRunner) {
     foreach ($key in @("$scope\Uninstall", "$scope\Run", $scope)) {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($key, $false)
