@@ -614,7 +614,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                     retry.remove(&key);
                 }
             }
-            if tx.send(d.with_product(pair)).is_err() {
+            if tx.send(d.with_hid(info)).is_err() {
                 return;
             }
         }

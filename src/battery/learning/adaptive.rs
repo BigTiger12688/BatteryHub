@@ -21,6 +21,23 @@ fn median(it: impl Iterator<Item = i64>) -> Option<i64> {
     a.sort_unstable();
     a.get(a.len() / 2).copied()
 }
+// Weight recent observations without manufacturing additional validation runs.
+// Time is measured relative to the last real reading, never wall-clock replay time.
+fn aged_median(items: impl Iterator<Item = (i64, i64)>) -> Option<i64> {
+    let mut rows: Vec<_> = items.collect();
+    let latest = rows.iter().map(|r| r.0).max()?;
+    rows.sort_unstable_by_key(|r| r.1);
+    let weight = |at: i64| 1. / (1. + latest.saturating_sub(at) as f64 / (90. * 86400.));
+    let half = rows.iter().map(|r| weight(r.0)).sum::<f64>() / 2.;
+    let mut sum = 0.;
+    for (at, value) in rows {
+        sum += weight(at);
+        if sum > half {
+            return Some(value);
+        }
+    }
+    None
+}
 fn mean(it: impl Iterator<Item = i64>) -> Option<f64> {
     let (sum, n) = it.fold((0., 0), |(s, n), x| (s + x as f64, n + 1));
     (n > 0).then(|| (sum * 10. / n as f64).round() / 10.)
@@ -35,7 +52,7 @@ struct Timing {
 impl Timing {
     fn predict(&self) -> Option<i64> {
         (self.samples.len() >= 3)
-            .then(|| median(self.samples.iter().map(|x| x.1)))
+            .then(|| aged_median(self.samples.iter().map(|x| (x.0, x.1))))
             .flatten()
     }
     fn add(&mut self, at: i64, dt: i64, pred: Option<i64>) -> bool {
@@ -147,7 +164,7 @@ impl Band {
         if self.checks.len() < 3 {
             return None;
         }
-        let d = median(self.checks.iter().map(|x| x.curve_error as i64))? as i32;
+        let d = aged_median(self.checks.iter().map(|x| (x.at, x.curve_error as i64)))? as i32;
         (d != 0
             && d.abs() <= 3
             && self
@@ -415,6 +432,8 @@ impl Stats {
         if self.hardware.is_some_and(|p| p != id) {
             *self = Self {
                 scale: std::mem::take(&mut self.scale),
+                identity: std::mem::take(&mut self.identity),
+                changed_at: self.changed_at,
                 ..Default::default()
             };
         }
@@ -517,6 +536,25 @@ impl Stats {
             raw: s.raw,
             curve,
         });
+        if model.changed == Some(s.time) {
+            // Three sustained changes in the measured rate invalidate capacity
+            // assumptions. No assertion that a physical swap actually happened.
+            self.changed_at = Some(s.time);
+            self.rates = Default::default();
+            self.steps = Default::default();
+            self.charge_steps = Default::default();
+            self.step_times = Default::default();
+            self.anchors = Default::default();
+            self.voltage = self.voltage.retire();
+            self.plug_jumps = Default::default();
+            self.charge_stops = Default::default();
+            self.rebounds = Default::default();
+            self.false_tops = Default::default();
+            self.run = None;
+            self.before = None;
+            self.previous = None;
+            return;
+        }
         if let Some(v) = curve
             && cap > 0
             && s.calibrated
@@ -580,4 +618,26 @@ impl Stats {
             "plateau":consensus(&m.tops),"plateauCount":m.tops.len(),"tail":consensus(&m.tails),"tailCount":m.tails.len(),
             "evidence":"elapsedTimeProxy","suggestedSettings":if ready && !disagree {json!({"validationRuns":n,"maxCorrection":cap})}else{json!({})}})
     }
+}
+
+#[test]
+fn older_values_contribute_less_without_inflating_evidence_counts() {
+    let days = 86400;
+    assert_eq!(
+        aged_median(
+            [
+                (days, 10),
+                (2 * days, 12),
+                (3 * days, 10),
+                (365 * days, 50),
+                (366 * days, 52)
+            ]
+            .into_iter()
+        ),
+        Some(50)
+    );
+    assert_eq!(
+        aged_median([(days, 70), (days, 10), (days, 50)].into_iter()),
+        Some(50)
+    );
 }

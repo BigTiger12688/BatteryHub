@@ -88,6 +88,8 @@ pub(super) enum Reason {
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Stats {
     last_seen: i64,
+    identity: BTreeMap<String, String>,
+    changed_at: Option<i64>,
     pub(super) hardware: Option<(u16, u16)>,
     scale: String,
     intervals: Window,
@@ -138,6 +140,7 @@ pub(super) struct Policy {
     pub step: i32,
     pub noise: i32,
     pub voltage_noise: i32,
+    pub sag_delay: Option<i64>,
     pub plug_jump: i32,
     pub has_signal: bool,
     pub charge_step: Option<i32>,
@@ -186,6 +189,33 @@ impl Policy {
     }
 }
 impl Stats {
+    pub(super) fn identify(&mut self, identity: Option<&str>, now: i64) -> bool {
+        let Some((domain, token)) = identity.and_then(|v| v.split_once('=')) else {
+            return false;
+        };
+        if domain.is_empty() || token.is_empty() || domain.len() > 24 || token.len() > 64 {
+            return false;
+        }
+        if let Some(prior) = self.identity.get(domain) {
+            if prior == token {
+                return false;
+            }
+            // A different instance of the same product must never inherit the
+            // preceding cell's learned thresholds, endpoint votes or display holds.
+            *self = Self {
+                scale: std::mem::take(&mut self.scale),
+                changed_at: Some(now),
+                ..Default::default()
+            };
+        }
+        if self.identity.len() < 8 {
+            self.identity.insert(domain.into(), token.into());
+        }
+        self.changed_at == Some(now)
+    }
+    pub(super) fn baseline_changed(&self, now: i64) -> bool {
+        self.changed_at == Some(now)
+    }
     fn resolution(&self) -> i32 {
         (self.steps.median(4).unwrap_or(1).clamp(1, 50) as i32)
             .max(i32::from(self.configured.resolution.unwrap_or(1)))
@@ -208,6 +238,7 @@ impl Stats {
             noise: estimate(&self.rebounds)
                 .max(estimate(&self.wake_rises))
                 .clamp(0, 4),
+            sag_delay: self.voltage.sag_delay(),
             voltage_noise: self
                 .voltage
                 .discharging
@@ -410,6 +441,18 @@ impl Study {
                         && s.candidate <= 100)
             })
     }
+    pub(crate) fn unresolved_curve(&self, key: &str, part: &str) -> bool {
+        self.0
+            .get(key)
+            .and_then(|parts| parts.get(part))
+            .is_some_and(Stats::unresolved)
+    }
+    pub(crate) fn replaced(&self, key: &str, part: &str, now: i64) -> bool {
+        self.0
+            .get(key)
+            .and_then(|parts| parts.get(part))
+            .is_some_and(|s| s.changed_at == Some(now))
+    }
     pub(crate) fn rebased(&self, key: &str, part: &str, now: i64) -> bool {
         self.0
             .get(key)
@@ -482,6 +525,7 @@ impl Study {
                     Default::default()
                 },
                 hardware: stats.hardware,
+                identity: std::mem::take(&mut stats.identity),
                 configured: stats.configured.clone(),
                 voltage_source: stats.voltage_source,
                 voltage: if preserve {
@@ -589,7 +633,7 @@ impl Study {
                     "learning"
                 };
                 rows.push(serde_json::json!({"device":key,"part":part,"scale":s.scale,"samples":s.samples,
-                "adaptive":s.adaptive_report(),"voltage":s.voltage.report(),"calibration":options,"anchors":checks,"gauge":gauge,
+                "adaptive":s.adaptive_report(),"voltage":s.voltage.report(),"curveAssessment":s.curve_assessment(),"baselineChangedAt":s.changed_at,"calibration":options,"anchors":checks,"gauge":gauge,
                 "medianSampleSec":s.intervals.median(5),"medianDrop":s.steps.median(4),
                 "drainSeconds":s.rates.drain_seconds(),"chargeSeconds":s.rates.charge_seconds(),
                 "rejectedDrops":s.rejected_drops,"sourceHolds":s.source_holds,

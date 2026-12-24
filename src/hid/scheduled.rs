@@ -155,7 +155,11 @@ pub fn poll_scheduled() -> Vec<Device> {
                     None => input.decode(r, &key),
                 })
             {
-                out.push(input.attach(reading, custom.is_some()));
+                out.push(
+                    input
+                        .attach(reading, custom.is_some())
+                        .with_hid_identity(info),
+                );
             }
         }
     }

@@ -465,10 +465,11 @@ pub(super) fn read(
                 Ok(())
             })?;
         }
-        return Ok(device);
+        return Ok(device.with_hid_identity(c));
     }
     drop(old);
     p.collect(&rule.id, api, c, &d, deadline, || available(rule))
+        .map(|v| v.with_hid_identity(c))
 }
 
 // Do not open absent products or publish a library rule

@@ -42,7 +42,7 @@ BatteryHub 分别更新软件和[设备库](../device-library/rules/)。设备�
 
 ## 设备库更新
 
-设备库清单位于 `/device-library/latest.json`，GitHub 副本位于独立的 `device-library` 分支。它封装原始清单及签名。程序优先下载对应版本的 R2 规则文件，失败后使用 GitHub 副本。分支根目录还保留以下文件，供已有客户端读取。
+独立配置格式使用单独的更新目录，避免旧客户端收到不兼容的文件。R2 索引位于 `/device-library/standalone/latest.json`，GitHub 副本位于 `device-library` 分支的 `standalone/` 目录。客户端验证清单和签名后优先从 R2 下载，失败时使用 GitHub。
 
 | 文件 | 内容 |
 | --- | --- |

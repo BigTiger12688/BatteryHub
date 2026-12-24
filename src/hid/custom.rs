@@ -1078,10 +1078,13 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant, background: bool) 
         return Err("该设备已由标准电量接口管理".into());
     }
     if background && record.enabled && p.layout().session_polls().is_some() {
-        return record.poll_session(api, c, &d, deadline, session);
+        return record
+            .poll_session(api, c, &d, deadline, session)
+            .map(|v| v.with_hid_identity(c));
     }
     drop(session);
     p.collect(&record.id, api, c, &d, deadline, || record.current())
+        .map(|v| v.with_hid_identity(c))
 }
 
 pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration {

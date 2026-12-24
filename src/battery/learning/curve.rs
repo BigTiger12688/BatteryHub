@@ -1,6 +1,7 @@
 //! Compare a configured discharge curve with independent gauge readings.
 //! Neither is ground truth. Keep the two inputs independent of display holds.
 use super::{Profile, Sample, Stats, Window};
+use crate::battery::options::{GaugeKind, Origin, Preferred};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -24,6 +25,12 @@ pub(super) struct Voltage {
     pub(super) charging: Window,
     pub(super) discharging: Window,
     quiet: Window,
+    recoveries: VecDeque<(i64, u16, u16)>,
+    comparisons: VecDeque<Comparison>,
+    #[serde(skip)]
+    sag: Option<(i64, i32, i32)>,
+    #[serde(skip)]
+    start: Option<Pair>,
     curve: Option<[u16; 21]>,
     levels: VecDeque<Pair>,
     fit: Fit,
@@ -36,6 +43,15 @@ pub(super) struct Voltage {
     pending: Vec<Pair>,
     #[serde(skip)]
     quiet_now: bool,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Comparison {
+    at: i64,
+    raw_drop: i32,
+    curve_drop: i32,
+    bias: i32,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -69,6 +85,8 @@ impl Voltage {
         }
     }
     pub(super) fn pause(&mut self) {
+        self.sag = None;
+        self.start = None;
         self.stable_since = None;
         self.pending.clear();
         self.quiet_now = false;
@@ -76,6 +94,10 @@ impl Voltage {
     }
 
     pub(super) fn prune(&mut self, now: i64) {
+        self.comparisons
+            .retain(|p| (0..365 * 86400).contains(&now.saturating_sub(p.at)));
+        self.recoveries
+            .retain(|p| (0..MAX_AGE).contains(&now.saturating_sub(p.0)));
         self.levels.retain(|p| {
             (0..MAX_AGE).contains(&now.saturating_sub(p.at))
                 && p.raw <= 100
@@ -96,6 +118,9 @@ impl Voltage {
             "dischargingMv":self.discharging.median(4),
             "quietMv":self.quiet.median(4),
             "quiet":self.quiet_now,
+            "recoveryCount":self.recoveries.len(),
+            "typicalSagMv":median(self.recoveries.iter().map(|x|i32::from(x.2)).collect()),
+            "sagConfirmationSec":self.sag_delay(),
             "fit":self.curve.map(|_| self.fit),
             "levels":self.levels.len(),
             "bias":median(self.levels.iter().map(|p| p.bias()).collect()),
@@ -150,6 +175,94 @@ impl Voltage {
         }
     }
 
+    pub(super) fn sag_delay(&self) -> Option<i64> {
+        if self.recoveries.len() < 3 {
+            return None;
+        }
+        let sec = median(self.recoveries.iter().map(|x| i32::from(x.1)).collect())?;
+        Some(i64::from(sec.clamp(20, 60)))
+    }
+
+    // Infer a temporary voltage sag only after the voltage actually returns.
+    // No extrapolation, no application to charging, low flags or a moving gauge.
+    fn transient(&mut self, old: Sample, s: Sample, tolerance: i32) {
+        if s.charging
+            || s.hardware_low
+            || old.hardware_low
+            || s.raw != old.raw
+            || s.voltage_only
+            || !s.calibrated
+            || !old.calibrated
+            || s.time - old.time > 60
+        {
+            self.sag = None;
+            return;
+        }
+        if let Some((at, base, min)) = self.sag {
+            let dt = s.time.saturating_sub(at);
+            if !(1..=90).contains(&dt) {
+                self.sag = None;
+            } else if s.mv >= base - tolerance {
+                if s.mv <= base + tolerance && dt >= 2 {
+                    if self.recoveries.len() >= 12 {
+                        self.recoveries.pop_front();
+                    }
+                    self.recoveries.push_back((
+                        s.time,
+                        dt as u16,
+                        (base - min).clamp(0, 65535) as u16,
+                    ));
+                }
+                self.sag = None;
+            } else {
+                self.sag = Some((at, base, min.min(s.mv)))
+            }
+        } else if old.mv - s.mv > tolerance * 2 && old.candidate - s.candidate >= 5 {
+            self.sag = Some((s.time, old.mv, s.mv))
+        }
+    }
+    // One vote per non-overlapping, stable discharge interval. A persistent
+    // offset alone cannot decide which input is correct. Record direction and
+    // scale independently; reversed movement is stronger evidence than offset.
+    fn compare(&mut self, p: Pair, hint: Option<u8>) {
+        let start = *self.start.get_or_insert(p);
+        let elapsed = p.at.saturating_sub(start.at);
+        let drop = i32::from(start.raw) - i32::from(p.raw);
+        if !(0..=14 * 86400).contains(&elapsed) || drop < 0 {
+            self.start = Some(p);
+        } else if drop >= 10.max(3 * i32::from(hint.unwrap_or(1))) && elapsed >= 1800 {
+            let valid = self
+                .levels
+                .iter()
+                .rev()
+                .take_while(|x| x.at >= start.at)
+                .collect::<Vec<_>>();
+            if valid.len() >= 4
+                && valid.windows(2).all(|w| w[0].raw < w[1].raw)
+                && self.comparisons.back().is_none_or(|c| c.at < p.at)
+            {
+                if self.comparisons.len() >= 12 {
+                    self.comparisons.pop_front();
+                }
+                self.comparisons.push_back(Comparison {
+                    at: p.at,
+                    raw_drop: drop,
+                    curve_drop: i32::from(start.estimate) - i32::from(p.estimate),
+                    bias: p.bias(),
+                });
+            }
+            self.start = Some(p);
+        }
+    }
+    fn reversed(&self) -> bool {
+        self.comparisons.len() >= 3
+            && self
+                .comparisons
+                .iter()
+                .rev()
+                .take(3)
+                .all(|c| c.curve_drop <= -5 && c.raw_drop >= 10)
+    }
     fn push(&mut self, mut point: Pair, hint: Option<u8>) {
         if self
             .pending
@@ -185,6 +298,7 @@ impl Voltage {
                 return;
             }
         }
+        self.compare(point, hint);
         self.levels.push_back(point);
         if self.levels.len() > LEVELS {
             self.levels.pop_front();
@@ -194,6 +308,66 @@ impl Voltage {
 }
 
 impl Stats {
+    pub(super) fn unresolved(&self) -> bool {
+        let Some(s) = self.recent.back().map(|e| e.sample) else {
+            return false;
+        };
+        if !s.calibrated
+            || s.voltage_only
+            || s.charging
+            || !self.numeric()
+            || self.configured.preferred_source != Preferred::Auto
+            || self.anchors.winner(self.resolution()).is_some()
+        {
+            return false;
+        }
+        let gap = s.raw.abs_diff(s.candidate);
+        // A weakly sourced table needs positive support even at a smaller
+        // difference. No provenance alone can settle a large contradiction.
+        let large = match self.configured.curve_source {
+            Origin::Generic | Origin::Community | Origin::Unknown | Origin::Learned => 10,
+            _ => 15,
+        };
+        gap >= self.resolution().clamp(4, 10) as u32 * 2
+            && (self.voltage.fit == Fit::Divergent || gap >= large || self.voltage.reversed())
+    }
+    pub(super) fn curve_assessment(&self) -> serde_json::Value {
+        let v = &self.voltage;
+        let step = self.resolution();
+        let scope = match self.configured.curve_source {
+            Origin::ManufacturerReference | Origin::Generic => "reference",
+            Origin::Manufacturer | Origin::Measured => "declared",
+            Origin::Learned => "local",
+            _ => "unverified",
+        };
+        let applicable = self.recent.back().is_some_and(|e| {
+            let s = e.sample;
+            v.curve
+                .is_some_and(|c| (i32::from(c[0])..=i32::from(c[20])).contains(&s.mv))
+                && self.numeric()
+                && !s.voltage_only
+                && !s.charging
+                && !s.hardware_low
+                && s.reason != super::Reason::ExplicitFull
+        });
+        let evidence = if v.curve.is_none() {
+            "unavailable"
+        } else if self.anchors.winner(step).is_some() {
+            "hardwareEvents"
+        } else if v.reversed() {
+            "contradicted"
+        } else if self.unresolved() {
+            "conflict"
+        } else if v.fit == Fit::Consistent {
+            "consistent"
+        } else {
+            "unconfirmed"
+        };
+        serde_json::json!({"applicable":applicable,"scope":scope,"source":self.configured.curve_source,
+            "matchingBindings":v.curve.as_ref().map(crate::hid::models::curve_bindings),
+            "rangeMv":v.curve.map(|c|[c[0],c[20]]),"evidence":evidence,
+            "comparisons":v.comparisons,"uncertain":self.unresolved()})
+    }
     pub(in crate::battery) fn observe_voltage(
         &mut self,
         s: Sample,
@@ -225,6 +399,7 @@ impl Stats {
         let step = self
             .resolution()
             .max(i32::from(profile.step_percent.unwrap_or(1)));
+        self.voltage.prune(s.time);
         if profile.settings.learning
             && matches!(self.scale.as_str(), "" | "Percent")
             && !matches!(
@@ -237,7 +412,17 @@ impl Stats {
             self.anchors
                 .observe(s, profile, hardware_full, s.hardware_low, step);
         }
-        let prefer_raw = self.anchors.prefer_raw(profile, step);
+        // A signed reference table is still a hypothesis. Repeated contrary
+        // direction excludes it in Auto, unless independent endpoints endorse it.
+        let prefer_raw = self.anchors.prefer_raw(profile, step)
+            || (profile.settings.learning
+                && profile.settings.preferred_source == Preferred::Auto
+                && self.anchors.winner(step).is_none()
+                && self.voltage.reversed()
+                && !matches!(
+                    profile.settings.reported_level,
+                    GaugeKind::CoarsePercentage | GaugeKind::VoltageOnly
+                ));
         if !profile.settings.learning {
             return prefer_raw;
         }
@@ -247,7 +432,6 @@ impl Stats {
         }
 
         let v = &mut self.voltage;
-        v.prune(s.time);
 
         if s.mv <= 0 || self.scale != "Percent" {
             v.pause();
@@ -277,6 +461,7 @@ impl Stats {
         let baseline = v.quiet.median(4).unwrap_or(typical);
         let tolerance =
             (baseline * 3).clamp(i64::from(s.mv / 1000).max(1), i64::from(s.mv / 250).max(1));
+        v.transient(o, s, tolerance as i32);
         let calm = i64::from(change) <= tolerance;
         if !steady || !calm {
             v.stable_since = None;
@@ -303,6 +488,10 @@ impl Stats {
             } else {
                 v.discharging.push(change);
             }
+        }
+        if s.charging || s.hardware_low || hardware_full || !eligible {
+            v.start = None;
+            v.sag = None;
         }
         let Some(estimate) = profile.estimate(s.mv).filter(|_| {
             curve.is_some()

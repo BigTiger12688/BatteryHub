@@ -11,7 +11,7 @@ export function describe(tag) {
   const lib = /^device-library-v([1-9]\d{0,9})$/.exec(tag)
   if (lib && Number(lib[1]) <= 0xffffffff) {
     return { tag, product: 'device-library', branch: 'device-library', rank: [+lib[1]],
-      index: 'latest.json', files: ['library.json', 'manifest.json', 'manifest.json.sig'] }
+      index: 'standalone/latest.json', files: ['library.json', 'manifest.json', 'manifest.json.sig'] }
   }
   const match = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(beta|rc)\.(0|[1-9]\d{0,8}))?$/.exec(tag)
   assert(match, 'Unexpected release tag')
@@ -100,7 +100,7 @@ export function merge(spec, entry, current, key) {
 }
 
 export async function publishMirror(spec, contents, entry, key, store) {
-  const pointer = spec.product + '/latest.json'
+  const pointer = spec.product === 'device-library' ? 'device-library/' + spec.index : spec.index
   const previous = await store.read(pointer)
   const index = merge(spec, entry, previous && JSON.parse(previous), key)
   if (!index) return false

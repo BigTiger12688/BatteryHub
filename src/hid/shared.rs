@@ -312,11 +312,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             }
             let name = part.display(&product(c, ""), model, tries > 0);
             if tx
-                .send(
-                    level
-                        .device(device_key, &name, kind, false)
-                        .with_product(id),
-                )
+                .send(level.device(device_key, &name, kind, false).with_hid(c))
                 .is_err()
             {
                 return;

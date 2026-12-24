@@ -63,7 +63,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'npm ci failed' }
           npm --prefix frontend run build
           if ($LASTEXITCODE) { throw 'Frontend build failed' }
-          cargo test --locked --lib -- hid::custom:: hid::vgn:: update::
+          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
           cargo test --locked --example device_trial
           if ($LASTEXITCODE) { throw 'Device review tests failed' }

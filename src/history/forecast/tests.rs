@@ -59,6 +59,183 @@ fn discharge(h: &mut History, start: i64, end: i32, hours: i64, offline: bool) -
 }
 
 #[test]
+fn held_out_endpoints_survive_snapshot_and_exclude_topups() {
+    let mut h = History::default();
+    let mut now = NOW;
+    for _ in 0..3 {
+        now = discharge(&mut h, now, 0, 20, false);
+    }
+    let (chart, models) = {
+        let (chart, models) = h.snapshots();
+        (
+            serde_json::to_vec(&chart).unwrap(),
+            serde_json::to_vec(&models).unwrap(),
+        )
+    };
+    let mut h: History = serde_json::from_slice(&chart).unwrap();
+    h.restore_models(serde_json::from_slice(&models).unwrap());
+    h.prune(now);
+    let checks = h.forecast(&reading(50), now).runtime_checks;
+    assert_eq!(checks.comparisons, 2);
+    assert_eq!(checks.cycles, 1);
+    assert_eq!(checks.coverage, Some(100.));
+    assert_eq!(checks.absolute_error_hours, Some(0.));
+    now = discharge(&mut h, now, 20, 16, false);
+    assert_eq!(h.forecast(&reading(50), now).runtime_checks.comparisons, 2);
+    h.forget_hints("sample");
+    let cleared = h.forecast(&reading(50), now);
+    assert_eq!(cleared.runtime_checks.comparisons, 0);
+    assert_eq!(cleared.runs, 0);
+    assert!(!h.summary(&reading(50), now, 30).points.is_empty());
+}
+
+#[test]
+fn prior_misses_in_both_directions_withhold_runtime_until_revalidated() {
+    for tail in [2 * HOUR / 3, HOUR * 7 / 5] {
+        let mut h = History::default();
+        let mut now = NOW;
+        for _ in 0..2 {
+            now = discharge(&mut h, now, 0, 20, false);
+        }
+        h.record(
+            &Device {
+                charging: true,
+                ..reading(15)
+            },
+            now - 1800,
+        );
+        h.record(
+            &Device {
+                full: true,
+                ..reading(100)
+            },
+            now,
+        );
+        for i in 1..=20 {
+            now += if i <= 10 { HOUR } else { tail };
+            h.record(&reading(100 - i * 5), now);
+        }
+        h.record(
+            &Device {
+                charging: true,
+                ..reading(0)
+            },
+            now + 300,
+        );
+        let check = h.forecast(&reading(60), now + 300).runtime_checks;
+        assert_eq!(check.comparisons, 2);
+        assert!(check.withheld, "{check:?}");
+        assert_eq!(check.bias_hours.unwrap() > 0., tail < HOUR);
+        assert!(check.absolute_error_hours.unwrap() > 3.);
+        let mut forecast = Forecast {
+            hours: Some(12.),
+            full_hours: Some(20.),
+            reason: "session",
+            ..Default::default()
+        };
+        h.series["sample"].cycles.review(&mut forecast, now + 300);
+        assert!(forecast.hours.is_none() && forecast.full_hours.is_none());
+        assert_eq!(forecast.reason, "changed");
+        for _ in 0..3 {
+            now = discharge(&mut h, now + HOUR, 0, 20, false);
+        }
+        let check = h.forecast(&reading(60), now).runtime_checks;
+        assert!(check.comparisons > 0 && !check.withheld);
+    }
+}
+
+#[test]
+fn conflicting_curve_withholds_times_only_for_affected_battery() {
+    let mut h = History::default();
+    let now = discharge(&mut h, NOW, 0, 20, false);
+    let now = discharge(&mut h, now, 0, 20, false);
+    let d = feed(&mut h, &[80, 75, 70, 65, 60], HOUR, now + 4 * HOUR);
+    let now = now + 4 * HOUR;
+    let other = reading(60);
+    let mut pair = Device {
+        key: "pair".into(),
+        ..other
+    };
+    for name in ["A", "B"] {
+        pair.batteries.push(Component {
+            name: name.into(),
+            percent: 60,
+            ..Default::default()
+        });
+        let mut cell = h.series["sample"].clone();
+        cell.unresolved_curve = name == "A";
+        h.series.insert(part_id("pair", name), cell);
+    }
+    pair.summarize_batteries();
+    let withheld = h.forecast(&pair, now);
+    assert!(withheld.hours.is_none() && withheld.full_hours.is_none());
+    assert_eq!(withheld.cycles, 2);
+    assert!(withheld.learning.is_some());
+    assert_eq!(h.part_forecast(&pair, "B", now).hours, Some(12.));
+    assert_eq!(h.forecast(&d, now).hours, Some(12.));
+    // Charging is also disputed, but a confirmed hardware completion remains valid.
+    h.series.get_mut("sample").unwrap().unresolved_curve = true;
+    for (dt, pct) in [(60, 60), (360, 65), (660, 70)] {
+        h.observe(
+            &Device {
+                charging: true,
+                ..reading(pct)
+            },
+            now + dt,
+            &Default::default(),
+        );
+    }
+    assert_eq!(h.series["sample"].minutes_to_full(now + 660), Some(30));
+    let f = h.forecast(
+        &Device {
+            charging: true,
+            ..reading(70)
+        },
+        now + 660,
+    );
+    assert!(f.to_full.is_none());
+    let f = h.forecast(
+        &Device {
+            full: true,
+            ..reading(100)
+        },
+        now + 660,
+    );
+    assert_eq!(f.to_full, Some(0));
+}
+
+#[test]
+fn rebase_during_charge_preserves_session_and_excludes_old_rate() {
+    let mut h = History::default();
+    let charging = |p| Device {
+        charging: true,
+        ..reading(p)
+    };
+    for i in 0..3 {
+        h.record(&charging(30 + i * 5), NOW + i64::from(i) * 300);
+    }
+    assert_eq!(h.forecast(&charging(40), NOW + 600).to_full, Some(60));
+    h.series.get_mut("sample").unwrap().break_measurement();
+    h.record(&charging(45), NOW + 900);
+    assert!(h.forecast(&charging(45), NOW + 900).to_full.is_none());
+    assert_eq!(h.series["sample"].sessions.len(), 1);
+    assert_eq!(h.series["sample"].charge_points.len(), 1);
+}
+
+#[test]
+fn newer_cycles_weight_more_without_narrowing_measured_range() {
+    let mut h = History::default();
+    let now = discharge(&mut h, NOW, 0, 24, false);
+    let now = discharge(&mut h, now + 50 * DAY, 0, 20, false);
+    let f = h.forecast(&reading(65), now);
+    assert!(f.full_hours.is_some_and(|h| (20.0..22.0).contains(&h)));
+    assert_eq!(
+        (f.full_low_hours, f.full_high_hours),
+        (Some(20.), Some(24.))
+    );
+}
+
+#[test]
 fn two_measured_empty_cycles_and_a_compatible_current_session_are_required() {
     let mut h = History::default();
     let mut now = discharge(&mut h, NOW, 0, 20, false);

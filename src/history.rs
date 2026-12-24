@@ -29,6 +29,12 @@ pub struct History {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Series {
+    // Samples belong to the user's chart even after a battery change. Never
+    // feed an older cell's chart back into a new cell's short term baseline.
+    #[serde(default)]
+    model_start: i64,
+    #[serde(default)]
+    unresolved_curve: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trend: Option<trend::Trend>,
     #[serde(default, skip_serializing_if = "cycles::Cycles::empty")]
@@ -224,6 +230,8 @@ impl History {
         }
         #[derive(Serialize)]
         struct Model<'a> {
+            model_start: i64,
+            unresolved_curve: bool,
             cycles: &'a cycles::Cycles,
             habits: &'a Option<habits::Habits>,
             trend: &'a Option<trend::Trend>,
@@ -246,6 +254,8 @@ impl History {
                 models.insert(
                     key.clone(),
                     Model {
+                        model_start: s.model_start,
+                        unresolved_curve: s.unresolved_curve,
                         cycles: &s.cycles,
                         habits: &s.habits,
                         trend: &s.trend,
@@ -258,6 +268,8 @@ impl History {
     pub(crate) fn restore_models(&mut self, models: Self) {
         for (key, data) in models.series {
             let s = self.series.entry(key).or_default();
+            s.model_start = data.model_start;
+            s.unresolved_curve = data.unresolved_curve;
             s.trend = data.trend;
             s.habits = data.habits;
             s.cycles = data.cycles;
@@ -320,6 +332,8 @@ impl History {
             });
             let replacement = trend.replacement(gauge, device.charging, now);
             if replacement {
+                series.model_start = now;
+                series.learned = Default::default();
                 series.habits = Some(Default::default());
                 series.cycles = Default::default();
                 series.interrupted = true;
@@ -391,6 +405,13 @@ impl History {
                         })),
             });
             series.interrupted = false;
+            if device.batteries.is_empty()
+                && !device.charging
+                && !device.full
+                && !device.inferred_full
+            {
+                series.freeze_runtime(now, device.percent);
+            }
         }
         if due || habit_changed || charge_changed || capacity_changed || cycles_changed {
             self.trim(now);
@@ -409,6 +430,10 @@ impl History {
             if !forecast::valid_series(key) {
                 changed = true;
                 return false;
+            }
+            if !(0..=upper).contains(&series.model_start) {
+                series.model_start = now;
+                changed = true;
             }
             if let Some(t) = &mut series.trend {
                 t.sanitize(now);

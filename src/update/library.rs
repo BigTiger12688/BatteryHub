@@ -191,7 +191,7 @@ pub fn load() -> Result<Status, String> {
 }
 
 fn fetch(file: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
-    let path = format!("/{REPO}/device-library/{file}");
+    let path = format!("/{REPO}/device-library/standalone/{file}");
     get("raw.githubusercontent.com", &path, max, false)
 }
 
@@ -249,7 +249,7 @@ fn signed_index(key: VerifyingKey) -> Result<Option<Signed>, String> {
     );
     match result? {
         Some(index) => Ok(Some(index)),
-        // The original device-library branch may only have detached files.
+        // Only use detached files from this same format-specific directory.
         None => {
             let Some(raw) = fetch("manifest.json", MAX_MANIFEST)? else {
                 return Ok(None);
@@ -322,19 +322,21 @@ fn remote(install: bool) -> Result<Status, String> {
         }
         return activate(&bytes, manifest.verify(&bytes)?);
     }
-    let (bytes, next) = download_document(&manifest, |source| {
-        let data = match source {
-            Source::R2 => {
-                let tag = format!("device-library-v{}", manifest.version);
-                let (host, path, _) = source.endpoint("device-library", &tag, "library.json");
-                get(host, &path, manifest.length, false)?
-            }
-            Source::GitHub => fetch("library.json", manifest.length)?,
-        };
-        data.ok_or_else(|| "缺少设备库文件。".to_string())
-    })?;
+    let (bytes, next) = download_document(&manifest, |source| download_from(source, &manifest))?;
     cache.store(&dir, &manifest, &proof, &bytes)?;
     activate(&bytes, next)
+}
+
+fn download_from(source: Source, manifest: &Manifest) -> Result<Vec<u8>, String> {
+    let data = match source {
+        Source::R2 => {
+            let tag = format!("device-library-v{}", manifest.version);
+            let (host, path, _) = source.endpoint("device-library", &tag, "library.json");
+            get(host, &path, manifest.length, false)?
+        }
+        Source::GitHub => fetch("library.json", manifest.length)?,
+    };
+    data.ok_or_else(|| "缺少设备库文件。".to_string())
 }
 
 #[cfg(test)]
@@ -345,6 +347,60 @@ mod tests {
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    // Opt in only. Exercise the real trust root, transport, parser and staging
+    // path without touching user settings, personal rules, or the active cache.
+    #[test]
+    #[ignore = "requires the two public independent library feeds"]
+    fn published_library_round_trip() {
+        let key = key().expect("library public key");
+        let mut expected = None;
+        for source in [Source::GitHub, Source::R2] {
+            let index = source.index(true).unwrap().expect("published index");
+            let Signed { manifest, proof } = Signed::parse(&index, &key).unwrap();
+            let bytes = download_from(source, &manifest).unwrap();
+            let status = manifest.verify(&bytes).unwrap();
+            assert_eq!(expected.get_or_insert_with(|| manifest.clone()), &manifest);
+            manifest.ensure_current(None, status.version - 1).unwrap();
+            if let Some(next) = status.version.checked_add(1) {
+                assert!(manifest.ensure_current(None, next).is_err());
+            }
+            let dir = std::env::temp_dir().join(format!(
+                "batteryhub-feed-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&dir).unwrap();
+            Cache::default()
+                .store(&dir, &manifest, &proof, &bytes)
+                .unwrap();
+            let reopened = Cache::read(&dir, &key).unwrap();
+            assert_eq!(reopened.floor.as_ref(), Some(&manifest));
+            let read = reopened.document(&dir).unwrap();
+            assert_eq!(read, bytes);
+            assert_eq!(
+                fs::read_dir(manifest.folder(&dir).join("rules"))
+                    .unwrap()
+                    .count(),
+                status.count
+            );
+            println!(
+                "{source:?}: signed library {} / {} rules, offline reload OK",
+                status.version, status.count
+            );
+            fs::remove_dir_all(&dir).unwrap();
+        }
+        let signed = signed_index(key).unwrap().unwrap();
+        assert_eq!(signed.manifest, expected.unwrap());
+        let base = document(bundled()).unwrap();
+        signed.manifest.ensure_current(None, base.version).unwrap();
+        if base.version == signed.manifest.version {
+            signed.manifest.verify(bundled()).unwrap();
+        }
+    }
 
     fn fixture(v: u32, bytes: &[u8]) -> (VerifyingKey, Vec<u8>) {
         // This deterministic test signing identity is never a production key.

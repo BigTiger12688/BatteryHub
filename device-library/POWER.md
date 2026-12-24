@@ -65,3 +65,14 @@ Charge and drain rates use the median seconds per percentage point across the la
 - The original fixed-step discharge table is retained from the prior library. Keep its existing hardware references when comparing old and new results. The data comes from the VGN HUB reference implementation. Only a subset of the hardware has been tested locally.
 - The irregular voltage tables preserve the former HID++ driver data. Charging and topping values originate from the upstream GPL-3.0 `voltage_charge.h`. See [upstream driver credits](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13/src/drivers). The application no longer generates timed percentage ramps for those readings.
 - Run `cargo test --locked --lib battery::` and `cargo test --locked --lib hid::custom::catalog::tests`. Compare fresh samples, transitions, sleep, reconnect, low warnings and full charge against independent evidence. The local study reports observed changes, not absolute capacity accuracy.
+
+## 如何核对学习结果 / Checking learned results
+
+- `curveAssessment` 记录曲线来源、可用电压范围、同曲线硬件绑定数和对照记录。绑定数不代表经过实测的设备数。单纯的固定偏差不能判断哪个输入更准确。如果独立的硬件信号不足，且两种输入明显冲突，自动模式保留读数和学习，暂停给出绝对续航时间。
+- 自动模式下，只有在连续三个不重叠的有效放电区间中，每段上报值至少下降十个百分点，电压估计却至少上升五个百分点，才会因反向趋势排除曲线。每段至少半小时，需要多次稳定观测。独立端点证据和明确的来源设置优先。短时压降需实际回升才会成为恢复样本，不能推断出负载或电芯容量。
+- `runtimeChecks` 对照预测与实际到达学习终点的时间。正偏差表示高估，负偏差表示低估。按最近三次有效周期统计，提前充电不计为耗尽。最近一次误差超过 25%，或最近两次均超过 15% 时，暂缓显示续航并在后台复核。这些数值是保守的工程判据，不能代表实际电池的容量误差。
+- 本地只保存硬件标识摘要。相同型号没有可信的序列号、可区分的版本或子设备标识时，无法可靠辨认交换。耗电速度持续显著变化时会重新学习，不会声称已确认换电池。
+
+The local `curveAssessment` includes source, applicable voltage range, matching hardware bindings and independent discharge comparisons. A shared reference table and a steady offset cannot establish absolute charge. Large unresolved differences suspend absolute runtime estimates. Three separate intervals of at least 30 minutes with a reported drop of at least ten points and a curve rise of at least five can disqualify the curve in automatic mode. Explicit preferences and corroborated hardware milestones take precedence.
+
+`runtimeChecks` compares frozen predictions with the time actually observed to the learned endpoint over the last three qualifying cycles. Early charging does not count as exhaustion. Positive bias means overestimation. A relative error above 25% on the last cycle or above 15% on each of the last two suppresses the estimate while checks continue. These are engineering safeguards, not capacity measurements. Identity digests remain local. Without distinguishing hardware evidence, a sustained change in discharge rate prompts relearning but cannot confirm battery replacement.

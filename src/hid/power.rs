@@ -29,6 +29,7 @@ pub fn enable_power_events() {
 
 struct Channel {
     path: String,
+    identity: Option<String>,
     plan: Plan,
     stop: AtomicBool,
     sample: Mutex<Option<(Instant, Reading)>>,
@@ -130,8 +131,10 @@ impl Stream {
         if !d.connected || d.asleep {
             return None;
         }
-        let reading = Reading::new(d.percent.try_into().ok()?, d.charging)?
+        let mut reading = Reading::new(d.percent.try_into().ok()?, d.charging)?
             .voltage(d.millivolts.try_into().ok()?);
+        reading.low = d.low_signal;
+        reading.full = d.full_signal.then_some(d.full);
         self.battery = Some(now);
         self.waiting = None;
         Some(reading)
@@ -182,6 +185,7 @@ fn watch(
     let device = info.open_device(api).ok()?;
     let channel = Arc::new(Channel {
         path,
+        identity: super::identity::signature(info),
         plan: plan.clone(),
         stop: AtomicBool::new(false),
         sample: Mutex::new(None),
@@ -276,7 +280,7 @@ pub(super) fn sync(api: &HidApi) {
         targets.entry(id).and_modify(|t| *t = None).or_insert(Some((
             c,
             plan,
-            super::opaque(c.path().to_bytes()),
+            super::identity::cache_key(c),
         )));
     }
     let Ok(mut channels) = CHANNELS.lock() else {
@@ -303,6 +307,28 @@ pub(super) fn sync(api: &HidApi) {
     }
 }
 
+// A fresh report must replace *all* charge flags. In particular, a prior
+// inferred full or hardware low signal cannot be copied into the new sample.
+fn refresh(d: &Device, reading: Reading) -> Device {
+    Device {
+        connected: true,
+        asleep: false,
+        radio_silent: false,
+        cached_at: None,
+        sleep_hold_until: None,
+        replayed: false,
+        detail: String::new(),
+        charging: reading.charging,
+        percent: reading.percent.into(),
+        millivolts: reading.mv.into(),
+        low_signal: reading.low,
+        full_signal: reading.full.is_some(),
+        full: reading.full.unwrap_or(false),
+        inferred_full: false,
+        ..d.clone()
+    }
+}
+
 /// Only update a unique, already identified standard device. Never turn a
 /// cached radio frame or a different slot on the same receiver into a sample.
 pub fn power_events(devices: &[Device]) -> Vec<Device> {
@@ -325,20 +351,14 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
                 && crate::monitor::Feed::of(&d.key) == crate::monitor::Feed::Standard
         });
         let Some(d) = matches.next() else { continue };
-        if matches.next().is_some() || !d.batteries.is_empty() || !d.level.is_empty() {
+        if matches.next().is_some()
+            || !d.batteries.is_empty()
+            || !d.level.is_empty()
+            || w.identity != d.battery_identity
+        {
             continue;
         }
-        rows.push(Device {
-            connected: true,
-            asleep: false,
-            radio_silent: false,
-            cached_at: None,
-            detail: String::new(),
-            charging: reading.charging,
-            percent: reading.percent.into(),
-            millivolts: reading.mv.into(),
-            ..d.clone()
-        });
+        rows.push(refresh(d, reading));
     }
     rows
 }
@@ -358,10 +378,7 @@ mod tests {
         let rows: Vec<_> = api
             .device_list()
             .filter(|info| ids.contains(&(info.vendor_id(), info.product_id())))
-            .filter_map(|i| {
-                super::super::single(&api, i)
-                    .map(|d| d.with_product((i.vendor_id(), i.product_id())))
-            })
+            .filter_map(|i| super::super::single(&api, i).map(|d| d.with_hid(i)))
             .collect();
         for d in &rows {
             println!(
@@ -434,10 +451,7 @@ mod tests {
                             d.percent, d.millivolts, d.charging
                         );
                     }
-                    let alerts = m.accept(
-                        vec![d.with_product((info.vendor_id(), info.product_id()))],
-                        now,
-                    );
+                    let alerts = m.accept(vec![d.with_hid(info)], now);
                     let current = &m.devices[0];
                     if current.live() {
                         if expired {
@@ -500,6 +514,28 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
         }
         panic!("did not observe a full sleep and wake cycle");
+    }
+
+    #[test]
+    fn passive_frames_replace_prior_alarm_and_completion_flags() {
+        let prev = Device {
+            full: true,
+            full_signal: true,
+            inferred_full: true,
+            low_signal: true,
+            sleep_hold_until: Some(12),
+            replayed: true,
+            ..Default::default()
+        };
+        let normal = refresh(&prev, Reading::new(41, false).unwrap());
+        assert!(!normal.full && !normal.inferred_full && !normal.full_signal && !normal.low_signal);
+        assert!(normal.live() && normal.sleep_hold_until.is_none() && !normal.replayed);
+        let mut low = Reading::new(6, false).unwrap();
+        low.low = true;
+        let d = refresh(&normal, low);
+        assert!(d.low_signal);
+        let full = refresh(&d, Reading::new(100, false).unwrap().completed());
+        assert!(full.full && full.full_signal && !full.low_signal);
     }
 
     fn sample_stream() -> Stream {
@@ -567,6 +603,7 @@ mod tests {
         plan.revision = custom::native::revision().wrapping_sub(1);
         let old = Channel {
             plan,
+            identity: None,
             path: String::new(),
             stop: AtomicBool::new(false),
             sample: Mutex::new(None),

@@ -90,7 +90,7 @@ pub(super) fn scheduled(
     else {
         return None;
     };
-    let key = super::opaque(info.path().to_bytes());
+    let key = super::identity::cache_key(info);
     let now = Instant::now();
     let mut gates = GATES.lock().ok()?;
     let init = || Gate {
@@ -115,6 +115,9 @@ pub(super) fn scheduled(
         g.failures = g.failures.saturating_add(1);
     }
     let mut last = g.last.clone()?;
+    if g.failures == 0 {
+        last.replayed = true;
+    }
     if g.failures > 0 && last.connected {
         last.asleep = true;
         last.percent = -1;

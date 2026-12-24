@@ -272,7 +272,13 @@ impl Cache {
         for d in &mut out {
             if d.live() && d.grace_sec > 0 {
                 self.0.insert(d.key.clone(), (now, d.clone()));
-            } else if !d.connected || d.live() {
+            } else if !d.connected
+                || d.live()
+                || self
+                    .0
+                    .get(&d.key)
+                    .is_some_and(|(_, old)| crate::hid::distinct_identity(old, d))
+            {
                 self.0.remove(&d.key);
             } else if let Some((time, old)) = self.0.get(&d.key) {
                 // Preserve the driver's link state. In particular, a Keychron
@@ -507,10 +513,11 @@ impl Monitor {
         rows.retain(|row| {
             row.live()
                 && Feed::of(&row.key) == Feed::Standard
-                && self
-                    .devices
-                    .iter()
-                    .any(|old| old.key == row.key && old.input_id == row.input_id)
+                && self.devices.iter().any(|old| {
+                    old.key == row.key
+                        && old.input_id == row.input_id
+                        && old.battery_identity == row.battery_identity
+                })
         });
         if rows.is_empty() {
             return vec![];
@@ -584,6 +591,18 @@ impl Monitor {
         let mut sleep_reports = HashSet::new();
         for d in &mut input {
             d.sleep_hold_until = None;
+            // An offline replacement may be the first thing we see. Invalidate
+            // holds before interpreting radio silence, not just at the first
+            // valid percentage. Keep the user's history and preferences intact.
+            if self
+                .devices
+                .iter()
+                .any(|old| old.key == d.key && crate::hid::distinct_identity(old, d))
+            {
+                self.last.remove(&d.key);
+                self.charge.forget(&d.key);
+                self.warned.remove(&d.key);
+            }
             if d.radio_silent
                 && !d.connected
                 && d.input_id.is_some()
@@ -630,6 +649,9 @@ impl Monitor {
                 incoming.push(disconnect(old.clone()));
                 incoming.last_mut().unwrap()
             };
+            if crate::hid::distinct_identity(&old, current) {
+                continue;
+            }
             // Only a transition from a real reading may arm this grace period.
             // Repeated sleep reports, partial feeds and input won't restart it.
             let deadline = if current.connected && !current.live() {
@@ -1089,6 +1111,50 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapped_unit_does_not_replay_another_batterys_cache_or_accept_late_events() {
+        let mut m = Monitor::default();
+        let before = Device {
+            key: "item".into(),
+            percent: 82,
+            grace_sec: 120,
+            kind: "mouse".into(),
+            input_id: Some((1, 2)),
+            battery_identity: Some("0001:0002:s=a".into()),
+            ..Default::default()
+        };
+        let replacement = Device {
+            percent: -1,
+            battery_identity: Some("0001:0002:s=b".into()),
+            ..before.clone()
+        };
+        let mut cache = Cache::default();
+        cache.update(vec![before.clone()], 100);
+        assert_eq!(cache.update(vec![replacement.clone()], 101)[0].percent, -1);
+        assert!(cache.update(vec![], 102).is_empty());
+        m.accept(vec![before.clone()], 100);
+        m.accept(
+            vec![Device {
+                radio_silent: true,
+                connected: false,
+                ..replacement.clone()
+            }],
+            101,
+        );
+        assert_eq!(m.devices[0].percent, -1);
+        assert!(m.devices[0].cached_at.is_none());
+        assert!(m.tray_meter().0.is_none());
+        m.accept(
+            vec![Device {
+                percent: 36,
+                ..replacement
+            }],
+            102,
+        );
+        m.receive_power(vec![before], 103);
+        assert_eq!(m.devices[0].percent, 36);
+    }
 
     #[test]
     fn display_hold_expires_without_polling_and_never_renews_a_reading() {
@@ -1938,6 +2004,10 @@ mod tests {
                     .as_array()
                     .and_then(|a| a.iter().find(|b| b["part"] == f.part))
                 {
+                    println!(
+                        "assessment {} {} checks={}",
+                        d.name, row["curveAssessment"], report["forecast"]["runtimeChecks"]
+                    );
                     if let Some(s) = row["recent"].as_array().and_then(|a| a.last()) {
                         println!(
                             "reading {} raw={} mv={} candidate={} display={} rejected={} reason={} gauge={} calibration={} voltage={}",

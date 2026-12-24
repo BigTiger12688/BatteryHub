@@ -29,7 +29,7 @@ impl Source {
 
     pub(super) fn index(self, library: bool) -> Result<Option<Vec<u8>>, String> {
         let product = if library {
-            "device-library"
+            "device-library/standalone"
         } else {
             "software"
         };
@@ -37,7 +37,7 @@ impl Source {
             Self::R2 => (MIRROR, format!("/{product}/latest.json")),
             Self::GitHub => {
                 let branch = if library {
-                    "device-library"
+                    "device-library/standalone"
                 } else {
                     "update-feed/software"
                 };

@@ -275,7 +275,10 @@ impl Reading {
                         // leave the old value on screen indefinitely.
                         continuing_sag
                             && (age >= 60
-                                || (age >= (policy.cadence * 4).clamp(20, 60)
+                                || (age
+                                    >= (policy.cadence * 4)
+                                        .clamp(20, 60)
+                                        .max(policy.sag_delay.unwrap_or_default())
                                     && first.candidate.abs_diff(s.candidate) <= 2))
                     } else {
                         age > 0
@@ -517,6 +520,9 @@ impl Source<'_> {
             cell.full,
             cell.full_signal,
         );
+        if stats.baseline_changed(now) {
+            *r = None;
+        }
         cell.percent = sample.candidate;
         cell.inferred_full = sample.phase == learning::Phase::Likely;
         let state = if let Some(o) = r {
@@ -703,6 +709,9 @@ impl Tracker {
             let stats = self
                 .study
                 .stats(key, &c.name, &format!("{:?}", unit(&c.level)), now);
+            if stats.identify(d.battery_identity.as_deref(), now) {
+                state.parts.remove(&c.name);
+            }
             if let Some(id) = d.input_id.or(d.usb_id) {
                 stats.set_hardware(id);
             }

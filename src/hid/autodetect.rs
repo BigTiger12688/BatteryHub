@@ -235,10 +235,10 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             {
                 return None;
             }
-            ask(api, c, f)
+            ask(api, c, f).map(|r| (r, c))
         });
         let Some(profile) = policy(f) else { continue };
-        let reading = reply.filter(|r| {
+        let reading = reply.filter(|(r, _)| {
             (r.percent > 0 || log.confirmed.contains_key(&id))
                 && !(profile.reject_charging == Some(true) && r.charging)
         });
@@ -246,7 +246,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             log.pinned.insert(id, f.to_owned());
         }
         log.record(id, f, reading.is_some());
-        let Some(r) = reading else {
+        let Some((r, c)) = reading else {
             log.last.remove(&id);
             continue;
         };
@@ -259,7 +259,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             kind,
             false,
         );
-        device = device.with_product(id);
+        device = device.with_hid(c);
         device.library_id = Some(format!("auto:{f}"));
         device.detail = format!("Auto-detected ({f})");
         if profile.interval_sec.is_some() {

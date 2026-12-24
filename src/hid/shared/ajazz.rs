@@ -20,7 +20,7 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
         if let Some(s) = mice::single(api, c, &key, "") {
             seen.insert(id);
             safety::detected(id.0, id.1);
-            if tx.send(s.with_product(id)).is_err() {
+            if tx.send(s.with_hid(c)).is_err() {
                 return;
             }
         }

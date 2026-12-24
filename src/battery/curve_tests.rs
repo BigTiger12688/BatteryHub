@@ -311,3 +311,83 @@ fn a_hardware_low_flag_cannot_be_lifted_to_full_by_a_curve() {
     assert!(!d.inferred_full);
     assert_eq!(tracker.study.gauge(&d.key, "", START + 60), Some(32));
 }
+
+#[test]
+fn offset_is_not_a_capacity_label_and_only_opposing_trends_can_veto() {
+    let mut r = Replay::default();
+    for i in 0..=30 {
+        let s = r.level(75 - i, 95 - i);
+        assert!(s.calibrated);
+        assert!(r.study.unresolved_curve("test", ""));
+    }
+    let report = r.study.report();
+    let c = &report["batteries"][0]["curveAssessment"];
+    assert_eq!(c["evidence"], "conflict");
+    assert_eq!(c["comparisons"].as_array().unwrap().len(), 3);
+    assert_eq!(c["comparisons"][0]["curveDrop"], 10);
+    let mut r = Replay::default();
+    for i in 0..30 {
+        assert!(r.level(85 - i, 45 + i).calibrated);
+    }
+    r.level(55, 75);
+    let s = r.level(54, 76);
+    assert_eq!(s.rejected_curve, Some(76));
+    assert_eq!(s.candidate, 54);
+    let mut p = profile();
+    p.settings.preferred_source = options::Preferred::VoltageCurve;
+    assert!(r.tick(&p, 54, 3760, false).calibrated);
+}
+
+#[test]
+fn physical_change_within_scope_restarts_only_affected_cell_without_reusing_display() {
+    let mut t = Tracker::default();
+    let mut read = |time: i64, level: i32, id: Option<&str>| {
+        let mut d = Device {
+            key: "cell".into(),
+            percent: level,
+            connected: true,
+            battery_identity: id.map(str::to_owned),
+            ..Default::default()
+        };
+        t.adjust(&mut d, time);
+        (d.percent, t.study.replaced("cell", "", time))
+    };
+    assert_eq!(read(START, 88, Some("1248:0021:s=first")), (88, false));
+    assert_eq!(read(START + 2, 88, None), (88, false));
+    assert_eq!(
+        read(START + 4, 88, Some("1248:0021:r=revision")),
+        (88, false)
+    );
+    assert_eq!(read(START + 6, 45, Some("1248:0021:s=second")), (45, true));
+    assert_eq!(read(START + 8, 45, Some("1248:0021:s=second")), (45, false));
+    let r = t.study.report();
+    assert_eq!(r["batteries"][0]["samples"], 2);
+    assert!(!r.to_string().contains("second\""));
+    let mut restored: Study =
+        serde_json::from_slice(&serde_json::to_vec(&t.study).unwrap()).unwrap();
+    assert!(
+        restored
+            .stats("cell", "", "Percent", START + 15)
+            .identify(Some("1248:0021:s=third"), START + 15)
+    );
+}
+
+#[test]
+fn only_observed_voltage_recoveries_train_the_reversible_dip_window() {
+    let mut r = Replay {
+        now: START + 60,
+        ..Default::default()
+    };
+    let p = profile();
+    for _ in 0..3 {
+        for (dt, mv) in [(5, 3800), (5, 3700), (40, 3800)] {
+            r.now = r.now.max(START) + dt - 60;
+            r.tick(&p, 80, mv, false);
+        }
+    }
+    assert_eq!(r.evidence()["recoveryCount"], 3);
+    assert_eq!(r.evidence()["sagConfirmationSec"], 40);
+    r.tick(&p, 80, 3700, false);
+    r.tick(&p, 80, 3800, true);
+    assert_eq!(r.evidence()["recoveryCount"], 3);
+}

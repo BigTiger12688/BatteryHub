@@ -150,7 +150,7 @@ pub(super) fn select(
     flows: &[Flow],
     sizes: [u16; 3],
 ) -> Option<Device> {
-    let path = super::super::opaque(c.path().to_bytes());
+    let path = super::super::identity::cache_key(c);
     let mut routes = ROUTES.lock().ok()?;
     let state = routes.entry(path).or_default();
     if state.next.is_some_and(|at| at > Instant::now()) {

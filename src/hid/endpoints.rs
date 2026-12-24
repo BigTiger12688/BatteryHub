@@ -560,7 +560,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
     let path = e
         .signature
         .as_ref()
-        .map(|_| super::opaque(info.path().to_bytes()));
+        .map(|_| super::identity::cache_key(info));
     if let Some(k) = &path
         && REJECTED.lock().ok()?.blocked(k, revision, e)
     {

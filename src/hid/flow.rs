@@ -1787,7 +1787,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
         return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
     }
     if let Some([success, miss]) = flow.cache {
-        let path = super::opaque(info.path().to_bytes());
+        let path = super::identity::cache_key(info);
         if let Some((t, saved, value)) = CACHE.lock().ok()?.get(&path)
             && saved == flow
             && t.elapsed().as_secs()
@@ -1797,7 +1797,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
                     miss
                 })
         {
-            return value.clone();
+            return value.clone().map(|mut d| {
+                d.replayed = true;
+                d
+            });
         }
         let value = run(api, info, flow, o, f);
         CACHE.lock().ok()?.insert(
@@ -1823,7 +1826,7 @@ pub(super) fn sync_receivers(api: &HidApi) {
         let present: std::collections::BTreeSet<_> = api
             .device_list()
             .filter(|c| !super::blocked(c))
-            .map(|c| super::opaque(c.path().to_bytes()))
+            .map(super::identity::cache_key)
             .collect();
         cache.retain(|p, _| present.contains(p));
     }
@@ -2378,7 +2381,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     if !flow.identity_names.is_empty() {
         use std::{collections::BTreeMap, sync::Mutex};
         static NAMES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
-        let path = super::opaque(info.path().to_bytes());
+        let path = super::identity::cache_key(info);
         let mut names = NAMES.lock().ok()?;
         if d.name != flow.name {
             names.insert(path, d.name.clone());
@@ -2394,7 +2397,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         d.charging = TRENDS
             .lock()
             .ok()?
-            .entry(super::opaque(info.path().to_bytes()))
+            .entry(super::identity::cache_key(info))
             .or_default()
             .update(d.millivolts.try_into().ok()?, params);
     }

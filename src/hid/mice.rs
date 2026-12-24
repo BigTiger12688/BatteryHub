@@ -99,7 +99,7 @@ pub(super) fn remember(info: &DeviceInfo, d: &Device) {
         .is_some_and(|w| w.track_disconnect == Some(true))
         && let Ok(mut last) = TRACKED.lock()
     {
-        last.insert(id, d.clone().with_product(id));
+        last.insert(id, d.clone().with_hid(info));
     }
 }
 
@@ -760,7 +760,7 @@ impl Route {
             };
         }
         if let Some(p) = &self.pairing
-            && let Some(name) = p.identify(&d, pair, s.connected && !s.asleep)
+            && let Some(name) = p.identify(&d, info, s.connected && !s.asleep)
         {
             s.key = format!("{}:{}", p.prefix, super::opaque(name.as_bytes()));
             s.name = name;
@@ -781,16 +781,16 @@ impl Route {
     }
 }
 impl Pair {
-    fn identify(&self, d: &HidDevice, id: ProductId, awake: bool) -> Option<String> {
+    fn identify(&self, d: &HidDevice, info: &DeviceInfo, awake: bool) -> Option<String> {
         #[derive(Default)]
         struct Cached {
             revision: u64,
             silent: bool,
             model: Option<u8>,
         }
-        static KNOWN: Mutex<BTreeMap<ProductId, Cached>> = Mutex::new(BTreeMap::new());
+        static KNOWN: Mutex<BTreeMap<String, Cached>> = Mutex::new(BTreeMap::new());
         let mut map = KNOWN.lock().ok()?;
-        let cache = map.entry(id).or_default();
+        let cache = map.entry(super::identity::cache_key(info)).or_default();
         let revision = super::custom::native::revision();
         if cache.revision != revision {
             *cache = Cached {
@@ -938,7 +938,7 @@ fn family_device(
                 }
             }
             super::safety::detected(id.0, id.1);
-            return Some((s, r.merge == Some(true)));
+            return Some((s.with_hid(info), r.merge == Some(true)));
         }
     }
     None
@@ -984,15 +984,13 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
         let Some((s, compx)) = family_device(api, id, &mut all) else {
             continue;
         };
-        let s = s.with_product(id);
         if !compx {
             let _ = tx.send(s);
         } else if !s.connected {
             off.insert(s.key.clone(), s);
-        } else if let Some(prev) = live
-            .values_mut()
-            .find(|prev| prev.name == s.name && prev.key != s.key)
-        {
+        } else if let Some(prev) = live.values_mut().find(|prev| {
+            prev.name == s.name && prev.key != s.key && !super::identity::distinct(prev, &s)
+        }) {
             prev.charging |= s.charging;
         } else {
             super::combine(&mut live, s);

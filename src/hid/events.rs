@@ -1,9 +1,7 @@
 //! Receive-only HID handles. Only product-specific vendor collections or
 //! the explicit Halo96 status channel may register here. The receiver does
 //! not need to be configured to enable notifications.
-use super::{
-    Device, DeviceInfo, HidApi, blocked, ignored, lengths, logitech, notify_change, opaque,
-};
+use super::{Device, DeviceInfo, HidApi, blocked, ignored, lengths, logitech, notify_change};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -95,7 +93,7 @@ fn start(
     if blocked(c) {
         return None;
     }
-    let key = opaque(c.path().to_bytes());
+    let key = super::identity::cache_key(c);
     let mut watchers = WATCHERS.lock().ok()?;
     if let Some(w) = watchers.get(&key)
         && !w.stop.load(Ordering::Acquire)
@@ -191,7 +189,7 @@ pub(super) fn sync_receivers(api: &HidApi) {
     let present: BTreeSet<_> = api
         .device_list()
         .filter(|c| !blocked(c))
-        .map(|c| opaque(c.path().to_bytes()))
+        .map(super::identity::cache_key)
         .collect();
     if let Ok(mut watchers) = WATCHERS.lock() {
         watchers.retain(|path, w| {
@@ -229,7 +227,7 @@ pub(super) fn sync_receivers(api: &HidApi) {
         else {
             continue;
         };
-        active.insert(opaque(c.path().to_bytes()));
+        active.insert(super::identity::cache_key(c));
         let mut slots = [None; 256];
         start(api, c, None, Some(policy.clone()), move |r| {
             let (idx, up) = policy.decode(r)?;

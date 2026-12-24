@@ -42,7 +42,7 @@ Installer downloads start on R2 and fall back to GitHub Releases. Within a downl
 
 ## Device library updates
 
-The library index at `/device-library/latest.json` and its GitHub copy on the `device-library` branch carry the original manifest and signature together. BatteryHub retrieves the matching rules from R2 and falls back to GitHub on failure. The branch also retains these files at its root for existing clients.
+Clients that support independent rules use `/device-library/standalone/latest.json` on R2 and the `standalone/` folder on the GitHub `device-library` branch. This keeps incompatible payloads away from older clients. BatteryHub verifies the signed manifest and downloads the matching rules from R2, falling back to GitHub.
 
 | File | Contents |
 | --- | --- |

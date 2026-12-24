@@ -11,6 +11,7 @@ mod tests;
 #[serde(rename_all = "camelCase")]
 pub struct Forecast {
     pub part: String,
+    pub runtime_checks: cycles::Validation,
     pub trend: Option<trend::Report>,
     pub learning: Option<habits::Learning>,
     pub hours: Option<f64>,
@@ -90,6 +91,7 @@ impl History {
 
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            series.model_start = series.last_seen().saturating_add(1);
             series.learned = Default::default();
             series.cycles = Default::default();
             series.habits = Some(Default::default());
@@ -102,6 +104,7 @@ impl History {
         // explicit empty model also prevents replay after recording resumes.
         for s in self.series.values_mut() {
             s.pause();
+            s.model_start = s.last_seen().saturating_add(1);
             s.cycles = Default::default();
             s.habits = Some(Default::default());
             s.trend = Some(Default::default());
@@ -116,6 +119,10 @@ impl History {
         let mut changed = false;
         for (id, s) in self.series.iter_mut().filter(|(k, _)| owner(k) == d.key) {
             let part = id.split_once('\0').map_or("", |(_, p)| p);
+            if study.replaced(&d.key, part, now) {
+                s.reset_cell(now);
+                changed = true;
+            }
             let valid = if part.is_empty() {
                 d.level.is_empty()
             } else {
@@ -230,9 +237,17 @@ impl History {
         } else {
             self.record_parts(d, now, Some(study))
         };
-        for name in std::iter::once("").chain(d.batteries.iter().map(|c| c.name.as_str())) {
+        for (name, charging) in std::iter::once(("", d.charging))
+            .chain(d.batteries.iter().map(|c| (c.name.as_str(), c.charging)))
+        {
             if let Some(s) = self.series.get_mut(&part_id(&d.key, name)) {
                 s.learned = study.runtime_hint(&d.key, name);
+                // Plugging in suspends discharge calibration. A charging voltage
+                // cannot resolve conflicting discharge estimates.
+                let unresolved =
+                    (charging && s.unresolved_curve) || study.unresolved_curve(&d.key, name);
+                changed |= s.unresolved_curve != unresolved;
+                s.unresolved_curve = unresolved;
             }
         }
         changed
@@ -295,7 +310,25 @@ impl History {
             if drift && allow {
                 f.reason = "changed";
             }
-            s.cycles.qualify(&mut f, pct);
+            s.cycles.qualify(&mut f, pct, now);
+            s.cycles.review(&mut f, now);
+            // A validated rate of change can still be informative when the
+            // absolute gauge level is disputed. Keep learning, withhold ETAs.
+            if s.unresolved_curve {
+                f.hours = None;
+                f.low_hours = None;
+                f.high_hours = None;
+                f.full_hours = None;
+                f.full_low_hours = None;
+                f.full_high_hours = None;
+                f.to_full = None;
+                f.endpoint = 0;
+                f.confidence = 0;
+                f.reason = "samples";
+                if let Some(l) = &mut f.learning {
+                    l.next = None;
+                }
+            }
             if (f.reason == "changed" || f.reason == "gap")
                 && let Some(t) = &mut f.trend
             {
@@ -543,6 +576,35 @@ fn awake_periods(points: &[Point], current: &[Point]) -> Option<(Run, usize)> {
 }
 
 impl Series {
+    fn reset_cell(&mut self, now: i64) {
+        self.pause();
+        self.model_start = now;
+        self.unresolved_curve = false;
+        self.cycles = Default::default();
+        self.trend = Some(Default::default());
+        self.habits = Some(Default::default());
+        self.learned = Default::default();
+    }
+
+    // Use the same forecast as an online device, before its outcome exists.
+    // A suppressed estimate can still be tested privately on the next cycle.
+    pub(super) fn freeze_runtime(&mut self, now: i64, pct: i32) {
+        let Some(slot) = self.cycles.checkpoint(pct, now) else {
+            return;
+        };
+        if self
+            .trend
+            .as_ref()
+            .is_some_and(|t| t.report(now, pct, true).stage == "changed")
+        {
+            return;
+        }
+        let mut f = Forecast::default();
+        self.estimate(&mut f, now, pct, false);
+        self.cycles.qualify(&mut f, pct, now);
+        self.cycles.freeze(slot, &f, now);
+    }
+
     fn break_measurement(&mut self) {
         if let Some(t) = &mut self.trend {
             t.pause(false);
@@ -551,6 +613,7 @@ impl Series {
             h.interrupt(false);
         }
         self.cycles.break_trace();
+        self.charge_points.clear();
         self.interrupted = true;
     }
 
@@ -574,7 +637,9 @@ impl Series {
             .samples
             .iter()
             .copied()
-            .filter(|p| (now.saturating_sub(RETENTION)..=now).contains(&p.time))
+            .filter(|p| {
+                (now.saturating_sub(RETENTION).max(self.model_start)..=now).contains(&p.time)
+            })
             .collect();
         // Use an actual new reading between chart writes, never the wall clock.
         if let (Some(actual), Some(p)) = (self.last_observed, points.last())

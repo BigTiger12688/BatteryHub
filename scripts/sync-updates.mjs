@@ -44,10 +44,12 @@ function github(spec,contents,entry,key) {
     assert(file.size <= 16384 && file.encoding === 'base64')
     return Buffer.from(file.content,'base64')
   }
+  // Keep older clients on their own format. They reject standalone rule documents.
+  const prefix = spec.index.slice(0, spec.index.lastIndexOf('/') + 1)
   const old = paths.has(spec.index) && blob(spec.index)
   let current = old && JSON.parse(old)
-  if (!current && spec.product === 'device-library' && paths.has('manifest.json')) {
-    current = {schema:1,manifest:blob('manifest.json').toString(),signature:blob('manifest.json.sig').toString('hex')}
+  if (!current && spec.product === 'device-library' && paths.has(prefix + 'manifest.json')) {
+    current = {schema:1,manifest:blob(prefix + 'manifest.json').toString(),signature:blob(prefix + 'manifest.json.sig').toString('hex')}
   }
   const index = merge(spec,entry,current,key)
   if (!index) {
@@ -56,12 +58,12 @@ function github(spec,contents,entry,key) {
   }
   const bytes = Buffer.from(JSON.stringify(index) + '\n')
   if (old && old.equals(bytes) && (spec.product === 'software' ||
-      spec.files.every(name => paths.has(name) && api('git/blobs/' + paths.get(name)).content.replace(/\s/g,'') === contents.get(name).toString('base64')))) {
+      spec.files.every(name => paths.has(prefix + name) && api('git/blobs/' + paths.get(prefix + name)).content.replace(/\s/g,'') === contents.get(name).toString('base64')))) {
     return console.log('GitHub index already synchronized')
   }
   const files = new Map([[spec.index,bytes]])
-  // Keep the existing raw GitHub URLs working for installed clients.
-  if (spec.product === 'device-library') for (const file of spec.files) files.set(file,contents.get(file))
+  // Publish the signed envelope and all its files in the same atomic tree.
+  if (spec.product === 'device-library') for (const file of spec.files) files.set(prefix + file,contents.get(file))
   const tree = Array.from(files,([path,data]) => ({
     path,mode:'100644',type:'blob',
     sha:api('git/blobs',{content:data.toString('base64'),encoding:'base64'}).sha

@@ -169,7 +169,7 @@ impl Port<'_> {
             if target == bus.base {
                 d.via = bus.root_via.clone()
             }
-            send(d)
+            send(d.with_hid(info).with_child(info, target, child))
         }
     }
 }
@@ -208,7 +208,7 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             };
             port.scan(flow, c, |d| {
                 seen.insert(id);
-                let _ = tx.send(d.with_product(id));
+                let _ = tx.send(d);
             });
         }
     }

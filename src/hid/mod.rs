@@ -12,6 +12,8 @@ mod flow_stream;
 mod gaming;
 #[cfg(test)]
 mod headsets;
+mod identity;
+pub(crate) use identity::distinct as distinct_identity;
 
 mod logitech;
 mod mice;
@@ -239,9 +241,7 @@ fn poll(tx: mpsc::Sender<Device>) {
         if !blocked(info)
             && (matched(info.vendor_id(), info.product_id()) || endpoints::candidate(info))
             && let Some(device) = single(&api, info)
-            && tx
-                .send(device.with_product((info.vendor_id(), info.product_id())))
-                .is_err()
+            && tx.send(device.with_hid(info)).is_err()
         {
             return;
         }
@@ -257,9 +257,7 @@ fn poll(tx: mpsc::Sender<Device>) {
         if !blocked(info)
             && rapoo::matched(info.vendor_id(), info.product_id())
             && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
-            && tx
-                .send(d.with_product((info.vendor_id(), info.product_id())))
-                .is_err()
+            && tx.send(d.with_hid(info)).is_err()
         {
             return;
         }
@@ -310,6 +308,19 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
         Entry::Occupied(mut slot) => {
             let previous = slot.get_mut();
             let mut incoming = device;
+            if identity::distinct(previous, &incoming) {
+                // Different physical units may share a logical model key.
+                // Never splice a charge flag from one onto another's level.
+                // Prefer a real sample, then use a stable tie-breaker.
+                let rank = |d: &Device| (d.live() && !d.replayed, d.live(), d.connected);
+                if rank(&incoming) > rank(previous)
+                    || rank(&incoming) == rank(previous)
+                        && incoming.battery_identity < previous.battery_identity
+                {
+                    *previous = incoming;
+                }
+                return;
+            }
             // A second collection can still have a live reading even when
             // the first reported a sleeping or disconnected radio.
             if incoming.connected
@@ -389,6 +400,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn distinct_units_never_combine_charge_state_and_level() {
+        let level = Device {
+            key: "unit".into(),
+            percent: 32,
+            via: WIRELESS.into(),
+            battery_identity: Some("1234:5678:s=a".into()),
+            ..Default::default()
+        };
+        let cable = Device {
+            key: "unit".into(),
+            via: CABLE.into(),
+            charging: true,
+            battery_identity: Some("1234:5678:s=b".into()),
+            ..Default::default()
+        };
+        for pair in [[level.clone(), cable.clone()], [cable, level.clone()]] {
+            let mut out = BTreeMap::new();
+            for d in pair {
+                combine(&mut out, d);
+            }
+            assert_eq!(out["unit"], level);
+        }
+    }
     #[test]
     fn cable_plus_receiver_in_any_order() {
         let cable = Device {

@@ -388,7 +388,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                     .unwrap_or_else(|| format!("{} ({target:04X})", s.name));
                 let device = p.device(target, &s.kind, name, &p.child_via);
                 if let Some(out) = q.sample(&d, s.transaction, device, active)
-                    && tx.send(out.with_product(pair)).is_err()
+                    && tx.send(out.with_hid(info)).is_err()
                 {
                     return;
                 }
@@ -413,7 +413,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             continue;
         };
         seen.insert(pair);
-        if tx.send(direct.with_product(pair)).is_err() {
+        if tx.send(direct.with_hid(info)).is_err() {
             return;
         }
         if let Some(a) = &p.auxiliary
@@ -433,7 +433,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 };
                 if out.connected {
                     out.key.push_str(&format!(":{t:02x}"));
-                    if tx.send(out.with_product(pair)).is_err() {
+                    if tx.send(out.with_hid(info)).is_err() {
                         return;
                     }
                 }

@@ -4,6 +4,8 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Cycle {
+    #[serde(default)]
+    checks: [Option<Outcome>; 2],
     seconds: u32,
     #[serde(default)]
     recorded: i64,
@@ -23,6 +25,8 @@ pub(super) struct Cycles {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Trace {
+    #[serde(default)]
+    pending: [Option<Prediction>; 2],
     start: i64,
     top: i32,
     low: i32,
@@ -35,7 +39,159 @@ struct Trace {
     last_drop: i64,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Prediction {
+    time: i64,
+    endpoint: u8,
+    low: u32,
+    expected: u32,
+    high: u32,
+}
+
+impl Prediction {
+    fn valid(&self) -> bool {
+        valid_time(self.time)
+            && self.endpoint < 100
+            && self.low > 0
+            && self.low <= self.expected
+            && self.expected <= self.high
+            && i64::from(self.high) <= MODEL_WINDOW
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Outcome {
+    forecast: Prediction,
+    actual: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Validation {
+    pub comparisons: usize,
+    pub cycles: usize,
+    pub absolute_error_hours: Option<f64>,
+    pub bias_hours: Option<f64>,
+    pub coverage: Option<f64>,
+    pub withheld: bool,
+}
+
+// Discount old evidence at the time scale of the actual battery. A device
+// needing months to discharge should still benefit from its previous cycle.
+fn weight(now: i64, c: &Cycle) -> f64 {
+    let scale = (2 * i64::from(c.seconds)).max(30 * DAY);
+    1. / (1. + now.saturating_sub(c.recorded).max(0) as f64 / scale as f64)
+}
+
 impl Cycles {
+    // One independent checkpoint in each middle quarter of the discharge.
+    // Repeated identical polls cannot inflate confidence.
+    pub(super) fn checkpoint(&self, pct: i32, now: i64) -> Option<usize> {
+        let trace = self.trace.as_ref()?;
+        if trace.last_drop != now || trace.low != pct {
+            return None;
+        }
+        let (_, _, end) = self.baseline(now)?;
+        let span = trace.top - i32::from(end);
+        if span <= 0 {
+            return None;
+        }
+        let quarter = 4 * (trace.top - pct) / span;
+        let slot = match quarter {
+            1 => 0,
+            2 => 1,
+            _ => return None,
+        };
+        trace.pending[slot].is_none().then_some(slot)
+    }
+
+    pub(super) fn freeze(&mut self, slot: usize, f: &Forecast, now: i64) {
+        let (Some(t), Some(lo), Some(center), Some(hi)) =
+            (&mut self.trace, f.low_hours, f.hours, f.high_hours)
+        else {
+            return;
+        };
+        let seconds = |h: f64| (h * 3600.).round() as u32;
+        let prediction = Prediction {
+            time: now,
+            endpoint: f.endpoint,
+            low: seconds(lo),
+            expected: seconds(center),
+            high: seconds(hi),
+        };
+        if prediction.valid() {
+            t.pending[slot] = Some(prediction);
+        }
+    }
+
+    pub(super) fn review(&self, f: &mut Forecast, now: i64) {
+        let v = &mut f.runtime_checks;
+        let mut total = 0.;
+        let mut absolute = 0.;
+        let mut bias = 0.;
+        let mut covered = 0;
+        let mut missed = 0;
+
+        for c in self.recent.iter().rev() {
+            let mut worst: f64 = 0.;
+            let mut scored = false;
+            for outcome in c.checks.iter().flatten() {
+                let p = outcome.forecast;
+                if !p.valid()
+                    || !(0..=MODEL_WINDOW).contains(&now.saturating_sub(c.recorded))
+                    || outcome.actual == 0
+                    || outcome.actual > c.seconds
+                    || p.time.saturating_add(i64::from(outcome.actual)) > c.recorded
+                {
+                    continue;
+                }
+                let delta = f64::from(p.expected) - f64::from(outcome.actual);
+                let relative = delta / f64::from(outcome.actual);
+                if relative.abs() > worst.abs() {
+                    worst = relative;
+                }
+                scored = true;
+                let w = weight(now, c);
+                total += w;
+                absolute += w * delta.abs();
+                bias += w * delta;
+                covered += usize::from((p.low..=p.high).contains(&outcome.actual));
+                v.comparisons += 1;
+            }
+            if scored {
+                v.cycles += 1;
+                // Count independent cycles, not two correlated predictions.
+                if v.cycles <= 2 && worst.abs() > 0.15 {
+                    missed += 1;
+                }
+                if v.cycles == 1 && worst.abs() > 0.25 {
+                    v.withheld = true;
+                }
+            }
+        }
+        if total == 0. {
+            return;
+        }
+        v.absolute_error_hours = Some(absolute / total / 3600.);
+        v.bias_hours = Some(bias / total / 3600.);
+        v.coverage = Some(covered as f64 * 100. / v.comparisons as f64);
+        v.withheld |= missed == 2;
+        if v.withheld {
+            if f.hours.is_some() || !f.charging {
+                f.reason = "changed";
+            }
+            f.hours = None;
+            f.low_hours = None;
+            f.high_hours = None;
+            f.full_hours = None;
+            f.full_low_hours = None;
+            f.full_high_hours = None;
+            f.confidence = 0;
+        } else if f.hours.is_some() && (missed != 0 || covered < v.comparisons) {
+            f.confidence = f.confidence.min(1);
+        }
+    }
+
     pub(super) fn break_trace(&mut self) {
         self.trace = None;
     }
@@ -99,8 +255,25 @@ impl Cycles {
             return;
         }
         let step = ((t.top - t.low) / i32::from(t.steps)).max(1);
+        let checks = t.pending.map(|pending| {
+            let forecast = pending?;
+            let actual = end.saturating_sub(forecast.time);
+            if !forecast.valid()
+                || forecast.time <= t.start
+                || actual <= 0
+                || actual > elapsed
+                || (t.low - i32::from(forecast.endpoint)).abs() > step
+            {
+                return None;
+            }
+            Some(Outcome {
+                forecast,
+                actual: actual as u32,
+            })
+        });
         self.recent.rotate_left(1);
         self.recent[2] = Cycle {
+            checks,
             seconds: elapsed as u32,
             recorded: now,
             end: t.low as u8,
@@ -122,7 +295,13 @@ impl Cycles {
         if device.charging {
             self.finish(previous, now);
         } else if let Some(t) = &mut self.trace {
-            t.offline = None;
+            // A disconnect followed by activity is not a measured drain.
+            // Only a disconnect followed by recharge can close that endpoint.
+            if t.offline.take().is_some()
+                || previous.is_none_or(|p| now.saturating_sub(p.time) > MAX_GAP)
+            {
+                t.pending = Default::default();
+            }
             if !(0..=MODEL_WINDOW).contains(&now.saturating_sub(t.start))
                 || !(1..=100).contains(&t.top)
                 || !(0..=t.top).contains(&t.low)
@@ -153,6 +332,7 @@ impl Cycles {
         {
             // The full signal may arrive a few polls after the cable is removed.
             self.trace = Some(Trace {
+                pending: Default::default(),
                 start: now,
                 top: pct,
                 low: pct,
@@ -177,7 +357,7 @@ impl Cycles {
         *self != before
     }
 
-    fn baseline(&self) -> Option<(f64, f64, u8)> {
+    fn baseline(&self, now: i64) -> Option<(f64, f64, u8)> {
         let n = if self.recent[1].end == 0 && self.recent[2].end == 0 {
             2
         } else {
@@ -188,6 +368,9 @@ impl Cycles {
             !(1800..=MODEL_WINDOW).contains(&i64::from(c.seconds))
                 || !(1..=12).contains(&c.step)
                 || c.end >= 100
+                || !(0..=MODEL_WINDOW).contains(&now.saturating_sub(c.recorded))
+                || c.top <= c.end
+                || c.top > 100
         }) {
             return None;
         }
@@ -204,10 +387,12 @@ impl Cycles {
         Some((f64::from(fast) / 3600., f64::from(slow) / 3600., high))
     }
 
-    fn remaining(&self, pct: i32, rate: f64, end: u8) -> Option<(f64, f64)> {
+    fn remaining(&self, pct: i32, rate: f64, end: u8, now: i64) -> Option<(f64, f64, f64)> {
         let n = if end == 0 { 2 } else { 3 };
         let mut low = f64::INFINITY;
         let mut high = 0_f64;
+        let mut sum = 0.;
+        let mut total = 0.;
         for c in &self.recent[3 - n..] {
             let (floor, top) = (i32::from(c.end), i32::from(c.top));
             let from = (pct + 10).min(top);
@@ -220,23 +405,34 @@ impl Cycles {
             if !(0.75..=1.3).contains(&ratio) {
                 return None;
             }
-            let total = habits::integrate(&c.bands, floor, top, floor, top)?;
-            let tail = f64::from(c.seconds) - total;
+            let measured = habits::integrate(&c.bands, floor, top, floor, top)?;
+            let tail = f64::from(c.seconds) - measured;
             let left = habits::integrate(&c.bands, floor, top, floor, pct)?;
             if tail < 0. || tail > left * 0.25 {
                 return None;
             }
+            let w = weight(now, c);
+            sum += w * (left + tail * 0.5) / 3600.;
+            total += w;
             low = low.min(left / 3600.);
             high = high.max((left + tail) / 3600.);
         }
-        (high <= low * 1.35).then_some((low, high))
+        (high <= low * 1.35).then_some((low, sum / total, high))
     }
 
-    pub(super) fn qualify(&self, f: &mut Forecast, pct: i32) {
+    pub(super) fn qualify(&self, f: &mut Forecast, pct: i32, now: i64) {
         f.cycles = self.recent.iter().filter(|c| c.seconds > 0).count();
-        if let Some((fast, slow, end)) = self.baseline() {
+        if let Some((fast, slow, end)) = self.baseline(now) {
             f.endpoint = end;
-            f.full_hours = Some((fast + slow) / 2.);
+            let n = if end == 0 { 2 } else { 3 };
+            let sample = &self.recent[3 - n..];
+            let center = sample
+                .iter()
+                .map(|c| f64::from(c.seconds) * weight(now, c))
+                .sum::<f64>()
+                / sample.iter().map(|c| weight(now, c)).sum::<f64>()
+                / 3600.;
+            f.full_hours = Some(center.clamp(fast, slow));
             f.full_low_hours = Some(fast);
             f.full_high_hours = Some(slow);
             // A short recent slope is a consistency check, not a license
@@ -246,9 +442,9 @@ impl Cycles {
             }
             if f.reason != "changed"
                 && let Some(rate) = f.rate
-                && let Some((low, high)) = self.remaining(pct, rate, end)
+                && let Some((low, center, high)) = self.remaining(pct, rate, end, now)
             {
-                f.hours = Some((low + high) / 2.);
+                f.hours = Some(center.clamp(low, high));
                 f.low_hours = Some(low);
                 f.high_hours = Some(high);
                 return;

@@ -129,6 +129,11 @@ impl Table {
         }
         d
     }
+    // The first occurrence retains the historic cable-compatible key.
+    // Reserve its place even if that child's battery query timed out.
+    fn collides(&self, seen: &mut BTreeSet<Option<u16>>, child: u16) -> bool {
+        !seen.insert(self.stable.map(|_| child))
+    }
     fn read(&self, h: &Features, s: &Step, slot: u8, q: &[u8]) -> Option<Vec<u8>> {
         let mut cmd = [0; 65];
         cmd.get_mut(..q.len())?.copy_from_slice(q);
@@ -212,7 +217,9 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         } else {
             vec![(0, pair.1)]
         };
+        let mut occupied = BTreeSet::new();
         for (slot, child) in slots {
+            let duplicate = t.collides(&mut occupied, child);
             let result = f.execute(|s, q, a, accept| {
                 if a != 0 {
                     return None;
@@ -226,7 +233,15 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             });
             if let Some(d) = result {
                 found.insert(pair);
-                if tx.send(t.identify(d, child).with_product(pair)).is_err() {
+                let mut d = t.identify(d, child);
+                if duplicate {
+                    d.key.push_str(&format!(":slot-{slot}"));
+                }
+                let mut d = d.with_hid(info);
+                if t.scan.is_some() {
+                    d = d.with_child(info, slot, child.into());
+                }
+                if tx.send(d).is_err() {
                     return;
                 }
             }
@@ -236,6 +251,21 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_model_slots_do_not_depend_on_read_order_or_success() {
+        let mut table = Table {
+            stable: Some(42),
+            ..Default::default()
+        };
+        let mut seen = BTreeSet::new();
+        assert!(!table.collides(&mut seen, 42));
+        assert!(!table.collides(&mut seen, 43));
+        assert!(table.collides(&mut seen, 42));
+        table.stable = None;
+        seen.clear();
+        assert!(!table.collides(&mut seen, 42));
+        assert!(table.collides(&mut seen, 43));
+    }
     #[test]
     fn direct_and_paired_keys_and_dynamic_denominator() {
         let mut r = [0; 65];

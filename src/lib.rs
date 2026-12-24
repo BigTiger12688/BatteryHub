@@ -125,6 +125,9 @@ pub struct Device {
     /// Physical HID product, independent of the logical model or slot ID.
     #[serde(skip)]
     pub input_id: Option<(u16, u16)>,
+    /// Local-only evidence for separating battery learning across physical instances.
+    #[serde(skip)]
+    pub battery_identity: Option<String>,
     #[serde(skip)]
     pub usb_id: Option<(u16, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -177,6 +180,7 @@ impl Default for Device {
             cached_at: None,
             replayed: false,
             input_id: None,
+            battery_identity: None,
             usb_id: None,
             library_id: None,
             library_base: None,

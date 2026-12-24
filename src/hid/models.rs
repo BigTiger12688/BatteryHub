@@ -342,6 +342,34 @@ static BASE: LazyLock<Index> = LazyLock::new(|| {
 });
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
+// Rebuild the small curve index only on activation, never scan all rules on
+// each poll. A shared table is provenance, not validation for every revision.
+type CurveBindings = BTreeMap<[u16; 21], usize>;
+fn curve_index(index: &Index) -> CurveBindings {
+    let mut counts = CurveBindings::new();
+    for b in index.values() {
+        if let Some(curve) = b
+            .config
+            .calibration
+            .as_ref()
+            .and_then(|c| c.curve)
+            .or(b.curve)
+        {
+            *counts.entry(curve).or_default() += 1;
+        }
+    }
+    counts
+}
+static CURVES: LazyLock<RwLock<CurveBindings>> = LazyLock::new(|| RwLock::new(curve_index(&BASE)));
+pub(crate) fn curve_bindings(curve: &[u16; 21]) -> usize {
+    CURVES
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(curve)
+        .copied()
+        .unwrap_or_default()
+}
+
 pub(crate) fn power(v: u16, p: u16) -> Option<Arc<Profile>> {
     lookup(v, p).map(|b| b.power.clone())
 }
@@ -451,7 +479,9 @@ pub(super) fn activate(index: &Index, owned: &std::collections::BTreeSet<Pair>) 
         .filter(|(k, _)| !owned.contains(*k))
         .map(|(&k, b)| (k, b.clone()))
         .collect();
+    let counts = curve_index(if index.is_empty() { &BASE } else { index });
     *EXTRA.write().unwrap_or_else(|e| e.into_inner()) = additions;
+    *CURVES.write().unwrap_or_else(|e| e.into_inner()) = counts;
 }
 
 // Shared by offline request triage and the collision regression test.

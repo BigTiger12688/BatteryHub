@@ -434,6 +434,8 @@ impl Habits {
         };
         let mut sums = [(0., 0, 100, 0); 10];
         let mut errors = Vec::new();
+        let mut weight = 0.;
+        let mut weighted_bias = 0.;
         let mut hits = 0;
         for e in self.recent.iter().chain(&self.fragments).chain(
             self.current
@@ -453,6 +455,10 @@ impl Habits {
                 *seconds += f64::from(e.bands[i]);
             }
             if let Some((v, hit)) = e.score {
+                let scale = (2 * i64::from(e.seconds())).max(30 * DAY);
+                let w = 1. / (1. + now.saturating_sub(e.end).max(0) as f64 / scale as f64);
+                weight += w;
+                weighted_bias += w * f64::from(v);
                 errors.push(f64::from(v));
                 hits += usize::from(hit);
             }
@@ -465,7 +471,7 @@ impl Habits {
         l.tests = errors.len();
         if !errors.is_empty() {
             l.error = Some(middle(errors.iter().map(|v| v.abs()).collect()));
-            l.bias = Some(errors.iter().sum::<f64>() / errors.len() as f64);
+            l.bias = Some(weighted_bias / weight);
             l.coverage = Some(100. * hits as f64 / errors.len() as f64);
         }
         // A slow, fine gauge can provide additional independent evidence

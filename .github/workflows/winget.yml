@@ -26,6 +26,7 @@ jobs:
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
+        !startsWith(github.event.workflow_run.head_branch, 'device-library-') &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.path == '.github/workflows/sync-updates.yml'))
     runs-on: windows-2025

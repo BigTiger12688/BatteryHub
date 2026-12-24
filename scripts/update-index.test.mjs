@@ -61,7 +61,7 @@ for (const tag of ['v1.2.3','device-library-v8']) {
   })
   test(tag + ' publishes the pointer only after all public assets verify', async () => {
     const writes = new Map()
-    const pointer = spec.product + '/latest.json'
+    const pointer = tag.startsWith('v') ? 'software/latest.json' : 'device-library/standalone/latest.json'
     const store = {
       read:path=>writes.get(path),
       upload(path,bytes,latest) {
