@@ -13,6 +13,7 @@ use windows::{
     },
     core::{GUID, HSTRING},
 };
+use windows_sys::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
 use winreg::{RegKey, enums::*, transaction::Transaction};
 
 const ARP: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryHub";
@@ -131,6 +132,54 @@ pub(super) fn eligible() -> io::Result<()> {
     Ok(())
 }
 
+// Explorer may expand the 8.3 components of a shortcut target. Ask
+// Windows for aliases of our known file only. Never resolve, execute or
+// follow an arbitrary target supplied by a shortcut.
+fn alias(path: &Path, short: bool) -> Option<String> {
+    let path = HSTRING::from(path.as_os_str());
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: the input is NUL terminated and the capacity is in WCHARs.
+    let n = unsafe {
+        if short {
+            GetShortPathNameW(path.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+        } else {
+            GetLongPathNameW(path.as_ptr(), buf.as_mut_ptr(), buf.len() as u32)
+        }
+    } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    String::from_utf16(&buf[..n]).ok()
+}
+
+fn same_target(actual: &str, expected: &Path) -> bool {
+    if same_path(actual, &expected.to_string_lossy()) {
+        return true;
+    }
+    let Some(long) = alias(expected, false) else {
+        return false;
+    };
+    if same_path(actual, &long) {
+        return true;
+    }
+    let Some(short) = alias(expected, true) else {
+        return false;
+    };
+    // A short profile directory can coexist with a long file name. Match
+    // each component against its two OS-provided spellings, with no globbing.
+    let mut full = long.split('\\');
+    let mut dos = short.split('\\');
+    for part in actual.trim_start_matches(r"\\?\").split('\\') {
+        let (Some(a), Some(b)) = (full.next(), dos.next()) else {
+            return false;
+        };
+        if !same_path(part, a) && !same_path(part, b) {
+            return false;
+        }
+    }
+    full.next().is_none() && dos.next().is_none()
+}
+
 // Keep each original in the same directory until the final registry commit.
 // An unrelated or broken shortcut is never overwritten.
 struct Link {
@@ -149,7 +198,7 @@ impl Link {
         };
         if regular(&link.path)? {
             let current = shortcut_target(&link.path).ok_or_else(denied)?;
-            if !same_path(&current, &old.to_string_lossy()) {
+            if !same_target(&current, old) {
                 return Err(denied());
             }
             let backup = link.path.with_extension(format!("{}.bak", process::id()));
@@ -173,10 +222,7 @@ impl Link {
                 link.created = true;
                 file.Save(&HSTRING::from(link.path.as_os_str()), true)?;
             }
-            if !same_path(
-                &shortcut_target(&link.path).ok_or_else(denied)?,
-                &exe.to_string_lossy(),
-            ) {
+            if !same_target(&shortcut_target(&link.path).ok_or_else(denied)?, exe) {
                 return Err(denied());
             }
         }
@@ -366,7 +412,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let link = dir.join("BatteryHub.lnk");
         let exe = env::current_exe().unwrap();
-        let other = dir.join("moved.exe");
+        let other = dir.join("Moved application with spaces.exe");
         fs::write(&other, b"sample").unwrap();
         // SAFETY: the test thread has its own apartment.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() }
@@ -377,7 +423,14 @@ mod tests {
         drop(fixture);
         let before = fs::read(&link).unwrap();
         assert!(Link::replace(link.clone(), &other, None).is_err());
-        drop(Link::replace(link.clone(), &exe, Some(&other)).unwrap());
+        // Exercise the same spelling mismatch as Windows runners whose
+        // temporary directory includes an 8.3 username (where supported).
+        let short = alias(&other, true)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| other.clone());
+        assert!(same_target(&other.to_string_lossy(), &short));
+        assert!(!same_target(&exe.to_string_lossy(), &short));
+        drop(Link::replace(link.clone(), &exe, Some(&short)).unwrap());
         assert_eq!(fs::read(&link).unwrap(), before);
         fs::remove_file(link).unwrap();
         fs::remove_file(other).unwrap();
