@@ -2,7 +2,7 @@ import { Feedback } from "./Feedback"
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { Button, Card, Disclosure, Input, Tooltip } from "@heroui/react"
 import { ArrowUpRight, Check, Copy, Globe, Heart, Mail, Search, X } from "lucide-react"
-import { localeCode, t } from "./i18n"
+import { localeCode, localizeMessage, t } from "./i18n"
 import { guidePages } from "./helpLabels"
 import { action } from "./model"
 import { copy } from "./clipboard"
@@ -298,7 +298,7 @@ export function Author() {
       setStatus(t("未能打开邮件应用，请复制邮箱地址。"))
     }
   }
-  async function openLink(name: "authorSite" | "author" | "project" | "donate") {
+  async function openLink(name: "authorSite" | "author" | "project") {
     try {
       await action(name)
     } catch {
@@ -380,10 +380,9 @@ export function Author() {
           {t("BatteryHub 仓库")}
           <ArrowUpRight size={16} />
         </Button>
-        <Button variant="secondary" onPress={() => void openLink("donate")}>
+        <Button variant="secondary" onPress={() => void action("donate").catch(e => setStatus(localizeMessage(e)))}>
           <Heart size={16} aria-hidden />
           {t("给 BatteryHub 捐赠")}
-          <ArrowUpRight size={16} aria-hidden />
         </Button>
       </div>
     </Card>

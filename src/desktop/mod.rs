@@ -8,6 +8,7 @@ mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod setup;
+mod sponsor;
 mod updates;
 #[cfg(not(feature = "ms-store"))]
 mod usb_installer;
@@ -363,6 +364,9 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
         m.persist(true);
         m.error.clone()
     };
+    if patch.get("language").is_some() {
+        sponsor::language_changed(&app, &state.locale());
+    }
     if ["experimental", "ignored", "interval", "idle_minutes"]
         .iter()
         .any(|k| patch.get(k).is_some())
@@ -515,6 +519,17 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
+    if name == "donate" {
+        if window.label() != "main" || !data.as_object().is_some_and(|obj| obj.is_empty()) {
+            return Err("请在主窗口操作".into());
+        }
+        return background(move || {
+            let locale = app.state::<Runtime>().locale();
+            sponsor::show(&app, &locale).map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        })
+        .await;
+    }
     if name == "deviceStop" && window.label() == "main" {
         batteryhub::hid::custom::finish_detail_capture();
         return Ok(Value::Null);
@@ -612,7 +627,6 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
         "authorSite" => platform::author_site().map_err(|e| e.to_string())?,
         "authorEmail" => platform::author_email().map_err(|e| e.to_string())?,
         "project" => platform::project().map_err(|e| e.to_string())?,
-        "donate" => platform::donate().map_err(|e| e.to_string())?,
         "helpReference" => platform::help_reference(data["topic"].as_str().unwrap_or_default())
             .map_err(|e| e.to_string())?,
         "helpOnline" => platform::help_online(data["locale"].as_str().unwrap_or("en"))
@@ -756,6 +770,10 @@ fn desktop_builder() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default().device_event_filter(tauri::DeviceEventFilter::Always)
 }
 
+fn intercept_close(label: &str) -> bool {
+    matches!(label, "main" | "hover" | "battery-alert")
+}
+
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
     #[cfg(not(feature = "ms-store"))]
     let elevate = !demo && platform::elevation::should_relaunch(tray)?;
@@ -797,20 +815,24 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         idle: Mutex::default(),
         launch_history,
     };
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        snapshot,
+        history,
+        phrases,
+        settings,
+        device,
+        action,
+        profiles,
+        assistant,
+        preview_meters,
+        battery_alerts::alert_event
+    ];
     desktop_builder()
         .manage(rt)
-        .invoke_handler(tauri::generate_handler![
-            snapshot,
-            history,
-            phrases,
-            settings,
-            device,
-            action,
-            profiles,
-            assistant,
-            preview_meters,
-            battery_alerts::alert_event
-        ])
+        .invoke_handler(move |invoke| {
+            // The standalone sponsor page has no access to BatteryHub commands.
+            invoke.message.webview_ref().label() != sponsor::WINDOW && commands(invoke)
+        })
         .setup(move |app| {
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .initialization_script(if cfg!(feature = "ms-store") {
@@ -861,7 +883,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 platform::refresh_startup();
                 let _ = win.emit("changed", ());
             }
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && intercept_close(win.label())
+            {
                 api.prevent_close();
                 if win.label() == "battery-alert" {
                     battery_alerts::close_current(win.app_handle(), false);

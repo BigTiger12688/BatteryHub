@@ -14,7 +14,7 @@
   <a href="https://github.com/BigTiger12688/BatteryHub/tree/download-stats" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FBigTiger12688%2FBatteryHub%2Fdownload-stats%2Fbadge.json&amp;label=%E4%B8%8B%E8%BD%BD%E9%87%8F&amp;style=flat" alt="GitHub 和 Cloudflare R2 的安装包及便携版下载量"></a>
   <a href="https://github.com/BigTiger12688/BatteryHub/stargazers" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/github/stars/BigTiger12688/BatteryHub?style=flat&amp;label=Stars&amp;logo=github&amp;logoColor=white&amp;color=b45309" alt="GitHub Stars"></a>
   <a href="LICENSE" target="_blank" rel="noopener noreferrer" title="按住 Ctrl 点击或用鼠标中键在新标签页打开"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-GPL--3.0--or--later-475569?style=flat&amp;logo=gnu&amp;logoColor=white" alt="许可 · GPL-3.0-or-later"></a>
-  <a href="https://ko-fi.com/bigtiger12688" target="_blank" rel="noopener noreferrer" title="通过 Ko-fi 给 BatteryHub 捐赠"><img src="https://img.shields.io/badge/%E7%BB%99%20BatteryHub%20%E6%8D%90%E8%B5%A0-be185d?style=flat&amp;logo=githubsponsors&amp;logoColor=white" alt="给 BatteryHub 捐赠"></a>
+  <a href="https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=zh-CN" target="_blank" rel="noopener noreferrer" title="使用微信、支付宝或 Ko-fi 给 BatteryHub 捐赠"><img src="https://img.shields.io/badge/%E7%BB%99%20BatteryHub%20%E6%8D%90%E8%B5%A0-be185d?style=flat&amp;logo=githubsponsors&amp;logoColor=white" alt="给 BatteryHub 捐赠"></a>
 </p>
 <!-- github-badges:end -->
 
@@ -204,7 +204,7 @@
 
 如果 BatteryHub 帮你少开了几个厂商软件，欢迎在 [GitHub](https://github.com/BigTiger12688/BatteryHub) 点亮 **Star**，让更多人发现它。
 
-如果 BatteryHub 帮到了你，欢迎[给 BatteryHub 捐赠](https://ko-fi.com/bigtiger12688)。你的支持让我有更多时间维护这个项目，修复电量误报、改进低电量提醒，并适配更多无线设备。捐赠完全自愿，所有功能均可免费使用。
+如果 BatteryHub 帮到了你，欢迎通过微信、支付宝或 Ko-fi [给 BatteryHub 捐赠](https://bigtiger12688.github.io/BatteryHub/sponsor/?lang=zh-CN)。你的支持让我有更多时间维护这个项目，修复电量误报、改进低电量提醒，并适配更多无线设备。捐赠完全自愿，所有功能均可免费使用。
 
 ### 推荐给朋友或社区
 
