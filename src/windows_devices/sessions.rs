@@ -247,6 +247,7 @@ struct Slot {
     feed: Option<Arc<Feed>>,
     dongle: bool,
     context: Option<(String, Group)>,
+    latest: [Option<Instant>; 3],
     policy: Polling,
 }
 impl Slot {
@@ -261,6 +262,7 @@ impl Slot {
             feed: None,
             dongle: false,
             context: None,
+            latest: [None; 3],
             policy,
         }
     }
@@ -329,7 +331,27 @@ impl Slot {
         }
         self.next = at + self.policy.gap(self.failures);
     }
-    fn apply(&self, key: &Key, groups: &mut Groups, devices: &mut Vec<Device>, revision: u64) {
+    fn audio_parts(&mut self, passive: Option<Observed>, now: Instant) -> Option<Observed> {
+        let ttl = self.policy.expiry();
+        let active = match &self.last {
+            Some((_, Reading::Split(parts))) => parts.expire(now, ttl),
+            _ => None,
+        };
+        let passive = passive.and_then(|parts| parts.expire(now, ttl));
+        let parts = match (active, passive) {
+            (Some(active), Some(passive)) => {
+                let hold = self
+                    .policy
+                    .freshness_sec
+                    .unwrap_or(10)
+                    .min(self.policy.expiry);
+                active.combine_at(passive, Duration::from_secs(hold.into()), now)
+            }
+            _ => active.or(passive)?,
+        };
+        parts.monotonic(&mut self.latest)
+    }
+    fn apply(&mut self, key: &Key, groups: &mut Groups, devices: &mut Vec<Device>, revision: u64) {
         // A pending worker from before a rule edit can finish during this poll.
         if self.revision != revision || self.feed.as_ref().is_some_and(|f| f.stopped()) {
             return;
@@ -340,75 +362,54 @@ impl Slot {
             report.state = m.state.into();
             report.bridge = m.bridge.map(String::from);
         }
-        if let Key::Classic(id, addr) = key
-            && let Some(g) = groups.get_mut(id)
-            && g.classic_addr == Some(*addr)
-        {
-            g.reception = report.clone();
+        if let Key::Classic(id, addr) = key {
+            if let Some(g) = groups.get_mut(id)
+                && g.classic_addr == Some(*addr)
+            {
+                g.reception = report;
+                g.parts = self.audio_parts(g.parts, Instant::now());
+            }
+            return;
         }
-        let Some((at, result)) = &self.last else {
+        let Some((at, Reading::Whole(d))) = &self.last else {
             return;
         };
         if at.elapsed() >= self.policy.expiry() {
             return;
         }
-        match result {
-            Reading::Split(value) => {
-                if let Key::Classic(id, addr) = key
-                    && let Some(group) = groups.get_mut(id)
-                    && group.classic_addr == Some(*addr)
-                    && let Some(mut parts) = value.expire(Instant::now(), self.policy.expiry())
-                {
-                    if let Some(passive) = group.parts {
-                        let hold = self
-                            .policy
-                            .freshness_sec
-                            .unwrap_or(10)
-                            .min(self.policy.expiry);
-                        parts = parts.combine(passive, Duration::from_secs(hold.into()));
-                    }
-                    group.parts = Some(parts);
-                }
-            }
-            Reading::Whole(d) => {
-                let mut device = d.as_ref().clone();
-                if let Key::Paired(id, _) = key {
-                    groups.remove(id);
-                    device.key = format!("bt:{id}");
-                    if self.dongle {
-                        device.via = crate::hid::WIRELESS.into()
-                    }
-                }
-                let source = if matches!(key, Key::Serial(..)) {
-                    "Serial"
-                } else {
-                    "GATT"
-                };
-                let stamp = Stamp {
-                    time: *at,
-                    source,
-                    step: None,
-                };
-                if device.batteries.is_empty() {
-                    report.samples.push(stamp.sample(
-                        String::new(),
-                        None,
-                        device.percent,
-                        device.charging,
-                    ));
-                } else {
-                    report.samples.extend(
-                        device
-                            .batteries
-                            .iter()
-                            .filter(|b| b.reporting())
-                            .map(|b| stamp.sample(b.name.clone(), None, b.percent, b.charging)),
-                    );
-                }
-                device.reception = Some(report);
-                devices.push(device)
+        let mut device = d.as_ref().clone();
+        if let Key::Paired(id, _) = key {
+            groups.remove(id);
+            device.key = format!("bt:{id}");
+            if self.dongle {
+                device.via = crate::hid::WIRELESS.into()
             }
         }
+        let source = if matches!(key, Key::Serial(..)) {
+            "Serial"
+        } else {
+            "GATT"
+        };
+        let stamp = Stamp {
+            time: *at,
+            source,
+            step: None,
+        };
+        if device.batteries.is_empty() {
+            report
+                .samples
+                .push(stamp.sample(String::new(), None, device.percent, device.charging));
+        } else {
+            report.samples.extend(
+                device
+                    .batteries
+                    .iter()
+                    .filter(|b| b.reporting())
+                    .map(|b| stamp.sample(b.name.clone(), None, b.percent, b.charging)),
+            );
+        }
+        device.reception = Some(report);
+        devices.push(device)
     }
 }
 impl Drop for Slot {
@@ -691,14 +692,12 @@ pub fn pending_events() -> Vec<Device> {
         }
         slot.ready();
         let mut groups = Groups::new();
-        if let (Key::Classic(id, _), Some((_, g))) = (key, &mut slot.context) {
-            if let Some(update) = passive {
-                *g = update;
-            }
-            let mut group = g.clone();
-            group.parts = group
-                .parts
-                .and_then(|p| p.expire(Instant::now(), Duration::from_secs(15)));
+        if let (Key::Classic(id, _), Some((_, g))) = (key, &slot.context) {
+            let group = passive.unwrap_or_else(|| {
+                let mut group = g.clone();
+                group.parts = earbuds::cached(g, revision);
+                group
+            });
             groups.insert(id.clone(), group);
         }
         slot.apply(key, &mut groups, &mut rows, revision);
@@ -721,10 +720,98 @@ pub fn pending_events() -> Vec<Device> {
 }
 #[cfg(test)]
 mod tests {
+    use super::super::parts::Level;
     use super::*;
+
+    #[test]
+    fn partial_aap_updates_cannot_revive_superseded_case_readings() {
+        let mut policy = crate::hid::system::source("apple")
+            .unwrap()
+            .polling
+            .unwrap();
+        policy.expiry = 360;
+        let mut slot = Slot::new(policy, 1);
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let sample = |levels, time, source, step| {
+            Observed::new(Parts::buds(levels).unwrap(), at(time), source, Some(step))
+        };
+        let old = sample([None, None, Level::new(5, false)], 0, "AAP", 1);
+        slot.last = Some((at(0), Reading::Split(Box::new(old))));
+        assert_eq!(slot.audio_parts(None, at(0)).unwrap().value, old.value);
+
+        let charged = sample([None, None, Level::new(90, true)], 20, "BLE", 10);
+        let latest = slot.audio_parts(Some(charged), at(20)).unwrap();
+        assert_eq!(latest.value, charged.value);
+        let left = sample([Level::new(71, false), None, None], 40, "AAP", 1);
+        slot.last = Some((
+            at(40),
+            Reading::Split(Box::new(left.combine(old, Duration::ZERO))),
+        ));
+        let both = slot.audio_parts(Some(charged), at(40)).unwrap();
+        assert_eq!(
+            both.value.levels,
+            [Level::new(71, false), None, Level::new(90, true)]
+        );
+        assert_eq!(both.stamps[2].unwrap().time, at(20));
+
+        // BLE can disappear early if the case closes or the broadcaster rotates.
+        // Even after the BLE cache expires, the original AAP case must stay gone.
+        for t in [41, 321, 360] {
+            assert_eq!(slot.audio_parts(None, at(t)).unwrap().value, left.value);
+        }
+        assert!(slot.audio_parts(None, at(400)).is_none());
+        let fresh = sample([None, None, Level::new(5, false)], 401, "AAP", 1);
+        slot.last = Some((at(401), Reading::Split(Box::new(fresh))));
+        assert_eq!(slot.audio_parts(None, at(401)).unwrap().value, fresh.value);
+    }
+
+    #[test]
+    fn shared_expiry_and_newer_charge_flag_apply_in_both_directions() {
+        let mut policy = crate::hid::system::source("apple")
+            .unwrap()
+            .polling
+            .unwrap();
+        policy.expiry = 30;
+        policy.freshness_sec = Some(10);
+        let mut slot = Slot::new(policy, 1);
+        let at = Instant::now();
+        let later = at + Duration::from_secs(2);
+        let battery = |level, charge| Parts::single(Level::new(level, charge).unwrap(), false);
+        let fine = Observed::new(battery(76, false), at, "AAP", Some(1));
+        let coarse = Observed::new(battery(80, true), later, "BLE", Some(10));
+        slot.last = Some((at, Reading::Split(Box::new(fine))));
+        let merged = slot.audio_parts(Some(coarse), later).unwrap();
+        assert_eq!(merged.value, battery(76, true));
+        assert!(slot.audio_parts(None, later).is_none());
+        assert_eq!(
+            slot.audio_parts(Some(coarse), later).unwrap().value,
+            merged.value
+        );
+        let after_hold = at + Duration::from_secs(11);
+        assert_eq!(
+            slot.audio_parts(Some(coarse), after_hold).unwrap().value,
+            coarse.value
+        );
+        let next = after_hold + Duration::from_secs(1);
+        let newer = Observed::new(battery(75, false), next, "AAP", Some(1));
+        slot.last = Some((next, Reading::Split(Box::new(newer))));
+        assert_eq!(
+            slot.audio_parts(Some(coarse), next).unwrap().value,
+            newer.value
+        );
+        slot.last = None;
+        assert!(slot.audio_parts(Some(coarse), next).is_none());
+        let mut empty = Slot::new(slot.policy.clone(), 1);
+        assert!(
+            empty
+                .audio_parts(Some(coarse), later + Duration::from_secs(30))
+                .is_none()
+        );
+    }
+
     #[test]
     fn endpoint_mailbox_retains_only_latest_parts_and_discards_cancelled_reads() {
-        use super::super::parts::Level;
         let rev = crate::hid::system::revision();
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), rev);
         slot.policy.trend = None;

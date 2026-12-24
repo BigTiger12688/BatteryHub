@@ -298,7 +298,7 @@ pub(super) fn info() -> Result<Value> {
     })
 }
 
-pub(super) fn next_due(fallback: Instant) -> Instant {
+pub(super) fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
     locked(|lib| {
         Ok(lib
             .rules
@@ -306,7 +306,7 @@ pub(super) fn next_due(fallback: Instant) -> Instant {
             .filter_map(|r| {
                 lib.attempted
                     .get(&r.id)
-                    .map(|at| *at + Duration::from_secs(r.profile.interval_sec.into()))
+                    .map(|at| *at + r.profile.cadence(&r.id, plan))
             })
             .filter(|due| *due > Instant::now())
             .fold(fallback, Instant::min))
@@ -474,7 +474,14 @@ pub(super) fn read(
 
 // Do not open absent products or publish a library rule
 // before its first valid reply. Misses never create phantom offline devices.
-pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Instant) {
+pub(super) fn poll(
+    api: &HidApi,
+    rules: &[Rule],
+    started: Instant,
+    deadline: Instant,
+    plan: &QueryPlan,
+    force: bool,
+) {
     let present: BTreeSet<_> = candidates(api)
         .into_iter()
         .map(|c| ((c.vendor_id(), c.product_id()), c.release_number()))
@@ -490,7 +497,11 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
                 continue;
             }
             let time = lib.attempted.get(&r.id).copied();
-            if time.is_none_or(|t| t.elapsed().as_secs() >= u64::from(r.profile.interval_sec)) {
+            if force
+                || time.is_none_or(|t| {
+                    started.saturating_duration_since(t) >= r.profile.cadence(&r.id, plan)
+                })
+            {
                 pending.push((time, r))
             }
         }
@@ -524,7 +535,7 @@ pub(super) fn poll(api: &HidApi, rules: &[Rule], started: Instant, deadline: Ins
     }
 }
 
-pub(super) fn visible(started: Instant) -> Vec<Device> {
+pub(super) fn visible(started: Instant, plan: &QueryPlan) -> Vec<Device> {
     let Ok(owned) = personal() else {
         return Vec::new();
     };
@@ -539,7 +550,7 @@ pub(super) fn visible(started: Instant) -> Vec<Device> {
                     && !super::native::deleted(&r.id)
                     && !owned.contains(&pair)
                     && !super::super::ignored(pair.0, pair.1)
-                    && at.elapsed().as_secs() < u64::from(r.profile.interval_sec))
+                    && started.saturating_duration_since(*at) < r.profile.cadence(&r.id, plan))
                 .then(|| {
                     let mut row = device.clone();
                     row.replayed = *at != started;

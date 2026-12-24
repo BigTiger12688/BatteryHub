@@ -34,6 +34,7 @@ struct Runtime {
     monitor: Mutex<Monitor>,
     checks: Mutex<updates::Checks>,
     refresh: AtomicU64,
+    manual: AtomicU64,
     polling: AtomicBool,
     stopped: AtomicBool,
     idle: Mutex<batteryhub::idle::Watcher>,
@@ -92,7 +93,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             app.exit(0);
         }
         "refresh" => {
-            state.request();
+            state.manual.fetch_add(1, Ordering::Relaxed);
             let _ = app.emit("changed", ());
         }
         "pin" => {
@@ -157,7 +158,10 @@ fn poller(app: AppHandle, feed: Feed) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
         let mut next = Instant::now();
+        let mut normal_deadline = next;
         let mut revision = 0;
+        let mut manual = 0;
+        let mut receivers = batteryhub::hid::ReceiverSchedule::default();
         let mut wake = batteryhub::idle::WakeScan::default();
         let mut watch_input = false;
         let mut budget = batteryhub::idle::PollBudget::default();
@@ -173,7 +177,9 @@ fn poller(app: AppHandle, feed: Feed) {
                 let was = budget.conserving;
                 budget.update(now, &rt.guard(), feed);
                 if was && !budget.conserving {
-                    next = now
+                    // A passive charging notification restores normal cadence,
+                    // but is not itself a reason to wake other peripherals.
+                    next = next.min(normal_deadline)
                 }
             }
             let recovered = feed == Feed::Standard
@@ -190,12 +196,19 @@ fn poller(app: AppHandle, feed: Feed) {
                 next = next.min(Instant::now() + Duration::from_millis(400));
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
-            if tick == revision
-                && Instant::now() < next
-                && !(feed == Feed::Standard && batteryhub::hid::take_change())
-            {
+            let requested = rt.manual.load(Ordering::Relaxed);
+            let force = requested != manual;
+            // Consume coalesced device events even when a refresh or a timer
+            // already requires a scan. A short circuit here runs it twice.
+            let device_changed = feed == Feed::Standard && batteryhub::hid::take_change();
+            if tick == revision && !force && Instant::now() < next && !device_changed {
                 if feed == Feed::Standard {
-                    let mut rows = batteryhub::hid::power_events(&rt.guard().devices);
+                    let mut rows = {
+                        let m = rt.guard();
+                        let mut rows = batteryhub::hid::power_events(&m.devices);
+                        rows.extend(batteryhub::hid::passive_events(&m.devices));
+                        rows
+                    };
                     rows.extend(batteryhub::windows_devices::pending_events());
                     if !rows.is_empty() {
                         handle_readings(&app, feed, rows, true);
@@ -204,6 +217,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
+            manual = requested;
+            let reconfigured = tick != revision;
             revision = tick;
             let start = Instant::now();
             if feed == Feed::Standard {
@@ -214,12 +229,12 @@ fn poller(app: AppHandle, feed: Feed) {
                 rt.polling.store(true, Ordering::Relaxed);
                 let _ = app.emit("changed", ());
             }
-            let query = match feed {
-                Feed::Standard => batteryhub::scan_slow,
-                Feed::Scheduled => batteryhub::hid::poll_scheduled,
-                Feed::Custom => batteryhub::hid::custom::poll,
-            };
-            let result = std::panic::catch_unwind(query);
+            let plan = budget.plan(&rt.guard(), feed);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
+                Feed::Standard => batteryhub::scan_slow(),
+                Feed::Scheduled => receivers.poll(&plan, force || reconfigured),
+                Feed::Custom => batteryhub::hid::custom::poll_with(&plan, force),
+            }));
             if feed == Feed::Standard {
                 rt.polling.store(false, Ordering::Relaxed);
             }
@@ -233,29 +248,50 @@ fn poller(app: AppHandle, feed: Feed) {
                 );
                 let _ = app.emit("notice", text);
             }
-            next = match feed {
+            // Recalculate after processing the new samples, before deciding
+            // which device is next. A newly charging device must not wait
+            // for a previously scheduled long idle deadline.
+            let m = rt.guard();
+            budget.update(Instant::now(), &m, feed);
+            let plan = budget.plan(&m, feed);
+            let normal = match feed {
                 Feed::Standard => {
-                    let m = rt.guard();
                     watch_input = m.needs_wake_scan();
-                    let seconds = if m.needs_confirmation(feed) {
+                    if m.needs_confirmation(feed) {
                         2
                     } else if m.needs_link_retry() {
                         m.settings.interval.min(15)
                     } else {
                         m.settings.interval
-                    };
-                    Instant::now() + Duration::from_secs(seconds)
+                    }
                 }
-                Feed::Scheduled => start + batteryhub::hid::receiver_interval(),
-                Feed::Custom => batteryhub::hid::custom::next_due(start + Duration::from_secs(3)),
+                Feed::Scheduled | Feed::Custom => 3,
             };
-            if budget.conserving {
-                let m = rt.guard();
-                budget.update(Instant::now(), &m, feed);
-                if !m.needs_confirmation(feed) {
-                    next = start + budget.delay(feed, next.saturating_duration_since(start));
-                }
-            }
+            let confirming = m.needs_confirmation(feed);
+            drop(m);
+            let base = if feed == Feed::Scheduled {
+                batteryhub::hid::receiver_interval()
+            } else {
+                Duration::from_secs(normal)
+            };
+            let gap = if confirming {
+                base
+            } else {
+                budget.delay(feed, base)
+            };
+            let anchor = if feed == Feed::Standard {
+                Instant::now()
+            } else {
+                start
+            };
+            normal_deadline = anchor + base;
+            next = match feed {
+                Feed::Standard => anchor + gap,
+                Feed::Scheduled => receivers.next_due(start + gap, &plan),
+                Feed::Custom => batteryhub::hid::custom::next_due(start + gap, &plan),
+            };
+            // Do not spin even if a slow Windows call outlasted the period.
+            next = next.max(Instant::now() + Duration::from_millis(200));
         }
     });
 }
@@ -861,6 +897,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         monitor: Mutex::new(m),
         checks: Mutex::new(updates::Checks::load(demo)),
         refresh: AtomicU64::new(1),
+        manual: AtomicU64::new(0),
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         idle: Mutex::default(),

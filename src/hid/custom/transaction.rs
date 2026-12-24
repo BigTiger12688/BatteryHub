@@ -124,6 +124,9 @@ impl Layout {
         .collect()
     }
 
+    pub(super) fn active_reads(&self) -> bool {
+        self.has_query() || self.reports.iter().any(|r| r.mode == ReportMode::Feature)
+    }
     pub(super) fn has_query(&self) -> bool {
         self.query.is_some() || self.reports.iter().any(|r| r.query.is_some())
     }

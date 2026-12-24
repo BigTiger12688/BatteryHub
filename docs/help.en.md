@@ -54,6 +54,8 @@ To adjust this behavior, search for AirPods in **Device library**, select **Edit
 
 **Poll less often when idle** is on by default in Settings. After five minutes without keyboard or pointer activity, BatteryHub spaces out active checks. Input resumes normal polling. Detected charging or low levels keep the corresponding checks at their normal rate. Some keyboards and mice can be identified individually. After about a minute of inactivity, BatteryHub pauses their extra requests. It still accepts incoming reports and never assumes a peripheral is asleep solely because it was idle.
 
+Scheduled receivers and custom rules have independent timers. If one device is charging, other idle devices can still be queried less often. Rules that only listen for Input reports keep their usual read interval.
+
 If a device only replies to queries, you may have to wait until the next check to see a new charging state or low battery. Use **Refresh** on the dashboard for an immediate check.
 
 Receiving existing Bluetooth broadcasts sends no battery query to the headphones, though scanning uses power on the PC. Active queries can wake a peripheral. Notifications can reduce repeated queries, but connecting, staying connected and reconnecting can also use power. The impact depends on the device and how you use it.

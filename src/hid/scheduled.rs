@@ -5,7 +5,11 @@ use super::{
     query,
 };
 use crate::Component;
-use std::time::Duration;
+use crate::idle::QueryPlan;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 pub(super) fn reserved(vid: u16, pid: u16) -> bool {
     super::profile_policy::shared((vid, pid)).is_some()
@@ -94,81 +98,199 @@ pub fn receiver_interval() -> Duration {
         .unwrap_or(Duration::from_secs(60))
 }
 pub fn poll_scheduled() -> Vec<Device> {
-    let Ok(api) = HidApi::new() else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for input in SHARED.iter() {
-        let Ok(_guard) = input.transaction.try_lock() else {
-            continue;
-        };
-        let (vid, pid) = input.product;
-        if ignored(vid, pid) || super::custom::replaced(input.product) {
-            continue;
+    ReceiverSchedule::default().poll(&QueryPlan::default(), true)
+}
+
+/// Track each physical receiver independently, including devices with the
+/// same VID:PID. A skipped round is neither a new sample nor a disconnect.
+#[derive(Default)]
+pub struct ReceiverSchedule {
+    attempts: BTreeMap<String, (Instant, Duration)>,
+}
+impl ReceiverSchedule {
+    pub fn next_due(&self, fallback: Instant, plan: &QueryPlan) -> Instant {
+        let now = Instant::now();
+        self.attempts
+            .iter()
+            .map(|(key, (at, base))| *at + plan.interval(key, *base))
+            .filter(|t| *t > now)
+            .fold(fallback, Instant::min)
+    }
+    fn due(
+        &mut self,
+        key: &str,
+        now: Instant,
+        base: Duration,
+        plan: &QueryPlan,
+        force: bool,
+    ) -> bool {
+        if !force
+            && let Some((last, previous)) = self.attempts.get(key)
+            && *previous == base
+            && now.saturating_duration_since(*last) < plan.interval(key, base)
+        {
+            return false;
         }
-        let receivers = api
-            .device_list()
-            .filter(|c| {
-                (c.vendor_id(), c.product_id()) == input.product
-                    && (c.usage_page(), c.usage()) == input.collection
-                    && !super::safety::blocked(c)
-            })
-            .collect::<Vec<_>>();
-        let custom = if receivers.len() == 1 {
-            super::custom::override_for(input)
-        } else {
-            None
+        self.attempts.insert(key.into(), (now, base));
+        true
+    }
+    pub fn poll(&mut self, plan: &QueryPlan, force: bool) -> Vec<Device> {
+        let start = Instant::now();
+        let mut present = BTreeSet::new();
+        let Ok(api) = HidApi::new() else {
+            return vec![];
         };
-        // A shared personal decoder owns this scheduled read. Hiding the
-        // factory rule must not disable its transport or start a second poller.
-        if custom.is_none() && super::custom::native::disabled(input.product) {
-            continue;
-        }
-        let timeout = custom.as_ref().map_or_else(
-            || super::engine::timeout(input.product, 750),
-            |rule| rule.timeout(),
-        );
-        let Some(template) =
-            super::engine::report_by_id(&super::engine::key(input.product), &input.template)
-        else {
-            continue;
-        };
-        let request = custom
-            .as_ref()
-            .and_then(|rule| rule.request())
-            .unwrap_or(&template.request);
-        for info in receivers {
-            let Some(size) = lengths(info) else { continue };
-            if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {
+        let mut out = vec![];
+        for input in SHARED.iter() {
+            let (vid, pid) = input.product;
+            if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
-            let Ok(device) = info.open_device(&api) else {
+            let receivers = api
+                .device_list()
+                .filter(|c| {
+                    (c.vendor_id(), c.product_id()) == input.product
+                        && (c.usage_page(), c.usage()) == input.collection
+                        && !super::safety::blocked(c)
+                })
+                .collect::<Vec<_>>();
+            let custom = if receivers.len() == 1 {
+                super::custom::override_for(input)
+            } else {
+                None
+            };
+            // A shared personal decoder owns this scheduled read. Hiding the
+            // factory rule must not disable its transport or start a second poller.
+            if custom.is_none() && super::custom::native::disabled(input.product) {
+                continue;
+            }
+            let guard = input.transaction.try_lock();
+            let interval = super::custom::shared_interval(input);
+            let timeout = custom.as_ref().map_or_else(
+                || super::engine::timeout(input.product, 750),
+                |rule| rule.timeout(),
+            );
+            let Some(template) =
+                super::engine::report_by_id(&super::engine::key(input.product), &input.template)
+            else {
                 continue;
             };
-            let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
-            if !ignored(vid, pid)
-                && let Some(reading) = query(&device, request, timeout, |r| match &custom {
-                    Some(rule) => rule.decode(r, &key).map(|mut d| {
-                        input.detail(r, &mut d);
-                        d
-                    }),
-                    None => input.decode(r, &key),
-                })
-            {
-                out.push(
-                    input
-                        .attach(reading, custom.is_some())
-                        .with_hid_identity(info),
-                );
+            let request = custom
+                .as_ref()
+                .and_then(|rule| rule.request())
+                .unwrap_or(&template.request);
+            for info in receivers {
+                let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
+                present.insert(key.clone());
+                if guard.is_err() || !self.due(&key, start, interval, plan, force) {
+                    out.push(Device {
+                        key,
+                        replayed: true,
+                        ..Default::default()
+                    });
+                    continue;
+                }
+                let Some(size) = lengths(info) else { continue };
+                if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {
+                    continue;
+                }
+                let Ok(device) = info.open_device(&api) else {
+                    continue;
+                };
+                if !ignored(vid, pid)
+                    && let Some(reading) = query(&device, request, timeout, |r| match &custom {
+                        Some(rule) => rule.decode(r, &key).map(|mut d| {
+                            input.detail(r, &mut d);
+                            d
+                        }),
+                        None => input.decode(r, &key),
+                    })
+                {
+                    out.push(
+                        input
+                            .attach(reading, custom.is_some())
+                            .with_hid_identity(info),
+                    );
+                }
             }
         }
+        self.attempts.retain(|k, _| present.contains(k));
+        out
     }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn charging_and_idle_receivers_do_not_share_a_timer() {
+        let mut schedule = ReceiverSchedule::default();
+        let plan = QueryPlan::resting(&["active"]);
+        let t = Instant::now();
+        let mut counts = [0; 3];
+        for s in 0..3600 {
+            for (i, key) in ["active", "idle", "slow"].iter().enumerate() {
+                if schedule.due(
+                    key,
+                    t + Duration::from_secs(s),
+                    Duration::from_secs([3, 3, 45][i]),
+                    &plan,
+                    false,
+                ) {
+                    counts[i] += 1;
+                }
+            }
+        }
+        assert_eq!(counts, [1200, 120, 80]);
+        let t = t + Duration::from_secs(3600);
+        let period = Duration::from_secs(3);
+        assert!(schedule.due("idle", t, period, &plan, false));
+        assert!(!schedule.due("idle", t + period, period, &plan, false));
+        assert!(schedule.due("idle", t + period, period, &plan, true));
+        assert!(schedule.due("idle", t + period * 2, period, &QueryPlan::default(), false));
+    }
+
+    #[test]
+    #[ignore = "Requires a matching physical scheduled receiver"]
+    fn hardware_scheduled_round_does_not_reopen_before_due() {
+        let mut schedule = ReceiverSchedule::default();
+        let plan = QueryPlan::resting(&[]);
+        let first = schedule.poll(&plan, false);
+        let before = schedule.attempts.clone();
+        assert!(!before.is_empty(), "no scheduled receiver attached");
+        let second = schedule.poll(&plan, false);
+        assert_eq!(before, schedule.attempts);
+        assert!(second.iter().all(|d| d.replayed));
+        assert_eq!(before.len(), second.len());
+        println!(
+            "first valid responses {}, skipped endpoints {}",
+            first.len(),
+            second.len()
+        );
+        let Some((key, (first_at, base))) = before.iter().find(|(k, (_, base))| {
+            *base <= Duration::from_secs(30) && first.iter().any(|d| &d.key == *k)
+        }) else {
+            panic!("need a responsive scheduled receiver with a period up to 30 seconds");
+        };
+        let deadline = *first_at + plan.interval(key, *base);
+        for n in 1..=3 {
+            let tick = *first_at + Duration::from_secs(n * 8);
+            std::thread::sleep(tick.saturating_duration_since(Instant::now()));
+            let rows = schedule.poll(&plan, false);
+            assert!(rows.iter().any(|d| d.key == *key && d.replayed));
+            assert_eq!(schedule.attempts.get(key), before.get(key));
+        }
+        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        let due = schedule.poll(&plan, false);
+        assert!(
+            schedule
+                .attempts
+                .get(key)
+                .is_some_and(|(t, _)| *t >= deadline)
+        );
+        assert!(due.iter().any(|d| d.key == *key && !d.replayed));
+        println!("fresh receiver response after {:?}", first_at.elapsed());
+    }
     const VID: u16 = 0x3547;
     const RX: u16 = 0x0411;
     const CAMERA: u16 = 0x0412;

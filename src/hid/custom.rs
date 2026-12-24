@@ -1,6 +1,7 @@
 //! Custom USB profiles. Discovery reads descriptors only. Complete vendor reports require a scoped capture binding.
 use super::profile_policy;
 use super::{Device, DeviceInfo, HidApi, endpoints, matched, product, safety::blocked};
+use crate::idle::QueryPlan;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -136,6 +137,15 @@ impl Profile {
     fn layout(&self) -> &Layout {
         match &self.source {
             Source::Feature(f) | Source::Input(f) => f,
+        }
+    }
+
+    fn cadence(&self, id: &str, plan: &QueryPlan) -> Duration {
+        let normal = Duration::from_secs(self.interval_sec.into());
+        if matches!(self.source, Source::Feature(_)) || self.layout().active_reads() {
+            plan.interval(&format!("custom:{id}"), normal)
+        } else {
+            normal
         }
     }
 
@@ -1212,8 +1222,8 @@ fn bounded_for<T: Send + 'static>(
 
 // Wake up for the nearest due rule. A fixed three-second tick would turn
 // a five-second interval into six seconds. Keep discovery on its own cadence.
-pub fn next_due(fallback: Instant) -> Instant {
-    let fallback = catalog::next_due(fallback);
+pub fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
+    let fallback = catalog::next_due(fallback, plan);
     with_state(|s| {
         Ok(s.records
             .iter()
@@ -1221,7 +1231,7 @@ pub fn next_due(fallback: Instant) -> Instant {
             .filter_map(|r| {
                 s.cache
                     .get(&r.id)
-                    .map(|(at, _)| *at + Duration::from_secs(r.profile.interval_sec.into()))
+                    .map(|(at, _)| *at + r.profile.cadence(&r.id, plan))
             })
             .filter(|due| *due > Instant::now())
             .fold(fallback, Instant::min))
@@ -1232,6 +1242,10 @@ pub fn next_due(fallback: Instant) -> Instant {
 /// Return one entry for every enabled device, including an explicit offline
 /// entry on missing/invalid responses. Reuse readings only until the next poll.
 pub fn poll() -> Vec<Device> {
+    poll_with(&QueryPlan::default(), false)
+}
+
+pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
@@ -1241,9 +1255,10 @@ pub fn poll() -> Vec<Device> {
             .filter(|r| {
                 r.enabled
                     && r.profile.layout().shared_input().is_none()
-                    && s.cache.get(&r.id).is_none_or(|(t, _)| {
-                        t.elapsed().as_secs() >= u64::from(r.profile.interval_sec)
-                    })
+                    && (force
+                        || s.cache.get(&r.id).is_none_or(|(t, _)| {
+                            started.saturating_duration_since(*t) >= r.profile.cadence(&r.id, plan)
+                        }))
             })
             .map(|r| (s.cache.get(&r.id).map(|v| v.0), r.clone()))
             .collect::<Vec<_>>())
@@ -1253,6 +1268,7 @@ pub fn poll() -> Vec<Device> {
     if !due.is_empty() || !official.is_empty() {
         due.sort_by_key(|v| v.0);
         let deadline = Instant::now() + Duration::from_millis(1750);
+        let worker_plan = plan.clone();
         let _ = bounded(move |api| {
             for (_, r) in due {
                 if Instant::now() >= deadline {
@@ -1266,7 +1282,9 @@ pub fn poll() -> Vec<Device> {
                     Ok(())
                 })?;
             }
-            catalog::poll(api, &official, started, deadline);
+            if !official.is_empty() {
+                catalog::poll(api, &official, started, deadline, &worker_plan, force);
+            }
             Ok(())
         });
     }
@@ -1278,7 +1296,7 @@ pub fn poll() -> Vec<Device> {
                 let (vid, pid) = r.profile.ids();
                 if !super::ignored(vid, pid)
                     && let Some((t, d)) = s.cache.get(&r.id)
-                    && t.elapsed().as_secs() < u64::from(r.profile.interval_sec)
+                    && started.saturating_duration_since(*t) < r.profile.cadence(&r.id, plan)
                 {
                     let mut row = d.clone();
                     row.replayed = *t != started;
@@ -1289,7 +1307,7 @@ pub fn poll() -> Vec<Device> {
             .collect())
     })
     .unwrap_or_default();
-    rows.extend(catalog::visible(started));
+    rows.extend(catalog::visible(started, plan));
     rows
 }
 
@@ -1392,6 +1410,23 @@ mod tests {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
     }
 
+    #[test]
+    fn only_active_profiles_are_spaced_out_and_longer_user_settings_win() {
+        let plan = QueryPlan::resting(&["custom:charging"]);
+        let mut p = sample();
+        p.interval_sec = 5;
+        assert_eq!(p.cadence("idle", &plan).as_secs(), 30);
+        assert_eq!(p.cadence("charging", &plan).as_secs(), 5);
+        p.source = Source::Input(p.layout().clone());
+        assert_eq!(p.cadence("idle", &plan).as_secs(), 5);
+        if let Source::Input(layout) = &mut p.source {
+            layout.query =
+                Some(serde_json::from_value(json!({"type":"output","bytes":[1,0,0,0]})).unwrap());
+        }
+        assert_eq!(p.cadence("idle", &plan).as_secs(), 30);
+        p.interval_sec = 45;
+        assert_eq!(p.cadence("idle", &plan).as_secs(), 45);
+    }
     #[test]
     fn delete_only_the_confirmed_rule_even_when_names_match() {
         let mut state = State::default();

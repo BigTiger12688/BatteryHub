@@ -466,10 +466,32 @@ impl Reader {
     }
 }
 
-// GetLastInputInfo is session-wide. Any input resets the timer for all
-// Bluetooth keyboards and mice. We never open an input stream or read keys.
-/// The active Windows session only supplies a scheduling hint. Never infer a
-/// peripheral's sleep/charge state from absence of keyboard or pointer input.
+/// One immutable snapshot for a worker round. The HID worker never needs
+/// the monitor lock. Only active requests are spaced out, not passive input.
+#[derive(Default, Clone)]
+pub struct QueryPlan {
+    idle: bool,
+    exempt: BTreeSet<String>,
+}
+impl QueryPlan {
+    #[cfg(test)]
+    pub(crate) fn resting(exceptions: &[&str]) -> Self {
+        Self {
+            idle: true,
+            exempt: exceptions.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+    pub(crate) fn interval(&self, key: &str, normal: Duration) -> Duration {
+        if self.idle && !self.exempt.contains(key) {
+            normal.max(Duration::from_secs(30))
+        } else {
+            normal
+        }
+    }
+}
+
+/// Session inactivity is a scheduling hint, never evidence that a peripheral
+/// is asleep or disconnected. We do not inspect key codes or coordinates.
 #[derive(Default)]
 pub struct PollBudget {
     last: Option<(u32, Instant)>,
@@ -491,15 +513,31 @@ impl PollBudget {
             crate::hid::conserve_power(&quiet);
         }
     }
+    pub fn plan(&self, m: &crate::monitor::Monitor, feed: crate::monitor::Feed) -> QueryPlan {
+        if !self.idle || !m.settings.adaptive_poll {
+            return QueryPlan::default();
+        }
+        let exempt = m
+            .devices
+            .iter()
+            .filter(|d| {
+                crate::monitor::Feed::of(&d.key) == feed
+                    && (Self::urgent(m, d) || m.confirming(feed, &d.key))
+            })
+            .map(|d| d.key.clone())
+            .collect();
+        QueryPlan { idle: true, exempt }
+    }
     fn urgent(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
         let low = m.settings.display_levels(&d.key)[0];
-        d.live()
-            && (d.charging
-                || d.low_signal
-                || d.percent <= low
-                || d.batteries
-                    .iter()
-                    .any(|b| b.reporting() && (b.charging || b.low_signal || b.percent <= low)))
+        // Some wired peers report a fresh charge state with a cached level.
+        (d.connected && !d.asleep && d.charging)
+            || d.live()
+                && (d.low_signal
+                    || d.percent <= low
+                    || d.batteries
+                        .iter()
+                        .any(|b| b.reporting() && (b.charging || b.low_signal || b.percent <= low)))
     }
 
     // Suppress only supplemental requests. Keep the normal inventory scan
@@ -818,6 +856,43 @@ mod tests {
                 .is_empty()
         );
         assert!(m.devices.iter().all(crate::Device::live));
+    }
+    #[test]
+    fn mixed_devices_keep_independent_deadlines_and_exempt_fresh_charge_bits() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        for (name, percent, charging) in [
+            ("normal", 80, false),
+            ("charging", 70, true),
+            ("low", 5, false),
+            ("status", 80, true),
+        ] {
+            m.devices.push(crate::Device {
+                key: format!("custom:{name}"),
+                percent,
+                charging,
+                cached_at: (name == "status").then_some(90),
+                ..Default::default()
+            });
+        }
+        let mut budget = PollBudget::default();
+        let t = Instant::now();
+        budget.observe(t, Some(1), &m, Feed::Custom);
+        budget.observe(t + Duration::from_secs(301), Some(1), &m, Feed::Custom);
+        let plan = budget.plan(&m, Feed::Custom);
+        let gap = |key| plan.interval(key, Duration::from_secs(5)).as_secs();
+        assert_eq!(gap("custom:normal"), 30);
+        for key in ["custom:charging", "custom:low", "custom:status"] {
+            assert_eq!(gap(key), 5);
+        }
+        m.settings.adaptive_poll = false;
+        assert_eq!(
+            budget
+                .plan(&m, Feed::Custom)
+                .interval("custom:normal", Duration::from_secs(5))
+                .as_secs(),
+            5
+        );
     }
     #[test]
     fn idle_budget_coalesces_queries_without_guessing_at_device_state() {

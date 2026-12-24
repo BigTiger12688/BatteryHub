@@ -36,10 +36,11 @@ mod vendor;
 mod vgn;
 
 use crate::Device;
+pub use events::passive_events;
 pub(crate) use flow::system;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 pub(crate) use scheduled::scheduled_key;
-pub use scheduled::{poll_scheduled, receiver_interval};
+pub use scheduled::{ReceiverSchedule, poll_scheduled, receiver_interval};
 fn blocked(info: &DeviceInfo) -> bool {
     let pair = (info.vendor_id(), info.product_id());
     safety::blocked(info) || custom::native::disabled(pair) || custom::replaced(pair)

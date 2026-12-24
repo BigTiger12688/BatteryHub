@@ -108,7 +108,31 @@ impl Observed {
             .any(Option::is_some)
             .then_some(self)
     }
-    pub fn combine(mut self, other: Self, window: Duration) -> Self {
+    /// Once a later observation has supplied a level or charging flag, an older
+    /// packet cannot replace it just because the later source disappeared.
+    pub fn monotonic(mut self, latest: &mut [Option<Instant>; 3]) -> Option<Self> {
+        for (i, previous) in latest.iter_mut().enumerate() {
+            let Some(stamp) = self.status[i].or(self.stamps[i]) else {
+                continue;
+            };
+            if previous.is_some_and(|t| stamp.time < t) {
+                self.value.levels[i] = None;
+                self.stamps[i] = None;
+                self.status[i] = None;
+            } else {
+                *previous = Some(stamp.time);
+            }
+        }
+        self.value
+            .levels
+            .iter()
+            .any(Option::is_some)
+            .then_some(self)
+    }
+    pub fn combine(self, other: Self, window: Duration) -> Self {
+        self.combine_at(other, window, Instant::now())
+    }
+    pub fn combine_at(mut self, other: Self, window: Duration, now: Instant) -> Self {
         if self.value.single != other.value.single {
             return self;
         }
@@ -125,7 +149,7 @@ impl Observed {
                 if let (Some(a), Some(b)) = (old.step, new.step)
                     && a < b
                     && current.percent.abs_diff(candidate.percent) < b
-                    && Instant::now().max(new.time).duration_since(old.time) <= window
+                    && now.max(new.time).duration_since(old.time) <= window
                 {
                     current.charging = candidate.charging;
                     self.status[i] = Some(new);

@@ -5,7 +5,7 @@ use super::{Device, DeviceInfo, HidApi, blocked, ignored, lengths, logitech, not
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -15,10 +15,78 @@ use std::{
 #[derive(Default)]
 struct Listener {
     event: Option<Notification>,
-    sample: Mutex<Option<Frame>>,
+    id: (u16, u16),
+    identity: Option<String>,
+    product: String,
+    sample: Mutex<Reports>,
     changed: Condvar,
     stop: AtomicBool,
 }
+#[derive(Default)]
+struct Reports {
+    frame: Option<Frame>,
+    pending: bool,
+    ttl: u64,
+    needs_peer: bool,
+    next_scan: Option<Instant>,
+}
+
+impl Reports {
+    // A new report with identical contents is still a new measurement for the
+    // next poll. Only changes or recovery after silence need an early delivery.
+    fn push(&mut self, value: Device) -> bool {
+        let changed = self
+            .frame
+            .as_ref()
+            .is_none_or(|last| last.value != value || last.expired(self.ttl));
+        self.pending |= changed;
+        self.frame = Some(Frame::new(value));
+        changed
+    }
+    fn full(&mut self, peer: Option<bool>) -> Option<Device> {
+        self.pending = false;
+        self.frame
+            .as_mut()
+            .filter(|f| !f.expired(self.ttl))
+            .map(|f| f.read(peer))
+    }
+    // A fallback must leave the frame available to the full scan. Repeated
+    // unresolved changes share a deadline instead of polling the entire bus.
+    fn partial(&mut self, known: Option<&Device>, now: Instant) -> Result<Option<Device>, Instant> {
+        if !std::mem::take(&mut self.pending) {
+            return Ok(None);
+        }
+        let Some(frame) = self
+            .frame
+            .as_mut()
+            .filter(|f| f.delivered.is_none() && !f.expired(self.ttl))
+        else {
+            return Ok(None);
+        };
+        if let Some(old) = known
+            && frame.value.live()
+            && !self.needs_peer
+        {
+            let mut row = frame.read(None);
+            // Keep the USB product name chosen by the full probe. User
+            // overrides will be reapplied by normalize, as for a normal poll.
+            row.name
+                .clone_from(old.library_base.as_ref().map_or(&old.name, |v| &v.0));
+            row.usb_id = old.usb_id;
+            row.input_id = old.input_id;
+            row.library_id.clone_from(&old.library_id);
+            row.battery_identity.clone_from(&old.battery_identity);
+            return Ok(Some(row));
+        }
+        if let Some(at) = self.next_scan.filter(|t| *t > now) {
+            self.pending = true;
+            return Err(at);
+        }
+        self.next_scan = Some(now + Duration::from_secs(10));
+        Err(now)
+    }
+}
+
 struct Frame {
     received: Instant,
     timestamp: i64,
@@ -62,6 +130,85 @@ impl Frame {
     }
 }
 static WATCHERS: Mutex<BTreeMap<String, Arc<Listener>>> = Mutex::new(BTreeMap::new());
+static DUE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn schedule(at: Instant) {
+    if let Ok(mut due) = DUE.lock() {
+        *due = Some(due.map_or(at, |t| t.min(at)));
+    }
+}
+
+impl Listener {
+    fn owner<'a>(&self, devices: &'a [Device], value: &Device) -> Option<&'a Device> {
+        let mut matches = devices.iter().filter(|d| d.key == value.key);
+        let old = matches.next()?;
+        let name = old.library_base.as_ref().map_or(&old.name, |v| &v.0);
+        (matches.next().is_none()
+            && old.usb_id == Some(self.id)
+            && old.battery_identity == self.identity
+            && old.kind == value.kind
+            && (*name == value.name || *name == self.product)
+            && crate::monitor::Feed::of(&old.key) == crate::monitor::Feed::Standard)
+            .then_some(old)
+    }
+}
+
+/// Drain changed passive reports without opening devices or sending queries.
+/// Both dispatch paths claim the frame under the same per-listener lock.
+pub fn passive_events(devices: &[Device]) -> Vec<Device> {
+    let now = Instant::now();
+    if !DUE
+        .lock()
+        .is_ok_and(|mut due| due.take_if(|t| *t <= now).is_some())
+    {
+        return vec![];
+    }
+    // start() can hold WATCHERS while opening the device. Never wait on
+    // hardware under the desktop monitor lock.
+    let listeners: Vec<_> = match WATCHERS.try_lock() {
+        Ok(w) => w.values().filter(|w| w.event.is_none()).cloned().collect(),
+        Err(TryLockError::WouldBlock) => {
+            schedule(now);
+            return vec![];
+        }
+        Err(TryLockError::Poisoned(_)) => return vec![],
+    };
+    let mut rows = vec![];
+    for w in &listeners {
+        if ignored(w.id.0, w.id.1)
+            || super::custom::native::disabled(w.id)
+            || super::custom::replaced(w.id)
+        {
+            continue;
+        }
+        let Ok(mut reports) = w.sample.lock() else {
+            continue;
+        };
+        if !reports.pending || w.stop.load(Ordering::Acquire) {
+            continue;
+        }
+        // Multiple collections with indistinguishable hardware must go
+        // through the normal cable/radio merge and identity checks.
+        let ambiguous = listeners.iter().any(|other| {
+            !Arc::ptr_eq(w, other)
+                && other.id == w.id
+                && other.identity == w.identity
+                && !other.stop.load(Ordering::Acquire)
+        });
+        let known = reports
+            .frame
+            .as_ref()
+            .filter(|_| !ambiguous)
+            .and_then(|f| w.owner(devices, &f.value));
+        match reports.partial(known, now) {
+            Ok(Some(row)) => rows.push(row),
+            Ok(None) => {}
+            Err(at) if at > now => schedule(at),
+            Err(_) => notify_change(),
+        }
+    }
+    rows
+}
 
 /// Drop decoders bound to a previous rule snapshot. In-flight reads check
 /// the flag again before publishing or scheduling a notification.
@@ -149,6 +296,9 @@ fn start(
     let d = c.open_device(api).ok()?;
     let watcher = Arc::new(Listener {
         event,
+        id: (v, p),
+        identity: super::identity::signature(c),
+        product: super::product(c, ""),
         ..Listener::default()
     });
     if let Some(id) = initial
@@ -157,7 +307,7 @@ fn start(
         && let Some(r) = super::sound_pad::Control::open(api, c).and_then(|h| h.input(id, n.into()))
         && let Some(d) = decode(&r)
     {
-        *watcher.sample.lock().ok()? = Some(Frame::new(d))
+        watcher.sample.lock().ok()?.frame = Some(Frame::new(d))
     }
     let worker = watcher.clone();
     thread::Builder::new()
@@ -176,11 +326,10 @@ fn start(
                 if let Some(value) = decode(&frame[..n])
                     && !value.replayed
                     && let Ok(mut guard) = worker.sample.lock()
+                    && !worker.stop.load(Ordering::Acquire)
+                    && guard.push(value)
                 {
-                    if guard.as_ref().is_none_or(|last| last.value != value) {
-                        notify_change();
-                    }
-                    *guard = Some(Frame::new(value));
+                    schedule(Instant::now());
                     worker.changed.notify_all();
                 }
             }
@@ -210,20 +359,20 @@ pub(super) fn configured(
     decode: impl FnMut(&[u8]) -> Option<Device> + Send + 'static,
 ) -> Option<Device> {
     let w = start(api, c, initial, None, decode)?;
-    let sample = w.sample.lock().ok()?;
+    let mut sample = w.sample.lock().ok()?;
+    sample.ttl = ttl;
+    sample.needs_peer = peer.is_some();
     let (mut sample, _) = w
         .changed
         .wait_timeout_while(sample, Duration::from_millis(first_ms), |value| {
-            !w.stop.load(Ordering::Acquire) && value.as_ref().is_none_or(|frame| frame.expired(ttl))
+            !w.stop.load(Ordering::Acquire)
+                && value.frame.as_ref().is_none_or(|frame| frame.expired(ttl))
         })
         .ok()?;
     if w.stop.load(Ordering::Acquire) {
         return None;
     }
-    sample
-        .as_mut()
-        .filter(|frame| !frame.expired(ttl))
-        .map(|frame| frame.read(peer))
+    sample.full(peer)
 }
 
 pub(super) fn sync_receivers(api: &HidApi) {
@@ -291,6 +440,164 @@ pub(super) fn sync_receivers(api: &HidApi) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_row(percent: i32) -> Device {
+        Device {
+            key: "passive:1".into(),
+            name: "Mouse".into(),
+            kind: "mouse".into(),
+            grace_sec: 1800,
+            percent,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn full_and_partial_polls_claim_each_frame_only_once() {
+        let now = Instant::now();
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        let old = Device {
+            usb_id: Some((1, 2)),
+            input_id: Some((1, 2)),
+            battery_identity: Some("test".into()),
+            library_id: Some("0001:0002".into()),
+            charging: true,
+            ..sample_row(60)
+        };
+        assert!(reports.push(sample_row(59)));
+        assert!(!reports.full(None).unwrap().replayed);
+        assert_eq!(reports.partial(Some(&old), now), Ok(None));
+        assert!(reports.push(sample_row(58)));
+        assert!(reports.push(sample_row(57)));
+        assert!(!reports.push(sample_row(57)));
+        let row = reports.partial(Some(&old), now).unwrap().unwrap();
+        assert_eq!(row.percent, 57);
+        assert!(!row.charging && !row.replayed);
+        assert_eq!(row.battery_identity, old.battery_identity);
+        assert_eq!(row.library_id, old.library_id);
+        assert_eq!(row.input_id, old.input_id);
+        assert_eq!(reports.partial(Some(&old), now), Ok(None));
+        assert!(reports.full(None).unwrap().replayed);
+        assert!(!reports.push(sample_row(57)));
+        assert_eq!(reports.partial(Some(&old), now), Ok(None));
+        assert!(!reports.full(None).unwrap().replayed);
+        reports.frame.as_mut().unwrap().received -= Duration::from_secs(36);
+        assert!(reports.push(sample_row(57)));
+        assert!(reports.partial(Some(&old), now).unwrap().is_some());
+    }
+    #[test]
+    fn a_partial_report_preserves_siblings_and_full_replay_preserves_its_age() {
+        let mut monitor = crate::monitor::Monitor::default();
+        let listener = Listener {
+            id: (1, 2),
+            ..Default::default()
+        };
+        let old = Device {
+            usb_id: Some(listener.id),
+            input_id: Some(listener.id),
+            ..sample_row(61)
+        };
+        let other = Device {
+            key: "sibling".into(),
+            percent: 75,
+            ..Default::default()
+        };
+        monitor.accept(vec![old, other.clone()], 100);
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        let updated = sample_row(60);
+        let known = listener.owner(&monitor.devices, &updated);
+        reports.push(updated);
+        let row = reports.partial(known, Instant::now()).unwrap().unwrap();
+        monitor.receive_power(vec![row], 102);
+        assert_eq!(monitor.minimum(), Some(60));
+        assert!(
+            monitor
+                .devices
+                .iter()
+                .any(|d| d.key == "sibling" && d.live())
+        );
+        monitor.accept(vec![reports.full(None).unwrap(), other.clone()], 110);
+        monitor.accept(vec![other], 120);
+        let mouse = monitor
+            .devices
+            .iter()
+            .find(|d| d.key == "passive:1")
+            .unwrap();
+        assert_eq!((mouse.percent, mouse.cached_at), (60, Some(102)));
+    }
+    #[test]
+    fn unresolved_reports_keep_the_frame_and_coalesce_retries() {
+        let mut reports = Reports {
+            ttl: 35,
+            ..Default::default()
+        };
+        let now = Instant::now();
+        let old = sample_row(80);
+        reports.push(old.clone());
+        assert_eq!(reports.partial(None, now), Err(now));
+        assert!(!reports.full(None).unwrap().replayed);
+        reports.push(sample_row(79));
+        let due = now + Duration::from_secs(10);
+        assert_eq!(
+            reports.partial(None, now + Duration::from_millis(200)),
+            Err(due)
+        );
+        assert_eq!(reports.partial(None, due), Err(due));
+        assert_eq!(reports.partial(None, due), Ok(None));
+        assert_eq!(reports.full(None).unwrap().percent, 79);
+        reports.push(Device {
+            connected: false,
+            ..old.clone()
+        });
+        assert!(reports.partial(Some(&old), due).is_err());
+        assert!(!reports.full(None).unwrap().connected);
+        reports.push(old.clone());
+        assert!(reports.partial(Some(&old), due).unwrap().is_some());
+        reports.needs_peer = true;
+        reports.push(sample_row(78));
+        assert!(reports.partial(Some(&old), due).is_err());
+        assert!(reports.full(Some(true)).unwrap().charging);
+    }
+    #[test]
+    fn patch_requires_a_unique_matching_device_and_endpoint() {
+        let listener = Listener {
+            id: (1, 2),
+            identity: Some("first".into()),
+            ..Default::default()
+        };
+        let sample = sample_row(50);
+        let mut old = Device {
+            usb_id: Some(listener.id),
+            battery_identity: listener.identity.clone(),
+            ..sample_row(51)
+        };
+        assert!(listener.owner(&[], &sample).is_none());
+        assert!(
+            listener
+                .owner(std::slice::from_ref(&old), &sample)
+                .is_some()
+        );
+        assert!(
+            listener
+                .owner(&[old.clone(), old.clone()], &sample)
+                .is_none()
+        );
+        old.battery_identity = Some("replacement".into());
+        assert!(
+            listener
+                .owner(std::slice::from_ref(&old), &sample)
+                .is_none()
+        );
+        old.battery_identity = listener.identity.clone();
+        old.usb_id = Some((2, 3));
+        assert!(listener.owner(&[old], &sample).is_none());
+    }
     #[test]
     fn only_another_report_refreshes_the_sample() {
         let d = Device {

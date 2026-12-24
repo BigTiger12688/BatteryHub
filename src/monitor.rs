@@ -997,6 +997,10 @@ impl Monitor {
         true
     }
 
+    pub(crate) fn confirming(&self, feed: Feed, key: &str) -> bool {
+        self.checking[feed as usize].contains_key(key)
+    }
+
     pub fn needs_confirmation(&self, feed: Feed) -> bool {
         !self.checking[feed as usize].is_empty()
     }

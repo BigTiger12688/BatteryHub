@@ -351,6 +351,15 @@ impl AdvertCache {
             .or_else(|| self.latest(g.broadcast_model?, g.audio_target(), Instant::now(), factor))
     }
 }
+/// A stream notification must see the same broadcast data as a full scan,
+/// even when unchanged advertisements are throttled for UI delivery.
+pub(super) fn cached(group: &Group, revision: u64) -> Option<Observed> {
+    let cache = CACHE.try_lock().ok()?;
+    if cache.revision != revision {
+        return None;
+    }
+    cache.find(group)
+}
 pub(super) fn updates() -> BTreeMap<String, Group> {
     let Ok(mut cache) = CACHE.try_lock() else {
         return Default::default();
