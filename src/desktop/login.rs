@@ -30,6 +30,8 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
 };
+mod migration;
+
 const SOURCE: &str = "BigTiger.BatteryHub.Login.v1";
 fn denied() -> io::Error {
     io::Error::new(
@@ -137,6 +139,7 @@ pub(super) fn installed() -> io::Result<bool> {
 pub(super) enum Action {
     Status,
     Enable,
+    Create,
     Remove,
     Launch,
 }
@@ -254,6 +257,9 @@ impl Login {
                 Err(e) => return Err(e.into()),
             };
             if let Some(task) = existing {
+                if op == Action::Create {
+                    return Err(denied());
+                }
                 let on = self.check(&task)?;
                 match op {
                     Action::Remove => {
@@ -268,7 +274,7 @@ impl Login {
                 }
                 return Ok(if on { "on" } else { "disabled" });
             }
-            if op != Action::Enable {
+            if !matches!(op, Action::Enable | Action::Create) {
                 return Ok("off");
             }
             // CREATE, not CREATE_OR_UPDATE: never replace another registration.
@@ -297,14 +303,14 @@ pub(super) fn task(op: Action) -> io::Result<&'static str> {
     let sid = batteryhub::account::user_sid()?;
     let base = program_files()?;
     let exe = target(&base, &sid);
-    if matches!(op, Action::Enable | Action::Launch) && !installed()? {
+    if matches!(op, Action::Enable | Action::Create | Action::Launch) && !installed()? {
         return Err(denied());
     }
-    if matches!(op, Action::Enable | Action::Remove) && !elevation::is_admin() {
+    if matches!(op, Action::Enable | Action::Create | Action::Remove) && !elevation::is_admin() {
         return Err(denied());
     }
     batteryhub::account::desktop_needs_elevation()?;
-    if op == Action::Enable || op == Action::Launch {
+    if matches!(op, Action::Enable | Action::Create | Action::Launch) {
         for path in exe.ancestors().take_while(|p| *p != base) {
             protected(path)?
         }
@@ -329,6 +335,16 @@ pub(super) fn task(op: Action) -> io::Result<&'static str> {
 }
 
 pub(crate) fn command(mode: &str) -> Option<u8> {
+    if mode == "--login-plan" {
+        return Some(if migration::eligible().is_ok() { 0 } else { 10 });
+    }
+    if let Some(flags) = mode.strip_prefix("--login-migrate=") {
+        return Some(if migration::apply(flags).is_ok() {
+            0
+        } else {
+            10
+        });
+    }
     let op = match mode {
         "--login-enable" => Action::Enable,
         "--login-remove" => Action::Remove,

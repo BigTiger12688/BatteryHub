@@ -28,7 +28,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ed25519-dalek = { version = "2", default-features=false, features=["std"] }
 sha2 = "0.10"
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
-winreg = "0.56"
+winreg = { version = "0.56", features = ["transactions"] }
 windows-future = "0.3.2"
 windows = { version = "0.62.2", features = [
   "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration", "Foundation_Collections", "Networking_Sockets", "Devices_Bluetooth_Rfcomm",

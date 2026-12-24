@@ -244,11 +244,17 @@ Keyboards and mice share the current Windows session’s last input time. Any in
 
 The app has no verified command to disconnect one device on these receivers. Disabling a shared receiver could interrupt other devices. Look for automatic sleep or power saving in the vendor app. The Bluetooth setting leaves USB receivers alone.
 
+### Do I need to reinstall or set up startup again after updating?
+
+Confirm the update as usual. For an administrator account using the previous default installation folder, setup checks the existing installation and destination before moving the app to Program Files. If startup was on, setup replaces the old entry with a sign-in task for your account. If it was off, it stays off. Your desktop and Start menu shortcut choices carry over. Windows may ask for administrator approval during the update.
+
+If you disabled startup in Windows, use a standard account or chose a custom installation folder, setup keeps the existing startup method. Portable copies do not automatically register a task. Settings, history, personal rules and learning data stay in your user profile.
+
 ### Why is the startup switch missing after I disabled startup in Windows?
 
 Check Settings → General in BatteryHub. If you disabled startup in Windows, the place to restore it depends on how you installed the app.
 
-- For a new installation in the default Program Files folder under an administrator account, open Task Scheduler Library and look for the `BatteryHub Login` task for your account. Upgrades preserve a disabled task.
+- After installation or migration to the default Program Files folder under an administrator account, open Task Scheduler Library and look for the `BatteryHub Login` task for your account. Upgrades preserve a disabled task.
 - For a portable copy, a regular custom folder or a standard account, check Windows Settings → Apps → Startup. If you moved a portable copy and the old path is missing, turn startup on again to repair it. Manage third-party startup entries in the tool that created them.
 
 ### Will I see a permission prompt every time I sign in?

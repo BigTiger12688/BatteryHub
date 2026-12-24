@@ -26,6 +26,12 @@ fn name_for_run() -> &'static str {
         NAME
     }
 }
+pub(in crate::desktop) fn migration_locked(old: &str, new: &str) -> bool {
+    let root = RegKey::predef(HKEY_CURRENT_USER);
+    // Also check the current name on a legacy install. A disabled entry
+    // must never be brought back through a different mechanism.
+    !approved(&root, "Run", NAME).unwrap_or(false) || setup_locked(old) || setup_locked(new)
+}
 pub(in crate::desktop) fn setup_locked(exe: &str) -> bool {
     let name = name_for_run();
     !approved(&RegKey::predef(HKEY_CURRENT_USER), "Run", name).unwrap_or(false)
@@ -84,7 +90,7 @@ fn split_command(command: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(in crate::desktop) fn same_path(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         s.trim_start_matches(r"\\?\")
             .replace('/', r"\")
@@ -170,7 +176,7 @@ fn other_run(exe: &str) -> io::Result<bool> {
     Ok(false)
 }
 
-fn shortcut_target(path: &Path) -> Option<String> {
+pub(in crate::desktop) fn shortcut_target(path: &Path) -> Option<String> {
     // PKEY_Link_TargetParsingPath. Read the shell property without launching
     // the shortcut or asking the shell to search for a moved target.
     const TARGET: PROPERTYKEY = PROPERTYKEY {

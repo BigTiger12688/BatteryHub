@@ -46,6 +46,8 @@ Var RunValue
 Var WizardOptions
 Var ProtectedDir
 Var LoginState
+Var Migrate
+Var Staged
 
 !macro close_monitor
   FindWindow $0 "BatteryHub.Rust.Monitor"
@@ -226,6 +228,8 @@ Function .onInit
   ; The same account must own the desktop, the task and the installation.
   StrCpy $ProtectedDir "$PROGRAMFILES64\BigTiger\$9\BatteryHub"
   StrCpy $LoginState 0
+  StrCpy $Migrate 0
+  StrCpy $Staged 0
   StrCpy $Existing 0
   StrCpy $WizardOptions 0
   StrCpy $MenuLink 1
@@ -279,8 +283,57 @@ Function .onInit
   ${ElseIf} $RunValue != ""
     StrCpy $Startup 2
   ${EndIf}
+  ; Only migrate a registered default installation in the initiating
+  ; administrator's interactive session. Silent /D overrides stay explicit.
+  ${If} $Existing == 1
+  ${AndIf} $Startup != 2
+    ${If} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub"
+    ${OrIf} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub-Rust"
+      ${If} $INSTDIR == "$LOCALAPPDATA\Programs\BatteryHub"
+      ${OrIf} $INSTDIR == $ProtectedDir
+        UserInfo::GetAccountType
+        Pop $0
+        StrCmp $0 "Admin" 0 migration_checked
+        System::Call 'user32::GetShellWindow() p .r0'
+        StrCmp $0 0 migration_checked
+        ${If} $INSTDIR != $ProtectedDir
+          ${GetParameters} $0
+          ClearErrors
+          ${GetOptions} $0 "/D=" $1
+          IfErrors +2
+          Goto migration_checked
+        ${EndIf}
+        InitPluginsDir
+        SetOutPath "$PLUGINSDIR"
+        File "..\dist\${BUNDLE}\BatteryHub.exe"
+        ClearErrors
+        ExecWait '"$PLUGINSDIR\BatteryHub.exe" --login-plan' $0
+        IfErrors failed
+        ${If} $0 == 0
+          StrCpy $Migrate 1
+          StrCpy $INSTDIR $ProtectedDir
+        ${ElseIf} $INSTDIR == $ProtectedDir
+          ; The wizard chose this directory but the plan changed meanwhile.
+          Goto failed
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  migration_checked:
+  ; If an update wizard offered migration, a changed Run value or an
+  ; account switch must not turn its worker into an unguarded new install.
+  ${If} $Existing == 1
+  ${AndIf} $INSTDIR == $ProtectedDir
+  ${AndIf} $Migrate == 0
+    ${If} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub"
+    ${OrIf} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub-Rust"
+      Goto failed
+    ${EndIf}
+  ${EndIf}
   ; Probe with this package's helper, never a path read from HKCU.
-  ${If} $OldPath == $ProtectedDir
+  ${If} $Migrate == 1
+    ; --login-plan already checked that no task exists.
+  ${ElseIf} $OldPath == $ProtectedDir
   ${OrIf} $INSTDIR == $ProtectedDir
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
@@ -372,6 +425,29 @@ FunctionEnd
   ClearErrors
 !macroend
 
+Function CloseDesktop
+  !insertmacro close_monitor
+FunctionEnd
+
+Function DiscardStaged
+  ${If} $Staged == 1
+    SetOutPath "$PLUGINSDIR"
+    !insertmacro cleanup_library "$INSTDIR"
+    Delete "$INSTDIR\BatteryHub.exe"
+    Delete "$INSTDIR\Uninstall-BatteryHub.exe"
+    Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\README.md"
+    Delete "$INSTDIR\USBPcap-source.zip"
+    Delete "$INSTDIR\USBPcap-NOTICE.txt"
+    RMDir "$INSTDIR"
+    StrCpy $Staged 0
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call DiscardStaged
+FunctionEnd
+
 Section "BatteryHub" SecApp
   ; Perform the same preflight for silent and interactive installs, before
   ; closing the monitor or changing any files, shortcuts or registry values.
@@ -382,6 +458,8 @@ Section "BatteryHub" SecApp
     StrCmp $2 2 allow
     StrCmp $2 3 allow conflict
   ${EndIf}
+  ; A migration may never overwrite a pre-existing destination.
+  StrCmp $Migrate 1 conflict
   IntOp $1 $1 & 0x410
   IntCmp $1 0x10 +1 conflict conflict
   StrCpy $3 0
@@ -412,7 +490,15 @@ Section "BatteryHub" SecApp
       Quit
     ${EndIf}
   ${EndIf}
-  !insertmacro close_monitor
+  ${If} $Migrate == 1
+    CreateDirectory "$PROGRAMFILES64\BigTiger\$9"
+    StrCpy $0 "$INSTDIR"
+    System::Call 'kernel32::CreateDirectoryW(w r0, p 0) i .r1'
+    StrCmp $1 0 conflict
+    StrCpy $Staged 1
+  ${Else}
+    Call CloseDesktop
+  ${EndIf}
   ClearErrors
   SetOutPath "$INSTDIR"
   File "..\dist\${BUNDLE}\BatteryHub.exe"
@@ -425,6 +511,16 @@ Section "BatteryHub" SecApp
   File "..\third_party\usbpcap\USBPcap-NOTICE.txt"
   WriteUninstaller "$INSTDIR\Uninstall-BatteryHub.exe"
   IfErrors fail
+  ${If} $Migrate == 1
+    ; The helper verifies the payload and owns rollback of task, links and
+    ; registry. It never opens settings, profiles, history or the monitor.
+    SectionGetSize ${SecApp} $1
+    ExecWait '"$INSTDIR\BatteryHub.exe" --login-migrate=$DesktopLink$MenuLink$Startup,$1' $0
+    IfErrors fail
+    StrCmp $0 0 0 fail
+    StrCpy $Staged 0
+    Goto retire
+  ${EndIf}
   ; Register before removing an old Run entry. Never recreate a task on a
   ; plain upgrade, or re-enable a task disabled in Task Scheduler.
   ${If} $INSTDIR == $ProtectedDir
@@ -500,6 +596,21 @@ Section "BatteryHub" SecApp
     ${EndIf}
   ${EndIf}
   IfErrors fail
+  retire:
+  ${If} $Migrate == 1
+    ; Defer shutdown until the transaction has succeeded. A locked old
+    ; payload can safely be left behind. Never delete the profile directory.
+    Call CloseDesktop
+    Delete "$OldPath\BatteryHub.exe"
+    ${If} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub-Rust"
+      Delete "$OldPath\Uninstall-BatteryHub-Rust.exe"
+    ${Else}
+      Delete "$OldPath\Uninstall-BatteryHub.exe"
+    ${EndIf}
+    RMDir "$OldPath"
+    SetErrorLevel 0
+    Goto done
+  ${EndIf}
   ; Only retire the old default program files after a successful replacement.
   ; Settings, history and any unknown user files remain untouched.
   ${If} $OldPath == "$LOCALAPPDATA\Programs\BatteryHub-Rust"
@@ -524,6 +635,7 @@ Section "BatteryHub" SecApp
   SetErrorLevel 0
   Goto done
   fail:
+    Call DiscardStaged
     SetErrorLevel 14
     Quit
   done:
