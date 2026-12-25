@@ -103,7 +103,7 @@ impl Frame {
         }
     }
     fn expired(&self, ttl: u64) -> bool {
-        self.received.elapsed().as_secs() > ttl
+        self.received.elapsed().as_secs() >= ttl
             || self.value.cached_at.is_some_and(|at| {
                 let age = chrono::Utc::now().timestamp().saturating_sub(at);
                 age < 0 || age as u64 >= ttl
@@ -121,7 +121,7 @@ impl Frame {
             && !row.asleep
         {
             if charging != row.charging {
-                row.cached_at = Some(self.timestamp);
+                row.cached_at.get_or_insert(self.timestamp);
             } else {
                 row.replayed = true;
             }
@@ -623,9 +623,14 @@ mod tests {
         assert!(plugged.charging && !plugged.replayed && !plugged.live());
         assert_eq!(plugged.cached_at, Some(frame.timestamp));
         assert!(frame.read(Some(true)).replayed);
-        frame.received -= Duration::from_secs(36);
+        frame.received -= Duration::from_secs(35);
         assert!(frame.expired(35));
         assert!(!frame.expired(3600));
+        frame.value.cached_at = Some(frame.timestamp - 15);
+        assert_eq!(
+            frame.read(Some(false)).cached_at,
+            Some(frame.timestamp - 15)
+        );
         assert!(!Frame::new(d).read(None).replayed);
         frame.value.connected = false;
         assert!(!frame.read(None).replayed);

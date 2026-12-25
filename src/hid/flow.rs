@@ -2037,17 +2037,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         let key = engine::key((info.vendor_id(), info.product_id()));
         let index = engine::config(&key).flows.iter().position(|v| v == flow)?;
         let mut last: Option<RetainedLevel> = None;
-        let ttl = if flow.initial_input.is_some() {
-            u64::from(flow.grace.unwrap_or(3600))
-        } else {
-            u64::from(
-                flow.fields
-                    .iter()
-                    .filter_map(|v| v.confirm_for)
-                    .max()
-                    .unwrap_or(35),
-            )
-        };
+        let ttl = flow.listen_ttl();
         let peer = flow.power_peer.map(|[v, p]| {
             api.device_list()
                 .any(|dev| dev.vendor_id() == v && dev.product_id() == p)

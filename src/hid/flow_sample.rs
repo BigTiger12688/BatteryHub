@@ -1,35 +1,69 @@
 //! Verification across sibling reports, interrupt-aware feature reads and passive confirmation.
 use super::*;
 use std::time::Instant;
+impl Flow {
+    pub(super) fn listen_ttl(&self) -> u64 {
+        if self.initial_input.is_some() {
+            u64::from(self.grace.unwrap_or(3600))
+        } else {
+            u64::from(
+                self.fields
+                    .iter()
+                    .filter_map(|v| v.confirm_for)
+                    .max()
+                    .unwrap_or(35),
+            )
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Confirm {
-    previous: Option<Vec<u8>>,
-    candidate: Option<i32>,
+    previous: Option<(Instant, Vec<u8>)>,
+    candidate: Option<(Instant, usize, i32)>,
     confirmed: Option<(Instant, i32)>,
 }
 impl Confirm {
     pub(super) fn feed(&mut self, f: &Flow, r: &[u8]) -> Option<Device> {
+        self.feed_at(f, r, Instant::now())
+    }
+    fn feed_at(&mut self, f: &Flow, r: &[u8], now: Instant) -> Option<Device> {
         let n = usize::from(f.steps[0].min);
         let raw = r.get(..n)?;
         if !f.steps[0].accepts(r) {
             return None;
         }
-        let agrees = self.previous.replace(raw.to_vec()).as_deref() == Some(raw);
         let slots = [r.to_vec()];
-        let field = f.fields.iter().find(|v| v.value(&slots).is_some())?;
+        let index = f.fields.iter().position(|v| v.value(&slots).is_some())?;
+        let field = &f.fields[index];
+        let window =
+            Duration::from_secs(field.confirm_for.map_or_else(|| f.listen_ttl(), u64::from));
+        let agrees = self
+            .previous
+            .replace((now, raw.to_vec()))
+            .is_some_and(|(at, b)| b == raw && now.saturating_duration_since(at) < window);
+        if field.confirm_for.is_none() {
+            self.candidate = None;
+            self.confirmed = None;
+        }
         if field.repeat && !agrees {
             return None;
         }
         let mut d = f.execute(|_, _, _, test| test(r).then(|| r.to_vec()))?;
-        if let Some(ttl) = field.confirm_for {
-            if self.candidate.replace(d.percent) == Some(d.percent) {
-                self.confirmed = Some((Instant::now(), d.percent))
+        if field.confirm_for.is_some() {
+            if self
+                .candidate
+                .replace((now, index, d.percent))
+                .is_some_and(|(at, i, p)| {
+                    i == index && p == d.percent && now.saturating_duration_since(at) < window
+                })
+            {
+                self.confirmed = Some((now, d.percent))
             } else {
                 // A single candidate cannot renew the last confirmed frame.
                 d.replayed = true;
             }
             let (t, v) = self.confirmed?;
-            if t.elapsed().as_secs() > ttl.into() {
+            if now.saturating_duration_since(t) >= window {
                 return None;
             }
             d.percent = v
@@ -168,6 +202,24 @@ pub(super) fn watch(d: &HidDevice, f: &Flow, [down, up]: &[Vec<Condition>; 2]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_candidates_and_other_layouts_cannot_confirm_a_new_sample() {
+        let cfg = engine::config("1D57:FA60");
+        let f = &cfg.flows[0];
+        let mut s = Confirm::default();
+        let mut t = Instant::now();
+        let a = [3, 0, 64, 51, 7];
+        let other = [3, 16, 64, 1, 9];
+        assert!(s.feed_at(f, &a, t).is_none());
+        t += Duration::from_secs(f.listen_ttl());
+        assert!(s.feed_at(f, &a, t).is_none());
+        assert_eq!(s.feed_at(f, &a, t).unwrap().percent, 50);
+        assert!(s.feed_at(f, &other, t).is_none());
+        t += Duration::from_secs(f.listen_ttl());
+        assert!(s.feed_at(f, &other, t).is_none());
+        assert_eq!(s.feed_at(f, &other, t).unwrap().percent, 90);
+        assert!(s.feed_at(f, &a, t).is_none());
+    }
     #[test]
     fn stable_repeat_and_scale() {
         let mut state = Confirm::default();
