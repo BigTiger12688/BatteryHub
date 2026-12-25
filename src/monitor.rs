@@ -721,7 +721,6 @@ impl Monitor {
                 && old.usb_id == row.usb_id
                 && old.battery_identity == row.battery_identity
                 && old.library_id == row.library_id
-                && row.merge_power_patch(old)
         });
         if rows.is_empty() {
             return vec![];
@@ -783,7 +782,6 @@ impl Monitor {
                 .is_some_and(|new| !new.samples.is_empty())
                 && let Some(old) = self.devices.iter_mut().find(|o| o.key == d.key)
                 && !crate::hid::distinct_identity(old, d)
-                && let Some(new) = &mut d.reception
                 && old.connected == d.connected
                 && old.asleep == d.asleep
                 && old.library_id == d.library_id
@@ -794,9 +792,10 @@ impl Monitor {
             {
                 // An older row must not win by default when the newest row
                 // in this same batch was filtered out as an exact replay.
-                if new.entirely_older_than(previous) {
+                if !d.merge_power_patch(old) {
                     d.replayed = true;
-                } else if new.mark_repeats(previous)
+                } else if let Some(new) = &mut d.reception
+                    && new.mark_repeats(previous)
                     && old.charging == d.charging
                     && old.full == d.full
                     && old.full_signal == d.full_signal

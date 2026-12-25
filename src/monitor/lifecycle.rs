@@ -729,3 +729,67 @@ fn boot_requires_new_inventory_before_rebinding_hid_and_accepting_power() {
     m.close();
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn stamp(d: &mut Device, index: usize, status: i64, charging: bool) {
+    let s = &mut d.reception.as_mut().unwrap().samples[index];
+    s.status_at = Some(status);
+    s.charging = charging;
+    if d.batteries.is_empty() {
+        d.charging = charging;
+    } else {
+        d.batteries[index].charging = charging;
+        d.summarize_batteries();
+    }
+}
+
+#[test]
+fn full_scans_merge_independent_clocks_like_partial_events() {
+    for patch in [false, true] {
+        for stale_gauge in [false, true] {
+            let mut m = Monitor::default();
+            let mut first = row(KEYS[0], 0, START, 70);
+            stamp(&mut first, 0, START, true);
+            m.accept(vec![first], START);
+            let mut next = row(
+                KEYS[0],
+                0,
+                START + if stale_gauge { -1 } else { 1 },
+                if stale_gauge { 3 } else { 69 },
+            );
+            stamp(
+                &mut next,
+                0,
+                START + if stale_gauge { 1 } else { -1 },
+                false,
+            );
+            if patch {
+                m.receive_power(vec![next], START + 2);
+            } else {
+                m.accept(vec![next], START + 2);
+            }
+            let d = &m.devices[0];
+            assert_eq!(
+                (d.percent, d.charging),
+                if stale_gauge { (70, false) } else { (69, true) }
+            );
+            assert_eq!(
+                m.last[KEYS[0]].time,
+                Some(if stale_gauge { START } else { START + 2 })
+            );
+        }
+        let mut m = Monitor::default();
+        let mut first = row(KEYS[0], 0, START, 70);
+        cells(&mut first, &[70, 80]);
+        m.accept(vec![first], START);
+        let mut next = row(KEYS[0], 0, START + 1, 69);
+        cells(&mut next, &[69, 1]);
+        next.reception.as_mut().unwrap().samples[1].at = START - 2;
+        if patch {
+            m.receive_power(vec![next], START + 2);
+        } else {
+            m.accept(vec![next], START + 2);
+        }
+        assert_eq!(m.minimum(), Some(69));
+        assert_eq!(m.devices[0].batteries[1].percent, 80);
+    }
+}
