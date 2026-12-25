@@ -1,5 +1,6 @@
 //! HID collection selection, calibration and checksums used by rule transactions.
 use super::{DeviceInfo, HidApi, HidDevice};
+use crate::hid::traffic::MonitorIo as _;
 use std::{thread, time::Duration};
 pub(super) fn matched(vid: u16, pid: u16) -> bool {
     super::flow::adapter(vid, pid, "Special")
@@ -16,10 +17,10 @@ pub(super) fn feature(d: &HidDevice, len: usize, req: &[u8], wait: u64) -> Optio
     }
     let mut buf = vec![0; len];
     buf[..req.len()].copy_from_slice(req);
-    d.send_feature_report(&buf).ok()?;
+    d.monitor_set(&buf).ok()?;
     thread::sleep(Duration::from_millis(wait));
     buf[1..].fill(0);
-    let n = d.get_feature_report(&mut buf).ok()?;
+    let n = d.monitor_get(&mut buf).ok()?;
     if n == 0 || buf[0] != req[0] {
         return None;
     }

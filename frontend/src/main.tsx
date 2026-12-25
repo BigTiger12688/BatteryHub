@@ -72,7 +72,7 @@ function Frame() {
       >
         <Square size={12} />
       </button>
-      <button aria-label={t("最小化到托盘")} title={t("最小化到托盘")} onClick={() => void win?.hide()}>
+      <button aria-label={t("最小化到托盘")} title={t("最小化到托盘")} onClick={() => void win?.close()}>
         <X size={16} />
       </button>
     </div>
@@ -129,6 +129,41 @@ function App() {
   const [request, setRequest] = useState<string>()
   const [usb,pickUsb]=useState<{product?:string}>()
   const [lockedUsb, lockUsb] = useState("")
+  // Only a fresh read-only view can be rebuilt from the monitor snapshot.
+  // Preserve the entire React tree after edits, filters, menu actions or USB work.
+  const interacted = useRef(false)
+  // Navigation unmounts the previous page. A fresh dashboard or history
+  // can be released again if the user leaves it untouched.
+  useEffect(() => { interacted.current = false }, [page])
+  useEffect(() => {
+    if (!win || hover) return
+    function remember(e: Event) {
+      if (e.target instanceof Element && e.target.closest(".window-controls")) return
+      interacted.current = true
+    }
+    const events = ["input", "pointerdown", "click", "contextmenu", "keydown", "wheel"]
+    events.forEach((event) => document.addEventListener(event, remember, true))
+    return () => events.forEach((event) => document.removeEventListener(event, remember, true))
+  }, [])
+  const canRelease = !!snap && !snap.updates?.busy && !busy && !notice && !usb && !selected &&
+    !inspect && !study && request === undefined && (page === "overview" || page === "history")
+  useEffect(() => {
+    if (!win || hover || !canRelease || interacted.current) return
+    let timer: number | undefined
+    function visibility() {
+      window.clearTimeout(timer)
+      if (!document.hidden || interacted.current) return
+      timer = window.setTimeout(() => {
+        if (document.hidden && !interacted.current) void call("window_release", { page })
+      }, 30_000)
+    }
+    visibility()
+    document.addEventListener("visibilitychange", visibility)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener("visibilitychange", visibility)
+    }
+  }, [canRelease, page])
   function route(to: string) {
     if (to === "capture") pickUsb(current => current ?? {})
     if (to === "support") {
@@ -148,9 +183,11 @@ function App() {
     }
     let stop = false,
       first = true,
+      routed = false,
       loading = false,
       pending = false
     async function update() {
+      if (!first && document.hidden) return
       if (loading) {
         pending = true
         return
@@ -162,7 +199,7 @@ function App() {
           const value = await call<Snapshot>("snapshot")
           if (stop) return
           await prepare(value.locale)
-          if (first && value.history) show("history")
+          if (first && value.history && !routed) show("history")
           first = false
           setSnap(value)
         } while (pending && !stop)
@@ -179,18 +216,24 @@ function App() {
       }
     }
     window.addEventListener("keydown", shortcut)
+    document.addEventListener("visibilitychange", update)
     const hooks = [
       listen("changed", update),
-      listen<string>("route", (e) => route(e.payload)),
+      listen<string>("route", (e) => {
+        routed = true
+        route(e.payload)
+      }, { target: "main" }),
       listen<string>("notice", (e) => tell(e.payload)),
     ]
     void Promise.all(hooks)
       .then(update)
+      .then(() => !hover && !stop ? call("window_ready") : undefined)
       .catch((err) => tell(String(err)))
     const failed = (e: PromiseRejectionEvent) => tell(String(e.reason))
     window.addEventListener("unhandledrejection", failed)
     return () => {
       stop = true
+      document.removeEventListener("visibilitychange", update)
       window.removeEventListener("keydown", shortcut)
       hooks.forEach((p) => void p.then((un) => un()))
       window.removeEventListener("unhandledrejection", failed)

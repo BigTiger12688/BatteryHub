@@ -64,7 +64,7 @@ pub(super) fn pooled(
         let s = &f.steps[0];
         if fresh {
             crate::hid::meter::active();
-            d.write(&s.request).ok()?;
+            d.monitor_write(&s.request).ok()?;
         } else {
             crate::hid::meter::listening();
         }

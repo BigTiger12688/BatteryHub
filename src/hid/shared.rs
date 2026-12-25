@@ -8,6 +8,7 @@ use super::{
     product,
     special::feature,
 };
+use crate::hid::traffic::MonitorIo as _;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -177,7 +178,7 @@ impl Probe {
             let mut data = vec![0; len];
             data.get_mut(..step.request.len())?
                 .copy_from_slice(&step.request);
-            d.send_feature_report(&data).ok()?;
+            d.monitor_set(&data).ok()?;
             let mut ready = false;
             for _ in 0..self.attempts {
                 thread::sleep(Duration::from_millis(self.wait_ms.into()));
@@ -284,13 +285,25 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             continue;
         };
         let Ok(d) = c.open_device(api) else { continue };
+        // All parts arrive in a single indivisible frame. As long as a
+        // sibling needs it, keep the shared read and omit optional probes
+        // for paused parts. Do not bind the receiver to the first reply.
+        let path = super::opaque(c.path().to_bytes());
+        let policy = super::custom::policy_for_id(&key).unwrap_or_default();
+        let keys: Vec<_> = s
+            .parts
+            .iter()
+            .map(|part| format!("{}:{key}:{}:{path}", s.key, part.kind))
+            .collect();
+        let chosen = super::traffic::shared_key(&keys, policy);
+        let Some(chosen) = chosen else { continue };
+        let _batch = super::traffic::known(id, chosen, policy);
         let Some(r) = s.read(&d, len, &w.request) else {
             for slot in 0..s.parts.len() {
                 super::meter::result(c, slot as u8, None);
             }
             continue;
         };
-        let path = super::opaque(c.path().to_bytes());
         for (slot, part) in s.parts.iter().enumerate() {
             let Some(level) = w.frames.get(part.frame).and_then(|f| f.decode(&r)) else {
                 continue;
@@ -298,7 +311,9 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             let kind = &part.kind;
             let device_key = format!("{}:{key}:{kind}:{path}", s.key);
             let (mut model, mut tries) = (None, 0);
-            if let Some(probe) = &part.probe {
+            if let Some(probe) = &part.probe
+                && !super::traffic::is_passive(&device_key, policy)
+            {
                 let cache_key = (revision, device_key.clone());
                 if let Ok(cache) = PREVIOUS.lock() {
                     (model, tries) = cache.get(&cache_key).copied().unwrap_or_default()

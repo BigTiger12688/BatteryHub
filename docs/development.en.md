@@ -92,17 +92,34 @@ Run `cargo test --locked --lib individual_files_import_without_a_protocol_direct
 
 Adaptive extensions require five independent reports no more than 60 seconds apart. Ten fresh confirmations over 15 stable minutes allow twice the idle minimum. Twenty over an hour allow four times the minimum, capped at 120 seconds. Charging, near-low readings, recent changes and pending confirmations take priority. A query-only device can report a change only at its next read.
 
+Background HID and Bluetooth queries also accept the following optional fields. Full `powerPolicy` objects still require `mode` and `idleIntervalSec`. Older files use the defaults. Exports omit these optional fields when they match the defaults.
+
+| Field | Default | Behavior |
+| --- | --- | --- |
+| `interaction` | `normal` | `normal` keeps the schedule. `gentle` briefly defers optional queries during sustained input. `passive` pauses background queries while accepting incoming reports. Devices that require polling may stop updating. |
+| `maxDeferralMs` | 1200 | Maximum input-related delay in gentle mode, 100–3000 ms. |
+| `backoffSec` | 15 | Maximum extra wait after repeated failures or slow responses, 0–120 seconds. Zero disables it. Manual and urgent checks bypass this delay. |
+
+Input deferral uses only the time left in a poll. A standard HID scan shares at most three seconds across its devices. The 1,750 ms batch for personal and catalog rules reserves 1,500 ms for setup, writes and replies. If several components share one indivisible command, another active component can still trigger a full response. Pause the shared rule to stop that request for every component.
+
+On Windows, run `python scripts/test-window-memory.py target/release/BatteryHub.exe --idle` with psutil installed to test tray startup, idle release, activation and off-screen recovery in an isolated demo. Compare private bytes across the process tree. Summed working sets count shared pages more than once.
+
+A local device preference can follow the rule, enable low interference for HID or pause active queries. To resume a rule-level pause, edit the rule. Exports exclude local device preferences. Windows session retries use a separate `patch.retry` setting. Pausing Bluetooth affects RFCOMM, AAP and GATT queries. BLE broadcasts and existing notification sessions remain available. Sessions that require an initial query cannot restart while paused. Windows properties, serial ports and system controller APIs remain independent.
+
 [Communication statistics](../src/energy.rs) group operations into five-minute buckets for 24 hours and discharge intervals by day for 30 days. Possible wakes indicate timing alone. The file contains no raw frames, user input or individual learning samples. Call `monitorPolicy` with `diagnostics:true` to inspect the last checkpoint or use `rule` and `patch.powerPolicy` to produce an importable rule.
 
-The [MCP tool](../src/windows_devices/policy.rs) `monitorPolicy` accepts the following independent calls. First list policies and bridge interfaces, then select an enabled rule and check `listenSupported`. The second example returns a personal file for import. The last reads the installed rule once. Avoid looping probes during monitoring.
+Use the [MCP tool](../src/windows_devices/policy.rs) `monitorPolicy` to list rules and read the last saved statistics. If present, `diagnostics.devices[].transport` includes `sends`, `retries`, `failures`, `slow`, `deferred` and `conflicts` for that run alone. At the checkpoint, `lastDurationMs` is the last measured duration and `backoffMs` is the remaining delay. Compare `paused` and `interaction` with `current.powerPolicy`. Missing measurements are unknown. Send calls cannot establish device receipt.
+
+Each line is an independent request. The second changes only the specified fields in a file for import. Use an installed library ID or `custom:<id>`. The last two calls apply only to Windows sessions. Check that the rule is enabled and supports the requested operation before probing. Avoid looping probes during monitoring.
 
 ```jsonl
-{"task":"local:system"}
+{"task":"local:system","diagnostics":true}
+{"task":"local:system","rule":"3434:D030","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":900,"backoffSec":20}}}
 {"task":"local:system","rule":"apple","patch":{"listen":true,"freshnessSec":10}}
 {"task":"local:system","rule":"apple","probe":true}
 ```
 
-Save `json` using `filename`, import it into the device library, review and save. Generating a file leaves the active rule unchanged. A probe only uses the installed rule. Interface enumeration alone cannot establish device compatibility. Compare each part’s `source`, `step` and `at` with optional `statusSource` and `statusAt`. Times are Unix seconds. Step size describes reporting granularity, not accuracy.
+Save `json` using `filename`, import it under Device library or Custom devices as appropriate, review and save. Generating a file leaves the active rule unchanged. A probe only uses the installed rule. Interface enumeration alone cannot establish device compatibility. Compare each part’s `source`, `step` and `at` with optional `statusSource` and `statusAt`. Times are Unix seconds. Step size describes reporting granularity, not accuracy.
 
 ## Driver index
 

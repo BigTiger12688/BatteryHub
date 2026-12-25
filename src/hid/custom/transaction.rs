@@ -360,6 +360,7 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     let snapshot = SNAPSHOT.replace(false);
     crate::energy::input_snapshot(&key, snapshot && !fallback && result.is_ok());
     let active = ACTIVE.replace(false);
+    crate::hid::traffic::finish(Some(&key), result.is_ok());
     if active {
         observe(&key, Event::Query);
         if result.is_err() {
@@ -427,6 +428,9 @@ impl Transport for Usb<'_> {
     }
     fn send(&mut self, q: &Query) -> Result<()> {
         let dev = self.device.as_ref().ok_or(MISMATCH)?;
+        if !crate::hid::traffic::io(true) {
+            return Err(MISMATCH.into());
+        }
         ACTIVE.set(true);
         match q.mode {
             SendMode::Output => {
@@ -605,6 +609,12 @@ impl Profile {
                 frames[i] = packet;
                 continue;
             };
+            // Admission may wait for input to settle. Do not charge that
+            // time against the reply timeout, nor outlive the outer deadline.
+            if !crate::hid::traffic::io(false) {
+                return Err(MISMATCH.into());
+            }
+            guard(deadline)?;
             let end = deadline.min(Instant::now() + Duration::from_millis(query.timeout_ms.into()));
             if !linked || i == 0 {
                 io.prepare()?;

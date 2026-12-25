@@ -67,7 +67,7 @@ impl Stream {
         while Instant::now() < deadline {
             if let Some(s) = f.steps.get(index) {
                 if Instant::now() >= next {
-                    d.write(&s.request).ok()?;
+                    d.monitor_write(&s.request).ok()?;
                     next = Instant::now() + Duration::from_millis(s.retry_delay.into())
                 }
             } else if state.done {
@@ -89,7 +89,7 @@ impl Stream {
                 index += 1;
                 next = Instant::now()
             } else if let Some(ack) = self.feed(&mut state, r) {
-                d.write(&ack).ok()?;
+                d.monitor_write(&ack).ok()?;
             }
         }
         if index != f.steps.len() {

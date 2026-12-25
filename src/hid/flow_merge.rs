@@ -80,7 +80,7 @@ impl Merge {
             channels.iter().find(|(page, _, out, d)| {
                 *page >= min_page && usize::from(*out) >= q.len() && {
                     crate::hid::meter::active();
-                    d.write(q).is_ok()
+                    d.monitor_write(q).is_ok()
                 }
             })?;
             let mut buf = self.seed.clone();

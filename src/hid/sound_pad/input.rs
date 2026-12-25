@@ -11,6 +11,7 @@ impl Control {
     pub(in crate::hid) fn write(&self, bytes: &[u8]) -> Option<()> {
         use windows_sys::Win32::Storage::FileSystem::WriteFile;
         let n = u32::try_from(bytes.len()).ok()?;
+        crate::hid::traffic::io(true).then_some(())?;
         let mut sent = 0;
         // SAFETY: the handle is synchronous and borrows bytes for this call.
         let ok = unsafe {
@@ -67,6 +68,7 @@ impl Control {
             return None;
         }
         let mut data = vec![0; size];
+        crate::hid::traffic::io(false).then_some(())?;
         data[0] = id;
         {
             use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_GetInputReport;
@@ -89,6 +91,7 @@ impl Control {
     pub(in crate::hid) fn output(&self, bytes: &[u8]) -> Option<()> {
         {
             use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_SetOutputReport;
+            crate::hid::traffic::io(true).then_some(())?;
             let mut data = bytes.to_vec();
             let n = u32::try_from(data.len()).ok()?;
             // SAFETY: this synchronous call has a complete HID output report.

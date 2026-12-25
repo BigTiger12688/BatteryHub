@@ -91,11 +91,18 @@ fn characteristic(svc: &Service, id: GUID, end: Instant) -> Option<Characteristi
     }
     list.GetAt(0).ok()
 }
-fn read_battery(address: Address, end: Instant, params: &[u32], reread: Option<u32>) -> Option<u8> {
+fn read_battery(
+    address: Address,
+    end: Instant,
+    params: &[u32],
+    reread: Option<u32>,
+    feed: &super::sessions::Feed,
+) -> Option<u8> {
     let dev = address.device(end)?;
     let svc = service(&dev, uuid((*params.first()?).try_into().ok()?), end)?;
     let ch = characteristic(&svc, uuid((*params.get(1)?).try_into().ok()?), end)?;
     let read = || {
+        feed.query(false)?;
         let reply = wait(ch.ReadValueWithCacheModeAsync(Cache::Uncached).ok()?, end)?;
         if reply.Status().ok()? != Status::Success {
             return None;
@@ -178,7 +185,7 @@ fn notifications<T>(
         if stream.0.stopped() || Instant::now() >= end {
             return None;
         }
-        stream.0.query();
+        stream.0.query(true)?;
         if wait(tx.WriteValueWithOptionAsync(&payload, mode).ok()?, end)? != Status::Success {
             return None;
         }
@@ -340,7 +347,7 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
     }
     matches.into_values().next()
 }
-pub fn scan_battery(rule: &str) -> Option<u8> {
+pub fn scan_battery(rule: &str, feed: &super::sessions::Feed) -> Option<u8> {
     let cfg = crate::hid::system::source(rule)?;
     let p = cfg.values;
     let addr = scan(
@@ -348,7 +355,10 @@ pub fn scan_battery(rule: &str) -> Option<u8> {
         Instant::now() + Duration::from_millis((*p.get(2)?).into()),
     )?;
     let end = Instant::now() + Duration::from_secs(7);
-    read_battery(addr, end, &p, None).or_else(|| {
+    read_battery(addr, end, &p, None, feed).or_else(|| {
+        if !feed.can_attempt() {
+            return None;
+        }
         read_battery(
             Address {
                 number: addr.number,
@@ -357,10 +367,16 @@ pub fn scan_battery(rule: &str) -> Option<u8> {
             end,
             &p,
             None,
+            feed,
         )
     })
 }
-pub fn read_remote(address: u64, end: Instant, p: &[u32]) -> Option<Parts> {
+pub fn read_remote(
+    address: u64,
+    end: Instant,
+    p: &[u32],
+    feed: &super::sessions::Feed,
+) -> Option<Parts> {
     let _ = scan(
         Filter::Exact(address),
         end.min(Instant::now() + Duration::from_millis((*p.get(3)?).into())),
@@ -373,6 +389,7 @@ pub fn read_remote(address: u64, end: Instant, p: &[u32]) -> Option<Parts> {
         end,
         p.get(1..)?,
         Some(*p.get(4)?),
+        feed,
     )?;
     Some(Parts::single(Level::new(pct, false)?, true))
 }

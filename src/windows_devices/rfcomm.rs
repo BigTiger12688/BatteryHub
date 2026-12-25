@@ -229,6 +229,7 @@ impl Socket {
         let until = self.until(1000);
         while !data.is_empty() {
             self.wait(true, until)?;
+            crate::hid::traffic::io(true).then_some(())?;
             let n = unsafe { send(self.fd, data.as_ptr(), data.len() as i32, 0) };
             if n <= 0 {
                 return None;
@@ -400,11 +401,11 @@ pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<
         .collect::<Option<Vec<_>>>()?;
     let mut services = model.services.into_iter().chain(service.iter().copied());
     let result = services.find_map(|id| {
-        if feed.stopped() {
+        if !feed.can_attempt() {
             return None;
         }
         let mut socket = Socket::open(address, id, end)?;
-        feed.query();
+        feed.query(false)?;
         match a.codec.as_str() {
             "framed" => {
                 let service_index = service.iter().position(|s| *s == id);
@@ -435,7 +436,7 @@ pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<
                     let info = a.stream.as_ref()?.decode(bytes);
                     (info.model == Some(u64::from(*src.values.first()?))).then_some(info.address?)
                 })?;
-                super::gatt::read_remote(le, end, &src.values)
+                super::gatt::read_remote(le, end, &src.values, feed)
             }
             _ => None,
         }

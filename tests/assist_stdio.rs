@@ -90,6 +90,18 @@ fn initialize_and_list_match_local_tool_contract() {
             );
             assert_eq!(schema["properties"]["task"]["type"], "string");
             assert!(schema["properties"].get("apiKey").is_none());
+            if item["name"] == "monitorPolicy" {
+                let power = &schema["properties"]["patch"]["properties"]["powerPolicy"];
+                assert!(power.get("required").is_none());
+                assert_eq!(power["minProperties"], 1);
+                let options = &power["properties"];
+                assert_eq!(
+                    options["interaction"]["enum"],
+                    json!(["normal", "gentle", "passive"])
+                );
+                assert_eq!(options["maxDeferralMs"]["default"], 1200);
+                assert_eq!(options["backoffSec"]["default"], 15);
+            }
             if matches!(item["name"].as_str(), Some("template" | "compose")) {
                 assert_eq!(
                     schema["properties"]["kind"]["enum"],
@@ -290,6 +302,28 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
             json!({"powerPolicy":{"mode":"fixed","idleIntervalSec":43,"query":[1]}}),
         ),
         call(7, "custom:../unknown", json!({"powerPolicy":policy})),
+        call(
+            8,
+            "3434:D030",
+            json!({"powerPolicy":{"interaction":"fast"}}),
+        ),
+        call(9, "galaxy", json!({"powerPolicy":{"maxDeferralMs":99}})),
+        call(10, "galaxy", json!({"powerPolicy":{"maxDeferralMs":3001}})),
+        call(11, "3434:D030", json!({"powerPolicy":{"backoffSec":121}})),
+        call(12, "3434:D030", json!({"powerPolicy":{"backoffSec":-1}})),
+        call(13, "galaxy", json!({"powerPolicy":{}})),
+        call(14, "galaxy", json!({"powerPolicy":{"interaction":null}})),
+        call(
+            15,
+            "galaxy",
+            json!({"powerPolicy":{"interaction":{"passive":null}}}),
+        ),
+        call(
+            16,
+            "galaxy",
+            json!({"powerPolicy":{"mode":{"adaptive":null}}}),
+        ),
+        call(17, "galaxy", json!({"powerPolicy":{"backoffSec":3.5}})),
     ]);
     for (i, r) in replies.iter().enumerate() {
         let answer = &r["result"];
@@ -302,6 +336,9 @@ fn communication_policy_previews_are_scoped_and_never_probe() {
         assert_eq!(value["hardwareRead"], false);
         assert_eq!(value["applied"], false);
         assert_eq!(value["diagnostics"]["windowHours"], 24);
+        assert!(value["current"]["powerPolicy"]["interaction"].is_string());
+        assert!(value["current"]["powerPolicy"]["maxDeferralMs"].is_u64());
+        assert!(value["current"]["powerPolicy"]["backoffSec"].is_u64());
         let file: Value = serde_json::from_str(value["json"].as_str().unwrap()).unwrap();
         assert_eq!(file["powerPolicy"], policy);
         assert_eq!(file["id"], value["current"]["rule"]);
@@ -314,11 +351,21 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
     std::fs::create_dir(&tmp).unwrap();
     let store = tmp.join("BatteryHub-Rust");
     std::fs::create_dir(&store).unwrap();
-    let input: Value =
+    let mut input: Value =
         serde_json::from_str(include_str!("../docs/custom-device.multi-report.json")).unwrap();
+    input["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":39,"interaction":"gentle","maxDeferralMs":3000,"backoffSec":0});
     let original = json!([{"profile":input,"id":"abc123","enabled":false}]).to_string();
     let path = store.join("profiles.json");
     std::fs::write(&path, &original).unwrap();
+    let checkpoint = store.join("communication.json");
+    let transport = json!({"interaction":"gentle","paused":false,"bluetooth":false,
+        "lastDurationMs":17,"sends":3,"retries":1,"failures":1,"slow":0,
+        "deferred":1,"conflicts":0,"backoffMs":0});
+    let bin = (chrono::Utc::now().timestamp() / 300).to_string();
+    let mut counters = json!({"private-path-never-export":{
+        "bins":{(bin):[2,1,0,0,1,0]},"rule":"custom:abc123","transport":transport}});
+    counters["private-path-never-export"]["transport"]["path"] = json!("private-path-never-export");
+    std::fs::write(&checkpoint, counters.to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
         .args([
             "assist",
@@ -333,8 +380,7 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let policy = json!({"mode":"normal","idleIntervalSec":39});
-    let request = json!({"rule":"custom:abc123","patch":{"powerPolicy":policy}});
+    let request = json!({"rule":"custom:abc123","diagnostics":true,"patch":{"powerPolicy":{"interaction":"passive"}}});
     child
         .stdin
         .take()
@@ -343,6 +389,8 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         .unwrap();
     let output = child.wait_with_output().unwrap();
     let after = std::fs::read_to_string(&path).unwrap();
+    let stats = std::fs::read_to_string(&checkpoint).unwrap();
+    std::fs::remove_file(&checkpoint).unwrap();
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(&store).unwrap();
     std::fs::remove_dir(&tmp).unwrap();
@@ -352,12 +400,20 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(after, original);
+    assert_eq!(stats, counters.to_string());
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = &reply["diagnostics"]["devices"][0];
+    assert_eq!(row["rule"], "custom:abc123");
+    assert_eq!(row["transport"], transport);
+    assert!(!reply.to_string().contains("private-path-never-export"));
     assert_eq!(reply["applied"], false);
     assert_eq!(reply["hardwareRead"], false);
     assert_eq!(reply["current"]["enabled"], false);
+    assert_eq!(reply["current"]["powerPolicy"], input["powerPolicy"]);
     let preview: Value = serde_json::from_str(reply["json"].as_str().unwrap()).unwrap();
-    assert_eq!(preview["powerPolicy"], policy);
+    let mut expected = input["powerPolicy"].clone();
+    expected["interaction"] = json!("passive");
+    assert_eq!(preview["powerPolicy"], expected);
     let decode =
         |v: Value| batteryhub::hid::custom::command("validate", json!({"profile":v})).unwrap();
     assert_eq!(decode(preview)["source"], decode(input)["source"]);

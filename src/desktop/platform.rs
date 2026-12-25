@@ -356,6 +356,13 @@ pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
         if wnd.is_null() {
             return false;
         }
+        if !background {
+            // A shortcut can grant its foreground rights to the existing instance.
+            let mut pid = 0;
+            if GetWindowThreadProcessId(wnd, &mut pid) != 0 && pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+        }
         let sent = PostMessageW(
             wnd,
             if background { REFRESH } else { ACTIVATE },

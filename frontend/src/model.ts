@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
+import type { Interaction } from "./multiProfile"
 
 export type Levels = [number, number, number]
 export type Preference = {
+  query_mode?: Interaction
   alias: string
   hidden: boolean
   keep_connected: boolean
@@ -113,7 +115,21 @@ export type Reception = {
     statusSource?: string
   }[]
 }
+export type Transport = {
+  bluetooth?: boolean
+  paused: boolean
+  interaction: Interaction
+  lastDurationMs?: number | null
+  sends: number
+  retries: number
+  deferred: number
+  conflicts: number
+  backoffMs: number
+  slow: number
+  failures: number
+}
 export type Energy = {
+  transport?: Transport | null
   active: number
   passive: number
   cached: number

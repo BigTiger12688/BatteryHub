@@ -1,25 +1,101 @@
-import { Disclosure, Label, NumberField } from "@heroui/react"
-import { RadioTower } from "lucide-react"
+import { Button, Disclosure, Label, NumberField } from "@heroui/react"
+import { Copy, Play, RadioTower } from "lucide-react"
+import { useState } from "react"
+import { copy } from "./clipboard"
+import { Feedback } from "./Feedback"
 import { dateLocale, localeCode, t } from "./i18n"
-import type { Device, Energy } from "./model"
-import type { PowerPolicy } from "./multiProfile"
+import type { Energy, Transport } from "./model"
+import type { Interaction, PowerPolicy } from "./multiProfile"
 import { RuleChoice } from "./RuleChoice"
 
 function direction() {
   return ["ar", "fa", "he"].includes(localeCode()) ? "rtl" : "ltr"
 }
 
-export function PowerEditor({ value, change, disabled }: {
+function modeLabel(mode: Interaction) {
+  return mode === "passive" ? t("暂停主动查询") : mode === "gentle" ? t("低干扰") : t("常规轮询")
+}
+
+function QueryMode({ mode, change, disabled, rule, gentle = true, canResume = false }: {
+  mode: Interaction
+  change: (mode: Interaction) => void
+  disabled: boolean
+  rule?: Interaction | null
+  gentle?: boolean
+  canResume?: boolean
+}) {
+  const label = t("通信策略")
+  const effective = rule === "passive" ? rule : mode === "normal" && rule ? rule : mode
+  const normal = rule === undefined ? modeLabel("normal") : rule ? t("跟随规则") + " · " + modeLabel(rule) : t("跟随规则")
+  const options: [string, string][] = [["normal", normal]]
+  if (gentle || mode === "gentle") options.push(["gentle", modeLabel("gentle")])
+  options.push(["passive", modeLabel("passive")])
+  return <div className="min-w-0 flex-1 basis-56 space-y-1">
+    <div className="flex flex-wrap items-center justify-between gap-1">
+      <h3 className="text-sm font-medium">{label}</h3>
+      {canResume && mode === "passive" && rule !== "passive" &&
+        <Button type="button" size="sm" variant="secondary" isDisabled={disabled} onPress={() => change("normal")}>
+          <Play size={14} aria-hidden />{t("恢复读取")}
+        </Button>}
+    </div>
+    <RuleChoice label={label} disabled={disabled} value={mode} options={options}
+      change={v => {
+        if (v === "normal" || v === "gentle" || v === "passive") change(v)
+      }} />
+    {(effective === "passive" || (gentle && effective === "gentle")) && <p className="text-xs leading-5 text-muted">
+      {rule === "passive" && <>{t("规则已暂停主动查询。请编辑规则以恢复。")} </>}
+      {effective === "gentle" ? t("持续输入时短暂推迟查询。") : t("仍接收设备上报。没有上报时，电量将不再更新。")}
+    </p>}
+  </div>
+}
+
+function Timing({ label, value, min, max, change, disabled, unit = t("秒") }: {
+  label: string; value: number; min: number; max: number
+  change: (n: number) => void; disabled: boolean; unit?: string
+}) {
+  return <NumberField minValue={min} maxValue={max} step={1} isDisabled={disabled}
+    className="min-w-0 basis-44 grow gap-1" value={value} formatOptions={{ useGrouping: false }}
+    onChange={n => { if (Number.isFinite(n)) change(n) }}>
+    <Label className="text-sm font-medium">
+      {label} <bdi className="whitespace-nowrap">(<bdi dir="ltr">{min}–{max}</bdi> {unit})</bdi>
+    </Label>
+    <NumberField.Group className="w-full min-w-0">
+      <NumberField.DecrementButton />
+      <NumberField.Input className="min-w-0 flex-1 tabular-nums" />
+      <NumberField.IncrementButton />
+    </NumberField.Group>
+  </NumberField>
+}
+
+export function PowerEditor({ value, change, disabled, channel = "hid" }: {
   value?: PowerPolicy
+  channel?: "hid" | "bluetooth" | "system"
   change: (next: PowerPolicy) => void
   disabled: boolean
 }) {
   const policy = value ?? { mode: "adaptive", idleIntervalSec: 30 }
   const mode = policy.mode
+  const interaction = policy.interaction ?? "normal"
+  const active = channel !== "system"
+  const passive = active && interaction === "passive"
   const label = t("空闲时的主动查询")
   return (
     <section className="rounded-xl bg-surface-secondary p-4 min-w-0 space-y-2 wrap-anywhere" dir={direction()}>
-      <div className="flex flex-wrap gap-3 items-end">
+      {active && <QueryMode mode={interaction} disabled={disabled} gentle={channel === "hid"}
+        change={interaction => change({ ...policy, interaction })} />}
+      {active && !passive && <>
+        <div className="flex flex-wrap gap-3 items-end">
+          {channel === "hid" && interaction === "gentle" && <Timing label={t("最长推迟时间")} min={100} max={3000} unit="ms"
+            value={policy.maxDeferralMs ?? 1200} disabled={disabled}
+            change={maxDeferralMs => change({ ...policy, maxDeferralMs })} />}
+          <Timing label={t("退避上限")} min={0} max={120} value={policy.backoffSec ?? 15} disabled={disabled}
+            change={backoffSec => change({ ...policy, backoffSec })} />
+        </div>
+        <p className="text-xs leading-5 text-muted border-b border-separator pb-3">
+          {t("连续失败或响应缓慢时延长查询间隔。设为 0 可关闭。")}
+        </p>
+      </>}
+      {!passive && <div className="flex flex-wrap gap-3 items-end">
         <div className="min-w-0 flex-1 basis-56 space-y-1">
           <h3 className="text-sm font-medium">{label}</h3>
           <RuleChoice label={label} disabled={disabled} value={mode}
@@ -28,22 +104,11 @@ export function PowerEditor({ value, change, disabled }: {
               if (v === "adaptive" || v === "normal" || v === "fixed") change({ ...policy, mode: v })
             }} />
         </div>
-        {mode !== "normal" && (
-          <NumberField minValue={3} maxValue={120} step={1} isDisabled={disabled}
-            className="min-w-0 basis-40 grow gap-1" value={policy.idleIntervalSec}
-            onChange={n => change({ ...policy, idleIntervalSec: Number.isFinite(n) ? n : policy.idleIntervalSec })}>
-            <Label className="text-sm font-medium">
-              {mode === "adaptive" ? t("最短间隔") : t("固定间隔")} <bdi className="whitespace-nowrap">(<bdi dir="ltr">3–120</bdi> {t("秒")})</bdi>
-            </Label>
-            <NumberField.Group className="w-full min-w-0">
-              <NumberField.DecrementButton />
-              <NumberField.Input className="min-w-0 flex-1 tabular-nums" />
-              <NumberField.IncrementButton />
-            </NumberField.Group>
-          </NumberField>
-        )}
-      </div>
-      {mode !== "normal" && <p className="text-xs leading-5 text-muted">
+        {mode !== "normal" && <Timing label={mode === "adaptive" ? t("最短间隔") : t("固定间隔")} min={3} max={120}
+          value={policy.idleIntervalSec} disabled={disabled}
+          change={idleIntervalSec => change({ ...policy, idleIntervalSec })} />}
+      </div>}
+      {!passive && mode !== "normal" && <p className="text-xs leading-5 text-muted">
         {mode === "adaptive" && <>{t("读数稳定时，间隔可延长至 120 秒。")} </>}
         {t("仅影响可调度的主动查询。保留更长的原间隔，充电或低电量时恢复常规轮询。")}
       </p>}
@@ -77,7 +142,65 @@ function Comparison({ stats }: { stats: Energy["comparison"] }) {
   )
 }
 
-function Activity({ data }: { data: Energy }) {
+// Copy counters and the saved policy only. Never serialize a snapshot, device,
+// path, timestamp, arbitrary rule ID, or raw HID payload into a support report.
+function diagnostics(data: Energy, saved: Interaction) {
+  const link = data.transport
+  return JSON.stringify({
+    type: "BatteryHub.communication",
+    last24h: {
+      active: data.active, passive: data.passive, cached: data.cached,
+      failed: data.failed, skipped: data.skipped, wakeRisk: data.wakeRisk,
+    },
+    polling: {
+      intervalSec: data.intervalSec, conserving: data.conserving,
+      supplementalMs: data.supplementalMs, supplementalPaused: data.supplementalPaused,
+    },
+    session: link ? {
+      transport: link.bluetooth ? "Bluetooth" : "HID",
+      ruleMode: link.interaction, deviceMode: saved, paused: link.paused,
+      sends: link.sends, retries: link.retries, deferred: link.deferred, conflicts: link.conflicts,
+      slow: link.slow, failures: link.failures, lastDurationMs: link.lastDurationMs, backoffMs: link.backoffMs,
+    } : undefined,
+  }, null, 2)
+}
+
+function Session({ link }: { link: Transport }) {
+  const counts = [
+    ["sends", t("发送调用")], ["retries", t("重试次数")], ["deferred", t("推迟次数")],
+    ["conflicts", t("冲突次数")], ["slow", t("慢响应")], ["failures", t("失败次数")],
+    ["lastDurationMs", t("上次耗时")], ["backoffMs", t("剩余退避时间")],
+  ] as const
+  return <section className="border-t border-separator pt-3 space-y-2">
+    <div className="flex flex-wrap justify-between gap-x-3">
+      <strong>{link.bluetooth ? "Bluetooth" : "HID"}</strong>
+      <span className="text-muted">{t("仅本次运行")}</span>
+    </div>
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-x-5 gap-y-1">
+      {counts.map(([key, label]) => (
+        <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <dt className="text-muted">{label}</dt>
+          <dd className="font-medium">
+            {link[key] == null ? "—" : <bdi>{link[key].toLocaleString(dateLocale())}{key.endsWith("Ms") && " ms"}</bdi>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  </section>
+}
+
+function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
+  const paused = data.transport?.paused ?? saved === "passive"
+  const [notice, tell] = useState("")
+  async function copyReport() {
+    tell("")
+    try {
+      await copy(diagnostics(data, saved))
+      tell(t("已复制"))
+    } catch {
+      tell(t("复制失败，请检查剪贴板权限。"))
+    }
+  }
   const locale = dateLocale()
   const query = data.lastQuery == null ? null : new Date(data.lastQuery * 1000)
   const counts = [
@@ -88,10 +211,10 @@ function Activity({ data }: { data: Energy }) {
     <div className="text-xs leading-5 space-y-3 tabular-nums">
       <div className="flex flex-wrap gap-x-3 justify-between text-muted">
         <div className="min-w-0">
-          {data.intervalSec != null && <p>
+          {!paused && data.intervalSec != null && <p>
             {data.conserving ? t("减少轮询") : t("常规轮询")} · <bdi>{data.intervalSec.toLocaleString(locale)} {t("秒")}</bdi>
           </p>}
-          {data.supplementalMs != null && <p>
+          {!paused && data.supplementalMs != null && <p>
             {t("额外查询")} · {data.supplementalPaused ? t("已暂停") : <>
               {t("间隔至少")} <bdi>{(data.supplementalMs / 1000).toLocaleString(locale)} {t("秒")}</bdi>
             </>}
@@ -112,24 +235,41 @@ function Activity({ data }: { data: Energy }) {
         <time dateTime={query.toISOString()}>{query.toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" })}</time>
       </div>}
       {data.wakeRisk > 0 && <p className="text-muted">{t("休眠设备在查询后回复，无法确认是否由查询唤醒。")}</p>}
+      {data.transport && <Session link={data.transport} />}
+      <Button variant="secondary" size="sm" className="w-full whitespace-normal h-auto min-h-8 py-1.5"
+        onPress={() => void copyReport()}>
+        <Copy size={14} className="shrink-0" aria-hidden />{t("复制脱敏诊断")}
+      </Button>
+      <Feedback message={notice} />
       <Comparison stats={data.comparison} />
     </div>
   )
 }
 
-export function EnergyDetails({ energy }: Pick<Device, "energy">) {
+export function EnergyDetails({ energy, draft = "normal", saved = "normal", change, disabled }: {
+  energy?: Energy | null
+  draft?: Interaction
+  saved?: Interaction
+  change: (next: Interaction) => void
+  disabled: boolean
+}) {
+  const link = energy?.transport
   return (
     <Disclosure className="bg-surface-secondary rounded-xl min-w-0 wrap-anywhere" dir={direction()}>
       <Disclosure.Heading>
         <Disclosure.Trigger className="flex w-full items-center gap-2 px-4 py-3 text-start text-sm font-medium">
           <RadioTower size={16} className="shrink-0" aria-hidden />
           {t("通信与节能")}
+          {(link?.paused ?? saved === "passive") && <span className="text-xs text-warning-soft-foreground">{t("已暂停")}</span>}
           <Disclosure.Indicator className="ms-auto shrink-0" />
         </Disclosure.Trigger>
       </Disclosure.Heading>
       <Disclosure.Content>
-        <Disclosure.Body className="px-2 pb-2">
-          {energy ? <Activity data={energy} /> : <p className="text-xs text-muted">{t("样本不足")}</p>}
+        <Disclosure.Body className="px-2 pb-2 space-y-3">
+          {(link || saved !== "normal") && <QueryMode mode={draft} rule={link?.interaction ?? null}
+            change={change} disabled={disabled} gentle={!!link && !link.bluetooth} canResume={saved === "passive"} />}
+          {saved !== draft && <p role="status" className="text-xs text-muted">{t("保存后生效")}</p>}
+          {energy ? <Activity data={energy} saved={saved} /> : <p className="text-xs text-muted">{t("样本不足")}</p>}
         </Disclosure.Body>
       </Disclosure.Content>
     </Disclosure>

@@ -58,6 +58,12 @@ type Settings = {
   chargingValue: number | null
 }
 export type FileRule = { powerPolicy?: PowerPolicy; config: Settings; templates: Record<string, Template>; source: unknown }
+function queryChannel(engine: string, file: FileRule) {
+  if (engine !== "Windows" || file.config.flows?.some(({ system }) => system?.transport === "hidUsage")) return "hid"
+  return file.config.flows?.some(({ system }) =>
+    system && ["gatt", "batteryService", "rfcomm", "accessory"].includes(system.transport)
+  ) ? "bluetooth" : "system"
+}
 const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
 function Numeric({
   label,
@@ -483,7 +489,7 @@ export function RuleDialog({
                 <Input />
               </TextField>
               <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
-              {params && <PowerEditor value={params.powerPolicy} disabled={busy}
+              {params && <PowerEditor value={params.powerPolicy} disabled={busy} channel={queryChannel(rule.engine, params)}
                 change={powerPolicy => setParams(old => old && ({ ...old, powerPolicy }))} />}
               {exact && params && (!params.config.flows?.length || params.config.reports.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">

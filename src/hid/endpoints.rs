@@ -566,6 +566,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
     {
         return None;
     }
+    let _batch = super::traffic::begin(info, 0, None, None);
     let d = info.open_device(api).ok()?;
     let result = e.execute(
         id,

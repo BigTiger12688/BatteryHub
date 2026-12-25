@@ -55,4 +55,8 @@ Windows 电量会话使用 monitorPolicy，task 填 local:system。省略 rule �
 
 先用 monitorPolicy，task=local:system，diagnostics=true 查看本机通信统计。按 diagnostics.devices[].rule 对照设备库 ID（如 VID:PID）或个人规则 custom:<id>。硬件 ID 共用时核对具体规则。统计按操作分类，不代表数据包数量或实际耗电。wakeRisk 表示向静默设备查询后短时间内收到新读数，也可能是用户活动造成的。仅在使用条件相近时对照 normalRate 和 idleRate（每小时下降的百分点），null 表示证据不足。不要据此断言节省了多少电或反复试读。 intervalSec 是计划扫描间隔，supplementalMs 是额外查询的最短间隔，单位毫秒。先看 supplementalPaused 判断额外查询是否暂停。不要用配置间隔推算实际次数。
 
-预览示例 {"rule":"<id>","patch":{"powerPolicy":{"mode":"adaptive","idleIntervalSec":30}}}。保留用户原有设置。个人配置也在根级填写同一 powerPolicy。normal 保持正常节奏，fixed 设置空闲最小间隔（3–120 秒），adaptive 可根据连续稳定的实测读数延长间隔。设备原有更长间隔仍然有效。保留被动上报和充电、低电量的及时检查。只导入返回的 json，避免分享个人诊断记录。
+若有 diagnostics.devices[].transport，先核对最近一次保存时的后台 HID 或蓝牙状态 paused 和 interaction。lastDurationMs 是上次耗时，backoffMs 是当时剩余退避时间，单位均为毫秒。sends、retries、failures、slow、deferred、conflicts 只累计该次运行中的发送、重试、失败、慢响应、推迟和冲突。发送次数无法证明设备实际收到多少次。缺失表示未计量。对照 current.powerPolicy 和设备本机设置后再提出修改。
+
+用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}} 生成导入文件，未指定的字段保留原值。只导入返回的 json，不分享个人诊断记录。完整个人配置在根级写 powerPolicy，必须有 mode 和 idleIntervalSec（3–120 秒）。normal 保持常规空闲间隔，fixed 设定最小间隔，adaptive 可依据独立、稳定的上报延长间隔。设备原有更长间隔仍有效。
+
+后台 HID 和蓝牙查询的 interaction 默认 normal。gentle 仅适用于 HID，在持续输入时短暂推迟非必要查询，最多 maxDeferralMs 毫秒（100–3000，默认 1200）。passive 暂停主动查询并保留被动上报和仍有效的通知会话，须提醒仅响应查询的设备可能停止更新。本机设备设置可额外推迟或暂停，无法解除规则暂停。连续失败或反复慢响应时，最多额外等待 backoffSec 秒（0–120，默认 15，0 关闭）。手动读取和紧急检查跳过该退避。与 Windows 会话的 retry 分开设置。

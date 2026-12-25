@@ -2,6 +2,7 @@
 //! A direct target, a directory entry and an auxiliary target all share
 //! exactly the same read, checksum, charge and scaling code.
 use super::{Radio, engine, text};
+use crate::hid::traffic::MonitorIo as _;
 use crate::{
     Device,
     hid::{blocked, ignored, lengths, models::Wire, product},
@@ -273,10 +274,10 @@ impl<'a> Queries<'a> {
             tid,
             |send, delay, r| {
                 if let Some(req) = send {
-                    d.send_feature_report(req).ok()?;
+                    d.monitor_set(req).ok()?;
                 }
                 sleep(Duration::from_millis(delay.into()));
-                d.get_feature_report(r).ok()
+                d.monitor_get(r).ok()
             },
             decode,
         )
@@ -371,11 +372,13 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let Ok(d) = info.open_device(api) else {
             continue;
         };
+        let directory = crate::hid::traffic::directory(info);
         if let Some(paired) = q.exchange(&d, &q.pairing, None, |r| match r {
             Reply::Data(data, _) => p.slots(data),
             _ => None,
         }) {
             seen.insert(pair);
+            drop(directory);
             for (s, target, active) in paired {
                 if ignored(vid, target) {
                     continue;
@@ -389,11 +392,17 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 let device = p.device(target, &s.kind, name, &p.child_via);
                 // A directory record for an inactive child does not itself
                 // cause a battery query on that child.
+                let _batch =
+                    crate::hid::traffic::begin(info, s.transaction, Some(&device.key), None);
                 if active {
+                    if !crate::hid::traffic::io(false) {
+                        continue;
+                    }
                     crate::energy::observe(&device.key, crate::energy::Event::Query);
                 }
                 let key = device.key.clone();
                 let result = q.sample(&d, s.transaction, device, active);
+                crate::hid::traffic::finish(Some(&key), result.is_some());
                 if active && result.is_none() {
                     crate::energy::observe(&key, crate::energy::Event::Failed);
                 }
@@ -405,6 +414,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             }
             continue;
         }
+        drop(directory);
         let name = product(info, &p.name);
         let name = p
             .trim_suffix
@@ -416,6 +426,11 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             .as_ref()
             .and_then(|s| u16::from_str_radix(s, 16).ok())
             .unwrap_or(pid);
+        let direct_key = p.device(id, &p.kind, name.into(), &p.via).key;
+        let direct_session = crate::hid::traffic::begin(info, 0, Some(&direct_key), None);
+        if !crate::hid::traffic::io(false) {
+            continue;
+        }
         let mut replied = false;
         let Some(direct) = cfg.transactions.iter().find_map(|&t| {
             let out = q.sample(&d, t, p.device(id, &p.kind, name.into(), &p.via), true)?;
@@ -431,6 +446,8 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             }
             continue;
         };
+        crate::hid::traffic::finish(Some(&direct.key), true);
+        drop(direct_session);
         crate::energy::observe(&direct.key, crate::energy::Event::Query);
         seen.insert(pair);
         if tx.send(direct.with_hid(info)).is_err() {
@@ -443,6 +460,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             })
         {
             for &t in &a.transactions {
+                let _aux = crate::hid::traffic::begin(info, t, None, None);
                 let Some(mut out) = q.sample(
                     &d,
                     t,
@@ -453,6 +471,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 };
                 if out.connected {
                     out.key.push_str(&format!(":{t:02x}"));
+                    crate::hid::traffic::finish(Some(&out.key), true);
                     crate::energy::observe(&out.key, crate::energy::Event::Query);
                     if tx.send(out.with_hid(info)).is_err() {
                         return;

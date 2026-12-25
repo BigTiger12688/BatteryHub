@@ -5,7 +5,9 @@ use super::{
     pnp::{Devices, open, wide_str},
 };
 use crate::Device;
+use crate::energy::{Event, observe};
 use crate::hid::system::{Provider, Source, provider};
+use crate::hid::traffic;
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::windows::io::{AsRawHandle, OwnedHandle},
@@ -72,7 +74,12 @@ impl Collection {
         }
     }
 
-    fn battery(&self, cfg: &Source, vid: u16) -> Option<(i32, bool)> {
+    fn battery(
+        &self,
+        cfg: &Source,
+        vid: u16,
+        mut before_read: impl FnMut() -> bool,
+    ) -> Option<(i32, bool)> {
         let caps = &self.caps;
         let usages = &cfg.usages;
         for (ty, mut count, len) in [
@@ -112,6 +119,9 @@ impl Collection {
                 } else {
                     HidD_GetInputReport
                 };
+                if !before_read() {
+                    return None;
+                }
                 // SAFETY: report ID and buffer length are taken from the same
                 // descriptor as the handle. Both calls read, never write.
                 if !unsafe {
@@ -276,7 +286,7 @@ impl Collections {
     }
 }
 
-pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
+pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>, monitor: bool) -> Vec<Device> {
     let mut found = BTreeMap::<String, Device>::new();
     if let Some(rule) = provider("batteryClass").filter(Provider::enabled)
         && let Some(list) = Devices::present(Some(&GUID_DEVICE_BATTERY))
@@ -332,17 +342,40 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>) -> Vec<Device> {
             if digitizers.contains(&(vid, pid)) || crate::hid::matched(vid, pid) {
                 continue;
             }
-            if let Some((percent, charging)) = item.battery(&rule.src, vid)
-                && let Some(value) = rule.decode(&[percent as u8, u8::from(charging)])
-            {
+            let bt = bluetooth.contains_key(&id);
+            let key = if bt {
+                format!("bt:{id}")
+            } else {
+                format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id)
+            };
+            // Enumerating a descriptor with no battery usage is not a query.
+            // Only enter the accounting scope at a real feature/input GET.
+            let mut scope = None;
+            let value = item
+                .battery(&rule.src, vid, || {
+                    if !monitor {
+                        return true;
+                    }
+                    scope.get_or_insert_with(|| {
+                        let policy = crate::hid::custom::policy_for_id(rule.id).unwrap_or_default();
+                        traffic::known((vid, pid), &key, policy)
+                    });
+                    traffic::io(false)
+                })
+                .and_then(|(percent, charging)| rule.decode(&[percent as u8, u8::from(charging)]));
+            if scope.is_some() && !traffic::denied() {
+                traffic::finish(Some(&key), value.is_some());
+                observe(&key, Event::Query);
+                if value.is_none() {
+                    observe(&key, Event::Failed);
+                }
+            }
+            drop(scope);
+            if let Some(value) = value {
                 let name = item.name();
-                let bt = bluetooth.remove(&id).is_some();
+                bluetooth.remove(&id);
                 let device = Device {
-                    key: if bt {
-                        format!("bt:{id}")
-                    } else {
-                        format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id)
-                    },
+                    key,
                     kind: kind.unwrap_or_else(|| guess_kind(&name)).into(),
                     name,
                     via: if bt { "Bluetooth" } else { "HID" }.into(),

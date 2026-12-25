@@ -127,6 +127,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "webview2-com",
  "windows",
  "windows-future",
  "windows-sys 0.61.2",

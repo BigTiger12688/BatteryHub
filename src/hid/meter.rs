@@ -16,6 +16,10 @@ pub(super) fn retain(present: &std::collections::BTreeSet<String>) {
 }
 
 pub(super) fn result(info: &DeviceInfo, slot: u8, reply: Option<&Device>) {
+    if super::traffic::denied() {
+        return;
+    }
+    super::traffic::finish(reply.map(|d| d.key.as_str()), reply.is_some());
     let binding = (identity::cache_key(info), slot);
     if let Some(d) = reply {
         if d.key.is_empty() {
@@ -75,6 +79,13 @@ fn measure<T>(run: impl FnOnce() -> T) -> (Transfer, T) {
 }
 
 pub(super) fn flow(info: &DeviceInfo, run: impl FnOnce() -> Option<Device>) -> Option<Device> {
+    let _batch = super::traffic::begin(info, 0, None, None);
+    measured_flow(info, run)
+}
+pub(super) fn measured_flow(
+    info: &DeviceInfo,
+    run: impl FnOnce() -> Option<Device>,
+) -> Option<Device> {
     let (transfer, row) = measure(run);
     match transfer {
         Transfer::Active => result(info, 0, row.as_ref()),

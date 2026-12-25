@@ -153,7 +153,10 @@ fn personal_profile_roundtrip() {
         let mut r = export(id);
         r["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         r["config"]["graceSec"] = json!(77);
-        r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73});
+        r["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":73,"interaction":"gentle","maxDeferralMs":100,"backoffSec":120});
+        let mut bad = r.clone();
+        bad["powerPolicy"]["backoffSec"] = json!(121);
+        assert!(command("ruleEdit", json!({"rule":id,"file":bad})).is_err());
         let update = json!({"rule":id,"file":r});
         command("rulePreview", update.clone()).unwrap();
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 1);
@@ -165,10 +168,12 @@ fn personal_profile_roundtrip() {
             library_id: Some(id.into()),
             ..Default::default()
         };
-        assert_eq!(
-            batteryhub::hid::custom::power_policy(&reader).idle_interval_sec,
-            73
-        );
+        let policy = batteryhub::hid::custom::power_policy(&reader);
+        assert_eq!(policy.idle_interval_sec, 73);
+        assert_eq!(policy.interaction, batteryhub::energy::Interaction::Gentle);
+        assert_eq!(policy.max_deferral_ms, 100);
+        assert_eq!(policy.backoff_sec, 120);
+        assert_eq!(export(id)["powerPolicy"], json!(policy));
         assert_eq!(export(id)["templates"]["QMK"]["frames"][0]["percent"], 5);
         assert_eq!(
             export("3434:D031")["templates"]["QMK"]["frames"][0]["percent"],

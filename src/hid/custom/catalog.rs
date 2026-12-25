@@ -214,6 +214,34 @@ impl Catalog {
             && !super::native::deleted(&rule.id)
             && self.rules.contains(rule)
     }
+
+    fn record_poll(
+        &mut self,
+        rule: &Rule,
+        started: Instant,
+        result: Option<Device>,
+        denied: bool,
+        has_preference: bool,
+    ) {
+        if !self.active(rule) {
+            return;
+        }
+        self.attempted.insert(rule.id.clone(), started);
+        if let Some(device) = result {
+            self.cache.insert(rule.id.clone(), (started, device));
+            return;
+        }
+        // Do not hold an open session through a potentially indefinite pause.
+        self.sessions.remove(&rule.id);
+        let published = self.cache.contains_key(&rule.id);
+        if denied && (published || has_preference) {
+            let row = rule.profile.deferred_row(&rule.id, published);
+            self.cache.insert(rule.id.clone(), (started, row));
+        } else {
+            // Never surface a never-seen product just because its rule paused.
+            self.cache.remove(&rule.id);
+        }
+    }
 }
 
 static CATALOG: Mutex<Option<Catalog>> = Mutex::new(None);
@@ -517,23 +545,26 @@ pub(super) fn poll(
         if Instant::now() >= deadline {
             break;
         }
+        let policy = super::native::power_policy(&rule.id)
+            .or(rule.profile.power_policy)
+            .unwrap_or_default();
+        let key = format!("custom:{}", rule.id);
+        let _scope = crate::hid::traffic::known(rule.profile.ids(), &key, policy);
         let result = if assistant::has_standard_battery(api, rule.profile.ids()) {
             None
         } else {
             super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
         };
+        let denied = crate::hid::traffic::denied();
+        let known = denied && crate::hid::traffic::has_preference(&key);
         let _ = locked(|lib| {
-            if lib.active(rule) {
-                lib.attempted.insert(rule.id.clone(), started);
-                if let Some(device) = result
-                    && Instant::now() < deadline
-                {
-                    lib.cache.insert(rule.id.clone(), (started, device));
-                } else {
-                    lib.cache.remove(&rule.id);
-                    lib.sessions.remove(&rule.id);
-                }
-            }
+            lib.record_poll(
+                rule,
+                started,
+                result.filter(|_| Instant::now() < deadline),
+                denied,
+                known,
+            );
             Ok(())
         });
     }
@@ -549,17 +580,15 @@ pub(super) fn visible(started: Instant, plan: &QueryPlan) -> Vec<Device> {
             .iter()
             .filter_map(|r| {
                 let pair = r.profile.ids();
-                let (at, device) = lib.cache.get(&r.id)?;
-                (!lib.disabled.contains(&r.id)
-                    && !super::native::deleted(&r.id)
-                    && !owned.contains(&pair)
-                    && !super::super::ignored(pair.0, pair.1)
-                    && started.saturating_duration_since(*at) < r.profile.cadence(&r.id, plan))
-                .then(|| {
-                    let mut row = device.clone();
-                    row.replayed = *at != started;
-                    row
-                })
+                let entry = lib.cache.get(&r.id)?;
+                if lib.disabled.contains(&r.id)
+                    || super::native::deleted(&r.id)
+                    || owned.contains(&pair)
+                    || super::super::ignored(pair.0, pair.1)
+                {
+                    return None;
+                }
+                r.profile.cached_row(&r.id, entry, started, plan)
             })
             .collect())
     })
@@ -577,6 +606,48 @@ mod tests {
     fn doc(rules: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
     }
+    #[test]
+    fn denied_library_query_never_creates_unknown_devices_or_renews_a_sample() {
+        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
+        let rule = rules[0].clone();
+        let mut lib = Catalog {
+            details,
+            rules,
+            sessions: BTreeMap::new(),
+            disabled: BTreeSet::new(),
+            cache: BTreeMap::new(),
+            attempted: BTreeMap::new(),
+        };
+        let plan = QueryPlan::default();
+        let at = Instant::now();
+        lib.record_poll(&rule, at, None, true, false);
+        assert!(lib.cache.is_empty());
+        lib.record_poll(&rule, at, None, true, true);
+        let row = |lib: &Catalog, time| {
+            rule.profile
+                .cached_row(&rule.id, &lib.cache[&rule.id], time, &plan)
+                .unwrap()
+        };
+        let mut restored = row(&lib, at);
+        assert!(!restored.connected && !restored.replayed && !restored.name.is_empty());
+        restored.connected = true;
+        restored.percent = 54;
+        lib.record_poll(&rule, at, Some(restored), false, false);
+        assert!(row(&lib, at).live());
+        let next = at + Duration::from_secs(60);
+        lib.record_poll(&rule, next, None, true, false);
+        assert_eq!(lib.attempted[&rule.id], next);
+        for time in [next, next + Duration::from_secs(180)] {
+            let marker = row(&lib, time);
+            assert!(marker.replayed && marker.name.is_empty() && !marker.live());
+        }
+        lib.record_poll(&rule, next, None, false, true);
+        assert!(lib.cache.is_empty());
+        lib.disabled.insert(rule.id.clone());
+        lib.record_poll(&rule, next, None, true, true);
+        assert!(lib.cache.is_empty());
+    }
+
     #[test]
     fn library_power_policy_is_scoped_to_its_profile_and_validated() {
         let mut entry = rule();

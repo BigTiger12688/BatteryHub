@@ -19,6 +19,7 @@ mod logitech;
 mod meter;
 mod mice;
 pub(crate) mod models;
+pub mod traffic;
 
 mod power;
 mod scheduled;
@@ -37,6 +38,7 @@ mod vendor;
 mod vgn;
 
 use crate::Device;
+use crate::hid::traffic::MonitorIo as _;
 pub use events::passive_events;
 pub(crate) use flow::system;
 use hidapi::{DeviceInfo, HidApi, HidDevice};
@@ -154,7 +156,7 @@ fn query<T>(
     decode: impl Fn(&[u8]) -> Option<T>,
 ) -> Option<T> {
     meter::active();
-    d.write(request).ok()?;
+    d.monitor_write(request).ok()?;
     read_until(d, timeout_ms, decode)
 }
 
@@ -290,6 +292,7 @@ pub fn scan() -> Vec<Device> {
         .name("battery-hid".into())
         .spawn(move || {
             let _guard = guard;
+            traffic::inventory(deadline, Duration::from_secs(3));
             poll(tx);
         });
     if worker.is_err() {

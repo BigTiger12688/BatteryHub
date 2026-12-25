@@ -1,0 +1,855 @@
+//! Admission and accounting for background HID transactions. We acquire on
+//! the first control transfer, never on open or interrupt input. No report
+//! contents, product names or OS paths are retained.
+use super::{DeviceInfo, custom, identity};
+use crate::{
+    energy::{Interaction, PowerPolicy},
+    monitor::Settings,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+type Product = (u16, u16);
+type Map<T> = BTreeMap<String, T>;
+const LIMIT: usize = 512;
+const SLOW: Duration = Duration::from_millis(500);
+
+#[derive(Default)]
+struct Stats {
+    policy: PowerPolicy,
+    last: Option<Duration>,
+    sends: u64,
+    retries: u64,
+    deferred: u64,
+    conflicts: u64,
+    slow: u64,
+    failures: u64,
+    cadence: Option<Duration>,
+    bad: u32,
+    until: Option<Instant>,
+    last_attempt: Option<Instant>,
+    urgent: bool,
+    recent: bool,
+    skipped: bool,
+    observed: bool,
+    bluetooth: bool,
+}
+impl Stats {
+    fn can_delay(&self, now: Instant, manual: Option<Instant>) -> bool {
+        !self.urgent
+            && !manual.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+    }
+    fn complete(&mut self, elapsed: Duration, success: bool, now: Instant) {
+        self.last_attempt = Some(now);
+        self.last = Some(elapsed);
+        self.failures += u64::from(!success);
+        self.slow += u64::from(elapsed >= SLOW);
+        self.bad = if success && elapsed < SLOW {
+            0
+        } else {
+            self.bad.saturating_add(1)
+        };
+        // One delay is not a pattern. Never shift the timer on a skip.
+        self.until = if self.bad >= 2 && self.policy.backoff_sec != 0 {
+            let seconds = (1u32 << (self.bad - 2).min(7)).min(self.policy.backoff_sec);
+            Some(now + Duration::from_secs(seconds.into()))
+        } else {
+            None
+        };
+    }
+    // A skipped pass cannot move the next regular poll beyond the cap.
+    // Unknown or sparse schedules keep their normal inventory pass.
+    fn can_skip(&self, now: Instant) -> bool {
+        !self.waiting(now).is_zero()
+            && self
+                .cadence
+                .zip(self.last_attempt)
+                .is_some_and(|(gap, last)| {
+                    now.saturating_duration_since(last) + gap
+                        <= Duration::from_secs(self.policy.backoff_sec.into())
+                })
+    }
+    fn waiting(&self, now: Instant) -> Duration {
+        self.until
+            .map_or(Duration::ZERO, |t| t.saturating_duration_since(now))
+            .min(Duration::from_secs(self.policy.backoff_sec.into()))
+    }
+}
+#[derive(Default)]
+struct State {
+    stats: Map<Stats>,
+    prefs: Map<Interaction>,
+    routes: Map<String>,
+    // A product-wide exclusion is conservative for two identical receivers.
+    // Only the lease is shared. Policy, failure counters and device identity
+    // always belong to an endpoint/slot or the final logical key.
+    in_flight: BTreeSet<(bool, Product)>,
+    manual: Option<Instant>,
+}
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn effective(rule: Interaction, pref: Interaction) -> Interaction {
+    match (rule, pref) {
+        (Interaction::Passive, _) | (_, Interaction::Passive) => Interaction::Passive,
+        (Interaction::Gentle, _) | (_, Interaction::Gentle) => Interaction::Gentle,
+        _ => Interaction::Normal,
+    }
+}
+pub(crate) fn has_preference(key: &str) -> bool {
+    state().prefs.contains_key(key)
+}
+pub fn configure(s: &Settings) {
+    let mut st = state();
+    st.prefs.clear();
+    for (key, p) in &s.devices {
+        if p.query_mode != Interaction::Normal {
+            st.prefs.insert(key.clone(), p.query_mode);
+            for route in p.query_routes.iter().take(16) {
+                if st.routes.len() < LIMIT * 8 {
+                    st.routes.insert(route.clone(), key.clone());
+                }
+            }
+        }
+    }
+}
+pub fn routes(key: &str) -> Vec<String> {
+    let st = state();
+    st.routes
+        .iter()
+        .filter(|(_, k)| k.as_str() == key)
+        .take(16)
+        .map(|(r, _)| r.clone())
+        .collect()
+}
+pub(crate) fn cadence(key: &str, d: Duration) {
+    if let Some(m) = state().meter(key) {
+        m.cadence = Some(d);
+    }
+}
+pub fn manual_refresh() {
+    state().manual = Some(Instant::now());
+}
+pub(crate) fn priority(key: &str, urgent: bool, recent: bool, policy: PowerPolicy) {
+    if let Some(m) = state().stats.get_mut(key) {
+        m.urgent = urgent;
+        m.recent = recent;
+        m.policy = policy;
+        if urgent || policy.backoff_sec == 0 {
+            m.until = None
+        }
+    }
+}
+pub(crate) fn clear_stats(key: Option<&str>) {
+    let mut st = state();
+    st.stats.retain(|k, _| key.is_some_and(|v| k != v));
+}
+pub(crate) fn forget(key: Option<&str>) {
+    let mut st = state();
+    st.stats.retain(|k, _| key.is_some_and(|v| k != v));
+    st.routes.retain(|_, k| key.is_some_and(|v| k != v));
+}
+/// An explicit allowlist is also used for the disk checkpoint consumed by MCP.
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Diagnostic {
+    bluetooth: bool,
+    interaction: Interaction,
+    paused: bool,
+    last_duration_ms: Option<u64>,
+    sends: u64,
+    retries: u64,
+    deferred: u64,
+    conflicts: u64,
+    slow: u64,
+    failures: u64,
+    backoff_ms: u64,
+}
+pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
+    let st = state();
+    let m = st.stats.get(key)?;
+    if !m.observed {
+        return None;
+    }
+    let mode = effective(
+        m.policy.interaction,
+        st.prefs.get(key).copied().unwrap_or_default(),
+    );
+    Some(Diagnostic {
+        bluetooth: m.bluetooth,
+        interaction: m.policy.interaction,
+        paused: mode == Interaction::Passive,
+        last_duration_ms: m.last.map(|v| v.as_millis() as u64),
+        sends: m.sends,
+        retries: m.retries,
+        deferred: m.deferred,
+        conflicts: m.conflicts,
+        slow: m.slow,
+        failures: m.failures,
+        backoff_ms: m.waiting(Instant::now()).as_millis() as u64,
+    })
+}
+pub(crate) fn skipped(key: &str) -> bool {
+    state()
+        .stats
+        .get_mut(key)
+        .is_some_and(|m| std::mem::take(&mut m.skipped))
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Ready,
+    Hold,
+    Busy,
+    Pause,
+}
+struct Batch {
+    pair: Product,
+    remote: bool,
+    supplement: bool,
+    route: String,
+    key: Option<String>,
+    policy: PowerPolicy,
+    started: Option<Instant>,
+    decision: Option<Admission>,
+    retries: u64,
+    sends: u64,
+    done: bool,
+}
+impl Batch {
+    fn new(pair: Product, route: String, key: Option<&str>, policy: PowerPolicy) -> Self {
+        let key = key
+            .map(str::to_owned)
+            .or_else(|| state().routes.get(&route).cloned());
+        Self {
+            pair,
+            remote: false,
+            supplement: false,
+            route,
+            key,
+            policy,
+            started: None,
+            decision: None,
+            retries: 0,
+            sends: 0,
+            done: false,
+        }
+    }
+    fn enter(&mut self, st: &mut State, now: Instant) -> (Admission, u32) {
+        let k = self.key.as_deref().unwrap_or("");
+        let pref = st.prefs.get(k).copied().unwrap_or_default();
+        let mode = effective(self.policy.interaction, pref);
+        if mode == Interaction::Passive {
+            return (Admission::Pause, 0);
+        }
+        let mut wait = 0;
+        if let Some(m) = st.stats.get_mut(k) {
+            m.policy = self.policy;
+            if m.can_delay(now, st.manual) {
+                if (self.remote || self.supplement) && !m.waiting(now).is_zero() || m.can_skip(now)
+                {
+                    return (Admission::Hold, 0);
+                }
+                if !self.remote && !self.supplement && mode == Interaction::Gentle && m.recent {
+                    wait = self.policy.max_deferral_ms;
+                }
+            }
+        }
+        if !st.in_flight.insert((self.remote, self.pair)) {
+            return (Admission::Busy, 0);
+        }
+        (Admission::Ready, wait)
+    }
+    fn io(&mut self, write: bool) -> bool {
+        if self.decision.is_none() {
+            let (decision, wait) = self.enter(&mut state(), Instant::now());
+            self.decision = Some(decision);
+            if decision != Admission::Ready {
+                if let Some(key) = self.key.as_deref() {
+                    {
+                        let mut st = state();
+                        if let Some(m) = st.meter(key) {
+                            m.policy = self.policy;
+                            m.observed = true;
+                            m.bluetooth = self.remote;
+                            if !self.supplement {
+                                m.skipped = true;
+                            }
+                            m.conflicts += u64::from(decision == Admission::Busy);
+                            m.deferred += 1;
+                        }
+                    }
+                    crate::energy::observe(key, crate::energy::Event::Skipped);
+                }
+                return false;
+            }
+            if wait > 0
+                && let Some(k) = self.key.as_ref()
+            {
+                let waited = wait_for_input(self.pair, wait, k);
+                let mut st = state();
+                if waited && let Some(m) = st.stats.get_mut(k) {
+                    m.deferred += 1;
+                }
+                if st.prefs.get(k) == Some(&Interaction::Passive) {
+                    st.in_flight.remove(&(self.remote, self.pair));
+                    self.decision = Some(Admission::Pause);
+                    if let Some(m) = st.stats.get_mut(k) {
+                        m.skipped = true;
+                    }
+                    return false;
+                }
+            }
+            self.started = Some(Instant::now());
+        }
+        if self.decision != Some(Admission::Ready) {
+            return false;
+        }
+        self.sends += u64::from(write);
+        true
+    }
+    fn finish(&mut self, key: Option<&str>, ok: bool) {
+        let Some(start) = self.started else { return };
+        if self.done {
+            return;
+        }
+        let Some(k) = self
+            .key
+            .as_deref()
+            .filter(|_| self.route.is_empty())
+            .or(key)
+            .or(self.key.as_deref())
+            .filter(|k| !k.is_empty())
+        else {
+            return;
+        };
+        self.done = true;
+        let mut st = state();
+        if !self.route.is_empty() && st.routes.len() < LIMIT * 8 {
+            st.routes.insert(self.route.clone(), k.to_owned());
+        }
+        if let Some(m) = st.meter(k) {
+            m.observed = true;
+            m.bluetooth = self.remote;
+            m.policy = self.policy;
+            m.sends += self.sends;
+            m.retries += self.retries;
+            if !self.supplement {
+                m.skipped = false;
+            }
+            m.complete(start.elapsed(), ok, Instant::now());
+        }
+    }
+}
+impl State {
+    fn meter(&mut self, k: &str) -> Option<&mut Stats> {
+        if k.len() > 1024
+            || k.is_empty()
+            || (self.stats.len() >= LIMIT && !self.stats.contains_key(k))
+        {
+            return None;
+        }
+        Some(self.stats.entry(k.to_owned()).or_default())
+    }
+}
+impl Drop for Batch {
+    fn drop(&mut self) {
+        if self.started.is_some() {
+            self.finish(None, false);
+        }
+        if self.decision == Some(Admission::Ready) {
+            state().in_flight.remove(&(self.remote, self.pair));
+        }
+    }
+}
+// Inventory polls run on a dedicated worker. Share the deferral budget
+// across its devices and leave room for peers before the outer scan timeout.
+pub(super) fn inventory(deadline: Instant, reserve: Duration) {
+    GAP_BUDGET.set(Some((
+        deadline.checked_sub(reserve).unwrap_or_else(Instant::now),
+        Duration::from_secs(3),
+    )));
+}
+fn available_gap(limit: u32, start: Instant) -> Duration {
+    let requested = Duration::from_millis(limit.into());
+    GAP_BUDGET.get().map_or(requested, |(deadline, budget)| {
+        requested
+            .min(budget)
+            .min(deadline.saturating_duration_since(start))
+    })
+}
+fn wait_for_input(pair: Product, limit: u32, key: &str) -> bool {
+    let start = Instant::now();
+    let duration = available_gap(limit, start);
+    let mut waited = false;
+    while let Some(left) = duration.checked_sub(start.elapsed()) {
+        if left.is_zero() || !crate::activity::busy(pair) {
+            break;
+        }
+        {
+            let st = state();
+            if st.prefs.get(key) == Some(&Interaction::Passive)
+                || !st
+                    .stats
+                    .get(key)
+                    .is_some_and(|m| m.can_delay(Instant::now(), st.manual))
+            {
+                break;
+            }
+        }
+        waited = true;
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
+    if let Some((deadline, budget)) = GAP_BUDGET.get() {
+        GAP_BUDGET.set(Some((deadline, budget.saturating_sub(start.elapsed()))));
+    }
+    waited
+}
+thread_local! {
+    static GAP_BUDGET:std::cell::Cell<Option<(Instant,Duration)>>=const{std::cell::Cell::new(None)};
+    static CURRENT:RefCell<Option<Batch>>=const{RefCell::new(None)};
+}
+#[must_use]
+pub(crate) struct Guard(Option<Batch>, std::marker::PhantomData<std::rc::Rc<()>>);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        drop(CURRENT.replace(self.0.take()))
+    }
+}
+fn scope(batch: Batch) -> Guard {
+    Guard(CURRENT.replace(Some(batch)), std::marker::PhantomData)
+}
+pub(super) fn begin(info: &DeviceInfo, slot: u8, key: Option<&str>, rule: Option<&str>) -> Guard {
+    let pair = (info.vendor_id(), info.product_id());
+    let route = format!(
+        "{}:{slot}",
+        super::opaque(identity::cache_key(info).as_bytes())
+    );
+    let id = rule
+        .map(str::to_owned)
+        .unwrap_or_else(|| custom::native::binding(pair));
+    let policy = custom::policy_for_id(&id).unwrap_or_default();
+    scope(Batch::new(pair, route, key, policy))
+}
+/// Skip opening a Bluetooth connection during backoff. Do not advance the
+/// deadline: the next eligible scan, urgent read or manual refresh can run.
+pub(crate) fn backing_off(key: &str) -> bool {
+    let st = state();
+    let now = Instant::now();
+    st.stats
+        .get(key)
+        .is_some_and(|m| m.can_delay(now, st.manual) && !m.waiting(now).is_zero())
+}
+pub(super) fn is_passive(key: &str, policy: PowerPolicy) -> bool {
+    effective(
+        policy.interaction,
+        state().prefs.get(key).copied().unwrap_or_default(),
+    ) == Interaction::Passive
+}
+fn active_sibling<'a>(st: &State, keys: &'a [String], policy: PowerPolicy) -> Option<&'a str> {
+    keys.iter()
+        .find(|k| {
+            effective(
+                policy.interaction,
+                st.prefs.get(k.as_str()).copied().unwrap_or_default(),
+            ) != Interaction::Passive
+        })
+        .map(String::as_str)
+}
+pub(super) fn shared_key(keys: &[String], policy: PowerPolicy) -> Option<&str> {
+    let mut st = state();
+    if let Some(key) = active_sibling(&st, keys, policy) {
+        return Some(key);
+    }
+    for key in keys {
+        if let Some(m) = st.meter(key) {
+            m.skipped = true;
+            m.observed = true;
+            m.policy = policy;
+            m.deferred += 1;
+        }
+    }
+    None
+}
+pub(crate) fn paused(key: &str, policy: PowerPolicy) -> bool {
+    let mut st = state();
+    let paused = effective(
+        policy.interaction,
+        st.prefs.get(key).copied().unwrap_or_default(),
+    ) == Interaction::Passive;
+    if let Some(m) = st.meter(key) {
+        m.policy = policy;
+        if paused {
+            m.observed = true;
+            m.bluetooth = true;
+        }
+    }
+    paused
+}
+pub(crate) fn named(key: &str, policy: PowerPolicy) -> Guard {
+    let id = super::opaque(key.as_bytes());
+    let n = u32::from_str_radix(&id[..8], 16).unwrap_or_default();
+    let mut batch = Batch::new(
+        ((n >> 16) as u16, n as u16),
+        String::new(),
+        Some(key),
+        policy,
+    );
+    batch.remote = true;
+    scope(batch)
+}
+// A listener must never sleep through passive reports. Re-evaluate on
+// each read tick until input goes quiet or the configured deadline elapses.
+pub(super) fn supplemental_gap(key: &str, policy: PowerPolicy) -> Duration {
+    let st = state();
+    let mode = effective(
+        policy.interaction,
+        st.prefs.get(key).copied().unwrap_or_default(),
+    );
+    if mode == Interaction::Gentle
+        && st
+            .stats
+            .get(key)
+            .is_some_and(|m| m.can_delay(Instant::now(), st.manual))
+    {
+        Duration::from_millis(policy.max_deferral_ms.into())
+    } else {
+        Duration::ZERO
+    }
+}
+pub(super) fn supplement(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
+    let mut b = Batch::new(pair, String::new(), Some(key), policy);
+    b.supplement = true;
+    scope(b)
+}
+// An inventory command belongs to the receiver, not to slot zero.
+pub(super) fn directory(info: &DeviceInfo) -> Guard {
+    let pair = (info.vendor_id(), info.product_id());
+    let policy = custom::policy_for_id(&custom::native::binding(pair)).unwrap_or_default();
+    scope(Batch::new(pair, String::new(), None, policy))
+}
+pub(crate) fn known(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
+    scope(Batch::new(pair, String::new(), Some(key), policy))
+}
+pub(crate) fn io(write: bool) -> bool {
+    CURRENT.with_borrow_mut(|b| b.as_mut().is_none_or(|x| x.io(write)))
+}
+pub(crate) fn denied() -> bool {
+    CURRENT.with_borrow(|b| {
+        b.as_ref()
+            .and_then(|x| x.decision)
+            .is_some_and(|v| v != Admission::Ready)
+    })
+}
+pub(crate) fn retry() {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b
+            && x.started.is_some()
+        {
+            x.retries += 1;
+        }
+    })
+}
+pub(crate) fn finish(key: Option<&str>, ok: bool) {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b {
+            x.finish(key, ok)
+        }
+    })
+}
+
+// Only background readers import these methods. A manual send, probe or
+// diagnostic capture outside a batch is never throttled or counted.
+pub(super) trait MonitorIo {
+    fn monitor_write(&self, q: &[u8]) -> hidapi::HidResult<usize>;
+    fn monitor_set(&self, q: &[u8]) -> hidapi::HidResult<()>;
+    fn monitor_get(&self, b: &mut [u8]) -> hidapi::HidResult<usize>;
+}
+fn permission(send: bool) -> hidapi::HidResult<()> {
+    io(send)
+        .then_some(())
+        .ok_or(hidapi::HidError::HidApiErrorEmpty)
+}
+impl MonitorIo for hidapi::HidDevice {
+    fn monitor_write(&self, q: &[u8]) -> hidapi::HidResult<usize> {
+        permission(true)?;
+        self.write(q)
+    }
+    fn monitor_set(&self, q: &[u8]) -> hidapi::HidResult<()> {
+        permission(true)?;
+        self.send_feature_report(q)
+    }
+    fn monitor_get(&self, b: &mut [u8]) -> hidapi::HidResult<usize> {
+        permission(false)?;
+        self.get_feature_report(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_precedence_and_handshake_accounting() {
+        use Interaction::*;
+        assert_eq!(effective(Passive, Gentle), Passive);
+        assert_eq!(effective(Gentle, Passive), Passive);
+        assert_eq!(effective(Gentle, Normal), Gentle);
+        let key = "test:traffic:isolated";
+        {
+            let _guard = known((41, 11), key, PowerPolicy::default());
+            assert!(io(true));
+            assert!(io(false));
+            retry();
+            assert!(io(true));
+            finish(Some(key), true);
+        }
+        let sample = snapshot(key).unwrap();
+        assert_eq!((sample.sends, sample.retries, sample.failures), (2, 1, 0));
+        {
+            let _guard = known(
+                (41, 11),
+                key,
+                PowerPolicy {
+                    interaction: Passive,
+                    ..Default::default()
+                },
+            );
+            assert!(!io(true));
+            assert!(!io(false));
+            assert!(denied());
+            finish(Some(key), false);
+        }
+        let paused = snapshot(key).unwrap();
+        assert!(paused.paused);
+        assert_eq!((paused.sends, paused.deferred, paused.failures), (2, 1, 0));
+        assert!(io(true), "manual operation after monitor scope");
+        assert!(skipped(key));
+        assert!(!skipped(key));
+        forget(Some(key));
+    }
+    #[test]
+    fn receiver_serializes_entire_exchange_but_never_blocks_another_receiver() {
+        let key = "test:traffic:conflict";
+        let original = known((32, 40), key, Default::default());
+        assert!(io(true));
+        std::thread::spawn(|| {
+            {
+                let _guard = known((32, 40), "test:traffic:blocked", Default::default());
+                assert!(!io(false));
+            }
+            let _other = known((32, 41), "test:traffic:free", Default::default());
+            assert!(io(true));
+            finish(None, true);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(snapshot("test:traffic:blocked").unwrap().conflicts, 1);
+        assert!(io(true), "the original completion must still be sent");
+        finish(None, true);
+        drop(original);
+        let _guard = known((32, 40), key, Default::default());
+        assert!(io(true));
+        finish(None, true);
+    }
+    #[test]
+    fn failure_backoff_is_bounded_and_never_slides_or_masks_urgent_samples() {
+        let now = Instant::now();
+        let mut st = State::default();
+        let mut b = Batch::new(
+            (7, 8),
+            String::new(),
+            Some("sample"),
+            PowerPolicy {
+                backoff_sec: 4,
+                ..Default::default()
+            },
+        );
+        let m = st.meter("sample").unwrap();
+        m.policy = b.policy;
+        m.cadence = Some(Duration::from_secs(3));
+        m.complete(Duration::from_millis(3), false, now);
+        assert!(m.waiting(now).is_zero());
+        for _ in 0..10 {
+            m.complete(SLOW, true, now);
+        }
+        assert_eq!(m.waiting(now), Duration::from_secs(4));
+        m.cadence = Some(Duration::from_secs(60));
+        assert!(!m.can_skip(now));
+        m.cadence = Some(Duration::from_secs(3));
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Hold));
+        assert!(
+            matches!(
+                b.enter(&mut st, now + Duration::from_secs(3)).0,
+                Admission::Ready
+            ),
+            "skipping the three-second pass would delay the next attempt until six"
+        );
+        st.in_flight.clear();
+        assert!(matches!(
+            b.enter(&mut st, now + Duration::from_secs(4)).0,
+            Admission::Ready
+        ));
+        st.in_flight.clear();
+        st.meter("sample").unwrap().urgent = true;
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        st.meter("sample").unwrap().urgent = false;
+        st.manual = Some(now);
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Ready));
+        st.in_flight.clear();
+        st.prefs.insert("sample".into(), Interaction::Passive);
+        assert!(matches!(b.enter(&mut st, now).0, Admission::Pause));
+        let m = st.meter("sample").unwrap();
+        m.complete(Duration::from_millis(2), true, now);
+        assert_eq!(m.bad, 0);
+        assert!(m.until.is_none());
+    }
+    #[test]
+    fn shared_frame_preserves_active_siblings_and_stops_for_a_paused_receiver() {
+        let keys = [
+            "test:traffic:shared:one".to_string(),
+            "test:traffic:shared:two".to_string(),
+        ];
+        let rule = PowerPolicy {
+            interaction: Interaction::Passive,
+            ..Default::default()
+        };
+        assert_eq!(shared_key(&keys, rule), None);
+        for k in &keys {
+            assert!(skipped(k));
+            forget(Some(k));
+        }
+        let mut st = State::default();
+        st.prefs.insert(keys[0].clone(), Interaction::Passive);
+        assert_eq!(
+            active_sibling(&st, &keys, Default::default()),
+            Some(keys[1].as_str())
+        );
+    }
+    #[test]
+    fn deferral_reserves_reply_time_for_long_custom_handshakes() {
+        let start = Instant::now();
+        inventory(
+            start + Duration::from_millis(1750),
+            Duration::from_millis(1500),
+        );
+        assert_eq!(available_gap(3000, start), Duration::from_millis(250));
+        assert_eq!(available_gap(100, start), Duration::from_millis(100));
+        assert_eq!(
+            available_gap(1200, start + Duration::from_millis(300)),
+            Duration::ZERO
+        );
+        GAP_BUDGET.set(None);
+    }
+    #[test]
+    fn diagnostic_is_typed_and_contains_no_payload() {
+        let d: Diagnostic =
+            serde_json::from_value(serde_json::json!({"sends":4,"path":"private","bytes":[1,2,3]}))
+                .unwrap();
+        let v = serde_json::to_value(d).unwrap();
+        assert_eq!(v["sends"], 4);
+        assert!(v.get("path").is_none() && v.get("bytes").is_none());
+    }
+    #[test]
+    fn monitor_never_renews_or_alarms_on_a_suppressed_read() {
+        use crate::{
+            Device,
+            monitor::{Feed, Monitor},
+        };
+        let key = "test:traffic:freshness";
+        let mut monitor = Monitor::default();
+        let d = Device {
+            key: key.into(),
+            connected: true,
+            percent: 50,
+            charging: true,
+            ..Default::default()
+        };
+        monitor.receive(Feed::Standard, vec![d.clone()], 100);
+        {
+            let _batch = known(
+                (31, 37),
+                key,
+                PowerPolicy {
+                    interaction: Interaction::Passive,
+                    ..Default::default()
+                },
+            );
+            assert!(!io(true));
+        }
+        assert!(monitor.receive(Feed::Standard, vec![], 105).is_empty());
+        let old = &monitor.devices[0];
+        assert_eq!(old.cached_at, Some(100));
+        assert!(!old.live() && !old.charging);
+        let fresh = Device {
+            percent: 49,
+            charging: false,
+            ..d
+        };
+        monitor.receive(Feed::Standard, vec![fresh], 106);
+        assert!(monitor.devices[0].live());
+        assert_eq!(monitor.devices[0].percent, 49);
+    }
+
+    #[test]
+    #[ignore = "Needs connected supported HID devices. Run alone in an isolated data directory."]
+    fn attached_pause_resume() {
+        use crate::monitor::Settings;
+        let first = crate::hid::scan();
+        let mut settings = Settings::default();
+        let mut monitored = Vec::new();
+        for d in &first {
+            let Some(stats) = snapshot(&d.key) else {
+                continue;
+            };
+            let paths = routes(&d.key);
+            if paths.is_empty() || !d.live() || stats.sends == 0 {
+                continue;
+            }
+            println!(
+                "{} live={} level={} sends={} retries={} duration_ms={:?}",
+                d.kind,
+                d.live(),
+                d.percent,
+                stats.sends,
+                stats.retries,
+                stats.last_duration_ms
+            );
+            let pref = settings.edit(&d.key);
+            pref.query_mode = Interaction::Passive;
+            pref.query_routes = paths;
+            monitored.push((d.key.clone(), d.kind.clone()));
+        }
+        assert!(
+            !monitored.is_empty(),
+            "No active monitoring route available"
+        );
+        for (k, _) in &monitored {
+            forget(Some(k));
+        }
+        configure(&settings);
+        let _ = crate::hid::scan();
+        for (k, _) in &monitored {
+            let m = snapshot(k).expect("saved binding not recognized");
+            println!(
+                "pause: sends={} deferred={} failures={}",
+                m.sends, m.deferred, m.failures
+            );
+            assert!(m.paused && m.sends == 0 && m.deferred > 0 && m.failures == 0);
+        }
+        configure(&Settings::default());
+        let last = crate::hid::scan();
+        assert!(monitored.iter().all(|(k, kind)| {
+            let m = snapshot(k).unwrap();
+            let live = last.iter().any(|d| &d.key == k && d.live());
+            println!("resume {kind}: sends={} live={live}", m.sends);
+            live && !m.paused && m.sends > 0
+        }));
+    }
+}

@@ -97,6 +97,7 @@ groups 中 request 和 reply 是 [记录序号,从零开始的事件索引]。co
 | `diff` | 按报告位置比对最近两次过滤后的候选值，查看哪些读数发生了变化。 |
 | `template` | 按选定部件和已核实的字节位置生成草稿，支持 1 至 8 个任意名称和顺序的部件。跨报告时，`reportIndices` 与 `offsets` 一一对应。 可选的 `fields` 按部件顺序设置格数、状态码、掩码和充电等标志。 |
 | `compose` | 将同一接口各报告中独立确认的候选位置与部件名称一一配对，合并为一条规则。 |
+| `monitorPolicy` | 用 `{"task":"local:system","diagnostics":true}` 查看已保存的通信统计，不访问设备。按 `diagnostics.devices[].rule` 核对规则。`transport` 中的发送、重试、冲突和失败次数仅覆盖该次运行。用 `rule` 和 `patch.powerPolicy` 生成可导入的副本，保留未指定字段。详见[后台查询与诊断](development.md#节能与本机-ai-诊断)。 |
 | `calibration` | 在任务中读取设备校准证据。传入 `profile` 与按时间排列的 `frames` 可离线复算。每帧提供秒级 `time` 与完整报告 `hex`。用 `library` 生成可供核对的设备库配置文件。已监测设备也可执行 `BatteryHub assist calibration offline:VID:PID --json`，将 VID、PID 换成各四位大写十六进制。MCP 使用 `task=offline:VID:PID`。只读本地记录，不访问硬件。共用 ID 可能返回多个电池，按 group 分开核对。 |
 | `adaptive` （返回字段） | 没有独立充满或低电信号时，查看 adaptive.bands。raw 和 curve 分别统计每下降一个百分点的秒数和后续预测误差。tests 是预先固定修正后在后续区间上的回测次数。rawMae、curveMae、adjustedMae 仅以区间耗时为参照，不能证明实际容量。plateau 和 tail 是线索，禁止写入 full、low 或 lowAt。先检查 state 和 suggestedSettings。校准选项 validationRuns 为 3–12 次，maxCorrection 为 0–3 个百分点，0 仅观察局部修正，learnEndpoints 控制端点学习。用带 time 和 event 的帧代替 hex 可模拟 sleep 或 offline。对照同一批帧，保留未知字段，不得把个人学习记录写入共享配置。 |
 | `replay` | 用 `observed=capture` 或 `observed=usb` 回放本次授权记录，检查 `incompleteReasons` 和读数冲突。也可单独传 `frames` 核对最多 8 组样本。 |

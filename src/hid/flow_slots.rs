@@ -39,11 +39,13 @@ impl Features {
         (h != INVALID_HANDLE_VALUE).then_some(h).map(Self)
     }
     fn send(&self, mut r: Report) -> Option<()> {
+        crate::hid::traffic::io(true).then_some(())?;
         unsafe { HidD_SetFeature(self.0, r.as_mut_ptr().cast(), 65) }.then_some(())
     }
     fn get(&self, id: u8) -> Option<Report> {
         let mut r = [0; 65];
         r[0] = id;
+        crate::hid::traffic::io(false).then_some(())?;
         unsafe { HidD_GetFeature(self.0, r.as_mut_ptr().cast(), 65) }.then_some(r)
     }
 }
@@ -207,6 +209,7 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         let Some(first) = f.steps.get(t.scan_step) else {
             continue;
         };
+        let scan_session = crate::hid::traffic::directory(info);
         let mut reply = None;
         let slots = if t.scan.is_some() {
             reply = t.read(&h, first, 0, &first.request);
@@ -217,8 +220,10 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
         } else {
             vec![(0, pair.1)]
         };
+        drop(scan_session);
         let mut occupied = BTreeSet::new();
         for (slot, child) in slots {
+            let _batch = crate::hid::traffic::begin(info, slot, None, None);
             let duplicate = t.collides(&mut occupied, child);
             let result = f.execute(|s, q, a, accept| {
                 if a != 0 {

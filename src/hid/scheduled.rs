@@ -210,6 +210,20 @@ impl ReceiverSchedule {
                 if ignored(vid, pid) {
                     continue;
                 }
+                let policy = custom
+                    .as_ref()
+                    .map(|r| r.policy())
+                    .or_else(|| super::custom::policy_for_id(&super::engine::key(input.product)))
+                    .unwrap_or_default();
+                let _batch = super::traffic::known(input.product, &key, policy);
+                if !super::traffic::io(false) {
+                    out.push(Device {
+                        key,
+                        replayed: true,
+                        ..Default::default()
+                    });
+                    continue;
+                }
                 crate::energy::observe(&key, crate::energy::Event::Query);
                 if let Some(reading) = query(&device, request, timeout, |r| match &custom {
                     Some(rule) => rule.decode(r, &key).map(|mut d| {
@@ -218,6 +232,7 @@ impl ReceiverSchedule {
                     }),
                     None => input.decode(r, &key),
                 }) {
+                    super::traffic::finish(Some(&key), true);
                     out.push(
                         input
                             .attach(reading, custom.is_some())

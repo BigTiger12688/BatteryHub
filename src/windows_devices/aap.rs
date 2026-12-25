@@ -331,7 +331,7 @@ impl Channel {
                 Kind::PodPilot => Op::Control(POD_SEND),
                 Kind::Magic => Op::Write,
             };
-            feed.query();
+            feed.query(true)?;
             let n = self.io(op, bytes, &mut [], timeout(*ms))?;
             if matches!(kind, Kind::Magic) && n != bytes.len() {
                 return None;
@@ -411,7 +411,7 @@ pub fn read(
             if !mac(path).map_or(paths.len() == 1, |n| n == addr) {
                 continue;
             }
-            if feed.stopped() || Instant::now() >= end {
+            if !feed.can_attempt() || Instant::now() >= end {
                 return None;
             }
             feed.status("waiting", Some(kind.name()));

@@ -1,5 +1,6 @@
 //! Bounded, length-prefixed fragments. No state leaks between receiver slots.
 use super::{HidDevice, read_until};
+use crate::hid::traffic::MonitorIo as _;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
@@ -28,7 +29,7 @@ impl Stream {
     pub fn read(&self, d: &HidDevice, ms: u16, end: Instant) -> Option<Vec<u8>> {
         let mut pending = Vec::new();
         while Instant::now() < end {
-            d.write(&self.next).ok()?;
+            d.monitor_write(&self.next).ok()?;
             let wait = end
                 .saturating_duration_since(Instant::now())
                 .as_millis()

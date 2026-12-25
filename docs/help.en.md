@@ -60,9 +60,15 @@ Expand **Communication and power** in device details. If an extra query channel 
 
 Edit a library or personal rule to choose adaptive, fixed or normal polling. Adaptive mode extends the idle interval further only while readings stay stable and independent reports keep arriving. Shared scans honor the shortest required interval. Custom rules that maintain a session keep their usual timing.
 
+If typing or pointer movement stutters, open **Communication and power**, choose **Low interference** under **Query mode** and save. This briefly delays optional background HID queries during continuous input. To check whether those queries contribute to the problem, try **Pause active queries** on supported HID and Bluetooth rules. BLE broadcasts and existing notifications still work. A session requiring a new query to start cannot reconnect while paused. **Devices that only respond to queries may stop updating battery and charging status.** Select **Follow rule** when done. If the rule itself pauses queries, edit it to resume. Explicit tests and captures remain available.
+
+In the rule editor, set **Maximum delay** for low interference (100–3000 ms, default 1200) and **Maximum backoff** (0–120 seconds, default 15). Repeated failures or slow responses can extend the interval between queries. Set the backoff limit to 0 to disable this extra delay.
+
+HID and Bluetooth counters cover the current run only. Compare send calls, retries, deferrals, conflicts and failures under similar conditions. Send calls cannot confirm how many requests reached the device. **Copy redacted diagnostics** copies statistics without device paths or raw reports.
+
 Discharge rates use continuous single-battery percentages over the last 30 days. Each mode needs at least six hours of qualifying intervals and a drop of three percentage points. Compare similar workloads. Statistics stay local. Turning history off clears saved communication statistics.
 
-If a device only replies to queries, you may have to wait until the next check to see a new charging state or low battery. Use **Refresh** on the dashboard for an immediate check.
+If a device only replies to queries, you may have to wait until the next check to see a new charging state or low battery. To check now, resume active queries first, then use **Refresh** on the dashboard. Refresh can bypass backoff but leaves pauses in place.
 
 Receiving existing Bluetooth broadcasts sends no battery query to the headphones, though scanning uses power on the PC. Active queries can wake a peripheral. Notifications can reduce repeated queries, but connecting, staying connected and reconnecting can also use power. The impact depends on the device and how you use it.
 

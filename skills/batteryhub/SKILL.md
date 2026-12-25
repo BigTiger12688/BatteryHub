@@ -135,7 +135,11 @@ $body | ConvertTo-Json -Compress -Depth 16 | & $exe profile-lab --stdin | Out-St
 
 接入客户端时，命令行 `assist open` 的返回值包含 `device.guide`。MCP 在 `initialize` 时下发英文指南，授权后调用 `inspect` 可在 `guide` 字段中读取当前任务的指南。客户端也可通过 `resources/list` 和 `resources/read` 查阅中英文指南。仅连接 MCP 不会取得设备权限。
 
-**MCP 优先。** 用户可通过「复制 MCP 配置」取得实际可执行程序路径和启动参数 `mcp --stdio`。若客户端已经连接 BatteryHub 服务，查看其工具列表，先调用 `inspect`。每次调用都把 `task` 作为参数对象的顶层字段，值为提示词中的 48 位小写十六进制编号。其他参数与下表同层，勿包装成 `args`。`isError` 为真时按错误处理，否则读取 `content` 文本内的 JSON。`open` 仅适用于 CLI。
+**MCP 优先。** 用户可通过「复制 MCP 配置」取得实际可执行程序路径和启动参数 `mcp --stdio`。若客户端已经连接 BatteryHub 服务，查看其工具列表，先调用 `inspect`。每次调用设备任务工具时，都把 `task` 作为参数对象的顶层字段，值为提示词中的 48 位小写十六进制编号。其他参数与下表同层，勿包装成 `args`。`isError` 为真时按错误处理，否则读取 `content` 文本内的 JSON。`open` 仅适用于 CLI。
+
+**已安装规则的通信诊断**使用独立的 `monitorPolicy` 工具。MCP 传 `{"task":"local:system","diagnostics":true}`，命令行可用 `'{"diagnostics":true}' | & $exe assist monitorPolicy local:system --stdin --json | Out-String`。核对已保存的 `diagnostics.devices[].rule` 和 `transport`。发送、重试、失败、慢响应、推迟与冲突次数只累计该次运行，缺失表示未计量。避免循环试读。
+
+只修改规则时传 `{"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}}`。换入设备库 ID 或 `custom:<id>`。省略的设置保留原值，返回的文件需用户核对并导入。`gentle` 在持续输入时短暂推迟非必要的后台 HID 查询。`passive` 暂停主动查询并保留被动上报，可能使只响应查询的设备停止更新。详见[通信策略](../../docs/development.md#节能与本机-ai-诊断)。
 
 **没有 MCP 时使用 PowerShell。** 优先使用用户从 BatteryHub 复制的本机 `assist open` 命令，确认目标是可信的 BatteryHub 可执行程序。`open` 返回 `device` 和 `tools`。以下用 `$exe` 表示该可执行程序的完整路径，`$task` 表示临时编号。只传工具名和任务编号，带参数的调用通过标准输入传递单行 UTF-8 JSON，不在正文内重复 `task`。示例中的 `$i` 必须是已核实的候选序号。
 

@@ -122,6 +122,18 @@ pub(crate) fn recent_keys(devices: &[Device]) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Check input on this particular physical group. Input headers
+/// are sampled at most once per 250 ms. No mouse coordinates or keys are read.
+pub(crate) fn busy(pair: Product) -> bool {
+    TRACKER.lock().is_ok_and(|t| {
+        let Some(Some(group)) = t.inventory.products.get(&pair) else {
+            return false;
+        };
+        t.recent.iter().any(|((path, _), at)| {
+            at.elapsed() < Duration::from_millis(280) && t.inventory.paths.get(path) == Some(group)
+        })
+    })
+}
 pub fn changed() -> bool {
     CHANGED.swap(false, Ordering::AcqRel)
 }

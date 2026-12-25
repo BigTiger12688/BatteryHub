@@ -551,7 +551,8 @@ export function Details({
                     )}
                   </div>
                 ) : null}
-                <EnergyDetails energy={d.energy} />
+                <EnergyDetails energy={d.energy} saved={d.pref.query_mode} draft={pref.query_mode}
+                  disabled={busy} change={query_mode => patch({ query_mode })} />
                 {d.reception && <ReceptionInfo data={d.reception} kind={d.kind} />}
                 <div className="grid grid-cols-[1.65fr_1fr] gap-3">
                   <label className="field">

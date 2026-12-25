@@ -302,6 +302,9 @@ fn start(
         product: super::product(c, ""),
         ..Listener::default()
     });
+    // Only the optional initial GET is active. A denied snapshot must
+    // not prevent the interrupt listener below from being installed.
+    let initial_query = initial.map(|_| super::traffic::begin(c, 0, None, None));
     if let Some(id) = initial
         && let Some((n, _, _)) = super::lengths(c)
         && n <= 1024
@@ -311,6 +314,7 @@ fn start(
         super::meter::result(c, 0, Some(&d));
         watcher.sample.lock().ok()?.frame = Some(Frame::new(d))
     }
+    drop(initial_query);
     let worker = watcher.clone();
     thread::Builder::new()
         .name("battery-input".into())

@@ -24,12 +24,12 @@ impl Probe {
         let first = &flows[0];
         let read = |s: &Step| {
             crate::hid::meter::active();
-            d.send_feature_report(&s.request).ok()?;
+            d.monitor_set(&s.request).ok()?;
             for _ in 0..s.reads? {
                 thread::sleep(Duration::from_millis(s.delay.into()));
                 let mut r = vec![0; f.into()];
                 r[0] = s.request[0];
-                let n = d.get_feature_report(&mut r).ok()?;
+                let n = d.monitor_get(&mut r).ok()?;
                 r.truncate(n);
                 if s.accepts(&r) {
                     return Some(r);
@@ -176,7 +176,7 @@ impl Queue {
             let receive = || {
                 let mut r = vec![0; s.size.into()];
                 *r.first_mut()? = q[0];
-                (d.get_feature_report(&mut r).ok()? == r.len()).then_some(r)
+                (d.monitor_get(&mut r).ok()? == r.len()).then_some(r)
             };
             let [start, stop] = self.echo;
             let signature = q.get(start..stop)?;
@@ -193,7 +193,7 @@ impl Queue {
             if Instant::now() >= end {
                 return None;
             }
-            d.send_feature_report(q).ok()?;
+            d.monitor_set(q).ok()?;
             let (mut stale, mut sent, mut seen) = (0u16, 1, false);
             while Instant::now() < end {
                 let r = receive()?;
@@ -211,7 +211,7 @@ impl Queue {
                         && sent < s.attempts
                         && Instant::now() + Duration::from_millis(self.margin.into()) < end
                     {
-                        d.send_feature_report(q).ok()?;
+                        d.monitor_set(q).ok()?;
                         stale = 0;
                         sent += 1
                     }

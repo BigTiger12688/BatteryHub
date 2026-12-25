@@ -1,25 +1,65 @@
 //! Local AI interface. Discovery opens no devices. Only a named, enabled,
 //! installed route can be probed. A proposed policy never changes live state.
 use super::{aap, sessions};
+use crate::energy::PowerPolicy;
 use crate::hid::{custom, system};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+impl PowerPolicy {
+    /// Portable files omit default options. Inspection always shows every value.
+    pub(crate) fn assistant_view(self) -> Value {
+        json!({"mode":self.mode,"idleIntervalSec":self.idle_interval_sec,
+            "interaction":self.interaction,"maxDeferralMs":self.max_deferral_ms,"backoffSec":self.backoff_sec})
+    }
+
+    /// Apply an AI proposal to the current rule before using the import validator.
+    pub(crate) fn preview_patch(self, patch: Value) -> Result<Self, String> {
+        let Value::Object(fields) = patch else {
+            return Err("Expected a powerPolicy object".into());
+        };
+        if fields.is_empty() {
+            return Err("Specify at least one powerPolicy field".into());
+        }
+        let mut current = self.assistant_view();
+        for (key, value) in fields {
+            current[key] = value;
+        }
+        serde_json::from_value(current).map_err(|e| e.to_string())
+    }
+}
+
 pub(crate) fn power_schema() -> Value {
+    let defaults = PowerPolicy::default();
     json!({"type":"object","additionalProperties":false,"required":["mode","idleIntervalSec"],
-        "description":"Only background queries while idle. Never request faster than the device interval. Preserve the user's choice.",
-        "properties":{"mode":{"enum":["adaptive","fixed","normal"]},"idleIntervalSec":{"type":"integer","minimum":3,"maximum":120}}})
+    "description":"Keep existing choices. Idle scheduling and background HID or Bluetooth interaction are independent. Do not shorten the original device interval.",
+    "properties":{
+        "mode":{"type":"string","enum":["adaptive","fixed","normal"],"default":defaults.mode},
+        "idleIntervalSec":{"type":"integer","minimum":3,"maximum":120,"default":defaults.idle_interval_sec},
+        "interaction":{"type":"string","enum":["normal","gentle","passive"],"default":defaults.interaction,
+            "description":"Gentle briefly defers optional HID queries during sustained input. Passive suspends active background HID and Bluetooth queries, retaining incoming reports. Query-only devices may stop updating."},
+        "maxDeferralMs":{"type":"integer","minimum":100,"maximum":3000,"default":defaults.max_deferral_ms,
+            "description":"Maximum input-related delay in milliseconds for gentle mode."},
+        "backoffSec":{"type":"integer","minimum":0,"maximum":120,"default":defaults.backoff_sec,
+            "description":"Maximum extra delay in seconds after repeated failures or slow responses. Zero disables this backoff. Separate from Windows session retry."}
+    }})
 }
 
 pub(crate) fn schema() -> Value {
-    json!({"name":"monitorPolicy","description":"Inspect battery monitoring. Omit rule for Windows routes and personal IDs. diagnostics=true reads saved communication statistics without probing. rule accepts library ID, VID:PID or custom:<id>. patch.powerPolicy previews a validated file without activation. Other patch fields and one-shot probe are for Windows session rules only. Do not loop probes.",
+    let mut patch = power_schema();
+    patch.as_object_mut().unwrap().remove("required");
+    patch["minProperties"] = json!(1);
+    patch["description"] = json!(
+        "Only supply fields to change. Other settings are preserved. Does not modify device-local overrides."
+    );
+    json!({"name":"monitorPolicy","description":"Inspect battery monitoring. Omit rule for Windows routes and personal IDs. rule accepts library ID, VID:PID or custom:<id>. patch.powerPolicy previews a validated file without activation. Other patch fields and one-shot probe are for Windows session rules only. Do not loop probes.",
     "inputSchema":{"type":"object","additionalProperties":false,"required":["task"],"properties":{
         "task":{"type":"string","const":"local:system"},
         "rule":{"type":"string","maxLength":80},
         "probe":{"type":"boolean"},
-        "diagnostics":{"type":"boolean"},
+        "diagnostics":{"type":"boolean","description":"Read the last saved communication statistics without probing. Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs and remaining backoffMs as of the checkpoint. Missing data means unmeasured."},
         "patch":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
-            "powerPolicy":power_schema(),
+            "powerPolicy":patch,
             "listen":{"type":"boolean"},"interval":{"type":"integer","minimum":5,"maximum":65535},
             "retry":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"integer","minimum":5,"maximum":65535}},
             "expiry":{"type":"integer","minimum":1,"maximum":65535},"clearOnFailure":{"type":"boolean"},
@@ -60,7 +100,7 @@ pub(crate) fn invoke(args: Value) -> Result<Value, String> {
     let known=system::windows_sources().iter().filter_map(|&(_,id)|{
         let src=system::source(id)?;
         let listen=src.supports_listen();
-        Some((id,json!({"rule":id,"powerPolicy":custom::native::power_policy(id).unwrap_or_default(),"transport":src.transport,"listenSupported":listen,"enabled":!custom::native::deleted(id),"polling":src.polling?})))
+        Some((id,json!({"rule":id,"powerPolicy":custom::native::power_policy(id).unwrap_or_default().assistant_view(),"transport":src.transport,"listenSupported":listen,"enabled":!custom::native::deleted(id),"polling":src.polling?})))
     }).collect::<std::collections::BTreeMap<_,_>>();
     let Some(id) = rule else {
         if patch.is_some() || probe {
@@ -107,7 +147,9 @@ pub(crate) fn invoke(args: Value) -> Result<Value, String> {
             serde_json::from_str(exported["json"].as_str().ok_or("Missing rule")?)
                 .map_err(|e| e.to_string())?;
         if let Some(power) = power {
-            file["powerPolicy"] = power;
+            let current: Option<PowerPolicy> =
+                serde_json::from_value(file["powerPolicy"].clone()).map_err(|e| e.to_string())?;
+            file["powerPolicy"] = json!(current.unwrap_or_default().preview_patch(power)?);
         }
         if !patch.is_empty() {
             let flows = file["config"]["flows"]

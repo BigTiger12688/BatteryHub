@@ -3,6 +3,7 @@ use super::{
     CABLE, Device, DeviceInfo, HidApi, WIRELESS, engine, lengths, models, read_until,
     special::sibling,
 };
+use crate::hid::traffic::MonitorIo as _;
 use serde::{Deserialize, Serialize};
 type Pair = (u16, u16);
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -116,8 +117,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
         }
         let rx = info.open_device(api).ok()?;
         let tx = tx.open_device(api).ok()?;
+        let _batch = super::traffic::begin(info, 0, None, Some(&key));
         let result = tx
-            .send_feature_report(&wire.request)
+            .monitor_set(&wire.request)
             .ok()
             .and_then(|_| read_until(&rx, timeout, |r| n.decode(id, &name, &wire, r)));
         super::meter::result(info, 0, result.as_ref());

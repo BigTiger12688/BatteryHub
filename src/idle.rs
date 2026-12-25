@@ -524,6 +524,14 @@ impl PollBudget {
         self.observe(now, input_stamp(), m, feed);
         if feed == crate::monitor::Feed::Standard {
             let recent = crate::activity::recent_keys(&m.devices);
+            for d in &m.devices {
+                crate::hid::traffic::priority(
+                    &d.key,
+                    Self::urgent(m, d) || m.confirming(crate::monitor::Feed::of(&d.key), &d.key),
+                    recent.contains(&d.key),
+                    crate::hid::custom::power_policy(d),
+                );
+            }
             let quiet = self.quiet_channels(now, m, &recent);
             crate::hid::conserve_power(&quiet);
         }

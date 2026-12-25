@@ -9,6 +9,7 @@ use super::{
     rfcomm::{self, Model},
 };
 use crate::Device;
+use crate::{energy::PowerPolicy, hid::traffic};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -47,13 +48,28 @@ impl Job {
             _ => "GATT",
         }
     }
-    fn policy(&self) -> Option<Polling> {
-        let id = match self {
+    fn bluetooth_rule(&self) -> Option<&str> {
+        Some(match self {
             Self::Audio(m) => m.rule(),
             Self::Paired(rule, _) | Self::Scanned(rule) => rule,
             Self::Serial(_) => return None,
+        })
+    }
+    fn policy(&self) -> Option<Polling> {
+        crate::hid::system::source(self.bluetooth_rule()?)?.polling
+    }
+    // Use the device key emitted by apply(), never a Bluetooth address.
+    fn monitoring(&self, key: &Key) -> Option<(String, PowerPolicy)> {
+        let rule = self.bluetooth_rule()?;
+        let id = match key {
+            Key::Classic(id, _) | Key::Paired(id, _) => format!("bt:{id}"),
+            Key::Scanned(_) => crate::hid::system::routes(rule).into_iter().next()?.key,
+            Key::Serial(..) => return None,
         };
-        crate::hid::system::source(id)?.polling
+        Some((
+            id,
+            crate::hid::custom::policy_for_id(rule).unwrap_or_default(),
+        ))
     }
     fn run(self, key: Key, feed: &Feed) -> Option<Reading> {
         let _apt = super::Apartment::new();
@@ -74,9 +90,11 @@ impl Job {
                 }
                 Some(Reading::Whole(Box::new(d)))
             }
-            (Self::Scanned(rule), Key::Scanned(_)) => Some(Reading::Whole(Box::new(
-                crate::hid::system::decode(&rule, &[gatt::scan_battery(&rule)?])?,
-            ))),
+            (Self::Scanned(rule), Key::Scanned(_)) => {
+                let mut d = crate::hid::system::decode(&rule, &[gatt::scan_battery(&rule, feed)?])?;
+                d.library_id = Some(rule);
+                Some(Reading::Whole(Box::new(d)))
+            }
             (Self::Serial(path), Key::Serial(pid, _)) => atk_serial::read(pid, &path)
                 .map(Box::new)
                 .map(Reading::Whole),
@@ -114,6 +132,7 @@ struct Mail {
     bridge: Option<&'static str>,
     state: &'static str,
     published: bool,
+    deferred: bool,
 }
 pub(super) struct Feed {
     revision: u64,
@@ -124,6 +143,7 @@ pub(super) struct Feed {
     source: &'static str,
     energy_key: Option<String>,
     attempted: AtomicBool,
+    retry: bool,
 }
 impl Feed {
     fn new(revision: u64, policy: &Polling, source: &'static str) -> Self {
@@ -136,14 +156,33 @@ impl Feed {
             source,
             energy_key: None,
             attempted: AtomicBool::new(false),
+            retry: false,
         }
     }
-    pub(super) fn query(&self) {
-        if let Some(k) = &self.energy_key
-            && !self.attempted.swap(true, Ordering::Relaxed)
-        {
-            crate::energy::observe(k, crate::energy::Event::Query);
+    pub(super) fn query(&self, write: bool) -> Option<()> {
+        if self.stopped() {
+            return None;
         }
+        if let Some(k) = &self.energy_key {
+            if !traffic::io(write) {
+                self.mail.lock().unwrap_or_else(|e| e.into_inner()).deferred = true;
+                return None;
+            }
+            if !self.attempted.swap(true, Ordering::Relaxed) {
+                // A scheduled retry counts once, even when it takes several
+                // handshake writes. Failed discovery alone is not a retry.
+                if self.retry {
+                    traffic::retry();
+                }
+                crate::energy::observe(k, crate::energy::Event::Query);
+            }
+        }
+        Some(())
+    }
+    /// Do not reopen a second service, bridge or address after this worker's
+    /// request was deferred. Explicit probes have no monitoring scope.
+    pub(super) fn can_attempt(&self) -> bool {
+        !self.stopped() && (self.energy_key.is_none() || !traffic::denied())
     }
     pub fn stopped(&self) -> bool {
         STOP.load(Ordering::Acquire)
@@ -181,10 +220,14 @@ impl Feed {
             return;
         }
         let mut m = self.mail.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(key) = &self.energy_key
-            && (m.published || !self.attempted.load(Ordering::Relaxed))
-        {
-            crate::energy::observe(key, crate::energy::Event::Passive);
+        if let Some(key) = &self.energy_key {
+            if m.published || !self.attempted.load(Ordering::Relaxed) {
+                crate::energy::observe(key, crate::energy::Event::Passive);
+            } else {
+                // End the transaction on the first reply, before the long-lived
+                // notification loop. Listening time is not response latency.
+                traffic::finish(Some(key), true);
+            }
         }
         if let (Some((_, Reading::Split(previous))), Reading::Split(value)) =
             (&m.pending, &mut result)
@@ -297,6 +340,14 @@ impl Slot {
                 return;
             }
             let mut mail = feed.mail.lock().unwrap_or_else(|e| e.into_inner());
+            if done && mail.deferred && !mail.published {
+                // No request went out. Preserve the original sample time and
+                // failure count even on routes configured to clear on failure.
+                // Admission rechecks the remaining delay on the next poll.
+                self.next = Instant::now();
+                mail.state = "deferred";
+                return;
+            }
             if let Some((time, value)) = mail.pending.take() {
                 answer = Some((time, Some(value)));
             }
@@ -632,8 +683,21 @@ pub fn collect(
         let mut stream = Feed::new(revision, &slot.policy, source);
         // Always reserve half the workers for devices requiring one-shot reads.
         stream.listen &= listening < 4;
-        if let Key::Classic(id, _) | Key::Paired(id, _) = &target {
-            stream.energy_key = Some(format!("bt:{id}"));
+        let mut power = PowerPolicy::default();
+        if let Some((id, policy)) = job.monitoring(&target) {
+            if traffic::paused(&id, policy) || traffic::backing_off(&id) {
+                // Leave any existing notification subscription and cached
+                // stamps intact. Never start an active session just to listen.
+                crate::energy::deferred(&id, slot.policy.gap(0));
+                continue;
+            }
+            power = policy;
+            stream.energy_key = Some(id);
+            stream.retry = slot.failures > 0
+                && slot
+                    .feed
+                    .as_ref()
+                    .is_some_and(|old| old.retry || old.attempted.load(Ordering::Relaxed));
         }
         stream.status("waiting", None);
         let stream = Arc::new(stream);
@@ -641,7 +705,14 @@ pub fn collect(
         let handle = thread::Builder::new()
             .name("battery-device".into())
             .spawn(move || {
+                let _scope = worker
+                    .energy_key
+                    .as_deref()
+                    .map(|k| traffic::named(k, power));
                 let result = request.run(target, &worker);
+                if let Some(k) = &worker.energy_key {
+                    traffic::finish(Some(k), result.is_some() || worker.published());
+                }
                 if let Some(k) = &worker.energy_key
                     && worker.attempted.load(Ordering::Relaxed)
                     && !worker.stopped()
@@ -753,6 +824,164 @@ pub fn pending_events() -> Vec<Device> {
 mod tests {
     use super::super::parts::Level;
     use super::*;
+
+    #[test]
+    fn monitoring_uses_emitted_device_keys_without_serial_or_address_fallbacks() {
+        let paired = Job::Paired("gamesir".into(), false);
+        assert_eq!(
+            paired
+                .monitoring(&Key::Paired("group".into(), 123))
+                .unwrap()
+                .0,
+            "bt:group"
+        );
+        let scanned = Job::Scanned("armorx".into());
+        let decoded = crate::hid::system::decode("armorx", &[50]).unwrap();
+        assert_eq!(
+            scanned
+                .monitoring(&Key::Scanned("armorx".into()))
+                .unwrap()
+                .0,
+            decoded.key
+        );
+        assert!(
+            Job::Serial("port".into())
+                .monitoring(&Key::Serial(1, "hash".into()))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn paused_bluetooth_does_not_query_clear_or_restamp_a_cached_reading() {
+        let revision = crate::hid::system::revision();
+        let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
+        slot.policy.clear_on_failure = true;
+        let key = "bt:paused-session-test";
+        let mut feed = Feed::new(revision, &slot.policy, "GATT");
+        feed.energy_key = Some(key.into());
+        let paused = PowerPolicy {
+            interaction: crate::energy::Interaction::Passive,
+            ..Default::default()
+        };
+        assert!(traffic::paused(key, paused));
+        {
+            let _scope = traffic::named(key, paused);
+            assert!(feed.query(true).is_none());
+            assert!(feed.query(false).is_none());
+            assert!(!feed.attempted.load(Ordering::Relaxed));
+            assert!(!feed.can_attempt());
+            // One-shot probes do not participate in the background policy.
+            assert!(
+                Feed::new(revision, &slot.policy, "GATT")
+                    .query(true)
+                    .is_some()
+            );
+        }
+        let previous = Instant::now() - Duration::from_secs(5);
+        slot.last = Some((previous, Reading::Whole(Box::default())));
+        slot.feed = Some(Arc::new(feed));
+        slot.pending = Some(thread::spawn(|| (Instant::now(), None)));
+        while slot.pending.is_some() {
+            slot.ready();
+            thread::yield_now();
+        }
+        assert_eq!(slot.failures, 0);
+        assert!(slot.next <= Instant::now());
+        assert_eq!(slot.last.as_ref().unwrap().0, previous);
+        let mut rows = Vec::new();
+        let id = Key::Paired("paused-session-test".into(), 0);
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
+        assert_eq!(rows.len(), 2);
+        let mut repeated = rows[1].reception.clone().unwrap();
+        assert!(repeated.mark_repeats(rows[0].reception.as_ref().unwrap()));
+        slot.last.as_mut().unwrap().0 = Instant::now() - slot.policy.expiry();
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
+        assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn bluetooth_backoff_holds_reconnects_until_urgent_or_disabled() {
+        let key = "bt:backoff-session-test";
+        let policy = PowerPolicy::default();
+        for _ in 0..2 {
+            let _scope = traffic::named(key, policy);
+            assert!(traffic::io(false));
+            traffic::finish(Some(key), false);
+        }
+        assert!(traffic::backing_off(key));
+        assert!(!traffic::backing_off("bt:other-session-test"));
+        traffic::priority(key, true, false, policy);
+        assert!(!traffic::backing_off(key));
+        traffic::priority(key, false, false, policy);
+        {
+            let _scope = traffic::named(key, policy);
+            assert!(traffic::io(false));
+            traffic::finish(Some(key), false);
+        }
+        assert!(traffic::backing_off(key));
+        assert!(!traffic::paused(
+            key,
+            PowerPolicy {
+                backoff_sec: 0,
+                ..policy
+            }
+        ));
+        assert!(!traffic::backing_off(key));
+        traffic::forget(Some(key));
+    }
+
+    #[test]
+    fn listening_after_a_bluetooth_query_preserves_passive_notifications() {
+        let revision = crate::hid::system::revision();
+        let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
+        slot.policy.trend = None;
+        let key = "bt:notification-session-test";
+        let mut feed = Feed::new(revision, &slot.policy, "GATT");
+        feed.energy_key = Some(key.into());
+        feed.retry = true;
+        let feed = Arc::new(feed);
+        slot.feed = Some(feed.clone());
+        let _scope = traffic::named(key, PowerPolicy::default());
+        feed.query(true).unwrap();
+        feed.query(false).unwrap();
+        feed.whole(
+            Device {
+                percent: 51,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        slot.ready();
+        let first = serde_json::json!(traffic::snapshot(key).unwrap());
+        assert_eq!(first["bluetooth"], true);
+        assert_eq!(first["sends"], 1);
+        assert_eq!(first["retries"], 1);
+        assert!(first["lastDurationMs"].is_u64());
+        assert!(traffic::paused(
+            key,
+            PowerPolicy {
+                interaction: crate::energy::Interaction::Passive,
+                ..Default::default()
+            }
+        ));
+        feed.whole(
+            Device {
+                percent: 49,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        slot.ready();
+        let (_, Reading::Whole(d)) = slot.last.as_ref().unwrap() else {
+            panic!()
+        };
+        assert_eq!(d.percent, 49);
+        let next = serde_json::json!(traffic::snapshot(key).unwrap());
+        assert_eq!(next["sends"], 1);
+        assert_eq!(next["lastDurationMs"], first["lastDurationMs"]);
+        assert_eq!(next["paused"], true);
+    }
 
     #[test]
     fn partial_aap_updates_cannot_revive_superseded_case_readings() {

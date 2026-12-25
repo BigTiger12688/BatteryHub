@@ -52,6 +52,9 @@ pub struct Preference {
     pub alias: String,
     pub hidden: bool,
     pub keep_connected: bool,
+    pub query_mode: crate::energy::Interaction,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub query_routes: Vec<String>,
     #[serde(deserialize_with = "device_levels")]
     pub levels: Option<[i32; 3]>,
     #[serde(deserialize_with = "device_levels")]
@@ -165,6 +168,7 @@ impl Settings {
 
     pub fn configure_drivers(&self) {
         {
+            crate::hid::traffic::configure(self);
             crate::hid::ignore(&self.ignored);
             crate::hid::set_experimental(self.experimental || crate::TRY.get() == Some(&true));
         }
@@ -685,6 +689,7 @@ impl Monitor {
         if feed == Feed::Standard {
             self.include_detached(&mut input, crate::hid::detached);
         }
+        let before = self.devices.clone();
         let mut replayed = HashSet::new();
         input.retain_mut(|d| {
             // Connection and diagnostics may change independently of the
@@ -724,6 +729,33 @@ impl Monitor {
             }
             false
         });
+        // A declined request is not evidence of disconnection. Keep only
+        // the timestamped previous observation, never an invented live sample.
+        for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
+            if crate::hid::traffic::skipped(&old.key)
+                && !(replayed.contains(&old.key)
+                    && old
+                        .reception
+                        .as_ref()
+                        .is_some_and(|r| !r.samples.is_empty()))
+                && !input.iter().any(|row| row.key == old.key)
+            {
+                replayed.insert(old.key.clone());
+                if old.live()
+                    && let Some(last) = self.last.get(&old.key)
+                {
+                    last.restore(old);
+                    old.full_signal = false;
+                    old.low_signal = false;
+                    old.detail.clear();
+                    old.charging = false;
+                    old.full = false;
+                    old.inferred_full = false;
+                    old.batteries.clear();
+                    old.millivolts = 0;
+                }
+            }
+        }
         // A scheduler placeholder can coexist with a real report from
         // another interface. It is only a fallback for an absent device.
         for d in &input {
@@ -750,6 +782,7 @@ impl Monitor {
                 .iter()
                 .any(|old| old.key == d.key && crate::hid::distinct_identity(old, d))
             {
+                crate::hid::traffic::clear_stats(Some(&d.key));
                 crate::energy::forget(Some(&d.key));
                 self.last.remove(&d.key);
                 self.charge.forget(&d.key);
@@ -771,7 +804,6 @@ impl Monitor {
             self.charge.adjust(d, now);
         }
         let mut incoming = self.cache[feed as usize].update_normalized(input, now);
-        let before = self.devices.clone();
         let mut retain = vec![];
         let checking = &mut self.checking[feed as usize];
         incoming.retain(|d| !replayed.contains(&d.key));
@@ -1067,6 +1099,7 @@ impl Monitor {
         if !self.devices.iter().any(|d| d.key == key && !d.connected) {
             return false;
         }
+        crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
         self.devices.retain(|d| d.key != key);
         self.last.remove(key);
@@ -1180,6 +1213,7 @@ impl Monitor {
     }
 
     pub fn reset_learning(&mut self, key: &str) {
+        crate::hid::traffic::clear_stats(Some(key));
         crate::energy::forget(Some(key));
         self.charge.reset_learning(key);
         self.history.forget_hints(key);
@@ -1195,6 +1229,7 @@ impl Monitor {
     }
 
     pub fn clear(&mut self, key: Option<&str>) {
+        crate::hid::traffic::clear_stats(key);
         crate::energy::forget(key);
         self.dirty |= self.history.clear(key);
         if let Some(k) = key {

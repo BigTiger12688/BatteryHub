@@ -60,6 +60,7 @@ struct Channel {
 #[derive(Default)]
 struct Traffic {
     key: Option<String>,
+    rule: String,
     scanning: bool,
     finished: Option<Instant>,
 }
@@ -74,10 +75,11 @@ pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
     Some(Scan(channel))
 }
 impl Scan {
-    pub(super) fn identify(&self, key: &str) {
+    pub(super) fn identify(&self, key: &str, rule: &str) {
         let Ok(mut traffic) = self.0.traffic.lock() else {
             return;
         };
+        rule.clone_into(&mut traffic.rule);
         if traffic.key.as_deref() == Some(key) {
             return;
         }
@@ -288,6 +290,8 @@ fn watch(
             let mut state = Stream::new(plan);
             let mut rejected = false;
             let mut pending_query: Option<(String, Instant)> = None;
+            let mut batch = None;
+            let mut deferred_since = None;
             while worker.running() && !ignored(id.0, id.1) {
                 let Ok(n) = device.read_timeout(&mut frame, state.plan.stream.read_ms.into())
                 else {
@@ -301,6 +305,8 @@ fn watch(
                     let previous = state.link;
                     let sample = state.decode(&frame, now);
                     if sample.is_some() {
+                        super::traffic::finish(None, true);
+                        drop(batch.take());
                         if pending_query.take().is_none()
                             && let Some(key) = worker.independent(now)
                         {
@@ -308,6 +314,8 @@ fn watch(
                         }
                     } else if receiver && state.link == Some((now, false)) {
                         // A negative link answer is valid, not a transport failure.
+                        super::traffic::finish(None, true);
+                        drop(batch.take());
                         pending_query = None;
                     }
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
@@ -329,6 +337,7 @@ fn watch(
                     }
                 }
                 if let Some((key, _)) = pending_query.take_if(|(_, deadline)| now > *deadline) {
+                    drop(batch.take());
                     observe(&key, Event::Failed);
                 }
                 if worker.passive.load(Ordering::Acquire) {
@@ -339,6 +348,23 @@ fn watch(
                     }
                     continue;
                 }
+                if state.ready(now) && state.waiting.is_none() && crate::activity::busy(id) {
+                    let source = worker
+                        .traffic
+                        .lock()
+                        .ok()
+                        .and_then(|t| Some((t.key.clone()?, t.rule.clone())));
+                    if let Some((key, rule)) = source {
+                        let gap = super::traffic::supplemental_gap(
+                            &key,
+                            custom::policy_for_id(&rule).unwrap_or_default(),
+                        );
+                        if now.duration_since(*deferred_since.get_or_insert(now)) < gap {
+                            continue;
+                        }
+                    }
+                }
+                deferred_since = None;
                 if let Some(command) = state.due(now)
                     && !custom::configured(id.0, id.1)
                     && !ignored(id.0, id.1)
@@ -346,14 +372,27 @@ fn watch(
                 {
                     // Link and battery are one logical query, even on two writes.
                     let key = if command == Request::Link || !receiver {
-                        let key = worker.traffic.lock().ok().and_then(|v| v.key.clone());
-                        if let Some(key) = &key {
-                            observe(key, Event::Query);
+                        let source = worker
+                            .traffic
+                            .lock()
+                            .ok()
+                            .and_then(|t| Some((t.key.clone()?, t.rule.clone())));
+                        let Some((key, rule)) = source else { continue };
+                        drop(batch.take());
+                        let policy = custom::policy_for_id(&rule).unwrap_or_default();
+                        batch = Some(super::traffic::supplement(id, &key, policy));
+                        if !super::traffic::io(false) {
+                            drop(batch.take());
+                            continue;
                         }
-                        key
+                        observe(&key, Event::Query);
+                        Some(key)
                     } else {
                         pending_query.take().map(|(key, _)| key)
                     };
+                    if batch.is_none() || key.is_none() {
+                        continue;
+                    }
                     let timeout = if command == Request::Link {
                         Duration::from_millis(state.plan.stream.wait_ms.into())
                     } else {
@@ -361,7 +400,7 @@ fn watch(
                     };
                     if state
                         .request(command)
-                        .is_none_or(|q| device.write(q).is_err())
+                        .is_none_or(|q| !super::traffic::io(true) || device.write(q).is_err())
                     {
                         if let Some(key) = key {
                             observe(&key, Event::Failed);
@@ -369,7 +408,11 @@ fn watch(
                         pending_query = None;
                         break;
                     }
-                    pending_query = key.map(|k| (k, now + timeout));
+                    let sent = Instant::now();
+                    if command == Request::Link {
+                        state.waiting = Some(sent);
+                    }
+                    pending_query = key.map(|k| (k, sent + timeout));
                 }
             }
             if worker.running()
@@ -934,7 +977,7 @@ mod tests {
             }),
         });
         let scan = Scan(channel.clone());
-        scan.identify("final:key");
+        scan.identify("final:key", "test");
         assert!(channel.independent(Instant::now()).is_none());
         drop(scan);
         let t = channel.traffic.lock().unwrap().finished.unwrap();

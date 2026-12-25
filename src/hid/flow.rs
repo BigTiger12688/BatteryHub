@@ -1,6 +1,7 @@
 //! Bounded HID transactions. A route is selected before opening the collection.
 //! Each step has its own reply slot. Only earlier slots can supply request bytes.
 use super::{Device, DeviceInfo, HidApi, HidDevice, Reading, engine, lengths, read_until};
+use crate::hid::traffic::MonitorIo as _;
 use serde::{Deserialize, Serialize};
 use std::{thread, time::Duration};
 
@@ -632,16 +633,16 @@ impl Step {
         }
         match self.op {
             Op::Output | Op::Send => {
-                d.write(q).ok()?;
+                d.monitor_write(q).ok()?;
             }
             Op::Feature if self.send_on.is_none() => {
                 if attempt == 0 || !self.send_once {
-                    d.send_feature_report(q).ok()?;
+                    d.monitor_set(q).ok()?;
                 }
                 if let Some((n, req)) = &self.retry_query
                     && *n == attempt
                 {
-                    d.send_feature_report(req).ok()?;
+                    d.monitor_set(req).ok()?;
                 }
             }
             _ => {}
@@ -670,7 +671,7 @@ impl Step {
             }
             let mut reply = vec![0; size.into()];
             reply[0] = *q.first()?;
-            let n = d.get_feature_report(&mut reply).ok()?;
+            let n = d.monitor_get(&mut reply).ok()?;
             reply.truncate(n);
             return accept(&reply).then_some(reply);
         }
@@ -1492,6 +1493,12 @@ impl Flow {
             let mut send = |packet: &[u8]| {
                 if !step.retry_on.is_empty() {
                     for a in 0..step.attempts {
+                        if crate::hid::traffic::denied() {
+                            return None;
+                        }
+                        if a > 0 {
+                            crate::hid::traffic::retry();
+                        }
                         let retry = |r: &[u8]| matches(&[r.to_vec()], &step.retry_on);
                         let packet = exchange(step, packet, a, &|r| retry(r) || accept(r))?;
                         if !retry(&packet) {
@@ -1500,7 +1507,15 @@ impl Flow {
                     }
                     return None;
                 }
-                (0..step.attempts).find_map(|a| exchange(step, packet, a, &accept))
+                (0..step.attempts).find_map(|a| {
+                    if crate::hid::traffic::denied() {
+                        return None;
+                    }
+                    if a > 0 {
+                        crate::hid::traffic::retry();
+                    }
+                    exchange(step, packet, a, &accept)
+                })
             };
             let r = if step.alternate.is_empty() || self.signature.is_some() {
                 send(&q)
@@ -1697,6 +1712,7 @@ fn start_control(
     // size, the handle and buffer outlive each synchronous call. On a shared
     // keyboard/mouse receiver only a feature-only handle may be available.
     super::meter::active();
+    crate::hid::traffic::io(true).then_some(())?;
     if !unsafe {
         HidD_SetFeature(
             handle.as_raw_handle(),
@@ -1721,6 +1737,7 @@ fn control(info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
         let mut buf = vec![0; size.into()];
         buf[0] = *q.first()?;
         // SAFETY: descriptor length and allocation agree, h lives across all retries.
+        crate::hid::traffic::io(false).then_some(())?;
         if !unsafe { HidD_GetFeature(h.as_raw_handle(), buf.as_mut_ptr().cast(), size.into()) } {
             return None;
         }
@@ -1847,7 +1864,7 @@ struct RouteGuard<'a> {
 impl RouteGuard<'_> {
     fn release(&mut self) {
         if !self.release.is_empty() {
-            let _ = self.device.write(self.release);
+            let _ = self.device.monitor_write(self.release);
             thread::sleep(Duration::from_millis(self.delay.into()));
             self.release = &[];
         }
@@ -2191,17 +2208,14 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 for _ in 0..n {
                     let mut b = vec![0; usize::from(f)];
                     b[0] = id;
-                    if dev.get_feature_report(&mut b).unwrap_or(0) < 2
-                        || b[0] != id
-                        || b[1] == empty
-                    {
+                    if dev.monitor_get(&mut b).unwrap_or(0) < 2 || b[0] != id || b[1] == empty {
                         break;
                     }
                 }
                 return Some(r);
             }
             if let Some((acks, ms, id, size, empty, delay)) = &step.ack_then {
-                dev.write(q).ok()?;
+                dev.monitor_write(q).ok()?;
                 read_until(&dev, (*ms).into(), |r| {
                     acks.iter().any(|v| matches(&[r.to_vec()], v)).then_some(())
                 })?;
@@ -2209,7 +2223,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 while std::time::Instant::now() < end {
                     let mut b = vec![0; usize::from(*size)];
                     b[0] = *id;
-                    if let Ok(n) = dev.get_feature_report(&mut b)
+                    if let Ok(n) = dev.monitor_get(&mut b)
                         && n >= 2
                         && b[0] == *id
                         && b[1] != *empty
@@ -2226,12 +2240,12 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 if !(1..=1024).contains(&f) {
                     return None;
                 }
-                dev.send_feature_report(q).ok()?;
+                dev.monitor_set(q).ok()?;
                 for ms in &step.waits {
                     thread::sleep(Duration::from_millis((*ms).into()));
                     let mut r = vec![0; f as usize];
                     r[0] = q[0];
-                    let n = dev.get_feature_report(&mut r).ok()?;
+                    let n = dev.monitor_get(&mut r).ok()?;
                     r.truncate(n);
                     if !accept(&r) {
                         return None;
@@ -2244,7 +2258,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 return None;
             }
             if let Some(m) = &step.merge {
-                dev.write(q).ok()?;
+                dev.monitor_write(q).ok()?;
                 let r = m.single(&dev, step.timeout);
                 return accept(&r).then_some(r);
             }
@@ -2254,7 +2268,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                     return None;
                 }
                 let tx = tx.open_device(api).ok()?;
-                tx.write(q).ok()?;
+                tx.monitor_write(q).ok()?;
                 return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
             }
             if let Some((negative, delays, short, missing_ok)) = &step.confirm {
@@ -2287,7 +2301,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                     guard.delay = step.enter_delay;
                 }
                 for _ in 0..usize::from(a == 0) + usize::from(step.renew) {
-                    dev.write(&step.enter).ok()?;
+                    dev.monitor_write(&step.enter).ok()?;
                     thread::sleep(Duration::from_millis(step.enter_delay.into()));
                 }
             }
@@ -2295,12 +2309,12 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 let mut send = true;
                 for _ in 0..step.reads? {
                     if send {
-                        dev.send_feature_report(q).ok()?
+                        dev.monitor_set(q).ok()?
                     }
                     thread::sleep(Duration::from_millis(step.delay.into()));
                     let mut r = vec![0; usize::from(step.size)];
                     *r.first_mut()? = q[0];
-                    let len = dev.get_feature_report(&mut r).ok()?;
+                    let len = dev.monitor_get(&mut r).ok()?;
                     r.truncate(len);
                     send = true;
                     if accept(&r) {
@@ -2320,12 +2334,12 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 if f > 1024 || f == 0 {
                     return None;
                 }
-                dev.send_feature_report(q).ok()?;
+                dev.monitor_set(q).ok()?;
                 for _ in 0..reads {
                     thread::sleep(Duration::from_millis(step.delay.into()));
                     let mut r = vec![0; f.into()];
                     r[0] = q[0];
-                    let len = dev.get_feature_report(&mut r).ok()?;
+                    let len = dev.monitor_get(&mut r).ok()?;
                     r.truncate(len);
                     if accept(&r) {
                         return Some(r);
@@ -2375,16 +2389,16 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
             }
             if step.send_on.is_some() {
-                sender.as_ref()?.send_feature_report(q).ok()?;
+                sender.as_ref()?.monitor_set(q).ok()?;
             }
             if let Some(s) = &step.fragments {
-                dev.write(q).ok()?;
+                dev.monitor_write(q).ok()?;
                 let data = s.read(&dev, step.timeout, end?)?;
                 return accept(&data).then_some(data);
             }
             if let Some(b) = &step.burst {
                 let rx = sibling.as_ref()?.as_ref()?;
-                dev.send_feature_report(q).ok()?;
+                dev.monitor_set(q).ok()?;
                 let mut data = b.seed.clone();
                 read_until(rx, step.timeout.into(), |r| b.feed(&mut data, r));
                 return accept(&data).then_some(data);
@@ -2415,7 +2429,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             })
         })
         .or_else(|| {
-            (asleep || flow.sleep_on_timeout).then(|| Device {
+            (asleep || (flow.sleep_on_timeout && !super::traffic::denied())).then(|| Device {
                 key: flow.key.clone(),
                 name: flow.name.clone(),
                 kind: flow.kind.clone(),

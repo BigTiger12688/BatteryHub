@@ -12,6 +12,7 @@ mod sponsor;
 mod updates;
 #[cfg(not(feature = "ms-store"))]
 mod usb_installer;
+mod window_lifecycle;
 use batteryhub::{
     Device,
     monitor::{Feed, Monitor, Settings, data_dir},
@@ -29,6 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use window_lifecycle::reveal;
 
 struct Runtime {
     monitor: Mutex<Monitor>,
@@ -74,16 +76,6 @@ fn present(app: &AppHandle) {
     crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
     let _ = app.emit("changed", ());
 }
-fn reveal(app: &AppHandle, route: &str) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-        if route != "open" {
-            let _ = w.emit("route", route);
-        }
-    }
-}
 pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     let state = app.state::<Runtime>();
     match action {
@@ -93,6 +85,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             app.exit(0);
         }
         "refresh" => {
+            batteryhub::hid::traffic::manual_refresh();
             state.manual.fetch_add(1, Ordering::Relaxed);
             let _ = app.emit("changed", ());
         }
@@ -487,6 +480,9 @@ fn device(
     }
     let mut obj = json!(m.settings.pref(&key));
     for (k, v) in patch.as_object().ok_or("无效的设备设置")? {
+        if k == "query_routes" {
+            continue;
+        }
         if obj.get(k).is_none() {
             return Err(format!("无效的设备配置项 {k}"));
         }
@@ -497,12 +493,23 @@ fn device(
     p.remember_levels(&m.settings.pref(&key));
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
+    let changed = p.query_mode != m.settings.pref(&key).query_mode;
+    if changed {
+        p.query_routes = if p.query_mode == batteryhub::energy::Interaction::Normal {
+            Vec::new()
+        } else {
+            batteryhub::hid::traffic::routes(&key)
+        };
+    }
     *m.settings.edit(&key) = p;
+    if changed && !m.demo {
+        batteryhub::hid::traffic::configure(&m.settings);
+    }
     update_idle(&state, &m);
     m.persist(true);
     let error = m.error.clone();
     drop(m);
-    if patch.get("keep_connected").is_some() {
+    if changed || patch.get("keep_connected").is_some() {
         state.request()
     }
     present(&app);
@@ -949,43 +956,18 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
+        window_lifecycle::window_ready,
+        window_lifecycle::window_release,
         battery_alerts::alert_event
     ];
     desktop_builder()
         .manage(rt)
+        .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {
             // The standalone sponsor page has no access to BatteryHub commands.
             invoke.message.webview_ref().label() != sponsor::WINDOW && commands(invoke)
         })
         .setup(move |app| {
-            let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .initialization_script(if cfg!(feature = "ms-store") {
-                    "window.__BATTERYHUB_STORE__ = true;"
-                } else {
-                    ""
-                })
-                .title(crate::shell_tray::main_title(&locale, demo))
-                .decorations(false)
-                // WebView2's undecorated shadow includes a bright 1 px frame.
-                .shadow(false)
-                .inner_size(1120., 758.)
-                .min_inner_size(875., 590.)
-                .center()
-                .visible(false)
-                .build()?;
-            platform::style_frame(&main);
-            WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
-                .title(crate::shell_tray::hover_title(&locale))
-                .inner_size(344., 166.)
-                .resizable(false)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .visible(false)
-                .focused(false)
-                .build()?;
             let handle = app.handle();
             crate::shell_tray::setup(handle, &locale, demo)?;
             battery_alerts::start(handle);
@@ -998,7 +980,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 updates::schedule(handle.clone());
             }
             if !tray {
-                main.show()?;
+                reveal(handle, "open");
             }
             Ok(())
         })
@@ -1018,12 +1000,35 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                 if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
                     tray_action(win.app_handle(), "pin");
                 }
-                let _ = win.hide();
+                if win.label() == "main" {
+                    window_lifecycle::hide(win);
+                } else {
+                    let _ = win.hide();
+                }
             }
         })
         .build(tauri::generate_context!())
         .map_err(io::Error::other)?
         .run(|app, event| {
+            // A transient alert or hover can be the last WebView in tray mode.
+            // Explicit app.exit(code) requests must still reach the normal shutdown.
+            if let tauri::RunEvent::ExitRequested {
+                code: None,
+                ref api,
+                ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+            if let tauri::RunEvent::WindowEvent {
+                ref label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = event
+                && label == "main"
+            {
+                window_lifecycle::destroyed(app);
+            }
             if let tauri::RunEvent::Exit = event {
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);

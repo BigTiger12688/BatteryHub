@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::Reading;
 use super::{Device, DeviceInfo, HidApi, HidDevice, lengths, query, read_until};
+use crate::hid::traffic::MonitorIo as _;
 use std::{collections::BTreeMap, sync::Mutex};
 use std::{thread, time::Duration};
 
@@ -624,7 +625,10 @@ impl Route {
         }
         let mut buf = vec![0; len];
         for attempt in 0..f.attempts {
-            if d.send_feature_report(&request).is_err() {
+            if attempt > 0 {
+                super::traffic::retry();
+            }
+            if d.monitor_set(&request).is_err() {
                 if f.stop_on_mismatch == Some(true) {
                     return None;
                 }
@@ -634,7 +638,7 @@ impl Route {
                 thread::sleep(Duration::from_millis(wait.into()));
                 buf.fill(0);
                 buf[0] = f.report_id;
-                let Ok(n) = d.get_feature_report(&mut buf) else {
+                let Ok(n) = d.monitor_get(&mut buf) else {
                     if f.stop_on_mismatch == Some(true) {
                         return None;
                     }
@@ -663,16 +667,16 @@ impl Route {
             }
         }
         let q = f.queue.as_ref()?;
-        d.send_feature_report(&q.request).ok()?;
+        d.monitor_set(&q.request).ok()?;
         thread::sleep(Duration::from_millis(q.delay_ms.into()));
         buf.fill(0);
         buf[0] = q.report_id;
-        let n = d.get_feature_report(&mut buf).ok()?;
+        let n = d.monitor_get(&mut buf).ok()?;
         let r = buf.get(..n)?;
         if r.first() != Some(&q.report_id) || r.len() <= q.frame.percent as usize {
             return None;
         }
-        let _ = d.send_feature_report(&q.drain);
+        let _ = d.monitor_set(&q.drain);
         thread::sleep(Duration::from_millis(q.drain_ms.into()));
         let v = q.frame.decode(r)?;
         Some(v.device(String::new(), "", &self.kind, wired))
@@ -696,13 +700,14 @@ impl Route {
         } else {
             self.timeouts.iter().enumerate().find_map(|(i, t)| {
                 let req = if i > 0 {
+                    super::traffic::retry();
                     self.alternate.as_ref().unwrap_or(&w.request)
                 } else {
                     &w.request
                 };
                 let timeout = timeout.unwrap_or(*t).into();
                 if self.feature_send == Some(true) {
-                    d.send_feature_report(req).ok()?;
+                    d.monitor_set(req).ok()?;
                     read_until(d, timeout, |r| self.decode(w, r, wired))
                 } else {
                     query(d, req, timeout, |r| self.decode(w, r, wired))
@@ -742,8 +747,13 @@ impl Route {
             });
         let wire = engine::report_by_id(id, &self.report)?;
         let d = info.open_device(api).ok()?;
+        let _batch = super::traffic::begin(info, 0, None, Some(id));
         let scan = super::power::begin(info);
-        let Some(mut s) = self.read(&d, &wire, sz.2, wired, timeout) else {
+        let response = self.read(&d, &wire, sz.2, wired, timeout);
+        if super::traffic::denied() {
+            return None;
+        }
+        let Some(mut s) = response else {
             super::meter::result(info, 0, None);
             return None;
         };
@@ -791,7 +801,7 @@ impl Route {
             s.library_id = Some(id.into())
         }
         if let Some(scan) = scan {
-            scan.identify(&s.key);
+            scan.identify(&s.key, id);
         }
         super::meter::result(info, 0, Some(&s));
         Some(s)

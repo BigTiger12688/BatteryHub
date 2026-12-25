@@ -82,7 +82,7 @@ impl Link<'_> {
         let bytes = p.build(q, self.seq)?;
         crate::hid::meter::active();
         let Some([id, offset, ok, busy]) = p.ack else {
-            return self.dev.write(&bytes).ok().map(|_| ());
+            return self.dev.monitor_write(&bytes).ok().map(|_| ());
         };
         for a in 0..s.attempts {
             if a > 0 {

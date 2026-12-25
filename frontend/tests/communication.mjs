@@ -1,0 +1,195 @@
+// Run from frontend with Node, Playwright and its Chromium browser available:
+// node tests/communication.mjs
+// PLAYWRIGHT_MODULE may point to an external Playwright module. No native IPC,
+// system clipboard access or real hardware is needed.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
+import { createServer } from "vite"
+
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright")
+const root = fileURLToPath(new URL("../", import.meta.url))
+const labels = readFileSync(new URL("../../src/lang/labels.tsv", import.meta.url), "utf8")
+  .trim().split(/\r?\n/).map(row => row.split("\t"))
+const locales = ["zh-CN", "en", ...labels[0].slice(1).map(value => value.split("=")[0])]
+const entry = `
+import {createRoot} from "react-dom/client"
+import {Toast} from "@heroui/react"
+import {Details} from "./Devices"
+import {RuleDialog} from "./RuleDialog"
+import {ProfileEditor} from "./ProfileEditor"
+import {prepare} from "./i18n"
+import "./styles.css"
+
+const p = new URLSearchParams(location.search)
+const view = p.get("view"), mode = p.get("mode") || "normal", rule = p.get("rule") || "normal"
+const win = p.get("win")
+const policy = {mode:"adaptive", idleIntervalSec:37}
+const profile = {name:"Test", kind:"mouse", intervalSec:22, powerPolicy:policy,
+  source:{vid:123, pid:456, usagePage:1, usage:3, reportId:2}}
+const transport = {
+  path:"PRIVATE", bluetooth:p.has("bt"), paused:mode==="passive" || rule==="passive",
+  interaction:rule, lastDurationMs:p.has("pending") ? null : 344, sends:120, retries:23, deferred:6,
+  conflicts:7, slow:2, failures:7, backoffMs:1300,
+}
+const energy = {
+  active:43, passive:11, cached:52, failed:0, skipped:10, wakeRisk:0, intervalSec:30,
+  conserving:true, lastQuery:1761234567, rule:"PRIVATE",
+  comparison:{normalHours:20, idleHours:15, normalRate:0.9, idleRate:0.5},
+  transport:p.has("legacy") ? null : transport,
+}
+const device = {
+  name:"Example", title:"Example", key:"PRIVATE", kind:"mouse", via:"HID",
+  connected:true, live:!p.has("empty"), percent:p.has("empty") ? -1 : 51,
+  pref:{query_mode:mode, order:0, alias:"PRIVATE", charge_limit:0}, energy:p.has("empty") ? null : energy,
+}
+const snap = {settings:{levels:[30,20,10], low_alerts:true, record:true}}
+const done = () => {}
+window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
+  if (cmd==="phrases") return data.labels.map(([,en])=>window.translations[en]??en)
+  if (cmd==="profiles" && data.action==="ruleFile") {
+    const flows = win ? [{name:"Test", steps:[], fields:[], usages:[], system:{transport:win}}] : undefined
+    const config = {reports:[], transactions:[], flows}
+    return {revision:1, json:JSON.stringify({name:"Test", config, powerPolicy:policy, templates:{}})}
+  }
+  window.sent = {cmd,data}
+}}
+Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copied=text}}})
+document.documentElement.className = document.documentElement.dataset.theme = p.has("dark")?"dark":"light"
+await prepare(p.get("lang")||"zh-CN")
+createRoot(document.getElementById("root")).render(<>
+  <Toast.Provider />
+  {view==="personal" ? <ProfileEditor profile={profile} disabled={false} onSave={async data=>{window.sent=data}} />
+   : view==="library" ? <RuleDialog rule={{id:"test",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
+       close={done} done={done} />
+   : <Details d={device} snap={snap} close={done} history={done} />}
+</>)
+`
+
+const server = await createServer({
+  root, logLevel: "error", server: {host:"127.0.0.1", port:0, hmr:false},
+  plugins: [{name:"isolated-communication-test", enforce:"pre",
+    load(id) { if (id.endsWith("/src/main.tsx")) return entry },
+  }],
+})
+let browser
+try {
+  await server.listen()
+  browser = await chromium.launch()
+  const page = await browser.newPage({viewport:{width:820,height:640}, reducedMotion:"reduce"})
+  const errors = []
+  page.on("pageerror", err => errors.push(err.message))
+  page.setDefaultTimeout(7000)
+  await page.addInitScript(rows => {
+    const lang = new URLSearchParams(location.search).get("lang")
+    const column = rows[0].findIndex(v => v.startsWith(lang+"="))
+    window.translations = column < 0 ? {} : Object.fromEntries(rows.slice(1).map(row => [row[0],row[column]]))
+  }, labels)
+  const open = params => page.goto(server.resolvedUrls.local[0]+"?"+params)
+  const button = name => page.getByRole("button",{name})
+  const select = async name => {
+    await button("通信策略").click()
+    await page.getByRole("option",{name,exact:true}).click()
+  }
+  const enter = async (name,n) => {
+    const input = page.getByRole("textbox",{name})
+    await input.fill(String(n))
+    await input.press("Tab")
+  }
+  const save = async () => {
+    await button("保存").click()
+    await page.waitForFunction(() => window.sent)
+    return page.evaluate(() => window.sent)
+  }
+  const details = async params => {
+    await open(params)
+    await page.locator('[data-slot="disclosure-trigger"]').first().click()
+  }
+
+  await details("dark")
+  await select("低干扰")
+  await page.getByText("持续输入时短暂推迟查询。").waitFor()
+  await select("暂停主动查询")
+  await page.getByText("保存后生效").waitFor()
+  await button("复制脱敏诊断").click()
+  const text = await page.evaluate(() => window.copied)
+  assert.doesNotMatch(text,/PRIVATE|1761234567/)
+  assert.equal(JSON.parse(text).session.deviceMode,"normal")
+  assert.equal(JSON.parse(text).session.sends,120)
+  assert.equal((await save()).data.patch.query_mode,"passive")
+  for (const suffix of ["","&legacy","&empty"]) {
+    await details("mode=passive"+suffix)
+    await button("恢复读取").click()
+    await page.getByText("保存后生效").waitFor()
+    assert.equal((await save()).data.patch.query_mode,"normal")
+  }
+  await details("empty")
+  await page.getByText("样本不足").waitFor()
+  assert.equal(await button("通信策略").count(),0)
+  assert.equal(await button("复制脱敏诊断").count(),0)
+  await details("legacy")
+  await button("复制脱敏诊断").click()
+  assert.equal(await page.evaluate(() => "session" in JSON.parse(window.copied)),false)
+  await details("pending")
+  await page.getByRole("definition",{name:""}).filter({hasText:"—"}).waitFor()
+  await button("复制脱敏诊断").click()
+  assert.equal(await page.evaluate(() => JSON.parse(window.copied).session.lastDurationMs),null)
+  await details("legacy&mode=gentle")
+  await select("跟随规则")
+  assert.equal((await save()).data.patch.query_mode,"normal")
+  await details("rule=passive&mode=gentle")
+  await page.getByText(/规则已暂停主动查询/).waitFor()
+  assert.equal(await button("恢复读取").count(),0)
+  await details("bt")
+  await button("通信策略").click()
+  assert.equal(await page.getByRole("option").count(),2)
+  await page.keyboard.press("Escape")
+
+  await open("view=personal")
+  await page.locator("[data-rule-action=edit]").click()
+  await select("低干扰")
+  assert(await button("保存").isEnabled())
+  await enter("最长推迟时间",2890)
+  await enter("退避上限",0)
+  await select("暂停主动查询")
+  assert.equal(await page.getByRole("textbox",{name:"退避上限"}).count(),0)
+  await select("低干扰")
+  assert.deepEqual((await save()).powerPolicy,{
+    mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:2890, backoffSec:0,
+  })
+  await open("view=library&dark")
+  await select("低干扰")
+  await enter("最长推迟时间",99)
+  await enter("退避上限",121)
+  assert.deepEqual((await save()).data.data.file.powerPolicy,{
+    mode:"adaptive", idleIntervalSec:37, interaction:"gentle", maxDeferralMs:100, backoffSec:120,
+  })
+  await open("view=library&win=gatt")
+  await button("通信策略").click()
+  assert.equal(await page.getByRole("option").count(),2)
+  await page.keyboard.press("Escape")
+  await select("暂停主动查询")
+  assert.equal((await save()).data.data.file.powerPolicy.interaction,"passive")
+  await open("view=library&win=hidUsage")
+  await select("低干扰")
+  assert.equal((await save()).data.data.file.powerPolicy.interaction,"gentle")
+  await open("view=library&win=batteryClass")
+  await button("空闲时的主动查询").waitFor()
+  assert.equal(await button("通信策略").count(),0)
+
+  for (const dark of [true, false]) for (const [i, lang] of locales.entries()) {
+    await details("mode=passive&lang="+lang+(dark ? "&dark" : ""))
+    const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
+    await button(label).waitFor()
+    const clipped = await page.locator('[data-slot="disclosure-body"] *').evaluateAll(items =>
+      items.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth+2 && !el.closest('[aria-hidden=true]'))
+        .map(el => el.innerText))
+    assert.deepEqual(clipped,[],lang+" overflow")
+  }
+  assert.deepEqual(errors,[])
+  console.log("Communication controls, policy round trips, redaction and "+locales.length+" locales passed in light and dark themes.")
+} finally {
+  await browser?.close()
+  await server.close()
+}

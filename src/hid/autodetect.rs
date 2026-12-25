@@ -67,13 +67,17 @@ pub(super) fn family(id: Id, iface: i32, usage: Id, size: Sizes) -> Option<&'sta
     }
     found
 }
-fn ask(api: &HidApi, c: &DeviceInfo, family: &str) -> Option<Reading> {
+fn ask(api: &HidApi, c: &DeviceInfo, family: &str, skipped: &mut bool) -> Option<Reading> {
     let config = super::engine::config(&format!("auto:{family}"));
-    let d = super::meter::flow(c, || {
+    let key = format!("auto:{family}:{:04X}:{:04X}", c.vendor_id(), c.product_id());
+    let _scope = super::traffic::begin(c, 0, Some(&key), Some(&format!("auto:{family}")));
+    let d = super::meter::measured_flow(c, || {
         let mut d = super::flow::poll(api, c, &config.flows)?;
         d.key = format!("auto:{family}:{:04X}:{:04X}", c.vendor_id(), c.product_id());
         Some(d)
-    })?;
+    });
+    *skipped |= super::traffic::denied();
+    let d = d?;
     Reading::new(u8::try_from(d.percent).ok()?, d.charging)
 }
 
@@ -231,6 +235,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         let Some(name) = names.remove(&id) else {
             continue;
         };
+        let mut skipped = false;
         let reply = interfaces.into_iter().take(4).find_map(|c| {
             if safety::blocked(c)
                 || super::custom::configured(id.0, id.1)
@@ -239,8 +244,11 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             {
                 return None;
             }
-            ask(api, c, f).map(|r| (r, c))
+            ask(api, c, f, &mut skipped).map(|r| (r, c))
         });
+        if skipped && reply.is_none() {
+            continue;
+        }
         let Some(profile) = policy(f) else { continue };
         let reading = reply.filter(|(r, _)| {
             (r.percent > 0 || log.confirmed.contains_key(&id))

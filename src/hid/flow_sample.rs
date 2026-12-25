@@ -58,7 +58,7 @@ pub(super) fn ranked(
         other.as_ref(),
     ];
     f.execute(|s, q, _, test| {
-        d.send_feature_report(q).ok()?;
+        d.monitor_set(q).ok()?;
         let mut best = None;
         let until = Instant::now() + Duration::from_millis(s.timeout.into());
         let mut consider = |r: &[u8]| {
@@ -94,7 +94,7 @@ pub(super) fn ranked(
             }
         }
         buf[0] = q[0];
-        if let Ok(n) = d.get_feature_report(buf.get_mut(..size as usize)?) {
+        if let Ok(n) = d.monitor_get(buf.get_mut(..size as usize)?) {
             consider(&buf[..n]);
         }
         best
@@ -109,7 +109,7 @@ pub(super) fn timed(d: &HidDevice, f: &Flow) -> Option<Device> {
             if Instant::now() >= end {
                 return None;
             }
-            d.send_feature_report(q).ok()?;
+            d.monitor_set(q).ok()?;
             while Instant::now() < end {
                 let mut event = [0; 1024];
                 if d.read_timeout(&mut event, s.delay.into())
@@ -119,7 +119,7 @@ pub(super) fn timed(d: &HidDevice, f: &Flow) -> Option<Device> {
                 }
                 let mut v = vec![0; usize::from(s.size)];
                 v[0] = q[0];
-                if let Ok(n) = d.get_feature_report(&mut v)
+                if let Ok(n) = d.monitor_get(&mut v)
                     && n >= s.min.into()
                     && v.starts_with(q)
                 {
@@ -139,7 +139,7 @@ pub(super) fn watch(d: &HidDevice, f: &Flow, [down, up]: &[Vec<Condition>; 2]) -
         if std::ptr::eq(s, close) {
             return Some(vec![]);
         }
-        d.write(q).ok()?;
+        d.monitor_write(q).ok()?;
         read_until(d, s.timeout.into(), |r| {
             let frame = [r.to_vec()];
             if matches(&frame, down) {
@@ -150,7 +150,7 @@ pub(super) fn watch(d: &HidDevice, f: &Flow, [down, up]: &[Vec<Condition>; 2]) -
             test(r).then(|| r.to_vec())
         })
     });
-    if d.write(&close.request).is_ok() {
+    if d.monitor_write(&close.request).is_ok() {
         read_until(d, close.timeout.into(), |r| {
             if matches(&[r.to_vec()], down) {
                 blocked = true

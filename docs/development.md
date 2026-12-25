@@ -92,17 +92,34 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 自适应模式要求最近有 5 次连续的独立上报，每次间隔不超过 60 秒。稳定 15 分钟且至少 10 次有效复测后，空闲间隔可加倍。稳定 1 小时且至少 20 次复测后，可增至四倍。上限 120 秒。充电、接近低电阈值、读数刚变化或待复核时优先保留正常检查。只能主动查询的设备仍需等下一轮读取才能发现新状态。
 
+后台 HID 和蓝牙查询还接受三个独立字段。完整的 `powerPolicy` 仍需 `mode` 和 `idleIntervalSec`。旧文件沿用默认值，导出时省略以下等于默认值的字段。
+
+| 字段 | 默认值 | 用途 |
+| --- | --- | --- |
+| `interaction` | `normal` | `normal` 按原计划查询。`gentle` 在持续输入时短暂推迟非必要查询。`passive` 暂停后台主动查询，继续接收上报。仅靠查询获取电量的设备可能停止更新。 |
+| `maxDeferralMs` | 1200 | 低干扰模式下，持续输入最多推迟 100–3000 毫秒。 |
+| `backoffSec` | 15 | 连续失败或反复慢响应时最多额外等待 0–120 秒。0 关闭退避。手动和紧急检查跳过这项延迟。 |
+
+输入避让只使用本轮剩余的时间。常规 HID 扫描共用最多 3 秒的避让时间。个人规则与设备库共用的 1750 毫秒查询窗口会为握手、写入和回复预留 1500 毫秒。遇到多部件接收器时，如果几个部件必须共用同一条请求，只要仍有部件需要查询，接收器就可能继续返回整个数据帧。需要完全停止此类查询时，请在共享规则中暂停。
+
+在 Windows 上，可以用 `python scripts/test-window-memory.py target/release/BatteryHub.exe --idle` 检查托盘启动、隐藏回收、重新激活及屏幕外恢复。脚本依赖 psutil，使用独立的演示窗口。请比较进程树的私有字节，直接相加工作集会重复计入共享页面。
+
+设备详情里的本机设置可跟随规则、为 HID 额外启用低干扰或暂停主动查询。规则已暂停时需修改规则才能恢复。设备设置不随规则导出。Windows 会话的 `patch.retry` 控制会话重试，独立于 HID 退避。 蓝牙暂停覆盖 RFCOMM、AAP 和 GATT 主动查询，保留 BLE 广播与仍有效的通知会话。需要先发起查询的会话在暂停时不会重建。系统属性、串口和手柄系统接口不受这一开关控制。
+
 [通信统计](../src/energy.rs)按设备记录近 24 小时的 5 分钟汇总和近 30 天的逐日放电统计。仅有时间相关性时标记可能唤醒，不推断耗电因果关系。完整通信内容、输入事件和学习中的原始样本不会写入该统计文件。用 `monitorPolicy` 的 `diagnostics:true` 读取最近一次保存的汇总，或传入 `rule` 与 `patch.powerPolicy` 生成可导入的规则。
 
-[MCP 工具](../src/windows_devices/policy.rs) `monitorPolicy` 接受以下三种独立调用。第一行只枚举策略和接口。第二行生成可导入的个人副本，第三行按现有规则试读一次。请先用第一行的结果选取已启用的规则，确认 `listenSupported`，避免在监测时循环试读。
+用 [MCP 工具](../src/windows_devices/policy.rs) `monitorPolicy` 先列出规则和已保存的统计。若有 `diagnostics.devices[].transport`，其中的 `sends`、`retries`、`failures`、`slow`、`deferred` 和 `conflicts` 只累计保存时该次运行的操作。`lastDurationMs` 是上次耗时，`backoffMs` 是当时剩余的退避时间。`paused` 和 `interaction` 可与规则的 `current.powerPolicy` 对照。缺失表示未计量，发送调用无法证明设备成功接收。
+
+每行都是独立请求。第二行只修改指定字段并保留其余设置，可将 `rule` 换成已安装的设备库 ID 或 `custom:<id>`。最后两行仅用于 Windows 会话。请先确认规则已启用且支持相应操作，避免在监测时循环试读。
 
 ```jsonl
-{"task":"local:system"}
+{"task":"local:system","diagnostics":true}
+{"task":"local:system","rule":"3434:D030","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":900,"backoffSec":20}}}
 {"task":"local:system","rule":"apple","patch":{"listen":true,"freshnessSec":10}}
 {"task":"local:system","rule":"apple","probe":true}
 ```
 
-将返回的 `json` 按 `filename` 保存，导入设备库后核对并保存。生成文件不会启用规则，试读也不会执行尚未导入的配置。接口存在只能说明 Windows 能枚举它。按部件核对 `source`、`step`、`at` 和独立的 `statusSource`、`statusAt`。时间为 Unix 秒，步长不代表测量误差。
+将返回的 `json` 按 `filename` 保存，按规则来源导入设备库或自定义设备，核对后保存。生成文件不会启用规则，试读也不会执行尚未导入的配置。接口存在只能说明 Windows 能枚举它。按部件核对 `source`、`step`、`at` 和独立的 `statusSource`、`statusAt`。时间为 Unix 秒，步长不代表测量误差。
 
 ## 驱动索引
 

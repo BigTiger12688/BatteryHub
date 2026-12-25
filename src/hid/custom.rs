@@ -544,6 +544,14 @@ pub(crate) fn power_rule(d: &Device) -> Option<String> {
     native::rule_id(d).map(str::to_owned)
 }
 
+/// Resolve a known rule before the first reading without opening the profile store.
+pub(crate) fn policy_for_id(id: &str) -> Option<PowerPolicy> {
+    if let Some(key) = id.strip_prefix("custom:") {
+        return OWNED.read().ok()?.as_ref()?.personal.get(key).copied();
+    }
+    native::power_policy(id)
+}
+
 /// A scheduled receiver keeps its hardware key even when a personal decoder
 /// owns it. Never apply that decoder's policy to another endpoint sharing IDs.
 pub fn power_policy(d: &Device) -> PowerPolicy {
@@ -553,7 +561,7 @@ pub fn power_policy(d: &Device) -> PowerPolicy {
         return policy;
     }
     native::rule_id(d)
-        .and_then(native::power_policy)
+        .and_then(policy_for_id)
         .unwrap_or_default()
 }
 // This index is kept separate from STATE: polling a USB interface must never
@@ -698,19 +706,63 @@ pub(super) fn configured(vid: u16, pid: u16) -> bool {
     with_state(|s| Ok(s.records.iter().any(|r| r.profile.ids() == (vid, pid)))).unwrap_or(true)
 }
 
-impl Record {
-    fn offline(&self) -> Device {
+impl Profile {
+    fn offline_row(&self, id: &str) -> Device {
         Device {
-            key: format!("custom:{}", self.id),
-            name: self.profile.name.trim().into(),
-            kind: self.profile.kind.clone(),
-            input_id: Some(self.profile.ids()),
-            icon: self.profile.icon,
-            via: self.profile.via().into(),
-            batteries: self.profile.layout().offline_batteries(),
+            key: format!("custom:{id}"),
+            name: self.name.trim().into(),
+            kind: self.kind.clone(),
+            input_id: Some(self.ids()),
+            icon: self.icon,
+            via: self.via().into(),
+            batteries: self.layout().offline_batteries(),
             connected: false,
             ..Default::default()
         }
+    }
+
+    // Never retimestamp a reading when a background transfer was declined.
+    // An empty replay only keeps the previous row in Monitor. At startup
+    // there is no custom row yet, so expose a known device without a reading.
+    fn deferred_row(&self, id: &str, published: bool) -> Device {
+        if !published {
+            return self.offline_row(id);
+        }
+        Device {
+            key: format!("custom:{id}"),
+            replayed: true,
+            connected: false,
+            ..Default::default()
+        }
+    }
+
+    fn cached_row(
+        &self,
+        id: &str,
+        (at, device): &(Instant, Device),
+        started: Instant,
+        plan: &QueryPlan,
+    ) -> Option<Device> {
+        // A placeholder carries no battery data. Keep it until the next
+        // actual attempt, including when another rule exhausts the worker budget.
+        if device.connected
+            && !device.replayed
+            && started.saturating_duration_since(*at) >= self.cadence(id, plan)
+        {
+            return None;
+        }
+        let mut row = device.clone();
+        row.replayed |= *at != started;
+        if row.replayed && !row.connected {
+            row.name.clear();
+        }
+        Some(row)
+    }
+}
+
+impl Record {
+    fn offline(&self) -> Device {
+        self.profile.offline_row(&self.id)
     }
     fn current(&self) -> bool {
         with_state(|s| Ok(s.records.contains(self))).unwrap_or(false)
@@ -718,6 +770,29 @@ impl Record {
 }
 
 impl State {
+    fn record_poll(
+        &mut self,
+        record: &Record,
+        started: Instant,
+        result: Option<Device>,
+        denied: bool,
+    ) {
+        if !self.records.contains(record) {
+            return;
+        }
+        // A passive input may still have arrived after a refused snapshot.
+        let device = result.unwrap_or_else(|| {
+            if denied {
+                record
+                    .profile
+                    .deferred_row(&record.id, self.cache.contains_key(&record.id))
+            } else {
+                record.offline()
+            }
+        });
+        self.cache.insert(record.id.clone(), (started, device));
+    }
+
     fn lookup(&self, id: &str) -> Result<&Record> {
         self.records
             .iter()
@@ -835,7 +910,7 @@ impl State {
 fn personal_policy(r: &Record) -> Value {
     let (vid, pid) = r.profile.ids();
     json!({"rule":format!("custom:{}",r.id),"product":format!("{vid:04X}:{pid:04X}"),
-        "intervalSec":r.profile.interval_sec,"enabled":r.enabled,"powerPolicy":r.profile.power_policy.unwrap_or_default()})
+        "intervalSec":r.profile.interval_sec,"enabled":r.enabled,"powerPolicy":r.profile.power_policy.unwrap_or_default().assistant_view()})
 }
 pub(crate) fn personal_policies() -> Result<Value> {
     Ok(Value::Array(
@@ -852,7 +927,11 @@ pub(crate) fn personal_policy_preview(
     result["current"] = personal_policy(r);
     if let Some(policy) = policy {
         let mut next = r.profile.clone();
-        next.power_policy = Some(serde_json::from_value(policy).map_err(|e| e.to_string())?);
+        next.power_policy = Some(
+            next.power_policy
+                .unwrap_or_default()
+                .preview_patch(policy)?,
+        );
         let exported = portable_profile(&json!({"profile":next}))?;
         result["identical"] = json!(next == r.profile);
         result["filename"] = exported["filename"].clone();
@@ -1111,6 +1190,9 @@ impl Descriptor {
         }
         let mut r = vec![0; usize::from(len)];
         r[0] = report_id;
+        if !crate::hid::traffic::io(false) {
+            return unavailable();
+        }
         transaction::snapshot_request(input);
         // SAFETY: the report ID and byte length match capabilities from this
         // very handle. Neither of these Win32 calls sends an output payload.
@@ -1292,6 +1374,9 @@ pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration 
 pub(super) struct PollOverride(Profile);
 
 impl PollOverride {
+    pub(super) fn policy(&self) -> PowerPolicy {
+        self.0.power_policy.unwrap_or_default()
+    }
     pub(super) fn request(&self) -> Option<&[u8]> {
         Some(&self.0.layout().query.as_ref()?.bytes)
     }
@@ -1429,15 +1514,24 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
         let _ = bounded(move |api| {
+            // The 1.75s batch must still fit a complete 1.4s query plan
+            // plus handle setup. Passive reads share this worker too.
+            super::traffic::inventory(deadline, Duration::from_millis(1500));
             for (_, r) in due {
                 if Instant::now() >= deadline {
                     break;
                 }
-                let d = transaction::measured(&r.id, || read_one(api, &r, deadline, true))
-                    .unwrap_or_else(|_| r.offline());
+                let _scope = crate::hid::traffic::known(
+                    r.profile.ids(),
+                    &format!("custom:{}", r.id),
+                    r.profile.power_policy.unwrap_or_default(),
+                );
+                let result =
+                    transaction::measured(&r.id, || read_one(api, &r, deadline, true)).ok();
+                let denied = crate::hid::traffic::denied();
                 with_state(|s| {
-                    if s.records.contains(&r) && Instant::now() < deadline {
-                        s.cache.insert(r.id, (started, d));
+                    if Instant::now() < deadline || (denied && result.is_none()) {
+                        s.record_poll(&r, started, result, denied);
                     }
                     Ok(())
                 })?;
@@ -1455,11 +1549,9 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
             .map(|r| {
                 let (vid, pid) = r.profile.ids();
                 if !super::ignored(vid, pid)
-                    && let Some((t, d)) = s.cache.get(&r.id)
-                    && started.saturating_duration_since(*t) < r.profile.cadence(&r.id, plan)
+                    && let Some(entry) = s.cache.get(&r.id)
+                    && let Some(row) = r.profile.cached_row(&r.id, entry, started, plan)
                 {
-                    let mut row = d.clone();
-                    row.replayed = *t != started;
                     return row;
                 }
                 r.offline()
@@ -1577,6 +1669,61 @@ mod tests {
     }
 
     #[test]
+    fn denied_personal_query_keeps_the_last_sample_until_a_report_or_failure() {
+        use crate::monitor::{Feed, Monitor};
+        let record = Record {
+            id: "deadbeef00000101".into(),
+            enabled: true,
+            profile: sample(),
+        };
+        let mut state = State::default();
+        state.records.push(record.clone());
+        let mut monitor = Monitor::default();
+        let plan = QueryPlan::default();
+        let at = Instant::now();
+        let stamp = 1_760_000_000;
+        let row = |state: &State, time| {
+            record
+                .profile
+                .cached_row(&record.id, &state.cache[&record.id], time, &plan)
+                .unwrap()
+        };
+        state.record_poll(&record, at, None, true);
+        let cold = row(&state, at);
+        assert!(!cold.connected && !cold.replayed && !cold.name.is_empty());
+        let key = cold.key.clone();
+        let mut reading = cold;
+        reading.connected = true;
+        reading.percent = 62;
+        monitor.receive(Feed::Custom, vec![reading.clone()], stamp);
+        let policy = PowerPolicy {
+            interaction: crate::energy::Interaction::Passive,
+            ..Default::default()
+        };
+        {
+            let _scope = crate::hid::traffic::known(record.profile.ids(), &key, policy);
+            assert!(!crate::hid::traffic::io(true));
+            state.record_poll(&record, at, None, crate::hid::traffic::denied());
+        }
+        let delayed = row(&state, at);
+        assert!(delayed.replayed && delayed.name.is_empty() && !delayed.live());
+        monitor.receive(Feed::Custom, vec![delayed], stamp + 1);
+        let later = at + Duration::from_secs(3601);
+        monitor.receive(Feed::Custom, vec![row(&state, later)], stamp + 3601);
+        assert_eq!(monitor.devices[0].cached_at, Some(stamp));
+        assert!(!monitor.devices[0].live());
+        reading.percent = 59;
+        state.record_poll(&record, later, Some(reading), true);
+        monitor.receive(Feed::Custom, vec![row(&state, later)], stamp + 3602);
+        assert!(monitor.devices[0].live());
+        assert_eq!(monitor.devices[0].percent, 59);
+        state.record_poll(&record, later, None, false);
+        let failed = row(&state, later);
+        assert!(!failed.connected && !failed.replayed);
+        crate::hid::traffic::forget(Some(&key));
+    }
+
+    #[test]
     fn only_active_profiles_are_spaced_out_and_longer_user_settings_win() {
         let plan = QueryPlan::resting(&["custom:charging"]);
         let mut p = sample();
@@ -1666,6 +1813,14 @@ mod tests {
             ("powerPolicy", json!({"mode":"fixed","idleIntervalSec":2})),
             (
                 "powerPolicy",
+                json!({"mode":"fixed","idleIntervalSec":76,"interaction":"rapid"}),
+            ),
+            (
+                "powerPolicy",
+                json!({"mode":"fixed","idleIntervalSec":76,"maxDeferralMs":3001}),
+            ),
+            (
+                "powerPolicy",
                 json!({"mode":"adaptive","idleIntervalSec":121}),
             ),
             ("icon", json!("unknown")),
@@ -1674,7 +1829,7 @@ mod tests {
             bad[key] = invalid;
             assert!(state.replace("personalize", &bad).is_err());
         }
-        data["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":76});
+        data["powerPolicy"] = json!({"mode":"fixed","idleIntervalSec":76,"interaction":"passive","maxDeferralMs":850,"backoffSec":0});
         data["source"] = json!({"query":{"bytes":[255,1]}});
         let rows = state.apply("personalize", &data, |_| Ok(())).unwrap();
         assert_eq!(rows[0]["id"], id);

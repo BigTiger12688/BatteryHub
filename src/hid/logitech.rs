@@ -4,6 +4,7 @@ use super::{
     Device, DeviceInfo, HidApi, HidDevice, engine, lengths, opaque, product,
     vendor::{Radio, text},
 };
+use crate::hid::traffic::MonitorIo as _;
 use hidapi::BusType;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -343,7 +344,7 @@ impl Session<'_> {
             .iter()
             .find(|(e, _)| !e.exclude.contains(&feature))?;
         let req = self.policy.encode(endpoint, slot, feature, op, params)?;
-        target.write(&req).ok()?;
+        target.monitor_write(&req).ok()?;
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         // A short collection can relay a reply from a longer collection.
         let longest = usize::from(self.policy.endpoints.iter().map(|e| e.length).max()?);
@@ -542,12 +543,14 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 .to_ascii_lowercase()
                 .contains(&p.receiver_name);
         let mut direct_ping = if !receiver && !bt {
+            let _batch = super::traffic::begin(info, p.direct, None, Some(&id));
             session.ping(p.direct)
         } else {
             None
         };
         let mut retry = p.retry_ping;
         for &slot in p.slots(bt, receiver, direct_ping.as_ref()) {
+            let _batch = super::traffic::begin(info, slot, None, Some(&id));
             if select(info)
                 .as_ref()
                 .is_none_or(|(current, _)| *current != id)

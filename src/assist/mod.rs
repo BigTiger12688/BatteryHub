@@ -680,15 +680,15 @@ fn client_prompt(locale: &str, exe: &str, token: &str) -> String {
     let command = open_command(exe, token);
     if crate::localize::is_traditional(locale) {
         format!(
-            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，每次呼叫都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，檢查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析廠商通訊的主要工具。若有 live.usb，由你決定何時使用 usbCapture，可用 selectReports 切換同一裝置的報告，單輪 start 或持續 watch，status 查看，stop 結束並保留資料。無需使用者手動擷取。live.canCapture 時可用 capture 直接讀取。可不限次數重試，空結果無需重新授權。結合獨立狀態變化分析各部件的電量和狀態，依序 validate、replay、propose、test。若 live.canTestQueries 為 true，可自行試讀有擷取依據的 query，核對 hardwareRead 與 audit。可用 exportProfile 匯出候選設定。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼僅限本機，暫停、撤銷、結束或退出後失效。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
+            "請用 BatteryHub 驗證已授權裝置各部件的電量和運作狀態。若已連線 BatteryHub MCP，先呼叫 inspect，裝置工具都帶 task={token}。否則在本機 PowerShell 執行下列指令。\n{command}\n請依 inspect.guide 或 device.guide 操作，檢查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析廠商通訊的主要工具。若有 live.usb，由你決定何時使用 usbCapture，可用 selectReports 切換同一裝置的報告，單輪 start 或持續 watch，status 查看，stop 結束並保留資料。無需使用者手動擷取。live.canCapture 時可用 capture 直接讀取。可不限次數重試，空結果無需重新授權。結合獨立狀態變化分析各部件的電量和狀態，依序 validate、replay、propose、test。若 live.canTestQueries 為 true，可自行試讀有擷取依據的 query，核對 hardwareRead 與 audit。可用 exportProfile 匯出候選設定，保留既有 powerPolicy。若需診斷監測干擾，另用 monitorPolicy（task=local:system，diagnostics=true）查看通訊統計，勿反覆試讀。命令列後續將 open 換成工具名稱，有參數時加 --stdin 並輸入單行 UTF-8 JSON。工作碼僅限本機，暫停、撤銷、結束或退出後失效。請用繁體中文說明實測結果或缺少的依據，由我確認啟用。"
         )
     } else if crate::localize::is_chinese(locale) {
         format!(
-            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，每次调用都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，检查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析厂商通信的主要工具。若有 live.usb，由你决定何时使用 usbCapture，可用 selectReports 切换同一设备的报告，单轮 start 或持续 watch，status 查看，stop 结束并保留数据。无需用户手动抓包。live.canCapture 时可用 capture 直接读取。可不限次数重试，空结果无需重新授权。结合独立状态变化分析各部件的电量和状态，依次 validate、replay、propose、test。若 live.canTestQueries 为 true，可自行试读有抓包依据的 query，核对 hardwareRead 和 audit。可用 exportProfile 导出候选配置。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码仅限本机，暂停、撤销、结束或退出后失效。请用中文说明实测结果或缺少的依据，由我确认启用。"
+            "请用 BatteryHub 验证已授权设备各部件的电量和工作状态。若已连接 BatteryHub MCP，先调用 inspect，设备工具都带 task={token}。否则在本机 PowerShell 执行下列命令。\n{command}\n请按 inspect.guide 或 device.guide 操作，检查 notes、candidate、evidence、tested 和 inspect.live。USBPcap 是分析厂商通信的主要工具。若有 live.usb，由你决定何时使用 usbCapture，可用 selectReports 切换同一设备的报告，单轮 start 或持续 watch，status 查看，stop 结束并保留数据。无需用户手动抓包。live.canCapture 时可用 capture 直接读取。可不限次数重试，空结果无需重新授权。结合独立状态变化分析各部件的电量和状态，依次 validate、replay、propose、test。若 live.canTestQueries 为 true，可自行试读有抓包依据的 query，核对 hardwareRead 和 audit。可用 exportProfile 导出候选配置，保留已有 powerPolicy。如需诊断监测干扰，另用 monitorPolicy（task=local:system，diagnostics=true）查看通信统计，避免反复试读。命令行后续将 open 换成工具名，有参数时加 --stdin 并输入单行 UTF-8 JSON。任务码仅限本机，暂停、撤销、结束或退出后失效。请用中文说明实测结果或缺少的依据，由我确认启用。"
         )
     } else {
         format!(
-            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence, tested and inspect.live. USBPcap is the primary source for vendor exchanges. With live.usb, decide when to use usbCapture yourself. Use selectReports to change reports on this device. Use start for one window or watch for repeated windows, status for progress and stop to keep results. Do not ask me to capture manually. Use capture for direct reads with live.canCapture. Retry empty reads without reauthorization. Compare independent changes per part, then validate, replay, propose and test. With live.canTestQueries test a corroborated query yourself. Check hardwareRead and audit. Use exportProfile to export the candidate. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. This local grant ends on pause, revocation, completion or exit. Repeat captures as needed. There is no cumulative quota. Report measured results or missing evidence. Leave activation to me."
+            "Help me verify battery readings and operating status for each authorized part in BatteryHub. If BatteryHub MCP is connected, call inspect first and include task={token} on every device tool call. Otherwise run this local PowerShell command.\n{command}\nFollow inspect.guide or device.guide. Check notes, candidate, evidence, tested and inspect.live. USBPcap is the primary source for vendor exchanges. With live.usb, decide when to use usbCapture yourself. Use selectReports to change reports on this device. Use start for one window or watch for repeated windows, status for progress and stop to keep results. Do not ask me to capture manually. Use capture for direct reads with live.canCapture. Retry empty reads without reauthorization. Compare independent changes per part, then validate, replay, propose and test. With live.canTestQueries test a corroborated query yourself. Check hardwareRead and audit. Use exportProfile to export the candidate and preserve its powerPolicy. For monitoring interference, check monitorPolicy separately with task=local:system and diagnostics=true. Avoid repeated probes. For CLI calls replace open with the tool name and add --stdin for one UTF-8 JSON line of arguments. This local grant ends on pause, revocation, completion or exit. Repeat captures as needed. There is no cumulative quota. Report measured results or missing evidence. Leave activation to me."
         )
     }
 }
@@ -975,6 +975,9 @@ mod matching_tests {
             );
             for term in [
                 "inspect.live",
+                "monitorPolicy",
+                "diagnostics=true",
+                "powerPolicy",
                 "live.canCapture",
                 "live.canTestQueries",
                 "selectReports",
@@ -1021,6 +1024,10 @@ mod matching_tests {
                 "expect.batteries[].status",
                 "usbCapture",
                 "query.bytes",
+                "interaction",
+                "maxDeferralMs",
+                "backoffSec",
+                "lastDurationMs",
                 "source.reports",
                 "reportIndices",
                 "requiresConfirmation",

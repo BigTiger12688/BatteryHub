@@ -74,7 +74,7 @@ function Editor({ profile, onSave, disabled, advanced, close }: Props & {close: 
     new Set(trimmed.map(p => p.toLowerCase())).size !== parts.length
   const invalidInterval = !/^\d{1,4}$/.test(interval) || +interval < 3 || +interval > 3600
   const invalidName = !name.trim() || Array.from(name.trim()).length > 64
-  const dirty = powerPolicy?.mode !== profile.powerPolicy?.mode || powerPolicy?.idleIntervalSec !== profile.powerPolicy?.idleIntervalSec ||
+  const dirty = JSON.stringify(powerPolicy) !== JSON.stringify(profile.powerPolicy) ||
     JSON.stringify(calibration)!==JSON.stringify(profile.calibration) || name !== profile.name || icon !== profile.icon || +interval !== profile.intervalSec ||
     parts.some((p,i) => p !== profile.source.batteries?.[i].name)
   async function save() {

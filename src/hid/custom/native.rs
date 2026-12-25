@@ -152,7 +152,7 @@ pub(crate) fn policy_info(id: &str) -> Result<Value> {
     summary(|(_, rows, index)| {
         let row = &rows[*index.get(id).ok_or("Unknown library rule")?];
         Ok(
-            json!({"rule":id, "deleted":row["deleted"]==true, "powerPolicy":power_policy(id).unwrap_or_default()}),
+            json!({"rule":id, "deleted":row["deleted"]==true, "powerPolicy":power_policy(id).unwrap_or_default().assistant_view()}),
         )
     })
 }

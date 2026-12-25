@@ -15,12 +15,81 @@ pub enum Mode {
     Normal,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Interaction {
+    #[default]
+    Normal,
+    Gentle,
+    Passive,
+}
+
+// Keep existing profile exports and revision checks stable when new options
+// are left at their defaults.
+fn regular(value: &Interaction) -> bool {
+    *value == Interaction::Normal
+}
+fn default_deferral() -> u32 {
+    1200
+}
+fn default_backoff() -> u32 {
+    15
+}
+fn standard_deferral(value: &u32) -> bool {
+    *value == default_deferral()
+}
+fn standard_backoff(value: &u32) -> bool {
+    *value == default_backoff()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PowerPolicy {
+    #[serde(deserialize_with = "policy_option")]
     pub mode: Mode,
     #[serde(deserialize_with = "idle_interval")]
     pub idle_interval_sec: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "regular",
+        deserialize_with = "policy_option"
+    )]
+    pub interaction: Interaction,
+    #[serde(
+        default = "default_deferral",
+        skip_serializing_if = "standard_deferral",
+        deserialize_with = "max_deferral"
+    )]
+    pub max_deferral_ms: u32,
+    #[serde(
+        default = "default_backoff",
+        skip_serializing_if = "standard_backoff",
+        deserialize_with = "backoff"
+    )]
+    pub backoff_sec: u32,
+}
+// The public format permits strings only, never externally tagged objects.
+fn policy_option<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<T, D::Error> {
+    use serde::de::IntoDeserializer;
+    T::deserialize(String::deserialize(d)?.into_deserializer())
+}
+fn max_deferral<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if (100..=3000).contains(&v) {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom("maxDeferralMs must be 100..3000"))
+    }
+}
+fn backoff<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    let v = u32::deserialize(d)?;
+    if v <= 120 {
+        Ok(v)
+    } else {
+        Err(serde::de::Error::custom("backoffSec must be 0..120"))
+    }
 }
 fn idle_interval<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
     let v = u32::deserialize(d)?;
@@ -35,6 +104,9 @@ impl Default for PowerPolicy {
         Self {
             mode: Mode::Adaptive,
             idle_interval_sec: 30,
+            interaction: Interaction::Normal,
+            max_deferral_ms: default_deferral(),
+            backoff_sec: default_backoff(),
         }
     }
 }
@@ -82,6 +154,8 @@ struct Meter {
     bins: BTreeMap<i64, [u32; 6]>,
     days: BTreeMap<i64, Day>,
     query: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<crate::hid::traffic::Diagnostic>,
     interval: Option<u64>,
     conserving: bool,
     supplement: Option<(u16, bool)>,
@@ -281,6 +355,7 @@ impl Meter {
             "active":totals[0],"failed":totals[1],"passive":totals[2],
             "cached":totals[3],"skipped":totals[4],"wakeRisk":totals[5],
             "lastQuery":self.query,
+            "transport":self.transport,
             "intervalSec":self.interval.filter(|_|totals[0]>0),
             "supplementalMs":self.supplement.map(|v|v.0),
             "supplementalPaused":self.supplement.is_some_and(|v|v.1),
@@ -382,6 +457,7 @@ pub(crate) fn supplement(key: &str, state: Option<(u16, bool)>) {
     }
 }
 pub fn cadence(key: &str, base: Duration, effective: Duration) {
+    crate::hid::traffic::cadence(key, effective);
     let mut b = book();
     if let Some(m) = b.entry(key) {
         m.interval = Some(effective.as_secs());
@@ -392,7 +468,11 @@ pub fn cadence(key: &str, base: Duration, effective: Duration) {
     }
 }
 pub fn report(key: &str) -> Option<Value> {
-    book().meters.get(key)?.report(now())
+    let mut summary = book().meters.get(key)?.report(now())?;
+    if let Some(v) = crate::hid::traffic::snapshot(key) {
+        summary["transport"] = json!(v);
+    }
+    Some(summary)
 }
 fn read(dir: &Path) -> BTreeMap<String, Meter> {
     let file = dir.join(FILE);
@@ -420,6 +500,7 @@ pub fn start(record: bool) {
     if record {
         b.meters = read(&crate::monitor::data_dir());
         for m in b.meters.values_mut() {
+            m.transport = None;
             m.conserving = false;
             m.supplement = None;
             m.interval = None;
@@ -471,7 +552,12 @@ pub(crate) fn persist(dir: &Path, record: bool, force: bool) -> std::io::Result<
         });
         b.dirty = false;
         b.saved = t;
-        b.meters.clone()
+        let mut entries = b.meters.clone();
+        drop(b);
+        for (k, m) in &mut entries {
+            m.transport = crate::hid::traffic::snapshot(k);
+        }
+        entries
     };
     let result = crate::monitor::save(&dir.join(FILE), &data);
     if result.is_err() {
@@ -485,6 +571,7 @@ pub fn all() -> Value {
     let t = now();
     let b = book();
     let from_disk;
+    let running = b.started;
     let entries = if b.started {
         &b.meters
     } else {
@@ -496,6 +583,9 @@ pub fn all() -> Value {
         .iter()
         .filter_map(|(k, m)| {
             let mut item = m.report(t)?;
+            if running {
+                item["transport"] = json!(crate::hid::traffic::snapshot(k));
+            }
             use sha2::{Digest, Sha256};
             item["device"] = json!(format!("{:x}", Sha256::digest(k.as_bytes()))[..16].to_owned());
             Some(item)
@@ -551,7 +641,8 @@ mod tests {
                 t + 3650,
                 PowerPolicy {
                     mode: Mode::Fixed,
-                    idle_interval_sec: 48
+                    idle_interval_sec: 48,
+                    ..policy
                 }
             ),
             48

@@ -123,9 +123,11 @@ impl Port<'_> {
     }
     fn scan(&mut self, flow: &Flow, info: &DeviceInfo, mut send: impl FnMut(Device)) {
         let first = &flow.steps[self.bus.scan_step];
+        let scan_session = crate::hid::traffic::directory(info);
         let slots = self
             .get(first, &first.request, self.bus.base)
             .filter(|v| first.accepts(v));
+        drop(scan_session);
         let mut found = false;
         let pid = info.product_id();
         let bus = self.bus;
@@ -136,6 +138,7 @@ impl Port<'_> {
             if found && target == bus.base {
                 break;
             }
+            let _batch = crate::hid::traffic::begin(info, target, None, None);
             let mut child = 0;
             let Some(mut d) = flow.execute(|s, q, attempt, accept| {
                 let is = |n: usize| std::ptr::eq(s, &flow.steps[n]);

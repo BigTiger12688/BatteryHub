@@ -127,7 +127,7 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
     let runtime = Apartment::new();
     let mut receivers = bluetooth::Receivers::default();
     let mut bluetooth = bluetooth::enumerate(&mut receivers);
-    let mut devices = generic::scan(&mut bluetooth);
+    let mut devices = generic::scan(&mut bluetooth, !diagnostic);
     let mut out = String::new();
     if diagnostic {
         if let Some(list) = pnp::Devices::present(None) {
