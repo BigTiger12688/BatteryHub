@@ -1,9 +1,9 @@
 {
   "changes": {
-    "zh": "支持监听耳机电量变化，近期收到有效通知时减少主动查询。",
-    "en": "Listen for earbud battery changes and reduce queries while valid notifications are fresh."
+    "en": "Added VK M5 Super 2.4 GHz · 374A:A337 · #14",
+    "zh": "新增 VK M5 Super 2.4 GHz · 374A:A337 · #14"
   },
   "schema": 1,
-  "updated": "2026-12-24",
-  "version": 8
+  "updated": "2026-12-25",
+  "version": 9
 }

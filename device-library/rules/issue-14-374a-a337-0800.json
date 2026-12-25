@@ -1,0 +1,55 @@
+{
+  "id": "issue-14-374a-a337-0800",
+  "profile": {
+    "intervalSec": 600,
+    "kind": "mouse",
+    "name": "VK M5 Super 2.4 GHz",
+    "source": {
+      "batteries": [
+        {
+          "encoding": "u8",
+          "inverted": false,
+          "mask": "FF",
+          "max": 100,
+          "min": 0,
+          "name": "Mouse",
+          "offset": 3,
+          "status": {
+            "mask": "FF",
+            "offset": 5,
+            "states": [
+              {
+                "label": "normal",
+                "raw": 0
+              },
+              {
+                "label": "offline",
+                "raw": 1
+              }
+            ]
+          }
+        }
+      ],
+      "connection": "2.4g",
+      "length": 65,
+      "pid": "A337",
+      "prefix": "00 00",
+      "query": {
+        "bytes": "00 F7 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "timeoutMs": 1000,
+        "type": "feature"
+      },
+      "reportId": "00",
+      "type": "feature",
+      "usage": "0002",
+      "usagePage": "FFFF",
+      "vid": "374A"
+    }
+  },
+  "release": 2048,
+  "review": {
+    "fingerprint": "20bdec18b02a239412d15f725b8612f9d70e7b8b4feb0dc59b16a691e056aa7f",
+    "issue": 14,
+    "samples": 3
+  }
+}
