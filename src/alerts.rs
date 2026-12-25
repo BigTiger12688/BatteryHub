@@ -127,10 +127,12 @@ impl Severity {
 
 #[derive(Default)]
 struct State {
-    previous: Option<i32>,
+    // A sorting weight for a state or bar gauge cannot establish a
+    // percentage crossing, but is valid presence for a hardware full bit.
+    previous: Option<(i32, bool)>,
     severity: Severity,
     full_at: Option<i32>,
-    limit: bool,
+    notified_limit: Option<i32>,
 }
 
 #[derive(Default)]
@@ -252,8 +254,8 @@ impl State {
         if !low_enabled {
             self.severity = Severity::Normal;
         }
-        if !limit_enabled {
-            self.limit = false;
+        if !limit_enabled || self.notified_limit != Some(charge_limit) {
+            self.notified_limit = None;
         }
 
         let level = device.percent;
@@ -262,7 +264,7 @@ impl State {
             self.previous = None;
             return None;
         }
-        let previous = self.previous.replace(level);
+        let previous = self.previous.replace((level, device.level.is_empty()));
         if hidden {
             return None;
         }
@@ -287,13 +289,13 @@ impl State {
             }
             if limit_enabled {
                 if level < charge_limit - 5 {
-                    self.limit = false;
+                    self.notified_limit = None;
                 }
-                if !self.limit
+                if self.notified_limit.is_none()
                     && level >= charge_limit
-                    && previous.is_some_and(|p| p < charge_limit)
+                    && previous.is_some_and(|(p, exact)| exact && p < charge_limit)
                 {
-                    self.limit = true;
+                    self.notified_limit = Some(charge_limit);
                     return Some(Alert::ChargeLimit);
                 }
             }
@@ -301,7 +303,7 @@ impl State {
         }
 
         self.full_at = None;
-        self.limit = false;
+        self.notified_limit = None;
         let severity = Severity::measured(&device.level, level, levels, device.low_signal);
         if !low_enabled
             || (severity == Severity::Normal
@@ -665,6 +667,26 @@ mod tests {
         assert!(!fully_charged(&d));
     }
 
+    #[test]
+    fn a_changed_charge_target_has_its_own_latch_and_requires_numeric_evidence() {
+        let mut alerts = Alerts::default();
+        let mut poll = |p, scale: &str, limit| {
+            let mut d = reading(p, true);
+            d.level = scale.into();
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, limit, false)
+        };
+        for scale in ["2/4", "Medium", "~50%"] {
+            assert_eq!(poll(50, scale, 80), None);
+            assert_eq!(poll(81, "", 80), None);
+        }
+        assert_eq!(poll(78, "", 80), None);
+        assert_eq!(poll(80, "", 80), Some(Alert::ChargeLimit));
+        assert_eq!(poll(81, "", 82), None);
+        assert_eq!(poll(82, "", 82), Some(Alert::ChargeLimit));
+        assert_eq!(poll(81, "", 82), None);
+        assert_eq!(poll(83, "", 82), None);
+        assert_eq!(poll(84, "", 70), None);
+    }
     #[test]
     fn charge_crossings_require_a_previous_value() {
         let mut alerts = Alerts::default();
