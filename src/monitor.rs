@@ -2439,6 +2439,9 @@ mod tests {
         m.settings.edit("lark:a2:a").hidden = true;
         assert_eq!(m.minimum(), None);
         m.receive(Feed::Custom, vec![row("custom:z", 0)], now + 14);
+        assert_eq!(m.minimum(), None);
+        assert!(m.pending_gauge("custom:z"));
+        m.receive(Feed::Custom, vec![row("custom:z", 0)], now + 15);
         assert_eq!(m.minimum(), Some(0));
     }
 

@@ -847,3 +847,29 @@ fn delayed_inventory_cannot_reanimate_a_stale_or_forgotten_unit() {
         }
     }
 }
+
+#[test]
+fn first_zero_on_unstamped_profiles_requires_a_distinct_read() {
+    for key in ["custom:no-meta", "lark:a2:sample", "sim:library"] {
+        let feed = Feed::of(key);
+        for confirmed in [false, true] {
+            let mut m = Monitor::default();
+            let d = Device {
+                key: key.into(),
+                library_id: Some("fixture".into()),
+                percent: 0,
+                low_signal: confirmed,
+                ..Default::default()
+            };
+            let alerts = m.receive(feed, vec![d.clone()], START);
+            assert_eq!(alerts.len(), usize::from(confirmed));
+            assert_eq!(m.minimum(), confirmed.then_some(0));
+            assert_eq!(m.history.last_sample(key).is_some(), confirmed);
+            assert!(m.receive(feed, vec![d.clone()], START).is_empty());
+            assert_eq!(m.minimum(), confirmed.then_some(0));
+            let alerts = m.receive(feed, vec![d], START + 1);
+            assert_eq!(alerts.len(), usize::from(!confirmed));
+            assert_eq!(m.minimum(), Some(0));
+        }
+    }
+}

@@ -80,6 +80,8 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
             && (old.is_some()
                 || d.usb_id.is_some()
                 || d.input_id.is_some()
+                || d.library_id.is_some()
+                || super::Feed::of(&d.key) != super::Feed::Standard
                 || d.reception.is_some())
             && hold(None, live.map(|o| o.percent))
         {
