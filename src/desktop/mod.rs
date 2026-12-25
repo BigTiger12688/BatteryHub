@@ -85,6 +85,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             app.exit(0);
         }
         "refresh" => {
+            batteryhub::hid::invalidate_inventory();
             batteryhub::hid::traffic::manual_refresh();
             state.manual.fetch_add(1, Ordering::Relaxed);
             let _ = app.emit("changed", ());
@@ -158,6 +159,7 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut wake_check = false;
         let mut revision = 0;
         let mut manual = 0;
+        let mut hardware = batteryhub::hid::hotplug_revision();
         let mut receivers = batteryhub::hid::ReceiverSchedule::default();
         let mut wake = batteryhub::idle::WakeScan::default();
         let mut watch_input = false;
@@ -202,7 +204,10 @@ fn poller(app: AppHandle, feed: Feed) {
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
             let requested = rt.manual.load(Ordering::Relaxed);
-            let force = requested != manual;
+            let attached = batteryhub::hid::hotplug_revision();
+            // Reconsider offline rules immediately on hotplug, but do not
+            // grant manual-refresh priority to an automatic background scan.
+            let force = requested != manual || hardware != attached;
             // Consume coalesced device events even when a refresh or a timer
             // already requires a scan. A short circuit here runs it twice.
             let device_changed = feed == Feed::Standard && batteryhub::hid::take_change();
@@ -223,6 +228,7 @@ fn poller(app: AppHandle, feed: Feed) {
                 continue;
             }
             manual = requested;
+            hardware = attached;
             let reconfigured = tick != revision;
             revision = tick;
             let start = Instant::now();

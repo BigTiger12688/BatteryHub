@@ -4,6 +4,8 @@
 mod autodetect;
 mod boards;
 pub mod custom;
+pub(crate) mod discovery;
+pub use discovery::{device_broadcast, hotplug_revision, invalidate_inventory, watch_inventory};
 mod endpoints;
 mod engine;
 mod events;
@@ -185,7 +187,7 @@ fn product(info: &DeviceInfo, fallback: &str) -> String {
 }
 
 fn lengths(info: &DeviceInfo) -> Option<(u16, u16, u16)> {
-    crate::windows_devices::hid_lengths(info.path().to_str().ok()?)
+    discovery::lengths(info)
 }
 
 // Same non-secret FNV-1a identifier format as the generic Windows reader.
@@ -253,7 +255,7 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
 }
 
 fn poll(tx: mpsc::Sender<Device>) {
-    let Ok(api) = HidApi::new() else { return };
+    let Ok(api) = discovery::api() else { return };
     let excluded = safety::inventory(&api);
     events::sync_receivers(&api);
     power::sync(&api);

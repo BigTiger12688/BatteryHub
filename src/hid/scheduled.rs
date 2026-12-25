@@ -1,6 +1,6 @@
 //! Scheduled HID reads with configurable collection, validation and part layout.
 use super::{
-    Device, HidApi, ignored, lengths, opaque,
+    Device, ignored, lengths, opaque,
     profile_policy::{SHARED, SharedInput},
     query,
 };
@@ -137,7 +137,7 @@ impl ReceiverSchedule {
     pub fn poll(&mut self, plan: &QueryPlan, force: bool) -> Vec<Device> {
         let start = Instant::now();
         let mut present = BTreeSet::new();
-        let Ok(api) = HidApi::new() else {
+        let Ok(api) = super::discovery::api() else {
             return vec![];
         };
         let mut out = vec![];

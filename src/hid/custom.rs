@@ -1438,6 +1438,14 @@ fn bounded_for<T: Send + 'static>(
     timeout: Duration,
     f: impl FnOnce(&HidApi) -> Result<T> + Send + 'static,
 ) -> Result<T> {
+    run_bounded(timeout, || HidApi::new().map(std::sync::Arc::new), f)
+}
+
+fn run_bounded<T: Send + 'static>(
+    timeout: Duration,
+    discover: fn() -> hidapi::HidResult<std::sync::Arc<HidApi>>,
+    f: impl FnOnce(&HidApi) -> Result<T> + Send + 'static,
+) -> Result<T> {
     static BUSY: AtomicBool = AtomicBool::new(false);
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("正在读取设备，请稍后重试".into());
@@ -1453,7 +1461,7 @@ fn bounded_for<T: Send + 'static>(
     std::thread::Builder::new()
         .name("custom-hid".into())
         .spawn(move || {
-            let result = HidApi::new()
+            let result = discover()
                 .map_err(|_| "无法枚举 HID 设备".to_string())
                 .and_then(|api| f(&api));
             drop(guard);
@@ -1513,34 +1521,38 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
         due.sort_by_key(|v| v.0);
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
-        let _ = bounded(move |api| {
-            // The 1.75s batch must still fit a complete 1.4s query plan
-            // plus handle setup. Passive reads share this worker too.
-            super::traffic::inventory(deadline, Duration::from_millis(1500));
-            for (_, r) in due {
-                if Instant::now() >= deadline {
-                    break;
-                }
-                let _scope = crate::hid::traffic::known(
-                    r.profile.ids(),
-                    &format!("custom:{}", r.id),
-                    r.profile.power_policy.unwrap_or_default(),
-                );
-                let result =
-                    transaction::measured(&r.id, || read_one(api, &r, deadline, true)).ok();
-                let denied = crate::hid::traffic::denied();
-                with_state(|s| {
-                    if Instant::now() < deadline || (denied && result.is_none()) {
-                        s.record_poll(&r, started, result, denied);
+        let _ = run_bounded(
+            Duration::from_millis(1800),
+            super::discovery::api,
+            move |api| {
+                // The 1.75s batch must still fit a complete 1.4s query plan
+                // plus handle setup. Passive reads share this worker too.
+                super::traffic::inventory(deadline, Duration::from_millis(1500));
+                for (_, r) in due {
+                    if Instant::now() >= deadline {
+                        break;
                     }
-                    Ok(())
-                })?;
-            }
-            if !official.is_empty() {
-                catalog::poll(api, &official, started, deadline, &worker_plan, force);
-            }
-            Ok(())
-        });
+                    let _scope = crate::hid::traffic::known(
+                        r.profile.ids(),
+                        &format!("custom:{}", r.id),
+                        r.profile.power_policy.unwrap_or_default(),
+                    );
+                    let result =
+                        transaction::measured(&r.id, || read_one(api, &r, deadline, true)).ok();
+                    let denied = crate::hid::traffic::denied();
+                    with_state(|s| {
+                        if Instant::now() < deadline || (denied && result.is_none()) {
+                            s.record_poll(&r, started, result, denied);
+                        }
+                        Ok(())
+                    })?;
+                }
+                if !official.is_empty() {
+                    catalog::poll(api, &official, started, deadline, &worker_plan, force);
+                }
+                Ok(())
+            },
+        );
     }
     let mut rows: Vec<Device> = with_state(|s| {
         Ok(s.records

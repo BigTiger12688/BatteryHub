@@ -18,6 +18,7 @@ pub(super) use autostart::{refresh_startup, set_startup, startup_status};
 const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const REFRESH: u32 = WM_APP + 5;
+const DEVICES_CHANGED: u32 = WM_APP + 6;
 /// Keep the whole window, including the drag and resize areas, in one
 /// native clipping region. Older Windows versions ignore these DWM hints.
 pub(super) fn style_frame(window: &tauri::WebviewWindow) {
@@ -375,11 +376,16 @@ pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
 
 /// Window activation, --quit and device arrival work even with the UI hidden.
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize {
+        batteryhub::hid::invalidate_inventory();
+        batteryhub::hid::device_broadcast();
+        return 1;
+    }
     // SendMessage bypasses GetMessage. Queue the installer's synchronous exit
     // request and hardware changes for the same controller as --quit.
     if msg == EXIT || msg == WM_DEVICECHANGE {
         unsafe {
-            PostMessageW(hwnd, if msg == EXIT { EXIT } else { REFRESH }, 0, 0);
+            PostMessageW(hwnd, if msg == EXIT { EXIT } else { DEVICES_CHANGED }, 0, 0);
         }
         return 1;
     }
@@ -563,6 +569,7 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
             }
         }
         let mut sources = batteryhub::activity::Sources::default();
+        let _inventory = (!demo).then(batteryhub::hid::watch_inventory);
         if !demo {
             register_activity(window);
         }
@@ -581,6 +588,12 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     break;
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
+                DEVICES_CHANGED => {
+                    // Device broadcasts also cover unrelated Windows hardware.
+                    // They must not override backoff or force a fresh HID sweep.
+                    let _ = app.emit("device-arrival", ());
+                    batteryhub::hid::device_broadcast();
+                }
                 REFRESH => {
                     let _ = app.emit("device-arrival", ());
                     tray_action(&app, "refresh");

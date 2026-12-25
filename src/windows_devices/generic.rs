@@ -256,9 +256,8 @@ struct Collections {
 }
 
 impl Collections {
-    fn add(&mut self, item: Collection, vid: u16, pid: u16) {
-        let caps = &item.caps;
-        match (caps.UsagePage, caps.Usage) {
+    fn classify(&mut self, usage: (u16, u16)) {
+        match usage {
             (0x0d | 0x84 | 0x85, _) => self.blocked = true,
             (1, 2) => self.mouse = true,
             (1, 4 | 5) => self.gamepad = true,
@@ -266,6 +265,11 @@ impl Collections {
             (0x0b, _) => self.headset = true,
             _ => {}
         }
+    }
+
+    fn add(&mut self, item: Collection, vid: u16, pid: u16) {
+        let caps = &item.caps;
+        self.classify((caps.UsagePage, caps.Usage));
         if caps.NumberFeatureValueCaps != 0 || caps.NumberInputValueCaps != 0 {
             self.candidates.push((item, vid, pid));
         }
@@ -315,6 +319,24 @@ pub(super) fn scan(
         for (path, node) in list.interfaces(GUID_DEVINTERFACE_HID) {
             if ignored_path(&path) {
                 continue;
+            }
+            // Preserve group classification and digitizer exclusions even when
+            // the vendor reader owns the device. No generic GET is allowed for
+            // these collections, so avoid reopening them just to read the caps.
+            if monitor && let Some(((vid, pid), usage)) = crate::hid::discovery::identity(&path) {
+                if crate::hid::ignored(vid, pid) {
+                    continue;
+                }
+                if crate::hid::matched(vid, pid) {
+                    if usage.0 == 0x0d {
+                        digitizers.insert((vid, pid));
+                    }
+                    groups
+                        .entry(node.container(&path))
+                        .or_default()
+                        .classify(usage);
+                    continue;
+                }
             }
             let Some(item) = Collection::new(&path) else {
                 continue;
