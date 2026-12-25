@@ -193,3 +193,21 @@ cargo build --release --locked
 ```
 
 需要安装包时，另装 PowerShell 7 和 NSIS 3，执行 `pwsh -File .\scripts\package.ps1`。[打包脚本](../scripts/package.ps1) 会完成构建、测试和演示 JSON 自检，在 `dist\` 生成便携 ZIP、安装程序和对应的 SHA-256 校验文件。默认不执行 Windows 代码签名。[GitHub Actions](../.github/workflows/build.yml) 使用同一脚本，产物名为 `BatteryHub-Windows-x64`。
+
+## 设备生命周期模拟测试
+
+在 Windows 上从仓库根目录运行 `cargo test --locked --lib lifecycle:: -- --nocapture`。模拟器使用虚拟时间和合成报告，运行实际的监测、调度、个人规则和历史处理逻辑。测试不会向外设发送查询，重启测试使用单独的临时目录。
+
+- 默认运行事件组合、固定缺陷复现、一天的接收器调度，以及 48 组各 96 步的随机序列。
+- 错误信息包含种子、出错步骤和缩减后的事件序列。使用同一提交和种子复现，步数至少要覆盖出错步骤，步骤从 0 开始。
+- 下面的 PowerShell 示例复现种子 584。扩大检查时，设起始种子为 0、组数为 8192、步数为 256，即可顺序运行 2,097,152 个随机事件。
+
+```powershell
+$env:BH_LIFECYCLE_SEED = '584'
+$env:BH_LIFECYCLE_RUNS = '1'
+$env:BH_LIFECYCLE_STEPS = '256'
+cargo test --locked --lib monitor::lifecycle::generated_sequences -- --nocapture
+Remove-Item Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
+```
+
+调度计数表示允许发起查询的次数。实际 USB 传输、无线电耗电和固件响应仍需实机验证。

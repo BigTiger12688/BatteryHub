@@ -1805,6 +1805,9 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
 }
 
 #[cfg(test)]
+mod lifecycle;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");

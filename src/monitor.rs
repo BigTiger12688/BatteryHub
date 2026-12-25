@@ -6,6 +6,8 @@ use super::{
 };
 use chrono::Utc;
 mod initial;
+#[cfg(test)]
+mod lifecycle;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -519,6 +521,10 @@ impl LastReading {
 pub struct Monitor {
     last: BTreeMap<String, LastReading>,
     initial_zeros: BTreeMap<String, initial::Pending>,
+    // Only retain a comparison marker across interruptions, never copy the
+    // entire device on each poll. This also covers unconfirmed initial zeros.
+    interrupted: BTreeMap<String, crate::windows_devices::Reception>,
+    retired_at: BTreeMap<String, i64>,
     pub settings: Settings,
     pub devices: Vec<Device>,
     pub history: History,
@@ -684,6 +690,13 @@ impl Monitor {
             if !row.live() || Feed::of(&row.key) != Feed::Standard {
                 return false;
             }
+            if let Some(cutoff) = self.retired_at.get(&row.key)
+                && let Some(new) = &row.reception
+                && !new.samples.is_empty()
+                && new.samples.iter().all(|s| s.at <= *cutoff)
+            {
+                return false;
+            }
             let Some(old) = self.devices.iter().find(|old| old.key == row.key) else {
                 return row.input_id.is_none()
                     && row.library_id.is_some()
@@ -692,6 +705,17 @@ impl Monitor {
                         .as_ref()
                         .is_some_and(|r| !r.samples.is_empty());
             };
+            if !old.live()
+                && let Some(new) = &row.reception
+                && !initial::confirms_low(row, self.initial_zeros.get(&row.key))
+                && old
+                    .reception
+                    .iter()
+                    .chain(self.interrupted.get(&row.key))
+                    .any(|previous| new.no_new_gauge(&previous.samples))
+            {
+                return false;
+            }
             // Only a full scan may rebind an identity, interface or rule.
             old.input_id == row.input_id
                 && old.usb_id == row.usb_id
@@ -765,23 +789,33 @@ impl Monitor {
                 && old.library_id == d.library_id
                 && old.cached_at.is_none()
                 && let Some(previous) = &old.reception
-                && new.mark_repeats(previous)
-                // A status-only transition can arrive within the same second
-                // as a gauge sample. Keep the gauge marked as repeated for
-                // learning, but still publish the new status and alert flags.
-                && old.charging == d.charging
-                && old.full == d.full
-                && old.full_signal == d.full_signal
-                && old.low_signal == d.low_signal
-                && old.batteries.len() == d.batteries.len()
-                && old.batteries.iter().zip(&d.batteries).all(|(a,b)| {
-                    a.name==b.name && a.charging==b.charging && a.online==b.online &&
-                    a.full==b.full && a.full_signal==b.full_signal && a.low_signal==b.low_signal &&
-                    a.status==b.status && a.muted==b.muted
-                })
+                && old.input_id == d.input_id
+                && old.usb_id == d.usb_id
             {
-                old.reception.clone_from(&d.reception);
-                d.replayed = true;
+                // An older row must not win by default when the newest row
+                // in this same batch was filtered out as an exact replay.
+                if new.entirely_older_than(previous) {
+                    d.replayed = true;
+                } else if new.mark_repeats(previous)
+                    && old.charging == d.charging
+                    && old.full == d.full
+                    && old.full_signal == d.full_signal
+                    && old.low_signal == d.low_signal
+                    && old.batteries.len() == d.batteries.len()
+                    && old.batteries.iter().zip(&d.batteries).all(|(a, b)| {
+                        a.name == b.name
+                            && a.charging == b.charging
+                            && a.online == b.online
+                            && a.full == b.full
+                            && a.full_signal == b.full_signal
+                            && a.low_signal == b.low_signal
+                            && a.status == b.status
+                            && a.muted == b.muted
+                    })
+                {
+                    old.reception.clone_from(&d.reception);
+                    d.replayed = true;
+                }
             }
             if !d.replayed {
                 return true;
@@ -855,6 +889,7 @@ impl Monitor {
             let old = self.devices.iter().find(|old| old.key == d.key);
             let replaced = old.is_some_and(|old| crate::hid::distinct_identity(old, d));
             if replaced {
+                self.interrupted.remove(&d.key);
                 self.initial_zeros.remove(&d.key);
                 crate::hid::traffic::clear_stats(Some(&d.key));
                 crate::energy::forget(Some(&d.key));
@@ -914,6 +949,7 @@ impl Monitor {
             } else if feed == Feed::Custom {
                 self.initial_zeros.remove(&old.key);
                 // Removed and disabled profiles should disappear immediately.
+                self.dirty |= self.history.pause_device(&old.key);
                 self.charge.forget(&old.key);
                 self.alerts.forget(&old.key);
                 self.warned.remove(&old.key);
@@ -927,6 +963,16 @@ impl Monitor {
             };
             if crate::hid::distinct_identity(&old, current) {
                 continue;
+            }
+            if feed == Feed::Standard
+                && !current.live()
+                && let Some(r) = old.reception.as_ref().filter(|r| !r.samples.is_empty())
+                && self
+                    .interrupted
+                    .get(&old.key)
+                    .is_none_or(|p| !r.no_new_gauge(&p.samples))
+            {
+                self.interrupted.insert(old.key.clone(), r.clone());
             }
             if pending.contains(&old.key)
                 && current.connected
@@ -994,6 +1040,8 @@ impl Monitor {
                     retain.push(d);
                     continue;
                 }
+                self.interrupted.remove(&d.key);
+                self.retired_at.remove(&d.key);
                 self.last.insert(
                     d.key.clone(),
                     LastReading {
@@ -1276,8 +1324,23 @@ impl Monitor {
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
         self.devices.retain(|d| d.key != key);
+        self.dirty |= self.history.pause_device(key);
         self.initial_zeros.remove(key);
         self.last.remove(key);
+        // A queued callback may outlive Forget. Keep only a bounded time
+        // cutoff, never the removed readings or profile.
+        if let Some(at) = self
+            .interrupted
+            .remove(key)
+            .and_then(|r| r.samples.iter().map(|s| s.at).max())
+        {
+            if self.retired_at.len() >= 512
+                && let Some((first, _)) = self.retired_at.iter().min_by_key(|(_, v)| **v)
+            {
+                self.retired_at.remove(&first.clone());
+            }
+            self.retired_at.insert(key.into(), at);
+        }
         self.warned.remove(key);
         self.alerts.forget(key);
         self.charge.forget(key);

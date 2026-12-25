@@ -193,3 +193,21 @@ cargo build --release --locked
 ```
 
 To build the installer, also install PowerShell 7 and NSIS 3, then run `pwsh -File .\scripts\package.ps1`. The [packaging script](../scripts/package.ps1) builds the app, runs the tests, checks the demo JSON output and writes the portable ZIP, installer and their SHA-256 checksum files to `dist\`. Windows code signing is off by default. [GitHub Actions](../.github/workflows/build.yml) runs the same script and names the artifact `BatteryHub-Windows-x64`.
+
+## Device lifecycle simulation
+
+From the repository root on Windows, run `cargo test --locked --lib lifecycle:: -- --nocapture`. Synthetic reports and virtual time drive the production monitor, scheduler, personal rules and history. These tests send no queries to peripherals. Restart cases use isolated temporary directories.
+
+- The default suite checks ordered transitions, pinned regressions, a day of receiver scheduling and 48 random sequences of 96 steps each.
+- An invariant failure prints the seed, zero-based step and a reduced sequence. Use the same commit and seed and enough steps to include the failure.
+- The PowerShell example replays seed 584. For a longer run, set the seed to 0, runs to 8192 and steps to 256 for 2,097,152 random events.
+
+```powershell
+$env:BH_LIFECYCLE_SEED = '584'
+$env:BH_LIFECYCLE_RUNS = '1'
+$env:BH_LIFECYCLE_STEPS = '256'
+cargo test --locked --lib monitor::lifecycle::generated_sequences -- --nocapture
+Remove-Item Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
+```
+
+Schedule counts measure query admissions. Actual USB traffic, radio power consumption and firmware responses require hardware testing.

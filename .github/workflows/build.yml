@@ -96,6 +96,8 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
+      BH_LIFECYCLE_RUNS: ${{ github.event_name == 'workflow_dispatch' && '4096' || '256' }}
+      BH_LIFECYCLE_STEPS: '256'
       MODE: ${{ needs.checks.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -144,7 +146,7 @@ jobs:
         run: |
           ./target/debug/examples/device_trial.exe validate-library
           if ($LASTEXITCODE) { throw 'Invalid library' }
-          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history::
+          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history:: lifecycle::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
           cargo test --locked --example device_trial
       - name: Share tested tools only from main

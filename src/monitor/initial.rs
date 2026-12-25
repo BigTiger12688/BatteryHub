@@ -6,10 +6,49 @@ use super::{BTreeMap, DEFAULT_LEVELS, Device};
 // timestamp when available so a cached packet cannot confirm itself.
 pub(super) type Pending = BTreeMap<Option<String>, i64>;
 
+// A newly asserted low flag can confirm an initial zero in the same
+// second. An older low warning cannot validate a new connection.
+pub(super) fn confirms_low(d: &Device, waiting: Option<&Pending>) -> bool {
+    let (Some(waiting), Some(r)) = (waiting, &d.reception) else {
+        return false;
+    };
+    r.samples
+        .iter()
+        .any(|s| confirmed(s, d.low_signal, &d.batteries, waiting))
+}
+fn confirmed(
+    s: &crate::windows_devices::Sample,
+    low: bool,
+    parts: &[crate::Component],
+    waiting: &Pending,
+) -> bool {
+    if s.raw != 0 {
+        return false;
+    }
+    if s.name.is_empty() {
+        return low && waiting.get(&None) == Some(&s.at);
+    }
+    parts
+        .iter()
+        .any(|c| c.name == s.name && c.reporting() && c.low_signal)
+        && waiting.get(&Some(s.name.clone())) == Some(&s.at)
+}
+
 pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, now: i64) -> Pending {
     let mut waiting = Pending::new();
     if !d.live() || d.replayed || d.voltage_only {
         return waiting;
+    }
+    // A previously withheld zero becomes a first real sample on independent
+    // confirmation. Only clear the repeated bit for that particular gauge.
+    if !previous.is_empty()
+        && let Some(r) = &mut d.reception
+    {
+        for s in &mut r.samples {
+            if s.repeated && confirmed(s, d.low_signal, &d.batteries, &previous) {
+                s.repeated = false;
+            }
+        }
     }
     let live = old.filter(|o| o.live());
     let mut hold = |name: Option<&str>, prior: Option<i32>| {

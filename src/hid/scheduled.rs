@@ -471,6 +471,8 @@ impl ReceiverSchedule {
 }
 
 #[cfg(test)]
+mod lifecycle;
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

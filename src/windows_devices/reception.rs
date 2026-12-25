@@ -131,6 +131,20 @@ impl Reception {
             })
     }
 
+    // A charging-only notification carrying the last cached gauge cannot
+    // make a sleeping receiver live. A changed byte in the same second can.
+    pub(crate) fn no_new_gauge(&self, previous: &[Sample]) -> bool {
+        !self.samples.is_empty()
+            && self.samples.iter().all(|s| {
+                previous.iter().any(|p| {
+                    s.name == p.name
+                        && s.source == p.source
+                        && s.step == p.step
+                        && (s.at < p.at || (s.at == p.at && s.raw == p.raw))
+                })
+            })
+    }
+
     pub(crate) fn mark_repeats(&mut self, previous: &Self) -> bool {
         for s in &mut self.samples {
             s.repeated = previous.samples.iter().any(|old| {

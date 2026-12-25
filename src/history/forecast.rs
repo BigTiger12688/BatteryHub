@@ -114,6 +114,23 @@ impl History {
         }
     }
 
+    // Removing a profile ends observation, not the battery's discharge cycle.
+    // Flush a real unsaved endpoint without manufacturing a radio disconnect.
+    pub(crate) fn pause_device(&mut self, key: &str) -> bool {
+        let mut changed = false;
+        for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            series.pause();
+            if let Some(t) = &mut series.trend {
+                t.pause(false);
+            }
+            if let Some(h) = &mut series.habits {
+                h.interrupt(false);
+            }
+            changed = true;
+        }
+        changed
+    }
+
     pub(crate) fn pause_all(&mut self) -> bool {
         // Persist the reset even if all devices are already paused. An
         // explicit empty model also prevents replay after recording resumes.

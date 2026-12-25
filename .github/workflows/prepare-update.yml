@@ -68,7 +68,7 @@ jobs:
         if: inputs.product == 'library'
         run: |
           # Library tests only compile the Rust library and examples.
-          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history::
+          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history:: lifecycle::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
           cargo test --locked --example device_trial
           if ($LASTEXITCODE) { throw 'Device review tests failed' }
