@@ -195,6 +195,9 @@ impl Group {
             via: "Bluetooth".into(),
             connected,
             percent: base.percent,
+            cached_property: !connected
+                && self.parts.is_none()
+                && (1..=100).contains(&base.percent),
             charging: base.charging,
             batteries: base.batteries,
             ..Device::default()
@@ -390,6 +393,43 @@ mod tests {
         assert!(!d.connected);
     }
 
+    #[test]
+    fn offline_system_property_survives_normalization_without_becoming_live() {
+        for level in [0, 3, 60, 100] {
+            let mut g = Group::default();
+            g.main("test".into(), Some(false), Some("headset"));
+            g.reading("test".into(), Some(false), level);
+            let d = g.device("offline-snapshot".into()).unwrap();
+            let key = d.key.clone();
+            let rows = crate::monitor::normalize(vec![d]);
+            let expected = if level == 0 { -1 } else { i32::from(level) };
+            assert_eq!(rows[0].percent, expected);
+            let mut m = crate::monitor::Monitor::default();
+            for t in [1790000000, 1790000060] {
+                assert!(m.accept(rows.clone(), t).is_empty());
+                assert_eq!(m.devices[0].percent, expected);
+                assert!(!m.devices[0].live());
+                assert!(m.devices[0].cached_at.is_none());
+                assert_eq!(m.minimum(), None);
+                assert!(m.history.last_sample(&key).is_none());
+                assert_eq!(m.status()["devices"][0]["low"], false);
+            }
+            let mut live = Group::default();
+            live.main("test".into(), Some(true), Some("headset"));
+            live.reading("test".into(), Some(true), 74);
+            m.accept(
+                vec![live.device("offline-snapshot".into()).unwrap()],
+                1790000120,
+            );
+            assert_eq!(m.minimum(), Some(74));
+            for t in [1790000130, 1790000135] {
+                m.accept(rows.clone(), t);
+            }
+            assert_eq!(m.devices[0].percent, 74);
+            assert_eq!(m.devices[0].cached_at, Some(1790000120));
+            assert_eq!(m.minimum(), None);
+        }
+    }
     #[test]
     fn zero_does_not_create_false_empty_alerts() {
         let mut g = Group::default();

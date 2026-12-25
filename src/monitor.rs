@@ -329,7 +329,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
         if d.asleep || !d.connected {
             // Old saved rows may contain a legitimate last percentage without
             // a timestamp. An unavailable hardware packet has no such proof.
-            if !from_disk && d.cached_at.is_none() {
+            if !from_disk && !d.cached_property && d.cached_at.is_none() {
                 d.percent = -1;
                 d.level.clear();
             }

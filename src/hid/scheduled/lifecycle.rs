@@ -170,3 +170,139 @@ fn scheduled_monitor_preserves_other_gauges_and_recovers_from_enumeration_failur
     assert_eq!(m.minimum(), Some(8));
     assert!(m.devices.iter().all(Device::live));
 }
+
+// Run each stream alone as a reference, then mix the exact same reports in
+// every worker order. One feed must not consume another's timers or warnings.
+#[test]
+fn interleaved_workers_match_isolated_connection_and_alert_histories() {
+    let prefix = &SHARED.first().expect("scheduled library").spec.identity;
+    let keys = [
+        "sim:inventory".to_owned(),
+        format!("{prefix}sim:planned"),
+        "custom:sim-user".into(),
+    ];
+    let feeds = [Feed::Standard, Feed::Scheduled, Feed::Custom];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(Feed::of(key), feeds[i]);
+    }
+    for order in orders {
+        for phase in 0..8 {
+            let mut together = Monitor::default();
+            let mut alone = feeds.map(|_| Monitor::default());
+            let mut now = 1_790_000_000;
+            for tick in 0..40 {
+                now += [1, 2, 3, 59, 1, 61, 180, 181][tick % 8];
+                for i in order {
+                    let feed = feeds[i];
+                    let key = &keys[i];
+                    let step = (tick + i * phase) % 20;
+                    let mut d = Device {
+                        key: key.clone(),
+                        kind: "headset".into(),
+                        name: key.clone(),
+                        percent: 74 - i as i32,
+                        grace_sec: 180,
+                        library_id: Some("sim".into()),
+                        ..Default::default()
+                    };
+                    match step {
+                        0 | 10 => d.percent = 0,
+                        1 | 11 => d.percent = 72,
+                        2 => d.charging = true,
+                        3 | 14 => d = Device::deferred(key.clone()),
+                        4 | 5 => {
+                            d.asleep = true;
+                            d.charging = true;
+                            d.percent = 0;
+                        }
+                        6 | 17 => {
+                            d.replayed = true;
+                            d.percent = 9;
+                        }
+                        7 => d.percent = 52,
+                        8 | 9 => {
+                            d.connected = false;
+                            d.percent = 0;
+                            d.low_signal = true;
+                        }
+                        12 => {
+                            d.batteries = vec![
+                                Component {
+                                    name: "left".into(),
+                                    percent: 58,
+                                    ..Default::default()
+                                },
+                                Component {
+                                    name: "right".into(),
+                                    percent: 0,
+                                    ..Default::default()
+                                },
+                            ];
+                            d.summarize_batteries();
+                        }
+                        13 => d.percent = -1,
+                        15 => d.percent = 12,
+                        16 => {
+                            d.percent = 0;
+                            d.low_signal = true;
+                        }
+                        18 => {
+                            d.charging = true;
+                            d.percent = 42;
+                        }
+                        _ => {}
+                    }
+                    let frames = if step == 19 { vec![] } else { vec![d] };
+                    let emit = |m: &mut Monitor| {
+                        if i == 0 && step == 7 {
+                            m.receive_power(frames.clone(), now)
+                        } else {
+                            m.receive(feed, frames.clone(), now)
+                        }
+                    };
+                    let expected = emit(&mut alone[i]);
+                    let events = emit(&mut together);
+                    assert_eq!(
+                        events, expected,
+                        "{order:?} phase={phase} tick={tick} key={key}"
+                    );
+                    if matches!(step, 3..=6 | 8 | 9 | 14 | 17 | 19) {
+                        assert!(events.is_empty());
+                    }
+                }
+                together.expire_sleep_holds(now);
+                for (i, single) in alone.iter_mut().enumerate() {
+                    single.expire_sleep_holds(now);
+                    let key = &keys[i];
+                    let observed = together.devices.iter().find(|d| &d.key == key);
+                    assert_eq!(
+                        observed,
+                        single.devices.first(),
+                        "{order:?} phase={phase} tick={tick} key={key}"
+                    );
+                    assert_eq!(together.pending_gauge(key), single.pending_gauge(key));
+                    assert_eq!(
+                        together.needs_confirmation(feeds[i]),
+                        single.needs_confirmation(feeds[i])
+                    );
+                }
+                assert_eq!(
+                    together.devices.len(),
+                    alone.iter().map(|m| m.devices.len()).sum::<usize>()
+                );
+                assert_eq!(
+                    together.minimum(),
+                    alone.iter().filter_map(Monitor::minimum).min()
+                );
+            }
+        }
+    }
+}

@@ -121,6 +121,10 @@ pub struct Device {
     /// the device has not sent a new battery sample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_at: Option<i64>,
+    /// A system property explicitly supplies a last-known gauge without
+    /// an observation time. Never infer freshness from the enumeration time.
+    #[serde(skip)]
+    pub cached_property: bool,
     /// The scheduler returned an earlier poll, not another device response.
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
@@ -189,6 +193,7 @@ impl Default for Device {
             asleep: false,
             reception: None,
             cached_at: None,
+            cached_property: false,
             replayed: false,
             poll_deferred: false,
             input_id: None,
@@ -305,6 +310,7 @@ impl Device {
 
     pub fn live(&self) -> bool {
         self.connected
+            && !self.cached_property
             && !self.asleep
             && self.cached_at.is_none()
             && (0..=100).contains(&self.percent)
