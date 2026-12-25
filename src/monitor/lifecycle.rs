@@ -1059,3 +1059,78 @@ fn unavailable_reports_have_no_active_telemetry_with_or_without_a_cache() {
         }
     }
 }
+
+#[test]
+fn undated_dormant_reports_do_not_seed_a_last_reading_before_or_after_restart() {
+    for sleeping in [false, true] {
+        for pct in [0, 75] {
+            let dir = std::env::temp_dir().join(format!(
+                "batteryhub-residue-{:016x}",
+                getrandom::u64().unwrap()
+            ));
+            fs::create_dir(&dir).unwrap();
+            let mut m = Monitor::from_dir(dir.clone()).unwrap();
+            let key = KEYS[0];
+            let mut unavailable = row(key, 0, START, pct);
+            unavailable.connected = sleeping;
+            unavailable.asleep = sleeping;
+            unavailable.level = "unknown".into();
+            m.accept(vec![unavailable], START);
+            assert_eq!(m.devices[0].percent, -1);
+            assert!(m.devices[0].level.is_empty());
+            m.close();
+            let m = Monitor::from_dir(dir.clone()).unwrap();
+            assert!(!m.last.contains_key(key));
+            assert_eq!(m.devices[0].percent, -1);
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn forget_blocks_late_callbacks_even_without_an_in_process_disconnect_transition() {
+    for restart in [false, true] {
+        for missing_clock in [false, true] {
+            for passive in [false, true] {
+                let dir = std::env::temp_dir().join(format!(
+                    "batteryhub-retired-{:016x}",
+                    getrandom::u64().unwrap()
+                ));
+                fs::create_dir(&dir).unwrap();
+                let key = KEYS[0];
+                let mut m = Monitor::from_dir(dir.clone()).unwrap();
+                let reading = |time, pct| Device {
+                    library_id: Some("synthetic".into()),
+                    battery_identity: None,
+                    ..row(key, 0, time, pct)
+                };
+                let mut dormant = reading(START, 67);
+                dormant.connected = false;
+                dormant.cached_at = Some(START);
+                if missing_clock {
+                    dormant.reception = None;
+                }
+                m.accept(vec![dormant], START);
+                if restart {
+                    m.close();
+                    m = Monitor::from_dir(dir.clone()).unwrap();
+                }
+                assert!(m.forget(key));
+                let deliver = |m: &mut Monitor, at, now, level| {
+                    let rows = vec![reading(at, level)];
+                    if passive {
+                        m.receive_power(rows, now)
+                    } else {
+                        m.accept(rows, now)
+                    }
+                };
+                assert!(deliver(&mut m, START, START, 67).is_empty());
+                assert!(deliver(&mut m, START, START + 2, 67).is_empty());
+                assert!(m.devices.is_empty(), "{restart} {missing_clock} {passive}");
+                deliver(&mut m, START + 3, START + 3, 65);
+                assert_eq!(m.minimum(), Some(65));
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}

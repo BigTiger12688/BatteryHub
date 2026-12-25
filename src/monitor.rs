@@ -309,6 +309,10 @@ pub fn battery_study() -> serde_json::Value {
 pub struct Cache(BTreeMap<String, (i64, Device)>);
 
 pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
+    normalize_rows(devices, false)
+}
+
+fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
     let mut seen = BTreeMap::<String, usize>::new();
     let mut out = Vec::<Device>::new();
     for mut d in devices {
@@ -323,6 +327,12 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
         // disconnect. Scrub before ranking and caching, even on a cold start
         // or after the last cache entry has expired.
         if d.asleep || !d.connected {
+            // Old saved rows may contain a legitimate last percentage without
+            // a timestamp. An unavailable hardware packet has no such proof.
+            if !from_disk && d.cached_at.is_none() {
+                d.percent = -1;
+                d.level.clear();
+            }
             clear_telemetry(&mut d);
         }
         if d.name.trim().is_empty() {
@@ -662,7 +672,7 @@ impl Monitor {
             charge.study = read_study(&dir);
         }
         let mut devices = vec![];
-        for saved_row in normalize(saved).into_iter().take(512) {
+        for saved_row in normalize_rows(saved, true).into_iter().take(512) {
             let restore_single = saved_row.connected && saved_row.batteries.is_empty();
             let mut d = disconnect(saved_row);
             // Recover an empty saved row only for the same known device.
@@ -817,7 +827,6 @@ impl Monitor {
                 && d.live()
                 && let Some(new) = &d.reception
                 && !new.samples.is_empty()
-                && new.samples.iter().all(|s| s.at < now)
             {
                 if self
                     .retired_at
@@ -826,7 +835,8 @@ impl Monitor {
                 {
                     return false;
                 }
-                if let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
+                if new.samples.iter().all(|s| s.at < now)
+                    && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
                     && !old.live()
                     && old.library_id == d.library_id
                     && old.input_id == d.input_id
@@ -1405,9 +1415,23 @@ impl Monitor {
     }
 
     pub fn forget(&mut self, key: &str) -> bool {
-        if !self.devices.iter().any(|d| d.key == key && !d.connected) {
+        let Some(row) = self.devices.iter().find(|d| d.key == key && !d.connected) else {
             return false;
-        }
+        };
+        // On a cold start there is no in-memory disconnect transition. The
+        // known row itself may be the only remaining sample watermark.
+        let cutoff = row
+            .reception
+            .iter()
+            .chain(self.interrupted.get(key))
+            .flat_map(|r| r.samples.iter().map(|s| s.at))
+            .max()
+            .or(row.cached_at)
+            .or_else(|| self.last.get(key).and_then(|last| last.time));
+        self.interrupted.remove(key);
+        let feed = Feed::of(key) as usize;
+        self.checking[feed].remove(key);
+        self.cache[feed].0.remove(key);
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
         self.devices.retain(|d| d.key != key);
@@ -1416,11 +1440,7 @@ impl Monitor {
         self.last.remove(key);
         // A queued callback may outlive Forget. Keep only a bounded time
         // cutoff, never the removed readings or profile.
-        if let Some(at) = self
-            .interrupted
-            .remove(key)
-            .and_then(|r| r.samples.iter().map(|s| s.at).max())
-        {
+        if let Some(at) = cutoff {
             if self.retired_at.len() >= 512
                 && let Some((first, _)) = self.retired_at.iter().min_by_key(|(_, v)| **v)
             {
