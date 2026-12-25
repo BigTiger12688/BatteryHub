@@ -769,7 +769,8 @@ impl Record {
         self.profile.offline_row(&self.id)
     }
     fn current(&self) -> bool {
-        with_state(|s| Ok(s.records.contains(self))).unwrap_or(false)
+        let (vid, pid) = self.profile.ids();
+        !super::ignored(vid, pid) && with_state(|s| Ok(s.records.contains(self))).unwrap_or(false)
     }
 }
 
@@ -814,7 +815,8 @@ impl State {
         result: Option<Device>,
         denied: bool,
     ) {
-        if !self.records.contains(record) {
+        let (vid, pid) = record.profile.ids();
+        if !self.records.contains(record) || super::ignored(vid, pid) {
             return;
         }
         // A passive input may still have arrived after a refused snapshot.

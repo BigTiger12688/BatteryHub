@@ -301,9 +301,36 @@ impl Catalog {
         )
     }
     fn active(&self, rule: &Rule) -> bool {
+        let (vid, pid) = rule.profile.ids();
         !self.disabled.contains(&rule.id)
             && !super::native::deleted(&rule.id)
+            && !super::super::ignored(vid, pid)
             && self.rules.contains(rule)
+    }
+
+    fn select_active(
+        &mut self,
+        owned: &BTreeSet<Product>,
+        ignored: impl Fn(u16, u16) -> bool,
+    ) -> Vec<Rule> {
+        let mut selected = Vec::new();
+        for r in &self.rules {
+            let pair = r.profile.ids();
+            if self.disabled.contains(&r.id)
+                || super::native::deleted(&r.id)
+                || owned.contains(&pair)
+                || ignored(pair.0, pair.1)
+            {
+                // An inactive rule must neither schedule a timer nor replay
+                // its old result if the user enables it again.
+                self.sessions.remove(&r.id);
+                self.cache.remove(&r.id);
+                self.attempted.remove(&r.id);
+            } else {
+                selected.push(r.clone());
+            }
+        }
+        selected
     }
 
     fn record_poll(
@@ -522,24 +549,7 @@ pub(super) fn enabled() -> Vec<Rule> {
     let Ok(owned) = personal() else {
         return Vec::new();
     };
-    locked(|lib| {
-        lib.sessions.retain(|_, s| {
-            !owned.contains(&s.product()) && !super::super::ignored(s.product().0, s.product().1)
-        });
-        Ok(lib
-            .rules
-            .iter()
-            .filter(|r| {
-                let pair = r.profile.ids();
-                !lib.disabled.contains(&r.id)
-                    && !super::native::deleted(&r.id)
-                    && !owned.contains(&pair)
-                    && !super::super::ignored(pair.0, pair.1)
-            })
-            .cloned()
-            .collect())
-    })
-    .unwrap_or_default()
+    locked(|lib| Ok(lib.select_active(&owned, super::super::ignored))).unwrap_or_default()
 }
 
 pub(super) fn invalidate(pair: Product) {
@@ -740,6 +750,47 @@ mod tests {
             assert!(Arc::ptr_eq(&b.config, configs.shared(&b.product).unwrap()));
         }
     }
+    #[test]
+    fn inactive_library_rules_drop_samples_and_deadlines_before_resume() {
+        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
+        let r = rules[0].clone();
+        let mut lib = Catalog {
+            rules,
+            details,
+            sessions: Default::default(),
+            disabled: Default::default(),
+            cache: Default::default(),
+            attempted: Default::default(),
+        };
+        for cause in ["ignored", "owned", "disabled"] {
+            lib.record_poll(
+                &r,
+                Instant::now(),
+                Some(Device {
+                    percent: 72,
+                    ..Default::default()
+                }),
+                false,
+                false,
+            );
+            assert!(lib.cache.contains_key(&r.id) && lib.attempted.contains_key(&r.id));
+            let mut owned = BTreeSet::new();
+            if cause == "owned" {
+                owned.insert(r.profile.ids());
+            }
+            if cause == "disabled" {
+                lib.disabled.insert(r.id.clone());
+            }
+            assert!(
+                lib.select_active(&owned, |_, _| cause == "ignored")
+                    .is_empty()
+            );
+            lib.disabled.clear();
+            assert_eq!(lib.select_active(&BTreeSet::new(), |_, _| false).len(), 1);
+            assert!(lib.cache.is_empty() && lib.attempted.is_empty());
+        }
+    }
+
     #[test]
     fn denied_library_query_never_creates_unknown_devices_or_renews_a_sample() {
         let (rules, details) = parse(&doc(json!([rule()]))).unwrap();

@@ -36,7 +36,8 @@ impl Record {
         )?;
         if let Some(next) = next {
             with_state(|s| {
-                if s.records.contains(self) {
+                let (vid, pid) = self.profile.ids();
+                if s.records.contains(self) && !crate::hid::ignored(vid, pid) {
                     s.sessions.insert(self.id.clone(), next);
                 }
                 Ok(())
