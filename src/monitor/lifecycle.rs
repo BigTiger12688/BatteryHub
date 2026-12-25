@@ -5,7 +5,9 @@ use crate::Component;
 use crate::windows_devices::{Reception, Sample};
 
 const START: i64 = 1_791_234_500;
-const KEYS: [&str; 3] = ["sim:alpha", "sim:beta", "custom:abcd1234"];
+// The fourth key uses a registered scheduled prefix only for routing.
+// All event payloads are synthetic and independent of the decoder.
+const KEYS: [&str; 4] = ["sim:alpha", "sim:beta", "custom:abcd1234", "lark:a2:sim"];
 const DELTAS: [i64; 13] = [0, 1, 2, 3, 5, 30, 59, 60, 61, 179, 180, 181, 3600];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,16 @@ enum Event {
     Duplicates,
     Reorder,
     Power(i32),
+    EmptyAndBusy,
+    FreshAndBusy,
+    ReportedZero,
+    CaseAlone,
+    CachedSystem,
+    MixedCharge,
+    PlugOnly(bool),
+    Foreign,
+    Rotated,
+    ResetLearning,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,6 +163,82 @@ impl World {
                 d.level = "2/3".into();
                 d.reception.as_mut().unwrap().samples[0].step = Some(33);
             }
+            EmptyAndBusy | FreshAndBusy => {
+                batch.push(Device::deferred(key.into()));
+                if event == EmptyAndBusy {
+                    d.connected = false;
+                    d.percent = -1;
+                    d.reception = None;
+                }
+            }
+            ReportedZero => {
+                d.percent = 0;
+                d.low_signal = true;
+                d.reception.as_mut().unwrap().samples[0].raw = 0;
+            }
+            CachedSystem => {
+                d.cached_property = true;
+                d.connected = false;
+                d.reception = None;
+            }
+            MixedCharge => {
+                cells(&mut d, &[43, 71, 90]);
+                stamp(&mut d, 0, now, true);
+            }
+            CaseAlone => {
+                cells(&mut d, &[-1, -1, 51]);
+                d.battery_summary = crate::BatterySummary::DischargingBuds;
+                d.batteries[2].name = "Case".into();
+                d.reception.as_mut().unwrap().samples[0].name = "Case".into();
+                d.summarize_batteries();
+            }
+            Rotated => {
+                cells(&mut d, &[67, 28, 49]);
+                d.batteries.rotate_left(1);
+                d.summarize_batteries();
+            }
+            Foreign => {
+                let wrong = if feed == Feed::Standard {
+                    Feed::Custom
+                } else {
+                    Feed::Standard
+                };
+                let rows = m
+                    .devices
+                    .iter()
+                    .filter(|x| Feed::of(&x.key) == wrong)
+                    .map(|x| replay(&x.key))
+                    .chain(std::iter::once(d.clone()))
+                    .collect();
+                check(
+                    m.receive(wrong, rows, now).is_empty(),
+                    "another worker raised an alert",
+                )?;
+                scan = false;
+            }
+            PlugOnly(charging) => {
+                if let Some(saved) = self.packets[slot].clone().filter(|p| {
+                    p.batteries.is_empty()
+                        && p.battery_identity == d.battery_identity
+                        && old.as_ref().is_some_and(|o| {
+                            o.live()
+                                && o.batteries.is_empty()
+                                && o.reception.as_ref().is_some_and(|r| {
+                                    p.reception.as_ref().unwrap().no_new_gauge(&r.samples)
+                                })
+                        })
+                }) {
+                    d = saved;
+                    stamp(&mut d, 0, now, charging);
+                    patch = feed == Feed::Standard;
+                } else {
+                    scan = false;
+                }
+            }
+            ResetLearning => {
+                m.reset_learning(key);
+                scan = false;
+            }
             Pair => cells(&mut d, &[73, 12, 88]),
             Partial => cells(&mut d, &[-1, 0, 44]),
             Duplicates | Reorder => {
@@ -241,6 +329,10 @@ impl World {
         if matches!(
             event,
             Activity
+                | ResetLearning
+                | Foreign
+                | EmptyAndBusy
+                | CachedSystem
                 | Replay
                 | Deferred
                 | Tick
@@ -301,10 +393,26 @@ impl World {
                 | Low
                 | Duplicates
                 | Reorder
+                | FreshAndBusy
+                | MixedCharge
+                | CaseAlone
+                | Rotated
         ) {
             check(
                 current.is_some_and(Device::live),
                 "valid scan did not recover a live gauge",
+            )?;
+        }
+        if matches!(event, PlugOnly(_)) {
+            check(
+                ages[slot] == m.last.get(key).and_then(|l| l.time),
+                "cable event renewed the gauge",
+            )?;
+        }
+        if event == ReportedZero {
+            check(
+                current.is_some_and(|d| d.live() && d.percent == 0),
+                "hardware low was masked",
             )?;
         }
         check(
@@ -405,7 +513,43 @@ const EVENTS: [Event; 33] = [
     Power(13),
     Power(81),
 ];
-fn generate(seed: u64, count: usize) -> Vec<Step> {
+// Burst profiles weight correlated transitions without replacing unrelated
+// events. Zero preserves the original PRNG stream for archived reproductions.
+const BURSTS: [&[Event]; 10] = [
+    &[
+        Offline,
+        Deferred,
+        EmptyAndBusy,
+        FreshAndBusy,
+        Missing,
+        Pending,
+    ],
+    &[Silent, Sleep, Activity, Tick, Missing, Read(42)],
+    &[Read(0), Charge(0), ReportedZero, Pending, Echo, Read(73)],
+    &[Pair, Partial, Rotated, CaseAlone, MixedCharge, Read(67)],
+    &[
+        Read(51),
+        PlugOnly(true),
+        PlugOnly(false),
+        Charge(47),
+        Full,
+        Deferred,
+    ],
+    &[Foreign, Replay, Deferred, Echo, Read(52), Power(48)],
+    &[Offline, Forget, OldPatch, Echo, Replace, Read(75)],
+    &[Bars, CachedSystem, Duplicates, Reorder, Read(21), OldPatch],
+    &[Pending, Clear, ToggleHidden, ResetLearning, Low, Full],
+    &[
+        Replace,
+        Read(56),
+        OldPatch,
+        FreshAndBusy,
+        Activity,
+        Deferred,
+    ],
+];
+
+fn generate(seed: u64, count: usize, profile: usize) -> Vec<Step> {
     let mut state = seed;
     let mut index = |n: usize| {
         state = state
@@ -414,10 +558,19 @@ fn generate(seed: u64, count: usize) -> Vec<Step> {
         ((state >> 32) as usize) % n
     };
     (0..count)
-        .map(|_| Step {
-            slot: index(KEYS.len()),
-            dt: DELTAS[index(DELTAS.len())],
-            event: EVENTS[index(EVENTS.len())],
+        .map(|_| {
+            let slot = index(if profile == 0 { 3 } else { KEYS.len() });
+            let dt = DELTAS[index(DELTAS.len())];
+            let pool: &[Event] = if profile == 0 || index(3) == 0 {
+                &EVENTS
+            } else {
+                BURSTS[profile - 1]
+            };
+            Step {
+                slot,
+                dt,
+                event: pool[index(pool.len())],
+            }
         })
         .collect()
 }
@@ -459,14 +612,16 @@ fn generated_sequences() {
     let count = var("BH_LIFECYCLE_RUNS", 48);
     let steps = var("BH_LIFECYCLE_STEPS", 96) as usize;
     assert!(steps > 0 && count > 0);
+    let profile = var("BH_LIFECYCLE_PROFILE", 0) as usize;
+    assert!(profile <= BURSTS.len());
     let mut failures = BTreeMap::new();
     for offset in 0..count {
         let seed = start.wrapping_add(offset);
-        let sequence = generate(seed, steps);
+        let sequence = generate(seed, steps, profile);
         if let Err((index, error)) = run(&sequence) {
             failures.entry(error).or_insert_with(|| {
                 let trace = minimize(sequence[..=index].to_vec(), error);
-                format!("seed={seed}, step={index}, {error}; reduced sequence: {trace:?}")
+                format!("profile={profile}, seed={seed}, step={index}, {error}; reduced sequence: {trace:?}")
             });
         }
     }
@@ -475,7 +630,7 @@ fn generated_sequences() {
         "{}",
         failures.into_values().collect::<Vec<_>>().join("\n")
     );
-    println!("{count} seeds starting at {start}, {steps} events each");
+    println!("{count} seeds starting at {start}, {steps} events each, profile {profile}");
 }
 
 // Pin minimized failures here even if the event generator changes.
@@ -878,7 +1033,7 @@ fn first_zero_on_unstamped_profiles_requires_a_distinct_read() {
 fn timer_expiry_reorders_sleepers_without_an_extra_read() {
     for rollback in [false, true] {
         let mut m = Monitor::default();
-        let [a, b, _] = KEYS;
+        let [a, b, ..] = KEYS;
         m.accept(vec![row(a, 0, START, 32), row(b, 0, START, 81)], START);
         for dt in [1, 5] {
             let mut sleeper = row(a, 0, START + dt, -1);
@@ -1193,5 +1348,673 @@ fn clock_rollback_rebases_unstamped_zeros_without_promoting_a_replay() {
         }
         m.receive(feed, vec![d], START - 3599);
         assert_eq!(m.minimum(), Some(0));
+    }
+}
+
+#[test]
+fn focused_inventory_cannot_refresh_unrelated_headsets_or_leak_rule_metadata() {
+    let key = "hsc:1234:0100";
+    let sibling = "hsc:1234:0101";
+    let mut m = Monitor::default();
+    let mut d = row(key, 1, START, 51);
+    d.library_id = Some("private-rule".into());
+    d.library_base = Some(("internal".into(), None));
+    let exposed = d.external_reading();
+    let mut focus = crate::FollowUp::default();
+    focus.windows.insert(key.into(), None);
+    focus.hid.untouched.insert(sibling.into());
+    m.accept(vec![d.clone(), row(sibling, 2, START, 85)], START);
+    let rows = focus.complete(vec![d, row(sibling, 2, START + 60, 3)]);
+    assert!(m.accept(rows, START + 60).is_empty());
+    assert_eq!(m.last[sibling].time, Some(START));
+    assert_eq!(m.minimum(), Some(51));
+    assert!(exposed.get("libraryBase").is_none() && exposed.get("libraryId").is_none());
+}
+
+#[test]
+fn repeated_minimum_does_not_renew_last_reading_or_restart_grace() {
+    for patch in [false, true] {
+        for selected in 0..2 {
+            let key = KEYS[0];
+            let mut m = Monitor::default();
+            let pair = |at: i64, sibling| {
+                let mut d = row(key, 1, START, 31);
+                let mut values = [sibling; 2];
+                values[selected] = 31;
+                cells(&mut d, &values);
+                d.reception.as_mut().unwrap().samples[1 - selected].at = at;
+                d
+            };
+            m.accept(vec![pair(START, 34)], START);
+            for offset in [60, 120, 181] {
+                let d = pair(START + offset, 32);
+                if patch {
+                    m.receive_power(vec![d], START + offset);
+                } else {
+                    m.accept(vec![d], START + offset);
+                }
+                assert_eq!(m.last[key].time, Some(START));
+                assert_eq!(m.minimum(), Some(31));
+                assert_eq!(
+                    m.cache[0].0.get(key).map(|entry| entry.0),
+                    (offset <= 180).then_some(START)
+                );
+            }
+            m.accept(vec![pair(START + 182, 30)], START + 182);
+            assert_eq!(m.last[key].time, Some(START + 182));
+            assert_eq!(m.minimum(), Some(30));
+        }
+    }
+}
+
+#[test]
+fn real_endpoint_state_beats_all_placeholders_before_and_after_normalization() {
+    let key = KEYS[0];
+    for (connected, asleep, level) in [
+        (false, false, -1),
+        (true, true, -1),
+        (true, false, -1),
+        (true, false, 63),
+    ] {
+        let mut d = row(key, 0, START, level);
+        d.connected = connected;
+        d.asleep = asleep;
+        for marker in [
+            replay(key),
+            Device::deferred(key.into()),
+            Device {
+                replayed: true,
+                ..row(key, 0, START - 5, 25)
+            },
+        ] {
+            for batch in [
+                vec![d.clone(), marker.clone()],
+                vec![marker.clone(), d.clone()],
+            ] {
+                let normalized = normalize(batch);
+                assert_eq!(normalized.len(), 1);
+                assert!(!normalized[0].replayed);
+                assert_eq!(normalized[0].percent, level);
+                assert_eq!(normalized[0].connected, connected);
+            }
+        }
+    }
+}
+
+#[test]
+fn early_follow_up_does_not_consume_the_wrong_feed_or_publish_duplicate_devices() {
+    let key = KEYS[2];
+    let mut m = Monitor::default();
+    m.receive(Feed::Custom, vec![row(key, 0, START, 87)], START);
+    let other = row(KEYS[0], 0, START + 1, 58);
+    assert!(
+        m.accept(vec![row(key, 0, START + 1, 3), other], START + 1)
+            .is_empty()
+    );
+    assert_eq!(m.devices.len(), 2);
+    assert_eq!(m.last[key].time, Some(START));
+    assert_eq!(m.minimum(), Some(58));
+    m.receive(Feed::Custom, vec![replay(key)], START + 2);
+    assert_eq!(m.status()["devices"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn cached_charge_only_updates_do_not_stitch_unplug_and_replug_eta() {
+    let key = KEYS[0];
+    for split in [false, true] {
+        let mut m = Monitor::default();
+        let read = |level, at, status, charging| {
+            let mut d = row(key, 0, START + at, level);
+            if split {
+                cells(&mut d, &[level]);
+            }
+            stamp(&mut d, 0, START + status, charging);
+            d
+        };
+        for (at, p) in [(0, 50), (300, 55), (600, 60)] {
+            m.accept(vec![read(p, at, at, true)], START + at);
+        }
+        assert!(m.forecast(&m.devices[0], START + 600).to_full.is_some());
+        for (at, on) in [(650, false), (700, true)] {
+            m.receive_power(vec![read(60, 600, at, on)], START + at);
+            assert_eq!(m.last[key].time, Some(START + 600));
+            assert!(
+                m.forecast(&m.devices[0], START + at).to_full.is_none(),
+                "split={split}, at={at}"
+            );
+        }
+        m.accept(vec![read(61, 750, 750, true)], START + 750);
+        assert!(m.forecast(&m.devices[0], START + 750).to_full.is_none());
+    }
+}
+
+#[test]
+fn unavailable_windows_worker_expires_the_gauge_without_inventing_disconnects() {
+    let mut m = Monitor::default();
+    let key = KEYS[0];
+    let mut wired = row("other-hid", 0, START, 45);
+    wired.usb_id = Some((0x2323, 0x3434));
+    let headset = row("hsc:1234:5678", 0, START, 77);
+    m.accept(
+        vec![row(key, 0, START, 38), wired.clone(), headset.clone()],
+        START,
+    );
+    m.receive(Feed::Custom, vec![row(KEYS[2], 0, START, 86)], START);
+    for i in [60, 121, 600] {
+        let mut input = m.deferred_inventory(crate::InventorySource::Windows);
+        assert_eq!(input.len(), 1);
+        input.extend([wired.clone(), headset.clone()]);
+        assert!(m.accept(input, START + i).is_empty());
+        let d = m.devices.iter().find(|d| d.key == key).unwrap();
+        assert!(d.connected && !d.asleep && !d.live());
+        assert_eq!(d.cached_at, Some(START));
+        assert_eq!(m.minimum(), Some(45));
+        assert!(!m.needs_confirmation(Feed::Standard));
+    }
+    m.accept(
+        vec![row(key, 0, START + 601, 37), wired, headset],
+        START + 601,
+    );
+    assert_eq!(m.minimum(), Some(37));
+}
+
+#[test]
+fn zero_corroboration_does_not_cross_source_resolution_or_missing_stamp() {
+    for cell in [false, true] {
+        for low in [false, true] {
+            for boundary in 0..4 {
+                let key = KEYS[0];
+                let mut m = Monitor::default();
+                let report = |t, p| {
+                    let mut d = row(key, 1, t, p);
+                    d.library_id = Some("sim-rule".into());
+                    if cell {
+                        cells(&mut d, &[p]);
+                    }
+                    d
+                };
+                let mut initial = report(START, if low { 4 } else { 0 });
+                let mut next = report(START + 1, 0);
+                match boundary {
+                    0 => next.reception.as_mut().unwrap().samples[0].source = "fallback".into(),
+                    1 => initial.reception.as_mut().unwrap().samples[0].step = Some(10),
+                    2 => initial.reception = None,
+                    _ => next.reception = None,
+                }
+                m.accept(vec![initial], START);
+                let warnings = m.accept(vec![next.clone()], START + 1);
+                assert!(
+                    warnings.is_empty() && m.pending_gauge(key),
+                    "boundary={boundary} cell={cell} low={low}"
+                );
+                assert_eq!(m.minimum(), None);
+                if let Some(r) = &mut next.reception {
+                    r.samples[0].at = START + 2;
+                }
+                m.accept(vec![next], START + 2);
+                assert_eq!(m.minimum(), Some(0));
+            }
+        }
+    }
+}
+
+#[test]
+fn suspended_windows_worker_recovery_rejects_a_callback_from_before_deferral() {
+    let key = KEYS[0];
+    let mut m = Monitor::default();
+    let mut old = row(key, 1, START, 57);
+    old.library_id = Some("radio".into());
+    m.accept(vec![old.clone()], START);
+    m.accept(
+        m.deferred_inventory(crate::InventorySource::Windows),
+        START + 60,
+    );
+    old.reception.as_mut().unwrap().samples[0].status_at = Some(START + 61);
+    m.receive_power(vec![old.clone()], START + 61);
+    assert_eq!(m.minimum(), None);
+    old.reception.as_mut().unwrap().samples[0].at = START + 62;
+    m.receive_power(vec![old], START + 62);
+    assert_eq!(m.minimum(), Some(57));
+}
+
+#[test]
+fn real_unplug_overrules_a_deferred_query_in_the_same_inventory() {
+    let key = KEYS[0];
+    let mut m = Monitor::default();
+    let mut d = row(key, 1, START, 46);
+    d.usb_id = Some((0x1234, 0x3210));
+    d.grace_sec = 300;
+    m.accept(vec![d], START);
+    for t in [1, 5] {
+        let mut batch = vec![Device::deferred(key.to_owned())];
+        m.include_detached(&mut batch, |_| true);
+        m.accept(batch, START + t);
+    }
+    assert!(!m.devices[0].connected && !m.devices[0].live());
+    assert_eq!(m.devices[0].cached_at, Some(START));
+    assert!(!m.needs_confirmation(Feed::Standard));
+    assert!(m.cache[0].0.is_empty());
+}
+
+#[test]
+fn deferred_gauges_break_eta_without_inventing_an_unplug() {
+    for feed in [Feed::Standard, Feed::Custom] {
+        let mut m = Monitor::default();
+        let key = if feed == Feed::Custom {
+            KEYS[2]
+        } else {
+            KEYS[0]
+        };
+        for (offset, p) in [(0, 50), (300, 55), (600, 60)] {
+            let mut d = row(key, 1, START + offset, p);
+            stamp(&mut d, 0, START + offset, true);
+            m.receive(feed, vec![d], START + offset);
+        }
+        assert!(m.forecast(&m.devices[0], START + 600).to_full.is_some());
+        m.receive(feed, vec![Device::deferred(key.into())], START + 700);
+        assert_eq!(m.minimum(), None);
+        let mut d = row(key, 1, START + 900, 65);
+        stamp(&mut d, 0, START + 900, true);
+        m.receive(feed, vec![d], START + 900);
+        assert!(m.forecast(&m.devices[0], START + 900).to_full.is_none());
+        let summary = m.history.summary(&m.devices[0], START + 900, 1);
+        assert_eq!(summary.sessions.len(), 1);
+        assert!(summary.sessions[0].active && summary.sessions[0].start == START);
+    }
+}
+
+#[test]
+fn watch_and_desktop_agree_on_zero_across_duplicate_reconnect_and_receiver_changes() {
+    for split in [false, true] {
+        let mut watch = ScanGauges::default();
+        let mut tracker = Default::default();
+        let mut m = Monitor::default();
+        let key = KEYS[0];
+        for (at, id, raw, expected) in [
+            (0, 1, 0, None),
+            (0, 1, 0, None),
+            (1, 1, 0, Some(0)),
+            (2, 2, 0, None),
+            (3, 2, 66, Some(66)),
+            (4, 2, -1, None),
+            (7, 2, -1, None),
+            (8, 2, 0, None),
+            (9, 2, 65, Some(65)),
+        ] {
+            let mut frame = row(key, id, START + at, raw);
+            if split {
+                cells(&mut frame, &[raw]);
+            }
+            if raw < 0 {
+                frame.connected = false;
+                frame.reception = None;
+            }
+            m.accept(vec![frame.clone()], START + at);
+            watch.apply(std::slice::from_mut(&mut frame), START + at, &mut tracker);
+            assert_eq!(
+                frame.live().then_some(frame.percent),
+                expected,
+                "{split} at={at}"
+            );
+            assert_eq!(m.minimum(), expected, "desktop {split} at={at}");
+        }
+        watch.apply(&mut [], START + 10, &mut tracker);
+        let mut d = row(key, 2, START + 11, 0);
+        d.low_signal = true;
+        watch.apply(std::slice::from_mut(&mut d), START + 11, &mut tracker);
+        assert!(d.live() && d.percent == 0);
+    }
+}
+
+#[test]
+fn burst_profiles_exercise_all_three_feeds_and_report_the_first_broken_prefix() {
+    assert_eq!(Feed::of(KEYS[3]), Feed::Scheduled);
+    for profile in 1..=BURSTS.len() {
+        for seed in 0..16 {
+            let sequence = generate(seed, 128, profile);
+            if let Err((index, error)) = run(&sequence) {
+                panic!(
+                    "profile={profile} seed={seed} {error}: {:?}",
+                    minimize(sequence[..=index].to_vec(), error)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn simultaneous_real_duplicates_beat_deferrals_but_stale_replays_do_not() {
+    for key in KEYS {
+        for reverse in [false, true] {
+            let mut m = Monitor::default();
+            let feed = Feed::of(key);
+            let d = row(key, 1, START, 64);
+            m.receive(feed, vec![d.clone()], START);
+            for dt in [0, 1] {
+                let mut batch = vec![Device::deferred(key.to_string()), d.clone()];
+                if reverse {
+                    batch.reverse();
+                }
+                assert!(m.receive(feed, batch, START + dt).is_empty());
+                assert_eq!(m.minimum(), (dt == 0).then_some(64));
+                assert_eq!(m.last[key].time, Some(START));
+                assert_eq!(m.history.last_sample(key).unwrap().time, START);
+            }
+        }
+    }
+}
+
+#[test]
+fn watch_replay_keeps_screened_components_without_republishing_startup_zero() {
+    let mut watch = ScanGauges::default();
+    let mut tracker = Default::default();
+    for split in [false, true] {
+        let mut d = row(KEYS[0], 1, START, 0);
+        if split {
+            cells(&mut d, &[0, 67]);
+        }
+        let mut raw = d.clone();
+        watch.apply(std::slice::from_mut(&mut d), START, &mut tracker);
+        raw.replayed = true;
+        watch.apply(std::slice::from_mut(&mut raw), START + 10, &mut tracker);
+        assert!(!raw.live() && raw.percent != 0);
+        if split {
+            assert_eq!(raw.percent, 67);
+            assert_eq!(raw.batteries[0].percent, -1);
+        }
+        let mut next = row(KEYS[0], 1, START + 20, 0);
+        if split {
+            cells(&mut next, &[0, 66]);
+        }
+        watch.apply(std::slice::from_mut(&mut next), START + 20, &mut tracker);
+        assert!(next.live() && next.percent == 0);
+        watch.apply(&mut [], START + 21, &mut tracker);
+    }
+}
+
+#[test]
+fn same_percentage_changing_contributor_uses_its_own_measurement_time() {
+    let key = KEYS[0];
+    let mut m = Monitor::default();
+    let mut pair = row(key, 1, START, 34);
+    cells(&mut pair, &[34, 34]);
+    m.accept(vec![pair.clone()], START);
+    pair.reception.as_mut().unwrap().samples[0].at = START + 100;
+    m.receive_power(vec![pair.clone()], START + 100);
+    assert_eq!(m.last[key].time, Some(START + 100));
+    stamp(&mut pair, 0, START + 110, true);
+    m.receive_power(vec![pair], START + 110);
+    assert!(!m.devices[0].charging && m.devices[0].batteries[0].charging);
+    assert_eq!(m.last[key].time, Some(START));
+    assert_eq!(m.cache[0].0[key].0, START);
+}
+
+#[test]
+fn cable_only_transition_flushes_the_last_real_discharge_before_interrupting() {
+    for split in [false, true] {
+        let mut m = Monitor::default();
+        let key = KEYS[0];
+        for (at, pct, plugged) in [(0, 70, false), (360, 69, false), (370, 69, true)] {
+            let mut d = row(key, 0, START + at.min(360), pct);
+            if split {
+                cells(&mut d, &[pct]);
+            }
+            stamp(&mut d, 0, START + at, plugged);
+            m.accept(vec![d], START + at);
+        }
+        let end = m.history.last_sample(key).unwrap();
+        assert_eq!(
+            (end.percent, end.time, end.charging),
+            (69, START + 360, false)
+        );
+        assert_eq!(m.last[key].time, Some(START + 360));
+    }
+}
+
+#[test]
+fn worker_recovery_with_one_fresh_sibling_does_not_refresh_the_older_cell() {
+    for partial in [false, true] {
+        let mut m = Monitor::default();
+        let key = KEYS[0];
+        let mut d = row(key, 1, START, 30);
+        cells(&mut d, &[30, 50]);
+        m.accept(vec![d.clone()], START);
+        m.accept(
+            m.deferred_inventory(crate::InventorySource::Windows),
+            START + 60,
+        );
+        d.batteries[1].percent = 49;
+        let b = &mut d.reception.as_mut().unwrap().samples[1];
+        b.raw = 49;
+        b.at = START + 70;
+        if partial {
+            m.receive_power(vec![d], START + 70);
+        } else {
+            m.accept(vec![d], START + 70);
+        }
+        assert_eq!(m.last[key].time, Some(START));
+        assert_eq!(m.cache[0].0[key].0, START);
+        assert_eq!(m.devices[0].batteries[1].percent, 49);
+        assert!(m.devices[0].reception.as_ref().unwrap().repeated("part-0"));
+    }
+}
+
+#[test]
+fn unsuccessful_hid_scan_cannot_confirm_loss_from_previous_inventory() {
+    let mut m = Monitor::default();
+    let mut d = row(KEYS[0], 0, START, 42);
+    d.usb_id = Some((0x2222, 0x5555));
+    let other = row(KEYS[1], 0, START, 58);
+    m.accept(vec![d.clone(), other.clone()], START);
+    for i in [1, 60, 240] {
+        let mut batch = m.deferred_inventory(crate::InventorySource::Hid);
+        assert_eq!(batch.len(), 1);
+        batch[0].inventory_incomplete = true;
+        m.include_detached(&mut batch, |_| true);
+        assert_eq!(batch.len(), 1);
+        batch.push(replay(KEYS[1]));
+        m.accept(batch, START + i);
+        assert_eq!(m.minimum(), Some(58));
+        assert!(!m.needs_confirmation(Feed::Standard));
+        assert_eq!(m.last[KEYS[0]].time, Some(START));
+    }
+    for i in [241, 245] {
+        let mut complete = vec![other.clone()];
+        m.include_detached(&mut complete, |_| true);
+        m.accept(complete, START + i);
+    }
+    assert!(
+        !m.devices
+            .iter()
+            .find(|r| r.key == KEYS[0])
+            .unwrap()
+            .connected
+    );
+}
+
+#[test]
+fn watch_recovers_unchanged_cache_only_for_the_failed_worker() {
+    use crate::InventorySource::*;
+    for (source, key) in [
+        (Windows, "sim:phone"),
+        (Headset, "hsc:ear"),
+        (Hid, "usb:pair"),
+    ] {
+        let mut watch = ScanGauges::default();
+        let mut tracker = Default::default();
+        let mut original = row(key, 1, START, 67);
+        if source == Hid {
+            original.usb_id = Some((1, 2));
+        }
+        let mut first = original.clone();
+        watch.apply(std::slice::from_mut(&mut first), START, &mut tracker);
+        assert!(first.live());
+        for other in [Windows, Headset, Hid] {
+            assert_eq!(
+                watch.deferred_inventory(other).len(),
+                usize::from(other == source)
+            );
+        }
+        let mut failure = watch.deferred_inventory(source);
+        watch.apply(&mut failure, START + 50, &mut tracker);
+        assert!(!failure[0].live() && failure[0].poll_deferred);
+        let mut cached = original.clone();
+        cached.replayed = true;
+        watch.apply(std::slice::from_mut(&mut cached), START + 70, &mut tracker);
+        assert_eq!((cached.percent, cached.cached_at), (67, Some(START)));
+        assert!(!cached.live() && !cached.poll_deferred);
+        watch.apply(&mut [], START + 80, &mut tracker);
+        original.replayed = true;
+        watch.apply(
+            std::slice::from_mut(&mut original),
+            START + 90,
+            &mut tracker,
+        );
+        assert_eq!(original.percent, -1);
+    }
+}
+
+#[test]
+fn watch_repeated_stamped_samples_never_renew_the_gauge_or_lose_cable_updates() {
+    for split in [false, true] {
+        let mut watch = ScanGauges::default();
+        let mut tracker = Default::default();
+        let mut packet = row(KEYS[0], 1, START, 46);
+        if split {
+            cells(&mut packet, &[46]);
+        }
+        for dt in [0, 10, 20, 30, 40, 50] {
+            if dt == 30 {
+                stamp(&mut packet, 0, START + dt, true);
+            }
+            if dt == 50 {
+                packet.reception.as_mut().unwrap().samples[0].at = START + dt;
+            }
+            let mut d = packet.clone();
+            watch.apply(std::slice::from_mut(&mut d), START + dt, &mut tracker);
+            assert_eq!(d.charging, dt >= 30);
+            assert_eq!(d.replayed, matches!(dt, 10 | 20 | 40));
+            assert_eq!(d.cached_at, d.replayed.then_some(START));
+            assert_eq!(d.percent, 46);
+        }
+    }
+}
+
+#[test]
+fn equal_sibling_removal_cannot_transfer_its_newer_timestamp() {
+    let mut d = row(KEYS[0], 1, START, 34);
+    cells(&mut d, &[34, 34]);
+    let mut m = Monitor::default();
+    m.accept(vec![d.clone()], START);
+    d.reception.as_mut().unwrap().samples[0].at = START + 100;
+    m.accept(vec![d.clone()], START + 100);
+    assert_eq!(m.last[KEYS[0]].time, Some(START + 100));
+    d.batteries.remove(0);
+    d.reception.as_mut().unwrap().samples.remove(0);
+    d.summarize_batteries();
+    m.accept(vec![d], START + 110);
+    assert_eq!(m.last[KEYS[0]].time, Some(START));
+    assert_eq!(m.cache[0].0[KEYS[0]].0, START);
+}
+
+#[test]
+fn a_late_low_sibling_cannot_piggyback_on_a_fresh_recovery() {
+    for partial in [false, true] {
+        let mut m = Monitor::default();
+        let key = KEYS[0];
+        let mut packet = row(key, 1, START, 60);
+        cells(&mut packet, &[60, 70]);
+        m.accept(vec![packet], START);
+        m.accept(vec![Device::deferred(key.into())], START + 30);
+        for dt in [70, 80, 90] {
+            let mut packet = row(key, 1, START + dt, 4);
+            let late = dt < 90;
+            cells(&mut packet, &[if late { 4 } else { 59 }, 69]);
+            if late {
+                packet.reception.as_mut().unwrap().samples[0].at = START - 10;
+            }
+            let alerts = if partial {
+                m.receive_power(vec![packet], START + dt)
+            } else {
+                m.accept(vec![packet], START + dt)
+            };
+            assert!(alerts.is_empty());
+            assert_eq!(m.minimum(), Some(if late { 69 } else { 59 }));
+            assert_eq!(m.devices[0].batteries[0].reporting(), !late);
+            assert!(m.history.last_sample(key).unwrap().percent > 4);
+        }
+    }
+}
+
+#[test]
+fn same_second_cable_only_recovery_cannot_revive_a_deferred_low() {
+    for partial in [false, true] {
+        let mut m = Monitor::default();
+        let mut packet = row(KEYS[0], 1, START, 4);
+        stamp(&mut packet, 0, START, true);
+        m.accept(vec![packet.clone()], START);
+        m.accept(vec![Device::deferred(KEYS[0].into())], START);
+        stamp(&mut packet, 0, START, false);
+        let alerts = if partial {
+            m.receive_power(vec![packet], START)
+        } else {
+            m.accept(vec![packet], START)
+        };
+        assert!(alerts.is_empty());
+        assert_eq!(m.minimum(), None);
+        m.accept(vec![row(KEYS[0], 1, START + 1, 4)], START + 1);
+        assert_eq!(m.minimum(), Some(4));
+    }
+}
+
+#[test]
+fn deferred_read_breaks_unconfirmed_full_but_a_real_signal_wins() {
+    for key in KEYS {
+        let mut m = Monitor::default();
+        let feed = Feed::of(key);
+        for (dt, pct, full) in [
+            (0, 80, false),
+            (10, 100, false),
+            (25, 100, false),
+            (40, 100, false),
+            (45, 100, true),
+        ] {
+            if dt == 40 {
+                m.receive(feed, vec![Device::deferred(key.into())], START + 30);
+            }
+            let mut packet = row(key, 1, START + dt, pct);
+            stamp(&mut packet, 0, START + dt, true);
+            packet.full = full;
+            packet.full_signal = full;
+            m.receive(feed, vec![packet], START + dt);
+            assert_eq!(
+                m.devices[0].percent,
+                if full { 100 } else { 80 },
+                "{key} dt={dt}"
+            );
+        }
+    }
+}
+
+#[test]
+fn watch_bare_defer_does_not_erase_route_or_reactivate_a_cable_only_report() {
+    for key in [KEYS[2], KEYS[3]] {
+        let mut watch = ScanGauges::default();
+        let mut tracker = Default::default();
+        let mut packet = row(key, 1, START, 50);
+        packet.usb_id = Some((1, 4));
+        packet.library_id = Some("sim:binding".into());
+        watch.apply(std::slice::from_mut(&mut packet), START, &mut tracker);
+        let mut deferred = Device::deferred(key.into());
+        watch.apply(
+            std::slice::from_mut(&mut deferred),
+            START + 10,
+            &mut tracker,
+        );
+        assert_eq!((deferred.percent, deferred.cached_at), (50, Some(START)));
+        assert!(!deferred.live());
+        stamp(&mut packet, 0, START + 20, true);
+        watch.apply(std::slice::from_mut(&mut packet), START + 20, &mut tracker);
+        assert!(!packet.live());
     }
 }

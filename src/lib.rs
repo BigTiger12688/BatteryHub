@@ -133,6 +133,9 @@ pub struct Device {
     /// decision and mark its last measurement stale, even without I/O stats.
     #[serde(skip)]
     pub poll_deferred: bool,
+    /// No successful inventory to support an inference from an absent product.
+    #[serde(skip)]
+    pub inventory_incomplete: bool,
     /// Physical HID product, independent of the logical model or slot ID.
     #[serde(skip)]
     pub input_id: Option<(u16, u16)>,
@@ -196,6 +199,7 @@ impl Default for Device {
             cached_property: false,
             replayed: false,
             poll_deferred: false,
+            inventory_incomplete: false,
             input_id: None,
             battery_identity: None,
             usb_id: None,
@@ -258,8 +262,8 @@ impl Device {
     pub fn external_reading(&self) -> serde_json::Value {
         let mut value = serde_json::json!(self);
         if let Some(row) = value.as_object_mut() {
-            row.remove("library_base");
-            row.remove("library_id");
+            row.remove("libraryBase");
+            row.remove("libraryId");
             row.insert("live".into(), self.live().into());
             if self.radio_silent {
                 row.insert("radioSilent".into(), true.into());
@@ -446,14 +450,58 @@ pub fn trace(line: &str) {
         let _ = writeln!(f, "{} {line}", chrono::Utc::now().to_rfc3339());
     }
 }
+#[derive(Default)]
+struct CliSession {
+    tracker: battery::Tracker,
+    gauges: monitor::ScanGauges,
+}
+static CLI_SESSION: std::sync::OnceLock<std::sync::Mutex<CliSession>> = std::sync::OnceLock::new();
+
 /// One-shot CLI scan, including devices with independent desktop timers.
 pub fn scan() -> Vec<Device> {
-    scan_impl(true)
+    scan_impl(true, |source| {
+        CLI_SESSION
+            .get()
+            .map(|lock| {
+                lock.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .gauges
+                    .deferred_inventory(source)
+            })
+            .unwrap_or_default()
+    })
 }
 
 /// Desktop slow worker. Dedicated HID workers provide the fast readings.
 pub fn scan_slow() -> Vec<Device> {
-    scan_impl(false)
+    scan_impl(false, |_| Vec::new())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventorySource {
+    Windows,
+    Hid,
+    Headset,
+}
+impl InventorySource {
+    fn owns(self, d: &Device) -> bool {
+        if monitor::Feed::of(&d.key) != monitor::Feed::Standard {
+            return false;
+        }
+        self == if d.key.starts_with("hsc:") {
+            Self::Headset
+        } else if d.usb_id.or(d.input_id).is_some() {
+            Self::Hid
+        } else {
+            Self::Windows
+        }
+    }
+}
+
+/// Only consult the previous inventory on a worker failure. Never hold
+/// the desktop monitor lock during enumeration or I/O.
+pub fn scan_inventory(on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
+    scan_impl(false, on_failure)
 }
 
 /// Additional pass between two normal inventory deadlines. Carry untouched
@@ -461,18 +509,33 @@ pub fn scan_slow() -> Vec<Device> {
 #[derive(Default)]
 pub struct FollowUp {
     hid: hid::traffic::Focus,
+    hid_keys: Vec<String>,
     windows: windows_devices::Targets,
 }
 impl FollowUp {
     pub fn scan(mut self) -> Vec<Device> {
         let mut devices = Vec::new();
         let windows = (!self.windows.is_empty()).then(|| {
-            let targets = std::mem::take(&mut self.windows);
-            let headset = targets.keys().any(|key| key.starts_with("hsc:"));
+            let mut targets = self.windows.clone();
+            targets.retain(|key, _| !key.starts_with("hsc:"));
+            let headset: Vec<_> = self
+                .windows
+                .keys()
+                .filter(|key| key.starts_with("hsc:"))
+                .cloned()
+                .collect();
             std::thread::spawn(move || {
-                let mut rows = windows_devices::scan_for(targets);
-                if headset {
-                    headset::append(&mut rows);
+                let mut rows = if targets.is_empty() {
+                    vec![]
+                } else {
+                    let keys = targets.keys().cloned().collect::<Vec<_>>();
+                    windows_devices::scan_for(targets)
+                        .unwrap_or_else(|| keys.into_iter().map(Device::deferred).collect())
+                };
+                if !headset.is_empty() {
+                    headset::append_with_fallback(&mut rows, || {
+                        headset.into_iter().map(Device::deferred).collect()
+                    });
                 }
                 rows
             })
@@ -482,14 +545,25 @@ impl FollowUp {
                 pairs: std::mem::take(&mut self.hid.pairs),
                 untouched: self.hid.untouched.clone(),
             };
-            devices.extend(hid::scan_focused(Some(focus)));
+            devices.extend(hid::scan_focused(Some(focus)).with_fallback(|| {
+                std::mem::take(&mut self.hid_keys)
+                    .into_iter()
+                    .map(Device::deferred)
+                    .collect()
+            }));
         }
         if let Some(worker) = windows {
-            devices.extend(worker.join().unwrap_or_default());
+            match worker.join() {
+                Ok(rows) => devices.extend(rows),
+                Err(_) => devices.extend(self.windows.keys().cloned().map(Device::deferred)),
+            }
         }
         self.complete(devices)
     }
-    fn complete(self, devices: Vec<Device>) -> Vec<Device> {
+    fn complete(self, mut devices: Vec<Device>) -> Vec<Device> {
+        // The external headset tool enumerates all headsets even when only
+        // one was requested. It must not renew, discover or notify siblings.
+        devices.retain(|d| !d.key.starts_with("hsc:") || self.windows.contains_key(&d.key));
         let mut rows = monitor::normalize(devices);
         for key in self.hid.untouched {
             if !rows.iter().any(|d| d.key == key) {
@@ -504,9 +578,9 @@ impl FollowUp {
     }
 }
 
-fn scan_impl(all: bool) -> Vec<Device> {
+fn scan_impl(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
     let start = std::time::Instant::now();
-    let devices = collect(all);
+    let devices = collect(all, on_failure);
     trace(&format!(
         "poll elapsed_ms={} devices={} fresh={} offline={}",
         start.elapsed().as_millis(),
@@ -516,29 +590,36 @@ fn scan_impl(all: bool) -> Vec<Device> {
     ));
     devices
 }
-fn collect(all: bool) -> Vec<Device> {
-    let hid = std::thread::spawn(hid::scan);
-    let mut devices = windows_devices::scan();
+fn collect(all: bool, on_failure: impl Fn(InventorySource) -> Vec<Device>) -> Vec<Device> {
+    let hid = std::thread::spawn(|| hid::scan_focused(None));
+    let mut devices =
+        windows_devices::try_scan().unwrap_or_else(|| on_failure(InventorySource::Windows));
     if all {
         devices.extend(crate::hid::poll_scheduled());
         devices.extend(crate::hid::custom::poll());
     }
-    devices.extend(hid.join().unwrap_or_default());
-    headset::append(&mut devices);
+    devices.extend(
+        hid.join()
+            .unwrap_or_default()
+            .with_fallback(|| on_failure(InventorySource::Hid)),
+    );
+    headset::append_with_fallback(&mut devices, || on_failure(InventorySource::Headset));
     let mut devices = monitor::normalize(devices);
     if all {
         // Keep the same transition handling across consecutive --watch scans.
-        static TRACKER: std::sync::OnceLock<std::sync::Mutex<battery::Tracker>> =
-            std::sync::OnceLock::new();
         let now = chrono::Utc::now().timestamp();
-        let mut tracker = TRACKER
-            .get_or_init(|| std::sync::Mutex::new(monitor::scan_tracker(&devices, now)))
+        let mut session = CLI_SESSION
+            .get_or_init(|| {
+                std::sync::Mutex::new(CliSession {
+                    tracker: monitor::scan_tracker(&devices, now),
+                    gauges: Default::default(),
+                })
+            })
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let CliSession { tracker, gauges } = &mut *session;
         tracker.prune(now);
-        for d in &mut devices {
-            monitor::adjust_scan(&mut tracker, d, now);
-        }
+        gauges.apply(&mut devices, now, tracker);
     }
     devices
 }

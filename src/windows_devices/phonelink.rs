@@ -78,13 +78,40 @@ fn parse_card(rule: &Provider, json: &str) -> Option<Device> {
     d.name = name.into();
     Some(d)
 }
-pub fn read() -> Option<Device> {
-    static PREVIOUS: Mutex<Option<(SystemTime, u64)>> = Mutex::new(None);
-    let mut previous = PREVIOUS.lock().ok()?;
-    observe(&mut previous, read_card(), SystemTime::now())
+#[derive(PartialEq)]
+struct CardVersion {
+    modified: SystemTime,
+    revision: u64,
+    phone: String,
+    percent: i32,
+    charging: bool,
+}
+pub(super) struct Pending {
+    revision: u64,
+    card: Option<(SystemTime, Device)>,
+}
+impl Pending {
+    pub(super) fn deliver(self) -> Option<Device> {
+        static PREVIOUS: Mutex<Option<CardVersion>> = Mutex::new(None);
+        let mut previous = PREVIOUS.lock().ok()?;
+        if self.revision != crate::hid::system::revision() {
+            return None;
+        }
+        observe(&mut previous, self.card, SystemTime::now())
+    }
+}
+pub(super) fn read(targets: Option<&super::Targets>) -> Option<Pending> {
+    let revision = crate::hid::system::revision();
+    let card = read_card();
+    if let (Some(keys), Some((_, device))) = (targets, &card)
+        && !keys.contains_key(&device.key)
+    {
+        return None;
+    }
+    Some(Pending { revision, card })
 }
 fn observe(
-    previous: &mut Option<(SystemTime, u64)>,
+    previous: &mut Option<CardVersion>,
     card: Option<(SystemTime, Device)>,
     now: SystemTime,
 ) -> Option<Device> {
@@ -95,8 +122,16 @@ fn observe(
     device.asleep = now.duration_since(modified).unwrap_or_default().as_secs() > 3 * 3600;
     // Do not suppress the transition into sleep, or the reconnect after a
     // missing card. A newly written card is a new observation even at 50% twice.
-    let version = (modified, crate::hid::system::revision());
-    device.replayed = !device.asleep && *previous == Some(version);
+    // A filesystem can give two writes the same timestamp. Include the
+    // observation in the version without retaining the phone's name.
+    let version = CardVersion {
+        modified,
+        revision: crate::hid::system::revision(),
+        phone: super::opaque_id(&device.name),
+        percent: device.percent,
+        charging: device.charging,
+    };
+    device.replayed = !device.asleep && previous.as_ref() == Some(&version);
     *previous = (!device.asleep).then_some(version);
     Some(device)
 }
@@ -121,8 +156,58 @@ fn read_card() -> Option<(SystemTime, Device)> {
 mod tests {
     use super::*;
     #[test]
+    fn timed_out_phone_card_is_fresh_on_the_next_successful_inventory() {
+        use super::super::run_inventory;
+        use std::{
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                mpsc,
+            },
+            time::{Duration, Instant},
+        };
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let revision = super::super::test_revision();
+        let t = SystemTime::now();
+        let pending = move || {
+            Some((
+                Default::default(),
+                Some(Pending {
+                    revision,
+                    card: Some((
+                        t,
+                        Device {
+                            percent: 67,
+                            ..Default::default()
+                        },
+                    )),
+                }),
+            ))
+        };
+        let (release, hold) = mpsc::channel();
+        assert!(
+            run_inventory(&BUSY, Duration::ZERO, move || {
+                let result = pending();
+                hold.recv().unwrap();
+                result
+            })
+            .is_err()
+        );
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while BUSY.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        for repeated in [false, true] {
+            let (rows, _) = run_inventory(&BUSY, Duration::from_secs(3), pending).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].percent, rows[0].replayed), (67, repeated));
+        }
+    }
+    #[test]
     fn repeats_are_versions_not_percentages() {
         use std::time::Duration;
+        super::super::test_revision();
         let mut previous = None;
         let t = SystemTime::now();
         let next = t + Duration::from_secs(10);
@@ -143,6 +228,31 @@ mod tests {
         let stale = next + Duration::from_secs(10801);
         let d = observe(&mut previous, card(next), stale).unwrap();
         assert!(d.asleep && !d.replayed);
+    }
+    #[test]
+    fn same_file_time_does_not_hide_a_changed_charge_or_phone() {
+        super::super::test_revision();
+        let mut previous = None;
+        let t = SystemTime::now();
+        for (name, percent, charging) in [
+            ("First", 51, false),
+            ("First", 51, true),
+            ("First", 52, true),
+            ("Second", 52, true),
+        ] {
+            let d = Device {
+                name: name.into(),
+                percent,
+                charging,
+                ..Default::default()
+            };
+            assert!(
+                !observe(&mut previous, Some((t, d.clone())), t)
+                    .unwrap()
+                    .replayed
+            );
+            assert!(observe(&mut previous, Some((t, d)), t).unwrap().replayed);
+        }
     }
     fn parse(json: &str) -> Option<Device> {
         parse_card(&provider("adaptiveCard")?, json)

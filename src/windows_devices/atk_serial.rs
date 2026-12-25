@@ -19,14 +19,9 @@ use windows_sys::{
 const COMPORT: GUID = GUID::from_u128(0x86e0d1e0_8089_11d0_9ce4_08003e301f73);
 
 fn model(instance: &str) -> Option<u16> {
-    let (v, p) = instance.strip_prefix(r"USB\VID_")?.split_once("&PID_")?;
-    let p = p.split(['&', '\\']).next()?;
-    if v.len() != 4 || p.len() != 4 {
-        return None;
-    }
-    let pid = u16::from_str_radix(p, 16).ok()?;
+    let (vendor, pid) = super::usb_product(instance)?;
     let [vid, _] = system::serial(pid)?.1.serial_product()?;
-    (u16::from_str_radix(v, 16).ok()? == vid).then_some(pid)
+    (vendor == vid).then_some(pid)
 }
 fn ignored(pid: u16) -> bool {
     system::serial(pid)
@@ -204,6 +199,8 @@ mod tests {
     #[test]
     fn serial_scope() {
         assert_eq!(model(r"USB\VID_054C&PID_0E53&MI_00\AB"), Some(0x0e53));
+        assert_eq!(model(r"USB\VID_+54C&PID_0E53&MI_00\AB"), None);
+        assert_eq!(model(r"USB\VID_054C&PID_+E53&MI_00\AB"), None);
         assert_eq!(model(r"USB\VID_373B&PID_11CB&MI_02\AB"), Some(0x11cb));
         assert_eq!(model(r"USB\VID_373B&PID_12030\AB"), None);
         assert_eq!(model(r"USB\VID_373B&PID_1205\AB"), None);

@@ -65,6 +65,17 @@ pub(super) struct Rule {
     pub(super) review: Option<Review>,
 }
 
+type Endpoint = ((u16, u16, u16, u16), u16);
+impl Rule {
+    fn endpoint(&self) -> Endpoint {
+        let layout = self.profile.layout();
+        (
+            (layout.vid, layout.pid, layout.usage_page, layout.usage),
+            self.release,
+        )
+    }
+}
+
 // Build the trusted reference index without looking up its own drivers.
 // Other snapshots must pass the same checks against this immutable baseline.
 type Library = (Vec<Rule>, Details);
@@ -121,11 +132,22 @@ fn check((rules, details): &Library) -> Result<()> {
     Ok(())
 }
 
+// Decoding lazy members can fail until the recovery image is ready. Only a
+// completed validation belongs to the immutable index for this process.
+fn check_once(validated: &Mutex<bool>, validate: impl FnOnce() -> Result<()>) -> Result<()> {
+    let mut done = validated.lock().unwrap_or_else(|e| e.into_inner());
+    if !*done {
+        validate()?;
+        *done = true;
+    }
+    Ok(())
+}
+
 pub(super) fn parse(bytes: &[u8]) -> Result<Library> {
     if crate::library_files::is_bundle(bytes) {
-        static CHECK: OnceLock<Result<()>> = OnceLock::new();
+        static CHECK: Mutex<bool> = Mutex::new(false);
         let base = base()?;
-        CHECK.get_or_init(|| check(base)).clone()?;
+        check_once(&CHECK, || check(base))?;
         return Ok(base.clone());
     }
     let library = decode(bytes, false, |s| std::borrow::Cow::Owned(s.to_owned()))?;
@@ -441,6 +463,36 @@ impl Catalog {
         }
     }
 
+    fn due<'a>(
+        &mut self,
+        rules: &'a [Rule],
+        present: &BTreeSet<Endpoint>,
+        started: Instant,
+        plan: &QueryPlan,
+        force: crate::hid::Refresh,
+        known_ids: &BTreeSet<String>,
+    ) -> Vec<(Option<Instant>, &'a Rule)> {
+        let mut pending = Vec::new();
+        for r in rules {
+            // The remaining vendor collections of a composite receiver are
+            // not proof that its battery endpoint is still attached.
+            if !present.contains(&r.endpoint()) {
+                self.detached(r, started, known_ids.contains(&r.id));
+                continue;
+            }
+            let time = self.attempted.get(&r.id).copied();
+            if force.includes(r.profile.ids())
+                || time.is_none_or(|t| {
+                    r.profile
+                        .due(&r.id, plan, started.saturating_duration_since(t))
+                })
+            {
+                pending.push((time, r))
+            }
+        }
+        pending
+    }
+
     fn record_poll(
         &mut self,
         rule: &Rule,
@@ -453,12 +505,16 @@ impl Catalog {
             return;
         }
         self.attempted.insert(rule.id.clone(), started);
+        if result
+            .as_ref()
+            .is_none_or(|d| d.poll_deferred || !d.connected)
+        {
+            self.sessions.remove(&rule.id);
+        }
         if let Some(device) = result {
             self.cache.insert(rule.id.clone(), (started, device));
             return;
         }
-        // Do not hold an open session through a potentially indefinite pause.
-        self.sessions.remove(&rule.id);
         let published = self.cache.contains_key(&rule.id);
         if denied && (published || has_preference) {
             let row = rule.profile.deferred_row(&rule.id, published);
@@ -753,10 +809,6 @@ pub(super) fn read(
         .map(|v| v.with_hid_identity(c))
 }
 
-fn observed_row(rule: &Rule, result: Option<Device>, seen: bool, deferred: bool) -> Option<Device> {
-    result.or_else(|| (seen && !deferred).then(|| rule.profile.offline_row(&rule.id)))
-}
-
 // Do not open absent products or publish a library rule
 // before its first valid reply. Misses never create phantom offline devices.
 pub(super) fn due_rules<'a>(
@@ -766,37 +818,20 @@ pub(super) fn due_rules<'a>(
     plan: &QueryPlan,
     force: crate::hid::Refresh,
     known_ids: &BTreeSet<String>,
-    revision: u64,
+    current: impl FnOnce() -> bool,
 ) -> Vec<(Option<Instant>, &'a Rule)> {
     if rules.is_empty() {
         return Vec::new();
     }
     let present: BTreeSet<_> = candidates(api)
         .into_iter()
-        .map(|c| ((c.vendor_id(), c.product_id()), c.release_number()))
+        .map(|c| (identity(c), c.release_number()))
         .collect();
     locked(|lib| {
-        let mut pending = Vec::new();
-        if revision != native::revision() {
-            return Ok(pending);
+        if !current() {
+            return Ok(Vec::new());
         }
-        for r in rules {
-            let pair = r.profile.ids();
-            if !present.contains(&(pair, r.release)) {
-                lib.detached(r, started, known_ids.contains(&r.id));
-                continue;
-            }
-            let time = lib.attempted.get(&r.id).copied();
-            if force.includes(pair)
-                || time.is_none_or(|t| {
-                    r.profile
-                        .due(&r.id, plan, started.saturating_duration_since(t))
-                })
-            {
-                pending.push((time, r))
-            }
-        }
-        Ok(pending)
+        Ok(lib.due(rules, &present, started, plan, force, known_ids))
     })
     .unwrap_or_default()
 }
@@ -842,7 +877,7 @@ pub(super) fn poll_one(
             crate::hid::discovery::ReadStamp::capture(),
             (result, denied),
         );
-        let result = observed_row(rule, result, seen, denied);
+        let result = rule.profile.observed_row(&rule.id, result, seen, denied);
         lib.record_poll(rule, started, result, denied, preference);
         Ok(())
     });
@@ -891,6 +926,98 @@ mod tests {
     fn doc(rules: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
     }
+    fn example_catalog() -> Catalog {
+        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
+        Catalog {
+            rules,
+            details,
+            sessions: Default::default(),
+            disabled: Default::default(),
+            cache: Default::default(),
+            attempted: Default::default(),
+        }
+    }
+
+    #[test]
+    fn sibling_collection_cannot_hold_a_missing_library_endpoint_or_delay_its_return() {
+        let mut lib = example_catalog();
+        let rules = lib.rules.clone();
+        let r = &rules[0];
+        let ((vid, pid, page, usage), release) = r.endpoint();
+        let start = Instant::now();
+        let now = start + Duration::from_millis(10);
+        let known = BTreeSet::from([r.id.clone()]);
+        let plan = QueryPlan::default();
+        let reading = r.profile.decode(&r.id, &[1, 170, 69, 0]).unwrap();
+        for other in [
+            ((vid, pid, page, usage ^ 1), release),
+            ((vid, pid, page ^ 1, usage), release),
+            ((vid, pid, page, usage), release ^ 1),
+            ((vid ^ 1, pid, page, usage), release),
+            ((vid, pid ^ 1, page, usage), release),
+        ] {
+            lib.forget_runtime(&r.id);
+            lib.record_poll(r, start, Some(reading.clone()), false, false);
+            let complete = BTreeSet::from([r.endpoint(), other]);
+            assert!(
+                lib.due(&rules, &complete, now, &plan, false.into(), &known)
+                    .is_empty()
+            );
+            assert!(lib.cache[&r.id].1.live());
+            assert!(
+                lib.due(
+                    &rules,
+                    &BTreeSet::from([other]),
+                    now,
+                    &plan,
+                    true.into(),
+                    &known
+                )
+                .is_empty()
+            );
+            assert!(!lib.cache[&r.id].1.connected);
+            assert!(lib.attempted.is_empty());
+            let pending = lib.due(&rules, &complete, now, &plan, false.into(), &known);
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].0, None);
+            assert_eq!(pending[0].1.id, r.id);
+        }
+    }
+
+    #[test]
+    fn library_refresh_then_denied_read_preserves_the_monitor_sample_only() {
+        use crate::monitor::{Feed, Monitor};
+        let mut lib = example_catalog();
+        let r = lib.rules[0].clone();
+        let mut m = Monitor::default();
+        let reading = r.profile.decode(&r.id, &[1, 170, 57, 1]).unwrap();
+        m.receive(Feed::Custom, vec![reading.clone()], 100);
+        let start = Instant::now();
+        for i in 1..=3 {
+            lib.forget_runtime(&r.id);
+            let at = start + Duration::from_secs(i);
+            let result = r.profile.observed_row(&r.id, None, true, true);
+            lib.record_poll(&r, at, result, true, false);
+            assert_eq!(lib.attempted[&r.id], at);
+            let row = &lib.cache[&r.id].1;
+            assert!(row.poll_deferred && row.replayed && !row.live());
+            assert!(
+                m.receive(Feed::Custom, vec![row.clone()], 100 + i as i64)
+                    .is_empty()
+            );
+            let stored = &m.devices[0];
+            assert!(stored.connected && !stored.live() && !stored.charging);
+            assert_eq!((stored.percent, stored.cached_at), (57, Some(100)));
+            assert!(!m.needs_confirmation(Feed::Custom));
+        }
+        assert!(r.profile.observed_row(&r.id, None, false, true).is_none());
+        assert_eq!(
+            r.profile
+                .observed_row(&r.id, Some(reading.clone()), true, true),
+            Some(reading)
+        );
+    }
+
     #[test]
     fn rule_indexes_keep_shared_product_revisions_separate_after_reordering() {
         let first = rule();
@@ -916,6 +1043,19 @@ mod tests {
         }
     }
     #[test]
+    fn bundled_validation_can_retry_after_repair_but_caches_success() {
+        let done = Mutex::new(false);
+        for failure in ["missing rule", "wrong digest"] {
+            assert_eq!(
+                check_once(&done, || Err(failure.into())).unwrap_err(),
+                failure
+            );
+        }
+        check_once(&done, || Ok(())).unwrap();
+        check_once(&done, || panic!("validated twice")).unwrap();
+    }
+
+    #[test]
     fn all_bundled_views_use_the_same_validated_index() {
         let (_, details) = parse(bundled()).unwrap();
         let copy = bundled().to_vec();
@@ -936,16 +1076,8 @@ mod tests {
     #[test]
     fn library_detach_preserves_only_known_rows_and_allows_fast_reattach() {
         use crate::monitor::{Feed, Monitor};
-        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
-        let r = rules[0].clone();
-        let mut lib = Catalog {
-            details,
-            rules,
-            sessions: Default::default(),
-            disabled: Default::default(),
-            cache: Default::default(),
-            attempted: Default::default(),
-        };
+        let mut lib = example_catalog();
+        let r = lib.rules[0].clone();
         let start = Instant::now();
         lib.detached(&r, start, false);
         assert!(lib.cache.is_empty());
@@ -954,9 +1086,20 @@ mod tests {
         live.connected = true;
         live.percent = 69;
         m.receive(Feed::Custom, vec![live.clone()], 100);
-        assert!(observed_row(&r, None, false, false).is_none());
-        assert!(observed_row(&r, None, true, true).is_none());
-        lib.record_poll(&r, start, observed_row(&r, None, true, false), false, false);
+        assert!(r.profile.observed_row(&r.id, None, false, false).is_none());
+        assert!(
+            r.profile
+                .observed_row(&r.id, None, true, true)
+                .unwrap()
+                .poll_deferred
+        );
+        lib.record_poll(
+            &r,
+            start,
+            r.profile.observed_row(&r.id, None, true, false),
+            false,
+            false,
+        );
         assert!(lib.attempted.contains_key(&r.id));
         m.receive(Feed::Custom, vec![lib.cache[&r.id].1.clone()], 103);
         lib.detached(&r, start + Duration::from_secs(6), true);
@@ -982,16 +1125,8 @@ mod tests {
 
     #[test]
     fn immediate_restore_drops_old_deadlines_but_keeps_a_newer_sample() {
-        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
-        let r = rules[0].clone();
-        let mut lib = Catalog {
-            rules,
-            details,
-            sessions: Default::default(),
-            disabled: Default::default(),
-            cache: Default::default(),
-            attempted: Default::default(),
-        };
+        let mut lib = example_catalog();
+        let r = lib.rules[0].clone();
         let changed = Instant::now();
         let reading = r.profile.decode(&r.id, &[1, 170, 63, 0]).unwrap();
         lib.record_poll(&r, changed, Some(reading.clone()), false, false);
@@ -1006,16 +1141,8 @@ mod tests {
 
     #[test]
     fn inactive_library_rules_drop_samples_and_deadlines_before_resume() {
-        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
-        let r = rules[0].clone();
-        let mut lib = Catalog {
-            rules,
-            details,
-            sessions: Default::default(),
-            disabled: Default::default(),
-            cache: Default::default(),
-            attempted: Default::default(),
-        };
+        let mut lib = example_catalog();
+        let r = lib.rules[0].clone();
         for cause in ["ignored", "owned", "disabled"] {
             lib.record_poll(
                 &r,
@@ -1047,16 +1174,8 @@ mod tests {
 
     #[test]
     fn denied_library_query_never_creates_unknown_devices_or_renews_a_sample() {
-        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
-        let rule = rules[0].clone();
-        let mut lib = Catalog {
-            details,
-            rules,
-            sessions: BTreeMap::new(),
-            disabled: BTreeSet::new(),
-            cache: BTreeMap::new(),
-            attempted: BTreeMap::new(),
-        };
+        let mut lib = example_catalog();
+        let rule = lib.rules[0].clone();
         let plan = QueryPlan::default();
         let at = Instant::now();
         lib.record_poll(&rule, at, None, true, false);

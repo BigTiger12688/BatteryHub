@@ -259,8 +259,11 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     None
 }
 
-fn poll(tx: mpsc::Sender<Device>) {
-    let Ok(api) = discovery::api() else { return };
+fn poll(tx: mpsc::Sender<Device>) -> bool {
+    let hardware = hotplug_revision();
+    let Ok(api) = discovery::api() else {
+        return false;
+    };
     let excluded = safety::inventory(&api);
     events::sync_receivers(&api);
     power::sync(&api);
@@ -274,7 +277,7 @@ fn poll(tx: mpsc::Sender<Device>) {
             && let Some(device) = single(&api, info)
             && tx.send(device.with_hid(info)).is_err()
         {
-            return;
+            return false;
         }
     }
     logitech::poll(&api, &tx);
@@ -290,49 +293,99 @@ fn poll(tx: mpsc::Sender<Device>) {
             && let Some(d) = rapoo::poll(&api, info, (info.usage_page(), info.usage()))
             && tx.send(d.with_hid(info)).is_err()
         {
-            return;
+            return false;
         }
+    }
+    hardware == hotplug_revision()
+}
+
+#[derive(Default)]
+pub(crate) struct ScanResult {
+    rows: Vec<Device>,
+    complete: bool,
+}
+impl ScanResult {
+    // Only the desktop knows which rows belonged to this scan. Do not
+    // consult its monitor until the worker stops delivering measurements.
+    pub(crate) fn with_fallback(mut self, missing: impl FnOnce() -> Vec<Device>) -> Vec<Device> {
+        if !self.complete {
+            for row in &mut self.rows {
+                if row.poll_deferred {
+                    row.inventory_incomplete = true;
+                }
+            }
+            for mut row in missing() {
+                if !self.rows.iter().any(|d| d.key == row.key) {
+                    row.inventory_incomplete = true;
+                    self.rows.push(row);
+                }
+            }
+        }
+        self.rows
     }
 }
 
 /// Bound total wait time, including synchronous feature reports inside the OS
 /// driver. If a driver stalls, return prior successes and never stack workers.
 pub fn scan() -> Vec<Device> {
-    scan_focused(None)
+    scan_focused(None).rows
 }
-pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> Vec<Device> {
+pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> ScanResult {
     static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return Vec::new();
+    run_scan(&BUSY, Duration::from_secs(12), move |tx, deadline| {
+        traffic::focus(focus);
+        traffic::inventory(deadline, Duration::from_secs(3));
+        poll(tx)
+    })
+}
+
+fn run_scan(
+    busy: &'static AtomicBool,
+    timeout: Duration,
+    read: impl FnOnce(mpsc::Sender<Device>, Instant) -> bool + Send + 'static,
+) -> ScanResult {
+    if busy.swap(true, Ordering::AcqRel) {
+        return ScanResult::default();
     }
-    struct Guard;
+    struct Guard(&'static AtomicBool);
     impl Drop for Guard {
         fn drop(&mut self) {
-            BUSY.store(false, Ordering::Release);
+            self.0.store(false, Ordering::Release);
         }
     }
-    let guard = Guard;
+    let guard = Guard(busy);
     let (tx, rx) = mpsc::channel();
-    let deadline = Instant::now() + Duration::from_secs(12);
+    let (done, finished) = mpsc::channel();
+    let deadline = Instant::now() + timeout;
     let worker = thread::Builder::new()
         .name("battery-hid".into())
         .spawn(move || {
-            let _guard = guard;
-            traffic::focus(focus);
-            traffic::inventory(deadline, Duration::from_secs(3));
-            poll(tx);
+            // Keep one sender until the completion verdict is available. A
+            // closed stream alone can also mean a worker unwound midway.
+            let complete = read(tx.clone(), deadline) && Instant::now() < deadline;
+            drop(guard);
+            let _ = done.send(complete);
+            drop(tx);
         });
     if worker.is_err() {
-        return Vec::new();
+        return ScanResult::default();
     }
     let mut devices = BTreeMap::new();
+    let mut complete = false;
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let Ok(device) = rx.recv_timeout(left) else {
-            break;
-        };
-        combine(&mut devices, device);
+        match rx.recv_timeout(left) {
+            Ok(device) => combine(&mut devices, device),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                complete = finished.try_recv().unwrap_or(false);
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
     }
-    devices.into_values().collect()
+    ScanResult {
+        rows: devices.into_values().collect(),
+        complete,
+    }
 }
 
 fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
@@ -404,6 +457,91 @@ pub fn dump() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_hid_scan_is_complete_but_failed_enumeration_keeps_known_routes() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let timeout = Duration::from_secs(3);
+        let complete = run_scan(&BUSY, timeout, |_, _| true);
+        assert!(complete.complete);
+        assert!(
+            complete
+                .with_fallback(|| panic!("unexpected fallback"))
+                .is_empty()
+        );
+        let failed = run_scan(&BUSY, timeout, |_, _| false);
+        assert!(!failed.complete && failed.rows.is_empty());
+        let rows = failed.with_fallback(|| vec![Device::deferred("known".into())]);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].inventory_incomplete && rows[0].poll_deferred && rows[0].replayed);
+        assert!(!BUSY.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn interrupted_hid_scan_keeps_actual_results_and_marks_only_unresolved_routes() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let result = run_scan(&BUSY, Duration::from_secs(3), |tx, _| {
+            for d in [
+                Device {
+                    key: "fresh".into(),
+                    percent: 71,
+                    ..Default::default()
+                },
+                Device {
+                    key: "gone".into(),
+                    connected: false,
+                    ..Default::default()
+                },
+                Device::deferred("busy".into()),
+            ] {
+                tx.send(d).unwrap();
+            }
+            false
+        });
+        assert!(!result.complete);
+        assert_eq!(result.rows.len(), 3);
+        let rows = result.with_fallback(|| {
+            ["fresh", "gone", "busy", "missing"]
+                .into_iter()
+                .map(|key| Device::deferred(key.into()))
+                .collect()
+        });
+        assert_eq!(rows.len(), 4);
+        let row = |key| rows.iter().find(|d| d.key == key).unwrap();
+        assert!(row("fresh").live() && !row("fresh").inventory_incomplete);
+        assert_eq!(row("fresh").percent, 71);
+        assert!(
+            !row("gone").connected && !row("gone").replayed && !row("gone").inventory_incomplete
+        );
+        for key in ["busy", "missing"] {
+            let d = row(key);
+            assert!(d.inventory_incomplete && d.poll_deferred && d.replayed);
+        }
+    }
+
+    #[test]
+    fn timed_out_hid_worker_rejects_overlap_and_late_reports_until_it_exits() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let timeout = Duration::from_secs(3);
+        let (release, wait) = mpsc::channel();
+        let (late, check) = mpsc::channel();
+        let result = run_scan(&BUSY, Duration::ZERO, move |tx, _| {
+            wait.recv().unwrap();
+            late.send(tx.send(Device::default()).is_err()).unwrap();
+            true
+        });
+        assert!(!result.complete && result.rows.is_empty());
+        let overlap = run_scan(&BUSY, timeout, |_, _| panic!("duplicate scan"));
+        assert!(!overlap.complete && overlap.rows.is_empty());
+        release.send(()).unwrap();
+        assert!(check.recv_timeout(timeout).unwrap());
+        let until = Instant::now() + timeout;
+        while BUSY.load(Ordering::Acquire) {
+            assert!(Instant::now() < until);
+            thread::yield_now();
+        }
+        assert!(run_scan(&BUSY, timeout, |_, _| true).complete);
+    }
 
     #[test]
     fn live_collection_wins_over_offline_or_stale_in_both_orders() {

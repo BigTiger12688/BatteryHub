@@ -219,6 +219,7 @@ struct AdvertCache {
     paired: BTreeMap<String, Group>,
     last_push: Option<Instant>,
     delivered: BTreeMap<String, (Instant, Parts)>,
+    pending: bool,
     revision: u64,
     exact: BTreeMap<u64, (Instant, Parts)>,
     rotating: BTreeMap<(u16, u64), BroadcastSample>,
@@ -227,13 +228,20 @@ impl AdvertCache {
     fn remember(&mut self, event: Match, at: Instant) {
         match event {
             Match::Exact(addr, parts) => {
+                if self.exact.get(&addr).is_some_and(|(seen, _)| *seen > at) {
+                    return;
+                }
                 self.exact.insert(addr, (at, parts));
             }
             Match::Model(model, addr, rssi, mut parts) => {
+                let previous = self.rotating.get(&(model, addr));
+                if previous.is_some_and(|sample| sample.at > at) {
+                    return;
+                }
                 // A later notification can omit the closed case or an idle
                 // bud. Merge only recent updates from the same broadcaster.
                 let mut observed = parts.levels.map(|v| v.map(|_| at));
-                if let Some(previous) = self.rotating.get(&(model, addr))
+                if let Some(previous) = previous
                     && !parts.single
                     && !previous.parts.single
                     && rssi.abs_diff(previous.signal) <= 15
@@ -303,13 +311,26 @@ pub(super) fn running() -> bool {
         .as_ref()
         .is_some_and(Subscription::running)
 }
-pub(super) fn shutdown() {
+pub(super) fn shutdown() -> bool {
     CONTINUOUS.store(false, std::sync::atomic::Ordering::Release);
     if let Ok(mut cache) = CACHE.try_lock() {
-        cache.watcher = None;
+        *cache = AdvertCache::default();
+        return true;
     }
+    false
 }
 impl AdvertCache {
+    fn acknowledge(&mut self, id: &str, at: Instant, parts: Parts, focus: Option<&super::Targets>) {
+        let key = format!("bt:{id}");
+        if focus.is_some_and(|keys| !keys.contains_key(&key)) {
+            // The shared watcher was drained, but this device won't be in
+            // the focused result. Allow delivery without waiting for a packet.
+            self.pending |= self.should_send(id, at, parts);
+            return;
+        }
+        crate::energy::broadcast(&key, at);
+        self.delivered.insert(id.into(), (at, parts));
+    }
     fn should_send(&self, id: &str, at: Instant, parts: Parts) -> bool {
         self.delivered.get(id).is_none_or(|(old, previous)| {
             at > *old && (parts != *previous || at.duration_since(*old) >= Duration::from_secs(30))
@@ -319,9 +340,8 @@ impl AdvertCache {
         let mut changed = false;
         if let Some(end) = wait
             && let Some(listener) = &self.watcher
-            && let Ok((event, at)) = listener
-                .rx
-                .recv_timeout(end.saturating_duration_since(Instant::now()))
+            && let Some((event, at)) =
+                super::receive_until(&listener.rx, end, super::sessions::stopping)
         {
             self.remember(event, at);
             changed = true;
@@ -369,10 +389,11 @@ pub(super) fn updates() -> BTreeMap<String, Group> {
         || cache
             .last_push
             .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
-        || !cache.take_events(None)
+        || (!cache.take_events(None) && !cache.pending)
     {
         return Default::default();
     }
+    cache.pending = false;
     cache.last_push = Some(Instant::now());
     let mut rows = BTreeMap::new();
     let mut changed = Vec::new();
@@ -393,8 +414,15 @@ pub(super) fn updates() -> BTreeMap<String, Group> {
     cache.delivered.extend(changed);
     rows
 }
-pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
+pub(super) fn read(
+    groups: &mut BTreeMap<String, Group>,
+    stop: Instant,
+    focus: Option<&super::Targets>,
+) {
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if super::sessions::stopping() {
+        return;
+    }
     let revision = crate::hid::system::revision();
     if cache.revision != revision {
         *cache = AdvertCache {
@@ -428,6 +456,7 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
         cache.watcher = None;
         cache.paired.clear();
         cache.delivered.clear();
+        cache.pending = false;
         return;
     }
     let continuous = CONTINUOUS.load(std::sync::atomic::Ordering::Acquire);
@@ -447,12 +476,19 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
     if !continuous {
         while Instant::now() < first && cache.take_events(Some(first)) {}
     }
-    if revision != crate::hid::system::revision() {
+    if super::sessions::stopping() || revision != crate::hid::system::revision() {
         cache.watcher = None;
         return;
     }
     cache.paired.clear();
-    cache.delivered.clear();
+    cache.pending = false;
+    cache.delivered.retain(|id, _| {
+        continuous
+            && focus.is_some()
+            && groups
+                .get(id)
+                .is_some_and(|g| g.audio_target() || g.paired_model())
+    });
     for (id, group) in groups
         .iter_mut()
         .filter(|(_, g)| g.audio_target() || g.paired_model())
@@ -465,8 +501,7 @@ pub(super) fn read(groups: &mut BTreeMap<String, Group>, stop: Instant) {
             && let Some(parts) = group.parts
             && let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max()
         {
-            crate::energy::broadcast(&format!("bt:{id}"), at);
-            cache.delivered.insert(id.clone(), (at, parts.value));
+            cache.acknowledge(id, at, parts.value, focus);
         }
     }
     if !continuous {
@@ -552,6 +587,45 @@ mod tests {
         assert!(cache.should_send("a", t + Duration::from_secs(1), v(50, false)));
         assert!(cache.should_send("a", t + Duration::from_secs(30), v(60, false)));
         assert!(cache.should_send("b", t, v(60, false)));
+    }
+
+    #[test]
+    fn late_advertisements_cannot_roll_back_exact_or_rotating_samples() {
+        let mut cache = AdvertCache::default();
+        let now = Instant::now();
+        let late = now - Duration::from_secs(2);
+        let latest = Parts::buds([Level::new(85, true), None, None]).unwrap();
+        let old = Parts::buds([Level::new(3, false), None, None]).unwrap();
+        for (time, data) in [(now, latest), (late, old)] {
+            cache.remember(Match::Exact(12, data), time);
+            cache.remember(Match::Model(3, 12, -30, data), time);
+        }
+        assert_eq!(cache.exact[&12], (now, latest));
+        assert_eq!(cache.best(3, true, now), Some(latest));
+        assert_eq!(cache.rotating[&(3, 12)].observed, [Some(now), None, None]);
+        cache.remember(Match::Model(3, 13, -20, old), late);
+        assert_eq!(cache.rotating[&(3, 13)].parts, old);
+    }
+
+    #[test]
+    fn targeted_inventory_does_not_acknowledge_unselected_broadcasts() {
+        let mut cache = AdvertCache::default();
+        let t = Instant::now();
+        let old = Parts::buds([Level::new(55, false), None, None]).unwrap();
+        let fresh = Parts::buds([Level::new(55, true), None, None]).unwrap();
+        cache.delivered.insert("other".into(), (t, old));
+        let targets = super::super::Targets::from([("bt:selected".into(), None)]);
+        let now = t + Duration::from_secs(2);
+        cache.acknowledge("other", now, old, Some(&targets));
+        assert!(!cache.pending);
+        cache.acknowledge("other", now, fresh, Some(&targets));
+        assert!(cache.pending);
+        assert_eq!(cache.delivered["other"], (t, old));
+        assert!(cache.should_send("other", now, fresh));
+        cache.acknowledge("selected", now, old, Some(&targets));
+        assert!(!cache.should_send("selected", now, old));
+        cache.acknowledge("other", now, fresh, None);
+        assert!(!cache.should_send("other", now, fresh));
     }
     #[test]
     fn rotating_addresses_use_recent_signal_and_expire() {

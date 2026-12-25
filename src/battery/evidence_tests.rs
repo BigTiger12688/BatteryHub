@@ -114,6 +114,165 @@ fn charging_cannot_generate_a_fictional_time_ramp() {
 }
 
 #[test]
+fn same_second_gauge_correction_replaces_diagnostics_without_double_training() {
+    let mut t = Tracker::default();
+    for value in [77, 77, 3, 3] {
+        let mut d = device("a", value);
+        t.adjust(&mut d, 100);
+        assert_eq!(d.percent, value);
+    }
+    let saved = t.study.report();
+    let stats = &saved["batteries"][0];
+    assert_eq!(stats["samples"], 1);
+    assert_eq!(stats["recent"].as_array().unwrap().len(), 1);
+    assert_eq!(stats["recent"][0]["raw"], 3);
+    assert_eq!(stats["recent"][0]["display"], 3);
+    assert_eq!(t.study.gauge("a", "", 100), Some(3));
+    assert_eq!(t.study.replay_inputs("a", 100)[0]["reported"], 3);
+    assert!(stats["medianDrop"].is_null());
+}
+
+#[test]
+fn coarse_and_estimated_levels_do_not_expose_sorting_weights_as_gauge_samples() {
+    for label in ["2/4", "Normal", "~50%"] {
+        let mut t = Tracker::default();
+        let mut d = Device {
+            level: label.into(),
+            ..device("a", 50)
+        };
+        t.adjust(&mut d, 100);
+        assert_eq!(t.study.gauge("a", "", 100), None);
+        assert!(t.study.replay_inputs("a", 100)[0]["reported"].is_null());
+    }
+}
+
+#[test]
+fn declared_bars_and_status_codes_never_train_percentage_rates_or_completion() {
+    for kind in [options::GaugeKind::Bars, options::GaugeKind::StatusOnly] {
+        let mut t = Tracker::default();
+        for i in 0..=36 {
+            let mut d = Device {
+                percent: (90 + i / 2).min(100),
+                charging: i < 32,
+                calibration: Some(
+                    options::Options {
+                        reported_level: kind,
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+                ..device("a", 0)
+            };
+            t.adjust(&mut d, 100 + i64::from(i) * 15);
+            assert!(!d.inferred_full, "{kind:?} at {i}");
+        }
+        let data = t.study.report();
+        let stats = &data["batteries"][0];
+        assert!(stats["chargeSeconds"].is_null() && stats["chargeStep"].is_null());
+        assert_eq!(stats["gauge"], "ordinal");
+    }
+}
+
+#[test]
+fn independent_full_indications_exclude_percentage_jitter_from_learned_rates() {
+    for charging in [true, false] {
+        let mut t = Tracker::default();
+        for i in 0..=8 {
+            let mut d = Device {
+                charging,
+                full: true,
+                full_signal: true,
+                ..device("a", if charging { 90 + i } else { 99 - i })
+            };
+            t.adjust(&mut d, 500 + i64::from(i) * 30);
+        }
+        let data = t.study.report();
+        let stats = &data["batteries"][0];
+        assert!(stats["drainSeconds"].is_null() && stats["chargeSeconds"].is_null());
+        assert!(stats["medianDrop"].is_null());
+    }
+}
+
+fn voltage_override() -> std::sync::Arc<options::Options> {
+    options::Options {
+        reported_level: options::GaugeKind::VoltageOnly,
+        curve: Some(std::array::from_fn(|i| 3000 + i as u16 * 50)),
+        ..Default::default()
+    }
+    .into()
+}
+
+#[test]
+fn a_voltage_override_cannot_revalidate_an_invalid_sibling_byte() {
+    let mut t = Tracker::default();
+    let mut d = Device {
+        calibration: Some(voltage_override()),
+        batteries: vec![
+            Component {
+                name: "live".into(),
+                percent: 70,
+                millivolts: 3600,
+                ..Default::default()
+            },
+            Component {
+                name: "absent".into(),
+                percent: 255,
+                millivolts: 3000,
+                ..Default::default()
+            },
+        ],
+        ..device("a", 70)
+    };
+    t.adjust(&mut d, 100);
+    assert!(!d.batteries[1].reporting());
+    assert_eq!(d.percent, 60);
+    assert_eq!(t.study.report()["batteries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_voltage_override_does_not_replace_a_non_numeric_hardware_state() {
+    for label in ["Low", "1/4", "~15%"] {
+        let mut d = Device {
+            level: label.into(),
+            calibration: Some(voltage_override()),
+            millivolts: 4000,
+            ..device("a", 15)
+        };
+        Tracker::default().adjust(&mut d, 100);
+        assert_eq!((d.percent, d.level.as_str()), (15, label));
+    }
+}
+
+#[test]
+fn cached_or_missing_levels_cannot_establish_a_discharge_capacity_endpoint() {
+    for cached in [true, false] {
+        let mut t = Tracker::default();
+        let mut at = 10000;
+        t.adjust(&mut device("cell", 73), at);
+        at += 500;
+        for raw in (23..=30).rev() {
+            for dt in [0, 15] {
+                t.adjust(&mut device("cell", raw), at + dt);
+            }
+            at += if raw <= 25 { 30 } else { 100 };
+        }
+        let mut gap = Device {
+            cached_at: cached.then_some(at - 15),
+            ..device("cell", if cached { 23 } else { -1 })
+        };
+        t.adjust(&mut gap, at);
+        for i in 0..=2 {
+            let mut d = Device {
+                charging: true,
+                ..device("cell", 23 + i)
+            };
+            t.adjust(&mut d, at + 30 + i64::from(i) * 60);
+        }
+        assert_eq!(t.study.report()["batteries"][0]["adaptive"]["tailCount"], 0);
+    }
+}
+
+#[test]
 fn restore_does_not_override_a_new_session() {
     let mut t = Tracker::default();
     t.restore("rx", 65, 15);

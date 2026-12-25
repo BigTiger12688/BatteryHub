@@ -256,6 +256,12 @@ struct Reading {
 }
 
 impl Reading {
+    fn interrupt_charge(&mut self) {
+        self.pending.top = None;
+        self.pending.plug = None;
+        self.peak = 0;
+    }
+
     fn initial(value: Value, time: i64) -> Self {
         Self {
             time,
@@ -652,7 +658,7 @@ impl Source<'_> {
             sample,
             cell.full,
             cell.full_signal,
-            !self.voltage_only && cell.level.is_empty(),
+            !self.voltage_only && stats.numeric(),
         );
         stats.adapt(
             &mut sample,
@@ -764,21 +770,28 @@ impl Tracker {
             !s.parts.is_empty()
         });
     }
+    pub(crate) fn interrupt(&mut self, d: &Device) {
+        let sleeping = d.asleep || d.radio_silent;
+        if d.connected && !sleeping {
+            // A missing or cached gauge alone cannot establish a disconnect.
+            self.study.missing_level(&d.key);
+        } else {
+            self.study.pause(&d.key, sleeping);
+        }
+        if let Some(s) = self.sessions.get_mut(&d.key) {
+            for part in s.parts.values_mut().flatten() {
+                part.asleep |= sleeping;
+                part.interrupt_charge();
+            }
+        }
+    }
     pub fn adjust(&mut self, d: &mut Device, now: i64) {
         if d.key.is_empty() {
             return;
         }
         if !d.live() {
-            if !d.replayed && !d.asleep && !d.radio_silent {
-                self.study.pause(&d.key, false);
-            }
-            if !d.replayed && (d.asleep || d.radio_silent) {
-                self.study.pause(&d.key, true);
-                if let Some(s) = self.sessions.get_mut(&d.key) {
-                    for part in s.parts.values_mut().flatten() {
-                        part.asleep = true;
-                    }
-                }
+            if !d.replayed {
+                self.interrupt(d);
             }
             return;
         }
@@ -793,12 +806,12 @@ impl Tracker {
                     .unwrap_or(-1)
             };
             if d.batteries.is_empty() {
-                if !d.voltage_only || profile.settings.curve.is_some() {
+                if d.level.is_empty() && (!d.voltage_only || profile.settings.curve.is_some()) {
                     d.percent = from_mv(d.millivolts);
                 }
             } else {
                 for c in &mut d.batteries {
-                    if c.online && c.percent >= 0 && c.level.is_empty() {
+                    if c.reporting() && c.level.is_empty() {
                         c.percent = from_mv(c.millivolts);
                     }
                 }
@@ -806,7 +819,7 @@ impl Tracker {
             }
             d.voltage_only = true;
             if !d.live() {
-                self.study.pause(&d.key, false);
+                self.interrupt(d);
                 return;
             }
         }
@@ -833,10 +846,10 @@ impl Tracker {
                 let keep = if single {
                     name.is_empty()
                 } else {
-                    d.batteries.iter().any(|c| c.online && c.name == *name)
+                    d.batteries.iter().any(|c| c.name == *name)
                 };
                 if !keep {
-                    self.study.reset_part(key, name);
+                    self.study.reset_part(key, name, false);
                 }
                 keep
             });
@@ -845,12 +858,26 @@ impl Tracker {
             if !c.reporting() || !(0..=100).contains(&c.percent) {
                 if !d.replayed {
                     state.parts.remove(&c.name);
-                    self.study.reset_part(key, &c.name);
+                    self.study
+                        .reset_part(key, &c.name, !c.online && c.status != "sleeping");
                 }
                 return;
             }
             if d.replayed || d.reception.as_ref().is_some_and(|r| r.repeated(&c.name)) {
-                if let Some(Some(r)) = state.parts.get(&c.name) {
+                if let Some(Some(r)) = state.parts.get_mut(&c.name) {
+                    if !d.replayed {
+                        let interrupted = r.previous.is_some_and(|s| {
+                            s.charging != c.charging
+                                || s.hardware_low != c.low_signal
+                                || (s.phase == learning::Phase::Confirmed) != c.full
+                        });
+                        // Fresh status alone can contradict a charge run. It
+                        // supplies no new percentage, time or discharge step.
+                        if interrupted {
+                            r.interrupt_charge();
+                        }
+                        self.study.status_only(key, c, interrupted);
+                    }
                     r.value.apply(c);
                 }
                 return;

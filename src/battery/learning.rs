@@ -293,7 +293,31 @@ impl Stats {
         }
     }
     pub fn record(&mut self, s: Sample, raw_level: String, level: String) {
-        if self.previous.is_some_and(|old| s.time == old.time) {
+        if let Some(old) = self.previous.filter(|old| s.time == old.time) {
+            // A second notification may correct the gauge inside the same
+            // timestamp second. Keep one observation and no zero-length step.
+            if let Some(last) = self.recent.back_mut()
+                && (s.raw != old.raw
+                    || s.mv != old.mv
+                    || s.charging != old.charging
+                    || s.hardware_low != old.hardware_low
+                    || s.display != old.display
+                    || s.phase != old.phase
+                    || last.raw_level != raw_level
+                    || last.level != level)
+            {
+                *last = Entry {
+                    sample: s,
+                    raw_level,
+                    level,
+                };
+                self.previous = Some(s);
+                self.before = None;
+                self.rates.pause();
+                self.adaptive.pause(true);
+                self.anchors.pause();
+                self.voltage.pause();
+            }
             return;
         }
         self.samples = self.samples.saturating_add(1);
@@ -310,7 +334,7 @@ impl Stats {
         let old = self.previous.replace(s);
         let wake = std::mem::take(&mut self.asleep);
         self.rates
-            .observe(old, s, wake, &self.scale, self.intervals.median(5));
+            .observe(old, s, wake, self.numeric(), self.intervals.median(5));
         if let Some(o) = old.filter(|o| (1..SESSION).contains(&s.time.saturating_sub(o.time))) {
             let change = s.raw - o.raw;
             if !wake
@@ -340,7 +364,11 @@ impl Stats {
                 } else if !s.charging && o.charging {
                     self.unplug_edges = self.unplug_edges.saturating_add(1);
                     self.charge_stops.push(change.unsigned_abs() as u16);
-                } else if !s.charging {
+                } else if !s.charging
+                    && self.numeric()
+                    && s.phase != Phase::Confirmed
+                    && o.phase != Phase::Confirmed
+                {
                     // Include a real, repeated coarse step after it has
                     // survived confirmation, never a one-packet outlier.
                     if o.reason == Reason::ConfirmDrop
@@ -417,8 +445,8 @@ impl Stats {
             level,
         });
     }
-    fn reset(&mut self) {
-        self.adaptive.pause(false);
+    fn reset(&mut self, disconnected: bool) {
+        self.adaptive.pause(!disconnected);
         self.anchors.pause();
         self.voltage.pause();
         self.rates.pause();
@@ -531,9 +559,13 @@ impl Study {
             .is_some_and(|e| e.sample.time == now && e.sample.rebased)
     }
     pub(crate) fn gauge(&self, key: &str, part: &str, now: i64) -> Option<i32> {
-        let sample = self.0.get(key)?.get(part)?.recent.back()?.sample;
-        (sample.time == now && !sample.voltage_only && (0..=100).contains(&sample.raw))
-            .then_some(sample.raw)
+        let stats = self.0.get(key)?.get(part)?;
+        let sample = stats.recent.back()?.sample;
+        (sample.time == now
+            && stats.numeric()
+            && !sample.voltage_only
+            && (0..=100).contains(&sample.raw))
+        .then_some(sample.raw)
     }
     // History uses learned transitions as corroboration, never as new observations.
     pub(crate) fn runtime_hint(&self, key: &str, part: &str) -> (Option<i64>, Option<i64>) {
@@ -550,9 +582,24 @@ impl Study {
             self.0.clear();
         }
     }
-    pub fn reset_part(&mut self, key: &str, name: &str) {
+    pub(super) fn status_only(&mut self, key: &str, c: &crate::Component, interrupted: bool) {
+        if let Some(stats) = self.0.get_mut(key).and_then(|parts| parts.get_mut(&c.name)) {
+            stats.has_full_signal |= c.full_signal || c.full;
+            if interrupted {
+                stats.reset(false);
+            }
+        }
+    }
+    pub(super) fn missing_level(&mut self, key: &str) {
+        if let Some(parts) = self.0.get_mut(key) {
+            for stats in parts.values_mut() {
+                stats.reset(false);
+            }
+        }
+    }
+    pub fn reset_part(&mut self, key: &str, name: &str, disconnected: bool) {
         if let Some(stats) = self.0.get_mut(key).and_then(|parts| parts.get_mut(name)) {
-            stats.reset();
+            stats.reset(disconnected);
         }
     }
     pub fn pause(&mut self, key: &str, sleeping: bool) {
@@ -564,7 +611,7 @@ impl Study {
                     stats.run = None;
                     stats.asleep = true;
                 } else {
-                    stats.reset();
+                    stats.reset(true);
                 }
             }
         }
@@ -685,7 +732,7 @@ impl Study {
                 let checks = s.anchors.report(step);
                 let gauge = if s.voltage_source {
                     "voltageOnly"
-                } else if s.scale != "Percent" {
+                } else if !s.numeric() {
                     "ordinal"
                 } else if checks["winner"] == "reported" {
                     "supported"

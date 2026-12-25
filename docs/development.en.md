@@ -202,14 +202,25 @@ From the repository root on Windows, run `cargo test --locked --lib lifecycle:: 
 - Battery level and charge status can have separate timestamps. The suite delivers four overlapping reports in all 24 orders, routing each through a full scan or a notification. For all 384 combinations it checks both fields and sample age against an independent reference after every delivery and verifies the other device's age stays unchanged.
 - Run `cargo test --locked --lib independent_clocks_match_reference` to isolate that check. Failures show the order, delivery paths and step. Read the path bits from the least significant bit first, with 0 for a scan and 1 for a notification.
 - A random sequence invariant failure prints the seed, zero-based step and a reduced sequence. Use the same commit and seed and enough steps to include the failure.
+- The default generator samples the whole event list. Set `BH_LIFECYCLE_PROFILE` to draw about two thirds of events from a focused group and the rest from the full list. These runs cover standard scans, independently scheduled receivers and personal rules. Keep the profile number when replaying a failure. Omit it or use 0 to preserve the original seed sequence.
+
+| ID | Focus | ID | Focus |
+| --- | --- | --- | --- |
+| 1 | Offline reports, deferrals and valid replies in one scan | 6 | Wrong worker, duplicate and delayed reports |
+| 2 | Radio silence, sleep and input wake | 7 | Removal, replacement and late replies |
+| 3 | Initial zero, charging and independent reports | 8 | Discrete levels, cached properties and reordering |
+| 4 | Partial and reordered components, case alone | 9 | Clear history, hide devices and reset learning |
+| 5 | Cable changes and full signals without a new level | 10 | Replacement mixed with late replies and input |
+
 - The PowerShell example replays seed 584. For a longer run, set the seed to 0, runs to 8192 and steps to 256 for 2,097,152 random events.
 
 ```powershell
+$env:BH_LIFECYCLE_PROFILE = '0'
 $env:BH_LIFECYCLE_SEED = '584'
 $env:BH_LIFECYCLE_RUNS = '1'
 $env:BH_LIFECYCLE_STEPS = '256'
 cargo test --locked --lib monitor::lifecycle::generated_sequences -- --nocapture
-Remove-Item Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
+Remove-Item Env:BH_LIFECYCLE_PROFILE, Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
 ```
 
 Schedule counts measure query admissions. Actual USB traffic, radio power consumption and firmware responses require hardware testing.

@@ -136,8 +136,9 @@ struct Trace {
     start: i64,
     last: i64,
     pct: i32,
+    level: String,
     stable: u32,
-    part: Vec<(String, i32)>,
+    part: Vec<(String, i32, String)>,
     // Only commit net drops from contiguous runs. A rebound is not
     // evidence of a charge cycle or another full percentage point spent.
     segment: Option<(bool, i64, i32)>,
@@ -260,6 +261,8 @@ impl Meter {
             if !d.replayed {
                 self.trace = Trace {
                     sleeping: d.asleep || d.radio_silent,
+                    // The same cached broadcast can outlive a link outage.
+                    broadcast: self.trace.broadcast,
                     ..Default::default()
                 };
             }
@@ -282,16 +285,17 @@ impl Meter {
             .batteries
             .iter()
             .filter(|p| p.reporting())
-            .map(|p| (p.name.clone(), p.percent))
+            .map(|p| (p.name.clone(), p.percent, p.level.clone()))
             .collect();
         parts.sort_unstable();
         let charging = d.charging || d.batteries.iter().any(|p| p.reporting() && p.charging);
         let valid = !Self::active_status(d);
         let continuous = s.last != 0 && (0..=300).contains(&gap);
-        if continuous && (d.percent != s.pct || parts != s.part || charging) {
+        let changed = d.percent != s.pct || d.level != s.level || parts != s.part;
+        if continuous && (changed || charging) {
             s.changed = Some(t);
         }
-        if !continuous || !valid || d.percent != s.pct || parts != s.part {
+        if !continuous || !valid || changed {
             s.stable = 0;
             s.start = t;
         } else if gap > 0 {
@@ -330,7 +334,17 @@ impl Meter {
         }
         s.last = t;
         s.pct = d.percent;
+        s.level.clone_from(&d.level);
         s.part = parts;
+    }
+    fn cadence(&mut self, base: Duration, effective: Duration) {
+        let interval = Some(effective.as_secs());
+        let conserving = effective > base;
+        if self.interval != interval || self.conserving != conserving {
+            self.trace.segment = None;
+        }
+        self.interval = interval;
+        self.conserving = conserving;
     }
     fn learned(&self, t: i64, policy: PowerPolicy) -> u64 {
         let base = u64::from(policy.idle_interval_sec);
@@ -369,7 +383,7 @@ impl Meter {
                 loss[i] += u64::from(day.loss[i]);
             }
         }
-        if totals[..3].iter().all(|v| *v == 0) && totals[4] == 0 && seconds == [0, 0] {
+        if totals.iter().all(|v| *v == 0) && seconds == [0, 0] {
             return None;
         }
         let hours = seconds.map(|v| v as f64 / 3600.0);
@@ -377,7 +391,7 @@ impl Meter {
         Some(json!({
             "active":totals[0],"failed":totals[1],"passive":totals[2],
             "cached":totals[3],"skipped":totals[4],"wakeRisk":totals[5],
-            "lastQuery":self.query,
+            "lastQuery":self.query.filter(|q| *q <= t),
             "transport":self.transport,
             "intervalSec":self.interval.filter(|_|totals[0]>0),
             "supplementalMs":self.supplement.map(|v|v.0),
@@ -486,11 +500,7 @@ pub fn cadence(key: &str, base: Duration, effective: Duration) {
     crate::hid::traffic::cadence(key, effective);
     let mut b = book();
     if let Some(m) = b.entry(key) {
-        m.interval = Some(effective.as_secs());
-        if m.conserving != (effective > base) {
-            m.trace.segment = None;
-        }
-        m.conserving = effective > base;
+        m.cadence(base, effective);
     }
 }
 pub fn report(key: &str) -> Option<Value> {
@@ -627,6 +637,95 @@ mod tests {
             key: "trace".into(),
             percent,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cache_only_window_reports_reuse_without_implying_active_queries() {
+        let mut meter = Meter::default();
+        meter.event(Event::Query, DAY);
+        meter.event(Event::Cached, 2 * DAY);
+        meter.event(Event::Cached, 2 * DAY + 1);
+        let v = meter.report(2 * DAY + BIN).unwrap();
+        assert_eq!(v["cached"], 2);
+        assert_eq!(v["active"], 0);
+        assert!(v["intervalSec"].is_null() && v["comparison"]["normalRate"].is_null());
+        assert!(meter.report(3 * DAY).is_none());
+    }
+
+    #[test]
+    fn clock_rollback_does_not_publish_a_future_query_in_an_older_window() {
+        let mut m = Meter::default();
+        m.event(Event::Passive, DAY);
+        m.event(Event::Query, DAY + BIN);
+        let report = m.report(DAY).unwrap();
+        assert_eq!(report["passive"], 1);
+        assert_eq!(report["active"], 0);
+        assert!(report["lastQuery"].is_null());
+        assert_eq!(m.report(DAY + BIN).unwrap()["lastQuery"], DAY + BIN);
+    }
+
+    #[test]
+    fn sleeping_breaks_the_passive_streak_but_not_broadcast_deduplication() {
+        let key = "energy-test-dedup-sleep";
+        let at = std::time::Instant::now();
+        broadcast(key, at);
+        sample(
+            &Device {
+                key: key.into(),
+                asleep: true,
+                ..raw(50)
+            },
+            now(),
+        );
+        broadcast(key, at);
+        assert_eq!(report(key).unwrap()["passive"], 1);
+        assert_eq!(book().meters[key].trace.passive_streak, 0);
+        broadcast(key, at + Duration::from_millis(1));
+        assert_eq!(report(key).unwrap()["passive"], 2);
+        forget(Some(key));
+    }
+
+    #[test]
+    fn cadence_changes_restart_comparisons_even_inside_the_same_power_mode() {
+        for conserving in [true, false] {
+            let mut m = Meter::default();
+            let cadence_at = |m: &mut Meter, seconds| {
+                let base = if conserving { 15 } else { seconds };
+                m.cadence(Duration::from_secs(base), Duration::from_secs(seconds));
+            };
+            cadence_at(&mut m, 30);
+            m.event(Event::Query, 1000);
+            m.sample(&raw(87), 1000, true);
+            cadence_at(&mut m, 30);
+            assert!(m.trace.segment.is_some());
+            cadence_at(&mut m, 45);
+            assert!(m.trace.segment.is_none());
+        }
+    }
+
+    #[test]
+    fn ordinal_changes_break_stability_even_when_the_sorting_weight_is_unchanged() {
+        for pair in [false, true] {
+            let mut meter = Meter::default();
+            let mut d = raw(50);
+            if pair {
+                d.batteries.push(crate::Component {
+                    name: "A".into(),
+                    percent: 50,
+                    ..Default::default()
+                });
+            }
+            for (at, level) in [(100, "2/4"), (130, "2/4"), (160, "Normal")] {
+                if pair {
+                    d.batteries[0].level = level.into();
+                } else {
+                    d.level = level.into();
+                }
+                meter.sample(&d, at, true);
+                assert_eq!(meter.trace.stable, u32::from(at == 130));
+            }
+            assert_eq!(meter.trace.changed, Some(160));
         }
     }
 

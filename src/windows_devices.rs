@@ -42,6 +42,7 @@ pub(crate) use generic::hid_lengths;
 /// Local chooser only. Do not forward PnP paths, addresses or container IDs.
 pub(crate) fn bluetooth_request_names() -> Vec<String> {
     bluetooth::enumerate(&mut bluetooth::Receivers::default())
+        .unwrap_or_default()
         .into_values()
         .map(|g| g.name)
         .filter(|name| !name.trim().is_empty())
@@ -49,53 +50,84 @@ pub(crate) fn bluetooth_request_names() -> Vec<String> {
 }
 
 pub fn scan() -> Vec<Device> {
-    poll(false, None).0
+    try_scan().unwrap_or_default()
+}
+/// Only a completed inventory can establish that a device disappeared.
+pub(crate) fn try_scan() -> Option<Vec<Device>> {
+    poll(false, None).ok().map(|(devices, _)| devices)
 }
 pub(crate) type Targets = std::collections::BTreeMap<String, Option<String>>;
-pub(crate) fn scan_for(targets: Targets) -> Vec<Device> {
-    poll(false, Some(targets)).0
+pub(crate) fn scan_for(targets: Targets) -> Option<Vec<Device>> {
+    poll(false, Some(targets)).ok().map(|(devices, _)| devices)
 }
 
 /// Include paired devices without any battery reading. Avoid names, Bluetooth
 /// addresses, interface paths and container IDs in diagnostics.
 pub fn dump() -> String {
-    poll(true, None).1
+    poll(true, None).map_or_else(String::from, |(_, output)| output)
 }
 
 // Some HID class drivers never finish a synchronous feature read. Bound the
 // time spent waiting and prevent a stuck driver from accumulating threads.
-fn poll(diagnostic: bool, targets: Option<Targets>) -> (Vec<Device>, String) {
+type Inventory = (Vec<Device>, String);
+type PendingInventory = (Inventory, Option<phonelink::Pending>);
+fn poll(diagnostic: bool, targets: Option<Targets>) -> Result<Inventory, &'static str> {
     static BUSY: AtomicBool = AtomicBool::new(false);
-    struct Guard;
+    run_inventory(&BUSY, Duration::from_secs(6), move || {
+        collect(diagnostic, targets.as_ref())
+    })
+}
+
+fn run_inventory(
+    busy: &'static AtomicBool,
+    timeout: Duration,
+    read: impl FnOnce() -> Option<PendingInventory> + Send + 'static,
+) -> Result<Inventory, &'static str> {
+    struct Guard(&'static AtomicBool);
     impl Drop for Guard {
         fn drop(&mut self) {
-            BUSY.store(false, Ordering::Release);
+            self.0.store(false, Ordering::Release);
         }
     }
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return (Vec::new(), "Windows battery reader busy\n".into());
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err("Windows battery reader busy\n");
     }
-    let guard = Guard;
+    let guard = Guard(busy);
     let (tx, rx) = mpsc::channel();
-    let worker = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("battery-windows".into())
         .spawn(move || {
-            let result = collect(diagnostic, targets.as_ref());
-            drop(guard);
-            let _ = tx.send(result);
-        });
-    if worker.is_err() {
-        return (
-            Vec::new(),
-            "Unable to start Windows battery reader\n".into(),
-        );
+            let _ = tx.send((read(), guard));
+        })
+        .map_err(|_| "Unable to start Windows battery reader\n")?;
+    // Keep the guard until the caller accepts the result. A timed-out
+    // worker drops its pending card without consuming that file version.
+    let (inventory, _guard) = rx
+        .recv_timeout(timeout)
+        .map_err(|_| "Windows battery reader timed out or stopped\n")?;
+    let ((mut devices, output), phone) = inventory.ok_or("Windows PnP enumeration failed\n")?;
+    if let Some(device) = phone.and_then(phonelink::Pending::deliver) {
+        devices.push(device);
     }
-    rx.recv_timeout(Duration::from_secs(6)).unwrap_or_else(|_| {
-        (
-            Vec::new(),
-            "Windows battery reader timed out or stopped\n".into(),
-        )
-    })
+    Ok((devices, output))
+}
+
+// Both BLE watchers and characteristic notifications can stay silent during
+// shutdown. Bound cancellation latency without extending the original deadline.
+fn receive_until<T>(
+    rx: &mpsc::Receiver<T>,
+    until: std::time::Instant,
+    stopped: impl Fn() -> bool,
+) -> Option<T> {
+    while !stopped() {
+        let left = until.checked_duration_since(std::time::Instant::now())?;
+        match rx.recv_timeout(left.min(Duration::from_millis(200))) {
+            Ok(value) => return (!stopped()).then_some(value),
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(_) => break,
+        }
+    }
+    None
 }
 
 struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
@@ -117,12 +149,19 @@ impl Drop for Apartment {
 fn usb_product(instance: &str) -> Option<(u16, u16)> {
     let fields = instance.strip_prefix("USB\\VID_")?;
     let (vendor, rest) = fields.split_once("&PID_")?;
-    if vendor.len() != 4 || !matches!(rest.as_bytes().get(4), Some(b'\\' | b'&')) {
+    let product = rest.get(..4)?;
+    if vendor.len() != 4
+        || !vendor
+            .bytes()
+            .chain(product.bytes())
+            .all(|b| b.is_ascii_hexdigit())
+        || !matches!(rest.as_bytes().get(4), Some(b'\\' | b'&'))
+    {
         return None;
     }
     Some((
         u16::from_str_radix(vendor, 16).ok()?,
-        u16::from_str_radix(rest.get(..4)?, 16).ok()?,
+        u16::from_str_radix(product, 16).ok()?,
     ))
 }
 
@@ -134,13 +173,15 @@ fn requested(targets: Option<&Targets>, provider: &str) -> bool {
         })
     })
 }
-fn collect(diagnostic: bool, targets: Option<&Targets>) -> (Vec<Device>, String) {
+fn collect(diagnostic: bool, targets: Option<&Targets>) -> Option<PendingInventory> {
     let stop = std::time::Instant::now() + Duration::from_millis(4300);
     let runtime = Apartment::new();
     let mut receivers = bluetooth::Receivers::default();
-    let mut bluetooth = bluetooth::enumerate(&mut receivers);
+    // An unavailable PnP list must not retire active sessions or their watcher.
+    let mut bluetooth = bluetooth::enumerate(&mut receivers)?;
     let mut devices = generic::scan(&mut bluetooth, !diagnostic, targets);
     let mut out = String::new();
+    let mut phone = None;
     if diagnostic {
         if let Some(list) = pnp::Devices::present(None) {
             let usb = list
@@ -163,10 +204,8 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> (Vec<Device>, String)
             devices.len()
         );
     } else {
-        if requested(targets, "adaptiveCard")
-            && let Some(phone) = phonelink::read()
-        {
-            devices.push(phone);
+        if requested(targets, "adaptiveCard") {
+            phone = phonelink::read(targets);
         }
         if runtime.is_some() {
             sessions::collect(&mut bluetooth, &mut devices, stop, &receivers, targets);
@@ -196,7 +235,7 @@ fn collect(diagnostic: bool, targets: Option<&Targets>) -> (Vec<Device>, String)
     if let Some(keys) = targets {
         devices.retain(|d| keys.contains_key(&d.key));
     }
-    (devices, out)
+    Some(((devices, out), phone))
 }
 
 fn audio_device(id: String, group: bluetooth::Group, model: Option<&str>) -> Option<Device> {
@@ -223,8 +262,79 @@ fn opaque_id(id: &str) -> String {
 }
 
 #[cfg(test)]
+fn test_revision() -> u64 {
+    // Initializing personal rules advances the library revision. Complete the
+    // read-only setup before creating a simulated subscription in parallel tests.
+    crate::hid::custom::next_due(std::time::Instant::now(), &Default::default());
+    crate::hid::system::revision()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bluetooth_wait_rejects_cancelled_expired_and_disconnected_events() {
+        let (tx, rx) = mpsc::channel();
+        let now = std::time::Instant::now();
+        let later = now + Duration::from_secs(2);
+        tx.send(12).unwrap();
+        assert_eq!(receive_until(&rx, later, || true), None);
+        assert_eq!(
+            receive_until(&rx, now - Duration::from_secs(1), || false),
+            None
+        );
+        assert_eq!(receive_until(&rx, later, || false), Some(12));
+        drop(tx);
+        assert_eq!(receive_until(&rx, later, || false), None);
+    }
+    #[test]
+    fn empty_inventory_is_success_and_releases_the_worker() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        for _ in 0..2 {
+            let (rows, msg) = run_inventory(&BUSY, Duration::from_secs(3), || {
+                Some(((vec![], "completed".into()), None))
+            })
+            .unwrap();
+            assert!(rows.is_empty());
+            assert_eq!(msg, "completed");
+            assert!(!BUSY.load(Ordering::Acquire));
+        }
+    }
+
+    #[test]
+    fn failed_pnp_inventory_is_not_a_disconnect_and_allows_recovery() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let failed = run_inventory(&BUSY, Duration::from_secs(3), || None);
+        assert_eq!(failed.unwrap_err(), "Windows PnP enumeration failed\n");
+        assert!(!BUSY.load(Ordering::Acquire));
+        let empty = run_inventory(&BUSY, Duration::from_secs(3), || Some(Default::default()));
+        assert!(empty.unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn timed_out_inventory_stays_busy_and_cannot_publish_late_rows() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (release, wait) = mpsc::channel();
+        let timeout = run_inventory(&BUSY, Duration::ZERO, move || {
+            wait.recv().unwrap();
+            Some(((vec![Device::default()], "stale".into()), None))
+        });
+        assert_eq!(
+            timeout.unwrap_err(),
+            "Windows battery reader timed out or stopped\n"
+        );
+        let overlap = run_inventory(&BUSY, Duration::ZERO, || unreachable!());
+        assert_eq!(overlap.unwrap_err(), "Windows battery reader busy\n");
+        release.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while BUSY.load(Ordering::Acquire) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let fresh =
+            run_inventory(&BUSY, Duration::from_secs(3), || Some(Default::default())).unwrap();
+        assert!(fresh.0.is_empty() && fresh.1.is_empty());
+    }
     #[test]
     fn early_check_limits_windows_providers_by_emitted_key_or_rule() {
         let mut keys = super::Targets::new();
@@ -251,6 +361,8 @@ mod tests {
             Some((0xabcd, 0x1234))
         );
         assert_eq!(usb_product(r"USB\VID_ABCD&PID_12345\private"), None);
+        assert_eq!(usb_product(r"USB\VID_+ABC&PID_1234\private"), None);
+        assert_eq!(usb_product(r"USB\VID_ABCD&PID_+234\private"), None);
         assert_eq!(usb_product(r"BTH\VID_ABCD&PID_1234\private"), None);
     }
 

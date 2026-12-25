@@ -157,6 +157,8 @@ pub fn part_reading(device: &Device, cell: &Component) -> Device {
         connected: device.connected && cell.reporting(),
         asleep: device.asleep,
         cached_at: device.cached_at,
+        cached_property: device.cached_property,
+        replayed: device.replayed,
         percent: cell.percent,
         level: cell.level.clone(),
         charging: cell.charging,
@@ -201,18 +203,22 @@ impl Alerts {
         charge_limit: i32,
         hidden: bool,
     ) -> Option<(Device, Alert)> {
-        if device.key.is_empty() {
+        if device.key.is_empty() || device.replayed {
             return None;
         }
         if !self.states.contains_key(&device.key) {
             // Restored offline rows have no transitions to remember. They
             // must not evict an active device's once-per-discharge latch.
-            if !device.live()
-                && (!device.connected
-                    || device.asleep
-                    || device.cached_at.is_some()
-                    || device.batteries.is_empty())
-            {
+            let has_reading = if device.batteries.is_empty() {
+                device.live()
+            } else {
+                device.connected
+                    && !device.asleep
+                    && device.cached_at.is_none()
+                    && !device.cached_property
+                    && device.batteries.iter().any(Component::reporting)
+            };
+            if !has_reading {
                 return None;
             }
             if self.states.len() >= 512 {
@@ -266,7 +272,9 @@ impl State {
         if !low_enabled {
             self.severity = Severity::Normal;
         }
-        if !limit_enabled || self.notified_limit != Some(charge_limit) {
+        // A temporarily non-numeric gauge cannot establish a crossing or
+        // prove a discharge. Only a changed setting invalidates the latch here.
+        if self.notified_limit != Some(charge_limit) {
             self.notified_limit = None;
         }
 
@@ -543,6 +551,55 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn cached_property_cannot_become_live_by_selecting_a_component() {
+        let mut alerts = Alerts::default();
+        let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 80, false);
+        assert_eq!(poll(&multi(75, 70)), None);
+        let mut cached = multi(2, 100);
+        cached.cached_property = true;
+        cached.batteries[1].full = true;
+        assert!(!part_reading(&cached, &cached.batteries[1]).live());
+        assert_eq!(poll(&cached), None);
+        cached.cached_property = false;
+        assert_eq!(poll(&cached), Some(Alert::Emergency));
+        assert_eq!(poll(&cached), None);
+    }
+
+    #[test]
+    fn missing_component_rows_cannot_evict_active_alerts_but_valid_parts_still_warn() {
+        let mut alerts = Alerts::default();
+        let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 80, false);
+        let active = reading(7, false);
+        assert_eq!(poll(&active), Some(Alert::Critical));
+        let mut d = multi(-1, -1);
+        for i in 0..520 {
+            d.key = format!("waiting:{i}");
+            assert_eq!(poll(&d), None);
+        }
+        assert_eq!(poll(&active), None);
+        d.batteries[0].percent = 4;
+        assert_eq!(poll(&d), Some(Alert::Emergency));
+    }
+
+    #[test]
+    fn replayed_reports_do_not_create_or_rearm_alerts() {
+        let mut alerts = Alerts::default();
+        let mut poll = |d: &Device| alerts.evaluate(d, DEFAULT_LEVELS, true, true, 80, false);
+        let low = reading(6, false);
+        assert_eq!(poll(&low), Some(Alert::Critical));
+        let mut replay = reading(90, true);
+        replay.replayed = true;
+        assert_eq!(poll(&replay), None);
+        assert_eq!(poll(&low), None);
+        let mut pair = multi(1, 90);
+        pair.replayed = true;
+        assert_eq!(poll(&pair), None);
+        pair.replayed = false;
+        assert_eq!(poll(&pair), Some(Alert::Emergency));
+    }
+
     #[test]
     fn hidden_charging_rearms_low_but_unhiding_is_not_a_charge_transition() {
         for parts in [false, true] {
@@ -772,6 +829,23 @@ mod tests {
         assert_eq!(at(100, true), None);
         assert_eq!(at(75, false), None);
         assert_eq!(at(100, true), Some(Alert::ChargeLimit));
+    }
+
+    #[test]
+    fn temporary_ordinal_reports_do_not_rearm_an_already_reached_target() {
+        let mut alerts = Alerts::default();
+        let mut poll = |percent, label: &str| {
+            let mut d = reading(percent, true);
+            d.level = label.into();
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 80, false)
+        };
+        assert_eq!(poll(79, ""), None);
+        assert_eq!(poll(80, ""), Some(Alert::ChargeLimit));
+        assert_eq!(poll(50, "2/4"), None);
+        assert_eq!(poll(79, ""), None);
+        assert_eq!(poll(82, ""), None);
+        assert_eq!(poll(74, ""), None);
+        assert_eq!(poll(80, ""), Some(Alert::ChargeLimit));
     }
 }
 

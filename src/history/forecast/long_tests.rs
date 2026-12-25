@@ -485,3 +485,70 @@ fn equal_percentages_across_silence_do_not_establish_overnight_sleep() {
         assert_eq!(l.points, 32);
     }
 }
+
+#[test]
+fn repeated_cable_flips_before_chart_deadline_end_each_charge() {
+    let mut h = History::default();
+    for (at, on, fresh) in [
+        (0, false, true),
+        (5, true, false),
+        (10, true, true),
+        (15, false, false),
+    ] {
+        let mut d = device(54);
+        d.charging = on;
+        d.reception = Some(
+            serde_json::from_value(serde_json::json!({
+                "state":"received","samples":[{"name":"","source":"power","raw":54,"at":START+at}]
+            }))
+            .unwrap(),
+        );
+        d.reception.as_mut().unwrap().samples[0].repeated = !fresh;
+        h.observe(&d, START + at, &Default::default());
+        let s = &h.series[&d.key];
+        assert_eq!(s.sessions.back().is_some_and(|c| c.active), at == 10);
+        assert_eq!(s.samples.len(), 1);
+    }
+}
+
+#[test]
+fn status_only_completion_marks_the_session_without_inventing_a_chart_point() {
+    for split in [false, true] {
+        for full in [false, true] {
+            let mut h = History::default();
+            let name = if split { "main" } else { "" };
+            for (dt, pct) in [(0, 85), (600, 97), (610, 97), (650, 97)] {
+                let mut d = device(pct);
+                d.charging = dt < 610;
+                d.full = full && !d.charging;
+                if split {
+                    d.batteries.push(crate::Component {
+                        name: name.into(),
+                        percent: pct,
+                        charging: d.charging,
+                        full: d.full,
+                        ..Default::default()
+                    });
+                }
+                if dt == 610 {
+                    d.reception=Some(serde_json::from_value(serde_json::json!({
+                        "state":"received","samples":[{"name":name,"source":"power","raw":97,"at":START+600}]
+                    })).unwrap());
+                    d.reception.as_mut().unwrap().samples[0].repeated = true;
+                }
+                h.observe(&d, START + dt, &Default::default());
+                if dt >= 610 {
+                    for part in ["", name] {
+                        let s = &h.series[&part_id(&d.key, part)];
+                        let last = s.sessions.back().unwrap();
+                        assert_eq!(
+                            (last.active, last.completed, last.to, last.end),
+                            (false, full, 97, START + 600)
+                        );
+                        assert!(s.samples.iter().all(|p| p.time != START + 610));
+                    }
+                }
+            }
+        }
+    }
+}

@@ -133,6 +133,12 @@ impl History {
         }
     }
 
+    pub(crate) fn interrupt_charge_rate(&mut self, key: &str) {
+        for (_, s) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            s.charge_points.clear();
+        }
+    }
+
     // Removing a profile ends observation, not the battery's discharge cycle.
     // Flush a real unsaved endpoint without manufacturing a radio disconnect.
     pub(crate) fn pause_device(&mut self, key: &str) -> bool {
@@ -166,7 +172,7 @@ impl History {
     }
 
     pub(crate) fn observe(&mut self, d: &Device, now: i64, study: &crate::battery::Study) -> bool {
-        if d.replayed || (d.live() && d.status_only()) || !valid_key(&d.key) || !valid_time(now) {
+        if d.replayed || !valid_key(&d.key) || !valid_time(now) {
             return false;
         }
         let mut changed = false;
@@ -174,6 +180,43 @@ impl History {
             let part = id.split_once('\0').map_or("", |(_, p)| p);
             if now < s.last_reading() || now < s.model_start {
                 continue;
+            }
+            // A fresh cable event may arrive without any new percentage.
+            // Finish the old interval at its last real point, do not stitch
+            // unplug/replug cycles or a different cell's charge to that rate.
+            if d.live()
+                && (d.status_only()
+                    || d.reception.as_ref().is_some_and(|r| r.repeated(part))
+                    || (part.is_empty() && !fresh_aggregate(d)))
+            {
+                let status = if part.is_empty() {
+                    Some((charging_session(d), crate::alerts::fully_charged(d)))
+                } else {
+                    d.batteries
+                        .iter()
+                        .find(|c| c.name == part && usable(d, c))
+                        .map(|c| (c.charging, c.full))
+                };
+                if let Some((on, full)) = status {
+                    let active = s.sessions.back().is_some_and(|p| p.active);
+                    // A completion flag can arrive after the last real gauge.
+                    // Record the flag without extending the measured interval.
+                    if full
+                        && let Some(session) = s.sessions.back_mut()
+                        && session.active
+                        && !session.completed
+                        && (0..=MAX_GAP).contains(&now.saturating_sub(session.end))
+                    {
+                        session.completed = true;
+                        changed = true;
+                    }
+                    if on != active && (active || !s.interrupted) {
+                        s.pause();
+                        s.break_measurement();
+                        changed = true;
+                    }
+                    continue;
+                }
             }
             if study.replaced(&d.key, part, now) {
                 s.reset_cell(now);
@@ -223,7 +266,7 @@ impl History {
                 changed |= s.pause();
             }
         }
-        if !d.live() {
+        if !d.live() || d.status_only() {
             return changed;
         }
         let levels = std::iter::once(("", d.level.as_str(), d.charging))

@@ -38,6 +38,93 @@ fn stable_top_needs_corroboration_and_is_never_reported_as_hardware_full() {
     tracker.adjust(&mut d, 555);
     assert!(!d.inferred_full);
 }
+
+#[test]
+fn missing_measurement_interrupts_top_confirmation_without_hiding_a_real_full() {
+    let mut t = Tracker::default();
+    let mut poll = |time, percent, full| {
+        let mut d = Device {
+            percent,
+            charging: true,
+            full,
+            ..sample(0)
+        };
+        t.adjust(&mut d, time);
+        d.percent
+    };
+    assert_eq!(poll(0, 80, false), 80);
+    assert_eq!(poll(10, 100, false), 80);
+    assert_eq!(poll(25, 100, false), 80);
+    assert_eq!(poll(30, -1, false), -1);
+    assert_eq!(poll(40, 100, false), 80);
+    assert_eq!(poll(45, 100, true), 100);
+}
+
+#[test]
+fn charging_status_only_interrupts_the_plateau_without_adding_a_gauge_sample() {
+    let mut t = Tracker::default();
+    for at in (0..=540).step_by(15) {
+        if at == 375 {
+            let mut d = sample(at);
+            d.charging = false;
+            let mut r: crate::windows_devices::Reception = serde_json::from_value(serde_json::json!({
+                "state":"received", "samples":[{"name":"","source":"BLE","raw":100,"at":360,"statusAt":at}]
+            })).unwrap();
+            assert!(r.mark_repeats(&r.clone()));
+            d.reception = Some(r);
+            t.adjust(&mut d, at);
+            let study = t.study.report();
+            assert_eq!(study["batteries"][0]["samples"], 25);
+            assert_eq!(study["batteries"][0]["lastSeen"], 360);
+            continue;
+        }
+        let mut d = sample(at);
+        t.adjust(&mut d, at);
+        assert!(!d.inferred_full, "at {at}");
+    }
+}
+
+#[test]
+fn a_full_signal_capability_reported_without_a_new_level_still_blocks_inference() {
+    let mut t = Tracker::default();
+    for at in (0..=540).step_by(15) {
+        let mut d = sample(at);
+        if at == 375 {
+            let mut r: crate::windows_devices::Reception = serde_json::from_value(serde_json::json!({
+                "state":"received", "samples":[{"name":"","source":"BLE","raw":100,"at":360,"statusAt":at}]
+            })).unwrap();
+            assert!(r.mark_repeats(&r.clone()));
+            d.reception = Some(r);
+            d.full_signal = true;
+        }
+        t.adjust(&mut d, at);
+        assert!(!d.inferred_full);
+    }
+    let data = t.study.report();
+    assert_eq!(data["batteries"][0]["fullSignal"], true);
+    assert_eq!(data["batteries"][0]["samples"], 36);
+}
+
+#[test]
+fn endpoint_learning_stops_at_last_charging_frame_not_first_unplugged_frame() {
+    for (end, top, count) in [(540, 300, 0), (600, 480, 0), (600, 420, 1)] {
+        let mut t = Tracker::default();
+        for at in (0..=end + 180).step_by(60) {
+            let mut d = Device {
+                charging: at <= end,
+                percent: if at >= top { 97 } else { 90 },
+                ..sample(0)
+            };
+            t.adjust(&mut d, 1000 + at);
+            assert!(!d.inferred_full);
+        }
+        let stats = t.study.report();
+        let adaptive = &stats["batteries"][0]["adaptive"];
+        assert_eq!(adaptive["plateauCount"], count, "end {end}, top {top}");
+        assert!(adaptive["plateau"].is_null());
+    }
+}
+
 #[test]
 fn incompatible_evidence_never_becomes_completion() {
     for case in 0..11 {

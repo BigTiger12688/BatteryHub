@@ -14,6 +14,55 @@ fn example_record(id: &str, enabled: bool) -> Record {
 }
 
 #[test]
+fn personal_edit_then_declined_poll_keeps_the_old_age_until_real_evidence() {
+    let mut state = State::default();
+    let mut m = Monitor::default();
+    let r = example_record("fe0b", true);
+    let original = r.profile.decode(&r.id, &[1, 170, 42, 1]).unwrap();
+    let start = Instant::now();
+    state.records.push(r.clone());
+    state.record_poll(&r, start, Some(original.clone()), false);
+    m.receive(Feed::Custom, vec![original], 100);
+    let mut next = r.clone();
+    next.profile.name = "Desk".into();
+    state.rebind(vec![next.clone()]);
+    assert!(state.cache.is_empty());
+    let plan = QueryPlan::default();
+    for (i, denied) in [(1, true), (2, false), (3, false)] {
+        let now = start + Duration::from_secs(i * 60);
+        let result = (i == 3).then(|| next.profile.decode(&r.id, &[1, 170, 39, 0]).unwrap());
+        let result = next.profile.observed_row(&r.id, result, true, denied);
+        state.record_poll(&next, now, result, denied);
+        let row = next
+            .profile
+            .cached_row(&r.id, &state.cache[&r.id], now, &plan);
+        assert_eq!(row.poll_deferred, denied);
+        assert!(
+            m.receive(Feed::Custom, vec![row], 100 + 60 * i as i64)
+                .is_empty()
+        );
+        assert!(
+            state
+                .due_records(now, &plan, false, |_, _| false)
+                .is_empty()
+        );
+        let stored = &m.devices[0];
+        match i {
+            1 => {
+                assert!(stored.connected && !stored.live() && !stored.charging);
+                assert_eq!((stored.percent, stored.cached_at), (42, Some(100)));
+                assert!(!m.needs_confirmation(Feed::Custom));
+            }
+            2 => assert!(!stored.live() && !stored.charging),
+            _ => {
+                assert!(stored.live());
+                assert_eq!((stored.name.as_str(), stored.percent), ("Desk", 39));
+            }
+        }
+    }
+}
+
+#[test]
 fn unchanged_personal_settings_keep_approval_and_poll_deadline() {
     let record = example_record("fe06", true);
     let mut state = State::default();

@@ -353,7 +353,7 @@ impl Model {
             ..Default::default()
         };
     }
-    fn endpoints(&mut self, s: Sample) {
+    fn endpoints(&mut self, s: Sample, previous: Option<Sample>) {
         let l = &mut self.live;
         if s.charging {
             let (at, v) = *l.charge_start.get_or_insert((s.time, s.raw));
@@ -373,8 +373,11 @@ impl Model {
             l.tail = None;
             if let Some((at, v)) = l.charge_start.take()
                 && let Some((since, top)) = l.plateau.take()
-                && s.time - at >= 600
-                && s.time - since >= 180
+                // The first unplugged reading cannot establish when charging
+                // stopped. Require the last positive reading to cover both spans.
+                && let Some(end) = previous.filter(|p| p.charging)
+                && end.time - at >= 600
+                && end.time - since >= 180
                 && top - v >= 5
                 && (s.raw - top).abs() <= 2
                 && self.span.is_some_and(|(_, hi)| top >= hi - 1)
@@ -439,7 +442,7 @@ impl Stats {
         }
         self.hardware = Some(id);
     }
-    pub(super) fn numeric(&self) -> bool {
+    pub(in crate::battery) fn numeric(&self) -> bool {
         self.scale == "Percent"
             && !matches!(
                 self.configured.reported_level,
@@ -502,7 +505,7 @@ impl Stats {
         model.full |= full_signal && full;
         model.low |= s.hardware_low;
         if self.configured.learn_endpoints != Some(false) && !s.voltage_only {
-            model.endpoints(*s)
+            model.endpoints(*s, self.previous)
         } else {
             model.tops.clear();
             model.tails.clear();

@@ -272,6 +272,146 @@ pub(crate) fn read_study(dir: &Path) -> crate::battery::Study {
     study.prune(Utc::now().timestamp());
     study
 }
+/// CLI --watch owns a private sequence of complete inventories. Use the
+/// same zero gate as the desktop without writing settings, history or alerts.
+#[derive(Default)]
+pub(crate) struct ScanGauges(BTreeMap<String, (Device, initial::Pending, i64)>);
+impl ScanGauges {
+    pub(crate) fn deferred_inventory(&self, source: crate::InventorySource) -> Vec<Device> {
+        self.0
+            .values()
+            .filter(|(d, ..)| source.owns(d))
+            .map(|(d, ..)| {
+                let mut stale = d.clone();
+                stale.replayed = true;
+                stale.poll_deferred = true;
+                stale
+            })
+            .collect()
+    }
+    pub(crate) fn apply(
+        &mut self,
+        devices: &mut [Device],
+        now: i64,
+        tracker: &mut crate::battery::Tracker,
+    ) {
+        let mut next = BTreeMap::new();
+        for d in devices {
+            let mut old = self.0.remove(&d.key).filter(|(before, ..)| {
+                (d.poll_deferred
+                    && d.library_id.is_none()
+                    && d.usb_id.is_none()
+                    && d.input_id.is_none()
+                    && d.battery_identity.is_none())
+                    || same_route(before, d)
+            });
+            if let Some((before, pending, ..)) = &old
+                && before.poll_deferred
+                && !d.replayed
+                && !initial::confirms_low(d, Some(pending))
+                && let (Some(prev), Some(new)) = (&before.reception, &d.reception)
+                && new.no_new_gauge(&prev.samples)
+            {
+                d.replayed = true;
+            }
+            if !d.replayed
+                && let Some((before, ..)) = old.as_mut()
+                && duplicate_report(d, before)
+            {
+                before.reception.clone_from(&d.reception);
+                d.replayed = true;
+            }
+            if d.replayed {
+                // A replay can still carry the raw, unscreened first zero.
+                // Never confirm it or count it as a new observation.
+                if let Some(mut state) = old {
+                    let deferred = d.poll_deferred;
+                    if deferred && !state.0.poll_deferred {
+                        tracker.interrupt(&state.0);
+                        state.0.poll_deferred = true;
+                    }
+                    d.clone_from(&state.0);
+                    d.poll_deferred = deferred;
+                    d.replayed = true;
+                    if d.live() {
+                        d.cached_at = Some(state.2);
+                    }
+                    next.insert(d.key.clone(), state);
+                } else {
+                    d.percent = -1;
+                    d.level.clear();
+                    d.detail.clear();
+                    clear_telemetry(d);
+                }
+                continue;
+            }
+            let (old, pending, at) = match old {
+                Some((before, pending, at)) => (Some(before), pending, Some(at)),
+                _ => (None, initial::Pending::new(), None),
+            };
+            let waiting = initial::screen(d, old.as_ref(), pending, now);
+            adjust_scan(tracker, d, now);
+            if d.live() || !waiting.is_empty() {
+                let measured = gauge_time(
+                    d,
+                    now,
+                    at.filter(|_| old.as_ref().is_some_and(|o| same_single_gauge(o, d))),
+                )
+                .unwrap_or(now);
+                next.insert(d.key.clone(), (d.clone(), waiting, measured));
+            }
+        }
+        self.0 = next;
+    }
+}
+
+// Both desktop and --watch can see the same stamped packet in multiple
+// inventories. Preserve status changes without counting another gauge.
+fn duplicate_report(d: &mut Device, old: &Device) -> bool {
+    if old.connected != d.connected
+        || old.asleep != d.asleep
+        || old.cached_at.is_some()
+        || !same_route(old, d)
+        || d.reception
+            .as_ref()
+            .is_none_or(|new| new.samples.is_empty())
+    {
+        return false;
+    }
+    let Some(previous) = &old.reception else {
+        return false;
+    };
+    if !d.merge_power_patch(old) {
+        d.replayed = true;
+        return false;
+    }
+    d.reception
+        .as_mut()
+        .is_some_and(|new| new.mark_repeats(previous))
+        && old.charging == d.charging
+        && old.full == d.full
+        && old.full_signal == d.full_signal
+        && old.low_signal == d.low_signal
+        && old.batteries.len() == d.batteries.len()
+        && old.batteries.iter().zip(&d.batteries).all(|(a, b)| {
+            a.name == b.name
+                && a.charging == b.charging
+                && a.online == b.online
+                && a.full == b.full
+                && a.full_signal == b.full_signal
+                && a.low_signal == b.low_signal
+                && a.status == b.status
+                && a.muted == b.muted
+        })
+}
+
+fn same_route(a: &Device, b: &Device) -> bool {
+    a.usb_id == b.usb_id
+        && a.input_id == b.input_id
+        && a.library_id == b.library_id
+        && !crate::hid::distinct_identity(a, b)
+}
+
 /// Cold scans share measurement evidence with the desktop, but never write
 /// to the desktop's files or backfill devices absent from the USB inventory.
 pub(crate) fn scan_tracker(devices: &[Device], now: i64) -> crate::battery::Tracker {
@@ -343,7 +483,7 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
             d.via = via.into();
         }
         if let Some(&i) = seen.get(&d.key) {
-            let rank = |row: &Device| (row.live(), row.connected, !row.asleep);
+            let rank = |row: &Device| (!row.replayed, row.live(), row.connected, !row.asleep);
             let prior = &out[i];
             // Arrival order is not observation order. Break ties only for
             // comparable endpoints, never across different rules or clocks.
@@ -393,22 +533,73 @@ impl Positions {
     }
 }
 
+fn same_single_gauge(old: &Device, d: &Device) -> bool {
+    old.percent == d.percent
+        && old.level == d.level
+        && match (&old.batteries[..], &d.batteries[..]) {
+            ([], []) => true,
+            ([a], [b]) => a.name == b.name,
+            _ => false,
+        }
+}
+
+// A multi-cell packet can refresh a different battery while retaining
+// the displayed minimum. Only a newly observed contributor renews its age.
+// When selection switches to a retained cell, use that cell's own timestamp.
+fn gauge_time(d: &Device, now: i64, previous: Option<i64>) -> Option<i64> {
+    let Some(r) = &d.reception else {
+        return Some(now);
+    };
+    if d.status_only() && (d.batteries.is_empty() || previous.is_some()) {
+        return previous;
+    }
+    if d.batteries.is_empty() {
+        return Some(now);
+    }
+    let case_only = d.battery_summary == crate::BatterySummary::DischargingBuds
+        && !d.batteries.iter().any(|c| d.contributes(c));
+    let mut retained = None;
+    for cell in d.batteries.iter().filter(|c| {
+        (d.contributes(c) || (case_only && c.reporting() && c.name == "Case"))
+            && c.percent == d.percent
+            && c.charging == d.charging
+            && c.level == d.level
+    }) {
+        let Some(s) = r.samples.iter().find(|s| s.name == cell.name) else {
+            return Some(now);
+        };
+        if !s.repeated {
+            return Some(now);
+        }
+        retained = retained.max(Some(s.at.min(now)));
+    }
+    retained.or(if d.status_only() { previous } else { Some(now) })
+}
+
 impl Cache {
     pub fn update(&mut self, devices: Vec<Device>, now: i64) -> Vec<Device> {
         self.update_normalized(normalize(devices), now)
     }
     fn update_normalized(&mut self, mut out: Vec<Device>, now: i64) -> Vec<Device> {
-        self.0
-            .retain(|_, (t, d)| now >= *t && now - *t <= i64::from(d.grace_sec.min(86400)));
+        self.0.retain(|_, (t, d)| {
+            now >= *t && now.saturating_sub(*t) <= i64::from(d.grace_sec.min(86400))
+        });
         for d in &mut out {
             if d.live() && d.grace_sec > 0 {
-                let measured = if d.status_only() {
-                    self.0.get(&d.key).map(|(at, _)| *at)
-                } else {
-                    Some(now)
-                };
-                if let Some(at) = measured {
+                let measured = gauge_time(
+                    d,
+                    now,
+                    self.0
+                        .get(&d.key)
+                        .filter(|(_, old)| same_single_gauge(old, d))
+                        .map(|(at, _)| *at),
+                );
+                if let Some(at) = measured.filter(|&at| {
+                    (0..=i64::from(d.grace_sec.min(86400))).contains(&now.saturating_sub(at))
+                }) {
                     self.0.insert(d.key.clone(), (at, d.clone()));
+                } else {
+                    self.0.remove(&d.key);
                 }
             } else if !d.connected
                 || d.live()
@@ -791,7 +982,7 @@ impl Monitor {
                 // Non-input HID devices have no activity ID. Prefer the
                 // physical transport over a routed child or input identity.
                 && d.usb_id.or(d.input_id).is_some_and(&missing)
-                && !input.iter().any(|row| row.key == d.key)
+                && !input.iter().any(|row| row.key == d.key && (!row.poll_deferred || row.inventory_incomplete))
             {
                 let mut gone = disconnect(d.clone());
                 gone.radio_silent = false;
@@ -820,7 +1011,13 @@ impl Monitor {
         let known = Positions::new(&before);
         let mut replayed = HashSet::new();
         let mut deferred = HashSet::new();
+        let mut simultaneous = HashSet::new();
         input.retain_mut(|d| {
+            // A stale worker finishing after a rule handoff cannot become
+            // a second owner or deliver events into another feed's cache.
+            if Feed::of(&d.key) != feed {
+                return false;
+            }
             // Inventory workers can finish after the link was lost or forgotten.
             // A recent scan completion is not proof of a recent measurement.
             if feed == Feed::Standard
@@ -835,7 +1032,10 @@ impl Monitor {
                 {
                     return false;
                 }
-                if new.samples.iter().all(|s| s.at < now)
+                if new
+                    .samples
+                    .iter()
+                    .all(|s| s.at < now || s.status_at.is_some() || s.repeated)
                     && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
                     && !old.live()
                     && old.library_id == d.library_id
@@ -852,48 +1052,39 @@ impl Monitor {
                     d.replayed = true;
                 }
             }
+            // A worker failure may leave only the aggregate and reception
+            // clocks. A new sibling does not remeasure the other cells.
+            if d.live()
+                && d.batteries.len() > 1
+                && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
+                && old.cached_at.is_some()
+                && same_route(old, d)
+                && let (Some(previous), Some(next)) = (&old.reception, &d.reception)
+                && !next.no_new_gauge(&previous.samples)
+                && d.merge_power_patch(old)
+                && let Some(next) = &mut d.reception
+            {
+                next.mark_repeats(previous);
+            }
             // Connection and diagnostics may change independently of the
             // sample. Do not learn, notify or lengthen grace from cached data.
-            if d.reception
-                .as_ref()
-                .is_some_and(|new| !new.samples.is_empty())
-                && let Some(old) = known
-                    .find(&self.devices, &d.key)
-                    .map(|i| &mut self.devices[i])
-                && !crate::hid::distinct_identity(old, d)
-                && old.connected == d.connected
-                && old.asleep == d.asleep
-                && old.library_id == d.library_id
-                && old.cached_at.is_none()
-                && let Some(previous) = &old.reception
-                && old.input_id == d.input_id
-                && old.usb_id == d.usb_id
+            if let Some(old) = known
+                .find(&self.devices, &d.key)
+                .map(|i| &mut self.devices[i])
+                && duplicate_report(d, old)
             {
-                // An older row must not win by default when the newest row
-                // in this same batch was filtered out as an exact replay.
-                if !d.merge_power_patch(old) {
-                    d.replayed = true;
-                } else if let Some(new) = &mut d.reception
-                    && new.mark_repeats(previous)
-                    && old.charging == d.charging
-                    && old.full == d.full
-                    && old.full_signal == d.full_signal
-                    && old.low_signal == d.low_signal
-                    && old.batteries.len() == d.batteries.len()
-                    && old.batteries.iter().zip(&d.batteries).all(|(a, b)| {
-                        a.name == b.name
-                            && a.charging == b.charging
-                            && a.online == b.online
-                            && a.full == b.full
-                            && a.full_signal == b.full_signal
-                            && a.low_signal == b.low_signal
-                            && a.status == b.status
-                            && a.muted == b.muted
-                    })
+                // A fresh duplicate is not another sample, but a deferral
+                // in the same batch cannot demote it either.
+                if !d.replayed
+                    && old.live()
+                    && d.reception
+                        .as_ref()
+                        .is_some_and(|new| new.samples.iter().any(|s| s.at == now))
                 {
-                    old.reception.clone_from(&d.reception);
-                    d.replayed = true;
+                    simultaneous.insert(d.key.clone());
                 }
+                old.reception.clone_from(&d.reception);
+                d.replayed = true;
             }
             if !d.replayed {
                 return true;
@@ -920,12 +1111,17 @@ impl Monitor {
             if (deferred.contains(&old.key)
                 || ((feed != Feed::Standard || !replayed.contains(&old.key))
                     && crate::hid::traffic::skipped(&old.key)))
+                && !simultaneous.contains(&old.key)
                 && !observed.contains(old.key.as_str())
             {
                 replayed.insert(old.key.clone());
                 if old.live()
                     && let Some(last) = self.last.get(&old.key)
                 {
+                    // This query supplied no gauge. Do not use the unobserved
+                    // interval to estimate charge rate or invent an unplug.
+                    self.history.interrupt_charge_rate(&old.key);
+                    self.charge.interrupt(old);
                     last.restore(old);
                     old.full_signal = false;
                     old.low_signal = false;
@@ -953,6 +1149,7 @@ impl Monitor {
         }
         let mut input = normalize(input);
         self.charge.prune(now);
+        let mut same_clock = HashSet::new();
         let mut sleep_reports = HashSet::new();
         let mut pending = HashSet::new();
         for d in &mut input {
@@ -981,12 +1178,7 @@ impl Monitor {
             }
             // An online flag can precede the first populated gauge. Resolve
             // this before energy accounting, calibration, history and alerts.
-            let same_route = old.filter(|o| {
-                !replaced
-                    && d.usb_id == o.usb_id
-                    && d.input_id == o.input_id
-                    && d.library_id == o.library_id
-            });
+            let same_route = old.filter(|o| same_route(o, d));
             let previous = self
                 .initial_zeros
                 .remove(&d.key)
@@ -1012,6 +1204,9 @@ impl Monitor {
                 sleep_reports.insert(d.key.clone());
             }
             self.charge.adjust(d, now);
+            if d.status_only() && same_route.is_some_and(|old| same_single_gauge(old, d)) {
+                same_clock.insert(d.key.clone());
+            }
         }
         let cache = &mut self.cache[feed as usize];
         if feed == Feed::Custom && !cache.0.is_empty() {
@@ -1125,7 +1320,15 @@ impl Monitor {
         }
         for d in incoming {
             if d.live() {
-                if d.status_only() {
+                let measured = gauge_time(
+                    &d,
+                    now,
+                    self.last
+                        .get(&d.key)
+                        .filter(|_| same_clock.contains(&d.key))
+                        .and_then(|l| l.time),
+                );
+                if d.status_only() && d.batteries.is_empty() {
                     // Still deliver the status to the UI and alerts below.
                     retain.push(d);
                     continue;
@@ -1137,7 +1340,7 @@ impl Monitor {
                     LastReading {
                         percent: d.percent,
                         level: d.level.clone(),
-                        time: Some(now),
+                        time: measured,
                     },
                 );
                 retain.push(d);
@@ -1328,6 +1531,16 @@ impl Monitor {
         self.initial_zeros.contains_key(key)
     }
 
+    /// Failed enumeration is not evidence of radio loss. Preserve
+    /// only routes owned by this worker, and retire their live gauges.
+    pub fn deferred_inventory(&self, source: crate::InventorySource) -> Vec<Device> {
+        self.devices
+            .iter()
+            .filter(|d| source.owns(d))
+            .map(|d| Device::deferred(d.key.clone()))
+            .collect()
+    }
+
     /// Targets for an early link check. A regular scan, device arrival,
     /// preferences change or manual refresh always does full discovery.
     pub fn follow_up(&self, wake: bool) -> crate::FollowUp {
@@ -1354,6 +1567,7 @@ impl Monitor {
             {
                 if let Some(pair) = d.usb_id.or(d.input_id) {
                     plan.hid.pairs.insert(pair);
+                    plan.hid_keys.push(d.key.clone());
                 } else {
                     plan.windows.insert(d.key.clone(), d.library_id.clone());
                 }

@@ -314,7 +314,10 @@ fn poller(app: AppHandle, feed: Feed) {
             let targets = early.then(|| rt.guard().follow_up_links(wake_check, &links));
             wake_check = false;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
-                Feed::Standard => targets.map_or_else(batteryhub::scan_slow, |plan| plan.scan()),
+                Feed::Standard => targets.map_or_else(
+                    || batteryhub::scan_inventory(|source| rt.guard().deferred_inventory(source)),
+                    |plan| plan.scan(),
+                ),
                 Feed::Scheduled => receivers.poll_changes(&plan, triggers),
                 Feed::Custom => {
                     // Snapshot only keys; never hold the monitor lock over USB I/O.

@@ -27,8 +27,7 @@ fn local_exe(path: &Path) -> bool {
             .is_some_and(|n| n.eq_ignore_ascii_case("headsetcontrol.exe"))
 }
 
-fn installed() -> Option<PathBuf> {
-    let path = PathBuf::from(env::var_os("BATTERYHUB_HEADSETCONTROL")?);
+fn installed(path: PathBuf) -> Option<PathBuf> {
     if !local_exe(&path) {
         return None;
     }
@@ -103,8 +102,13 @@ fn parse_row(row: &Value) -> Option<Device> {
     let pid = usb_id(&row["id_product"])?;
     let battery = &row["battery"];
     let status = battery["status"].as_str()?;
-    let connected = matches!(status, "BATTERY_CHARGING" | "BATTERY_AVAILABLE");
     let level = battery["level"].as_i64().filter(|p| (0..=100).contains(p));
+    let connected = match status {
+        "BATTERY_AVAILABLE" if level.is_some() => true,
+        "BATTERY_CHARGING" => true,
+        "BATTERY_UNAVAILABLE" => false,
+        _ => return None,
+    };
     let name = row["device"]
         .as_str()
         .map(str::trim)
@@ -126,20 +130,16 @@ fn parse_row(row: &Value) -> Option<Device> {
     })
 }
 
-fn parse(data: &[u8]) -> Vec<Device> {
-    let Some(start) = data.iter().position(|&b| b == b'{') else {
-        return vec![];
-    };
-    let mut json = serde_json::Deserializer::from_slice(&data[start..]).into_iter::<Value>();
-    let Some(Ok(root)) = json.next() else {
-        return vec![];
-    };
-    root["devices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(parse_row)
-        .collect()
+fn parse_inventory(data: &[u8]) -> Option<(Vec<Device>, bool)> {
+    let start = data.iter().position(|&b| b == b'{')?;
+    let root: Value = serde_json::from_slice(&data[start..]).ok()?;
+    let rows = root["devices"].as_array()?;
+    let found: Vec<_> = rows.iter().filter_map(parse_row).collect();
+    let complete = found.len() == rows.len()
+        && root
+            .get("device_count")
+            .is_none_or(|n| n.as_u64() == Some(rows.len() as u64));
+    Some((found, complete))
 }
 
 fn merge(devices: &mut Vec<Device>, found: Vec<Device>) {
@@ -147,12 +147,26 @@ fn merge(devices: &mut Vec<Device>, found: Vec<Device>) {
         let Some(id) = headset.key.strip_prefix("hsc:") else {
             continue;
         };
+        // A helper can list several interfaces for one product. Keep the best
+        // observation even if the unavailable interface was enumerated first.
+        if let Some(old) = devices.iter_mut().find(|d| d.key == headset.key) {
+            let quality = |d: &Device| (d.live(), d.connected, d.charging);
+            if !old.live() && quality(&headset) > quality(old) {
+                *old = headset;
+            }
+            continue;
+        }
         let duplicate = devices.iter().any(|d| {
-            d.key == headset.key
-                || (d.kind == "headset"
-                    && d.live()
-                    && (d.name.eq_ignore_ascii_case(&headset.name)
-                        || d.key.to_ascii_lowercase().contains(id)))
+            d.kind == "headset"
+                && d.live()
+                // Helper rows already have a product identity. Distinct
+                // products may share a name, especially the "Headset" fallback.
+                && !d.key.starts_with("hsc:")
+                && (d.name.eq_ignore_ascii_case(&headset.name)
+                    || d.key.to_ascii_lowercase().match_indices(id).any(|(i, _)| {
+                        (i == 0 || d.key.as_bytes()[i - 1] == b':')
+                            && matches!(d.key.as_bytes().get(i + id.len()), None | Some(b':'))
+                    }))
         });
         if !duplicate {
             devices.push(headset);
@@ -161,16 +175,52 @@ fn merge(devices: &mut Vec<Device>, found: Vec<Device>) {
 }
 
 pub fn append(devices: &mut Vec<Device>) {
-    let Some(exe) = installed() else { return };
-    let Ok(_guard) = RUN.lock() else { return };
-    if let Ok(bytes) = read_battery(&exe) {
-        merge(devices, parse(&bytes));
+    append_with_fallback(devices, Vec::new);
+}
+
+pub(crate) fn append_with_fallback(
+    devices: &mut Vec<Device>,
+    missing: impl FnOnce() -> Vec<Device>,
+) {
+    // An absent setting disables this source. A configured helper that
+    // failed to run cannot tell us that any headset was removed.
+    let Some(path) = env::var_os("BATTERYHUB_HEADSETCONTROL") else {
+        return;
+    };
+    let data = installed(PathBuf::from(path)).and_then(|exe| {
+        let _guard = RUN.try_lock().ok()?;
+        read_battery(&exe).ok()
+    });
+    apply_inventory(devices, data.as_deref(), missing);
+}
+
+fn apply_inventory(
+    devices: &mut Vec<Device>,
+    data: Option<&[u8]>,
+    missing: impl FnOnce() -> Vec<Device>,
+) {
+    let (found, complete) = data.and_then(parse_inventory).unwrap_or_default();
+    if !complete {
+        // An explicit offline row is as conclusive as a successful reading.
+        // A malformed sibling cannot demote either one or another source.
+        for old in missing() {
+            if old.key.starts_with("hsc:")
+                && !found.iter().chain(devices.iter()).any(|d| d.key == old.key)
+            {
+                devices.push(Device::deferred(old.key));
+            }
+        }
     }
+    merge(devices, found);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(data: &[u8]) -> Vec<Device> {
+        parse_inventory(data).unwrap_or_default().0
+    }
 
     const FIXTURE: &[u8] = br#"diagnostic prefix
         {"devices":[
@@ -203,6 +253,129 @@ mod tests {
         assert!(!found[1].connected);
         assert_eq!(found[1].percent, -1);
         assert!(parse(b"{broken").is_empty());
+    }
+
+    #[test]
+    fn headset_helper_failure_retires_the_gauge_until_the_next_valid_reply() {
+        let mut monitor = crate::monitor::Monitor::default();
+        let key = "hsc:1b1c:0a6b";
+        let start = 1_790_000_000;
+        monitor.accept(vec![parse(FIXTURE).remove(0)], start);
+        for (i, data) in [
+            None,
+            Some(b"{broken".as_slice()),
+            Some(br#"{"devices":null}"#.as_slice()),
+            Some(br#"{"device_count":1,"devices":[]}"#.as_slice()),
+            Some(br#"{"devices":[{"id_vendor":"1b1c","id_product":"0a6b","battery":{"status":"BATTERY_AVAILABLE","level":101}}]}"#.as_slice()),
+        ].into_iter().enumerate() {
+            let mut rows = Vec::new();
+            apply_inventory(&mut rows, data, || vec![Device::deferred(key.into())]);
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].replayed && rows[0].poll_deferred);
+            assert!(monitor.accept(rows, start + 60 * (i as i64 + 1)).is_empty());
+            let d = &monitor.devices[0];
+            assert!(d.connected && !d.live() && !d.charging);
+            assert_eq!((d.percent, d.cached_at), (82, Some(start)));
+            assert_eq!(monitor.minimum(), None);
+        }
+        let mut rows = Vec::new();
+        apply_inventory(&mut rows, Some(br#"{"devices":[{"id_vendor":"1b1c","id_product":"0a6b","battery":{"status":"BATTERY_AVAILABLE","level":74}}]}"#), || unreachable!());
+        monitor.accept(rows, start + 360);
+        assert_eq!(monitor.minimum(), Some(74));
+        assert!(monitor.devices[0].live());
+    }
+
+    #[test]
+    fn incomplete_headset_inventory_preserves_valid_and_explicit_offline_rows() {
+        let mut rows = Vec::new();
+        apply_inventory(&mut rows, Some(FIXTURE), || {
+            [
+                "hsc:1b1c:0a6b",
+                "hsc:1234:aaaa",
+                "hsc:0123:abcd",
+                "bt:unrelated",
+                "hsc:0123:abcd",
+            ]
+            .map(|key| Device::deferred(key.into()))
+            .into()
+        });
+        assert_eq!(rows.len(), 3);
+        let row = |key: &str| rows.iter().find(|d| d.key == key).unwrap();
+        assert!(row("hsc:1b1c:0a6b").live());
+        let offline = row("hsc:1234:aaaa");
+        assert!(!offline.connected && !offline.replayed);
+        assert!(row("hsc:0123:abcd").poll_deferred);
+    }
+
+    #[test]
+    fn successful_empty_headset_inventory_can_confirm_disconnection() {
+        let mut monitor = crate::monitor::Monitor::default();
+        let start = 1_790_000_000;
+        monitor.accept(vec![parse(FIXTURE).remove(0)], start);
+        for offset in [5, 10] {
+            let mut rows = Vec::new();
+            apply_inventory(&mut rows, Some(br#"{"devices":[]}"#), || unreachable!());
+            assert!(rows.is_empty());
+            monitor.accept(rows, start + offset);
+        }
+        assert!(!monitor.devices[0].connected);
+        assert_eq!(monitor.minimum(), None);
+    }
+
+    #[test]
+    fn live_headset_wins_over_unavailable_and_charging_only_duplicates() {
+        let live = parse(FIXTURE).remove(0);
+        for (connected, charging) in [(false, false), (true, false), (true, true)] {
+            let mut other = live.clone();
+            other.percent = -1;
+            other.connected = connected;
+            other.charging = charging;
+            for input in [
+                vec![other.clone(), live.clone()],
+                vec![live.clone(), other.clone()],
+            ] {
+                let mut devices = Vec::new();
+                merge(&mut devices, input);
+                assert_eq!(devices.len(), 1);
+                assert_eq!(devices[0].percent, 82);
+                assert!(devices[0].live() && devices[0].charging);
+            }
+        }
+    }
+
+    #[test]
+    fn unnamed_headsets_with_distinct_product_ids_survive_in_either_order() {
+        let found = parse(br#"{"devices":[
+            {"id_vendor":"1111","id_product":"1234","battery":{"status":"BATTERY_AVAILABLE","level":8}},
+            {"id_vendor":"1111","id_product":"1235","battery":{"status":"BATTERY_AVAILABLE","level":72}}
+        ]}"#);
+        for input in [found.clone(), found.into_iter().rev().collect()] {
+            let mut devices = Vec::new();
+            merge(&mut devices, input);
+            devices.sort_by_key(|d| d.percent);
+            assert_eq!(devices.len(), 2);
+            assert_eq!(devices[0].key, "hsc:1111:1234");
+            assert_eq!(devices[1].key, "hsc:1111:1235");
+        }
+    }
+
+    #[test]
+    fn native_headset_product_matches_only_complete_usb_fields() {
+        for (key, count) in [
+            ("usb:1B1C:0A6B:unit", 1),
+            ("usb:21b1c:0a6b", 2),
+            ("usb:1b1c:0a6ba", 2),
+        ] {
+            let mut devices = vec![Device {
+                key: key.into(),
+                kind: "headset".into(),
+                percent: 52,
+                ..Default::default()
+            }];
+            merge(&mut devices, vec![parse(FIXTURE).remove(0)]);
+            assert_eq!(devices.len(), count, "{key}");
+            assert_eq!(devices[0].percent, 52);
+        }
     }
 
     #[test]

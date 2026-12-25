@@ -54,18 +54,28 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
     // of several cells cannot corroborate a new exact zero.
     let live = old.filter(|o| o.live() && !o.voltage_only);
     let mut hold = |name: Option<&str>, prior: Option<i32>| {
+        // Do not let a coarse report, fallback provider or unrelated
+        // time base validate the first zero from another gauge.
+        let find = |s: &&crate::windows_devices::Sample| s.name == name.unwrap_or_default();
+        let sample = d
+            .reception
+            .as_ref()
+            .and_then(|r| r.samples.iter().find(find));
+        let before = old
+            .and_then(|o| o.reception.as_ref())
+            .and_then(|r| r.samples.iter().find(find));
+        let same = match (sample, before) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.source == b.source && a.step == b.step,
+            _ => false,
+        };
         // A previously low, continuously reporting gauge can really reach 0.
-        if prior.is_some_and(|p| (0..=DEFAULT_LEVELS[0]).contains(&p)) {
+        if same && prior.is_some_and(|p| (0..=DEFAULT_LEVELS[0]).contains(&p)) {
             return false;
         }
-        let sample = d.reception.as_ref().and_then(|r| {
-            r.samples
-                .iter()
-                .find(|s| s.name == name.unwrap_or_default())
-        });
         let stamp = sample.map_or(now, |s| s.at);
         let key = name.map(str::to_owned);
-        if let Some(first) = previous.get(&key) {
+        if let Some(first) = previous.get(&key).filter(|_| same) {
             if stamp > *first && !sample.is_some_and(|s| s.repeated) {
                 return false;
             }

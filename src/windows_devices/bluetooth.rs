@@ -97,10 +97,12 @@ impl Group {
         if (self.name.is_empty() || online == Some(true)) && !name.is_empty() {
             self.name = name;
         }
+        if self.online != Some(true) || online == Some(true) || self.kind.is_none() {
+            self.kind = kind.or(self.kind);
+        }
         if let Some(live) = online {
             self.online = Some(live || self.online.unwrap_or(false));
         }
-        self.kind = kind.or(self.kind);
     }
 
     fn reading(&mut self, name: String, online: Option<bool>, level: u8) {
@@ -232,7 +234,6 @@ pub(super) struct Receivers {
 pub(super) struct Receiver {
     pub id: String,
     pub src: crate::hid::system::Source,
-    hardware: String,
     pub present: bool,
 }
 impl Receivers {
@@ -244,11 +245,9 @@ impl Receivers {
     }
 }
 
-pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
+pub(super) fn enumerate(receivers: &mut Receivers) -> Option<BTreeMap<String, Group>> {
+    let list = Devices::present(None)?;
     let mut groups = BTreeMap::<String, Group>::new();
-    let Some(list) = Devices::present(None) else {
-        return groups;
-    };
     receivers.devices = crate::hid::system::controllers()
         .into_iter()
         .filter_map(|(id, src)| {
@@ -257,7 +256,6 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
                 return None;
             }
             Some(Receiver {
-                hardware: src.hardware()?,
                 id,
                 src,
                 present: false,
@@ -270,9 +268,9 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
         let Some(instance) = node.instance() else {
             continue;
         };
-        if let Some(usb) = instance.strip_prefix("USB\\") {
+        if let Some((vid, pid)) = super::usb_product(&instance) {
             for r in &mut receivers.devices {
-                if usb.starts_with(&r.hardware) && !node.has_problem() {
+                if r.src.product == Some([vid, pid]) && !node.has_problem() {
                     r.present = true
                 }
             }
@@ -357,7 +355,7 @@ pub(super) fn enumerate(receivers: &mut Receivers) -> BTreeMap<String, Group> {
             group.reading(name, online, pct);
         }
     }
-    groups
+    Some(groups)
 }
 
 #[cfg(test)]
@@ -391,6 +389,24 @@ mod tests {
         assert_eq!(d.name, "Keys");
         assert_eq!(d.percent, 55);
         assert!(!d.connected);
+    }
+
+    #[test]
+    fn disconnected_sibling_must_not_reclassify_a_live_audio_target() {
+        for order in [[false, true], [true, false]] {
+            let mut group = Group::default();
+            for connected in order {
+                let (name, kind) = if connected {
+                    ("Live", "headset")
+                } else {
+                    ("Other", "phone")
+                };
+                group.main(name.into(), Some(connected), Some(kind));
+            }
+            assert_eq!(group.name, "Live");
+            assert!(group.audio_target());
+            assert_eq!(group.kind, Some("headset"));
+        }
     }
 
     #[test]

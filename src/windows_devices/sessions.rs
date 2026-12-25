@@ -31,6 +31,25 @@ enum Key {
     Scanned(String),
     Serial(u16, String),
 }
+impl Key {
+    fn bluetooth_key(&self) -> Option<String> {
+        match self {
+            Self::Classic(id, _) | Self::Paired(id, _) => Some(format!("bt:{id}")),
+            Self::Scanned(rule) => Some(crate::hid::system::routes(rule).into_iter().next()?.key),
+            Self::Serial(..) => None,
+        }
+    }
+    fn selected(&self, focus: Option<&super::Targets>) -> bool {
+        let Some(keys) = focus else { return true };
+        match self {
+            Self::Serial(pid, _) => crate::hid::system::serial(*pid)
+                .is_some_and(|(rule, _)| keys.values().flatten().any(|id| id == &rule)),
+            _ => self
+                .bluetooth_key()
+                .is_some_and(|key| keys.contains_key(&key)),
+        }
+    }
+}
 #[derive(Clone)]
 enum Job {
     Audio(Model),
@@ -61,13 +80,8 @@ impl Job {
     // Use the device key emitted by apply(), never a Bluetooth address.
     fn monitoring(&self, key: &Key) -> Option<(String, PowerPolicy)> {
         let rule = self.bluetooth_rule()?;
-        let id = match key {
-            Key::Classic(id, _) | Key::Paired(id, _) => format!("bt:{id}"),
-            Key::Scanned(_) => crate::hid::system::routes(rule).into_iter().next()?.key,
-            Key::Serial(..) => return None,
-        };
         Some((
-            id,
+            key.bluetooth_key()?,
             crate::hid::custom::policy_for_id(rule).unwrap_or_default(),
         ))
     }
@@ -81,13 +95,10 @@ impl Job {
                 }
                 rfcomm::read(addr, m, feed).map(|p| Reading::Split(Box::new(feed.observe(p))))
             }
-            (Self::Paired(rule, dongle), Key::Paired(id, addr)) => {
+            (Self::Paired(rule, _), Key::Paired(id, addr)) => {
                 let mut d = gatt::paired_notify(&rule, addr, feed)?;
                 d.key = format!("bt:{id}");
                 d.library_id = Some(rule);
-                if dongle {
-                    d.via = crate::hid::WIRELESS.into()
-                }
                 Some(Reading::Whole(Box::new(d)))
             }
             (Self::Scanned(rule), Key::Scanned(_)) => {
@@ -240,17 +251,20 @@ impl Feed {
         m.state = "listening";
     }
 }
+pub(super) fn stopping() -> bool {
+    STOP.load(Ordering::Acquire)
+}
 pub fn shutdown() {
     STOP.store(true, Ordering::Release);
-    earbuds::shutdown();
     let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until {
+        let released = earbuds::shutdown();
         if let Ok(mut cache) = CACHE.try_lock() {
             cache.retain(|_, s| {
                 s.ready();
                 s.pending.is_some()
             });
-            if cache.is_empty() {
+            if released && cache.is_empty() {
                 break;
             }
         }
@@ -304,6 +318,7 @@ struct Slot {
     failures: u8,
     trend: Trend,
     feed: Option<Arc<Feed>>,
+    unread: bool,
     dongle: bool,
     context: Option<(String, Group)>,
     latest: [Option<Instant>; 3],
@@ -319,10 +334,29 @@ impl Slot {
             failures: 0,
             trend: Trend::default(),
             feed: None,
+            unread: false,
             dongle: false,
             context: None,
             latest: [None; 3],
             policy,
+        }
+    }
+    fn has_notification(&self) -> bool {
+        self.unread
+            || self.feed.as_ref().is_some_and(|f| {
+                f.mail
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pending
+                    .is_some()
+            })
+    }
+    fn update_inventory(&mut self, key: &Key, job: &Job, groups: &Groups) {
+        // Transport reflects the current inventory, not the attachment
+        // state captured when a long-lived notification worker started.
+        self.dongle = matches!(job, Job::Paired(_, true));
+        if let (Key::Classic(id, _), Job::Audio(model)) = (key, job) {
+            self.context = groups.get(id).map(|g| (model.rule().to_owned(), g.clone()));
         }
     }
     fn ready(&mut self) {
@@ -338,6 +372,7 @@ impl Slot {
             if feed.stopped() {
                 self.trend = Trend::default();
                 self.last = None;
+                self.unread = false;
                 return;
             }
             let mut mail = feed.mail.lock().unwrap_or_else(|e| e.into_inner());
@@ -351,6 +386,7 @@ impl Slot {
             }
             if let Some((time, value)) = mail.pending.take() {
                 answer = Some((time, Some(value)));
+                self.unread = true;
             }
             if done && mail.published {
                 mail.state = "received";
@@ -440,10 +476,23 @@ impl Slot {
         };
         parts.monotonic(&mut self.latest)
     }
-    fn apply(&mut self, key: &Key, groups: &mut Groups, devices: &mut Vec<Device>, revision: u64) {
+    fn apply(
+        &mut self,
+        key: &Key,
+        groups: &mut Groups,
+        devices: &mut Vec<Device>,
+        revision: u64,
+        focus: Option<&super::Targets>,
+    ) {
         // A pending worker from before a rule edit can finish during this poll.
         if self.revision != revision || self.feed.as_ref().is_some_and(|f| f.stopped()) {
             return;
+        }
+        // A focused check drains all worker mail to keep the bounded cache
+        // current. Its output filter will hide unselected rows, so retain
+        // one delivery for the next notification pass.
+        if self.unread && key.selected(focus) {
+            self.unread = false;
         }
         let mut report = super::Reception::default();
         if let Some(feed) = &self.feed {
@@ -557,7 +606,8 @@ fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
 pub(super) fn probe(rule: &str) -> Result<serde_json::Value, String> {
     let _apt = super::Apartment::new().ok_or("Windows runtime unavailable")?;
     let mut receivers = Receivers::default();
-    let mut groups = super::bluetooth::enumerate(&mut receivers);
+    let mut groups =
+        super::bluetooth::enumerate(&mut receivers).ok_or("Windows PnP unavailable")?;
     let jobs: Vec<_> = targets(&groups, &receivers)
         .into_iter()
         .filter(|(k, j)| match (j, k) {
@@ -623,7 +673,11 @@ pub(super) fn probe(rule: &str) -> Result<serde_json::Value, String> {
     if let Key::Classic(id, _) = key
         && sample.is_none()
     {
-        earbuds::read(&mut groups, Instant::now() + Duration::from_secs(3));
+        earbuds::read(
+            &mut groups,
+            Instant::now() + Duration::from_secs(3),
+            Some(&super::Targets::new()),
+        );
         sample = groups.get(&id).and_then(|g| g.parts);
     }
     let mut cells = Vec::new();
@@ -637,6 +691,15 @@ pub(super) fn probe(rule: &str) -> Result<serde_json::Value, String> {
         serde_json::json!([{"state":report.state,"bridge":report.bridge,"samples":report.samples,"readings":cells}]),
     )
 }
+// Only the workers started for this pass may prolong it. An unrelated
+// outstanding request must not consume another device's wait budget.
+fn waiting_for_first(cache: &BTreeMap<Key, Slot>, requested: &[&Key]) -> bool {
+    requested.iter().any(|key| {
+        cache
+            .get(*key)
+            .is_some_and(|slot| slot.pending.is_some() && slot.last.is_none())
+    })
+}
 pub fn collect(
     groups: &mut Groups,
     devices: &mut Vec<Device>,
@@ -644,7 +707,7 @@ pub fn collect(
     receivers: &Receivers,
     focus: Option<&super::Targets>,
 ) {
-    if STOP.load(Ordering::Acquire) {
+    if stopping() {
         return;
     }
     let revision = crate::hid::system::revision();
@@ -678,21 +741,12 @@ pub fn collect(
         .values()
         .filter(|s| s.pending.is_some() && s.feed.as_ref().is_some_and(|f| f.listen))
         .count();
-    let mut wait = false;
+    let mut waiting = Vec::new();
     for (key, job) in &jobs {
         // Preserve the full job list for subscription lifetimes. The filter
         // only controls which new transfers the current check may start.
-        if let Some(keys) = focus {
-            let selected = if let Key::Serial(pid, _) = key {
-                crate::hid::system::serial(*pid)
-                    .is_some_and(|(rule, _)| keys.values().flatten().any(|id| id == &rule))
-            } else {
-                job.monitoring(key)
-                    .is_some_and(|(id, _)| keys.contains_key(&id))
-            };
-            if !selected {
-                continue;
-            }
+        if !key.selected(focus) || stopping() {
+            continue;
         }
         let slot = match cache.entry(key.clone()) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
@@ -716,7 +770,6 @@ pub fn collect(
         let target = key.clone();
         let request = job.clone();
         let source = job.source();
-        slot.dongle = matches!(job, Job::Paired(_, true));
         let mut stream = Feed::new(revision, &slot.policy, source);
         // Always reserve half the workers for devices requiring one-shot reads.
         stream.listen &= listening < 4;
@@ -771,20 +824,17 @@ pub fn collect(
             slot.feed = Some(stream);
             slot.pending = Some(handle);
             active += 1;
-            wait |= slot.last.is_none() && slot.failures == 0 || matches!(key, Key::Serial(..));
+            if slot.last.is_none() && (slot.failures == 0 || matches!(key, Key::Serial(..))) {
+                waiting.push(key);
+            }
         }
     }
-    earbuds::read(groups, stop);
+    earbuds::read(groups, stop, focus);
     loop {
         for slot in cache.values_mut() {
             slot.ready()
         }
-        if !wait
-            || Instant::now() >= stop
-            || cache
-                .values()
-                .all(|slot| slot.pending.is_none() || slot.last.is_some())
-        {
+        if stopping() || Instant::now() >= stop || !waiting_for_first(&cache, &waiting) {
             break;
         }
         thread::sleep(Duration::from_millis(15));
@@ -792,10 +842,8 @@ pub fn collect(
     let current = crate::hid::system::revision();
     for (key, job) in &jobs {
         if let Some(slot) = cache.get_mut(key) {
-            if let (Key::Classic(id, _), Job::Audio(model)) = (key, job) {
-                slot.context = groups.get(id).map(|g| (model.rule().to_owned(), g.clone()));
-            }
-            slot.apply(key, groups, devices, current)
+            slot.update_inventory(key, job, groups);
+            slot.apply(key, groups, devices, current, focus)
         }
     }
 }
@@ -804,6 +852,9 @@ pub fn collect(
 /// unrelated HID devices to be queried or wake sleeping receivers.
 pub fn pending_events() -> Vec<Device> {
     let mut rows = vec![];
+    if stopping() {
+        return rows;
+    }
     let Ok(mut cache) = CACHE.try_lock() else {
         return rows;
     };
@@ -818,15 +869,7 @@ pub fn pending_events() -> Vec<Device> {
         } else {
             None
         };
-        if passive.is_none()
-            && slot.feed.as_ref().is_none_or(|f| {
-                f.mail
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .pending
-                    .is_none()
-            })
-        {
+        if passive.is_none() && !slot.has_notification() {
             continue;
         }
         slot.ready();
@@ -839,7 +882,7 @@ pub fn pending_events() -> Vec<Device> {
             });
             groups.insert(id.clone(), group);
         }
-        slot.apply(key, &mut groups, &mut rows, revision);
+        slot.apply(key, &mut groups, &mut rows, revision, None);
         if let (Some((rule, _)), Some((id, g))) = (&slot.context, groups.pop_first())
             && let Some(d) = super::audio_device(id, g, Some(rule))
         {
@@ -860,7 +903,130 @@ pub fn pending_events() -> Vec<Device> {
 #[cfg(test)]
 mod tests {
     use super::super::parts::Level;
+    use super::super::test_revision;
     use super::*;
+
+    #[test]
+    fn already_pending_sibling_cannot_delay_the_requested_inventory() {
+        let revision = test_revision();
+        let key = Key::Paired("selected".into(), 123);
+        let sibling = Key::Paired("other".into(), 321);
+        let slot = || {
+            let mut s = Slot::new(
+                Job::Paired("gamesir".into(), false).policy().unwrap(),
+                revision,
+            );
+            s.pending = Some(thread::spawn(|| (Instant::now(), None)));
+            s
+        };
+        let mut cache = BTreeMap::from([(key.clone(), slot()), (sibling.clone(), slot())]);
+        assert!(waiting_for_first(&cache, &[&key]));
+        cache.get_mut(&key).unwrap().last = Some((Instant::now(), Reading::Whole(Box::default())));
+        assert!(!waiting_for_first(&cache, &[&key]));
+        assert!(waiting_for_first(&cache, &[&key, &sibling]));
+        for s in cache.values_mut() {
+            s.pending.take().unwrap().join().unwrap();
+        }
+        assert!(!waiting_for_first(&cache, &[&key, &sibling]));
+    }
+
+    #[test]
+    fn focused_check_leaves_an_unrelated_notification_for_exactly_one_delivery() {
+        let revision = test_revision();
+        let key = Key::Paired("game".into(), 321);
+        let mut slot = Slot::new(
+            Job::Paired("gamesir".into(), false).policy().unwrap(),
+            revision,
+        );
+        let feed = Arc::new(Feed::new(revision, &slot.policy, "GATT"));
+        slot.feed = Some(feed.clone());
+        feed.whole(
+            Device {
+                percent: 32,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        assert!(slot.has_notification());
+        let mut targets =
+            super::super::Targets::from([("bt:other".into(), Some("gamesir".into()))]);
+        let mut rows = vec![];
+        for _ in 0..2 {
+            slot.ready();
+            slot.apply(
+                &key,
+                &mut Groups::new(),
+                &mut rows,
+                revision,
+                Some(&targets),
+            );
+            rows.retain(|d| targets.contains_key(&d.key));
+            assert!(rows.is_empty());
+            assert!(slot.has_notification());
+        }
+        let first_at = slot.last.as_ref().unwrap().0;
+        slot.ready();
+        slot.apply(&key, &mut Groups::new(), &mut rows, revision, None);
+        assert_eq!((rows[0].key.as_str(), rows[0].percent), ("bt:game", 32));
+        assert_eq!(slot.last.as_ref().unwrap().0, first_at);
+        assert!(!slot.has_notification());
+        feed.whole(
+            Device {
+                percent: 25,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        targets.insert("bt:game".into(), None);
+        slot.ready();
+        slot.apply(
+            &key,
+            &mut Groups::new(),
+            &mut rows,
+            revision,
+            Some(&targets),
+        );
+        assert_eq!(rows[1].percent, 25);
+        assert!(!slot.has_notification());
+    }
+
+    #[test]
+    fn receiver_attachment_changes_transport_without_restarting_or_restamping() {
+        let revision = test_revision();
+        let key = Key::Paired("transport".into(), 123);
+        let mut slot = Slot::new(
+            Job::Paired("gamesir".into(), false).policy().unwrap(),
+            revision,
+        );
+        let at = Instant::now();
+        let device = Device {
+            via: "Bluetooth LE".into(),
+            percent: 61,
+            ..Default::default()
+        };
+        slot.last = Some((at, Reading::Whole(Box::new(device))));
+        let mut rows = vec![];
+        for attached in [false, true, false] {
+            slot.update_inventory(
+                &key,
+                &Job::Paired("gamesir".into(), attached),
+                &Groups::new(),
+            );
+            slot.apply(&key, &mut Groups::new(), &mut rows, revision, None);
+            let d = rows.last().unwrap();
+            assert_eq!(
+                d.via,
+                if attached {
+                    crate::hid::WIRELESS
+                } else {
+                    "Bluetooth LE"
+                }
+            );
+            assert_eq!(slot.last.as_ref().unwrap().0, at);
+            assert_eq!(d.key, "bt:transport");
+            assert_eq!(d.reception, rows[0].reception);
+        }
+    }
 
     #[test]
     fn monitoring_uses_emitted_device_keys_without_serial_or_address_fallbacks() {
@@ -890,7 +1056,7 @@ mod tests {
 
     #[test]
     fn paused_bluetooth_does_not_query_clear_or_restamp_a_cached_reading() {
-        let revision = crate::hid::system::revision();
+        let revision = test_revision();
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
         slot.policy.clear_on_failure = true;
         let key = "bt:paused-session-test";
@@ -927,13 +1093,13 @@ mod tests {
         assert_eq!(slot.last.as_ref().unwrap().0, previous);
         let mut rows = Vec::new();
         let id = Key::Paired("paused-session-test".into(), 0);
-        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
-        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision, None);
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision, None);
         assert_eq!(rows.len(), 2);
         let mut repeated = rows[1].reception.clone().unwrap();
         assert!(repeated.mark_repeats(rows[0].reception.as_ref().unwrap()));
         slot.last.as_mut().unwrap().0 = Instant::now() - slot.policy.expiry();
-        slot.apply(&id, &mut Groups::new(), &mut rows, revision);
+        slot.apply(&id, &mut Groups::new(), &mut rows, revision, None);
         assert_eq!(rows.len(), 2);
     }
 
@@ -970,7 +1136,7 @@ mod tests {
 
     #[test]
     fn listening_after_a_bluetooth_query_preserves_passive_notifications() {
-        let revision = crate::hid::system::revision();
+        let revision = test_revision();
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
         slot.policy.trend = None;
         let key = "bt:notification-session-test";
@@ -1109,7 +1275,7 @@ mod tests {
 
     #[test]
     fn endpoint_mailbox_retains_only_latest_parts_and_discards_cancelled_reads() {
-        let rev = crate::hid::system::revision();
+        let rev = test_revision();
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), rev);
         slot.policy.trend = None;
         let feed = Arc::new(Feed::new(rev, &slot.policy, "GATT"));
@@ -1139,9 +1305,9 @@ mod tests {
         let mut devices = Vec::new();
         let mut groups = Groups::new();
         let key = Key::Scanned("armorx".into());
-        slot.apply(&key, &mut groups, &mut devices, 13);
+        slot.apply(&key, &mut groups, &mut devices, 13, None);
         assert!(devices.is_empty());
-        slot.apply(&key, &mut groups, &mut devices, 12);
+        slot.apply(&key, &mut groups, &mut devices, 12, None);
         assert_eq!(devices.len(), 1);
     }
     #[test]
@@ -1158,7 +1324,7 @@ mod tests {
     }
     #[test]
     fn trend_window_cannot_cross_expiry_invalid_readings_or_source_changes() {
-        let revision = crate::hid::system::revision();
+        let revision = test_revision();
         for boundary in 0..4 {
             let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
             let feed = Arc::new(Feed::new(revision, &slot.policy, "GATT"));
@@ -1192,7 +1358,7 @@ mod tests {
     }
     #[test]
     fn explicit_charge_and_low_status_are_not_replaced_by_trend_inference() {
-        let revision = crate::hid::system::revision();
+        let revision = test_revision();
         let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
         let feed = Arc::new(Feed::new(revision, &slot.policy, "GATT"));
         slot.feed = Some(feed.clone());

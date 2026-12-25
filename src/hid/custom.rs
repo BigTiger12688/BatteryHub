@@ -731,9 +731,28 @@ impl Profile {
         }
     }
 
-    // Never retimestamp a reading when a background transfer was declined.
-    // An empty replay only keeps the previous row in Monitor. At startup
-    // there is no custom row yet, so expose a known device without a reading.
+    // The monitor may already hold a row when the worker cache was cleared
+    // by a library refresh or profile edit. A denied transfer cannot confirm
+    // a disconnect. An actual failure still produces an explicit offline row.
+    fn observed_row(
+        &self,
+        id: &str,
+        result: Option<Device>,
+        known: bool,
+        denied: bool,
+    ) -> Option<Device> {
+        result.or_else(|| {
+            known.then(|| {
+                if denied {
+                    self.deferred_row(id, true)
+                } else {
+                    self.offline_row(id)
+                }
+            })
+        })
+    }
+
+    // Preferences alone can restore a row without a measurement.
     fn deferred_row(&self, id: &str, published: bool) -> Device {
         if !published {
             return self.offline_row(id);
@@ -864,8 +883,13 @@ impl State {
             return;
         }
         // A passive input may still have arrived after a refused snapshot.
-        let device = result.unwrap_or_else(|| {
+        if result
+            .as_ref()
+            .is_none_or(|d| d.poll_deferred || !d.connected)
+        {
             self.sessions.remove(&record.id);
+        }
+        let device = result.unwrap_or_else(|| {
             if denied {
                 record
                     .profile
@@ -1668,19 +1692,18 @@ pub fn poll_changes(
     .unwrap_or_default();
     let official = catalog::enabled();
     if !due.is_empty() || !official.is_empty() {
+        let hardware = super::hotplug_revision();
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
-        let known_for_worker = if official.is_empty() {
-            BTreeSet::new()
-        } else {
-            known.clone()
-        };
+        let known_for_worker = known.clone();
         let _ = run_bounded(
             Duration::from_millis(1800),
             super::discovery::api,
             move |api| {
                 let stamp = super::discovery::ReadStamp::capture();
-                if revision != native::revision() {
+                // A slow enumeration can outlive the caller or straddle a
+                // replug. Never detach a known rule from that stale list.
+                if !stamp.matches_source(hardware, revision) || Instant::now() >= deadline {
                     return Ok(());
                 }
                 // The 1.75s batch must still fit a complete 1.4s query plan
@@ -1693,7 +1716,7 @@ pub fn poll_changes(
                     &worker_plan,
                     force,
                     &known_for_worker,
-                    revision,
+                    || stamp.current() && Instant::now() < deadline,
                 );
                 for job in work_order(&due, library) {
                     if !stamp.current() || Instant::now() >= deadline {
@@ -1739,6 +1762,12 @@ pub fn poll_changes(
                         }
                         let (result, denied) = stamp
                             .reconcile(super::discovery::ReadStamp::capture(), (result, denied));
+                        let result = r.profile.observed_row(
+                            &r.id,
+                            result,
+                            known_for_worker.contains(&r.id),
+                            denied,
+                        );
                         s.record_poll(r, started, result, denied);
                         Ok(())
                     })?;
@@ -1838,6 +1867,9 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
             let current = record.clone();
             let deadline = Instant::now() + Duration::from_millis(1650);
             let d = bounded(move |api| {
+                if !super::discovery::ReadStamp::capture().matches_source(hotplug, revision) {
+                    return Err("操作期间配置已变更，请重新测试".into());
+                }
                 let _pause = current
                     .profile
                     .layout()

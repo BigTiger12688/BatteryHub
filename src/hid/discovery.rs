@@ -400,6 +400,11 @@ impl ReadStamp {
     pub fn current(self) -> bool {
         self == Self::capture()
     }
+    // A failed path-list check may legitimately rebuild the inventory during
+    // enumeration. A hotplug or a rule change cannot be adopted that way.
+    pub fn matches_source(self, hardware: u64, rules: u64) -> bool {
+        self.hardware == hardware && self.rules == rules
+    }
     pub fn reconcile<T>(self, now: Self, attempted: (Option<T>, bool)) -> (Option<T>, bool) {
         if self == now { attempted } else { (None, true) }
     }
@@ -440,6 +445,21 @@ pub(crate) fn identity(path: &str) -> Option<((u16, u16), (u16, u16))> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_may_rebuild_handles_but_cannot_adopt_a_new_device_or_rules() {
+        for inventory in [9, 10, 11] {
+            let stamp = ReadStamp {
+                inventory,
+                hardware: 7,
+                rules: 3,
+            };
+            assert!(stamp.matches_source(7, 3));
+            for (hardware, rules) in [(6, 3), (5, 3), (7, 2), (6, 2)] {
+                assert!(!stamp.matches_source(hardware, rules));
+            }
+        }
+    }
 
     #[test]
     fn late_reports_and_timeouts_cannot_cross_inventory_or_decoder_changes() {

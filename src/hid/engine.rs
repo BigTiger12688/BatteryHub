@@ -480,7 +480,9 @@ impl Snapshot {
             })
     }
     pub fn check(&self) -> bool {
-        let base = &*BASE;
+        self.check_against(&BASE)
+    }
+    fn check_against(&self, base: &Self) -> bool {
         self.adapters
             .keys()
             .all(|id| base.adapters.contains_key(id) || !base.configs.contains_key(id))
@@ -501,7 +503,9 @@ impl Snapshot {
                 };
                 c.reports.len() == self.per_device.get(k).map_or(0, BTreeMap::len)
                     && base.configs.load(k).map_or_else(
-                        || self.extension(k, &c),
+                        // An unreadable bundled rule still owns its ID. Do
+                        // not validate a replacement as a brand new route.
+                        || !base.configs.contains_key(k) && self.extension(k, &c),
                         |b| {
                             c.compatible(&b)
                                 && c.reports.iter().all(|t| {
@@ -606,6 +610,33 @@ pub(super) fn timeout(pair: (u16, u16), fallback: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_base_rule_cannot_be_reclassified_as_a_new_extension() {
+        let mut proposed = Snapshot::default();
+        let mut installed = Snapshot::default();
+        let id = "F978:10EF";
+        let mut adapter = BASE.adapters["1038:230A"].clone();
+        adapter.id = id.to_owned();
+        adapter.config = BASE.configs.load("1038:230A").unwrap();
+        proposed
+            .configs
+            .entries
+            .insert(id.into(), adapter.config.clone());
+        proposed.adapters.insert(id.into(), adapter.clone());
+        assert!(proposed.check_against(&installed));
+        installed.adapters.insert(id.into(), adapter.clone());
+        let mut missing = Config::default();
+        missing.defer_file(adapter.config.flow_count());
+        installed
+            .configs
+            .entries
+            .insert(id.into(), Arc::new(missing));
+        assert!(installed.configs.load(id).is_none());
+        assert!(!proposed.check_against(&installed));
+        installed.configs.entries.insert(id.into(), adapter.config);
+        assert!(proposed.check_against(&installed));
+    }
 
     #[test]
     fn flow_cache_eviction_does_not_change_any_original_configuration() {

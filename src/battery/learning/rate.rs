@@ -1,6 +1,6 @@
 //! Seconds per percentage point between confirmed raw gauge transitions.
 //! Do not measure a partial first step, gaps or the smoothing policy itself.
-use super::{Sample, Window};
+use super::{Phase, Sample, Window};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ impl Rates {
         old: Option<Sample>,
         s: Sample,
         wake: bool,
-        scale: &str,
+        numeric: bool,
         cadence: Option<i64>,
     ) {
         let Some(prev) = old else { return self.pause() };
@@ -38,9 +38,11 @@ impl Rates {
         let direction = if s.charging { 1 } else { -1 };
         let step = direction * (s.raw - prev.raw);
         if wake
-            || scale != "Percent"
+            || !numeric
             || s.voltage_only
             || prev.voltage_only
+            || s.phase == Phase::Confirmed
+            || prev.phase == Phase::Confirmed
             || s.charging != prev.charging
             || !(1..=99).contains(&s.raw)
             || !(1..=(cadence.unwrap_or(60) * 4).clamp(90, 1200)).contains(&gap)

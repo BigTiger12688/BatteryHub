@@ -88,38 +88,62 @@ pub(crate) fn is_bundle(bytes: &[u8]) -> bool {
     let (_, _, size, hash) = identity();
     bytes.len() == size && files::digest(bytes) == hash
 }
-// Temporary input to the typed index. Do not retain both representations.
-pub(crate) fn routing() -> io::Result<Vec<u8>> {
-    let metadata = part(0)?;
+fn indexed_document(
+    metadata: String,
+    mut rule: impl FnMut(usize) -> io::Result<std::borrow::Cow<'static, str>>,
+) -> io::Result<Vec<u8>> {
     let mut doc = metadata
         .strip_suffix('}')
         .ok_or(io::ErrorKind::InvalidData)?
         .to_string();
     doc.push_str(",\"rules\":[");
+    for offset in 1..PARTS.len() {
+        if offset > 1 {
+            doc.push(',');
+        }
+        doc.push_str(&rule(offset)?);
+    }
+    doc.push_str("]}\n");
+    Ok(doc.into_bytes())
+}
+// Temporary input to the typed index. Do not retain both representations.
+pub(crate) fn routing() -> io::Result<Vec<u8>> {
     let rows: Vec<&serde_json::value::RawValue> =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/library.routes")))?;
     if rows.len() + 1 != PARTS.len() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    for (i, r) in rows.iter().enumerate() {
-        if i > 0 {
-            doc.push(',');
-        }
+    indexed_document(part(0)?, |offset| {
+        let r = rows[offset - 1];
         if r.get() == "null" {
-            doc.push_str(&part(i + 1)?);
+            part(offset).map(Into::into)
         } else {
-            doc.push_str(r.get());
+            Ok(r.get().into())
         }
-    }
-    doc.push_str("]}");
-    Ok(doc.into_bytes())
+    })
 }
 fn recovery_root() -> PathBuf {
     crate::monitor::data_dir().join("updates/device-library/bundled")
 }
 
 fn read_verified(primary: &Path, recovery: &Path) -> io::Result<Vec<u8>> {
-    load(primary).or_else(|e| load(&recovery.join(HASH)).map_err(|_| e))
+    // A different member can be missing from each directory. Recover using
+    // the same per-file checks as a lazy lookup, then verify the whole image.
+    load(primary).or_else(|e| {
+        let backup = recovery.join(HASH);
+        if !backup.is_dir() {
+            return Err(e);
+        }
+        if let Ok(bytes) = load(&backup) {
+            return Ok(bytes);
+        }
+        let read = |offset| read_from(&backup, offset, || primary.to_path_buf());
+        let bytes = indexed_document(read(0)?, |offset| read(offset).map(Into::into))?;
+        if !is_bundle(&bytes) {
+            return Err(e);
+        }
+        Ok(bytes)
+    })
 }
 
 // Only the desktop schedules this work, off the UI and polling threads.
@@ -163,6 +187,28 @@ pub fn bundled() -> &'static [u8] {
 }
 pub fn source(root: &Path) -> io::Result<Vec<u8>> {
     files::assemble(root, &files::paths(root)?)
+}
+
+#[test]
+fn split_damage_recovers_only_when_each_indexed_member_has_an_exact_copy() {
+    let dir = std::env::temp_dir().join(format!("batteryhub-mixed-{}", getrandom::u64().unwrap()));
+    let primary = dir.join("primary");
+    let backup = dir.join(HASH);
+    let bytes = bundled();
+    crate::update::library::save_bootstrap(&dir, HASH, bytes).unwrap();
+    std::fs::create_dir_all(primary.join("rules")).unwrap();
+    let name = PARTS[1].0;
+    std::fs::rename(backup.join(name), primary.join(name)).unwrap();
+    // Both source directories fail alone. The wrong sibling in the primary
+    // must not displace the valid copy from the exact-build backup.
+    std::fs::write(primary.join(PARTS[2].0), part(1).unwrap()).unwrap();
+    assert!(load(&primary).is_err() && load(&backup).is_err());
+    assert_eq!(read_verified(&primary, &dir).unwrap(), bytes);
+    std::fs::write(backup.join(name), part(2).unwrap()).unwrap();
+    assert_eq!(read_verified(&primary, &dir).unwrap(), bytes);
+    std::fs::write(primary.join(name), b"{}").unwrap();
+    assert!(read_verified(&primary, &dir).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -40,7 +40,7 @@ impl crate::Device {
         if new.entirely_older_than(previous) {
             return false;
         }
-        if !old.live() {
+        if !old.live() && old.cached_at.is_none() {
             return true;
         }
         let mut changed = false;
@@ -88,6 +88,24 @@ impl crate::Device {
                     c.charging = prior.charging;
                 }
                 changed = true;
+            } else if s.at < prior.at
+                && let Some(c) = self
+                    .batteries
+                    .iter_mut()
+                    .find(|c| c.name == s.name && c.reporting())
+            {
+                // A failed worker left the comparison clock but no verified
+                // cell to restore. Keep the clock to reject further late
+                // packets, without presenting the low byte as a new reading.
+                *c = crate::Component {
+                    name: std::mem::take(&mut c.name),
+                    percent: -1,
+                    status: "unknown".into(),
+                    ..Default::default()
+                };
+                s.clone_from(prior);
+                changed = true;
+                continue;
             } else {
                 continue;
             }

@@ -1,6 +1,7 @@
 //! WinRT GATT reads and cancellable notification subscriptions. Vendor write paths permit only the two
 //! read-only information requests recognized below. No firmware service discovery.
 use super::earbuds::{Level, Parts, bytes};
+use super::sessions::Feed;
 use std::{
     collections::BTreeMap,
     sync::mpsc,
@@ -27,20 +28,46 @@ use windows::{
 };
 use windows_future::{AsyncStatus, IAsyncOperation};
 
-fn wait<T: RuntimeType + 'static>(op: IAsyncOperation<T>, deadline: Instant) -> Option<T> {
+fn wait_ready(
+    deadline: Instant,
+    stopped: impl Fn() -> bool,
+    status: impl Fn() -> Option<AsyncStatus>,
+    cancel: impl FnOnce(),
+) -> Option<()> {
     loop {
-        match op.Status().ok()? {
-            AsyncStatus::Completed => return op.GetResults().ok(),
-            AsyncStatus::Started if Instant::now() < deadline => {
+        match status()? {
+            AsyncStatus::Completed => return Some(()),
+            AsyncStatus::Started if !stopped() && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(10))
             }
             AsyncStatus::Started => {
-                let _ = op.Cancel();
+                cancel();
                 return None;
             }
             _ => return None,
         }
     }
+}
+
+fn wait<T: RuntimeType + 'static>(
+    begin: impl FnOnce() -> windows::core::Result<IAsyncOperation<T>>,
+    deadline: Instant,
+    feed: Option<&Feed>,
+) -> Option<T> {
+    let stopped = || feed.is_some_and(Feed::stopped);
+    if stopped() || Instant::now() >= deadline {
+        return None;
+    }
+    let op = begin().ok()?;
+    wait_ready(
+        deadline,
+        stopped,
+        || op.Status().ok(),
+        || {
+            let _ = op.Cancel();
+        },
+    )?;
+    op.GetResults().ok()
 }
 #[derive(Clone, Copy)]
 struct Address {
@@ -48,24 +75,29 @@ struct Address {
     ty: Option<AddressType>,
 }
 impl Address {
-    fn device(self, end: Instant) -> Option<Le> {
-        let op = match self.ty {
-            Some(t) if t == AddressType::Public || t == AddressType::Random => {
-                Le::FromBluetoothAddressWithBluetoothAddressTypeAsync(self.number, t)
-            }
-            _ => Le::FromBluetoothAddressAsync(self.number),
-        };
-        wait(op.ok()?, end)
+    fn explicit_type(self) -> Option<AddressType> {
+        self.ty
+            .filter(|t| *t == AddressType::Public || *t == AddressType::Random)
+    }
+    fn device(self, end: Instant, feed: &Feed) -> Option<Le> {
+        wait(
+            || match self.explicit_type() {
+                Some(t) => Le::FromBluetoothAddressWithBluetoothAddressTypeAsync(self.number, t),
+                None => Le::FromBluetoothAddressAsync(self.number),
+            },
+            end,
+            Some(feed),
+        )
     }
 }
 fn uuid(short: u16) -> GUID {
     GUID::from_u128((u128::from(short) << 96) | 0x00000000_0000_1000_8000_00805f9b34fb)
 }
-fn service(dev: &Le, id: GUID, end: Instant) -> Option<Service> {
+fn service(dev: &Le, id: GUID, end: Instant, feed: &Feed) -> Option<Service> {
     let result = wait(
-        dev.GetGattServicesForUuidWithCacheModeAsync(id, Cache::Uncached)
-            .ok()?,
+        || dev.GetGattServicesForUuidWithCacheModeAsync(id, Cache::Uncached),
         end,
+        Some(feed),
     )?;
     if result.Status().ok()? != Status::Success {
         return None;
@@ -76,11 +108,11 @@ fn service(dev: &Le, id: GUID, end: Instant) -> Option<Service> {
     }
     list.GetAt(0).ok()
 }
-fn characteristic(svc: &Service, id: GUID, end: Instant) -> Option<Characteristic> {
+fn characteristic(svc: &Service, id: GUID, end: Instant, feed: &Feed) -> Option<Characteristic> {
     let result = wait(
-        svc.GetCharacteristicsForUuidWithCacheModeAsync(id, Cache::Uncached)
-            .ok()?,
+        || svc.GetCharacteristicsForUuidWithCacheModeAsync(id, Cache::Uncached),
         end,
+        Some(feed),
     )?;
     if result.Status().ok()? != Status::Success {
         return None;
@@ -91,19 +123,53 @@ fn characteristic(svc: &Service, id: GUID, end: Instant) -> Option<Characteristi
     }
     list.GetAt(0).ok()
 }
-fn read_battery(
+// Only discovery may fall back to the untyped address. A failed or malformed
+// battery response must not send another GET to the same peripheral.
+fn scan_read<T>(
+    address: Address,
+    mut discover: impl FnMut(Address) -> Option<T>,
+    read: impl FnOnce(T) -> Option<u8>,
+) -> Option<u8> {
+    let endpoint = discover(address).or_else(|| {
+        address.explicit_type()?;
+        discover(Address {
+            ty: None,
+            ..address
+        })
+    })?;
+    read(endpoint)
+}
+type BatteryEndpoint = (Le, Service, Characteristic);
+fn battery_endpoint(
     address: Address,
     end: Instant,
     params: &[u32],
+    feed: &Feed,
+) -> Option<BatteryEndpoint> {
+    if !feed.can_attempt() || Instant::now() >= end {
+        return None;
+    }
+    let dev = address.device(end, feed)?;
+    let svc = service(&dev, uuid((*params.first()?).try_into().ok()?), end, feed)?;
+    let ch = characteristic(&svc, uuid((*params.get(1)?).try_into().ok()?), end, feed)?;
+    Some((dev, svc, ch))
+}
+fn read_battery(
+    (_dev, _svc, ch): BatteryEndpoint,
+    end: Instant,
     reread: Option<u32>,
-    feed: &super::sessions::Feed,
+    feed: &Feed,
 ) -> Option<u8> {
-    let dev = address.device(end)?;
-    let svc = service(&dev, uuid((*params.first()?).try_into().ok()?), end)?;
-    let ch = characteristic(&svc, uuid((*params.get(1)?).try_into().ok()?), end)?;
     let read = || {
+        if Instant::now() >= end {
+            return None;
+        }
         feed.query(false)?;
-        let reply = wait(ch.ReadValueWithCacheModeAsync(Cache::Uncached).ok()?, end)?;
+        let reply = wait(
+            || ch.ReadValueWithCacheModeAsync(Cache::Uncached),
+            end,
+            Some(feed),
+        )?;
         if reply.Status().ok()? != Status::Success {
             return None;
         }
@@ -116,11 +182,35 @@ fn read_battery(
         if end.saturating_duration_since(Instant::now()) <= pause {
             return None;
         }
-        thread::sleep(pause);
+        let wake = Instant::now() + pause;
+        while let Some(left) = wake.checked_duration_since(Instant::now()) {
+            if feed.stopped() {
+                return None;
+            }
+            thread::sleep(left.min(Duration::from_millis(100)));
+        }
         read()
     } else {
         Some(first)
     }
+}
+
+// Never change an unknown descriptor or interrupt an existing indication
+// subscription. This applies equally to one-shot and long-lived requests.
+fn needs_notify(
+    initial: Option<Config>,
+    props: Props,
+    admit: impl FnOnce() -> Option<()>,
+) -> Option<bool> {
+    let change = match initial {
+        Some(Config::None) if props.contains(Props::Notify) => true,
+        Some(Config::Notify) if props.contains(Props::Notify) => false,
+        Some(Config::Indicate) if props.contains(Props::Indicate) => false,
+        _ => return None,
+    };
+    // A rejected query must never touch the remote descriptor.
+    admit()?;
+    Some(change)
 }
 
 fn notifications<T>(
@@ -133,7 +223,8 @@ fn notifications<T>(
     stream: (&super::sessions::Feed, impl Fn(T)),
 ) -> Option<T> {
     let props = tx.CharacteristicProperties().ok()?;
-    if !rx.CharacteristicProperties().ok()?.contains(Props::Notify) {
+    let rx_props = rx.CharacteristicProperties().ok()?;
+    if !rx_props.contains(Props::Notify) && !rx_props.contains(Props::Indicate) {
         return None;
     }
     let mode = if props.contains(Props::Write) {
@@ -159,24 +250,27 @@ fn notifications<T>(
     });
     let token = rx.ValueChanged(&cb).ok()?;
     // Preserve an existing notification subscription from a different app.
-    let initial = rx
-        .ReadClientCharacteristicConfigurationDescriptorAsync()
-        .ok()
-        .and_then(|op| wait(op, end))
-        .filter(|r| r.Status() == Ok(Status::Success))
-        .and_then(|r| r.ClientCharacteristicConfigurationDescriptor().ok());
-    if stream.0.stopped() || (stream.0.listen && initial.is_none()) {
+    let initial = wait(
+        || rx.ReadClientCharacteristicConfigurationDescriptorAsync(),
+        end,
+        Some(stream.0),
+    )
+    .filter(|r| r.Status() == Ok(Status::Success))
+    .and_then(|r| r.ClientCharacteristicConfigurationDescriptor().ok());
+    let Some(change) = needs_notify(initial, rx_props, || {
+        (Instant::now() < end).then_some(())?;
+        stream.0.query(true)
+    }) else {
         let _ = rx.RemoveValueChanged(token);
         return None;
-    }
-    let change = initial != Some(Config::Notify);
+    };
     let mut modified = false;
     let reply = (|| {
         if change
             && wait(
-                rx.WriteClientCharacteristicConfigurationDescriptorAsync(Config::Notify)
-                    .ok()?,
+                || rx.WriteClientCharacteristicConfigurationDescriptorAsync(Config::Notify),
                 end,
+                Some(stream.0),
             )? != Status::Success
         {
             return None;
@@ -185,20 +279,18 @@ fn notifications<T>(
         if stream.0.stopped() || Instant::now() >= end {
             return None;
         }
-        stream.0.query(true)?;
-        if wait(tx.WriteValueWithOptionAsync(&payload, mode).ok()?, end)? != Status::Success {
+        if wait(
+            || tx.WriteValueWithOptionAsync(&payload, mode),
+            end,
+            Some(stream.0),
+        )? != Status::Success
+        {
             return None;
         }
         let mut buffer = Vec::new();
         let (feed, publish) = stream;
         let mut until = end;
-        while !feed.stopped() {
-            let left = until.checked_duration_since(Instant::now())?;
-            let msg = match recv.recv_timeout(left.min(Duration::from_millis(200))) {
-                Ok(v) => v,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => break,
-            };
+        while let Some(msg) = super::receive_until(&recv, until, || feed.stopped()) {
             if !accumulate {
                 buffer.clear()
             }
@@ -218,11 +310,13 @@ fn notifications<T>(
         None
     })();
     let _ = rx.RemoveValueChanged(token);
-    if modified
-        && let Ok(op) = rx
-            .WriteClientCharacteristicConfigurationDescriptorAsync(initial.unwrap_or(Config::None))
-    {
-        let _ = wait(op, Instant::now() + Duration::from_millis(800));
+    if modified {
+        // Cleanup has its own short deadline even if the session was cancelled.
+        let _ = wait(
+            || rx.WriteClientCharacteristicConfigurationDescriptorAsync(Config::None),
+            Instant::now() + Duration::from_millis(800),
+            None,
+        );
     }
     reply
 }
@@ -243,7 +337,7 @@ pub fn paired_notify(
         number: address,
         ty: None,
     }
-    .device(end)?;
+    .device(end, feed)?;
     if !dev
         .DeviceInformation()
         .ok()?
@@ -260,8 +354,18 @@ pub fn paired_notify(
     {
         return None;
     }
-    let svc = service(&dev, uuid((*cfg.values.first()?).try_into().ok()?), end)?;
-    let ch = characteristic(&svc, uuid((*cfg.values.get(1)?).try_into().ok()?), end)?;
+    let svc = service(
+        &dev,
+        uuid((*cfg.values.first()?).try_into().ok()?),
+        end,
+        feed,
+    )?;
+    let ch = characteristic(
+        &svc,
+        uuid((*cfg.values.get(1)?).try_into().ok()?),
+        end,
+        feed,
+    )?;
     notifications(
         &ch,
         &ch,
@@ -311,7 +415,10 @@ fn candidate(args: &Args, filter: &Filter) -> Option<Address> {
         ty: args.BluetoothAddressType().ok(),
     })
 }
-fn scan(filter: Filter, until: Instant) -> Option<Address> {
+fn scan(filter: Filter, until: Instant, feed: &super::sessions::Feed) -> Option<Address> {
+    if !feed.can_attempt() || Instant::now() >= until {
+        return None;
+    }
     let exact = matches!(filter, Filter::Exact(_));
     let watcher = Watcher::new().ok()?;
     watcher
@@ -331,8 +438,7 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
     let token = watcher.Received(&callback).ok()?;
     let mut matches = BTreeMap::new();
     if watcher.Start().is_ok() {
-        while let Some(left) = until.checked_duration_since(Instant::now()) {
-            let Ok(c) = rx.recv_timeout(left) else { break };
+        while let Some(c) = super::receive_until(&rx, until, || feed.stopped()) {
             matches.insert(c.number, c);
             if matches.len() > 1 || exact {
                 break;
@@ -342,7 +448,7 @@ fn scan(filter: Filter, until: Instant) -> Option<Address> {
     }
     let _ = watcher.RemoveReceived(token);
     // Multiple indistinguishable nearby devices must not receive a query.
-    if matches.len() != 1 {
+    if matches.len() != 1 || feed.stopped() {
         return None;
     }
     matches.into_values().next()
@@ -353,23 +459,14 @@ pub fn scan_battery(rule: &str, feed: &super::sessions::Feed) -> Option<u8> {
     let addr = scan(
         Filter::Prefix(cfg.prefix),
         Instant::now() + Duration::from_millis((*p.get(2)?).into()),
+        feed,
     )?;
     let end = Instant::now() + Duration::from_secs(7);
-    read_battery(addr, end, &p, None, feed).or_else(|| {
-        if !feed.can_attempt() {
-            return None;
-        }
-        read_battery(
-            Address {
-                number: addr.number,
-                ty: None,
-            },
-            end,
-            &p,
-            None,
-            feed,
-        )
-    })
+    scan_read(
+        addr,
+        |a| battery_endpoint(a, end, &p, feed),
+        |endpoint| read_battery(endpoint, end, None, feed),
+    )
 }
 pub fn read_remote(
     address: u64,
@@ -380,17 +477,18 @@ pub fn read_remote(
     let _ = scan(
         Filter::Exact(address),
         end.min(Instant::now() + Duration::from_millis((*p.get(3)?).into())),
+        feed,
     );
-    let pct = read_battery(
+    let endpoint = battery_endpoint(
         Address {
             number: address,
             ty: Some(AddressType::Random),
         },
         end,
         p.get(1..)?,
-        Some(*p.get(4)?),
         feed,
     )?;
+    let pct = read_battery(endpoint, end, Some(*p.get(4)?), feed)?;
     Some(Parts::single(Level::new(pct, false)?, true))
 }
 pub fn addressed(
@@ -410,22 +508,25 @@ pub fn addressed(
             [(*hi).try_into().ok()?, (*lo).try_into().ok()?],
         ),
         end.min(Instant::now() + Duration::from_millis((*cfg.values.get(3)?).into())),
+        feed,
     )?;
     if !super::rfcomm::paired(expected) {
         return None;
     }
-    let dev = addr.device(end)?;
+    let dev = addr.device(end, feed)?;
     let id = u128::from_str_radix(cfg.services.first()?, 16).ok()?;
-    let svc = service(&dev, GUID::from_u128(id), end)?;
+    let svc = service(&dev, GUID::from_u128(id), end, feed)?;
     let rx = characteristic(
         &svc,
         GUID::from_u128(id.checked_add((*cfg.values.get(4)?).into())?),
         end,
+        feed,
     )?;
     let tx = characteristic(
         &svc,
         GUID::from_u128(id.checked_add((*cfg.values.get(5)?).into())?),
         end,
+        feed,
     )?;
     notifications(
         &rx,
@@ -440,6 +541,108 @@ pub fn addressed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gatt_scan_only_retries_typed_discovery_and_never_a_failed_read() {
+        for ty in [
+            None,
+            Some(AddressType::Unspecified),
+            Some(AddressType::Public),
+            Some(AddressType::Random),
+        ] {
+            let address = Address { number: 42, ty };
+            let mut tried = vec![];
+            let result = scan_read(
+                address,
+                |a| {
+                    assert_eq!(a.number, address.number);
+                    tried.push(a.ty);
+                    (tried.len() == 2).then_some(63)
+                },
+                Some,
+            );
+            if matches!(ty, Some(AddressType::Public | AddressType::Random)) {
+                assert_eq!(tried, [ty, None]);
+                assert_eq!(result, Some(63));
+            } else {
+                assert_eq!(tried, [ty]);
+                assert_eq!(result, None);
+            }
+            tried.clear();
+            let mut reads = 0;
+            let malformed = scan_read(
+                address,
+                |a| {
+                    tried.push(a.ty);
+                    Some(())
+                },
+                |()| {
+                    reads += 1;
+                    None
+                },
+            );
+            assert_eq!(malformed, None);
+            assert_eq!(tried, [ty]);
+            assert_eq!(reads, 1);
+        }
+    }
+    #[test]
+    fn gatt_subscription_only_writes_a_known_disabled_descriptor() {
+        let admit = || Some(());
+        assert_eq!(needs_notify(None, Props::Notify, || unreachable!()), None);
+        assert_eq!(
+            needs_notify(Some(Config::Indicate), Props::Notify, || unreachable!()),
+            None
+        );
+        assert_eq!(
+            needs_notify(Some(Config::Notify), Props::Notify, admit),
+            Some(false)
+        );
+        assert_eq!(
+            needs_notify(Some(Config::None), Props::Notify, admit),
+            Some(true)
+        );
+        assert_eq!(
+            needs_notify(Some(Config::Indicate), Props::Indicate, admit),
+            Some(false)
+        );
+        assert_eq!(
+            needs_notify(Some(Config::None), Props::Notify, || None),
+            None
+        );
+    }
+    #[test]
+    fn gatt_pending_operation_honors_stop_before_deadline_but_keeps_completed_cleanup() {
+        use std::cell::Cell;
+        let cancelled = Cell::new(0);
+        let polls = Cell::new(0);
+        let cancel = || cancelled.set(cancelled.get() + 1);
+        let end = Instant::now() + Duration::from_secs(7);
+        assert!(
+            wait_ready(
+                end,
+                || polls.get() >= 2,
+                || {
+                    polls.set(polls.get() + 1);
+                    Some(AsyncStatus::Started)
+                },
+                cancel
+            )
+            .is_none()
+        );
+        assert_eq!((polls.get(), cancelled.get()), (2, 1));
+        assert!(wait_ready(end, || true, || Some(AsyncStatus::Completed), cancel).is_some());
+        assert_eq!(cancelled.get(), 1);
+        assert!(
+            wait_ready(
+                Instant::now(),
+                || false,
+                || Some(AsyncStatus::Started),
+                cancel
+            )
+            .is_none()
+        );
+        assert_eq!(cancelled.get(), 2);
+    }
     #[test]
     fn gamesir_only_accepts_base_info() {
         let mut buf = [0; 20];

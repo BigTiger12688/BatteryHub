@@ -202,14 +202,25 @@ cargo build --release --locked
 - 电量和充电状态可能分别来自不同时间。测试把 4 份交错报告按全部 24 种顺序交付，每份可经完整扫描或实时通知到达。共 384 种组合，每一步都用独立计算的最新电量、充电状态及采样时间核对，并检查其他设备的时间没有被刷新。
 - 可单独运行 `cargo test --locked --lib independent_clocks_match_reference`。失败时输出报告顺序、路径和出错步骤。路径从最低位开始读，0 表示完整扫描，1 表示实时通知。
 - 随机测试的错误信息包含种子、出错步骤和缩减后的事件序列。使用同一提交和种子复现，步数至少要覆盖出错步骤，步骤从 0 开始。
+- 默认使用均匀混合的事件序列。设置 `BH_LIFECYCLE_PROFILE` 后，大约三分之二的事件从指定场景抽取，其余仍从全部事件中抽取。测试同时覆盖常规扫描、独立定时接收器和个人规则。复现时请保留场景编号，省略或设为 0 可重放原有种子序列。
+
+| 编号 | 重点场景 | 编号 | 重点场景 |
+| --- | --- | --- | --- |
+| 1 | 离线、查询延期与有效回包同时出现 | 6 | 跨来源误投、重复和延迟回包 |
+| 2 | 静默、休眠和输入唤醒 | 7 | 删除设备、换机后旧回包到达 |
+| 3 | 初始零值、充电与独立上报 | 8 | 档位电量、系统缓存和乱序 |
+| 4 | 多部件缺报、顺序调整和仅充电盒在线 | 9 | 清除历史、隐藏设备和重置学习 |
+| 5 | 插拔充电线、充满和缺少新电量 | 10 | 换机、旧回包和输入事件交错 |
+
 - 下面的 PowerShell 示例复现种子 584。扩大检查时，设起始种子为 0、组数为 8192、步数为 256，即可顺序运行 2,097,152 个随机事件。
 
 ```powershell
+$env:BH_LIFECYCLE_PROFILE = '0'
 $env:BH_LIFECYCLE_SEED = '584'
 $env:BH_LIFECYCLE_RUNS = '1'
 $env:BH_LIFECYCLE_STEPS = '256'
 cargo test --locked --lib monitor::lifecycle::generated_sequences -- --nocapture
-Remove-Item Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
+Remove-Item Env:BH_LIFECYCLE_PROFILE, Env:BH_LIFECYCLE_SEED, Env:BH_LIFECYCLE_RUNS, Env:BH_LIFECYCLE_STEPS
 ```
 
 调度计数表示允许发起查询的次数。实际 USB 传输、无线电耗电和固件响应仍需实机验证。
