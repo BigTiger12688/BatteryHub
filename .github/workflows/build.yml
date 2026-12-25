@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 22
       - name: Test automation without publishing
-        run: node --test scripts/ci-plan.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
+        run: node --test scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
       - name: Check for Windows build inputs
         id: plan
         env:

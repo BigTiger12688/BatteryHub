@@ -10,7 +10,7 @@ export function needsWindows(path) {
   if (path.startsWith('scripts/docs/')) return path.startsWith('scripts/docs/sponsor/')
   if (path.startsWith('.github/')) return path === '.github/workflows/build.yml' || path.startsWith('.github/actions/')
   if (/^(?:README[^/]*\.md|src\/(?:.*\/)?README[^/]*\.md|\.gitignore)$/.test(path)) return false
-  if (path.startsWith('skills/') || path.startsWith('scripts/ci-plan.')) return false
+  if (path.startsWith('skills/') || path.startsWith('scripts/ci-plan.') || path === 'scripts/device-intake.test.mjs') return false
   if (/^scripts\/(?:download-[^/]+|winget|update-index|sync-updates)(?:\.test)?\.mjs$/.test(path)) return false
   return true
 }

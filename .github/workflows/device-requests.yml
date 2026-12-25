@@ -1,24 +1,74 @@
 name: Device support requests
 on:
   issues:
-    # The issue template applies device-request and emits labeled on creation.
-    types: [edited, labeled]
+    # Device forms apply device-request on creation. Listening to opened too
+    # would classify each submission twice.
+    types: [edited, labeled, reopened]
+  issue_comment:
+    types: [created, edited, deleted]
   workflow_dispatch:
+    inputs:
+      issue:
+        description: Recheck an open device request by number, or leave blank for an offline smoke test
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
-  review:
-    concurrency:
-      group: device-request-${{ github.event.issue.number || github.run_id }}-${{ github.event.label.name == 'prepare-patch' && 'patch' || 'review' }}
-      cancel-in-progress: false
+  intake:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.sender.type != 'Bot' && github.event.issue.state == 'open' &&
-       contains(github.event.issue.labels.*.name, 'device-request') &&
-       ((github.event.action == 'edited' && github.event.changes.body != null) ||
-        github.event.label.name == 'device-request' || github.event.label.name == 'prepare-patch'))
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (!github.event.issue.pull_request && github.event.sender.type != 'Bot' &&
+       github.event.issue.state == 'open' && contains(github.event.issue.labels.*.name, 'device-request') &&
+       ((github.event_name == 'issues' &&
+         (github.event.action == 'reopened' || github.event.changes.body != null ||
+          contains(fromJSON('["device-request","prepare-patch","status:awaiting-hardware-test","status:awaiting-merge"]'), github.event.label.name))) ||
+        (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'status:awaiting-hardware-test') &&
+         (contains(github.event.comment.body, '"trial"') || contains(github.event.issue.labels.*.name, 'feedback-received')))))
+    concurrency:
+      group: device-intake-${{ github.event.issue.number || inputs.issue || github.run_id }}-${{ github.event.label.name == 'prepare-patch' && 'patch' || 'review' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      route: ${{ steps.plan.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/device-request.mjs
+            /scripts/library.mjs
+      - name: Handle duplicate requests, missing details, manual progress and trial reports
+        uses: actions/github-script@v8
+        id: plan
+        with:
+          result-encoding: string
+          script: |
+            const {pathToFileURL} = require("node:url")
+            const mod = await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
+            if (context.eventName === "workflow_dispatch" && !context.payload.inputs?.issue) return "smoke"
+            if (context.payload.label?.name === "prepare-patch") {
+              const {owner,repo} = context.repo
+              const {data} = await github.rest.repos.getCollaboratorPermissionLevel({owner,repo,username:context.payload.sender.login})
+              if (!["admin","write","maintain"].includes(data.permission)) throw Error("Maintainer required")
+              return "patch"
+            }
+            const result = await mod.triage({github,context,light:true})
+            return result?.native ? "native" : "done"
+
+  review:
+    needs: intake
+    if: contains(fromJSON('["smoke","native","patch"]'), needs.intake.outputs.route)
+    concurrency:
+      group: device-native-${{ github.event.issue.number || inputs.issue || github.run_id }}-${{ needs.intake.outputs.route }}
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -43,35 +93,38 @@ jobs:
         if: steps.classifier.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
         run: node --test scripts/device-request.test.mjs
       - name: Review the request
-        if: github.event.label.name != 'prepare-patch'
+        if: needs.intake.outputs.route != 'patch'
         uses: actions/github-script@v8
         with:
           script: |
             const {pathToFileURL} = require("node:url")
             const mod = await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
-            if (context.eventName === "workflow_dispatch") {
+            if (context.eventName === "workflow_dispatch" && !context.payload.inputs?.issue) {
               const result = mod.classify("VID:PID 1234:ABCD\nif2 FFCA:0011 12/0/0")
               if (result.status !== "needs-capture") throw Error("Unexpected classification")
               return
             }
             await mod.triage({github,context})
       - name: Prepare a candidate only when a maintainer labels the request
-        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        if: needs.intake.outputs.route == 'patch'
         uses: actions/github-script@v8
         with:
           script: |
             const {owner,repo}=context.repo
-            const {data}=await github.rest.repos.getCollaboratorPermissionLevel({owner,repo,username:context.payload.sender.login})
-            if (!["admin","write","maintain"].includes(data.permission)) throw Error("Maintainer required")
+            const {data}=await github.rest.issues.get({owner,repo,issue_number:context.issue.number})
+            if (data.state !== "open" || data.body !== context.payload.issue.body ||
+                !["device-request","prepare-patch"].every(name=>data.labels.some(l=>l.name===name))) {
+              throw Error("Request changed. Review it again before preparing a patch.")
+            }
             const {pathToFileURL}=require("node:url")
             const mod=await import(pathToFileURL(process.cwd()+"/scripts/device-request.mjs").href)
-            mod.writeCandidate(context.payload.issue.body)
+            mod.writeCandidate(data.body)
       - name: Check that the proposed diff applies without modifying the checkout
-        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        if: needs.intake.outputs.route == 'patch'
         shell: pwsh
         run: git apply --check candidate.patch
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
+        if: needs.intake.outputs.route == 'patch'
         with:
           name: candidate-${{ github.event.issue.number }}
           path: candidate.patch
