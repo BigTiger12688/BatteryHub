@@ -52,6 +52,7 @@ impl Reception {
             s.repeated = previous.samples.iter().any(|old| {
                 old.name == s.name
                     && old.source == s.source
+                    && old.step == s.step
                     && old.at == s.at
                     && old.raw == s.raw
                     && old.charging == s.charging

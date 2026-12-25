@@ -729,12 +729,19 @@ impl Monitor {
                 && old.cached_at.is_none()
                 && let Some(previous) = &old.reception
                 && new.mark_repeats(previous)
+                // A status-only transition can arrive within the same second
+                // as a gauge sample. Keep the gauge marked as repeated for
+                // learning, but still publish the new status and alert flags.
                 && old.charging == d.charging
-                && old
-                    .batteries
-                    .iter()
-                    .map(|c| (&c.name, c.charging))
-                    .eq(d.batteries.iter().map(|c| (&c.name, c.charging)))
+                && old.full == d.full
+                && old.full_signal == d.full_signal
+                && old.low_signal == d.low_signal
+                && old.batteries.len() == d.batteries.len()
+                && old.batteries.iter().zip(&d.batteries).all(|(a,b)| {
+                    a.name==b.name && a.charging==b.charging && a.online==b.online &&
+                    a.full==b.full && a.full_signal==b.full_signal && a.low_signal==b.low_signal &&
+                    a.status==b.status && a.muted==b.muted
+                })
             {
                 old.reception.clone_from(&d.reception);
                 d.replayed = true;
@@ -1737,6 +1744,29 @@ mod tests {
             m.accept(vec![quiet], 2000);
             assert!(!m.devices[0].connected);
         }
+    }
+
+    #[test]
+    fn equal_gauge_does_not_hide_hardware_status_or_resolution_changes() {
+        let mut m = Monitor::default();
+        let mut d=Device{key:"bt:pair".into(),percent:70,batteries:vec![crate::Component{name:"A".into(),percent:70,..Default::default()}],
+         reception:Some(serde_json::from_value(serde_json::json!({"state":"received","samples":[{"name":"A","source":"radio","raw":70,"at":100,"step":10}]})).unwrap()),
+         ..Default::default()};
+        m.accept(vec![d.clone()], 100);
+        d.batteries[0].muted = true;
+        d.batteries[0].low_signal = true;
+        assert_eq!(m.receive_power(vec![d.clone()], 101).len(), 1);
+        assert!(m.devices[0].batteries[0].muted && hardware_warning(&m.devices[0]));
+        assert!(m.receive_power(vec![d.clone()], 102).is_empty());
+        d.reception.as_mut().unwrap().samples[0].step = Some(1);
+        m.receive_power(vec![d.clone()], 103);
+        assert!(!m.devices[0].reception.as_ref().unwrap().repeated("A"));
+        d.batteries[0].low_signal = false;
+        d.batteries[0].full = true;
+        d.batteries[0].full_signal = true;
+        m.settings.full = true;
+        assert_eq!(m.receive_power(vec![d.clone()], 104)[0].1, Alert::Full);
+        assert!(m.receive_power(vec![d], 105).is_empty());
     }
 
     #[test]
