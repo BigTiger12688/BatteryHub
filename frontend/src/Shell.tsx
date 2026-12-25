@@ -1,3 +1,4 @@
+import { motion, MotionConfig } from "motion/react"
 import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
 import "./styles.css"
@@ -324,6 +325,13 @@ function App() {
               aria-current={id === page ? "page" : undefined}
               onClick={() => route(id)}
             >
+              {id === page && (
+                <motion.span
+                  layoutId={"active-" + snap.locale}
+                  className="active"
+                  transition={{ type: "spring", stiffness: 430, damping: 38 }}
+                />
+              )}
               <Icon size={18} strokeWidth={1.85} />
               <span className="nav-label">{t(label)}</span>
             </button>
@@ -370,7 +378,12 @@ function App() {
             )}
           </Suspense>
           <Suspense fallback={<span role="status" className="text-muted">{t("正在读取设备…")}</span>}>
-            <div className="page-body" key={page + snap.locale}>
+            <motion.div
+              key={page + snap.locale}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16 }}
+            >
               {page === "overview" && <Overview devices={snap.devices} polling={snap.polling} settings={snap.settings} inspect={setInspect} />}
               {page === "profiles" && (
                 <>
@@ -388,7 +401,7 @@ function App() {
               {page === "author" && <Author />}
               {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
               {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} />}
-            </div>
+            </motion.div>
           </Suspense>
         </div>
       </main>
@@ -424,9 +437,9 @@ function App() {
 
 export function Shell() {
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <Toast.Provider placement="bottom" width="min(420px, calc(100vw - 40px))" maxVisibleToasts={2} />
       <App />
-    </>
+    </MotionConfig>
   )
 }

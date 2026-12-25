@@ -26,7 +26,8 @@
         {
           "identifier": "local-ui",
           "windows": [
-            "main"
+            "main",
+            "hover"
           ],
           "permissions": [
             "core:event:allow-listen",

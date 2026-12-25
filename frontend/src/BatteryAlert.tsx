@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event"
 import { BatteryLow, CircleAlert, CircleCheck, Clock3, Target, TriangleAlert, X } from "lucide-react"
 import { call } from "./model"
+import "./styles.css"
 import "./battery-alert.css"
 
 const badges = {

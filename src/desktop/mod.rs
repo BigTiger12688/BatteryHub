@@ -76,11 +76,6 @@ fn present(app: &AppHandle) {
     crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
     let _ = app.emit("changed", ());
 }
-pub(crate) fn hover_snapshot(app: &AppHandle) -> crate::shell_tray::HoverSnapshot {
-    let rt = app.state::<Runtime>();
-    let m = rt.guard();
-    crate::shell_tray::HoverSnapshot::read(&m, rt.polling.load(Ordering::Relaxed))
-}
 pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     let state = app.state::<Runtime>();
     match action {
@@ -382,7 +377,9 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             }
             row["health"] = d.health().into();
             if m.settings.record
-                && (m.settings.card_runtime || (page.is_none() && m.settings.hover_runtime))
+                && (m.settings.card_runtime
+                    || (matches!(page.as_deref(), None | Some("hover"))
+                        && m.settings.hover_runtime))
                 && d.live()
             {
                 row["forecast"] = json!(m.forecast(d, now));
@@ -927,7 +924,7 @@ fn desktop_builder() -> tauri::Builder<tauri::Wry> {
 }
 
 fn intercept_close(label: &str) -> bool {
-    matches!(label, "main" | "battery-alert")
+    matches!(label, "main" | "hover" | "battery-alert")
 }
 
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
@@ -1035,13 +1032,20 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                     battery_alerts::close_current(win.app_handle(), false);
                     return;
                 }
-                window_lifecycle::hide(win);
+                if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
+                    tray_action(win.app_handle(), "pin");
+                }
+                if win.label() == "main" {
+                    window_lifecycle::hide(win);
+                } else {
+                    let _ = win.hide();
+                }
             }
         })
         .build(tauri::generate_context!())
         .map_err(io::Error::other)?
         .run(|app, event| {
-            // A transient alert can be the last WebView in tray mode.
+            // A transient alert or hover can be the last WebView in tray mode.
             // Explicit app.exit(code) requests must still reach the normal shutdown.
             if let tauri::RunEvent::ExitRequested {
                 code: None,

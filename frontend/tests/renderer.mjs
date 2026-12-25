@@ -18,6 +18,7 @@ function installMock() {
   const callbacks = [], events = new Map()
   window.snapshots = []
   window.analysis = 0
+  window.actions = []
   window.releases = []
   window.fire = (event, payload) => events.get(event)?.({ event, payload })
   window.hide = hidden => {
@@ -44,6 +45,7 @@ function installMock() {
       if (cmd==="profiles") return []
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="action") {
+        window.actions.push(args)
         if (args.name==="analysis") {
           window.analysis++
           return {batteries:[]}
@@ -64,7 +66,7 @@ function installMock() {
         }
         const value = {
           devices:structuredClone(devices), updated:window.snapshots.length,
-          settings:{levels:[30,20,10], low_alerts:true, record:true, dark:false, ignored:[], experimental:[]},
+          settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView, ignored:[], experimental:[]},
           demo:!window.fakeCapture, version:"test", locale:"zh-CN", languages:[], startupStatus:"off",
         }
         if (args.detailKey==="k1") value.devices[1].name="Loaded detail"
@@ -78,8 +80,10 @@ function installMock() {
 }
 
 const browser = await chromium.launch()
-async function measure(folder, alert, check) {
-  const page = await browser.newPage({viewport:{width:1120,height:758}, reducedMotion:"reduce"})
+async function measure(folder, alert, check, previewScale=0) {
+  const page = await browser.newPage(previewScale
+    ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
+    : {viewport:{width:1120,height:758}, reducedMotion:"reduce"})
   const errors=[]
   page.on("pageerror", e=> { errors.push(e.message); console.error(e.message) })
   page.setDefaultTimeout(5000)
@@ -92,6 +96,34 @@ async function measure(folder, alert, check) {
     const contentType = { js:"text/javascript", css:"text/css", html:"text/html", svg:"image/svg+xml" }[name.split(".").pop()]
     await route.fulfill({body, contentType})
   })
+  if (previewScale) {
+    await page.goto("http://127.0.0.1/index.html#hover")
+    const preview=page.locator(".panel")
+    await preview.waitFor()
+    assert.equal(await page.locator(".shell").count(),0)
+    assert.equal(await page.locator(".peek").count(),18)
+    const pending=page.locator(".peek").first()
+    assert.match(await pending.innerText(), /上次电量/)
+    assert.equal(await pending.locator(".gauge").count(),0)
+    await page.locator(".peek").nth(1).locator("svg .gauge-fill").waitFor()
+    assert(await preview.evaluate(p=>parseFloat(getComputedStyle(p).borderRadius)>0 && p.scrollWidth<=p.clientWidth))
+    for(const dark of [false,true]){
+      await page.evaluate(v=>{window.darkView=v;window.fire("changed")},dark)
+      await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,dark?"dark":"light")
+      if(process.env.RENDERER_SCREENSHOTS)
+        await page.screenshot({path:resolve(outDir,"tray-"+previewScale+"-"+(dark?"dark":"light")+".png"),omitBackground:true})
+    }
+    assert(await page.evaluate(()=>window.actions.length===0 && window.snapshots.every(s=>s.page==="hover")))
+    await page.locator(".peek").nth(1).click()
+    await page.getByRole("button",{name:"固定浮窗",exact:true}).click()
+    await page.getByRole("button",{name:"设置",exact:true}).click()
+    await page.getByRole("button",{name:"打开主界面",exact:true}).click()
+    await page.getByRole("button",{name:"刷新",exact:true}).click()
+    assert.deepEqual(await page.evaluate(()=>window.actions.map(a=>a.name)),["inspect","pin","settings","open","refresh"])
+    assert.deepEqual(errors,[])
+    await page.close()
+    return
+  }
   await page.goto("http://127.0.0.1/index.html"+(alert ? "#battery-alert" : ""))
   await page.locator(alert ? '.ba-desktop[data-visible="true"]' : '.tile-inner').first().waitFor()
   await page.waitForTimeout(240)
@@ -123,6 +155,7 @@ async function measure(folder, alert, check) {
     if(check) {
       assert(result.burst>0 && result.burst<=4)
       assert(![...loaded.keys()].some(key=>/\/(History|Analysis|Settings|Library|Details|DeviceCapture)-/.test(key)))
+      await page.locator('nav [aria-current="page"] .active').waitFor()
       const tile=page.locator('[data-device-key="k0"]')
       assert.match(await tile.innerText(), /上次电量/)
       assert.doesNotMatch(await tile.innerText(), /充电中|低电/)
@@ -196,6 +229,7 @@ async function measure(folder, alert, check) {
   return result
 }
 try {
+  for(const scale of [1,1.25,1.5,2]) await measure(outDir,false,true,scale)
   for (const alert of [false,true]) {
     const prior=process.argv[2] && await measure(resolve(process.argv[2]),alert,false)
     const now=await measure(outDir,alert,true)
