@@ -269,7 +269,7 @@ impl ReceiverSchedule {
                 continue;
             }
             let guard = input.transaction.try_lock();
-            let interval = super::custom::shared_interval(input);
+            let interval = super::custom::selected_interval(input, custom.as_ref());
             let timeout = custom.as_ref().map_or_else(
                 || super::engine::timeout(input.product, 750),
                 |rule| rule.timeout(),

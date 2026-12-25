@@ -1359,7 +1359,16 @@ fn read_one(api: &HidApi, record: &Record, deadline: Instant, background: bool) 
 }
 
 pub(super) fn shared_interval(driver: &profile_policy::SharedInput) -> Duration {
-    let seconds = override_for(driver).map_or_else(
+    selected_interval(driver, override_for(driver).as_ref())
+}
+
+// Use the decoder already selected for this physical inventory. In
+// particular, ambiguous sibling receivers must not inherit personal timing.
+pub(super) fn selected_interval(
+    driver: &profile_policy::SharedInput,
+    selected: Option<&PollOverride>,
+) -> Duration {
+    let seconds = selected.map_or_else(
         || {
             let key = super::engine::key(driver.product);
             u32::from(
@@ -1682,6 +1691,19 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");
     fn sample() -> Profile {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
+    }
+
+    #[test]
+    fn receiver_timing_follows_the_selected_decoder() {
+        let driver = profile_policy::SHARED.first().unwrap();
+        let base = selected_interval(driver, None);
+        let mut personal = sample();
+        personal.interval_sec = if base.as_secs() == 47 { 21 } else { 47 };
+        let expected = Duration::from_secs(personal.interval_sec.into());
+        let selected = PollOverride(personal);
+        assert_eq!(selected_interval(driver, Some(&selected)), expected);
+        assert_ne!(base, expected);
+        assert_eq!(selected_interval(driver, None), base);
     }
 
     #[test]
