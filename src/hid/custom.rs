@@ -842,7 +842,16 @@ impl State {
         denied: bool,
     ) {
         let (vid, pid) = record.profile.ids();
-        if !self.records.contains(record) || super::ignored(vid, pid) {
+        // A foreground verification can publish while a poll is in flight.
+        // A stale success, failure or denial must not replace it or its timer.
+        if !record.enabled
+            || !self.records.contains(record)
+            || super::ignored(vid, pid)
+            || self
+                .cache
+                .get(&record.id)
+                .is_some_and(|(at, _)| *at > started)
+        {
             return;
         }
         // A passive input may still have arrived after a refused snapshot.

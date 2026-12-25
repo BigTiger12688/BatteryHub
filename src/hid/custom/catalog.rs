@@ -387,9 +387,17 @@ impl Catalog {
         selected
     }
 
+    fn superseded(&self, id: &str, started: Instant) -> bool {
+        self.attempted.get(id).is_some_and(|t| *t > started)
+            || self.cache.get(id).is_some_and(|(t, _)| *t > started)
+    }
+
     // Unplugging a known receiver is not deletion of its rule. Releasing
     // the timer lets the same path be read immediately on reattachment.
     fn detached(&mut self, rule: &Rule, started: Instant, known: bool) {
+        if self.superseded(&rule.id, started) || !self.rules.contains(rule) {
+            return;
+        }
         self.attempted.remove(&rule.id);
         self.sessions.remove(&rule.id);
         self.cache.remove(&rule.id);
@@ -409,7 +417,7 @@ impl Catalog {
         denied: bool,
         has_preference: bool,
     ) {
-        if !self.active(rule) {
+        if self.superseded(&rule.id, started) || !self.active(rule) {
             return;
         }
         self.attempted.insert(rule.id.clone(), started);
@@ -878,7 +886,13 @@ mod tests {
         live.percent = 68;
         m.receive(Feed::Custom, vec![live], 107);
         assert_eq!(m.minimum(), Some(68));
+        // An older enumeration cannot erase a later detachment marker.
         lib.detached(&r, start, false);
+        assert!(lib.cache.contains_key(&r.id));
+        lib.record_poll(&r, start, Some(m.devices[0].clone()), false, false);
+        assert!(!lib.cache[&r.id].1.connected);
+        assert!(!lib.attempted.contains_key(&r.id));
+        lib.detached(&r, start + Duration::from_secs(8), false);
         assert!(lib.cache.is_empty());
     }
 

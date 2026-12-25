@@ -103,3 +103,29 @@ fn edited_rule_rejects_in_flight_reads_and_keeps_other_schedules() {
     state.record_poll(&due[0].1, at, Some(verified), false);
     assert!(!state.cache.contains_key(&new.id));
 }
+
+#[test]
+fn stale_success_denial_and_timeout_cannot_overwrite_verified_personal_read() {
+    let profile =
+        parse_profile(&json!({"json":include_str!("../../../docs/custom-device.example.json")}))
+            .unwrap();
+    let r = Record {
+        id: "fe05".into(),
+        profile,
+        enabled: true,
+    };
+    let mut state = State::default();
+    state.records.push(r.clone());
+    let start = Instant::now() - Duration::from_secs(3);
+    let fresh = r.profile.decode(&r.id, &[1, 170, 68, 0]).unwrap();
+    let late = r.profile.decode(&r.id, &[1, 170, 3, 0]).unwrap();
+    state.verify_read(&r, &fresh).unwrap();
+    let at = state.cache[&r.id].0;
+    for (result, denied) in [(Some(late), false), (None, true), (None, false)] {
+        state.record_poll(&r, start, result, denied);
+        assert_eq!(state.cache[&r.id].0, at);
+        assert_eq!(state.cache[&r.id].1.percent, 68);
+    }
+    state.record_poll(&r, at + Duration::from_secs(1), None, false);
+    assert!(!state.cache[&r.id].1.connected);
+}
