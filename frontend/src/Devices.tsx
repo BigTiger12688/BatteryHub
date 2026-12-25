@@ -1,11 +1,12 @@
 import { RuntimeEstimate } from "./RuntimeEstimate"
+import { motion } from "motion/react"
 import { memo, useState } from "react"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
   Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
   Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, MonitorSmartphone, Moon, Mouse, Radio,
-  Search, Smartphone, Speaker, Unplug, Usb, WifiOff, Zap, type LucideIcon,
+  Pin, PinOff, RefreshCw, Settings2, Search, Smartphone, Speaker, Unplug, Usb, WifiOff, Zap, type LucideIcon,
 } from "lucide-react"
 import { action, type Device, type Snapshot } from "./model"
 import { t, dateLocale } from "./i18n"
@@ -26,23 +27,23 @@ const glyphs: Record<string, LucideIcon> = {
 export function deviceIcon(d: Device) {
   return glyphs[d.icon ?? d.kind] ?? Battery
 }
-export function SymbolIcon({ d }: { d: Device }) {
+export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   const Icon = deviceIcon(d)
   return (
-    <span className={"device-symbol" + (!d.live && !d.holding ? " quiet" : "")}>
-      <Icon size={26} strokeWidth={1.75} aria-hidden />
+    <span className={"device-symbol" + (small ? " compact" : "") + (!d.live && !d.holding ? " quiet" : "")}>
+      <Icon size={small ? 19 : 26} strokeWidth={1.75} aria-hidden />
     </span>
   )
 }
 const phase = (d: Device) => (!d.connected ? "offline" : d.asleep ? "sleep" : "online")
-export function status(d: Device, levels: Levels) {
+export function status(d: Device, levels: Levels, compact = false) {
   if (!d.connected) return t("未连接")
   if (d.asleep) return t("休眠")
   if (d.pendingReading) return t("等待读数")
   if (!d.live) {
     const only = d.batteries?.filter((cell) => cell.online)
     if (only?.length === 1 && only[0].status) return formatCellStatus(only[0])
-    return t("已连接")
+    return compact && d.cachedAt == null ? t("等待读数") : t("已连接")
   }
   if (d.hardwareLow) {
     if (!d.charging && !stateLabel(d.level) && d.percent <= levels[1]) return warningLabel(d.percent, levels)
@@ -51,7 +52,7 @@ export function status(d: Device, levels: Levels) {
   if (d.inferredFull) return t("可能已充满")
   if (d.full) return t("已充满")
   if (d.charging) return t("充电中")
-  if (stateLabel(d.level)) return t("已连接")
+  if (stateLabel(d.level)) return compact ? formatReading(d) : t("已连接")
   return d.percent <= levels[0] ? warningLabel(d.percent, levels) : t("已连接")
 }
 function color(d: Device, low: number) {
@@ -69,15 +70,23 @@ function Connection({ d }: { d: Device }) {
     </span>
   ) : null
 }
-function Cells({ d }: { d: Device }) {
+function Cells({ d, percent = true, compact = false }: { d: Device; percent?: boolean; compact?: boolean }) {
+  const all = d.batteries ?? []
+  const summary = compact && (all.length > 3 || all.some((c) => cellName(c.name, d.kind).length > 9))
+  const lowest = all.find((c) => c.online && c.percent === d.percent && (c.level ?? "") === d.level && c.charging === d.charging)
+    ?? all.find((c) => c.online)
+    ?? all[0]
+  const shown = summary ? [lowest] : all
+  const title = summary ? all.map((cell) => cellName(cell.name, d.kind) + " " +
+    (!cell.online ? t("离线") : percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell))).join(" · ") : undefined
   return (
-    <span className="cells">
-      {d.batteries?.map((cell, i) => {
+    <span className={summary ? "cells cells-summary" : "cells"} title={title}>
+      {shown.map((cell, i) => {
         const linked = cell.online && d.connected
         return (
           <span key={i} className={linked ? "" : "cell-off"}>
             <span className="cell-name" title={cellName(cell.name, d.kind)}>{cellName(cell.name, d.kind)}</span>{" "}
-            <b>{linked ? (cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell)) : t("离线")}</b>
+            <b>{linked ? (percent && cell.percent >= 0 ? formatReading(cell) : formatCellStatus(cell)) : t("离线")}</b>
             {linked && cell.full && !cell.charging && (!cell.level ? cell.percent !== 100 : cell.level !== "Full") && <Check size={12} aria-label={t("已充满")} />}
             {linked && cell.charging && (
               <Zap size={12} className="text-success" fill="currentColor" aria-label={t("充电中")} />
@@ -86,6 +95,7 @@ function Cells({ d }: { d: Device }) {
           </span>
         )
       })}
+      {summary && all.length > 1 && <b>+{all.length-1}</b>}
     </span>
   )
 }
@@ -95,6 +105,65 @@ export function lastReadingTime(d: Device) {
   return t("上次更新") + " " + new Date(d.cachedAt * 1000).toLocaleString(dateLocale())
 }
 
+function MiniReading({ d, show }: { d: Device; show: boolean }) {
+  const known = d.percent >= 0 && d.percent <= 100
+  const value = known ? formatReading(d) : ""
+  // Keep the gauge during the bounded sleep transition only.
+  if (!d.live && !d.holding) {
+    const StateIcon = !d.connected ? Unplug : d.asleep ? Moon : CircleDashed
+    const last = value && show
+    return (
+      <span className="last-reading" title={lastReadingTime(d)}>
+        {last ? (
+          <>
+            <strong>{value}</strong>
+            <small>{t("上次电量")}</small>
+          </>
+        ) : (
+          <>
+            <StateIcon size={18} strokeWidth={1.7} aria-hidden />
+          </>
+        )}
+      </span>
+    )
+  }
+  // A binary state such as Normal conveys no fill ratio.
+  if (show && (stateLabel(d.level) || value.length > 5))
+    return <span className="last-reading"><strong>{value}</strong></span>
+  const useText = d.level && d.level !== d.percent + "%"
+  return (
+    <span className={"gauge" + (useText ? " approximate" : "")} title={lastReadingTime(d)} aria-label={show ? value : undefined}>
+      <svg viewBox="0 0 80 80" aria-hidden>
+        <circle className="gauge-track" cx="40" cy="40" r="35" />
+        {d.percent > 0 && (
+          <motion.circle
+            className="gauge-fill"
+            cx="40"
+            cy="40"
+            r="35"
+            initial={false}
+            animate={{ pathLength: d.percent / 100 }}
+            transition={{ duration: 0.34 }}
+          />
+        )}
+      </svg>
+      {show ? (
+        <span>
+          {useText ? (
+            formatReading(d)
+          ) : (
+            <>
+              {d.percent}
+              <small>%</small>
+            </>
+          )}
+        </span>
+      ) : (
+        <Battery size={16} aria-hidden />
+      )}
+    </span>
+  )
+}
 function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
   const pending = d.pendingReading && d.percent >= 0 && d.percent <= 100
   if (!pending && !d.live && !d.holding) {
@@ -137,7 +206,11 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
       </span>
       {!stateLabel(d.level) && (
         <span className="charge-track" aria-hidden>
-          <span style={{ width: d.percent + "%" }} />
+          <motion.span
+            initial={false}
+            animate={{ width: d.percent + "%" }}
+            transition={{ duration: 0.3 }}
+          />
         </span>
       )}
     </span>
@@ -266,3 +339,81 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
     </>
   )
 })
+
+export function Hover({ snap }: { snap: Snapshot }) {
+  const { pinned, hover_percent } = snap.settings
+  const list = snap.devices.filter((d) => !d.pref.hidden)
+  return (
+    <section className="panel">
+      <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
+        <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
+        <strong className="text-sm flex-1" data-tauri-drag-region>
+          BatteryHub
+        </strong>
+        <Button
+          size="sm"
+          variant="ghost"
+          isIconOnly
+          aria-label={t("刷新")}
+          onPress={() => void action("refresh")}
+        >
+          <RefreshCw size={15} className={snap.polling ? "animate-spin" : ""} />
+        </Button>
+        <Button
+          size="sm"
+          variant={pinned ? "secondary" : "ghost"}
+          isIconOnly
+          aria-label={pinned ? t("取消固定") : t("固定浮窗")}
+          onPress={() => void action("pin")}
+        >
+          {pinned ? <PinOff size={15} /> : <Pin size={15} />}
+        </Button>
+      </header>
+      <div className="hover-list">
+        {list.length ? (
+          list.map((d) => (
+            <button
+              key={d.key}
+              className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}
+              onClick={() => void action("inspect", { key: d.key })}
+            >
+              <SymbolIcon d={d} small />
+              <span className="min-w-0 flex-1 flex flex-col gap-1">
+                <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
+                <span className="text-xs text-muted truncate">
+                  {d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
+                    <>
+                      <Cells d={d} percent={hover_percent} compact />
+                      {snap.settings.record && snap.settings.hover_runtime &&
+                        <RuntimeEstimate d={d} part={cellName(d.forecast?.part ?? "", d.kind)} />}
+                    </>
+                  ) : (
+                    <span className="runtime-line">
+                      <span className="truncate">{status(d, deviceLevels(d, snap.settings), true)}</span>
+                      {snap.settings.record && snap.settings.hover_runtime && <RuntimeEstimate d={d} />}
+                    </span>
+                  )}
+                </span>
+              </span>
+              <MiniReading d={d} show={hover_percent} />
+            </button>
+          ))
+        ) : (
+          <div className="text-center text-sm text-muted p-4">
+            {snap.polling ? t("正在扫描设备…") : t("未找到设备")}
+          </div>
+        )}
+      </div>
+      <footer>
+        <Button variant="ghost" size="sm" onPress={() => void action("settings")}>
+          <Settings2 size={15} />
+          {t("设置")}
+        </Button>
+        <Button variant="ghost" size="sm" className="text-accent" onPress={() => void action("open")}>
+          {t("打开主界面")}
+          <ChevronRight size={14} />
+        </Button>
+      </footer>
+    </section>
+  )
+}
