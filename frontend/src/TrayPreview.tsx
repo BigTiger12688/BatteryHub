@@ -9,7 +9,7 @@ import { shareSnapshot } from "./snapshot"
 import "./styles.css"
 
 // The tray consumes the monitor's cached readings. Opening it never scans hardware.
-export function usePopupSnapshot(page: "hover" | "desk-bar") {
+function usePopupSnapshot(page: "hover") {
   const [snap, setSnap] = useState<Snapshot>()
   useEffect(() => {
     let closed = false

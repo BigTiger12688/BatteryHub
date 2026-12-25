@@ -33,6 +33,8 @@ function installMock() {
     level:i===3?"Normal":undefined, live:i!==0 && i!==3, pendingReading:i===0 || i===3, charging:i===0, hardwareLow:i===0, connected:true,
     cachedAt:1700000000, pref:{order:0, alias:"", charge_limit:0, query_mode:"normal"},
   }))
+  window.devicePrefs = Object.fromEntries(devices.map(d => [d.key, d.pref]))
+  window.previewRequests = []
   window.__TAURI_INTERNALS__ = {
     metadata: {currentWindow:{label:"main"},currentWebview:{label:"main"}},
     transformCallback: cb => callbacks.push(cb)-1,
@@ -54,7 +56,15 @@ function installMock() {
         window.fire("changed")
         return
       }
-      if (cmd==="preview_meters") return Array(args.percent == null ? 3 : 1).fill(new Array(4096).fill(128))
+      if (cmd==="preview_meters") {
+        window.previewRequests.push(args)
+        return Array(args.percent == null ? 3 : 1).fill(new Array(4096).fill(128))
+      }
+      if (cmd==="taskbars") return [
+        {monitor:"main", primary:true, available:true, width:1920, height:1080},
+        {monitor:"second", primary:false, available:true, width:2560, height:1440},
+        {monitor:"nonative", primary:false, available:false, width:1080, height:1920},
+      ]
       if (cmd==="history") throw new Error("Mock history unavailable")
       if (cmd==="action") {
         window.actions.push(args)
@@ -124,6 +134,89 @@ async function checkEditorEntry(page, target) {
   await visiblePage()
 }
 
+async function importIcons(page, tray, dock, pref) {
+  // In-memory fixtures only. No file path or original encoded image should
+  // reach the preferences sent to the native shell.
+  const fixture = async (type, fill) => {
+    const data = await page.evaluate(({type, fill}) => {
+      const canvas=document.createElement("canvas")
+      canvas.width=120
+      canvas.height=60
+      const ctx=canvas.getContext("2d")
+      if(fill) {
+        ctx.fillStyle=fill
+        ctx.fillRect(0,0,120,60)
+      }
+      return canvas.toDataURL("image/"+type).split(",")[1]
+    }, {type,fill})
+    return {name:"fixture."+type,mimeType:"image/"+type,buffer:Buffer.from(data,"base64")}
+  }
+  const button=(area,name)=>area.getByRole("button",{name,exact:true})
+  const choose = async (area, file) => {
+    const chooser = page.waitForEvent("filechooser")
+    await button(area,"导入图片").click()
+    await (await chooser).setFiles(file)
+  }
+  const confirm = async area => {
+    await button(area,"确认导入").click()
+    await area.locator(".channel-preview .display-image-icon").waitFor()
+  }
+  const png = await fixture("png","rgba(255,0,0,0.5)")
+  await choose(tray,{...png,buffer:Buffer.from("bad file")})
+  await tray.getByRole("alert").filter({hasText:/有效的 PNG/}).waitFor()
+  const huge=Buffer.from(png.buffer)
+  huge.writeUInt32BE(4097,16)
+  await choose(tray,{...png,buffer:huge})
+  await tray.getByRole("alert").filter({hasText:/4096/}).waitFor()
+  await choose(tray,await fixture("png",null))
+  await tray.getByRole("alert").filter({hasText:/完全透明/}).waitFor()
+  assert(await button(tray,"确认导入").isDisabled())
+  await button(tray,"取消").click()
+  await choose(tray,await fixture("jpeg","#ffd500"))
+  await tray.locator(".image-adjust .display-image-icon").waitFor()
+  await button(tray,"取消").click()
+  assert.equal((await pref()).tray_image,null)
+  await choose(tray,png)
+  await tray.getByRole("slider").press("End")
+  await confirm(tray)
+  const pixels=(await pref()).tray_image
+  assert.match(pixels,/^[0-9a-f]{32768}$/)
+  const pixel=(x,y)=>pixels.slice((y*64+x)*8,(y*64+x+1)*8)
+  assert.equal(pixel(0,32),"00000000")
+  assert.equal(pixel(1,32),"ff000080")
+  assert.equal(pixel(62,32),"ff000080")
+  assert.equal(pixel(63,32),"00000000")
+  assert.equal(pixel(32,15),"00000000")
+  assert.equal(pixel(32,16),"ff000080")
+  assert.equal(pixel(32,47),"00000000")
+  assert.deepEqual(await tray.locator(".channel-preview canvas").evaluate(c=>
+    Array.from(c.getContext("2d").getImageData(32,32,1,1).data)),[255,0,0,128])
+  const webp=await fixture("webp","#00ffff")
+  await choose(dock,webp)
+  await confirm(dock)
+  const both=await pref()
+  assert.match(both.dock_image,/^[0-9a-f]{32768}$/)
+  assert.notEqual(both.dock_image,pixels)
+  assert.equal(both.tray_image,pixels)
+  assert(!JSON.stringify(both).includes("fixture."))
+  await button(tray,"移除图片").click()
+  await button(tray,"移除图片").waitFor({state:"detached"})
+  assert.equal((await pref()).tray_image,null)
+  assert.equal((await pref()).dock_image,both.dock_image)
+  // All paths back to a built-in design clear this side only.
+  for (const name of ["圆环","键盘","#f472b6"]) {
+    await choose(tray,png)
+    await confirm(tray)
+    await button(tray,name).click()
+    await button(tray,"移除图片").waitFor({state:"detached"})
+    assert.equal((await pref()).tray_image,null)
+    assert.equal((await pref()).dock_image,both.dock_image)
+  }
+  await button(dock,"设备图标").click()
+  await button(dock,"移除图片").waitFor({state:"detached"})
+  assert.equal((await pref()).dock_image,null)
+}
+
 async function personalization(page) {
   const tab = name => page.getByRole("tab", {name, exact:true}).click()
   const button = name => page.getByRole("button", {name, exact:true})
@@ -142,19 +235,117 @@ async function personalization(page) {
   assert.equal(await page.locator('.tray-device-face[aria-pressed="true"] canvas').count(),5)
   await button("彩色线稿").click()
   await page.waitForFunction(()=>window.preferences.tray_style==="glyph")
-  const pick=page.locator(".device-placements .select__trigger").nth(1)
-  await pick.click()
-  await page.getByRole("option",{name:"仅任务栏",exact:true}).click()
-  await pick.getByText("仅任务栏").waitFor()
-  await button("Test 1").click()
+  const row = key => page.locator('[data-device-placement="' + key + '"]')
+  const device = row("k1")
+  const click = (area, name) => area.getByRole("button", {name, exact:true}).click()
+  const selected = (area, name) => area.getByRole("button", {name, exact:true, pressed:true}).waitFor()
+  const pref = (key = "k1") => page.evaluate(k => window.devicePrefs[k], key)
+  const channel = (area, id) => area.locator('[data-icon-channel="' + id + '"]')
+  const tray = channel(device, "tray")
+  const dock = channel(device, "taskbar")
+  await selected(device,"跟随全局")
+  await click(device,"仅任务栏")
+  await selected(device,"仅任务栏")
+  await click(device,"Test 1")
   const dialog=page.locator(".device-dialog")
-  assert.equal(await dialog.getByRole("button",{name:"仅任务栏",exact:true}).getAttribute("aria-pressed"),"true")
-  await dialog.getByRole("button",{name:"两处显示",exact:true}).click()
-  await dialog.getByRole("button",{name:"麦克风",exact:true}).click()
+  await selected(dialog, "仅任务栏")
+  await click(dialog, "两处显示")
+  await click(dialog, "麦克风")
   await dialog.locator(".device-symbol .lucide-mic").waitFor()
-  await dialog.getByRole("button",{name:"保存",exact:true}).click()
-  await pick.getByText("两处显示").waitFor()
-  await page.locator(".tray-device-face").first().waitFor()
+  // A taskbar drag during a details edit must not be overwritten on save.
+  await page.evaluate(() => {
+    Object.assign(window.devicePrefs.k1, {dock_position:{monitor:"second",x:3500,y:4550}, dock_floating:true})
+    window.fire("changed")
+  })
+  await click(dialog, "保存")
+  await selected(device,"两处显示")
+  assert.deepEqual((await pref()).dock_position,{monitor:"second",x:3500,y:4550})
+  await click(device,"独立图标设计")
+  await tray.locator(".channel-faces canvas").first().waitFor()
+  await selected(tray,"彩色线稿")
+  await selected(dock,"彩色线稿")
+  await click(tray,"圆环")
+  await selected(tray,"圆环")
+  await click(tray,"键盘")
+  await selected(tray,"彩色线稿")
+  await selected(tray,"键盘")
+  await click(tray,"#f472b6")
+  await selected(tray,"#f472b6")
+  await click(dock,"手柄")
+  await selected(dock,"手柄")
+  await click(dock,"设备图标")
+  await selected(dock,"设备图标")
+  await dock.locator('input[type="color"]').fill("#9a16df")
+  await dock.getByText("#9A16DF").waitFor()
+  await click(device,"图标、名称和读数")
+  await selected(device,"图标、名称和读数")
+  await click(device,"大号")
+  await selected(device,"大号")
+  await dock.locator('.channel-preview[data-size="large"]').getByText("Test 1").waitFor()
+  const designs=await pref()
+  assert.deepEqual([designs.tray_style,designs.tray_icon,designs.tray_color],["glyph","keyboard","#f472b6"])
+  assert.deepEqual([designs.dock_style,designs.dock_icon,designs.dock_color],["device","gamepad","#9a16df"])
+  assert.equal(designs.dock_label,"name")
+  assert.equal(designs.dock_size,"large")
+  assert.equal(designs.display_icon,"microphone")
+  assert.equal((await pref("k0")).tray_icon,undefined)
+  await page.waitForFunction(()=>window.previewRequests.some(x=>x.kind==="gamepad"&&x.style==="device"&&x.color==="#9a16df"))
+  assert.equal(await device.locator(".channel-faces canvas").count(),12)
+  await importIcons(page,tray,dock,pref)
+  const position=device.locator(".display-position")
+  const chooseDisplay = async (number) => {
+    await position.locator(".select__trigger").click()
+    await page.getByRole("option",{name:new RegExp("显示器 "+number+" ")}).click()
+  }
+  await position.getByText("桌面悬浮").waitFor()
+  await chooseDisplay(3)
+  await position.getByText(/没有可用任务栏/).waitFor()
+  await chooseDisplay(2)
+  await position.getByText("任务栏停靠").waitFor()
+  assert.deepEqual((await pref()).dock_position,{monitor:"second",x:7500,y:10000})
+  assert.equal((await pref()).dock_floating,false)
+  await click(row("k2"),"仅系统托盘")
+  await selected(row("k2"),"仅系统托盘")
+  await click(row("k2"),"独立图标设计")
+  await click(channel(row("k2"),"tray"),"数字")
+  await selected(channel(row("k2"),"tray"),"数字")
+  await click(tray,"恢复默认外观")
+  await selected(tray,"麦克风")
+  const restored=await pref()
+  assert.deepEqual([restored.tray_style,restored.tray_color,restored.tray_icon],[null,null,null])
+  assert.equal(restored.dock_icon,"gamepad")
+  assert.deepEqual(restored.dock_position,{monitor:"second",x:7500,y:10000})
+  assert.equal((await pref("k2")).tray_style,"number")
+  await click(position,"重置到主屏")
+  await position.locator(".select__trigger").getByText(/主屏/).waitFor()
+  assert.equal((await pref()).dock_position,null)
+  assert.equal((await pref()).dock_floating,false)
+  assert.equal((await pref()).dock_color,"#9a16df")
+  await page.evaluate(()=>window.fire("route","overview"))
+  await page.locator('.shell[data-page="overview"]').waitFor()
+  await page.evaluate(()=>window.fire("route","taskbar:k1"))
+  await dock.waitFor()
+  await click(device,"独立图标设计")
+  await dock.waitFor({state:"detached"})
+  await page.evaluate(()=>window.fire("route","taskbar:k1"))
+  await dock.waitFor()
+  assert.equal(await page.getByRole("tab",{name:"托盘",exact:true}).getAttribute("aria-selected"),"true")
+  assert.equal(await row("k2").locator(".device-appearance").count(),0)
+  await selected(dock,"手柄")
+  for (const width of [1120,875,620,490]) {
+    await page.setViewportSize({width,height:width<700?495:800})
+    const overflow=await device.evaluate(el=>[el,...el.querySelectorAll(".display-row,.channel-design,.dock-controls,.mode-buttons,.display-channels,.display-position")].filter(box => box.scrollWidth>box.clientWidth+1).map(box=>box.className))
+    assert.deepEqual(overflow,[],"Device controls at "+width)
+    if(width===490) assert((await dock.boundingBox()).y < (await tray.boundingBox()).y)
+    if(process.env.RENDERER_SCREENSHOTS)
+      await page.screenshot({path:resolve(outDir,"placement-"+width+".png")})
+  }
+  await page.setViewportSize({width:1120,height:758})
+  await click(dock,"恢复默认外观")
+  await selected(dock,"麦克风")
+  const clearDock=await pref()
+  assert.deepEqual([clearDock.dock_style,clearDock.dock_icon,clearDock.dock_color,clearDock.dock_size,clearDock.dock_label],[null,null,null,null,null])
+  assert.equal(clearDock.display_location,"both")
   await tab("游戏模式")
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()

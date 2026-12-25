@@ -1,0 +1,153 @@
+"""Interactive Windows smoke test. Requires pywinauto, pywin32, psutil.
+
+Run with Python 3 and a built BatteryHub.exe path. The default check uses
+UI Automation only. Pass --drag to move the real pointer for the duration
+of a cross-screen test. Run on an unlocked Chinese or English desktop.
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import time
+
+from pywinauto import Desktop, mouse
+from pywinauto.uia_defines import NoPatternInterfaceError
+import win32gui as gui
+
+window = runpy.run_path(str(Path(__file__).with_name("test-window-memory.py")))
+owner, wait = window["owner"], window["wait_until"]
+host_classes = ("Shell_TrayWnd", "Shell_SecondaryTrayWnd")
+keyboard = "Keychron K8 Max"
+pointer = "VGN F2 Master"
+
+
+def controller():
+    return window["user"].FindWindowW("BatteryHub.Rust.Demo.LocalTest", None)
+
+
+def hosts():
+    result = []
+    gui.EnumWindows(lambda h, _: result.append(h) if gui.GetClassName(h) in host_classes else None, 0)
+    return sorted(result, key=lambda h: (gui.GetClassName(h) != host_classes[0], gui.GetWindowRect(h)))
+
+
+def badges(pid):
+    result = {}
+
+    def inspect(hwnd, _):
+        if (owner(hwnd) == pid and gui.IsWindowVisible(hwnd)
+                and gui.GetClassName(hwnd) == "BatteryHub.DeviceMeter"):
+            title = gui.GetWindowText(hwnd).removeprefix("BatteryHub · ")
+            result[title] = (gui.GetParent(hwnd), gui.GetWindowRect(hwnd), hwnd)
+
+    for host in hosts():
+        gui.EnumChildWindows(host, inspect, 0)
+    gui.EnumWindows(inspect, 0)
+    return result
+
+
+def drag(pid, badge, host):
+    _, (x, y, r, b), handle = badge
+    start = ((x + r) // 2, (y + b) // 2)
+    x, y, r, b = gui.GetWindowRect(host)
+    target = (x + (r - x) // 5, (y + b) // 2)
+    previous = gui.GetCursorPos()
+    try:
+        mouse.move(coords=start)
+        time.sleep(0.2)
+        if gui.WindowFromPoint(start) != handle or owner(handle) != pid:
+            raise RuntimeError("The test device is obscured")
+        mouse.press(coords=start)
+        try:
+            time.sleep(0.12)
+            for i in range(1, 17):
+                pos = tuple(a + (b - a) * i // 16 for a, b in zip(start, target))
+                window["user"].SetCursorPos(*pos)
+                time.sleep(0.035)
+            time.sleep(0.2)
+        finally:
+            mouse.release(coords=target)
+        time.sleep(0.7)
+        print("Dropped", target, "on", host, gui.GetCursorPos(), badges(pid))
+        wait(lambda: badges(pid).get(keyboard, (None,))[0] == host, "secondary taskbar")
+    finally:
+        window["user"].SetCursorPos(*previous)
+
+
+def check(pid, move):
+    main = wait(lambda: window["main_window"](pid), "demo UI")
+    app = Desktop(backend="uia").window(handle=main)
+
+    def invoke(label, tab=False, index=0):
+        role = "TabItem" if tab else "Button"
+        element = app.child_window(title_re=label, control_type=role, found_index=index)
+        element.wait("exists", timeout=10)
+        if owner(main) != pid:
+            raise RuntimeError("The demo closed")
+        if tab:
+            element.select()
+        else:
+            try:
+                element.invoke()
+            except (AttributeError, NoPatternInterfaceError):
+                element.toggle()
+        time.sleep(0.35)
+
+    invoke("^(设置|Settings)$")
+    invoke("^(托盘|Tray)$", tab=True)
+    # The device list is sorted dynamically. Determine its actual order
+    # from the display controls immediately after each device name.
+    names = []
+    buttons = [e.window_text() for e in app.descendants(control_type="Button")]
+    for index, title in enumerate(buttons):
+        if index and title in ("仅系统托盘", "Tray only"):
+            names.append(buttons[index - 1])
+    taskbar = "^(仅任务栏|Taskbar only)$"
+    invoke(taskbar, index=names.index(pointer))
+    wait(lambda: pointer in badges(pid), "first badge")
+    invoke(taskbar, index=names.index(keyboard))
+    primary = gui.FindWindow(host_classes[0], None)
+    wait(lambda: all(badges(pid).get(k, (None,))[0] == primary for k in (pointer, keyboard)),
+         "two native taskbar children")
+    original = badges(pid)
+    print("Primary", original)
+    if move:
+        other = next((h for h in hosts() if h != primary), None)
+        if other is None:
+            raise RuntimeError("--drag requires a visible secondary taskbar")
+        drag(pid, original[keyboard], other)
+        after = badges(pid)
+        assert after[pointer] == original[pointer]
+        print("Independent placement", after)
+    invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
+    wait(lambda: set(badges(pid)) == {pointer}, "taskbar to tray")
+    invoke(taskbar, index=names.index(keyboard))
+    wait(lambda: badges(pid).get(keyboard, (None,))[0] == (other if move else primary),
+         "restored saved taskbar")
+    print("PASS")
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe", type=Path)
+    parser.add_argument("--drag", action="store_true")
+    args = parser.parse_args()
+    if controller():
+        raise RuntimeError("An isolated test demo is already running")
+    with tempfile.TemporaryDirectory(prefix="batteryhub-taskbar-", ignore_cleanup_errors=True) as profile:
+        process = subprocess.Popen([str(args.exe.resolve(strict=True)), "--demo"],
+                                   env=dict(os.environ, BATTERYHUB_TEST_DEMO="1",
+                                            WEBVIEW2_USER_DATA_FOLDER=profile))
+        try:
+            wait(lambda: owner(controller()) == process.pid, "test controller")
+            check(process.pid, args.drag)
+        finally:
+            if process.poll() is None and owner(controller()) == process.pid:
+                window["user"].PostMessageW(controller(), 0x8003, 0, 0)
+                process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    run()

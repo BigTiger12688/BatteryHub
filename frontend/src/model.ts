@@ -5,6 +5,18 @@ export type Levels = [number, number, number]
 export type Preference = {
   display_icon?: string | null
   display_location?: "default" | "tray" | "taskbar" | "both"
+  tray_style?: Settings["tray_style"] | null
+  tray_color?: string | null
+  tray_icon?: string | null
+  tray_image?: string | null
+  dock_style?: Settings["tray_style"] | null
+  dock_color?: string | null
+  dock_icon?: string | null
+  dock_image?: string | null
+  dock_size?: Settings["dock_size"] | null
+  dock_position?: Settings["dock_position"]
+  dock_floating?: boolean
+  dock_label?: "value" | "icon" | "name" | null
   query_mode?: Interaction
   alias: string
   hidden: boolean
@@ -181,6 +193,7 @@ export type Energy = {
   }
 }
 export type Device = {
+  taskbar?: { display: number; floating: boolean; temporary: boolean }
   hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
   reception?: Reception

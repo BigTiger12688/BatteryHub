@@ -1,6 +1,8 @@
 //! Windows notification icons share one menu and one on-demand preview.
 //! The first icon remains registered for the lifetime of the process so
 //! system notifications work even while the device list is empty.
+mod artwork;
+pub(crate) mod dock;
 mod icons;
 mod slots;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};

@@ -1,256 +1,501 @@
-//! Optional draggable meter. The shell owns notification icon placement, so
-//! the floating meter is an independent, non-activating, frameless window.
-use super::{Runtime, game};
+//! Independent per-device taskbar children. A dedicated event loop owns all
+//! native badges so neither Explorer nor drawing can block the WebView thread.
+mod placement;
+mod screens;
+mod window;
+use super::{Runtime, game, reveal};
+use crate::shell_tray::dock::Badge;
 use batteryhub::monitor::DockPosition;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+use placement::{Place, Target};
+use screens::{Bounds, Screen};
+use std::{
+    collections::BTreeMap,
+    ptr::{null, null_mut},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    time::{Duration, Instant},
 };
-
-pub(super) const LABEL: &str = "desk-bar";
+use tauri::{AppHandle, Emitter, Manager};
+use window::Window;
+use windows_sys::Win32::{
+    Foundation::POINT,
+    System::Threading::GetCurrentThreadId,
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON},
+        WindowsAndMessaging::*,
+    },
+};
 
 #[derive(Default)]
 pub(super) struct Bar {
-    dragging: AtomicBool,
-    pending: AtomicBool,
-    dirty: AtomicBool,
+    thread: AtomicU32,
+    reading: AtomicBool,
+    buttons: Mutex<Vec<(isize, Bounds)>>,
+    status: Mutex<BTreeMap<String, Status>>,
 }
 
-fn encode(offset: i32, travel: u32) -> u16 {
-    if travel == 0 {
-        return 0;
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
+pub(super) struct Status {
+    display: usize,
+    floating: bool,
+    temporary: bool,
+}
+
+impl Bar {
+    pub(super) fn status(&self) -> BTreeMap<String, Status> {
+        self.status
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
-    ((f64::from(offset) / f64::from(travel)).clamp(0., 1.) * 10_000.).round() as u16
+
+    // Report the actual parent, including the space/host fallback. Do not
+    // overwrite the user's intended position when a display goes away.
+    fn publish(&self, app: &AppHandle, desktop: &Desktop) {
+        let next = desktop
+            .entries
+            .iter()
+            .filter_map(|(key, entry)| {
+                let actual = &entry.placement.saved.monitor;
+                let index = desktop.screens.iter().position(|s| &s.id == actual)?;
+                let floating = entry.win.parent == 0;
+                let temporary = (floating && !entry.item.floating)
+                    || entry
+                        .item
+                        .anchor
+                        .as_ref()
+                        .is_some_and(|p| &p.monitor != actual);
+                Some((
+                    key.clone(),
+                    Status {
+                        display: index + 1,
+                        floating,
+                        temporary,
+                    },
+                ))
+            })
+            .collect();
+        let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        if *status != next {
+            *status = next;
+            drop(status);
+            let _ = app.emit_to("main", "changed", ());
+        }
+    }
 }
 
-fn decode(origin: i32, travel: u32, fraction: u16) -> i32 {
-    origin.saturating_add(
-        (f64::from(travel) * f64::from(fraction.min(10000)) / 10000.).round() as i32,
-    )
+#[derive(Clone)]
+struct Item {
+    key: String,
+    title: String,
+    badge: Badge,
+    anchor: Option<DockPosition>,
+    floating: bool,
 }
 
-fn dimensions(app: &AppHandle) -> Option<(u32, u32, Option<DockPosition>)> {
+fn items(app: &AppHandle) -> Vec<Item> {
     let rt = app.state::<Runtime>();
     let m = rt.guard();
     let s = &m.settings;
     if game::hide_overlays(&rt, s) || rt.stopped.load(Ordering::Acquire) {
-        return None;
+        return vec![];
     }
-    let count = m.visible().filter(|d| s.on_taskbar(d)).take(6).count() as u32;
-    if count == 0 {
-        return None;
-    }
-    let (cell, height) = match s.dock_size.as_str() {
-        "compact" => (62, 26),
-        "large" => (92, 42),
-        _ => (76, 34),
-    };
-    Some((count * cell + 26, height, s.dock_position.clone()))
+    m.visible()
+        .filter(|d| s.on_taskbar(d))
+        .map(|d| {
+            let pref = s.devices.get(&d.key);
+            Item {
+                key: d.key.clone(),
+                title: format!("BatteryHub · {}", s.name(d)),
+                badge: Badge::new(d, s),
+                anchor: pref.and_then(|p| p.dock_position.clone()),
+                floating: pref.is_some_and(|p| p.dock_floating),
+            }
+        })
+        .collect()
 }
 
-fn pixels(monitor: &Monitor, w: u32, h: u32) -> PhysicalSize<u32> {
-    let scale = |n| (f64::from(n) * monitor.scale_factor()).round() as u32;
-    PhysicalSize::new(
-        scale(w).min(monitor.size().width),
-        scale(h).min(monitor.size().height),
-    )
+#[tauri::command]
+pub(super) fn taskbars() -> Vec<serde_json::Value> {
+    screens::list()
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "monitor": s.id,
+                "primary": s.primary,
+                "available": s.host.is_some(),
+                "width": s.area.w,
+                "height": s.area.h
+            })
+        })
+        .collect()
 }
 
-fn travel(monitor: &Monitor, size: PhysicalSize<u32>) -> (u32, u32) {
-    (
-        monitor.size().width.saturating_sub(size.width),
-        monitor.size().height.saturating_sub(size.height),
-    )
-}
+const WAKE: u32 = WM_APP + 81;
 
-fn place(
-    win: &WebviewWindow,
-    point: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
-) -> tauri::Result<()> {
-    if win.outer_position()? != point {
-        win.set_position(point)?;
-    }
-    if win.inner_size()? != size {
-        win.set_size(size)?;
-    }
-    Ok(())
-}
-
-fn apply(app: &AppHandle) -> tauri::Result<()> {
-    let bar = app.state::<Bar>();
-    let existing = app.get_webview_window(LABEL);
-    let Some((width, height, anchor)) = dimensions(app) else {
-        bar.dragging.store(false, Ordering::Release);
-        if let Some(w) = existing {
-            w.destroy()?;
+fn wake(bar: &Bar) {
+    let id = bar.thread.load(Ordering::Acquire);
+    if id != 0 && id != u32::MAX {
+        // SAFETY: simple wake-up. No borrowed data crosses threads.
+        unsafe {
+            PostThreadMessageW(id, WAKE, 0, 0);
         }
-        return Ok(());
-    };
-    if bar.dragging.load(Ordering::Acquire) {
-        return Ok(());
     }
-    let target = anchor.as_ref().and_then(|p| {
-        app.available_monitors()
-            .ok()?
-            .into_iter()
-            .find(|m| m.name() == Some(&p.monitor))
-    });
-    // Preserve the saved display when unplugged. Reconnecting restores it.
-    let anchor = anchor.filter(|_| target.is_some());
-    let Some(monitor) = target.or(app.primary_monitor()?) else {
-        return Ok(());
-    };
-    let size = pixels(&monitor, width, height);
-    let origin = monitor.position();
-    let (dx, dy) = travel(&monitor, size);
-    let point = if let Some(p) = anchor {
-        PhysicalPosition::new(decode(origin.x, dx, p.x), decode(origin.y, dy, p.y))
-    } else {
-        // Default above the taskbar, clear of its buttons and notification area.
-        let area = monitor.work_area();
-        let gap = (8. * monitor.scale_factor()).round() as i32;
-        PhysicalPosition::new(
-            (area.position.x + gap).clamp(origin.x, origin.x + dx as i32),
-            (area.position.y + area.size.height as i32 - size.height as i32 - gap)
-                .clamp(origin.y, origin.y + dy as i32),
-        )
-    };
-    let w = match existing {
-        Some(w) => w,
-        None => {
-            WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#desk-bar".into()))
-                .title("BatteryHub · Meter")
-                .inner_size(f64::from(width), f64::from(height))
-                .skip_taskbar(true)
-                .decorations(false)
-                .resizable(false)
-                .always_on_top(true)
-                .shadow(false)
-                .transparent(true)
-                .visible(false)
-                .focused(false)
-                .focusable(false)
-                .build()?
-        }
-    };
-    place(&w, point, size)?;
-    if !w.is_visible()? {
-        w.show()?;
-    }
-    Ok(())
 }
 
 pub(super) fn sync(app: &AppHandle) {
     let bar = app.state::<Bar>();
-    let enabled = dimensions(app).is_some();
-    if !enabled && !bar.pending.load(Ordering::Acquire) && app.get_webview_window(LABEL).is_none() {
+    if bar.thread.load(Ordering::Acquire) != 0 {
+        wake(&bar);
         return;
     }
-    // Never create WebView2 from a synchronous IPC or window event callback.
-    // The constructor pumps messages. Pick up settings changed while opening
-    // and coalesce WM_MOVE notifications from our own SetWindowPos calls.
-    bar.dirty.store(true, Ordering::Release);
-    if bar.pending.swap(true, Ordering::AcqRel) {
+    if items(app).is_empty()
+        || bar
+            .thread
+            .compare_exchange(0, u32::MAX, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+    {
         return;
     }
     let handle = app.clone();
+    if let Err(e) = std::thread::Builder::new()
+        .name("taskbar-devices".into())
+        .spawn(move || run(handle))
+    {
+        bar.thread.store(0, Ordering::Release);
+        let _ = app.emit_to("main", "notice", e.to_string());
+    }
+}
+
+fn refresh_buttons(app: &AppHandle, screens: &[Screen]) {
+    let hosts: Vec<_> = screens
+        .iter()
+        .filter_map(|s| s.host.as_ref().map(|h| h.hwnd))
+        .collect();
+    if hosts.is_empty() || app.state::<Bar>().reading.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // UIA providers may synchronously contact a taskbar child. Never wait on
+    // the window thread, even if the accessibility service is unresponsive.
+    let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let bar = handle.state::<Bar>();
-        loop {
-            bar.dirty.store(false, Ordering::Release);
-            if let Err(e) = apply(&handle) {
-                batteryhub::trace(&format!("desk bar: {e}"));
-                let _ = handle.emit_to("main", "notice", e.to_string());
-            }
-            bar.pending.store(false, Ordering::Release);
-            if !bar.dirty.load(Ordering::Acquire) || bar.pending.swap(true, Ordering::AcqRel) {
-                break;
-            }
-        }
+        let result = screens::buttons(&hosts);
+        let bar = app.state::<Bar>();
+        *bar.buttons.lock().unwrap_or_else(|e| e.into_inner()) = result;
+        bar.reading.store(false, Ordering::Release);
+        wake(&bar);
     });
 }
 
-pub(super) fn event(win: &Window, event: &WindowEvent) {
-    if matches!(
-        event,
-        WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Moved(_)
-    ) && !win.state::<Bar>().dragging.load(Ordering::Acquire)
-        && !win.state::<Bar>().pending.load(Ordering::Acquire)
-    {
-        sync(win.app_handle());
-    }
+struct Entry {
+    win: Window,
+    item: Item,
+    placement: Place,
 }
 
-// Use the physical cursor, not JS screenX (ambiguous across mixed-DPI
-// monitors). The drag handle offset arrives in logical units. Commit once,
-// after the pointer is released, without writing every intermediate frame.
-#[tauri::command]
-pub(super) fn move_bar(window: WebviewWindow, x: f64, y: f64, finish: bool) -> Result<(), String> {
-    if window.label() != LABEL || !x.is_finite() || !y.is_finite() {
-        return Err("Invalid meter drag".into());
+struct Drag {
+    key: String,
+    origin: POINT,
+    fx: f64,
+    fy: f64,
+    ghost: Option<Window>,
+}
+
+#[derive(Default)]
+struct Desktop {
+    entries: BTreeMap<String, Entry>,
+    screens: Vec<Screen>,
+    buttons: Vec<(isize, Bounds)>,
+    scanned: Option<Instant>,
+    light: bool,
+    hover: Option<String>,
+    drag: Option<Drag>,
+}
+
+impl Desktop {
+    fn update(&mut self, app: &AppHandle) {
+        let mut desired = items(app);
+        if desired.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        self.light = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .and_then(|k| k.get_value::<u32, _>("SystemUsesLightTheme"))
+            .map_or(self.light, |v| v != 0);
+        let screens = screens::list();
+        if screens != self.screens
+            || self
+                .scanned
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(12))
+        {
+            refresh_buttons(app, &screens);
+            self.scanned = Some(Instant::now());
+        }
+        self.screens = screens;
+        self.buttons = app
+            .state::<Bar>()
+            .buttons
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // Keep unchanged entries in their own slots even if a neighbour
+        // disappears, changes size or is dragged to a different screen.
+        desired.sort_by_key(|item| {
+            let changed = self
+                .entries
+                .get(&item.key)
+                .is_none_or(|e| e.item.anchor != item.anchor || e.item.floating != item.floating);
+            (changed, item.anchor.is_none())
+        });
+        let mut previous = std::mem::take(&mut self.entries);
+        let mut taken = Vec::new();
+        for item in desired {
+            let Some(primary) = self.screens.first() else {
+                break;
+            };
+            let old = previous.remove(&item.key);
+            let prior = old
+                .as_ref()
+                .filter(|e| e.item.anchor.is_none() && e.placement.parent != 0)
+                .map(|e| e.placement.saved.clone());
+            let anchor = item.anchor.as_ref().or(prior.as_ref());
+            let screen = anchor
+                .and_then(|a| self.screens.iter().find(|s| s.id == a.monitor))
+                .unwrap_or(primary);
+            let target = Target {
+                screen,
+                buttons: &self.buttons,
+                taken: &taken,
+            };
+            let mut place = target.place(&item, anchor, None, item.floating);
+            let mut win = match old {
+                Some(e)
+                    if e.win.parent == place.parent
+                        && e.win.valid()
+                        && e.item.title == item.title =>
+                {
+                    e.win
+                }
+                _ => Window::create(place.parent, &item.title, false),
+            };
+            let hover = self.hover.as_ref() == Some(&item.key);
+            if !win.show(place.rect, &item.badge, self.light, hover) {
+                if place.parent == 0 {
+                    continue;
+                }
+                batteryhub::trace("Taskbar unavailable, retrying with desktop badge");
+                place = Target {
+                    screen: &Screen {
+                        host: None,
+                        ..screen.clone()
+                    },
+                    buttons: &[],
+                    taken: &taken,
+                }
+                .place(&item, anchor, None, false);
+                win = Window::create(0, &item.title, false);
+                if !win.show(place.rect, &item.badge, self.light, hover) {
+                    continue;
+                }
+            }
+            taken.push(place.rect);
+            self.entries.insert(
+                item.key.clone(),
+                Entry {
+                    win,
+                    item,
+                    placement: place,
+                },
+            );
+        }
     }
-    let app = window.app_handle();
-    let bar = app.state::<Bar>();
-    bar.dragging.store(true, Ordering::Release);
-    let result = (|| -> tauri::Result<()> {
-        let Some((width, height, _)) = dimensions(app) else {
-            return Ok(());
+
+    fn start(&mut self, hwnd: windows_sys::Win32::Foundation::HWND, p: POINT) {
+        let Some((key, entry)) = self.entries.iter().find(|(_, e)| e.win.hwnd == hwnd) else {
+            return;
         };
-        let cursor = app.cursor_position()?;
-        let Some(monitor) = app.monitor_from_point(cursor.x, cursor.y)? else {
-            return Ok(());
+        let r = entry.win.rect;
+        self.drag = Some(Drag {
+            key: key.clone(),
+            origin: p,
+            ghost: None,
+            fx: f64::from(p.x - r.x) / f64::from(r.w),
+            fy: f64::from(p.y - r.y) / f64::from(r.h),
+        });
+    }
+
+    fn tick_drag(&mut self, app: &AppHandle) -> bool {
+        let Some(mut drag) = self.drag.take() else {
+            return false;
         };
-        let scale = monitor.scale_factor();
-        let size = pixels(&monitor, width, height);
-        let origin = monitor.position();
-        let (dx, dy) = travel(&monitor, size);
-        let left = (cursor.x - x.clamp(0., 26.) * scale).round() as i32;
-        let top = (cursor.y - y.clamp(0., 42.) * scale).round() as i32;
-        let point = PhysicalPosition::new(
-            left.clamp(origin.x, origin.x + dx as i32),
-            top.clamp(origin.y, origin.y + dy as i32),
-        );
-        place(&window, point, size)?;
-        if finish {
+        let mut pt = POINT::default();
+        // Poll the primary button only during an active drag. A non-activating
+        // child cannot retain mouse capture outside its parent across screens.
+        // SAFETY: Win32 writes to a live POINT and returns current button state.
+        let down = unsafe {
+            if GetCursorPos(&mut pt) == 0 || GetAsyncKeyState(VK_ESCAPE as i32) < 0 {
+                return true;
+            }
+            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                VK_RBUTTON
+            } else {
+                VK_LBUTTON
+            };
+            GetAsyncKeyState(key as i32) < 0
+        };
+        if drag.ghost.is_none()
+            && pt
+                .x
+                .abs_diff(drag.origin.x)
+                .max(pt.y.abs_diff(drag.origin.y))
+                < 4
+        {
+            if !down {
+                reveal(app, &format!("device:{}", drag.key));
+                return true;
+            }
+            self.drag = Some(drag);
+            return false;
+        }
+        let Some(entry) = self.entries.get(&drag.key) else {
+            return true;
+        };
+        let Some(screen) = self.screens.iter().find(|s| s.area.contains(pt)) else {
+            return true;
+        };
+        let floating = !screen.host.as_ref().is_some_and(|h| h.area.contains(pt));
+        let taken: Vec<_> = self
+            .entries
+            .values()
+            .filter(|e| e.item.key != drag.key)
+            .map(|e| e.win.rect)
+            .collect();
+        let place = Target {
+            screen,
+            buttons: &self.buttons,
+            taken: &taken,
+        }
+        .place(&entry.item, None, Some((pt, drag.fx, drag.fy)), floating);
+        if !down {
             let rt = app.state::<Runtime>();
             let mut m = rt.guard();
-            m.settings.dock_position = Some(DockPosition {
-                monitor: monitor.name().cloned().unwrap_or_default(),
-                x: encode(point.x - origin.x, dx),
-                y: encode(point.y - origin.y, dy),
-            });
-            m.persist(true);
-            drop(m);
-            app.emit("changed", ())?;
+            if m.visible()
+                .any(|d| d.key == drag.key && m.settings.on_taskbar(d))
+            {
+                let pref = m.settings.edit(&drag.key);
+                pref.dock_position = Some(place.saved);
+                pref.dock_floating = floating;
+                m.persist(true);
+                let error = m.error.clone();
+                drop(m);
+                if let Some(error) = error {
+                    let _ = app.emit_to("main", "notice", error);
+                }
+                let _ = app.emit("changed", ());
+            }
+            return true;
         }
-        Ok(())
-    })();
-    if finish || result.is_err() {
-        bar.dragging.store(false, Ordering::Release);
-        sync(app);
+        let ghost = drag.ghost.get_or_insert_with(|| {
+            entry.win.hide();
+            Window::create(0, "BatteryHub · Drag", true)
+        });
+        ghost.show(place.rect, &entry.item.badge, self.light, true);
+        self.drag = Some(drag);
+        false
     }
-    result.map_err(|e| e.to_string())
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roundtrip_preserves_physical_points_and_edges_on_mixed_displays() {
-        for (origin, pixels) in [(-3840, 3420), (0, 1830), (1920, 2152), (-900, 0)] {
-            for offset in 0..=pixels {
-                assert_eq!(
-                    decode(origin, pixels, encode(offset as i32, pixels)),
-                    origin + offset as i32
-                );
+    fn check_hover(&mut self) {
+        let mut p = POINT::default();
+        // SAFETY: only compare the returned handle with our own live windows.
+        let key = unsafe {
+            if GetCursorPos(&mut p) == 0 {
+                return;
+            }
+            let h = WindowFromPoint(p);
+            self.entries
+                .iter()
+                .find_map(|(key, e)| (e.win.hwnd == h).then(|| key.clone()))
+        };
+        if key != self.hover {
+            let old = std::mem::replace(&mut self.hover, key);
+            for k in [old.as_ref(), self.hover.as_ref()].into_iter().flatten() {
+                if let Some(e) = self.entries.get_mut(k) {
+                    e.win.show(
+                        e.win.rect,
+                        &e.item.badge,
+                        self.light,
+                        self.hover.as_ref() == Some(k),
+                    );
+                }
             }
         }
-        assert_eq!(decode(-2560, 2200, 10000), -360);
-        assert_eq!(encode(-19, 1800), 0);
-        assert_eq!(encode(1980, 1800), 10000);
-        assert_eq!(decode(0, 1200, encode(800, 1600)), 600);
+    }
+}
+
+fn run(app: AppHandle) {
+    let bar = app.state::<Bar>();
+    let rt = app.state::<Runtime>();
+    let mut desktop = Desktop::default();
+    let mut msg = MSG::default();
+    // SAFETY: only this thread consumes messages from its own queue.
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        window::register();
+        PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+        bar.thread.store(GetCurrentThreadId(), Ordering::Release);
+    }
+    let mut dirty = true;
+    let mut last = Instant::now();
+    while !rt.stopped.load(Ordering::Acquire) {
+        // SAFETY: messages are dispatched only on this GUI thread. No monitor
+        // lock or UIA call is held while calling window procedures.
+        while unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            match msg.message {
+                WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => dirty = true,
+                WM_QUIT => return,
+                WM_LBUTTONDOWN if desktop.drag.is_none() => desktop.start(msg.hwnd, msg.pt),
+                WM_RBUTTONUP => {
+                    if let Some((key, _)) =
+                        desktop.entries.iter().find(|(_, e)| e.win.hwnd == msg.hwnd)
+                    {
+                        reveal(&app, &format!("taskbar:{key}"));
+                    }
+                }
+                _ => unsafe {
+                    DispatchMessageW(&msg);
+                },
+            }
+        }
+        if dirty && desktop.drag.is_some() && game::hide_overlays(&rt, &rt.guard().settings) {
+            desktop.drag = None;
+        }
+        dirty |= desktop.tick_drag(&app);
+        let delay = if desktop.drag.is_some() {
+            12
+        } else {
+            if dirty || last.elapsed() >= Duration::from_secs(1) {
+                desktop.update(&app);
+                bar.publish(&app, &desktop);
+                last = Instant::now();
+                dirty = false;
+            }
+            desktop.check_hover();
+            if desktop.entries.is_empty() && desktop.screens.is_empty() {
+                u32::MAX
+            } else if desktop.hover.is_some() {
+                90
+            } else {
+                1000
+            }
+        };
+        // SAFETY: no event handles are supplied. Wake on queued input, IPC
+        // updates, or the next display/Explorer check while badges exist.
+        unsafe {
+            MsgWaitForMultipleObjectsEx(0, null(), delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
     }
 }

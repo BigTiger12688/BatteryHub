@@ -27,6 +27,7 @@ fn taskbar_light() -> Option<bool> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Slot {
     key: Option<String>,
+    artwork: Option<(std::sync::Arc<str>, Meter)>,
     tooltip: String,
     face: Face,
     light: bool,
@@ -133,7 +134,7 @@ impl Slot {
     fn symbol(d: &Device, s: &Settings) -> DeviceIcon {
         s.devices
             .get(&d.key)
-            .and_then(|p| p.display_icon)
+            .and_then(|p| p.tray_icon.or(p.display_icon))
             .or(d.icon)
             .unwrap_or_else(|| symbol(&d.kind))
     }
@@ -159,6 +160,13 @@ impl Slot {
 
     fn device(d: &Device, s: &Settings) -> Self {
         let meter = Self::meter(d, s);
+        let pref = s.devices.get(&d.key);
+        let style = pref
+            .and_then(|p| p.tray_style.as_deref())
+            .unwrap_or(&s.tray_style);
+        let color = pref
+            .and_then(|p| p.tray_color.as_deref())
+            .unwrap_or(&s.tray_color);
         // Do not let an Explorer tooltip obscure the WebView preview.
         let tooltip = if s.hover && !s.pinned {
             String::new()
@@ -169,25 +177,63 @@ impl Slot {
         };
         Self {
             key: Some(d.key.clone()),
+            artwork: pref
+                .and_then(|p| p.tray_image.clone())
+                .map(|image| (image, meter)),
             tooltip,
             light: false,
             hover_height: DEFAULT_ROW,
             face: Face::new(
                 meter,
-                &s.tray_style,
-                &s.tray_color,
+                style,
+                color,
                 !d.level.is_empty(),
                 Some(Self::symbol(d, s)),
             ),
         }
     }
 
+    fn aggregate(m: &Monitor, list_height: i32) -> Self {
+        let s = &m.settings;
+        let source = m.tray_source();
+        let selected = source.map(|(d, _)| d);
+        let meter = Meter {
+            pct: selected.map(|d| d.percent as u8),
+            severity: source.map_or(Severity::Normal, |(_, severity)| severity),
+        };
+        Self {
+            // A click on the group opens the overview, even if a single
+            // device remains. Only a dedicated slot opens a device's page.
+            key: None,
+            artwork: None,
+            tooltip: String::new(),
+            light: false,
+            hover_height: list_height,
+            face: Face::new(
+                meter,
+                &s.tray_style,
+                &s.tray_color,
+                selected.is_some_and(|d| !d.level.is_empty()),
+                selected.map(|d| Self::symbol(d, s)),
+            ),
+        }
+    }
+
     fn needs_icon(&self, old: Option<&Self>) -> bool {
-        old.is_none_or(|s| s.face != self.face || s.light != self.light)
+        old.is_none_or(|s| {
+            s.face != self.face || s.light != self.light || s.artwork != self.artwork
+        })
     }
 
     fn install(&self, app: &AppHandle, id: &str, old: Option<&Self>) -> tauri::Result<()> {
-        let image = || self.face.on_light(self.light).image(NATIVE_SIDE);
+        let image = || {
+            self.artwork
+                .as_ref()
+                .and_then(|(source, meter)| {
+                    super::artwork::image(source, NATIVE_SIDE, *meter, self.light)
+                })
+                .unwrap_or_else(|| self.face.on_light(self.light).image(NATIVE_SIDE))
+        };
         if let Some(tray) = app.tray_by_id(id) {
             if self.needs_icon(old) {
                 tray.set_icon(Some(image()))?;
@@ -218,35 +264,48 @@ impl TrayState {
         let s = &m.settings;
         let layouts = Layouts::read(&s.card_layouts);
         let global = layouts.global_height();
-        let per_device = s.tray_mode == "device";
-        let tray_devices = || m.visible().filter(move |d| s.in_tray(d));
         let mut slots = Vec::new();
+        let mut shared = false;
+        let mut first_page_icons = 0;
         let mut list_height = 0;
         let mut last_row = 0;
         // Use the monitor's visible order before the primary icon is assigned.
         // Moving an off-page device to the front displaces only the last row.
-        for (index, d) in tray_devices().enumerate() {
+        for (index, d) in m.visible().filter(|d| s.in_tray(d)).enumerate() {
+            let grouped = s.shares_tray_icon(d);
+            shared |= grouped;
+            if grouped && index >= PAGE_ROWS {
+                continue;
+            }
             let row = layouts.row_height(&d.key, global);
             if index < PAGE_ROWS {
                 list_height += row;
                 last_row = row;
             }
-            if per_device {
+            if !grouped {
                 let mut slot = Slot::device(d, s);
                 if index >= PAGE_ROWS {
                     slot.hover_height = list_height - last_row + row;
+                } else {
+                    first_page_icons += 1;
                 }
                 slots.push(slot);
-            } else if index + 1 == PAGE_ROWS {
-                break;
             }
         }
-        if list_height == 0 {
+        // The first seven rows can include shared devices, so the number of
+        // dedicated icons for those rows may be smaller than PAGE_ROWS.
+        for slot in slots.iter_mut().take(first_page_icons) {
+            slot.hover_height = list_height;
+        }
+        if shared {
+            slots.insert(0, Slot::aggregate(m, list_height));
+        } else if slots.is_empty() {
             // Keep the shell menu reachable even if every device lives on
             // the taskbar. The empty-state message never uses a custom tile.
             list_height = DEFAULT_ROW;
             slots.push(Slot {
                 key: None,
+                artwork: None,
                 tooltip: String::new(),
                 light: false,
                 hover_height: DEFAULT_ROW,
@@ -254,38 +313,6 @@ impl TrayState {
                     pct: None,
                     severity: Severity::Normal,
                 }),
-            });
-        }
-        for slot in slots.iter_mut().take(PAGE_ROWS) {
-            slot.hover_height = list_height;
-        }
-        if slots.is_empty() {
-            let (minimum, severity) = m.tray_meter();
-            let meter = Meter {
-                pct: minimum.map(|p| p as u8),
-                severity,
-            };
-            // Follow the winning reading, including severity tie-breaking,
-            // without binding the aggregate icon's click to one device.
-            let selected = if minimum.is_some()
-                && matches!(s.tray_style.as_str(), "device" | "glyph" | "number")
-            {
-                tray_devices().find(|d| Slot::meter(d, s) == meter)
-            } else {
-                None
-            };
-            slots.push(Slot {
-                key: None,
-                tooltip: String::new(),
-                light: false,
-                hover_height: list_height,
-                face: Face::new(
-                    meter,
-                    &s.tray_style,
-                    &s.tray_color,
-                    selected.is_some_and(|d| !d.level.is_empty()),
-                    selected.map(|d| Slot::symbol(d, s)),
-                ),
             });
         }
         Self {
@@ -308,13 +335,20 @@ impl TrayState {
     }
 
     pub(super) fn list_height(&self) -> i32 {
-        let focused = HOVER_KEY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut focused = HOVER_KEY.lock().unwrap_or_else(|e| e.into_inner());
+        // A previously dedicated device can rejoin the group while its
+        // preview is open. Do not keep moving it to the front of snapshots.
+        if focused.is_some() && !self.slots.iter().any(|s| s.key == *focused) {
+            *focused = None;
+        }
         self.height_for(focused.as_deref())
     }
 
     fn assign(mut self, previous: Option<&str>) -> impl Iterator<Item = (String, Slot)> + use<> {
-        // Keep the primary slot bound to the same device across reconnects.
-        if let Some(key) = previous
+        // The group always owns ID when present. Otherwise preserve the
+        // primary device across reconnects and monitor sorting changes.
+        if self.slots.first().is_some_and(|s| s.key.is_some())
+            && let Some(key) = previous
             && let Some(pos) = self
                 .slots
                 .iter()
@@ -406,6 +440,84 @@ mod tests {
             face(&m),
             Face::Device(Meter { pct: None, .. }, _, DeviceIcon::Microphone)
         ));
+        m.settings.edit(&m.devices[0].key).tray_icon = Some(DeviceIcon::Speaker);
+        assert!(matches!(
+            face(&m),
+            Face::Device(Meter { pct: None, .. }, _, DeviceIcon::Speaker)
+        ));
+    }
+
+    #[test]
+    fn user_image_uses_only_its_device_and_selected_channel() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        let key = m.devices[0].key.clone();
+        let image: std::sync::Arc<str> = "20abcdef".repeat(4096).into();
+        let before = super::super::dock::Badge::new(&m.devices[0], &m.settings);
+        m.settings.edit(&key).tray_image = Some(image.clone());
+        assert_eq!(
+            super::super::dock::Badge::new(&m.devices[0], &m.settings),
+            before
+        );
+        let tray = slots(&m, None);
+        assert_eq!(tray.len(), 2);
+        let separate = &tray[&format!("{ID}:{key}")];
+        assert!(tray[ID].artwork.is_none());
+        assert_eq!(separate.artwork.as_ref().unwrap().0, image);
+        m.settings.edit(&key).dock_image = Some("880000ff".repeat(4096).into());
+        assert_eq!(slots(&m, None), tray);
+        assert_ne!(
+            super::super::dock::Badge::new(&m.devices[0], &m.settings),
+            before
+        );
+        m.settings.edit(&key).tray_image = None;
+        assert_eq!(slots(&m, None).len(), 1);
+    }
+
+    #[test]
+    fn each_tray_override_splits_one_device_and_other_preferences_still_inherit() {
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        m.devices[2].percent = 87;
+        m.settings.tray_style = "device".into();
+        m.settings.tray_color = "#112233".into();
+        m.settings.edit("demo:mouse").tray_style = Some("ring".into());
+        m.settings.edit("demo:headset").tray_color = Some("#Fa608C".into());
+        m.settings.edit("demo:keyboard").tray_icon = Some(DeviceIcon::Microphone);
+        let pad = m.settings.edit("demo:gamepad");
+        pad.display_icon = Some(DeviceIcon::Phone);
+        pad.dock_style = Some("number".into());
+        pad.dock_icon = Some(DeviceIcon::Laptop);
+        pad.dock_color = Some("#775533".into());
+        let split = slots(&m, Some("demo:mouse"));
+        assert_eq!(split.len(), 4);
+        assert_eq!(split[ID].key, None);
+        assert!(matches!(
+            split[ID].face,
+            Face::Device(Meter { pct: Some(100), .. }, _, DeviceIcon::Phone)
+        ));
+        for (i, style, color, icon) in [
+            (0, "ring", "#112233", DeviceIcon::Mouse),
+            (1, "device", "#Fa608C", DeviceIcon::Headset),
+            (2, "device", "#112233", DeviceIcon::Microphone),
+        ] {
+            let d = &m.devices[i];
+            let slot = &split[&format!("{ID}:{}", d.key)];
+            assert_eq!(slot.key.as_ref(), Some(&d.key));
+            assert_eq!(
+                slot.face,
+                Face::new(Slot::meter(d, &m.settings), style, color, false, Some(icon))
+            );
+        }
+        m.settings.edit("demo:keyboard").tray_icon = None;
+        m.settings.edit("demo:headset").tray_color = None;
+        m.settings.edit("demo:mouse").tray_style = None;
+        let combined = slots(&m, Some("demo:mouse"));
+        assert_eq!(combined.len(), 1);
+        assert!(matches!(
+            combined[ID].face,
+            Face::Device(_, _, DeviceIcon::Headset)
+        ));
     }
 
     #[test]
@@ -483,7 +595,6 @@ mod tests {
         m.devices[0].percent = m.devices[2].percent;
         m.settings.edit("demo:mouse").display_location = DisplayLocation::Taskbar;
         m.settings.edit("demo:headset").display_location = DisplayLocation::Both;
-        m.settings.edit("demo:keyboard").display_location = DisplayLocation::Tray;
         m.settings.edit("demo:gamepad").hidden = true;
         m.settings.card_layouts = json!({
             "version": 1, "byDevice": {
@@ -495,7 +606,9 @@ mod tests {
         m.settings.tray_style = "device".into();
         let single = TrayState::from_monitor(&m);
         assert_eq!(single.list_height, 62 + 95);
-        assert_eq!(single.slots.len(), 1);
+        assert_eq!(single.slots.len(), 2);
+        assert_eq!(single.slots[0].key, None);
+        assert_eq!(single.slots[1].key.as_deref(), Some("demo:headset"));
         assert!(matches!(
             single.slots[0].face,
             Face::Device(_, _, DeviceIcon::Keyboard)
@@ -505,12 +618,14 @@ mod tests {
             slots(&m, None)[ID].face,
             Face::Glyph(_, DeviceIcon::Keyboard)
         ));
-        m.settings.tray_mode = "device".into();
+        m.settings.edit("demo:keyboard").display_location = DisplayLocation::Tray;
         let split = slots(&m, Some("demo:mouse"));
         assert_eq!(split.len(), 2);
         assert_eq!(split[ID].key.as_deref(), Some("demo:headset"));
         assert!(split.contains_key(&format!("{ID}:demo:keyboard")));
         assert!(split.values().all(|s| s.hover_height == 62 + 95));
+        m.settings.tray_mode = "device".into();
+        assert_eq!(slots(&m, Some("demo:mouse")), split);
     }
 
     #[test]
@@ -617,8 +732,23 @@ mod tests {
         assert_eq!(list[1..3], original[0..2]);
         assert_eq!(list[3..], original[3..]);
         m.settings.tray_mode = "single".into();
+        m.settings.edit(key).display_location = DisplayLocation::Tray;
         ICONS.set(slots(&m, None));
+        assert_eq!(device_key(ID), None);
+        assert_eq!(device_key(&id).as_ref(), Some(key));
         assert!(focus(ID).is_some());
+        list = original.clone();
+        prioritize_hover(&mut list);
+        assert_eq!(list, original);
+        assert!(focus(&id).is_some());
+        prioritize_hover(&mut list);
+        assert_eq!(list[0], original[2]);
+        m.settings.edit(key).display_location = DisplayLocation::Default;
+        let grouped = TrayState::from_monitor(&m);
+        assert_eq!(grouped.list_height(), grouped.list_height);
+        list = original.clone();
+        prioritize_hover(&mut list);
+        assert_eq!(list, original);
         ICONS.take();
     }
 
@@ -714,5 +844,12 @@ mod tests {
             TrayState::from_monitor(&m).height_for(Some("row8")),
             head + 108
         );
+        m.settings.edit("row8").tray_style = Some("glyph".into());
+        let mixed = slots(&m, Some("row8"));
+        assert_eq!(mixed.len(), 3);
+        assert_eq!(mixed[ID].key, None);
+        assert_eq!(mixed[ID].hover_height, head + 108);
+        assert_eq!(mixed[&format!("{ID}:row7")].hover_height, head + 108);
+        assert_eq!(mixed[&format!("{ID}:row8")].hover_height, head + 228);
     }
 }

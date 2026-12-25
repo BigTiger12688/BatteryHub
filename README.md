@@ -50,7 +50,7 @@
 | 🗂️ **Editable device library** | Search 1,500+ rules by name or VID:PID. Adjust how a device is recognized and how its battery is read. Export one profile or restore the original. |
 | 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
 | 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
-| 🔋 **Tray icons and floating bar** | Show the lowest level or use one icon per device. Drag the floating battery bar anywhere on the desktop or taskbar, including another monitor. |
+| 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
 | 🎨 **Card designer and 40 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
 | 🎮 **Game mode** | Turn it on manually or when an app goes full screen. Monitoring continues while ordinary alerts and automatic update checks are paused. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
@@ -183,11 +183,11 @@ The default classic icon changes with the battery level. The five states below a
 
 ![Five battery icon states on light and dark taskbars](docs/screenshots-en/tray.png)
 
-In **Settings → Tray**, select a single icon or one per device. Device icons include a charge bar. Color outlines show the device silhouette and change color at low charge. Select a device name to override its icon.
+In **Settings → Tray**, select **Tray only**, **Taskbar only**, **Both** or **Use defaults** beside each device. Changes apply immediately. For example, set your mouse and keyboard to Taskbar only, drag the keyboard to your second display's taskbar and choose Tray only for your microphone.
 
-Choose **Tray only**, **Taskbar only**, **Both** or **Use defaults** next to any device. By default, devices appear in the tray. Enable **Show on taskbar by default** to also show connected devices on the floating bar. Taskbar-only devices still receive alerts and are excluded from the tray minimum. If all devices move to the bar, one tray entry remains for the app menu.
-
-Windows manages notification slots and may place new icons in the overflow menu. Drag the floating bar by its left handle to position it on the desktop or taskbar of any display. It overlays existing buttons without moving them.
+- **Customize icons** sets the style, device symbol and color independently for each location. You can also import separate PNG, JPEG or WebP images. Only the resized icon pixels are saved. Each taskbar icon can show a reading and an optional name. Resetting one design preserves the other design and the position.
+- **Taskbar** icons move independently. Drop an icon in a free taskbar area to dock it or on the desktop to float it. Click for device details, or right-click for its icon settings and display selector. BatteryHub avoids detected controls without moving shell buttons. When a taskbar is unavailable, full or refuses embedding, the icon floats temporarily. Disconnecting a display temporarily moves its devices to the primary display.
+- **Tray** icons may appear in the Windows overflow menu. Explicit tray assignments and custom tray designs get individual icons even in single-icon mode. Other devices using defaults share the lowest charge icon. Enable **Show on taskbar by default** to also show connected default devices on the taskbar. Taskbar-only devices still receive alerts. If all devices leave the tray, one entry remains for the application menu.
 
 ### Customize one device card
 
@@ -197,7 +197,7 @@ Windows manages notification slots and may place new icons in the overflow menu.
 
 **Settings → Themes** remembers one light and one dark palette. The 40 choices include [28 Ferloom palettes](https://ferloom.lol/batteryhub/) and 12 additional designs.
 
-**Settings → Game mode** is off by default. Automatic mode also detects full-screen video. You can allow emergency alerts and temporarily hide the pinned panel and floating bar. On exit, the panels return and only the most urgent pending alert that still applies is delivered.
+**Settings → Game mode** is off by default. Automatic mode also detects full-screen video. You can allow emergency alerts and temporarily hide the pinned panel and taskbar devices. On exit, the panels return and only the most urgent pending alert that still applies is delivered.
 
 ## 🚀 Getting started
 

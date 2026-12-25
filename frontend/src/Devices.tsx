@@ -474,7 +474,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
         </Button>
       </header>
       <div className="hover-list"
-        key={snap.settings.tray_mode === "device" && !pinned ? list[0]?.d.key : undefined}>
+        key={!pinned ? list[0]?.d.key : undefined}>
         {list.length ? (
           list.map(({ d, design }) => design ? (
             <div className="studio-list" key={d.key}>

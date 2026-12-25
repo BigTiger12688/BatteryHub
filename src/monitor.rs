@@ -66,6 +66,20 @@ pub struct Preference {
     /// Presentation only. Leave the hardware classification and driver intact.
     pub display_icon: Option<crate::DeviceIcon>,
     pub display_location: DisplayLocation,
+    pub tray_style: Option<String>,
+    pub tray_color: Option<String>,
+    pub tray_icon: Option<crate::DeviceIcon>,
+    /// Hex-encoded 64x64 RGBA pixels only. Never persist an original file
+    /// path, decoder metadata or a remote URL in the settings.
+    pub tray_image: Option<std::sync::Arc<str>>,
+    pub dock_style: Option<String>,
+    pub dock_color: Option<String>,
+    pub dock_icon: Option<crate::DeviceIcon>,
+    pub dock_image: Option<std::sync::Arc<str>>,
+    pub dock_size: Option<String>,
+    pub dock_label: Option<String>,
+    pub dock_position: Option<DockPosition>,
+    pub dock_floating: bool,
     pub hidden: bool,
     pub keep_connected: bool,
     pub query_mode: crate::energy::Interaction,
@@ -80,6 +94,45 @@ pub struct Preference {
 }
 
 impl Preference {
+    pub fn valid_appearance(&self) -> bool {
+        let style = |s: &str| {
+            matches!(
+                s,
+                "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+            )
+        };
+        let color = |s: &str| {
+            s.strip_prefix('#').is_some_and(|digits| {
+                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        };
+        let image = |s: &str| {
+            s.len() == 64 * 64 * 8
+                && s.bytes().all(|b| b.is_ascii_hexdigit())
+                && s.as_bytes()
+                    .chunks_exact(8)
+                    .any(|pixel| &pixel[6..] != b"00")
+        };
+        self.tray_image.as_deref().is_none_or(image)
+            && self.dock_image.as_deref().is_none_or(image)
+            && self.tray_style.as_deref().is_none_or(style)
+            && self.dock_style.as_deref().is_none_or(style)
+            && self.tray_color.as_deref().is_none_or(color)
+            && self.dock_color.as_deref().is_none_or(color)
+            && self
+                .dock_size
+                .as_deref()
+                .is_none_or(|s| matches!(s, "compact" | "normal" | "large"))
+            && self
+                .dock_label
+                .as_deref()
+                .is_none_or(|s| matches!(s, "value" | "icon" | "name"))
+            && self
+                .dock_position
+                .as_ref()
+                .is_none_or(|p| p.x <= 10000 && p.y <= 10000 && p.monitor.len() <= 256)
+    }
+
     // Muting must not discard a user's three custom thresholds.
     pub fn remember_levels(&mut self, before: &Self) {
         self.previous_levels = if self.levels == Some([0; 3]) {
@@ -200,6 +253,19 @@ impl Settings {
 
     pub fn in_tray(&self, d: &Device) -> bool {
         self.location(d) != DisplayLocation::Taskbar
+    }
+
+    /// A dedicated tray placement or appearance opts out of the shared
+    /// icon. Device-wide and taskbar overrides alone do not split the group.
+    pub fn shares_tray_icon(&self, d: &Device) -> bool {
+        self.tray_mode != "device"
+            && self.devices.get(&d.key).is_none_or(|p| {
+                p.display_location == DisplayLocation::Default
+                    && p.tray_style.is_none()
+                    && p.tray_color.is_none()
+                    && p.tray_icon.is_none()
+                    && p.tray_image.is_none()
+            })
     }
 
     // Explicitly placed devices keep their slot when they go offline.
@@ -1357,33 +1423,39 @@ impl Monitor {
             .min()
     }
 
-    /// Select the lowest displayed reading. For equal percentages the more
-    /// urgent per-device rule wins, regardless of display ordering.
-    fn lowest_tray_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
+    /// In combined mode only shared devices contribute to the aggregate.
+    /// Keep the source device so the icon and reading always agree on ties.
+    pub fn tray_source(&self) -> Option<(&Device, Severity)> {
         self.visible()
-            .filter(|d| self.settings.in_tray(d) && (d.live() || d.holding()))
+            .filter(|d| d.live() || d.holding())
+            .filter(|d| {
+                if self.settings.tray_mode == "device" {
+                    self.settings.in_tray(d)
+                } else {
+                    self.settings.shares_tray_icon(d)
+                }
+            })
             .map(|d| {
                 let levels = self.settings.display_levels(&d.key);
                 (
-                    d.percent,
-                    levels,
+                    d,
                     Severity::measured(&d.level, d.percent, levels, hardware_warning(d)),
                 )
             })
-            .min_by_key(|&(pct, _, severity)| (pct, std::cmp::Reverse(severity)))
+            .min_by_key(|&(d, severity)| (d.percent, std::cmp::Reverse(severity)))
     }
 
     pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
-        self.lowest_tray_reading()
-            .map_or((None, self.settings.levels), |(pct, levels, _)| {
-                (Some(pct), levels)
+        self.tray_source()
+            .map_or((None, self.settings.levels), |(d, _)| {
+                (Some(d.percent), self.settings.display_levels(&d.key))
             })
     }
 
     pub fn tray_meter(&self) -> (Option<i32>, Severity) {
-        self.lowest_tray_reading()
-            .map_or((None, Severity::Normal), |(pct, _, severity)| {
-                (Some(pct), severity)
+        self.tray_source()
+            .map_or((None, Severity::Normal), |(d, severity)| {
+                (Some(d.percent), severity)
             })
     }
 
@@ -1645,6 +1717,86 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_device_appearance_defaults_roundtrip_and_reject_invalid_values() {
+        use serde_json::json;
+        let old: Preference = serde_json::from_value(json!({"alias": "Work"})).unwrap();
+        assert!(old.valid_appearance());
+        assert!(old.tray_style.is_none() && old.dock_position.is_none() && !old.dock_floating);
+        let mut raw = json!({
+            "tray_style": "glyph", "tray_color": "#CaB384", "tray_icon": "microphone",
+            "dock_style": "ring", "dock_color": "#0080ff", "dock_icon": "keyboard",
+            "dock_label": "name", "dock_size": "large", "dock_floating": true,
+            "dock_position": {"monitor":"Display 2", "x":0, "y":10000}
+        });
+        let pref: Preference = serde_json::from_value(raw.clone()).unwrap();
+        assert!(pref.valid_appearance());
+        let saved = json!(pref);
+        for (key, value) in raw.as_object().unwrap() {
+            assert_eq!(&saved[key], value);
+        }
+        for style in ["classic", "battery", "ring", "number", "device", "glyph"] {
+            raw["tray_style"] = json!(style);
+            raw["dock_style"] = json!(style);
+            assert!(
+                serde_json::from_value::<Preference>(raw.clone())
+                    .unwrap()
+                    .valid_appearance()
+            );
+        }
+        for (key, invalid) in [
+            ("tray_image", json!("012345ff")),
+            ("dock_image", json!("00000000".repeat(4096))),
+            ("dock_image", json!("00000zff".repeat(4096))),
+            ("tray_style", json!("other")),
+            ("dock_style", json!("")),
+            ("tray_color", json!("#123")),
+            ("dock_color", json!("00aabb")),
+            ("tray_color", json!("#abé12")),
+            ("dock_color", json!("#f0z000")),
+            ("dock_size", json!("medium")),
+            ("dock_label", json!("value-only")),
+            ("dock_position", json!({"monitor":"M","x":10001,"y":0})),
+            ("dock_position", json!({"monitor":"M","x":0,"y":10001})),
+            (
+                "dock_position",
+                json!({"monitor":"x".repeat(257),"x":0,"y":0}),
+            ),
+        ] {
+            let mut bad = raw.clone();
+            bad[key] = invalid;
+            assert!(
+                !serde_json::from_value::<Preference>(bad)
+                    .unwrap()
+                    .valid_appearance(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn aggregate_tray_readings_exclude_dedicated_devices_without_changing_the_overview() {
+        let mut m = Monitor {
+            devices: crate::demo(),
+            ..Default::default()
+        };
+        m.devices[0].percent = 58;
+        m.settings.edit("demo:keyboard").tray_color = Some("#0055ff".into());
+        m.settings.edit("demo:headset").levels = Some([70, 60, 20]);
+        m.settings.edit("demo:gamepad").display_location = DisplayLocation::Taskbar;
+        assert_eq!(m.minimum(), Some(18));
+        assert_eq!(m.tray_reading(), (Some(58), [70, 60, 20]));
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Critical));
+        assert_eq!(m.tray_source().unwrap().0.key, "demo:headset");
+        m.settings.edit("demo:headset").display_location = DisplayLocation::Both;
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Normal));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Tray;
+        assert_eq!(m.tray_meter(), (None, Severity::Normal));
+        assert_eq!(m.minimum(), Some(18));
+        m.settings.tray_mode = "device".into();
+        assert_eq!(m.tray_meter().0, Some(18));
+    }
 
     #[test]
     fn blocked_settings_retry_until_success_and_never_leave_partial_files() {

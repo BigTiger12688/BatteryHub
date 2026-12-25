@@ -9,10 +9,6 @@ async function start() {
     document.body.classList.add("popup")
     const { AlertWindow } = await import("./BatteryAlert")
     root.render(<AlertWindow />)
-  } else if (location.hash === "#desk-bar") {
-    document.body.classList.add("popup")
-    const { DeskBar } = await import("./DeskBar")
-    root.render(<DeskBar />)
   } else if (location.hash === "#hover") {
     document.body.classList.add("popup")
     const { TrayPreview } = await import("./TrayPreview")

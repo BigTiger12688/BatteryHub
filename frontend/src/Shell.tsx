@@ -126,6 +126,7 @@ function ThemeButton({ dark, save }: { dark: boolean; save: (p: Partial<Settings
 function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [page, show] = useState<Page>("overview")
+  const [taskbarTarget, setTaskbarTarget] = useState<{ key: string }>()
   const [startupReady, setStartupReady] = useState(false)
   const [study, analyze] = useState("")
   const [inspect, setInspect] = useState("")
@@ -173,6 +174,12 @@ function App() {
     const key = to.startsWith("device:") ? to.slice(7) : ""
     analyze("")
     setInspect(key)
+    if (to.startsWith("taskbar:")) {
+      setTaskbarTarget({ key: to.slice(8) })
+      show("settings")
+      return
+    }
+    setTaskbarTarget(undefined)
     show(pages.find((p) => p[0] === to)?.[0] ?? "overview")
   }, [])
   const help = useCallback(() => route("help"), [route])
@@ -400,7 +407,8 @@ function App() {
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} inspect={setInspect} />}
+            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library}
+              taskbarTarget={taskbarTarget} inspect={setInspect} />}
           </motion.div>
         </div>
       </main>

@@ -4,9 +4,10 @@ import { useState } from "react"
 import { cellName, formatReading, formatCellStatus } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
+import { DeviceAppearance, Placement } from "./DeviceDisplay"
 import { IconPicker } from "./ProfileEditor"
 import { Button, Input, Modal, Switch } from "@heroui/react"
-import { Activity, ChartSpline, Check, ChevronRight, MicOff, Trash2, Usb, Zap } from "lucide-react"
+import { Activity, ChartSpline, Check, ChevronDown, ChevronRight, MicOff, PencilRuler, Trash2, Usb, Zap } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
 import { t, localizeMessage } from "./i18n"
 import { deviceLevels, LevelEditor } from "./Levels"
@@ -31,7 +32,11 @@ export function Details({
   history: () => void
 }) {
   const [showStudy,study]=useState(false)
-  const [pref, set] = useState(d.pref)
+  // Position can change from the taskbar while this dialog remains open.
+  // Save only the fields explicitly edited in this session.
+  const [edits, set] = useState<Partial<Preference>>({})
+  const [designing, design] = useState(false)
+  const pref = { ...d.pref, ...edits }
   const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
   const [custom, editCustom] = useState<Levels>(() => d.pref.previous_levels ?? deviceLevels(d, snap.settings))
   const [busy, setBusy] = useState(false)
@@ -154,29 +159,20 @@ export function Details({
                     />
                   </label>
                 </div>
-                <div className="@container flex min-w-0 flex-col gap-2">
+                <div className="flex min-w-0 flex-col gap-2">
                   <span className="font-medium">{t("显示位置")}</span>
-                  <div role="group" aria-label={t("显示位置")}
-                    className="mode-buttons grid! grid-cols-2 items-stretch! @[25rem]:grid-cols-4">
-                    {([
-                      ["default", "跟随全局"],
-                      ["tray", "仅系统托盘"],
-                      ["taskbar", "仅任务栏"],
-                      ["both", "两处显示"],
-                    ] as const).map(([location, label]) => (
-                      <Button key={location} size="sm" variant="ghost" isDisabled={busy}
-                        aria-pressed={(pref.display_location ?? "default") === location}
-                        onPress={() => patch({ display_location: location })}>
-                        {t(label)}
-                      </Button>
-                    ))}
-                  </div>
+                  <Placement d={{ ...d, pref }} disabled={busy} patch={patch} />
+                  <Button variant="secondary" size="sm" aria-expanded={designing} isDisabled={busy}
+                    className="display-design-toggle" onPress={() => design(!designing)}>
+                    <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
+                  </Button>
+                  {designing && <DeviceAppearance d={{ ...d, pref }} settings={snap.settings} patch={patch} disabled={busy} />}
                 </div>
                 <div className="flex flex-col gap-2">
                   <IconPicker kind={d.icon ?? d.kind} value={pref.display_icon ?? undefined}
                     disabled={busy} change={icon => patch({ display_icon: icon ?? null })} />
                   <div className="flex items-center justify-between gap-2 text-xs text-muted">
-                    <span>{t("图标用于卡片、电量条和托盘的设备图标样式。")}</span>
+                    <span>{t("默认设备图标用于卡片，也用于未单独更改图案的托盘和任务栏。")}</span>
                     <Button size="sm" variant="ghost" isDisabled={busy || !pref.display_icon}
                       onPress={() => patch({ display_icon: null })}>{t("恢复自动")}</Button>
                   </div>
@@ -304,7 +300,7 @@ export function Details({
                 isDisabled={busy}
                 onPress={() =>
                   void run(async () => {
-                    await call("device", { key: d.key, patch: pref })
+                    await call("device", { key: d.key, patch: edits })
                     close()
                   })
                 }

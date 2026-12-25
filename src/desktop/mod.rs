@@ -374,7 +374,12 @@ fn poller(app: AppHandle, feed: Feed) {
     });
 }
 #[tauri::command]
-fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<String>) -> Value {
+fn snapshot(
+    state: State<'_, Runtime>,
+    bar: State<'_, desk_bar::Bar>,
+    detail_key: Option<String>,
+    page: Option<String>,
+) -> Value {
     let need_startup = page.as_deref().is_none_or(|p| p == "settings");
     let startup = if !need_startup || state.guard().demo {
         "off"
@@ -394,17 +399,16 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
     } else {
         chrono::Utc::now().timestamp()
     };
-    let need_forecasts = page.as_deref() != Some("desk-bar")
-        && m.settings.record
+    let need_forecasts = m.settings.record
         && (m.settings.card_runtime
             || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
             || layout_runtime(&m.settings.card_layouts, page.as_deref()));
+    let locations = bar.status();
     let mut devices: Vec<_> = m
         .devices
         .iter()
         .filter(|d| batteryhub::hid::custom::native::visible(d))
         .filter(|d| match page.as_deref() {
-            Some("desk-bar") => m.settings.visible(d) && m.settings.on_taskbar(d),
             Some("hover") => m.settings.visible(d) && m.settings.in_tray(d),
             _ => true,
         })
@@ -449,10 +453,13 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
                 (!m.demo && d.connected && (d.usb_id.is_some() || d.input_id.is_some())).into();
             row["idleSupported"] = batteryhub::idle::supported(d).into();
             row["pref"] = json!(m.settings.pref(&d.key));
+            if let Some(status) = locations.get(&d.key) {
+                row["taskbar"] = json!(status);
+            }
             row
         })
         .collect();
-    if page.as_deref() == Some("hover") && m.settings.tray_mode == "device" && !m.settings.pinned {
+    if page.as_deref() == Some("hover") && !m.settings.pinned {
         crate::shell_tray::prioritize_hover(&mut devices);
     }
     json!({
@@ -548,7 +555,6 @@ fn layout_runtime(layouts: &str, page: Option<&str>) -> bool {
         };
         match page {
             Some("hover") => has_runtime("tray"),
-            Some("desk-bar") => false,
             Some("settings") | None => has_runtime("overview") || has_runtime("tray"),
             _ => has_runtime("overview"),
         }
@@ -661,6 +667,9 @@ fn device(
     }
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    if !p.valid_appearance() {
+        return Err("无效的设备设置".into());
+    }
     p.remember_levels(&m.settings.pref(&key));
     p.alias = p.alias.trim().chars().take(64).collect();
     p.charge_limit = p.charge_limit.clamp(0, 100);
@@ -1131,7 +1140,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
-        desk_bar::move_bar,
+        desk_bar::taskbars,
         window_lifecycle::window_ready,
         window_lifecycle::window_release,
         battery_alerts::alert_event
@@ -1164,9 +1173,6 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             Ok(())
         })
         .on_window_event(|win, event| {
-            if win.label() == desk_bar::LABEL {
-                desk_bar::event(win, event);
-            }
             if matches!(
                 event,
                 tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Moved(_)
@@ -1221,6 +1227,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             if let tauri::RunEvent::Exit = event {
                 let rt = app.state::<Runtime>();
                 rt.stopped.store(true, Ordering::Release);
+                desk_bar::sync(app);
                 batteryhub::windows_devices::shutdown();
                 rt.guard().close();
             }
@@ -1293,7 +1300,6 @@ mod personalization_tests {
         assert!(layout_runtime(&layouts, Some("overview")));
         assert!(layout_runtime(&layouts, Some("settings")));
         assert!(!layout_runtime(&layouts, Some("hover")));
-        assert!(!layout_runtime(&layouts, Some("desk-bar")));
     }
 
     #[test]

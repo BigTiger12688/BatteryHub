@@ -923,13 +923,19 @@ export function SettingsPage({
   save,
   library,
   inspect,
+  taskbarTarget,
 }: {
+  taskbarTarget?: { key: string }
   inspect: (key: string) => void
   library: () => void
   snap: Snapshot
   save: (patch: Partial<Settings>) => Promise<void>
 }) {
   const [pending, setPending] = useState("")
+  const [tab, setTab] = useState(taskbarTarget ? "tray" : "general")
+  useEffect(() => {
+    if (taskbarTarget) setTab("tray")
+  }, [taskbarTarget])
   const [error, setError] = useState("")
   const [status, setStatus] = useState("")
   const change: Patch = (patch) => {
@@ -956,7 +962,8 @@ export function SettingsPage({
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
-    ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect} />],
+    ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect}
+      focusDevice={taskbarTarget} />],
     ["cards", t("卡片设计"), <CardStudio snap={snap} change={change} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [
@@ -999,7 +1006,8 @@ export function SettingsPage({
           </Button>
         </Alert>
       )}
-      <Tabs variant="secondary" className="settings-tabs w-full min-w-0" defaultSelectedKey="general">
+      <Tabs variant="secondary" className="settings-tabs w-full min-w-0"
+        selectedKey={tab} onSelectionChange={key => setTab(String(key))}>
         <Tabs.ListContainer className="max-w-full">
           <Tabs.List aria-label={t("设置分类")}>
             {groups.map(([id, name]) => (

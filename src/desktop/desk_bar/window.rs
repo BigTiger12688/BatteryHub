@@ -1,0 +1,239 @@
+//! A tiny layered child per device. Only a desktop badge or a drag preview is
+//! a top-level window. Recreate our own HWND when switching parents, avoiding
+//! cross-process SetParent and changes to the shell's DPI context.
+use super::{Badge, Bounds};
+use std::ptr::{null, null_mut};
+use windows_sys::{
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM},
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+
+const CLASS: *const u16 = w!("BatteryHub.DeviceMeter");
+
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_NCHITTEST => HTCLIENT as LRESULT,
+        WM_CONTEXTMENU | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_LBUTTONDOWN | WM_LBUTTONUP => 0,
+        // SAFETY: forward the original arguments from Windows.
+        _ => unsafe { DefWindowProcW(hwnd, msg, w, l) },
+    }
+}
+
+pub(super) fn register() {
+    // SAFETY: the window procedure and UTF-16 class name have process lifetime.
+    unsafe {
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: GetModuleHandleW(null()),
+            hCursor: LoadCursorW(null_mut(), IDC_HAND),
+            lpszClassName: CLASS,
+            ..Default::default()
+        });
+    }
+}
+
+pub(super) struct Window {
+    pub hwnd: HWND,
+    pub parent: isize,
+    pub rect: Bounds,
+    paint: Option<(Badge, bool, bool)>,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if self.ours() {
+            // SAFETY: only the owner thread holds and drops a Window.
+            unsafe {
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+impl Window {
+    fn ours(&self) -> bool {
+        // Explorer can destroy the child when recreating its taskbar.
+        // SAFETY: handle lookup accepts a stale HWND.
+        unsafe {
+            !self.hwnd.is_null()
+                && GetWindowThreadProcessId(self.hwnd, null_mut())
+                    == windows_sys::Win32::System::Threading::GetCurrentThreadId()
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        // SAFETY: querying a potentially orphaned child on its owner thread.
+        self.ours() && unsafe { GetParent(self.hwnd) as isize == self.parent }
+    }
+
+    pub fn create(parent: isize, title: &str, preview: bool) -> Self {
+        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+        let mut ex = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY | WS_EX_TOOLWINDOW;
+        if preview {
+            ex |= WS_EX_TRANSPARENT;
+        }
+        let style = if parent == 0 { WS_POPUP } else { WS_CHILD };
+        // SAFETY: create only this process's own class, on its only GUI thread
+        // for these windows. The optional taskbar is a parent, never an owner.
+        let hwnd = unsafe {
+            let old = if parent != 0 {
+                SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(parent as HWND))
+            } else {
+                null_mut()
+            };
+            let h = CreateWindowExW(
+                ex,
+                CLASS,
+                title.as_ptr(),
+                style,
+                0,
+                0,
+                1,
+                1,
+                parent as HWND,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if !old.is_null() {
+                SetThreadDpiAwarenessContext(old);
+            }
+            h
+        };
+        Self {
+            hwnd,
+            parent,
+            rect: Bounds::default(),
+            paint: None,
+        }
+    }
+
+    pub fn hide(&self) {
+        if self.valid() {
+            // SAFETY: this is our live window.
+            unsafe {
+                ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    pub fn show(&mut self, rect: Bounds, badge: &Badge, light: bool, hover: bool) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        let resized = rect.w != self.rect.w || rect.h != self.rect.h;
+        let dirty = resized
+            || self
+                .paint
+                .as_ref()
+                .is_none_or(|(b, l, h)| b != badge || *l != light || *h != hover);
+        // SAFETY: coordinates are physical on the owning per-monitor-aware thread.
+        unsafe {
+            let mut point = POINT {
+                x: rect.x,
+                y: rect.y,
+            };
+            let parent = self.parent as HWND;
+            if self.parent != 0 && ScreenToClient(parent, &mut point) == 0 {
+                return false;
+            }
+            let z = if self.parent == 0 {
+                HWND_TOPMOST
+            } else {
+                HWND_TOP
+            };
+            let hidden = IsWindowVisible(self.hwnd) == 0;
+            if (self.rect != rect || hidden)
+                && SetWindowPos(
+                    self.hwnd,
+                    z,
+                    point.x,
+                    point.y,
+                    rect.w,
+                    rect.h,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                ) == 0
+            {
+                return false;
+            }
+            if dirty {
+                let pixels = badge.render(rect.w, rect.h, light, hover, self.parent == 0);
+                if !paint(self.hwnd, rect, &pixels) {
+                    return false;
+                }
+                self.paint = Some((badge.clone(), light, hover));
+            }
+            if hidden {
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        self.rect = rect;
+        true
+    }
+}
+
+fn paint(hwnd: HWND, bounds: Bounds, pixels: &[u8]) -> bool {
+    let (w, h) = (bounds.w, bounds.h);
+    if w <= 0 || h <= 0 || pixels.len() != w as usize * h as usize * 4 {
+        return false;
+    }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: 255,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    // SAFETY: a top-down 32-bit DIB has exactly width*height*4 bytes. Windows
+    // copies the surface before return. Deselect the bitmap before deleting it.
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        if dc.is_null() {
+            return false;
+        }
+        let mut bits = null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bitmap.is_null() {
+            DeleteDC(dc);
+            return false;
+        }
+        let old = SelectObject(dc, bitmap);
+        let ok = if !bits.is_null() && !old.is_null() {
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast(), pixels.len());
+            UpdateLayeredWindow(
+                hwnd,
+                null_mut(),
+                null(),
+                &SIZE { cx: w, cy: h },
+                dc,
+                &POINT::default(),
+                0,
+                &blend,
+                ULW_ALPHA,
+            ) != 0
+        } else {
+            false
+        };
+        SelectObject(dc, old);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        ok
+    }
+}

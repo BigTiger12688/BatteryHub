@@ -1,5 +1,6 @@
 import { profileLabels } from "./profileLabels"
 import { personalizationLabels } from "./personalizationLabels"
+import { displayStrings } from "./displayStrings"
 import { assistLabels } from "./assistLabels"
 import { helpLabels } from "./helpLabels"
 import { runtimeLabels, localizeRuntime } from "./runtimeLabels"
@@ -10,6 +11,7 @@ import { call } from "./model"
 const labels: Record<string, string> = {
   ...helpLabels,
   ...personalizationLabels,
+  ...displayStrings,
   "主题配色": "Colour themes",
   "浅色和深色各记住一套配色。USB 抓包始终使用黑绿配色。": "Light and dark modes each remember a theme. USB capture stays black and green.",
   "完整枚举": "Full enumerations",
