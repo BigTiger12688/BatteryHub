@@ -634,6 +634,7 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
       setVerified(undefined)
       let id = binding
       let enabled = current?.enabled
+      let original = current?.profile
       if (!id || dirty) {
         const rows = await api<RecordRow[]>("save", { id, original: current?.profile, profile: reviewed ?? profile() })
         const row = id ? rows.find((r) => r.id === id) : rows.at(-1)
@@ -641,16 +642,18 @@ function Wizard({ demo = false, importFirst = false, onCancelImport, onRuleSaved
         if (!row) throw Error(t("找不到该设备，请刷新列表"))
         id = row.id
         enabled = row.enabled
+        original = row.profile
         setBinding(id)
         setDirty(false)
       }
-      if (request === "test") setVerified(await api<Reading>("read", { id, confirm: true, ...consent }))
+      if (request === "test") setVerified(await api<Reading>("read", { id, original, confirm: true, ...consent }))
       else setNote(enabled ? t("已启用") : t("已保存为停用状态。测试成功后即可启用。"))
       return
     }
     if (!current) return
     const rows = await api<RecordRow[]>(request === "remove" ? "delete" : "toggle", {
       id: current.id,
+      original: current.profile,
       confirm: true,
       enabled: request === "enable",
       ...consent,

@@ -795,11 +795,20 @@ impl Record {
     }
     fn current(&self) -> bool {
         let (vid, pid) = self.profile.ids();
-        !super::ignored(vid, pid) && with_state(|s| Ok(s.records.contains(self))).unwrap_or(false)
+        !super::ignored(vid, pid) && with_state(|s| Ok(s.can_read(self))).unwrap_or(false)
     }
 }
 
 impl State {
+    fn can_read(&self, record: &Record) -> bool {
+        self.records.contains(record)
+            && (record.enabled
+                || !self
+                    .records
+                    .iter()
+                    .any(|other| other.enabled && other.profile.ids() == record.profile.ids()))
+    }
+
     fn due_records(
         &mut self,
         started: Instant,
@@ -876,8 +885,13 @@ impl State {
     }
 
     fn verify_read(&mut self, record: &Record, d: &Device) -> Result<()> {
+        if !self.can_read(record) {
+            return Err("操作期间配置已变更，请重新测试".into());
+        }
+        // An invalid response to this owner's trial revokes its approval.
+        // A superseded owner must never revoke a newer owner's approval.
         self.verified.remove(&record.id);
-        if !self.records.contains(record) || d.key != format!("custom:{}", record.id) {
+        if d.key != format!("custom:{}", record.id) {
             return Err("操作期间配置已变更，请重新测试".into());
         }
         require_reading(d)?;
@@ -889,6 +903,24 @@ impl State {
         Ok(())
     }
 
+    fn forget_runtime(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.cache.remove(id);
+        self.verified.remove(id);
+    }
+
+    // A newly installed library can supply a binding for an old personal
+    // profile. Neither a prior trial nor its open handle belongs to that binding.
+    fn rebind(&mut self, records: Vec<Record>) {
+        for record in &records {
+            if !self.records.contains(record) {
+                self.forget_runtime(&record.id);
+                self.pending.remove(&record.profile.ids());
+            }
+        }
+        self.records = records;
+    }
+
     fn apply(
         &mut self,
         action: &str,
@@ -896,24 +928,35 @@ impl State {
         write: impl FnOnce(&[Record]) -> Result<()>,
     ) -> Result<Value> {
         let next = self.replace(action, data)?;
-        if action == "save" && next == self.records {
+        if next == self.records {
             return Ok(json!(self.records));
         }
         // A failed disk write must leave the previous binding and read intact.
         write(&next)?;
         self.pending.clear();
         if let Some(id) = data["id"].as_str() {
-            self.sessions.remove(id);
-            self.cache.remove(id);
-            self.verified.remove(id);
+            self.forget_runtime(id);
         }
         self.records = next;
         Ok(json!(self.records))
     }
 
+    fn checked_record(&self, id: &str, data: &Value) -> Result<&Record> {
+        let record = self.lookup(id)?;
+        if let Some(original) = data.get("original")
+            && *original != json!(record.profile)
+        {
+            return Err("候选结果已变化，请重新核对。".into());
+        }
+        Ok(record)
+    }
+
     fn replace(&self, action: &str, data: &Value) -> Result<Vec<Record>> {
-        let mut records = self.records.clone();
         let id = data["id"].as_str().unwrap_or("");
+        if !id.is_empty() {
+            self.checked_record(id, data)?;
+        }
+        let mut records = self.records.clone();
         if action == "save" {
             let profile = parse_profile(data)?;
             if records.iter().any(|r| r.id != id && r.profile == profile) {
@@ -930,12 +973,6 @@ impl State {
                     .iter_mut()
                     .find(|r| r.id == id)
                     .ok_or("该设备已删除")?;
-                if data
-                    .get("original")
-                    .is_some_and(|p| *p != json!(slot.profile))
-                {
-                    return Err("候选结果已变化，请重新核对。".into());
-                }
                 // An identical re-import is not an edit. Keep its live reading,
                 // session and approval. Changed bindings must be verified again.
                 if slot.profile != profile {
@@ -1622,8 +1659,13 @@ pub fn poll_changes(
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
-    let due = with_state(|s| Ok(s.due_records(started, plan, force.clone(), super::ignored)))
-        .unwrap_or_default();
+    let (revision, due) = with_state(|s| {
+        Ok((
+            native::revision(),
+            s.due_records(started, plan, force.clone(), super::ignored),
+        ))
+    })
+    .unwrap_or_default();
     let official = catalog::enabled();
     if !due.is_empty() || !official.is_empty() {
         let deadline = Instant::now() + Duration::from_millis(1750);
@@ -1638,6 +1680,9 @@ pub fn poll_changes(
             super::discovery::api,
             move |api| {
                 let stamp = super::discovery::ReadStamp::capture();
+                if revision != native::revision() {
+                    return Ok(());
+                }
                 // The 1.75s batch must still fit a complete 1.4s query plan
                 // plus handle setup. Passive reads share this worker too.
                 super::traffic::inventory(deadline, Duration::from_millis(1500));
@@ -1648,6 +1693,7 @@ pub fn poll_changes(
                     &worker_plan,
                     force,
                     &known_for_worker,
+                    revision,
                 );
                 for job in work_order(&due, library) {
                     if !stamp.current() || Instant::now() >= deadline {
@@ -1662,6 +1708,7 @@ pub fn poll_changes(
                                 deadline,
                                 &known_for_worker,
                                 stamp,
+                                revision,
                             );
                             continue;
                         }
@@ -1684,6 +1731,12 @@ pub fn poll_changes(
                         deadline,
                     );
                     with_state(|s| {
+                        // A changed rule owns its own next attempt. A delayed
+                        // completion must not recreate its cleared deadline.
+                        if revision != native::revision() {
+                            s.sessions.remove(&r.id);
+                            return Ok(());
+                        }
                         let (result, denied) = stamp
                             .reconcile(super::discovery::ReadStamp::capture(), (result, denied));
                         s.record_poll(r, started, result, denied);
@@ -1772,17 +1825,15 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
                 return Err("请先确认设备及读取协议".into());
             }
             let id = data["id"].as_str().ok_or("请先保存设备")?.to_owned();
-            let record = with_state(|s| {
-                let r = s.lookup(&id)?;
-                if s.records.iter().any(|other| {
-                    other.id != id && other.enabled && other.profile.ids() == r.profile.ids()
-                }) {
+            let (record, revision, hotplug) = with_state(|s| {
+                let r = s.checked_record(&id, &data)?;
+                if !s.can_read(r) {
                     return Err("该设备已由其他配置读取，请先停用冲突的配置".into());
                 }
                 r.profile.require_query_consent(&data)?;
                 let r = r.clone();
                 s.verified.remove(&id);
-                Ok(r)
+                Ok((r, native::revision(), super::hotplug_revision()))
             })?;
             let current = record.clone();
             let deadline = Instant::now() + Duration::from_millis(1650);
@@ -1796,19 +1847,32 @@ pub fn command(action: &str, data: Value) -> Result<Value> {
                     .transpose()?;
                 read_one(api, &current, deadline, false)
             })?;
-            with_state(|s| s.verify_read(&record, &d))?;
+            with_state(|s| {
+                let (vid, pid) = record.profile.ids();
+                if revision != native::revision()
+                    || hotplug != super::hotplug_revision()
+                    || super::ignored(vid, pid)
+                {
+                    return Err("操作期间配置已变更，请重新测试".into());
+                }
+                s.verify_read(&record, &d)
+            })?;
             Ok(json!(d))
         }
-        "save" | "personalize" | "delete" | "toggle" => {
-            let result = with_state(|s| {
-                let value = s.apply(action, &data, persist)?;
+        "save" | "personalize" | "delete" | "toggle" => with_state(|s| {
+            let mut changed = false;
+            let value = s.apply(action, &data, |records| {
+                persist(records)?;
+                changed = true;
+                Ok(())
+            })?;
+            if changed {
                 publish_overrides(&s.records);
                 catalog::reconcile(&s.records);
-                Ok(value)
-            })?;
-            super::notify_change();
-            Ok(result)
-        }
+                super::notify_change();
+            }
+            Ok(value)
+        }),
         _ => Err("未知的设备操作".into()),
     }
 }

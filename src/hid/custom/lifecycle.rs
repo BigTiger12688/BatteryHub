@@ -2,6 +2,98 @@
 use super::*;
 use crate::monitor::{Feed, Monitor};
 
+fn example_record(id: &str, enabled: bool) -> Record {
+    Record {
+        id: id.into(),
+        enabled,
+        profile: parse_profile(&json!({
+            "json":include_str!("../../../docs/custom-device.example.json")
+        }))
+        .unwrap(),
+    }
+}
+
+#[test]
+fn unchanged_personal_settings_keep_approval_and_poll_deadline() {
+    let record = example_record("fe06", true);
+    let mut state = State::default();
+    state.records.push(record.clone());
+    let d = record.profile.decode(&record.id, &[1, 170, 59, 0]).unwrap();
+    state.verify_read(&record, &d).unwrap();
+    let at = state.cache[&record.id].0;
+    let p = &record.profile;
+    let data = json!({"id":record.id, "original":p, "name":p.name, "icon":p.icon,
+        "intervalSec":p.interval_sec,"parts":[]});
+    state
+        .apply("personalize", &data, |_| panic!("no changes"))
+        .unwrap();
+    assert_eq!(state.cache[&record.id].0, at);
+    assert!(state.verified.contains(&record.id));
+    let mut stale = json!({"id":record.id,"original":p,"confirm":true,"enabled":false});
+    stale["original"]["name"] = json!("previous name");
+    assert!(state.checked_record(&record.id, &data).is_ok());
+    assert!(state.checked_record(&record.id, &stale).is_err());
+    for action in ["delete", "toggle"] {
+        assert!(
+            state
+                .apply(action, &stale, |_| panic!("stale action"))
+                .is_err()
+        );
+    }
+    assert_eq!(state.records, [record]);
+}
+
+#[test]
+fn foreground_trial_cannot_displace_a_new_owner_or_revoke_a_newer_approval() {
+    let mut state = State::default();
+    let old = example_record("fe07", false);
+    let reading = old.profile.decode(&old.id, &[1, 170, 49, 0]).unwrap();
+    state.records.push(old.clone());
+    assert!(state.can_read(&old));
+    state.records.push(example_record("fe08", true));
+    assert!(!state.can_read(&old));
+    assert!(state.verify_read(&old, &reading).is_err());
+    assert!(state.verified.is_empty());
+    state.records.pop();
+    let mut current = old.clone();
+    current.profile.name = "updated".into();
+    state.records[0] = current.clone();
+    let fresh = current
+        .profile
+        .decode(&current.id, &[1, 170, 50, 0])
+        .unwrap();
+    state.verify_read(&current, &fresh).unwrap();
+    assert!(state.verify_read(&old, &reading).is_err());
+    assert!(state.verified.contains(&current.id));
+}
+
+#[test]
+fn library_rebinding_invalidates_only_the_changed_personal_trial() {
+    let mut state = State::default();
+    for id in ["fe09", "fe0a"] {
+        let mut record = example_record(id, true);
+        if id == "fe0a" {
+            let Source::Feature(layout) = &mut record.profile.source else {
+                unreachable!()
+            };
+            layout.pid += 1;
+        }
+        let d = record.profile.decode(id, &[1, 170, 77, 0]).unwrap();
+        state.records.push(record.clone());
+        state.verify_read(&record, &d).unwrap();
+    }
+    let mut next = state.records.clone();
+    let Source::Feature(layout) = &mut next[0].profile.source else {
+        unreachable!()
+    };
+    layout.library_rule = Some("1234:ABCD".into());
+    state.rebind(next);
+    assert!(!state.verified.contains("fe09"));
+    assert!(!state.cache.contains_key("fe09"));
+    assert!(state.verified.contains("fe0a"));
+    assert_eq!(state.cache["fe0a"].1.percent, 77);
+}
+
 #[test]
 fn edited_rule_rejects_in_flight_reads_and_keeps_other_schedules() {
     let profile =

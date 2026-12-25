@@ -674,7 +674,13 @@ async fn profiles(app: AppHandle, action: String, data: Value) -> Result<Value, 
             let main = app.get_webview_window("main").ok_or("BatteryHub")?;
             return profile_export::save(main.hwnd().map_err(|e| e.to_string())?.0, data);
         }
+        let revision = batteryhub::hid::custom::native::revision();
         let result = batteryhub::hid::custom::command(&action, data)?;
+        if revision == batteryhub::hid::custom::native::revision() && action != "read" {
+            // No change to polling ownership or definitions. Do not force an
+            // extra inventory or restart the deadlines of unrelated devices.
+            return Ok(result);
+        }
         if matches!(action.as_str(), "ruleRestore" | "ruleReset" | "ruleEdit") {
             for d in &mut state.guard().devices {
                 batteryhub::hid::custom::native::apply(d);

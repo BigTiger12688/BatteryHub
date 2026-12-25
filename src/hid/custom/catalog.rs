@@ -414,15 +414,25 @@ impl Catalog {
             || self.cache.get(id).is_some_and(|(t, _)| *t > started)
     }
 
+    fn forget_runtime(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.cache.remove(id);
+        self.attempted.remove(id);
+    }
+
+    fn forget_before(&mut self, id: &str, changed: Instant) {
+        if !self.superseded(id, changed) {
+            self.forget_runtime(id);
+        }
+    }
+
     // Unplugging a known receiver is not deletion of its rule. Releasing
     // the timer lets the same path be read immediately on reattachment.
     fn detached(&mut self, rule: &Rule, started: Instant, known: bool) {
         if self.superseded(&rule.id, started) || self.rule(&rule.id) != Some(rule) {
             return;
         }
-        self.attempted.remove(&rule.id);
-        self.sessions.remove(&rule.id);
-        self.cache.remove(&rule.id);
+        self.forget_runtime(&rule.id);
         if known && self.active(rule) {
             self.cache.insert(
                 rule.id.clone(),
@@ -492,7 +502,7 @@ pub(crate) fn activate_library(prepared: Prepared) -> Result<usize> {
         locked(|lib| {
             let _commit = native::COMMIT.lock().map_err(|_| "设备库暂不可用")?;
             if state.records != records {
-                state.records = records;
+                state.rebind(records);
                 publish_overrides(&state.records);
             }
             models::activate(&details.models, &unbound_products(&state.records));
@@ -584,9 +594,12 @@ pub(super) fn list() -> Result<Value> {
 pub(super) fn toggle(data: &Value) -> Result<Value> {
     let id = data["id"].as_str().ok_or("请选择设备库规则")?;
     let enabled = data["enabled"].as_bool().ok_or("请指定要启用还是停用")?;
-    let list = locked(|lib| {
+    locked(|lib| {
         if lib.rule(id).is_none() {
             return Err("设备库规则不存在".into());
+        }
+        if enabled != lib.disabled.contains(id) {
+            return Ok(lib.list());
         }
         let mut disabled = lib.disabled.clone();
         if enabled {
@@ -601,13 +614,19 @@ pub(super) fn toggle(data: &Value) -> Result<Value> {
         atomic_write(PREFERENCES, &bytes)?;
         lib.disabled = disabled;
         native::invalidate();
-        lib.cache.remove(id);
-        lib.attempted.remove(id);
-        lib.sessions.remove(id);
+        lib.forget_runtime(id);
+        super::super::notify_change();
         Ok(lib.list())
-    })?;
-    super::super::notify_change();
-    Ok(list)
+    })
+}
+
+// Called after releasing COMMIT. A delete followed immediately by restore can
+// otherwise bypass select_active and keep the old reading for a full interval.
+pub(super) fn forget_before(id: &str, changed: Instant) {
+    let _ = locked(|lib| {
+        lib.forget_before(id, changed);
+        Ok(())
+    });
 }
 
 // Disabled rules remain excluded from experimental probing.
@@ -747,6 +766,7 @@ pub(super) fn due_rules<'a>(
     plan: &QueryPlan,
     force: crate::hid::Refresh,
     known_ids: &BTreeSet<String>,
+    revision: u64,
 ) -> Vec<(Option<Instant>, &'a Rule)> {
     if rules.is_empty() {
         return Vec::new();
@@ -757,6 +777,9 @@ pub(super) fn due_rules<'a>(
         .collect();
     locked(|lib| {
         let mut pending = Vec::new();
+        if revision != native::revision() {
+            return Ok(pending);
+        }
         for r in rules {
             let pair = r.profile.ids();
             if !present.contains(&(pair, r.release)) {
@@ -785,6 +808,7 @@ pub(super) fn poll_one(
     deadline: Instant,
     known_ids: &BTreeSet<String>,
     stamp: crate::hid::discovery::ReadStamp,
+    revision: u64,
 ) {
     if !stamp.current() || !available(rule) {
         return;
@@ -810,6 +834,10 @@ pub(super) fn poll_one(
     let seen = !standard && known_ids.contains(&rule.id);
     let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
     let _ = locked(|lib| {
+        if revision != native::revision() {
+            lib.sessions.remove(&rule.id);
+            return Ok(());
+        }
         let (result, denied) = stamp.reconcile(
             crate::hid::discovery::ReadStamp::capture(),
             (result, denied),
@@ -950,6 +978,30 @@ mod tests {
         assert!(!lib.attempted.contains_key(&r.id));
         lib.detached(&r, start + Duration::from_secs(8), false);
         assert!(lib.cache.is_empty());
+    }
+
+    #[test]
+    fn immediate_restore_drops_old_deadlines_but_keeps_a_newer_sample() {
+        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
+        let r = rules[0].clone();
+        let mut lib = Catalog {
+            rules,
+            details,
+            sessions: Default::default(),
+            disabled: Default::default(),
+            cache: Default::default(),
+            attempted: Default::default(),
+        };
+        let changed = Instant::now();
+        let reading = r.profile.decode(&r.id, &[1, 170, 63, 0]).unwrap();
+        lib.record_poll(&r, changed, Some(reading.clone()), false, false);
+        lib.forget_before(&r.id, changed);
+        assert!(lib.cache.is_empty() && lib.attempted.is_empty());
+        let later = changed + Duration::from_secs(1);
+        lib.record_poll(&r, later, Some(reading), false, false);
+        lib.forget_before(&r.id, changed);
+        assert_eq!(lib.attempted[&r.id], later);
+        assert_eq!(lib.cache[&r.id].1.percent, 63);
     }
 
     #[test]

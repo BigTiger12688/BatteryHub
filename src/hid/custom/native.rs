@@ -230,7 +230,7 @@ pub fn apply(d: &mut Device) {
 // JSON rows belong to the response. Retaining a second tree of dynamic
 // objects here costs more than the immutable index itself.
 static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub(in crate::hid) fn revision() -> u64 {
+pub fn revision() -> u64 {
     REV.load(std::sync::atomic::Ordering::Acquire)
 }
 pub(super) fn invalidate() {
@@ -563,11 +563,12 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             json!({"filename":format!("BatteryHub-{safe}.json"),"json":exported,"revision":version}),
         );
     }
-    {
+    let (availability_changed, changed) = {
         let mut changes = CHANGES.write().map_err(|e| e.to_string())?;
         let map = changes.as_mut().map_err(|e| e.clone())?;
         let mut next = map.clone();
         let mut patch = next.remove(id).unwrap_or_default();
+        let deleted = patch.deleted;
         match action {
             "ruleDelete" => patch.deleted = true,
             "ruleRestore" => patch.deleted = false,
@@ -584,6 +585,7 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             }
             _ => return Err("配置格式错误".into()),
         }
+        let availability_changed = patch.deleted != deleted;
         if patch != Patch::default() {
             next.insert(id.into(), patch);
         }
@@ -595,8 +597,14 @@ pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
             return Err("配置文件过大".into());
         }
         atomic_write(FILE, &buf)?;
+        let changed = Instant::now();
         *map = next;
         invalidate();
+        (availability_changed, changed)
+    };
+    drop(_commit);
+    if availability_changed && id.starts_with("official-") {
+        catalog::forget_before(id, changed);
     }
     super::super::events::invalidate();
     super::super::notify_change();

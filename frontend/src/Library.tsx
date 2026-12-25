@@ -253,7 +253,7 @@ export function DeviceLibrary({ demo, devices = [] }: { demo: boolean; devices?:
                       disabled={blocked}
                       onConfirm={() =>
                         void run("delete", async () => {
-                          const remaining = await profiles<Row[]>("delete", { id: r.id, confirm: true })
+                          const remaining = await profiles<Row[]>("delete", { id: r.id, original: r.profile, confirm: true })
                           setPersonal(remaining)
                           tell(t("已删除设备配置"))
                         })
