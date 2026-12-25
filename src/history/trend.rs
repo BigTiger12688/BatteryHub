@@ -416,8 +416,13 @@ impl Trend {
                 }
             }
         }
-        [r.week, r.month] =
-            days.map(|(n, s)| (s >= DAY as f64 && n >= 2.).then(|| n * DAY as f64 / s));
+        [r.week, r.month] = days.map(|(points, seconds)| {
+            if seconds >= DAY as f64 && points >= 2. {
+                Some(points * DAY as f64 / seconds)
+            } else {
+                None
+            }
+        });
         if self.changed || self.jump.is_some() {
             r.stage = "changed";
             return r;
