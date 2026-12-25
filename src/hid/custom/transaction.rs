@@ -1097,6 +1097,66 @@ mod tests {
         assert!(parse_profile(&json!({"profile":v})).is_err());
     }
 
+    // Synthetic packets only. The trial is not installed as a device-library rule.
+    #[test]
+    fn m220_trial_checks_the_mouse_query_and_both_echo_bytes() {
+        let raw = include_str!(
+            "../../../tests/fixtures/device-trials/BatteryHub-7-b1c23d6acfab92d0.json"
+        );
+        let checked = command("trialProfile", json!({"json":raw})).unwrap();
+        assert!(
+            checked["fingerprint"]
+                .as_str()
+                .unwrap()
+                .starts_with("b1c23d6acfab92d0")
+        );
+        let p = profile(raw);
+        assert_eq!(p.ids(), (0x17EF, 0x627F));
+        let caps = Capabilities {
+            input: (64, vec![4]),
+            output: (64, vec![4]),
+            feature: (0, vec![]),
+        };
+        let frame = |lo, hi, level, state| {
+            let mut bytes = vec![0; 64];
+            bytes[..10].copy_from_slice(&[4, lo, hi, 0x1A, 2, 0, 0, 0, level, state]);
+            bytes
+        };
+        let mut io = Mock {
+            incoming: VecDeque::from([
+                frame(2, 0, 99, 0), // wrong low byte
+                frame(1, 0, 72, 0),
+                frame(1, 0, 99, 0), // stale high byte
+                frame(1, 1, 74, 1),
+                frame(1, 2, 75, 2),
+            ]),
+            ..Default::default()
+        };
+        let read = |io: &mut Mock, caps: &Capabilities| {
+            p.run_plan(
+                "trial",
+                caps,
+                io,
+                Instant::now() + Duration::from_secs(1),
+                || true,
+            )
+        };
+        for (i, (percent, charging)) in [(72, false), (74, true), (75, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let d = read(&mut io, &caps).unwrap();
+            assert_eq!((d.percent, d.charging), (percent, charging));
+            assert_eq!(io.sends[i], frame(1, i as u8, 0, 0));
+        }
+        let wrong_id = Capabilities {
+            output: (64, vec![5]),
+            ..caps
+        };
+        assert!(read(&mut io, &wrong_id).is_err());
+        assert_eq!(io.sends.len(), 3);
+    }
+
     #[test]
     fn sequence_updates_checksum_wraps_and_rejects_stale_echoes() {
         let mut v = json!({"name":"Receiver","intervalSec":30,"kind":"other","source":{

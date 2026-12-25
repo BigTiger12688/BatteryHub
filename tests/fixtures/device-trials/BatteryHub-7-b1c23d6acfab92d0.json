@@ -1,0 +1,55 @@
+{
+  "intervalSec": 600,
+  "kind": "mouse",
+  "name": "Lenovo Legion M220 (Issue 7 trial)",
+  "source": {
+    "batteries": [
+      {
+        "encoding": "u8",
+        "inverted": false,
+        "mask": "FF",
+        "max": 100,
+        "min": 0,
+        "name": "Mouse",
+        "offset": 8,
+        "status": {
+          "mask": "FF",
+          "offset": 9,
+          "states": [
+            {
+              "label": "normal",
+              "raw": 0
+            },
+            {
+              "label": "charging",
+              "raw": 1
+            },
+            {
+              "label": "charging",
+              "raw": 2
+            }
+          ]
+        }
+      }
+    ],
+    "connection": "usb",
+    "length": 64,
+    "pid": "627F",
+    "prefix": "01 00 1A 00 00 00",
+    "prefixMask": "FF 00 FF 00 FF FF",
+    "query": {
+      "bytes": "04 01 00 1A 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+      "sequence": {
+        "echo": 2,
+        "offset": 2
+      },
+      "timeoutMs": 1000,
+      "type": "output"
+    },
+    "reportId": "04",
+    "type": "input",
+    "usage": "0092",
+    "usagePage": "FF1C",
+    "vid": "17EF"
+  }
+}
