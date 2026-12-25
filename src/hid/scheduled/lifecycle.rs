@@ -7,6 +7,53 @@ use crate::{
 };
 
 #[test]
+fn first_receiver_snapshots_rules_after_lazy_profile_loading() {
+    let revision = std::cell::Cell::new(0_u64);
+    let capture = || revision.get();
+    let first = Some((0x1234, 0xabcd));
+    let resolve = |pair| {
+        assert_eq!(Some(pair), first);
+        revision.set(1);
+        false
+    };
+    assert_eq!(ReceiverSchedule::batch_stamp(None, resolve, capture), 0);
+    let stamp = ReceiverSchedule::batch_stamp(first, resolve, capture);
+    assert_eq!(stamp, 1);
+    revision.set(2);
+    assert_ne!(stamp, capture());
+}
+
+#[test]
+fn foreground_deferral_does_not_spend_the_next_receiver_interval() {
+    let mut scheduler = ReceiverSchedule::default();
+    let plan = QueryPlan::default();
+    let boot = Instant::now();
+    let sec = Duration::from_secs(1);
+    let period = 3 * sec;
+    assert!(scheduler.due("first", boot, period, &plan, false));
+    assert!(scheduler.due("second", boot + sec, period, &plan, false));
+    // A slow sibling plus a foreground deferral holds the send until t=4.
+    let sent = boot + 4 * sec;
+    scheduler.dispatched("second", sent);
+    assert!(scheduler.due("first", sent, period, &plan, false));
+    for ms in [0, 200, 1000, 2999] {
+        let now = sent + Duration::from_millis(ms);
+        assert!(!scheduler.due("second", now, period, &plan, false));
+        assert!(!ReceiverSchedule::wake_due(
+            true,
+            true,
+            scheduler.attempts.get("second"),
+            now
+        ));
+    }
+    assert_eq!(
+        scheduler.next_due_after(sent, boot + 30 * sec, &plan),
+        sent + period
+    );
+    assert!(scheduler.due("second", sent + period, period, &plan, false));
+}
+
+#[test]
 fn a_day_of_shared_timer_ticks_keeps_independent_query_counts() {
     let boot = Instant::now();
     let mut scheduler = ReceiverSchedule::default();

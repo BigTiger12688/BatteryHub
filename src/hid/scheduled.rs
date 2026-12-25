@@ -172,6 +172,20 @@ impl Receiver {
     }
 }
 impl ReceiverSchedule {
+    // The first ownership lookup loads personal profiles and may advance
+    // the rules revision, even in a one-shot CLI scan. Do this before taking
+    // the batch stamp, without loading the store for an empty inventory.
+    fn batch_stamp<T>(
+        first: Option<(u16, u16)>,
+        resolve: impl FnOnce((u16, u16)) -> bool,
+        capture: impl FnOnce() -> T,
+    ) -> T {
+        if let Some(pair) = first {
+            resolve(pair);
+        }
+        capture()
+    }
+
     // A discarded inventory (including uncached enumeration on systems without
     // a HID watcher) invalidates handles, not the previous poll deadline.
     // Hotplug, manual refresh and configuration changes already supply force.
@@ -245,6 +259,14 @@ impl ReceiverSchedule {
         self.attempts.insert(key.into(), (now, base));
         true
     }
+    // Admission also throttles failed opens. For an actual exchange, count
+    // from dispatch instead: opening a handle or yielding to foreground input
+    // can consume the entire interval before we send a single byte.
+    fn dispatched(&mut self, key: &str, at: Instant) {
+        if let Some((last, _)) = self.attempts.get_mut(key) {
+            *last = at;
+        }
+    }
     fn interrupted(&mut self, key: String) -> Device {
         // A busy interface is not proof of disconnection. Keep the deadline
         // so a sharing violation cannot spin up a tight retry loop.
@@ -265,11 +287,12 @@ impl ReceiverSchedule {
         self.poll_changes(plan, force.into())
     }
     pub fn poll_changes(&mut self, plan: &QueryPlan, refresh: super::Refresh) -> Vec<Device> {
-        let start = Instant::now();
+        let hardware = super::discovery::hotplug_revision();
         let mut present = BTreeSet::new();
         let Ok(api) = super::discovery::api() else {
             return self.unavailable();
         };
+        let inventory = super::discovery::generation();
         self.links
             .retain(|_, link| link.current() && std::ptr::eq(link.api.as_ptr(), &*api));
         let mut out = vec![];
@@ -291,12 +314,23 @@ impl ReceiverSchedule {
                     .push(info);
             }
         }
+        // Preserve the original inventory through lazy profile loading. A
+        // second receiver cannot adopt a newer generation on the old list.
+        let stamp = Self::batch_stamp(
+            attached.keys().next().copied(),
+            super::custom::replaced,
+            super::discovery::ReadStamp::capture,
+        );
+        if hardware != super::discovery::hotplug_revision()
+            || inventory != super::discovery::generation()
+        {
+            return self.unavailable();
+        }
         for ((vid, pid), (input, receivers)) in attached {
             if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
             let force = refresh.includes(input.product);
-            let stamp = super::discovery::ReadStamp::capture();
             let custom = if receivers.len() == 1 {
                 super::custom::override_for(input)
             } else {
@@ -323,6 +357,9 @@ impl ReceiverSchedule {
                 .and_then(|rule| rule.request())
                 .unwrap_or(&template.request);
             for info in receivers {
+                if !stamp.current() {
+                    return self.unavailable();
+                }
                 let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
                 present.insert(key.clone());
                 let policy = custom
@@ -335,6 +372,9 @@ impl ReceiverSchedule {
                 // power policy. Fixed and Normal always respect the chosen period.
                 let adaptive = limit.is_some();
                 let mut hinted = false;
+                // A previous receiver may have spent its full timeout waiting.
+                // Admit each sibling against the clock when we reach it.
+                let start = Instant::now();
                 if let Some(link) = self.links.get_mut(&key) {
                     hinted =
                         Self::wake_due(link.current(), link.wake, self.attempts.get(&key), start);
@@ -428,6 +468,7 @@ impl ReceiverSchedule {
                 }
                 receiver.wake = false;
                 crate::energy::observe(&key, crate::energy::Event::Query);
+                self.dispatched(&key, Instant::now());
                 let reply = query(&receiver.device, request, timeout, |r| match &custom {
                     Some(rule) => rule.decode(r, &key).map(|mut d| {
                         input.detail(r, &mut d);
@@ -463,6 +504,10 @@ impl ReceiverSchedule {
                     crate::energy::observe(&key, crate::energy::Event::Failed);
                 }
             }
+        }
+        if !stamp.current() {
+            // A partial list is not evidence that the missing devices detached.
+            return self.unavailable();
         }
         self.attempts.retain(|k, _| present.contains(k));
         self.links.retain(|k, _| present.contains(k));
