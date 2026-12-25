@@ -744,7 +744,7 @@ impl Profile {
         (at, device): &(Instant, Device),
         started: Instant,
         plan: &QueryPlan,
-    ) -> Option<Device> {
+    ) -> Device {
         // A placeholder carries no battery data. Keep it until the next
         // actual attempt, including when another rule exhausts the worker budget.
         if device.connected
@@ -753,14 +753,20 @@ impl Profile {
         {
             // An expired success here means the worker ran out of time
             // before reaching this rule. Real failures replace the entry.
-            return Some(Device::deferred(format!("custom:{id}")));
+            return Device::deferred(format!("custom:{id}"));
         }
         let mut row = device.clone();
         row.replayed |= *at != started;
         if row.replayed && !row.connected {
             row.name.clear();
         }
-        Some(row)
+        row
+    }
+
+    // The monitor may have restored the device before the first successful
+    // inventory. A busy worker has no evidence of a link transition yet.
+    fn pending_row(&self, id: &str, known: &BTreeSet<String>) -> Option<Device> {
+        known.contains(id).then(|| self.deferred_row(id, true))
     }
 }
 
@@ -1579,6 +1585,11 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
         due.sort_by_key(|v| v.0);
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
+        let known_for_worker = if official.is_empty() {
+            BTreeSet::new()
+        } else {
+            known.clone()
+        };
         let _ = run_bounded(
             Duration::from_millis(1800),
             super::discovery::api,
@@ -1616,7 +1627,7 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                         deadline,
                         &worker_plan,
                         force,
-                        &known,
+                        &known_for_worker,
                     );
                 }
                 Ok(())
@@ -1629,18 +1640,19 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
             .filter(|r| r.enabled && r.profile.layout().shared_input().is_none())
             .map(|r| {
                 let (vid, pid) = r.profile.ids();
-                if !super::ignored(vid, pid)
-                    && let Some(entry) = s.cache.get(&r.id)
-                    && let Some(row) = r.profile.cached_row(&r.id, entry, started, plan)
-                {
-                    return row;
+                if !super::ignored(vid, pid) {
+                    if let Some(entry) = s.cache.get(&r.id) {
+                        return r.profile.cached_row(&r.id, entry, started, plan);
+                    } else if let Some(row) = r.profile.pending_row(&r.id, &known) {
+                        return row;
+                    }
                 }
                 r.offline()
             })
             .collect())
     })
     .unwrap_or_default();
-    rows.extend(catalog::visible(started, plan));
+    rows.extend(catalog::visible(started, plan, &known));
     rows
 }
 
@@ -1820,6 +1832,32 @@ mod tests {
     }
 
     #[test]
+    fn missing_first_inventory_keeps_only_previously_known_devices() {
+        use crate::monitor::{Feed, Monitor};
+        for id in ["official-existing", "personal"] {
+            let p = sample();
+            let known = BTreeSet::from([id.to_owned()]);
+            assert!(p.pending_row("unseen", &known).is_none());
+            let mut m = Monitor::default();
+            let mut live = p.offline_row(id);
+            live.connected = true;
+            live.percent = 65;
+            m.receive(Feed::Custom, vec![live.clone()], 100);
+            for t in [103, 110, 500] {
+                let fallback = p.pending_row(id, &known).unwrap();
+                assert!(m.receive(Feed::Custom, vec![fallback], t).is_empty());
+                assert!(m.devices[0].connected && !m.devices[0].live());
+                assert_eq!(m.devices[0].cached_at, Some(100));
+                assert!(!m.needs_confirmation(Feed::Custom));
+            }
+            m.receive(Feed::Custom, vec![live], 501);
+            assert_eq!(m.minimum(), Some(65));
+            m.receive(Feed::Custom, vec![], 502);
+            assert!(m.devices.is_empty());
+        }
+    }
+
+    #[test]
     fn missed_batch_budget_neither_disconnects_nor_renews_a_receivers_sample() {
         use crate::monitor::{Feed, Monitor};
         let profile = sample();
@@ -1834,14 +1872,12 @@ mod tests {
         let at = Instant::now();
         let entry = (at, row);
         for gap in [3600, 7200] {
-            let marker = profile
-                .cached_row(
-                    "overdue",
-                    &entry,
-                    at + Duration::from_secs(gap),
-                    &QueryPlan::default(),
-                )
-                .unwrap();
+            let marker = profile.cached_row(
+                "overdue",
+                &entry,
+                at + Duration::from_secs(gap),
+                &QueryPlan::default(),
+            );
             assert!(marker.poll_deferred && marker.replayed);
             assert!(
                 m.receive(Feed::Custom, vec![marker], 100 + gap as i64)
@@ -1873,7 +1909,6 @@ mod tests {
             record
                 .profile
                 .cached_row(&record.id, &state.cache[&record.id], time, &plan)
-                .unwrap()
         };
         state.record_poll(&record, at, None, true);
         let cold = row(&state, at);

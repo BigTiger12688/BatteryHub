@@ -716,7 +716,7 @@ pub(super) fn poll(
     }
 }
 
-pub(super) fn visible(started: Instant, plan: &QueryPlan) -> Vec<Device> {
+pub(super) fn visible(started: Instant, plan: &QueryPlan, known: &BTreeSet<String>) -> Vec<Device> {
     let Ok(owned) = personal() else {
         return Vec::new();
     };
@@ -726,7 +726,11 @@ pub(super) fn visible(started: Instant, plan: &QueryPlan) -> Vec<Device> {
             .iter()
             .filter_map(|r| {
                 let pair = r.profile.ids();
-                let entry = lib.cache.get(&r.id)?;
+                let entry = lib.cache.get(&r.id);
+                if entry.is_none() && (!known.contains(&r.id) || lib.attempted.contains_key(&r.id))
+                {
+                    return None;
+                }
                 if lib.disabled.contains(&r.id)
                     || super::native::deleted(&r.id)
                     || owned.contains(&pair)
@@ -734,7 +738,10 @@ pub(super) fn visible(started: Instant, plan: &QueryPlan) -> Vec<Device> {
                 {
                     return None;
                 }
-                r.profile.cached_row(&r.id, entry, started, plan)
+                match entry {
+                    Some(entry) => Some(r.profile.cached_row(&r.id, entry, started, plan)),
+                    None => r.profile.pending_row(&r.id, known),
+                }
             })
             .collect())
     })
@@ -872,7 +879,6 @@ mod tests {
         let row = |lib: &Catalog, time| {
             rule.profile
                 .cached_row(&rule.id, &lib.cache[&rule.id], time, &plan)
-                .unwrap()
         };
         let mut restored = row(&lib, at);
         assert!(!restored.connected && !restored.replayed && !restored.name.is_empty());
