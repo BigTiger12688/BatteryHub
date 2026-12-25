@@ -118,6 +118,14 @@ If you opt in and can compare an independent reading, eligible requests get a pi
 - 通过 Rust 收录校验后，机器人从 main 新建 `device-review/issue-N` 和草稿 PR，仅修改设备库元数据及一条规则。原始报告、用户输入及日志不会写进设备库。相同证据重跑复用原草稿，冲突时保留维护者修改。用户修改或撤回证据后重新检查 Issue 状态，失效草稿标为 `status:needs-review`，合并前务必回看原帖。草稿需人工审阅、转为可审核并检查 CI。关闭未合并的草稿返回复核，合并进入等待发布。不会自动关闭申请、批准 PR、合并、签名或发布。
 - The bot replays allowlisted templates and offers a pinned profile to consenting testers with a reference source. Review a new SONiX keyboard PID before applying `approve-trial`. Use `trial:hold` to pause processing. Check the latest evidence on the issue before marking any draft ready. Review the full library diff and CI yourself. Releasing the library remains a separate manual operation.
 
+### 设备工具缓存和草稿检查
+
+- Windows 工具和配套设备库使用相同的源码指纹。改动前端、桌面窗口、托盘或普通文档可复用缓存。Rust 库、依赖、内嵌配置或设备规则改变时重新构建。主分支先运行设备测试并保存工具，再打包应用。
+- 申请和评论仅读取缓存。缺失时先等主分支构建，必要时自动触发一次不带申请编号的主分支离线测试。缓存不可用或等待超时会在当前任务中编译。手动运行时留空也能预热，不发帖。
+- 新草稿仅改动 `device-library/metadata.json` 和 `device-library/rules/issue-*.json`。机器人在创建前将离线回放、反馈校验、设备库校验以及实际提交与预期文件完全一致的结果写到该提交的 `BatteryHub / device evidence` 状态。证据失效时重新标记。请核实实机结果后再点击 **Ready for review**，等待完整 Windows CI 通过再合并。
+- 新建的纯候选数据 PR 不启动常规的首次代码构建。人工直接提交的非草稿纯数据 PR 由只读任务使用目标分支的校验器检查 JSON。代码改动仍走常规流程。后续推送、重开和转为正式审核均按普通非草稿 PR 检查。其他由机器人触发的工作流仍可能需要 GitHub 授权。
+- Drafts receive a commit-specific evidence check before creation. Verify physical results and mark the draft ready to run full CI. The data-only validator uses trusted base code and reads only JSON blobs. Running Device support requests without an issue number warms the main cache without posting.
+
 ### 人工处理
 
 - 初审只更新机器人原有的一条评论。相同账号、标题、正文和明确硬件信息完全一致的较早开放申请会触发 `status:duplicate-review`。核对后使用 GitHub 的重复关闭功能指向原帖。单凭硬件编号不会关闭申请。

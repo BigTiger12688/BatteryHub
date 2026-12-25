@@ -151,13 +151,14 @@ test("git publication is append only, pinned and idempotent, draft uses exactly 
   const absent=()=>{throw Object.assign(Error("Missing"),{status:404})}
   const git={
     getRef:({ref})=>{const sha=heads[ref.slice(6)];return sha?ok({object:{sha}}):absent()},
-    getCommit:()=>ok({tree:{sha:main}}),
+    getCommit:({commit_sha})=>ok({tree:{sha:commit_sha},parents:[{sha:main}]}),
     createTree:({tree})=>{trees.push(tree);return ok({sha:String(trees.length).repeat(40)})},
     createCommit:({tree})=>ok({sha:tree}),
     createRef:({ref,sha})=>{assert.ok(!heads[ref.slice(11)]);heads[ref.slice(11)]=sha},
     updateRef:({ref,sha,force})=>{assert.equal(force,false);heads[ref.slice(6)]=sha}
   }
-  const repos={getContent:({ref,path})=>{
+  const statuses=[]
+  const repos={getCombinedStatusForRef:async()=>ok({statuses}),createCommitStatus:async args=>statuses.push(args),getContent:({ref,path})=>{
     const row=trees[Number(ref[0])-1]?.find(x=>x.path===path)
     if(!row) return absent()
     return ok({type:"file",encoding:"base64",content:Buffer.from(row.content).toString("base64")})
@@ -178,13 +179,23 @@ test("git publication is append only, pinned and idempotent, draft uses exactly 
   assert.equal(await store.draft(123,trial,"digest"),43)
   assert.equal(await store.draft(123,trial,"digest"),43)
   assert.equal(await store.draft(123,trial,"stale"),null)
+  pr[0].head={sha:heads["device-review/issue-123"]}
   await store.flagStale(123)
   assert.equal(flagged[0].issue_number,43)
   assert.equal(pr.length,1)
+  assert.deepEqual(statuses.map(s=>[s.sha,s.state,s.context]),[
+    [heads["device-review/issue-123"],"success","BatteryHub / device evidence"],
+    [heads["device-review/issue-123"],"failure","BatteryHub / device evidence"]])
+
   assert.equal(pr[0].draft,true)
   assert.equal(trees.length,2)
   assert.deepEqual(trees[1].map(f=>f.path),["device-library/metadata.json","device-library/rules/issue-123-374a-a337-0800.json"])
   assert.equal(heads.main,main)
+  pr.pop()
+  heads["device-review/issue-123"]="f".repeat(40)
+  assert.equal(await store.draft(123,trial,"digest"),null)
+  assert.equal(statuses.length,2)
+  assert.equal(pr.length,0)
 })
 test("owner trials accept matching volunteers without reposting on unrelated activity",async()=>{
   const f=fixture()

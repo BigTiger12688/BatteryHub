@@ -1,0 +1,51 @@
+name: Validate proposed library data
+on:
+  pull_request_target:
+    types: [opened]
+    paths:
+      - 'device-library/metadata.json'
+      - 'device-library/rules/issue-*.json'
+
+# Run only base code with a read-only token. Never execute the PR branch.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  validate:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Select data-only changes
+        id: data
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const mod = await import(require("node:url").pathToFileURL(process.cwd()+"/scripts/device-data.mjs").href)
+            return (await mod.changes(github,context)).length>0
+      - if: steps.data.outputs.result == 'true'
+        id: tools
+        run: node scripts/device-cache.mjs
+      - if: steps.tools.outputs.key != ''
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.key }}
+          path: |
+            target/debug/examples/device_request.exe
+            target/debug/examples/device_trial.exe
+            target/debug/device-library
+      - if: steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+        run: cargo build --locked --example device_trial
+      - name: Validate JSON with the trusted base validator
+        if: steps.data.outputs.result == 'true'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const mod = await import(require("node:url").pathToFileURL(process.cwd()+"/scripts/device-data.mjs").href)
+            await mod.validate(github,context)

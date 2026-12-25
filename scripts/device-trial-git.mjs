@@ -14,11 +14,14 @@ export function trialStore(github,{owner,repo},base) {
     if (file.encoding!=="base64" || file.type!=="file") throw Error("Invalid trial file")
     return Buffer.from(file.content,"base64").toString("utf8")
   }
-  async function commit(branch,parent,files,message,create) {
+  async function treeFor(parent,files) {
     const base_tree=parent && (await git.getCommit({...repoArgs,commit_sha:parent})).data.tree.sha
     const tree=Object.entries(files).map(([path,content])=>({path,content,mode:"100644",type:"blob"}))
-    const created=await git.createTree({...repoArgs,base_tree,tree})
-    const {data:{sha}}=await git.createCommit({...repoArgs,message,tree:created.data.sha,parents:parent?[parent]:[]})
+    return (await git.createTree({...repoArgs,base_tree,tree})).data.sha
+  }
+  async function commit(branch,parent,files,message,create,tree) {
+    tree??=await treeFor(parent,files)
+    const {data:{sha}}=await git.createCommit({...repoArgs,message,tree,parents:parent?[parent]:[]})
     if (create) await git.createRef({...repoArgs,ref:"refs/heads/"+branch,sha})
     else await git.updateRef({...repoArgs,ref:"heads/"+branch,sha,force:false})
     return sha
@@ -30,6 +33,16 @@ export function trialStore(github,{owner,repo},base) {
       if (pr?.state!=="open" || pr.user.login!=="github-actions[bot]" ||
           !pr.body?.startsWith("<!-- batteryhub-evidence ") || pr.labels.some(l=>l.name==="status:needs-review")) return
       await github.rest.issues.addLabels({...repoArgs,issue_number:pr.number,labels:["status:needs-review"]})
+      // A change of evidence does not change the Git commit. Invalidate our
+      // previous result explicitly, but never post to a branch moved by a human.
+      if (pr.head?.sha && pr.head.sha===await head("device-review/issue-"+number)) {
+        const {data}=await repos.getCombinedStatusForRef({...repoArgs,ref:pr.head.sha})
+        if (data.statuses.some(s=>s.context==="BatteryHub / device evidence" && s.state==="success" &&
+            s.target_url==="https://github.com/"+owner+"/"+repo+"/issues/"+number))
+          await repos.createCommitStatus({...repoArgs,sha:pr.head.sha,state:"failure",context:"BatteryHub / device evidence",
+            description:"Trial evidence changed. Review the issue again before merging.",
+            target_url:"https://github.com/"+owner+"/"+repo+"/issues/"+number})
+      }
     },
     async current() { return await head("main")===base },
     async publish(number,trial,previous) {
@@ -58,30 +71,30 @@ export function trialStore(github,{owner,repo},base) {
       const tag="<!-- batteryhub-evidence "+evidence+" -->"
       const prior=await findDraft(branch)
       if (prior) {
-        if(prior.user.login!=="github-actions[bot]" || !prior.body?.startsWith(tag) || prior.state!=="open")
+        if(prior.user.login!=="github-actions[bot]" || !prior.body?.startsWith(tag) || prior.state!=="open" ||
+            prior.labels.some(l=>l.name==="status:needs-review"))
           return null
         return prior.number
       }
       const files={"device-library/metadata.json":JSON.stringify(metadata,null,2),
         ["device-library/rules/"+rule.id+".json"]:JSON.stringify(rule,null,2)}
-      const existing=await head(branch)
-      if (existing) {
-        // Resume only our own exact two-file commit after an interrupted create.
-        const {data:info}=await git.getCommit({...repoArgs,commit_sha:existing})
-        if (info.parents.length!==1 || info.parents[0].sha!==base) return null
-        const {data:tree}=await git.createTree({...repoArgs,
-          base_tree:(await git.getCommit({...repoArgs,commit_sha:base})).data.tree.sha,
-          tree:Object.entries(files).map(([path,content])=>({path,content,mode:"100644",type:"blob"}))})
-        if (tree.sha!==info.tree.sha) return null
-      } else {
-        await commit(branch,base,files,"Stage reviewed template for device request #"+number,true)
-      }
+      // Publish the result of the Rust stage/replay against the exact Git tree.
+      // This check is independent of the pull_request event and never runs PR code.
+      const tree=await treeFor(base,files)
+      const sha=await head(branch) ?? await commit(branch,base,files,"Stage reviewed template for device request #"+number,true,tree)
+      const {data:info}=await git.getCommit({...repoArgs,commit_sha:sha})
+      if (info.parents.length!==1 || info.parents[0].sha!==base || info.tree.sha!==tree ||
+          await head(branch)!==sha || await head("main")!==base) return null
+      await repos.createCommitStatus({...repoArgs,sha,state:"success",context:"BatteryHub / device evidence",
+        description:"Offline replay, evidence, library validation and two-file tree match. Hardware review required.",
+        target_url:"https://github.com/"+owner+"/"+repo+"/issues/"+number})
+      if (await head(branch)!==sha || await head("main")!==base) return null
       const title="Review device trial #"+number+" · "+rule.id
       const body=[tag,"Refs #"+number,"Draft for human review. The bot checked the report format and replayed synthetic frames. Physical results are user-reported.",
         "**Profile** `"+fingerprint+"` · **HID release** `"+rule.release.toString(16).padStart(4,"0")+"` · **Samples** "+rule.review.samples,
         "- [ ] Verify the exact receiver, command purpose and hardware revision.",
         "- [ ] Compare the original report, two distinct readings, status changes and reconnects.",
-        "- [ ] Check conflicting rules, library version, release notes and CI before merging.",
+        "- [ ] Check conflicts, version and release notes. Mark ready for review and wait for the full CI before merging.",
         "No release or signing was performed."].join("\n\n")
       const pr=await pulls.create({...repoArgs,head:branch,base:"main",title,body,draft:true})
       return pr.data.number
