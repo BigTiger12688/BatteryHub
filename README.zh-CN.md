@@ -2,6 +2,10 @@
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
+  本项目是独立维护的 <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a> Rust 移植版。原版由 <a href="https://github.com/krisgfx9">krisgfx9</a> 创建，<a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">社区贡献者</a>共同参与开发。
+</p>
+
+<p align="center">
   鼠标移到 Windows 托盘，就能看到哪些蓝牙和 2.4 GHz 外设该充电了。<br>
   从设备库的 <strong>1,500 多条可编辑规则</strong>中找到你的设备，查看电量为何变化、预计还能用多久。<br>
   <strong>型号没收录？导入社区配置，或自己添加设备，把配置分享给同款用户。</strong>

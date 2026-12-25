@@ -2,6 +2,10 @@
 <h1 align="center">BatteryHub</h1>
 
 <p align="center">
+  This is an independently maintained Rust port of <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor">BatteryHub</a>, originally created by <a href="https://github.com/krisgfx9">krisgfx9</a> and developed with <a href="https://github.com/krisgfx9/Wireless-Device-Battery-Monitor#credits">community contributors</a>.
+</p>
+
+<p align="center">
   See which Bluetooth or 2.4 GHz device needs charging right from the Windows tray.<br>
   Find your device among <strong>1,500+ editable rules</strong>, see why the battery level changed and check how much time you have left.<br>
   <strong>Can’t find your model? Import a community profile or create and share your own.</strong>
