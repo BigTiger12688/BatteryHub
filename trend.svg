@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 356" width="960" height="356" font-family="Segoe UI,Arial,Microsoft YaHei,sans-serif" role="img"><title>BatteryHub · Daily downloads / 每日下载趋势</title>
 <rect x="0" y="0" width="960" height="356" rx="16" fill="#101b2b"/>
 <text x="32" y="38" fill="#f7faff" font-size="19" font-weight="650" text-anchor="start">Daily downloads · 每日下载量</text>
-<text x="32" y="65" fill="#b8c7db" font-size="14" font-weight="500" text-anchor="start">2026-12-22 — 2026-12-24    UTC</text>
+<text x="32" y="65" fill="#b8c7db" font-size="14" font-weight="500" text-anchor="start">2026-12-22 — 2026-12-25    UTC</text>
 <rect x="679" y="29" width="12" height="12" rx="3" fill="#76b4ff"/>
 <text x="699" y="40" fill="#f7faff" font-size="15" font-weight="500" text-anchor="start">GitHub</text>
 <rect x="784" y="29" width="12" height="12" rx="3" fill="#50d8b0"/>
@@ -9,25 +9,29 @@
 <rect x="64" y="285" width="864" height="1" rx="0" fill="#33445b"/>
 <text x="54" y="289" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">0</text>
 <rect x="64" y="241" width="864" height="1" rx="0" fill="#33445b"/>
-<text x="54" y="245" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">74</text>
+<text x="54" y="245" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">75</text>
 <rect x="64" y="197" width="864" height="1" rx="0" fill="#33445b"/>
-<text x="54" y="201" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">148</text>
+<text x="54" y="201" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">150</text>
 <rect x="64" y="153" width="864" height="1" rx="0" fill="#33445b"/>
-<text x="54" y="157" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">222</text>
+<text x="54" y="157" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">225</text>
 <rect x="64" y="109" width="864" height="1" rx="0" fill="#33445b"/>
-<text x="54" y="113" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">296</text>
-<rect x="175.5" y="197" width="65" height="88" rx="0" fill="#76b4ff"/>
-<rect x="175.5" y="194.6216216216216" width="65" height="2.378378378378372" rx="0" fill="#50d8b0"/>
-<text x="208" y="185.6216216216216" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">152*</text>
-<text x="208" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-22</text>
-<rect x="463.5" y="227.9189189189189" width="65" height="57.08108108108108" rx="0" fill="#76b4ff"/>
-<rect x="463.5" y="227.32432432432432" width="65" height="0.5945945945945965" rx="0" fill="#50d8b0"/>
-<text x="496" y="218.32432432432432" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">97</text>
-<text x="496" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-23</text>
-<rect x="751.5" y="113.75675675675674" width="65" height="171.24324324324326" rx="0" fill="#76b4ff"/>
-<rect x="751.5" y="110.1891891891892" width="65" height="3.5675675675675507" rx="0" fill="#50d8b0"/>
-<text x="784" y="101.1891891891892" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">294</text>
-<text x="784" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-24</text>
+<text x="54" y="113" fill="#aabed6" font-size="12" font-weight="500" text-anchor="end">300</text>
+<rect x="139.5" y="198.17333333333335" width="65" height="86.82666666666667" rx="0" fill="#76b4ff"/>
+<rect x="139.5" y="195.82666666666665" width="65" height="2.346666666666664" rx="0" fill="#50d8b0"/>
+<text x="172" y="186.82666666666665" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">152*</text>
+<text x="172" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-22</text>
+<rect x="355.5" y="228.68" width="65" height="56.32" rx="0" fill="#76b4ff"/>
+<rect x="355.5" y="228.09333333333333" width="65" height="0.586666666666666" rx="0" fill="#50d8b0"/>
+<text x="388" y="219.09333333333333" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">97</text>
+<text x="388" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-23</text>
+<rect x="571.5" y="116.03999999999999" width="65" height="168.96" rx="0" fill="#76b4ff"/>
+<rect x="571.5" y="110.17333333333335" width="65" height="5.866666666666646" rx="0" fill="#50d8b0"/>
+<text x="604" y="101.17333333333335" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">298</text>
+<text x="604" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-24</text>
+<rect x="787.5" y="200.51999999999998" width="65" height="84.48" rx="0" fill="#76b4ff"/>
+<rect x="787.5" y="198.17333333333335" width="65" height="2.346666666666664" rx="0" fill="#50d8b0"/>
+<text x="820" y="189.17333333333335" fill="#f7faff" font-size="14" font-weight="600" text-anchor="middle">148</text>
+<text x="820" y="308" fill="#bacbe3" font-size="13" font-weight="500" text-anchor="middle">12-25</text>
 <text x="32" y="338" fill="#b8c7db" font-size="12" font-weight="500" text-anchor="start">* Partial data / 部分数据      Today is ongoing / 今日尚未结束</text>
 <text x="926" y="338" fill="#f7faff" font-size="13" font-weight="700" text-anchor="end">BatteryHub</text>
 </svg>
