@@ -558,14 +558,13 @@ pub(super) fn with_config<R>(id: &str, read: impl FnOnce(&Config) -> R) -> R {
     let Some(base) = snapshot.configs.load(id) else {
         return read(&Config::default());
     };
-    if let Some(c) = native::options(id)
-        .map(|c| c.inherit(&base))
-        .filter(|c| c.compatible(&base))
-    {
-        read(&c)
-    } else {
-        read(&base)
-    }
+    read(effective(id, &base).as_ref())
+}
+pub(in crate::hid) fn effective<'a>(id: &str, base: &'a Config) -> std::borrow::Cow<'a, Config> {
+    native::options(id)
+        .map(|c| c.inherit(base))
+        .filter(|c| c.compatible(base))
+        .map_or(std::borrow::Cow::Borrowed(base), std::borrow::Cow::Owned)
 }
 pub(super) fn config(id: &str) -> Config {
     with_config(id, Clone::clone)

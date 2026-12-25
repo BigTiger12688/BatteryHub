@@ -100,3 +100,65 @@ fn library_memory() {
     drop(ids);
     sample("all exports");
 }
+
+// Run the real CLI bridge next to a sparse install. Never modify an actual
+// installation, the shared Cargo staging area or the user's recovery data.
+#[test]
+fn sparse_install_lists_every_rule_and_reads_only_the_selected_file() {
+    const CHILD: &str = "BATTERYHUB_SPARSE_TEST";
+    if let Ok(id) = std::env::var(CHILD) {
+        let exe = std::env::current_exe().unwrap();
+        let root = exe.parent().unwrap();
+        assert!(root.starts_with(std::env::temp_dir()) && root.join("isolated").exists());
+        library_files::verify_startup().unwrap();
+        let status = library::load().unwrap();
+        let rows = command("ruleIndex", json!({})).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), status.count);
+        let file = root.join("picked");
+        let target = root
+            .join("device-library")
+            .join(std::fs::read_to_string(root.join("relative")).unwrap());
+        let export = || command("ruleFile", json!({"rule":id}));
+        assert!(export().is_err());
+        std::fs::write(&target, b"{}").unwrap();
+        assert!(export().is_err());
+        std::fs::copy(file, &target).unwrap();
+        let result = export().unwrap();
+        std::fs::remove_file(&target).unwrap();
+        assert_eq!(export().unwrap(), result);
+        assert!(library_files::verify().is_err());
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("batteryhub-sparse-{}", getrandom::u64().unwrap()));
+    let lib = dir.join("device-library");
+    std::fs::create_dir_all(lib.join("rules")).unwrap();
+    std::fs::write(dir.join("isolated"), []).unwrap();
+    let files = include_str!(concat!(env!("OUT_DIR"), "/library.index"));
+    let routes: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/library.routes"))).unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("device-library");
+    std::fs::copy(source.join("metadata.json"), lib.join("metadata.json")).unwrap();
+    let mut id = None;
+    for (name, row) in files.lines().skip(1).zip(&routes) {
+        if row.is_null() {
+            std::fs::copy(source.join(name), lib.join(name)).unwrap();
+        } else if id.is_none() && row[1].as_u64().unwrap() > 0 && row[0]["id"].is_string() {
+            id = row[0]["id"].as_str();
+            std::fs::copy(source.join(name), dir.join("picked")).unwrap();
+            std::fs::write(dir.join("relative"), name).unwrap();
+        }
+    }
+    let exe = dir.join("isolated.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let status = std::process::Command::new(exe)
+        .args([
+            "--exact",
+            "sparse_install_lists_every_rule_and_reads_only_the_selected_file",
+        ])
+        .env("LOCALAPPDATA", &dir)
+        .env(CHILD, id.unwrap())
+        .status()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(status.success());
+}

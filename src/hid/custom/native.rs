@@ -385,6 +385,16 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
         source: Some(origin),
     })
 }
+// Profile rows without a native route can still carry display-only
+// overrides. A known native route must pass its own file validation.
+fn edit_base(s: &library::Snapshot, id: &str) -> Result<std::sync::Arc<library::Config>> {
+    if !s.configs.contains_key(id) {
+        return Ok(Default::default());
+    }
+    s.configs
+        .load(id)
+        .ok_or_else(|| "设备型号、版本或规则状态已变化".into())
+}
 fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
     if file.batteryhub_rule != 1
         || row["id"] != file.id
@@ -394,7 +404,7 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
         return Err("配置格式错误".into());
     }
     let snapshot = library::snapshot();
-    let base = snapshot.configs.load(&file.id).unwrap_or_default();
+    let base = edit_base(&snapshot, &file.id)?;
     // Older exports contained a read-only channel list in the source
     // metadata. Never execute it. The binding supplies its trusted channels.
     if let Some(Value::Object(origin)) = &mut file.source
@@ -437,16 +447,11 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
 }
 fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable> {
     let snapshot = library::snapshot();
+    // A missing or damaged lazy rule is not an empty editable decoder.
+    let base = edit_base(&snapshot, id)?;
     let config = match incoming {
-        None => library::config(id),
-        Some(p) => p.config.clone().unwrap_or_else(|| {
-            snapshot
-                .configs
-                .load(id)
-                .as_deref()
-                .cloned()
-                .unwrap_or_default()
-        }),
+        None => library::effective(id, &base).into_owned(),
+        Some(p) => p.config.clone().unwrap_or_else(|| (*base).clone()),
     };
     let templates = config
         .reports
