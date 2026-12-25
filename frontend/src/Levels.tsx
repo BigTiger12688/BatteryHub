@@ -2,19 +2,12 @@ import { useEffect, useRef, useState } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, Monitor, RotateCcw } from "lucide-react"
 import { BatteryCard } from "./BatteryAlert"
-import { action, call, type Levels, type Settings, type Device } from "./model"
+import { action, call, type Levels, type Settings } from "./model"
 import { t } from "./i18n"
+import { stages } from "./thresholds"
+export { deviceLevels, warningLabel } from "./thresholds"
 
-const stages = ["电量偏低", "电量不足", "即将耗尽"] as const
 const initial: Levels = [20, 10, 5]
-
-export function deviceLevels(d: Device, settings: Settings) {
-  return d.pref.levels?.[0] ? d.pref.levels : settings.levels
-}
-
-export function warningLabel(percent: number, levels: Levels) {
-  return t(stages[percent <= levels[2] ? 2 : percent <= levels[1] ? 1 : 0])
-}
 
 // Render the Windows tray's own RGBA buffer, including its antialiased edges.
 function Meter({ pixels, size }: { pixels?: number[]; size: number }) {

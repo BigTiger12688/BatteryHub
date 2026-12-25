@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { AlertDialog, Button, Input, Modal } from "@heroui/react"
 import {
@@ -108,7 +108,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
   const close = () => show(undefined)
   const error = (e: unknown) => notify(localizeMessage(e))
 
-  useEffect(() => {
+  const open = useEffectEvent((el: HTMLElement, x: number, y: number, keyboard: boolean) => {
     function deviceItems(d: Device): Items {
       const muted = d.pref.levels?.[0] === 0
       return [
@@ -132,46 +132,46 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
           : { label: t("隐藏设备…"), icon: EyeOff, run: () => ask({ key: d.key, type: "hide" }) },
       ]
     }
-    function open(el: HTMLElement, x: number, y: number, keyboard: boolean) {
-      if (el.closest(".bh-context")) return
-      const modal = el.closest<HTMLElement>('[role="dialog"],[role="alertdialog"]')
-      const field = el.closest<Field>("input,textarea")
-      const rule = el.closest<HTMLElement>("[data-personal-rule]")
-      const card = el.closest<HTMLElement>("[data-device-key]")
-      const selected = document.getSelection()
-      let owner = el, title: string | undefined, symbol: LucideIcon | undefined, items: Items
-      if (field && !field.disabled && !/^(checkbox|radio|range|file|button|submit|color|hidden)$/.test(field.type)) {
-        owner = field
-        items = textItems(field)
-      } else if (selected && !selected.isCollapsed && selected.containsNode(el, true) && selected.toString()) {
-        const text = selected.toString()
-        items = [{ label: t("复制"), shortcut: "Ctrl+C", icon: Copy, run: () => copy(text) }]
-      } else if (modal || el.closest('[role="listbox"],[role="menu"],[data-overlay-container],.window-controls')) {
-        close()
-        return
-      } else if (card) {
-        const d = snap.devices.find(row => row.key === card.dataset.deviceKey)
-        if (!d) return
-        owner = card
-        title = d.title
-        symbol = deviceIcon(d)
-        items = deviceItems(d)
-      } else if (rule) {
-        owner = rule
-        title = rule.dataset.personalRule
-        items = ruleItems(rule)
-      } else {
-        const pinned = snap.settings.pinned
-        items = [
-          { label: t("刷新设备"), icon: RefreshCw, shortcut: "F5", disabled: snap.polling || busy, run: refresh },
-          { label: t("添加设备"), icon: Plus, run: () => route("profiles") },
-          null,
-          { label: pinned ? t("取消固定") : t("固定浮窗"), icon: pinned ? PinOff : Pin, run: () => action("pin") },
-          { label: t("设置"), icon: Settings, run: () => route("settings") },
-        ]
-      }
-      show({ owner, x, y, keyboard, items, title, symbol, host: modal ?? document.body })
+    if (el.closest(".bh-context")) return
+    const modal = el.closest<HTMLElement>('[role="dialog"],[role="alertdialog"]')
+    const field = el.closest<Field>("input,textarea")
+    const rule = el.closest<HTMLElement>("[data-personal-rule]")
+    const card = el.closest<HTMLElement>("[data-device-key]")
+    const selected = document.getSelection()
+    let owner = el, title: string | undefined, symbol: LucideIcon | undefined, items: Items
+    if (field && !field.disabled && !/^(checkbox|radio|range|file|button|submit|color|hidden)$/.test(field.type)) {
+      owner = field
+      items = textItems(field)
+    } else if (selected && !selected.isCollapsed && selected.containsNode(el, true) && selected.toString()) {
+      const text = selected.toString()
+      items = [{ label: t("复制"), shortcut: "Ctrl+C", icon: Copy, run: () => copy(text) }]
+    } else if (modal || el.closest('[role="listbox"],[role="menu"],[data-overlay-container],.window-controls')) {
+      close()
+      return
+    } else if (card) {
+      const d = snap.devices.find(row => row.key === card.dataset.deviceKey)
+      if (!d) return
+      owner = card
+      title = d.title
+      symbol = deviceIcon(d)
+      items = deviceItems(d)
+    } else if (rule) {
+      owner = rule
+      title = rule.dataset.personalRule
+      items = ruleItems(rule)
+    } else {
+      const pinned = snap.settings.pinned
+      items = [
+        { label: t("刷新设备"), icon: RefreshCw, shortcut: "F5", disabled: snap.polling || busy, run: refresh },
+        { label: t("添加设备"), icon: Plus, run: () => route("profiles") },
+        null,
+        { label: pinned ? t("取消固定") : t("固定浮窗"), icon: pinned ? PinOff : Pin, run: () => action("pin") },
+        { label: t("设置"), icon: Settings, run: () => route("settings") },
+      ]
     }
+    show({ owner, x, y, keyboard, items, title, symbol, host: modal ?? document.body })
+  })
+  useEffect(() => {
     function mouse(e: MouseEvent) {
       if (e.target instanceof HTMLElement || e.target instanceof SVGElement) {
         const target = e.target instanceof HTMLElement ? e.target : e.target.parentElement
@@ -191,7 +191,7 @@ export function ContextMenu({ snap, refresh, busy, route, inspect, analyze, hist
       document.removeEventListener("contextmenu", mouse, true)
       document.removeEventListener("keydown", keys, true)
     }
-  })
+  }, [])
   useEffect(() => {
     if (menu && !menu.owner.isConnected) close()
     if (dialog && !current) ask(undefined)

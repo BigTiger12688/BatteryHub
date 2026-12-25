@@ -359,12 +359,16 @@ fn offline_personal_policy_preview_preserves_packets_and_installed_file() {
     std::fs::write(&path, &original).unwrap();
     let checkpoint = store.join("communication.json");
     let transport = json!({"interaction":"gentle","paused":false,"bluetooth":false,
+        "lastSuccessMs":13, "pending":1, "timeouts":2,
+        "recent":[{"at":1760000001,"kind":"pending","durationMs":17},{"at":1760000000,"kind":"success","durationMs":13}],
         "lastDurationMs":17,"sends":3,"retries":1,"failures":1,"slow":0,
         "deferred":1,"conflicts":0,"backoffMs":0});
     let bin = (chrono::Utc::now().timestamp() / 300).to_string();
     let mut counters = json!({"private-path-never-export":{
         "bins":{(bin):[2,1,0,0,1,0]},"rule":"custom:abc123","transport":transport}});
     counters["private-path-never-export"]["transport"]["path"] = json!("private-path-never-export");
+    counters["private-path-never-export"]["transport"]["recent"][0]["path"] =
+        json!("private-path-never-export");
     std::fs::write(&checkpoint, counters.to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_BatteryHub"))
         .args([

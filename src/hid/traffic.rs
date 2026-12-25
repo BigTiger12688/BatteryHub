@@ -17,12 +17,41 @@ use std::{
 type Product = (u16, u16);
 type Map<T> = BTreeMap<String, T>;
 const LIMIT: usize = 512;
-const SLOW: Duration = Duration::from_millis(500);
+const MIN_SLOW: Duration = Duration::from_millis(500);
+const TIMELINE: usize = 12;
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Kind {
+    Success,
+    Status,
+    Pending,
+    Timeout,
+    Backoff,
+    Busy,
+    Pause,
+    Defer,
+    Passive,
+    Failed,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    at: i64,
+    kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_ms: Option<u64>,
+}
 
 #[derive(Default)]
 struct Stats {
     policy: PowerPolicy,
     last: Option<Duration>,
+    last_success: Option<Duration>,
+    samples: [Duration; 9],
+    successes: usize,
+    timeouts: u64,
+    pending: u64,
+    events: std::collections::VecDeque<Record>,
     sends: u64,
     retries: u64,
     deferred: u64,
@@ -44,12 +73,38 @@ impl Stats {
         !self.urgent
             && !manual.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
     }
-    fn complete(&mut self, elapsed: Duration, success: bool, now: Instant) {
+    fn record(&mut self, kind: Kind, duration: Option<Duration>) {
+        if self.events.len() == TIMELINE {
+            self.events.pop_front();
+        }
+        self.events.push_back(Record {
+            at: chrono::Utc::now().timestamp(),
+            kind,
+            duration_ms: duration.map(|v| v.as_millis() as u64),
+        });
+    }
+    fn complete(&mut self, elapsed: Duration, outcome: Kind, now: Instant) {
+        // Timing is diagnostic only. A slow valid report is still a success.
+        // Compare against this logical route's median, not another interface.
+        self.record(outcome, Some(elapsed));
+        let success = matches!(outcome, Kind::Success | Kind::Pending | Kind::Status);
+        if matches!(outcome, Kind::Pending) {
+            self.pending += 1;
+        } else if matches!(outcome, Kind::Success) {
+            let mut samples = self.samples;
+            let n = self.successes.min(samples.len());
+            if n >= 3 {
+                samples[..n].sort_unstable();
+                self.slow += u64::from(elapsed > MIN_SLOW.max(samples[n / 2].saturating_mul(2)));
+            }
+            self.samples[self.successes % samples.len()] = elapsed;
+            self.successes = self.successes.wrapping_add(1);
+            self.last_success = Some(elapsed);
+        }
         self.last_attempt = Some(now);
         self.last = Some(elapsed);
         self.failures += u64::from(!success);
-        self.slow += u64::from(elapsed >= SLOW);
-        self.bad = if success && elapsed < SLOW {
+        self.bad = if success {
             0
         } else {
             self.bad.saturating_add(1)
@@ -170,6 +225,10 @@ pub(crate) struct Diagnostic {
     slow: u64,
     failures: u64,
     backoff_ms: u64,
+    last_success_ms: Option<u64>,
+    timeouts: u64,
+    pending: u64,
+    recent: Vec<Record>,
 }
 pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
     let st = state();
@@ -192,6 +251,10 @@ pub(crate) fn snapshot(key: &str) -> Option<Diagnostic> {
         conflicts: m.conflicts,
         slow: m.slow,
         failures: m.failures,
+        last_success_ms: m.last_success.map(|v| v.as_millis() as u64),
+        timeouts: m.timeouts,
+        pending: m.pending,
+        recent: m.events.iter().rev().cloned().collect(),
         backoff_ms: m.waiting(Instant::now()).as_millis() as u64,
     })
 }
@@ -204,6 +267,7 @@ pub(crate) fn skipped(key: &str) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Admission {
     Ready,
+    NotDue,
     Hold,
     Busy,
     Pause,
@@ -220,6 +284,9 @@ struct Batch {
     retries: u64,
     sends: u64,
     done: bool,
+    status_only: bool,
+    pending: bool,
+    timeouts: u64,
 }
 impl Batch {
     fn new(pair: Product, route: String, key: Option<&str>, policy: PowerPolicy) -> Self {
@@ -238,12 +305,18 @@ impl Batch {
             retries: 0,
             sends: 0,
             done: false,
+            status_only: false,
+            pending: false,
+            timeouts: 0,
         }
     }
     fn enter(&mut self, st: &mut State, now: Instant) -> (Admission, u32) {
         let k = self.key.as_deref().unwrap_or("");
         let pref = st.prefs.get(k).copied().unwrap_or_default();
         let mode = effective(self.policy.interaction, pref);
+        if !self.remote && !self.supplement && !due(self.pair, k) {
+            return (Admission::NotDue, 0);
+        }
         if mode == Interaction::Passive {
             return (Admission::Pause, 0);
         }
@@ -269,6 +342,9 @@ impl Batch {
         if self.decision.is_none() {
             let (decision, wait) = self.enter(&mut state(), Instant::now());
             self.decision = Some(decision);
+            if decision == Admission::NotDue {
+                return false;
+            }
             if decision != Admission::Ready {
                 if let Some(key) = self.key.as_deref() {
                     {
@@ -280,6 +356,15 @@ impl Batch {
                             if !self.supplement {
                                 m.skipped = true;
                             }
+                            m.record(
+                                match decision {
+                                    Admission::Pause => Kind::Pause,
+                                    Admission::Busy => Kind::Busy,
+                                    Admission::Hold => Kind::Backoff,
+                                    Admission::Ready | Admission::NotDue => unreachable!(),
+                                },
+                                None,
+                            );
                             m.conflicts += u64::from(decision == Admission::Busy);
                             m.deferred += 1;
                         }
@@ -294,6 +379,7 @@ impl Batch {
                 let waited = wait_for_input(self.pair, wait, k);
                 let mut st = state();
                 if waited && let Some(m) = st.stats.get_mut(k) {
+                    m.record(Kind::Defer, None);
                     m.deferred += 1;
                 }
                 if st.prefs.get(k) == Some(&Interaction::Passive) {
@@ -342,7 +428,19 @@ impl Batch {
             if !self.supplement {
                 m.skipped = false;
             }
-            m.complete(start.elapsed(), ok, Instant::now());
+            m.timeouts += self.timeouts;
+            let outcome = if self.pending {
+                Kind::Pending
+            } else if self.status_only && ok {
+                Kind::Status
+            } else if ok {
+                Kind::Success
+            } else if self.timeouts > 0 {
+                Kind::Timeout
+            } else {
+                Kind::Failed
+            };
+            m.complete(start.elapsed(), outcome, Instant::now());
         }
     }
 }
@@ -410,7 +508,27 @@ fn wait_for_input(pair: Product, limit: u32, key: &str) -> bool {
     }
     waited
 }
+// Only installed on the synchronous HID inventory thread, never on listeners,
+// manual probes or independently scheduled rules. Directory commands have no key.
+#[derive(Default)]
+pub(crate) struct Focus {
+    pub pairs: BTreeSet<Product>,
+    pub untouched: BTreeSet<String>,
+}
+pub(super) fn focused() -> bool {
+    FOCUS.with_borrow(Option::is_some)
+}
+pub(super) fn focus(target: Option<Focus>) {
+    FOCUS.replace(target);
+}
+pub(super) fn due(pair: Product, key: &str) -> bool {
+    FOCUS.with_borrow(|f| {
+        f.as_ref()
+            .is_none_or(|f| f.pairs.contains(&pair) && !f.untouched.contains(key))
+    })
+}
 thread_local! {
+    static FOCUS: RefCell<Option<Focus>>=const{RefCell::new(None)};
     static GAP_BUDGET:std::cell::Cell<Option<(Instant,Duration)>>=const{std::cell::Cell::new(None)};
     static CURRENT:RefCell<Option<Batch>>=const{RefCell::new(None)};
 }
@@ -451,22 +569,28 @@ pub(super) fn is_passive(key: &str, policy: PowerPolicy) -> bool {
         state().prefs.get(key).copied().unwrap_or_default(),
     ) == Interaction::Passive
 }
-fn active_sibling<'a>(st: &State, keys: &'a [String], policy: PowerPolicy) -> Option<&'a str> {
+fn active_sibling<'a>(
+    pair: Product,
+    st: &State,
+    keys: &'a [String],
+    policy: PowerPolicy,
+) -> Option<&'a str> {
     keys.iter()
         .find(|k| {
-            effective(
-                policy.interaction,
-                st.prefs.get(k.as_str()).copied().unwrap_or_default(),
-            ) != Interaction::Passive
+            due(pair, k)
+                && effective(
+                    policy.interaction,
+                    st.prefs.get(k.as_str()).copied().unwrap_or_default(),
+                ) != Interaction::Passive
         })
         .map(String::as_str)
 }
-pub(super) fn shared_key(keys: &[String], policy: PowerPolicy) -> Option<&str> {
+pub(super) fn shared_key(pair: Product, keys: &[String], policy: PowerPolicy) -> Option<&str> {
     let mut st = state();
-    if let Some(key) = active_sibling(&st, keys, policy) {
+    if let Some(key) = active_sibling(pair, &st, keys, policy) {
         return Some(key);
     }
-    for key in keys {
+    for key in keys.iter().filter(|key| due(pair, key)) {
         if let Some(m) = st.meter(key) {
             m.skipped = true;
             m.observed = true;
@@ -546,6 +670,28 @@ pub(crate) fn denied() -> bool {
             .is_some_and(|v| v != Admission::Ready)
     })
 }
+pub(super) fn timeout() {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b
+            && x.started.is_some()
+        {
+            x.timeouts += 1;
+        }
+    });
+}
+pub(super) fn classify(d: &crate::Device) {
+    CURRENT.with_borrow_mut(|b| {
+        if let Some(x) = b {
+            x.pending = d.awaiting_level();
+            x.status_only = !d.live();
+        }
+    });
+}
+pub(crate) fn passive(key: &str) {
+    if let Some(m) = state().stats.get_mut(key) {
+        m.record(Kind::Passive, None);
+    }
+}
 pub(crate) fn retry() {
     CURRENT.with_borrow_mut(|b| {
         if let Some(x) = b
@@ -594,6 +740,47 @@ impl MonitorIo for hidapi::HidDevice {
 mod tests {
     use super::*;
 
+    #[test]
+    fn follow_up_filters_unrelated_routes_before_sending() {
+        let mut f = Focus::default();
+        f.pairs.insert((10, 20));
+        f.untouched.insert("sibling".into());
+        focus(Some(f));
+        let keys = ["sibling".to_owned(), "target".to_owned()];
+        assert_eq!(
+            shared_key((10, 20), &keys, Default::default()),
+            Some("target")
+        );
+        assert_eq!(shared_key((11, 20), &keys, Default::default()), None);
+        assert!(!skipped("sibling"));
+        for (p, k, expected) in [
+            ((11, 20), "other", false),
+            ((10, 20), "sibling", false),
+            ((10, 20), "", true),
+            ((10, 20), "target", true),
+        ] {
+            let _scope = known(p, k, PowerPolicy::default());
+            assert_eq!(io(true), expected);
+            assert_eq!(denied(), !expected);
+            finish(None, true);
+        }
+        focus(None);
+        assert!(due((11, 20), "other"));
+    }
+    #[test]
+    fn valid_multi_step_queries_are_not_backoff_evidence() {
+        let mut m = Stats::default();
+        let now = Instant::now();
+        for i in 0..24 {
+            m.complete(Duration::from_millis(1300 + i), Kind::Success, now);
+        }
+        assert_eq!((m.slow, m.bad, m.events.len()), (0, 0, TIMELINE));
+        m.complete(Duration::from_secs(4), Kind::Success, now);
+        m.complete(Duration::from_secs(3), Kind::Pending, now);
+        assert_eq!((m.pending, m.slow, m.failures, m.bad), (1, 1, 0, 0));
+        assert_eq!(m.last_success, Some(Duration::from_secs(4)));
+        assert!(m.until.is_none());
+    }
     #[test]
     fn policy_precedence_and_handshake_accounting() {
         use Interaction::*;
@@ -673,10 +860,10 @@ mod tests {
         let m = st.meter("sample").unwrap();
         m.policy = b.policy;
         m.cadence = Some(Duration::from_secs(3));
-        m.complete(Duration::from_millis(3), false, now);
+        m.complete(Duration::from_millis(3), Kind::Failed, now);
         assert!(m.waiting(now).is_zero());
         for _ in 0..10 {
-            m.complete(SLOW, true, now);
+            m.complete(MIN_SLOW, Kind::Timeout, now);
         }
         assert_eq!(m.waiting(now), Duration::from_secs(4));
         m.cadence = Some(Duration::from_secs(60));
@@ -706,7 +893,7 @@ mod tests {
         st.prefs.insert("sample".into(), Interaction::Passive);
         assert!(matches!(b.enter(&mut st, now).0, Admission::Pause));
         let m = st.meter("sample").unwrap();
-        m.complete(Duration::from_millis(2), true, now);
+        m.complete(Duration::from_millis(2), Kind::Success, now);
         assert_eq!(m.bad, 0);
         assert!(m.until.is_none());
     }
@@ -720,7 +907,7 @@ mod tests {
             interaction: Interaction::Passive,
             ..Default::default()
         };
-        assert_eq!(shared_key(&keys, rule), None);
+        assert_eq!(shared_key((1, 2), &keys, rule), None);
         for k in &keys {
             assert!(skipped(k));
             forget(Some(k));
@@ -728,7 +915,7 @@ mod tests {
         let mut st = State::default();
         st.prefs.insert(keys[0].clone(), Interaction::Passive);
         assert_eq!(
-            active_sibling(&st, &keys, Default::default()),
+            active_sibling((1, 2), &st, &keys, Default::default()),
             Some(keys[1].as_str())
         );
     }
@@ -746,6 +933,33 @@ mod tests {
             Duration::ZERO
         );
         GAP_BUDGET.set(None);
+    }
+    #[test]
+    fn pending_and_per_attempt_timeout_remain_distinct() {
+        let key = "test:pending:diagnostic";
+        for missing in [false, true] {
+            let _batch = known((0x10, 0x26), key, Default::default());
+            assert!(io(true));
+            timeout();
+            if missing {
+                classify(&crate::Device::default());
+            } else {
+                retry();
+                assert!(io(true));
+            }
+            finish(Some(key), true);
+        }
+        passive(key);
+        let d = snapshot(key).unwrap();
+        assert_eq!(
+            (d.timeouts, d.pending, d.retries, d.sends, d.failures),
+            (2, 1, 1, 3, 0)
+        );
+        assert_eq!(d.backoff_ms, 0);
+        assert!(matches!(d.recent[0].kind, Kind::Passive));
+        assert!(matches!(d.recent[1].kind, Kind::Pending));
+        assert!(matches!(d.recent[2].kind, Kind::Success));
+        forget(Some(key));
     }
     #[test]
     fn diagnostic_is_typed_and_contains_no_payload() {
@@ -830,6 +1044,27 @@ mod tests {
             !monitored.is_empty(),
             "No active monitoring route available"
         );
+        // Simulate a link confirmation on a different, absent receiver.
+        // Reuse the real inventory, not synthetic device replies.
+        let mut focus = Focus::default();
+        let baseline: Vec<_> = monitored
+            .iter()
+            .map(|(k, _)| snapshot(k).unwrap())
+            .collect();
+        focus.pairs.insert((0, 0));
+        focus
+            .untouched
+            .extend(monitored.iter().map(|(k, _)| k.clone()));
+        let _ = crate::hid::scan_focused(Some(focus));
+        for ((k, kind), prior) in monitored.iter().zip(baseline) {
+            let m = snapshot(k).unwrap();
+            println!(
+                "other receiver follow-up: {kind} writes={} deferred={}",
+                m.sends - prior.sends,
+                m.deferred - prior.deferred
+            );
+            assert_eq!((m.sends, m.deferred), (prior.sends, prior.deferred));
+        }
         for (k, _) in &monitored {
             forget(Some(k));
         }

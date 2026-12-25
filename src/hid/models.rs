@@ -9,7 +9,7 @@ use std::{
 };
 
 type Pair = (u16, u16);
-type Index = BTreeMap<Pair, Arc<Binding>>;
+pub(super) type Index = BTreeMap<Pair, Arc<Binding>>;
 
 pub(super) type Protocols = BTreeMap<String, Wire>;
 
@@ -55,7 +55,7 @@ pub(super) struct Binding {
     #[serde(default, rename = "powerPolicy")]
     pub power_policy: Option<crate::energy::PowerPolicy>,
     #[serde(default)]
-    pub config: super::engine::Config,
+    pub config: Arc<super::engine::Config>,
     pub shared: Option<String>,
     pub product: String,
     pub name: String,
@@ -321,27 +321,9 @@ impl Wire {
     }
 }
 
-#[derive(Deserialize)]
-struct Embedded {
-    rules: Vec<serde_json::Value>,
-}
 // Independent of the update cache and profile preferences. Looking up a
 // product must work during validation, discovery, and offline CLI scans.
-static BASE: LazyLock<Index> = LazyLock::new(|| {
-    let doc: Embedded =
-        serde_json::from_slice(crate::library_files::bundled()).expect("embedded library");
-    let mut index = Index::new();
-    for row in doc.rules.into_iter().filter(|r| r.get("driver").is_some()) {
-        let mut b: Binding = serde_json::from_value(row).expect("embedded binding");
-        b.resolve().expect("embedded calibration");
-        assert!(
-            index
-                .insert(b.ids().expect("hardware ID"), Arc::new(b))
-                .is_none()
-        );
-    }
-    index
-});
+static BASE: LazyLock<Arc<Index>> = LazyLock::new(super::custom::catalog::base_models);
 static EXTRA: RwLock<Index> = RwLock::new(Index::new());
 
 // Rebuild the small curve index only on activation, never scan all rules on
@@ -412,7 +394,7 @@ pub(crate) fn device_power(d: &crate::Device) -> Arc<Profile> {
 }
 #[cfg(test)]
 pub(super) fn wire(f: Family) -> Wire {
-    super::engine::snapshot().protocols[&f.template()].clone()
+    super::engine::snapshot().fallback(&f.template())
 }
 pub(super) fn lookup(v: u16, p: u16) -> Option<Arc<Binding>> {
     EXTRA

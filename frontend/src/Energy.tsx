@@ -4,7 +4,7 @@ import { useState } from "react"
 import { copy } from "./clipboard"
 import { Feedback } from "./Feedback"
 import { dateLocale, localeCode, t } from "./i18n"
-import type { Energy, Transport } from "./model"
+import type { Energy, Transport, TransportEvent } from "./model"
 import type { Interaction, PowerPolicy } from "./multiProfile"
 import { RuleChoice } from "./RuleChoice"
 
@@ -92,7 +92,7 @@ export function PowerEditor({ value, change, disabled, channel = "hid" }: {
             change={backoffSec => change({ ...policy, backoffSec })} />
         </div>
         <p className="text-xs leading-5 text-muted border-b border-separator pb-3">
-          {t("连续失败或响应缓慢时延长查询间隔。设为 0 可关闭。")}
+          {t("连续失败时延长查询间隔。设为 0 可关闭。")}
         </p>
       </>}
       {!passive && <div className="flex flex-wrap gap-3 items-end">
@@ -142,7 +142,37 @@ function Comparison({ stats }: { stats: Energy["comparison"] }) {
   )
 }
 
-// Copy counters and the saved policy only. Never serialize a snapshot, device,
+const eventLabels: Record<TransportEvent["kind"], string> = {
+  success: "已收到读数", status: "设备上报", pending: "等待读数", timeout: "响应超时",
+  backoff: "失败退避", busy: "通道被占用", pause: "已暂停",
+  defer: "推迟查询", passive: "设备上报", failed: "查询失败",
+}
+
+function recent(link: Transport) {
+  return link.recent?.filter(e => Object.hasOwn(eventLabels, e.kind)).slice(0, 12)
+}
+
+function Timeline({ link }: { link: Transport }) {
+  const events = recent(link)
+  if (!events?.length) return null
+  const locale = dateLocale()
+  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" })
+  return <details className="mt-2">
+    <summary className="cursor-pointer font-medium py-1">{t("近期通信")}</summary>
+    <ol className="divide-y divide-separator">
+      {events.map(({ kind, at, durationMs }, i) => {
+        const time = new Date(at * 1000)
+        return <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1">
+          <time className="text-muted" title={time.toLocaleString(locale)}><bdi>{clock.format(time)}</bdi></time>
+          <span className="flex-1 basis-24">{t(eventLabels[kind])}</span>
+          {durationMs != null && <bdi>{durationMs.toLocaleString(locale)} ms</bdi>}
+        </li>
+      })}
+    </ol>
+  </details>
+}
+
+// Copy only counters, modes and typed outcomes. Never serialize a snapshot, device,
 // path, timestamp, arbitrary rule ID, or raw HID payload into a support report.
 function diagnostics(data: Energy, saved: Interaction) {
   const link = data.transport
@@ -159,6 +189,9 @@ function diagnostics(data: Energy, saved: Interaction) {
     session: link ? {
       transport: link.bluetooth ? "Bluetooth" : "HID",
       ruleMode: link.interaction, deviceMode: saved, paused: link.paused,
+      timeouts: link.timeouts, pending: link.pending, lastSuccessMs: link.lastSuccessMs,
+      recent: recent(link)?.map(({ kind, durationMs }) =>
+        typeof durationMs === "number" ? { kind, durationMs } : { kind }),
       sends: link.sends, retries: link.retries, deferred: link.deferred, conflicts: link.conflicts,
       slow: link.slow, failures: link.failures, lastDurationMs: link.lastDurationMs, backoffMs: link.backoffMs,
     } : undefined,
@@ -169,7 +202,9 @@ function Session({ link }: { link: Transport }) {
   const counts = [
     ["sends", t("发送调用")], ["retries", t("重试次数")], ["deferred", t("推迟次数")],
     ["conflicts", t("冲突次数")], ["slow", t("慢响应")], ["failures", t("失败次数")],
-    ["lastDurationMs", t("上次耗时")], ["backoffMs", t("剩余退避时间")],
+    ["timeouts", t("响应超时")], ["pending", t("等待响应")],
+    ["lastDurationMs", t("上次耗时")], ["lastSuccessMs", t("上次成功耗时")],
+    ["backoffMs", t("剩余退避时间")],
   ] as const
   return <section className="border-t border-separator pt-3 space-y-2">
     <div className="flex flex-wrap justify-between gap-x-3">
@@ -186,6 +221,7 @@ function Session({ link }: { link: Transport }) {
         </div>
       ))}
     </dl>
+    <Timeline link={link} />
   </section>
 }
 

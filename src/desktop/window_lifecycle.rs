@@ -19,6 +19,7 @@ struct Activation {
     retiring: bool,
     ready: bool,
     pending: Option<String>,
+    history_selection: Option<String>,
     reopen: bool,
     last_recovery: Option<Instant>,
     placement: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
@@ -63,18 +64,25 @@ fn dispatch(window: &WebviewWindow) {
 // A cold start can receive a history, support, settings or device request
 // before React has subscribed to events and applied the initial snapshot.
 #[tauri::command]
-pub(super) fn window_ready(window: WebviewWindow) {
+pub(super) fn window_ready(window: WebviewWindow) -> Option<String> {
     if window.label() == "main" {
-        window.state::<Main>().lock().ready = true;
+        let selected = {
+            let main = window.state::<Main>();
+            let mut state = main.lock();
+            state.ready = true;
+            state.history_selection.take()
+        };
         dispatch(&window);
         batteryhub::trace("window main ready");
+        return selected;
     }
+    None
 }
 
-// React opts in only for an untouched read-only page. Never close a
+// React opts in only for a restorable read-only page. Never close a
 // minimized, maximized or newly reactivated window due to a stale timeout.
 #[tauri::command]
-pub(super) fn window_release(window: WebviewWindow, page: String) {
+pub(super) fn window_release(window: WebviewWindow, page: String, selected: Option<String>) {
     if window.label() != "main"
         || !matches!(page.as_str(), "overview" | "history")
         || window.is_visible().unwrap_or(true)
@@ -94,6 +102,9 @@ pub(super) fn window_release(window: WebviewWindow, page: String) {
         }
         state.retiring = true;
         state.placement = Some((position, size));
+        // Retain only an opaque device key, in memory, until the next WebView
+        // subscribes. Never persist searches, drafts or captured packets.
+        state.history_selection = selected.filter(|key| !key.is_empty());
         state.pending = Some(page);
     }
     if let Err(e) = window.destroy() {
@@ -101,6 +112,7 @@ pub(super) fn window_release(window: WebviewWindow, page: String) {
         state.retiring = false;
         state.pending = None;
         state.placement = None;
+        state.history_selection = None;
         batteryhub::trace(&format!("window main idle release failed: {e}"));
     } else {
         batteryhub::trace("window main idle release");

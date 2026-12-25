@@ -115,11 +115,20 @@ export type Reception = {
     statusSource?: string
   }[]
 }
+export type TransportEvent = {
+  at: number
+  kind: "success" | "status" | "pending" | "timeout" | "backoff" | "busy" | "pause" | "defer" | "passive" | "failed"
+  durationMs?: number | null
+}
 export type Transport = {
   bluetooth?: boolean
   paused: boolean
   interaction: Interaction
   lastDurationMs?: number | null
+  lastSuccessMs?: number | null
+  timeouts?: number
+  pending?: number
+  recent?: TransportEvent[] | null
   sends: number
   retries: number
   deferred: number
@@ -179,6 +188,7 @@ export type Device = {
   idleSupported: boolean
   live: boolean
   hardwareLow?: boolean
+  pendingReading?: boolean
   holding?: boolean
   pref: Preference
 }

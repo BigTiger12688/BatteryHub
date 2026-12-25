@@ -6,7 +6,7 @@ pub(super) fn matched(vid: u16, pid: u16) -> bool {
         .get(&super::engine::key((vid, pid)))
         .is_some_and(|a| a.adapter.split('+').any(|e| e == "Receiver"))
         || super::models::lookup(vid, pid).is_some_and(|b| {
-            matches!(b.driver, super::models::Driver::Sonix { .. }) && !b.config.flows.is_empty()
+            matches!(b.driver, super::models::Driver::Sonix { .. }) && b.config.has_flows()
         })
 }
 #[cfg(test)]

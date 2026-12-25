@@ -19,6 +19,9 @@ pub(super) fn result(info: &DeviceInfo, slot: u8, reply: Option<&Device>) {
     if super::traffic::denied() {
         return;
     }
+    if let Some(d) = reply {
+        super::traffic::classify(d);
+    }
     super::traffic::finish(reply.map(|d| d.key.as_str()), reply.is_some());
     let binding = (identity::cache_key(info), slot);
     if let Some(d) = reply {

@@ -3,21 +3,25 @@
 //! including every layout, and never merges it into personal profiles.
 use super::*;
 use crate::hid::{engine, models};
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, OnceLock},
+};
 
 use crate::library_files::bundled;
 const PREFERENCES: &str = "official-disabled.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
+struct Document<'a> {
     schema: u32,
     version: u32,
     #[serde(default)]
     updated: Option<String>,
     #[serde(default)]
     changes: Option<Changes>,
-    rules: Vec<Entry>,
+    #[serde(borrow)]
+    rules: Vec<&'a serde_json::value::RawValue>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -41,9 +45,9 @@ pub(super) struct Review {
     samples: u8,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Details {
-    models: BTreeMap<Product, Arc<models::Binding>>,
+    models: Arc<models::Index>,
     snapshot: Arc<engine::Snapshot>,
     meta: Value,
 }
@@ -58,7 +62,77 @@ pub(super) struct Rule {
     pub(super) review: Option<Review>,
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
+// Build the trusted reference index without looking up its own drivers.
+// Other snapshots must pass the same checks against this immutable baseline.
+type Library = (Vec<Rule>, Details);
+static BASE: LazyLock<Result<Library>> =
+    LazyLock::new(|| decode(bundled(), true, std::borrow::Cow::Borrowed));
+
+pub(in crate::hid) fn base_models() -> Arc<models::Index> {
+    BASE.as_ref().expect("embedded bindings").1.models.clone()
+}
+pub(in crate::hid) fn base_snapshot() -> Arc<engine::Snapshot> {
+    BASE.as_ref()
+        .expect("embedded configuration")
+        .1
+        .snapshot
+        .clone()
+}
+
+fn check((rules, details): &Library) -> Result<()> {
+    for rule in rules {
+        rule.profile.validate()?;
+        if rule.profile.layout().library_rule.is_some()
+            || rule.profile.layout().shared_input().is_some()
+        {
+            return Err("设备已有专用驱动".into());
+        }
+        if let Some(review) = &rule.review {
+            if review.issue == 0
+                || !(2..=32).contains(&review.samples)
+                || review.fingerprint != support_trial::fingerprint(&rule.profile)?
+            {
+                return Err("设备库试测指纹或样本无效".into());
+            }
+        } else if rule.profile.layout().has_query() {
+            return Err("厂商查询缺少审核记录".into());
+        }
+    }
+    models::validate(&details.models)?;
+    let snapshot = &details.snapshot;
+    if (!snapshot.configs.is_empty() || !details.models.is_empty()) && !snapshot.check() {
+        return Err("设备库配置与接口不匹配".into());
+    }
+    Ok(())
+}
+
+pub(super) fn parse(bytes: &[u8]) -> Result<Library> {
+    if bytes == bundled() {
+        static CHECK: OnceLock<Result<()>> = OnceLock::new();
+        let base = BASE.as_ref().map_err(Clone::clone)?;
+        CHECK.get_or_init(|| check(base)).clone()?;
+        return Ok(base.clone());
+    }
+    let library = decode(bytes, false, |s| std::borrow::Cow::Owned(s.to_owned()))?;
+    check(&library)?;
+    Ok(library)
+}
+
+fn decode<'a>(
+    bytes: &'a [u8],
+    embedded: bool,
+    store: impl Fn(&'a str) -> std::borrow::Cow<'static, str>,
+) -> Result<Library> {
+    #[derive(Deserialize)]
+    struct Source<'a> {
+        #[serde(borrow)]
+        config: Option<&'a serde_json::value::RawValue>,
+    }
+    #[derive(Deserialize)]
+    struct Plans<'a> {
+        #[serde(borrow)]
+        flows: &'a serde_json::value::RawValue,
+    }
     if bytes.len() > 8 * 1024 * 1024 {
         return Err("设备库文件过大".into());
     }
@@ -78,53 +152,73 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
         return Err("设备库更新说明无效".into());
     }
     let mut details = Details {
-        meta: json!({"version":doc.version,"updated":doc.updated,"changes":doc.changes,"bundled":bytes==bundled()}),
+        meta: json!({"version":doc.version,"updated":doc.updated,"changes":doc.changes,"bundled":embedded}),
         ..Default::default()
     };
     let mut rules = Vec::new();
     let mut ids = BTreeSet::new();
     let mut targets = BTreeSet::new();
     let mut snapshot = engine::Snapshot::default();
+    let mut models = models::Index::new();
+    // Discard the interning table once this generation has been constructed.
+    let mut configs = HashMap::<&str, Arc<engine::Config>>::new();
     for row in doc.rules {
-        let mut rule = match row {
+        let mut intern = |id: &str, cfg: &mut Arc<engine::Config>| -> Result<()> {
+            let source: Source = serde_json::from_str(row.get()).map_err(|_| "设备库格式无效")?;
+            let Some(raw) = source.config else {
+                return Ok(());
+            };
+            if !cfg.flows.is_empty()
+                && cfg.radio.is_none()
+                && cfg.wireless.is_none()
+                && !cfg
+                    .flows
+                    .iter()
+                    .any(crate::hid::flow::Flow::used_for_discovery)
+            {
+                let plans: Plans = serde_json::from_str(raw.get()).map_err(|_| "设备库格式无效")?;
+                Arc::make_mut(cfg).compact(store(plans.flows.get()));
+            }
+            if !embedded
+                && let Some(base) = engine::BASE.configs.shared(id)
+                && base == cfg
+            {
+                *cfg = base.clone();
+                return Ok(());
+            }
+            let same = configs.entry(raw.get()).or_insert_with(|| cfg.clone());
+            if same == cfg {
+                *cfg = same.clone();
+            }
+            Ok(())
+        };
+        let entry: Entry = serde_json::from_str(row.get()).map_err(|_| "设备库格式无效")?;
+        let mut rule = match entry {
             Entry::Adapter(mut a) => {
                 snapshot.register_policy(&a.id, a.power_policy);
                 snapshot.register(&a.id, std::mem::take(&mut a.templates));
-                snapshot.insert(&a.id, a.config.clone(), a.shared.clone())?;
+                snapshot.insert(&a.id, &mut a.config, a.shared.clone(), |cfg| {
+                    intern(&a.id, cfg)
+                })?;
                 snapshot.adapters.insert(a.id.clone(), *a);
                 continue;
             }
             Entry::Binding(b) => {
                 let mut b = *b;
-                snapshot.insert(&b.product, b.config.clone(), b.shared.clone())?;
+                snapshot.insert(&b.product, &mut b.config, b.shared.clone(), |cfg| {
+                    intern(&b.product, cfg)
+                })?;
                 snapshot.register_policy(&b.product, b.power_policy);
                 snapshot.register(&b.product, std::mem::take(&mut b.templates));
                 b.resolve()?;
-                if !valid_label(&b.name, 128)
-                    || details.models.insert(b.ids()?, Arc::new(b)).is_some()
-                {
+                if !valid_label(&b.name, 128) || models.insert(b.ids()?, Arc::new(b)).is_some() {
                     return Err("设备库型号重复或名称无效".into());
                 }
                 continue;
             }
             Entry::Profile(r) => *r,
         };
-        rule.profile.validate()?;
-        if rule.profile.layout().library_rule.is_some()
-            || rule.profile.layout().shared_input().is_some()
-        {
-            return Err("设备已有专用驱动".into());
-        }
-        if let Some(review) = &rule.review {
-            if review.issue == 0
-                || !(2..=32).contains(&review.samples)
-                || review.fingerprint != support_trial::fingerprint(&rule.profile)?
-            {
-                return Err("设备库试测指纹或样本无效".into());
-            }
-        } else if rule.profile.layout().has_query() {
-            return Err("厂商查询缺少审核记录".into());
-        }
+
         if rule.id.is_empty()
             || rule.id.len() > 64
             || !rule
@@ -142,15 +236,12 @@ pub(super) fn parse(bytes: &[u8]) -> Result<(Vec<Rule>, Details)> {
         rules.push(rule);
     }
     if targets.iter().any(|(pair, _)| {
-        details.models.contains_key(pair) || snapshot.adapters.contains_key(&engine::key(*pair))
+        models.contains_key(pair) || snapshot.adapters.contains_key(&engine::key(*pair))
     }) {
         return Err("设备库目标冲突".into());
     }
-    models::validate(&details.models)?;
+    details.models = Arc::new(models);
     details.meta["protocols"] = json!(snapshot.protocols.len());
-    if (!snapshot.configs.is_empty() || !details.models.is_empty()) && !snapshot.check() {
-        return Err("设备库配置与接口不匹配".into());
-    }
     details.snapshot = Arc::new(snapshot);
     Ok((rules, details))
 }
@@ -298,11 +389,25 @@ pub fn activate_library(bytes: &[u8]) -> Result<usize> {
 }
 
 pub(super) fn info() -> Result<Value> {
+    info_for(None)
+}
+
+// A single file export or edit should not allocate an entire directory of
+// JSON rows. Use the same conversion and ownership logic for both views.
+pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
     let owned = personal()?;
     locked(|lib| {
         let mut info = lib.details.meta.clone();
-        let mut rows = Vec::with_capacity(lib.rules.len() + lib.details.snapshot.configs.len());
-        for r in &lib.rules {
+        let mut rows = Vec::with_capacity(if only.is_some() {
+            1
+        } else {
+            lib.rules.len() + lib.details.snapshot.configs.len()
+        });
+        for r in lib
+            .rules
+            .iter()
+            .filter(|r| only.is_none_or(|id| r.id == id))
+        {
             let (v, p) = r.profile.ids();
             rows.push(json!({
                 "name":r.profile.name,"product":format!("{v:04X}:{p:04X}"),"id":r.id,
@@ -311,18 +416,29 @@ pub(super) fn info() -> Result<Value> {
                 "query":r.profile.layout().has_query()
             }));
         }
-        let mut bindings: Vec<_> = lib.details.models.iter().collect();
-        bindings.sort_by_key(|(_, b)| (b.generic_name(), &b.name));
-        for (pair, b) in bindings {
-            rows.push(json!({
+        let binding = |pair: &Product, b: &models::Binding| {
+            json!({
                 "name":b.name,"product":b.product,"engine":b.engine(),"personal":owned.contains(pair)
-            }));
-        }
-        for (id, a) in &lib.details.snapshot.adapters {
+            })
+        };
+        let adapter = |id: &str, a: &engine::Adapter| {
             let personal = models::pair(id).is_some_and(|pair| owned.contains(&pair));
-            rows.push(
-                json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal}),
-            );
+            json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal})
+        };
+        let adapters = &lib.details.snapshot.adapters;
+        if let Some(id) = only {
+            if let Some(a) = adapters.get(id) {
+                rows.push(adapter(id, a));
+            } else if let Some(pair) = models::pair(id)
+                && let Some(b) = lib.details.models.get(&pair)
+            {
+                rows.push(binding(&pair, b));
+            }
+        } else {
+            let mut bindings: Vec<_> = lib.details.models.iter().collect();
+            bindings.sort_by_key(|(_, b)| (b.generic_name(), &b.name));
+            rows.extend(bindings.into_iter().map(|(pair, b)| binding(pair, b)));
+            rows.extend(adapters.iter().map(|(id, a)| adapter(id, a)));
         }
         info["rows"] = Value::Array(rows);
         Ok(info)
@@ -607,6 +723,24 @@ mod tests {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
     }
     #[test]
+    fn all_bundled_views_use_the_same_validated_index() {
+        let (_, details) = parse(bundled()).unwrap();
+        let copy = bundled().to_vec();
+        let (_, other) = parse(&copy).unwrap();
+        assert!(Arc::ptr_eq(&engine::BASE, &details.snapshot));
+        assert!(Arc::ptr_eq(&details.snapshot, &other.snapshot));
+        assert!(Arc::ptr_eq(&details.models, &other.models));
+        let configs = &details.snapshot.configs;
+        for (id, a) in &details.snapshot.adapters {
+            assert!(a.templates.is_empty());
+            assert!(Arc::ptr_eq(&a.config, configs.shared(id).unwrap()));
+        }
+        for b in details.models.values() {
+            assert!(b.templates.is_empty());
+            assert!(Arc::ptr_eq(&b.config, configs.shared(&b.product).unwrap()));
+        }
+    }
+    #[test]
     fn denied_library_query_never_creates_unknown_devices_or_renews_a_sample() {
         let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
         let rule = rules[0].clone();
@@ -772,7 +906,10 @@ mod tests {
             details.snapshot.wire(id, "QMK").unwrap().frames[0].percent,
             5
         );
-        assert_eq!(same.1["QMK"].frames[0].percent, 1);
+        assert_eq!(
+            details.snapshot.wire(same.0, "QMK").unwrap().frames[0].percent,
+            1
+        );
         doc["rules"][i]["templates"]["QMK"]["frames"][0]["mask"] = json!(0);
         assert!(validate(&doc).is_err());
         doc["rules"][i]["templates"]["QMK"]["frames"][0]["mask"] = json!(255);

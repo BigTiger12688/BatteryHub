@@ -7,8 +7,8 @@ use super::{
 use crate::DeviceIcon;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
-    sync::{Arc, LazyLock, RwLock},
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{Arc, LazyLock, Mutex, RwLock},
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -16,6 +16,10 @@ use std::{
 pub(super) struct Config {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flows: Vec<super::flow::Flow>,
+    // Present only in the routing index. Use ConfigIndex::load to access
+    // complete plans, including for validation, overrides and exports.
+    #[serde(skip)]
+    pub(super) deferred: Option<Arc<Deferred>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wireless: Option<Box<super::mice::Wireless>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,9 +42,28 @@ pub(super) struct Config {
     pub interval_sec: Option<u16>,
     pub timeout_ms: Option<u16>,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Deferred {
+    raw: std::borrow::Cow<'static, str>,
+    count: usize,
+}
 impl Config {
+    pub fn compact(&mut self, raw: std::borrow::Cow<'static, str>) {
+        self.deferred = Some(Arc::new(Deferred {
+            raw,
+            count: self.flows.len(),
+        }));
+        self.flows = Vec::new();
+    }
+    pub fn has_flows(&self) -> bool {
+        self.flow_count() != 0
+    }
+    pub fn flow_count(&self) -> usize {
+        self.deferred.as_ref().map_or(self.flows.len(), |d| d.count)
+    }
     pub fn valid(&self) -> bool {
-        self.calibration.as_ref().is_none_or(|p| p.valid())
+        self.deferred.is_none()
+            && self.calibration.as_ref().is_none_or(|p| p.valid())
             && !matches!(self.raw_max, Some(0))
             && !matches!(self.grace_sec, Some(86401..))
             && !matches!(self.step_percent, Some(0 | 51..))
@@ -124,24 +147,142 @@ pub(super) struct Adapter {
     pub id: String,
     pub name: String,
     pub adapter: String,
-    pub config: Config,
+    pub config: Arc<Config>,
     pub shared: Option<String>,
     pub pair: Option<Pairing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<super::profile_policy::Schedule>,
 }
-#[derive(Default, Clone)]
+/// The discovery index, adapters and hardware bindings refer to the same
+/// immutable settings. Keep callers borrowing Config, including on hot paths.
+#[derive(Default)]
+pub(super) struct ConfigIndex {
+    entries: BTreeMap<String, Arc<Config>>,
+    decoded: Cache<Config, Arc<Config>>,
+}
+
+impl std::ops::Deref for ConfigIndex {
+    type Target = BTreeMap<String, Arc<Config>>;
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+impl ConfigIndex {
+    pub fn load(&self, id: &str) -> Option<Arc<Config>> {
+        let entry = self.entries.get(id)?;
+        let Some(deferred) = &entry.deferred else {
+            return Some(entry.clone());
+        };
+        self.decoded.read(entry, || {
+            let mut cfg = (**entry).clone();
+            cfg.flows = serde_json::from_str(&deferred.raw).ok()?;
+            cfg.deferred = None;
+            Some(Arc::new(cfg))
+        })
+    }
+    pub fn shared(&self, id: &str) -> Option<&Arc<Config>> {
+        self.entries.get(id)
+    }
+    pub fn get(&self, id: &str) -> Option<&Config> {
+        self.entries.get(id).map(Arc::as_ref)
+    }
+}
+impl std::ops::Index<&str> for ConfigIndex {
+    type Output = Config;
+    fn index(&self, id: &str) -> &Config {
+        &self.entries[id]
+    }
+}
+#[cfg(test)]
+impl<'a> IntoIterator for &'a ConfigIndex {
+    type Item = (&'a String, &'a Arc<Config>);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, Arc<Config>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct WireSource {
+    pub collection: (u16, u16),
+    encoded: Arc<[u8]>,
+}
+const CACHE_LIMIT: usize = 16;
+type CacheEntries<K, V> = VecDeque<(Arc<K>, V)>;
+struct Cache<K: ?Sized, V>(Mutex<CacheEntries<K, V>>);
+impl<K: ?Sized, V> Default for Cache<K, V> {
+    fn default() -> Self {
+        Self(Mutex::new(VecDeque::new()))
+    }
+}
+impl<K: ?Sized, V: Clone> Cache<K, V> {
+    fn read(&self, key: &Arc<K>, decode: impl FnOnce() -> Option<V>) -> Option<V> {
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = cache.iter().position(|(k, _)| Arc::ptr_eq(k, key)) {
+            if i != 0 {
+                let item = cache.remove(i).unwrap();
+                cache.push_front(item);
+            }
+            return Some(cache[0].1.clone());
+        }
+        drop(cache);
+        let value = decode()?;
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !cache.iter().any(|(k, _)| Arc::ptr_eq(k, key)) {
+            if cache.len() == CACHE_LIMIT {
+                cache.pop_back();
+            }
+            cache.push_front((key.clone(), value.clone()));
+        }
+        Some(value)
+    }
+}
+#[derive(Default)]
+struct WireCache {
+    // The same template name may represent different bytes on two devices.
+    // Keys are interned per snapshot. No cache entry survives activation.
+    sources: BTreeSet<Arc<[u8]>>,
+    decoded: Cache<[u8], Wire>,
+}
+impl WireCache {
+    fn intern(&mut self, wire: Wire) -> WireSource {
+        let bytes = serde_json::to_vec(&wire).expect("protocol serialization");
+        let encoded = self
+            .sources
+            .get(bytes.as_slice())
+            .cloned()
+            .unwrap_or_else(|| {
+                let bytes: Arc<[u8]> = bytes.into();
+                self.sources.insert(bytes.clone());
+                bytes
+            });
+        WireSource {
+            collection: wire.collection,
+            encoded,
+        }
+    }
+    fn load(&self, source: &WireSource) -> Wire {
+        self.decoded
+            .read(&source.encoded, || {
+                serde_json::from_slice(&source.encoded).ok()
+            })
+            .expect("serialized protocol")
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Snapshot {
     pub power_policies: BTreeMap<String, crate::energy::PowerPolicy>,
     pub adapters: BTreeMap<String, Adapter>,
-    pub configs: BTreeMap<String, Config>,
+    pub configs: ConfigIndex,
     pub discovery: Vec<String>,
     pub serial_index: BTreeMap<u16, String>,
     pub audio_index: BTreeMap<u8, String>,
     pub shared: BTreeMap<String, String>,
     // Fallback for discovery probes without a known hardware ID.
-    pub protocols: Protocols,
-    pub per_device: BTreeMap<String, Protocols>,
+    pub protocols: BTreeMap<String, WireSource>,
+    pub per_device: BTreeMap<String, BTreeMap<String, WireSource>>,
+    wires: WireCache,
 }
 impl Snapshot {
     pub fn register_policy(&mut self, id: &str, policy: Option<crate::energy::PowerPolicy>) {
@@ -150,19 +291,32 @@ impl Snapshot {
         }
     }
     pub fn register(&mut self, id: &str, templates: Protocols) {
-        for (name, wire) in &templates {
+        let mut refs = BTreeMap::new();
+        for (name, wire) in templates {
+            let source = self.wires.intern(wire);
             self.protocols
                 .entry(name.clone())
-                .or_insert_with(|| wire.clone());
+                .or_insert_with(|| source.clone());
+            refs.insert(name, source);
         }
-        if !templates.is_empty() {
-            self.per_device.insert(id.to_owned(), templates);
+        if !refs.is_empty() {
+            self.per_device.insert(id.to_owned(), refs);
         }
     }
-    pub fn wire(&self, id: &str, name: &str) -> Option<&Wire> {
-        self.per_device.get(id)?.get(name)
+    pub fn wire(&self, id: &str, name: &str) -> Option<Wire> {
+        Some(self.wires.load(self.per_device.get(id)?.get(name)?))
     }
-    pub fn insert(&mut self, id: &str, c: Config, shared: Option<String>) -> Result<(), String> {
+    #[cfg(test)]
+    pub fn fallback(&self, name: &str) -> Wire {
+        self.wires.load(&self.protocols[name])
+    }
+    pub fn insert(
+        &mut self,
+        id: &str,
+        c: &mut Arc<Config>,
+        shared: Option<String>,
+        compact: impl FnOnce(&mut Arc<Config>) -> Result<(), String>,
+    ) -> Result<(), String> {
         if c.wireless.as_ref().is_some_and(|w| w.discovery.is_some()) {
             self.discovery.push(id.to_owned());
         }
@@ -177,9 +331,11 @@ impl Snapshot {
                 self.audio_index.insert(a.rank, id.into());
             }
         }
-        if !c.valid() || self.configs.insert(id.to_string(), c).is_some() {
+        if !c.valid() || self.configs.contains_key(id) {
             return Err(format!("设备库规则无效 {id}"));
         }
+        compact(c)?;
+        self.configs.entries.insert(id.to_string(), c.clone());
         Ok(())
     }
     fn extension(&self, id: &str, c: &Config) -> bool {
@@ -245,59 +401,27 @@ impl Snapshot {
                         && !v.name.chars().any(char::is_control)
                 })
             })
-            && self.configs.iter().all(|(k, c)| {
+            && self.configs.keys().all(|k| {
+                let Some(c) = self.configs.load(k) else {
+                    return false;
+                };
                 c.reports.len() == self.per_device.get(k).map_or(0, BTreeMap::len)
-                    && base.configs.get(k).map_or_else(
-                        || self.extension(k, c),
+                    && base.configs.load(k).map_or_else(
+                        || self.extension(k, &c),
                         |b| {
-                            c.compatible(b)
+                            c.compatible(&b)
                                 && c.reports.iter().all(|t| {
                                     self.wire(k, t)
                                         .zip(base.wire(k, t))
-                                        .is_some_and(|(w, b)| w.same_layout(b))
+                                        .is_some_and(|(w, b)| w.same_layout(&b))
                                 })
                         },
                     )
             })
     }
 }
-pub(super) static BASE: LazyLock<Arc<Snapshot>> = LazyLock::new(|| {
-    let doc: serde_json::Value = serde_json::from_slice(crate::library_files::bundled()).unwrap();
-    let mut s = Snapshot::default();
-    for row in doc["rules"].as_array().unwrap() {
-        if let Some(policy) = row.get("powerPolicy") {
-            let id = row["id"].as_str().or(row["product"].as_str()).unwrap();
-            s.register_policy(
-                id,
-                serde_json::from_value(policy.clone()).expect("power policy"),
-            );
-        } else if let Some(policy) = row.pointer("/profile/powerPolicy") {
-            let id = format!("official-{}", row["id"].as_str().unwrap());
-            s.register_policy(
-                &id,
-                serde_json::from_value(policy.clone()).expect("power policy"),
-            );
-        }
-        if let Some(w) = row.get("templates") {
-            let id = row["id"].as_str().or(row["product"].as_str()).unwrap();
-            s.register(id, serde_json::from_value(w.clone()).unwrap());
-        }
-        if row.get("adapter").is_some() {
-            let mut a: Adapter = serde_json::from_value(row.clone()).unwrap();
-            a.templates.clear();
-            s.insert(&a.id, a.config.clone(), a.shared.clone()).unwrap();
-            s.adapters.insert(a.id.clone(), a);
-        } else if let Some(id) = row["product"].as_str() {
-            s.insert(
-                id,
-                serde_json::from_value(row["config"].clone()).expect("binding config"),
-                row["shared"].as_str().map(str::to_owned),
-            )
-            .unwrap();
-        }
-    }
-    Arc::new(s)
-});
+pub(super) static BASE: LazyLock<Arc<Snapshot>> =
+    LazyLock::new(super::custom::catalog::base_snapshot);
 static ACTIVE: LazyLock<RwLock<Arc<Snapshot>>> = LazyLock::new(|| RwLock::new(BASE.clone()));
 pub(super) fn install(s: Arc<Snapshot>) {
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = s;
@@ -346,16 +470,16 @@ impl Config {
 // require a merge. Do not hold the registry lock during an HID operation.
 pub(super) fn with_config<R>(id: &str, read: impl FnOnce(&Config) -> R) -> R {
     let snapshot = snapshot();
-    let Some(base) = snapshot.configs.get(id) else {
+    let Some(base) = snapshot.configs.load(id) else {
         return read(&Config::default());
     };
     if let Some(c) = native::options(id)
-        .map(|c| c.inherit(base))
-        .filter(|c| c.compatible(base))
+        .map(|c| c.inherit(&base))
+        .filter(|c| c.compatible(&base))
     {
         read(&c)
     } else {
-        read(base)
+        read(&base)
     }
 }
 pub(super) fn config(id: &str) -> Config {
@@ -366,8 +490,8 @@ pub(super) fn report_by_id(id: &str, name: &str) -> Option<Wire> {
     let base = s.wire(id, name)?;
     Some(
         native::report(id, name)
-            .filter(|w| w.compatible(base))
-            .unwrap_or_else(|| base.clone()),
+            .filter(|w| w.compatible(&base))
+            .unwrap_or(base),
     )
 }
 #[cfg(test)]
@@ -375,13 +499,85 @@ pub(super) fn report(pair: (u16, u16), name: &str) -> Wire {
     let snapshot = snapshot();
     let base = snapshot
         .wire(&key(pair), name)
-        .unwrap_or_else(|| &snapshot.protocols[name]);
+        .unwrap_or_else(|| snapshot.fallback(name));
     native::report(&key(pair), name)
-        .filter(|w| w.compatible(base))
-        .unwrap_or_else(|| base.clone())
+        .filter(|w| w.compatible(&base))
+        .unwrap_or(base)
 }
 pub(super) fn timeout(pair: (u16, u16), fallback: u64) -> u64 {
     with_config(&key(pair), |c| c.timeout_ms)
         .map(u64::from)
         .unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_cache_eviction_does_not_change_any_original_configuration() {
+        #[derive(Deserialize)]
+        struct Original {
+            id: Option<String>,
+            product: Option<String>,
+            config: Option<Config>,
+        }
+        #[derive(Deserialize)]
+        struct Document<'a> {
+            #[serde(borrow)]
+            rules: Vec<&'a serde_json::value::RawValue>,
+        }
+        let doc: Document = serde_json::from_slice(crate::library_files::bundled()).unwrap();
+        let mut configs = ConfigIndex::default();
+        configs.entries.clone_from(&BASE.configs.entries);
+        let mut first = None;
+        for raw in doc.rules {
+            let entry: Original = serde_json::from_str(raw.get()).unwrap();
+            let Some(original) = entry.config else {
+                continue;
+            };
+            let id = entry.product.or(entry.id).unwrap();
+            let header = configs.get(&id).unwrap();
+            assert_eq!(header.flow_count(), original.flows.len(), "{id}");
+            let loaded = configs.load(&id).unwrap();
+            assert_eq!(*loaded, original, "{id}");
+            if let Some(source) = &header.deferred {
+                assert!(matches!(source.raw, std::borrow::Cow::Borrowed(_)));
+                assert!(Arc::ptr_eq(&loaded, &configs.load(&id).unwrap()));
+                first.get_or_insert((id, loaded));
+            }
+        }
+        assert_eq!(configs.decoded.0.lock().unwrap().len(), CACHE_LIMIT);
+        let (id, held) = first.unwrap();
+        let reloaded = configs.load(&id).unwrap();
+        assert_eq!(held, reloaded);
+        assert!(!Arc::ptr_eq(&held, &reloaded));
+    }
+
+    #[test]
+    fn protocol_cache_shares_identical_bytes_and_reloads_evicted_variants() {
+        let mut library = Snapshot::default();
+        let original = BASE.wire("3434:D030", "QMK").unwrap();
+        for id in ["a", "b"] {
+            library.register(id, BTreeMap::from([("QMK".into(), original.clone())]));
+        }
+        assert_eq!(library.wires.sources.len(), 1);
+        assert!(library.wires.decoded.0.lock().unwrap().is_empty());
+        assert_eq!(library.wire("a", "QMK").unwrap(), original);
+        assert_eq!(library.wire("b", "QMK").unwrap(), original);
+        assert_eq!(library.wires.decoded.0.lock().unwrap().len(), 1);
+
+        for i in 0..CACHE_LIMIT + 2 {
+            let id = i.to_string();
+            let mut variant = original.clone();
+            variant.request.push(i as u8);
+            library.register(&id, BTreeMap::from([("QMK".into(), variant.clone())]));
+            assert_eq!(library.wire(&id, "QMK").unwrap(), variant);
+        }
+        assert_eq!(library.wires.decoded.0.lock().unwrap().len(), CACHE_LIMIT);
+        assert_eq!(library.wire("a", "QMK").unwrap(), original);
+        assert_eq!(library.wire("b", "QMK").unwrap(), original);
+        assert_eq!(library.wires.decoded.0.lock().unwrap().len(), CACHE_LIMIT);
+        assert!(library.wire("unknown", "QMK").is_none());
+    }
 }

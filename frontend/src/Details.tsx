@@ -1,0 +1,291 @@
+import { ConfirmAction } from "./Feedback"
+import { lazy, useState } from "react"
+import { cellName, formatReading, formatCellStatus } from "./reading"
+import { EnergyDetails } from "./Energy"
+import { ReceptionInfo } from "./ReceptionInfo"
+import { Button, Input, Modal, Switch } from "@heroui/react"
+import { Activity, ChartSpline, Check, ChevronRight, MicOff, Trash2, Usb, Zap } from "lucide-react"
+import { action, call, type Device, type Preference, type Snapshot } from "./model"
+import { t, localizeMessage } from "./i18n"
+import { deviceLevels, LevelEditor } from "./Levels"
+import type { Levels } from "./model"
+
+import { lastReadingTime, status, SymbolIcon } from "./Devices"
+
+const Analysis = lazy(() => import("./Analysis").then(m => ({ default: m.Analysis })))
+
+export function Details({
+  capture,
+  captureBusy,
+  snap,
+  d,
+  close,
+  history,
+}: {
+  snap: Snapshot
+  d: Device
+  close: () => void
+  capture?: () => void
+  captureBusy?: boolean
+  history: () => void
+}) {
+  const [showStudy,study]=useState(false)
+  const [pref, set] = useState(d.pref)
+  const mode = !pref.levels ? "global" : pref.levels[0] ? "custom" : "off"
+  const [custom, editCustom] = useState<Levels>(() => d.pref.previous_levels ?? deviceLevels(d, snap.settings))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  if(showStudy) return <Analysis d={d} back={()=>study(false)} close={close} record={snap.settings.record} subtitle={d.via+" · "+status(d,deviceLevels(d,snap.settings))}/>
+  function patch(p: Partial<Preference>) {
+    set((old) => ({ ...old, ...p }))
+  }
+  async function run(fn: () => Promise<void>) {
+    setError("")
+    setBusy(true)
+    try {
+      await fn()
+    } catch (e) {
+      setError(localizeMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal>
+      <Modal.Backdrop
+        isOpen
+        onOpenChange={(v) => {
+          if (!v) close()
+        }}
+      >
+        <Modal.Container scroll="inside">
+          <Modal.Dialog className="device-dialog sm:max-w-[510px]">
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <div className="flex gap-4 items-center min-w-0 pr-5">
+                <SymbolIcon d={d} />
+                <div className="min-w-0">
+                  <Modal.Heading className="truncate">{d.name}</Modal.Heading>
+                  <div className="text-sm text-muted flex gap-2 items-center mt-1">
+                    {d.via} · {status(d, deviceLevels(d, snap.settings))}{" "}
+                    {d.live
+                      ? formatReading(d)
+                      : d.percent >= 0
+                        ? t("上次电量") + " " + formatReading(d)
+                        : d.connected && !d.asleep
+                          ? t("等待读数")
+                          : ""}
+                  </div>
+                </div>
+              </div>
+            </Modal.Header>
+            <Modal.Body>
+              <div className="flex flex-col gap-4 text-sm py-1">
+                <Button className="w-full justify-start" variant="tertiary" onPress={()=>study(true)}><Activity size={16}/>{t("电量分析")}<ChevronRight size={15} className="ms-auto"/></Button>
+                {d.canCapture && capture && <Button variant="tertiary" className="w-full justify-start" isDisabled={captureBusy} onPress={capture}><Usb size={16}/>{t("USB 抓包")}<ChevronRight size={15} className="ms-auto"/></Button>}
+                {d.cachedAt != null && <span className="text-xs text-muted">{lastReadingTime(d)}</span>}
+                {d.batteries?.length || d.detail || d.health != null ? (
+                  <div className="bg-surface-secondary rounded-xl px-4 py-3 space-y-1">
+                    {d.batteries?.map((cell) => (
+                      <div className="flex flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]" key={cell.name}>
+                        <strong>{cellName(cell.name, d.kind)}</strong>
+                        {cell.online && d.connected ? (
+                          <div className="flex flex-wrap gap-2 items-center">
+                            {cell.muted && (
+                              <span className="inline-flex gap-1 items-center">
+                                <MicOff size={14} />
+                                {t("已静音")}
+                              </span>
+                            )}
+                            {cell.inferred_full && <span>{t("可能已充满")}</span>}
+                            {cell.full && cell.level !== "Full" && <span className="inline-flex gap-1 items-center"><Check size={14} />{t("已充满")}</span>}
+                            {!cell.full && cell.charging && (
+                              <span className="inline-flex gap-1 items-center">
+                                <Zap size={14} />
+                                {t("充电中")}
+                              </span>
+                            )}
+                            {cell.percent >= 0
+                              ? formatReading(cell)
+                              : !cell.full && !cell.charging && formatCellStatus(cell)}
+                          </div>
+                        ) : (
+                          <span className="text-muted">{t("离线")}</span>
+                        )}
+                      </div>
+                    ))}
+                    {d.detail && (
+                      <p className="text-xs text-muted">
+                        {localizeMessage(d.detail).replace("Noise reduction", () => t("降噪档位"))}
+                      </p>
+                    )}
+                    {d.health != null && (
+                      <p className="text-xs text-muted">
+                        {t("电池健康度")} {d.health}% · {d.fullMwh} / {d.designMwh} mWh
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+                <EnergyDetails energy={d.energy} saved={d.pref.query_mode} draft={pref.query_mode}
+                  disabled={busy} change={query_mode => patch({ query_mode })} />
+                {d.reception && <ReceptionInfo data={d.reception} kind={d.kind} />}
+                <div className="grid grid-cols-[1.65fr_1fr] gap-3">
+                  <label className="field">
+                    {t("设备别名")}
+                    <Input
+                      value={pref.alias}
+                      placeholder={d.name}
+                      maxLength={64}
+                      onChange={(e) => patch({ alias: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    {t("排序")}
+                    <Input
+                      type="number"
+                      className="w-full"
+                      min={-999}
+                      max={999}
+                      value={String(pref.order)}
+                      onChange={(e) =>
+                        patch({ order: Math.max(-999, Math.min(999, Math.trunc(+e.target.value))) })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="font-medium">{t("低电提醒")}</span>
+                    <div role="group" aria-label={t("低电提醒")} className="mode-buttons">
+                      {(
+                        [
+                          ["global", t("跟随全局")],
+                          ["custom", t("自定义")],
+                          ["off", t("静音提醒")],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <Button
+                          key={key}
+                          aria-pressed={mode === key}
+                          variant="ghost"
+                          size="sm"
+                          onPress={() =>
+                            patch({
+                              levels: key === "global" ? null : key === "off" ? [0, 0, 0] : custom,
+                            })
+                          }
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  {mode === "custom" && (
+                    <LevelEditor
+                      compact
+                      levels={custom}
+                      deviceName={pref.alias || d.name}
+                      onChange={(levels) => {
+                        editCustom(levels)
+                        patch({ levels })
+                      }}
+                    />
+                  )}
+                  {mode !== "custom" && (
+                    <p className="text-xs text-muted">
+                      {mode === "off"
+                        ? t("仅关闭此设备的低电通知，图标仍显示全局档位。")
+                        : t("全局阈值") + " · " + snap.settings.levels.map((n) => n + "%").join(" / ")}
+                    </p>
+                  )}
+                  {!snap.settings.low_alerts && mode !== "off" && (
+                    <p className="text-xs text-muted">{t("全局低电通知已关闭，图标仍会更新。")}</p>
+                  )}
+                </div>
+                <label className="flex justify-between items-center gap-3">
+                  <span className="font-medium">
+                    {t("充电目标提醒")} (%)
+                    <small className="block mt-1 font-normal text-muted">
+                      {t("填 0 关闭充电目标提醒。")}
+                    </small>
+                  </span>
+                  <Input
+                    type="number"
+                    className="w-24"
+                    min={0}
+                    max={99}
+                    value={String(pref.charge_limit)}
+                    onChange={(e) =>
+                      patch({ charge_limit: Math.max(0, Math.min(99, Math.trunc(+e.target.value))) })
+                    }
+                  />
+                </label>
+                {(
+                  [
+                    ["hidden", t("隐藏设备并停用提醒")],
+                    ...(d.idleSupported
+                      ? [["keep_connected", t("空闲时保持连接")]]
+                      : []),
+                  ] as const
+                ).map(([key, text]) => (
+                  <Switch
+                    key={key}
+                    aria-label={text}
+                    className="w-full flex-row! justify-between"
+                    isSelected={!!pref[key as keyof Preference]}
+                    onChange={(value) => patch({ [key]: value })}
+                  >
+                    <Switch.Content className="w-full justify-between">
+                      <span>{text}</span>
+                      <Switch.Control>
+                        <Switch.Thumb />
+                      </Switch.Control>
+                    </Switch.Content>
+                  </Switch>
+                ))}
+                {error && (
+                  <p role="alert" className="text-danger">
+                    {error}
+                  </p>
+                )}
+              </div>
+            </Modal.Body>
+            <Modal.Footer>
+              {!d.connected && !d.key.startsWith("custom:") && (
+                <ConfirmAction title={t("从列表中移除此设备？历史记录会保留。")} accept={t("移除设备")}
+                  disabled={busy} onConfirm={() => void run(async () => {
+                    await action("forget", { key: d.key })
+                    close()
+                  })}>
+                  <Button variant="danger-soft" isDisabled={busy} isIconOnly aria-label={t("移除设备")}>
+                    <Trash2 size={16} />
+                  </Button>
+                </ConfirmAction>
+              )}
+              <Button variant="ghost" onPress={history}>
+                <ChartSpline size={16} />
+                {t("电量历史")}
+              </Button>
+              <div className="flex-1" />
+              <Button variant="tertiary" slot="close">
+                {t("取消")}
+              </Button>
+              <Button
+                isDisabled={busy}
+                onPress={() =>
+                  void run(async () => {
+                    await call("device", { key: d.key, patch: pref })
+                    close()
+                  })
+                }
+              >
+                <Check size={16} />
+                {t("保存")}
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+    </Modal>
+  )
+}

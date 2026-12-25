@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from "react"
+import { useLayoutEffect, useState, useRef, useEffect, useMemo } from "react"
 import { Button, Card, TextArea, Label, TextField } from "@heroui/react"
 import { Activity, RefreshCw, Copy, Send, Square, CornerDownLeft } from "lucide-react"
 import { listen } from "@tauri-apps/api/event"
@@ -45,11 +45,15 @@ function timer(seconds: number) {
   return [Math.floor(seconds / 60), seconds % 60].map((n) => String(n).padStart(2, "0")).join(":")
 }
 type Target = { key: string; title: string }
-export function CapturePage({ preference, demo, onLocked }: {
+export function CapturePage({ preference, demo, onLocked, active, retain }: {
+  active: boolean
+  retain: (dirty: boolean) => void
   preference: { product?: string }
   demo: boolean
   onLocked?: (key: string) => void
 }) {
+  const [changed, setChanged] = useState(false)
+  const [draft, setDraft] = useState(false)
   const [driver, setDriver] = useState("")
   const [check, again] = useState(0)
   const [targets, update] = useState<Target[]>([])
@@ -93,6 +97,9 @@ export function CapturePage({ preference, demo, onLocked }: {
   }
   const device = targets.find((x) => x.key === key)
   useEffect(() => { onLocked?.(busy ? key : "") }, [busy, key, onLocked])
+  useLayoutEffect(() => {
+    retain(changed || busy || draft || !!preference.product)
+  }, [changed, busy, draft, preference.product, retain])
   const applied = useRef<typeof preference | null>(null)
   useEffect(() => {
     if (demo || busy || applied.current === preference) return
@@ -119,6 +126,7 @@ export function CapturePage({ preference, demo, onLocked }: {
                 value={key}
                 options={targets.map((x) => [x.key, x.title])}
                 change={(v) => {
+                  setChanged(true)
                   intended.current = { key: v }
                   choose(v)
                   tell("")
@@ -143,11 +151,17 @@ export function CapturePage({ preference, demo, onLocked }: {
         </div>
         <Feedback message={error} />
       </Card>
-      {device && !loading && <DeviceCapture key={key} device={device} ready={driver === "ready"} block={block} />}
+      {device && !loading && <DeviceCapture active={active} retain={setDraft} key={key} device={device} ready={driver === "ready"} block={block} />}
     </div>
   )
 }
-function DeviceCapture({ device, block, ready }: { device: Target; ready: boolean; block: (v: boolean) => void }) {
+function DeviceCapture({ device, block, ready, active, retain }: {
+  device: Target
+  ready: boolean
+  block: (v: boolean) => void
+  active: boolean
+  retain: (dirty: boolean) => void
+}) {
   const [seconds, duration] = useState(0)
   const [busy, wait] = useState(false)
   const [sending, writing] = useState(false)
@@ -159,6 +173,15 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
   const [count, add] = useState(0)
   const [error, fail] = useState("")
   const [message, tell] = useState("")
+  const [visible, setVisible] = useState(!document.hidden)
+  const showTrace = active && visible
+  const dirty = !!(busy || sending || packets.length || text || seconds || selected)
+  useLayoutEffect(() => { retain(dirty) }, [retain, dirty])
+  useEffect(() => {
+    const visibility = () => setVisible(!document.hidden)
+    document.addEventListener("visibilitychange", visibility)
+    return () => document.removeEventListener("visibilitychange", visibility)
+  }, [])
   const token = useRef("")
   const stopping = useRef(false)
   async function stop() {
@@ -171,6 +194,7 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
   }
   const list = useRef<HTMLOListElement>(null)
   const follow = useRef(true)
+  const scroll = useRef(0)
   const logSize = useRef("")
   useEffect(() => {
     const log = list.current
@@ -183,9 +207,10 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
     observer.observe(log)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => {
-    if (follow.current && list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [packets])
+  useLayoutEffect(() => {
+    const log = list.current
+    if (showTrace && log) log.scrollTop = follow.current ? log.scrollHeight : scroll.current
+  }, [packets, showTrace])
   useEffect(() => {
     let alive = true
     select(0)
@@ -326,12 +351,14 @@ function DeviceCapture({ device, block, ready }: { device: Target; ready: boolea
           onScroll={(e) => {
             const el = e.currentTarget
             if (logSize.current !== [el.clientWidth, el.clientHeight].join("/")) return
+            if (!showTrace || !el.clientHeight) return
+            scroll.current = el.scrollTop
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32
           }}
           dir="ltr"
           className="usb-trace space-y-2 select-text rounded-xl bg-surface-secondary p-2 overflow-y-auto"
         >
-          {packets.map((p, i) => (
+          {showTrace && packets.map((p, i) => (
             <li key={count - packets.length + i} data-flow={p.incoming ? "in" : "out"} className="usb-packet min-w-0">
               <div className="flex gap-2 items-center justify-between text-xs text-muted">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

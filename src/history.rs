@@ -610,7 +610,10 @@ impl History {
             .samples
             .iter()
             .filter(|p| {
-                valid_time(p.time) && retained.contains(&p.time) && (0..=100).contains(&p.percent)
+                p.time >= since
+                    && valid_time(p.time)
+                    && retained.contains(&p.time)
+                    && (0..=100).contains(&p.percent)
             })
             .copied()
             .collect();
@@ -629,7 +632,6 @@ impl History {
         summary.full_hours = summary.forecast.full_hours;
         summary.minutes_to_full = summary.forecast.to_full;
         summary.percent_per_hour = summary.forecast.rate;
-        points.retain(|p| p.time >= since);
         if let (Some(first), Some(last)) = (points.first(), points.last()) {
             summary.latest = Some(last.percent);
             summary.change = Some(last.percent - first.percent);

@@ -129,16 +129,32 @@ impl Reading {
 fn read_until<T>(
     d: &HidDevice,
     timeout_ms: u64,
+    decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
+    listen_until(d, timeout_ms, decode, true)
+}
+fn listen_until<T>(
+    d: &HidDevice,
+    timeout_ms: u64,
     mut decode: impl FnMut(&[u8]) -> Option<T>,
+    account_timeout: bool,
 ) -> Option<T> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut frame = [0u8; 1024];
     loop {
-        let left = deadline.checked_duration_since(Instant::now())?;
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            if account_timeout {
+                traffic::timeout();
+            }
+            return None;
+        };
         let size = d
             .read_timeout(&mut frame, left.as_millis().max(1) as i32)
             .ok()?;
         if size == 0 {
+            if account_timeout {
+                traffic::timeout();
+            }
             return None;
         }
         if let Some(value) = decode(&frame[..size]) {
@@ -211,7 +227,7 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     if cfg.endpoints.iter().any(|e| e.usb_only) {
         return endpoints::poll(api, info, usage);
     }
-    if !cfg.flows.is_empty() {
+    if cfg.has_flows() {
         if let Some(d) = engine::with_config(&id, |c| {
             meter::flow(info, || flow::poll(api, info, &c.flows))
         }) {
@@ -275,6 +291,9 @@ fn poll(tx: mpsc::Sender<Device>) {
 /// Bound total wait time, including synchronous feature reports inside the OS
 /// driver. If a driver stalls, return prior successes and never stack workers.
 pub fn scan() -> Vec<Device> {
+    scan_focused(None)
+}
+pub(crate) fn scan_focused(focus: Option<traffic::Focus>) -> Vec<Device> {
     static BUSY: AtomicBool = AtomicBool::new(false);
     if BUSY.swap(true, Ordering::AcqRel) {
         return Vec::new();
@@ -292,6 +311,7 @@ pub fn scan() -> Vec<Device> {
         .name("battery-hid".into())
         .spawn(move || {
             let _guard = guard;
+            traffic::focus(focus);
             traffic::inventory(deadline, Duration::from_secs(3));
             poll(tx);
         });

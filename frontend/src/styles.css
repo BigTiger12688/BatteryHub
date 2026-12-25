@@ -1,7 +1,45 @@
 @import "tailwindcss";
-@import "@heroui/styles";
+/* Use the public HeroUI layers in their upstream order. Include the
+   primitives used by composite controls (e.g. Select uses ListBox + Popover). */
+@import "@heroui/styles/base" layer(base);
+@import "@heroui/styles/base/scrollbar.css" layer(base);
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/description.css" layer(components);
+@import "@heroui/styles/components/error-message.css" layer(components);
+@import "@heroui/styles/components/field-error.css" layer(components);
+@import "@heroui/styles/components/label.css" layer(components);
+@import "@heroui/styles/components/disclosure.css" layer(components);
+@import "@heroui/styles/components/tabs.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+@import "@heroui/styles/components/list-box-item.css" layer(components);
+@import "@heroui/styles/components/list-box-section.css" layer(components);
+@import "@heroui/styles/components/list-box.css" layer(components);
+@import "@heroui/styles/components/switch.css" layer(components);
+@import "@heroui/styles/components/chip.css" layer(components);
+@import "@heroui/styles/components/alert.css" layer(components);
+@import "@heroui/styles/components/spinner.css" layer(components);
+@import "@heroui/styles/components/toast.css" layer(components);
+@import "@heroui/styles/components/checkbox.css" layer(components);
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/input-group.css" layer(components);
+@import "@heroui/styles/components/number-field.css" layer(components);
+@import "@heroui/styles/components/textfield.css" layer(components);
+@import "@heroui/styles/components/textarea.css" layer(components);
+@import "@heroui/styles/components/card.css" layer(components);
+@import "@heroui/styles/components/header.css" layer(components);
+@import "@heroui/styles/components/separator.css" layer(components);
+@import "@heroui/styles/components/surface.css" layer(components);
+@import "@heroui/styles/components/alert-dialog.css" layer(components);
+@import "@heroui/styles/components/modal.css" layer(components);
+@import "@heroui/styles/components/popover.css" layer(components);
+@import "@heroui/styles/components/tooltip.css" layer(components);
+@import "@heroui/styles/components/select.css" layer(components);
+@import "@heroui/styles/components/scroll-shadow.css" layer(components);
+@import "@heroui/styles/themes/default" layer(theme);
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
 
-/* Keep the same neutral palette in the main webview, popovers and tray list. */
+/* Keep the same neutral palette in the main webview and popovers. */
 @layer base {
   html:root {
     --font-sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
@@ -42,12 +80,19 @@
     --warning-ink: var(--foreground);
     accent-color: var(--accent);
   }
-  /* A filter on any ancestor would desaturate the tiger too. Filter the other
-     branches on the author page, including overlays rendered outside #root. */
-  html:root:not(:has(.author-logo, .shell[data-page="capture"])),
-  :is(body, #root, .shell, .workspace, .content, .bh-author, .author-header):has(.author-logo)
-    > :not(.author-logo, :has(.author-logo)) {
-    filter: grayscale(1);
+  /* Keep the palette neutral without compositing the entire viewport. */
+  .mark { filter: grayscale(1); }
+  .sidebar nav button[aria-current="page"] { background: var(--rail); }
+  @media (prefers-reduced-motion: no-preference) {
+    .page-body { animation: page-enter 160ms ease-out; }
+    .charge-track > span { transition: width 300ms ease-out; }
+  }
+  @keyframes page-enter {
+    from { opacity: 0; transform: translateY(5px); }
+  }
+  html[data-hidden] *, html[data-hidden] *::before, html[data-hidden] *::after {
+    animation-play-state: paused !important;
+    transition-duration: 0s !important;
   }
   /* The view stays mounted when navigating away. Only the active page opts in,
      including its selects and feedback rendered in a portal under body. */
@@ -162,10 +207,8 @@
     font-family: inherit;
   }
   .readout,
-  .gauge,
   .previous strong,
   .cells,
-  .last-reading,
   .number-field__input {
     font-variant-numeric: tabular-nums;
   }
@@ -228,10 +271,6 @@
     flex: none;
     pointer-events: none;
   }
-  .mark.small {
-    width: 24px;
-    height: 24px;
-  }
   .sidebar nav {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -267,13 +306,6 @@
   .sidebar nav button[aria-current] {
     color: var(--accent-ink);
     font-weight: 600;
-  }
-  .sidebar nav .active {
-    position: absolute;
-    z-index: -1;
-    border-radius: inherit;
-    inset: 0;
-    background: var(--rail);
   }
   .sidebar footer {
     margin-top: auto;
@@ -353,7 +385,6 @@
     gap: 8px;
   }
   .shell .button,
-  .panel .button,
   .device-dialog .button {
     border-radius: var(--field-radius);
     font-weight: 500;
@@ -509,7 +540,7 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .runtime-reading, .runtime-line, .runtime-estimate {
+  .runtime-reading, .runtime-estimate {
     display: flex;
     align-items: center;
     min-width: 0;
@@ -544,30 +575,6 @@
   }
   .runtime-estimate bdi {
     max-width: 7em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .peek .runtime-estimate {
-    font-size: 11px;
-  }
-  .peek .runtime-estimate bdi {
-    max-width: 3em;
-  }
-  .peek .cells + .runtime-estimate {
-    display: flex;
-    width: fit-content;
-  }
-  .runtime-line {
-    flex-wrap: wrap;
-    gap: 0 10px;
-  }
-  .runtime-line .truncate {
-    max-width: 100%;
-  }
-  .peek .runtime-estimate {
-    max-width: 100%;
-  }
-  .peek .runtime-estimate > span {
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -630,11 +637,6 @@
   .device-symbol.quiet {
     background: var(--subtle);
     color: var(--muted);
-  }
-  .device-symbol.compact {
-    width: 36px;
-    height: 36px;
-    border-radius: var(--field-radius);
   }
   .title-copy {
     min-width: 0;
@@ -709,6 +711,7 @@
   }
   .faded {
     --status: var(--muted);
+    --meter: var(--muted);
   }
   .faded .state i {
     background: transparent;
@@ -728,64 +731,6 @@
   }
   .cell-off b {
     color: var(--muted);
-  }
-  .gauge,
-  .last-reading {
-    width: 82px;
-    height: 82px;
-    min-width: 82px;
-    display: grid;
-    place-items: center;
-    position: relative;
-  }
-  .gauge {
-    font-size: 23px;
-    font-weight: 600;
-    letter-spacing: normal;
-  }
-  .gauge svg:first-child {
-    position: absolute;
-    inset: 0;
-    fill: none;
-    stroke-width: 5;
-    stroke-linecap: round;
-    transform: rotate(-90deg);
-    pointer-events: none;
-  }
-  .gauge-track {
-    stroke: var(--surface-tertiary);
-  }
-  .gauge-fill {
-    stroke: var(--meter);
-  }
-  .gauge small {
-    font-size: 0.65em;
-    margin-left: 1px;
-  }
-  .gauge.approximate {
-    text-align: center;
-    overflow-wrap: anywhere;
-    font-size: 14px;
-    letter-spacing: 0;
-  }
-  .critical .gauge {
-    color: var(--meter);
-  }
-  .last-reading {
-    align-content: center;
-    gap: 4px;
-    color: var(--muted);
-    font-weight: 500;
-    line-height: 1.25;
-    text-align: center;
-  }
-  .last-reading strong {
-    color: var(--ink-line);
-    font-size: 22px;
-    font-weight: 500;
-  }
-  .last-reading small {
-    font-size: 12px;
   }
   .field {
     display: grid;
@@ -807,108 +752,6 @@
     align-items: center;
   }
   body:has(.modal__backdrop, .alert-dialog__backdrop) .toast { visibility: hidden; }
-
-  .popup {
-    background: transparent;
-  }
-  .panel {
-    display: grid;
-    grid-template-rows: 52px minmax(0, 1fr) 50px;
-    height: 100%;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) * 2);
-    overflow: hidden;
-    user-select: none;
-  }
-  .panel > header {
-    border-bottom: 1px solid var(--separator);
-  }
-  .panel footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0 9px;
-    border-top: 1px solid var(--separator);
-  }
-  .panel footer .button {
-    min-width: 0;
-    height: auto;
-    min-height: 32px;
-    white-space: normal;
-    line-height: 16px;
-    text-align: center;
-    padding-inline: 7px;
-  }
-  .panel footer .button:last-child {
-    color: var(--accent-ink);
-  }
-  .hover-list {
-    overflow: auto;
-  }
-  .peek {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    text-align: left;
-    padding: 0 16px;
-    width: 100%;
-    height: 62px;
-  }
-  .peek:hover {
-    background: var(--surface-secondary);
-  }
-  .peek .gauge {
-    height: 42px;
-    width: 42px;
-    min-width: 42px;
-    font-size: 13px;
-    letter-spacing: -0.3px;
-  }
-  .peek .gauge small {
-    font-size: 10px;
-  }
-  .peek .gauge svg:first-child {
-    stroke-width: 6;
-  }
-  .peek .last-reading {
-    width: auto;
-    max-width: 94px;
-    overflow-wrap: anywhere;
-    height: auto;
-    min-width: 48px;
-    gap: 2px;
-  }
-  .peek .last-reading strong {
-    font-size: 14px;
-  }
-  .peek .last-reading small {
-    font-size: 11px;
-  }
-  .peek .cells {
-    font-size: 11px;
-    gap: 8px;
-    white-space: nowrap;
-  }
-  .cells .cell-name {
-    max-width: 12em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .peek .cells.cells-summary {
-    flex-wrap: nowrap;
-    max-width: 100%;
-  }
-  .peek .cells .cell-name {
-    max-width: 7em;
-  }
-  .peek .cells > span {
-    min-width: 0;
-    gap: 2px;
-  }
-  .panel .peek .device-symbol {
-    flex-shrink: 0;
-  }
 
   .history-page .select__trigger,
   .settings-page .select__trigger,

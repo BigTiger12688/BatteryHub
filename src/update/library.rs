@@ -370,15 +370,18 @@ fn remote(install: bool) -> Result<Status, String> {
 // A bootstrap copy must match the executable exactly. This path runs
 // before catalog initialization, so never call document() or bundled().
 pub(crate) fn save_bootstrap(dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Contents {
+        rules: Vec<serde::de::IgnoredAny>,
+    }
     let manifest = Manifest {
         schema: 1,
         version: 0,
         length: bytes.len(),
-        count:
-            serde_json::from_slice::<serde_json::Value>(bytes).map_err(|e| e.to_string())?["rules"]
-                .as_array()
-                .ok_or("Invalid rules")?
-                .len(),
+        count: serde_json::from_slice::<Contents>(bytes)
+            .map_err(|e| e.to_string())?
+            .rules
+            .len(),
         sha256: hash.to_owned(),
     };
     cache::stage_files(dir, &dir.join(hash), &manifest, bytes)

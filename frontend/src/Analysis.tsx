@@ -1,3 +1,4 @@
+import { pollVisible } from "./visibility"
 import { useEffect, useRef, useState } from "react"
 import { Button, Modal, Tabs } from "@heroui/react"
 import {
@@ -307,8 +308,7 @@ export function Analysis({
   const s = series?.part === part && pinned ? pinned : samples.at(-1)
   const online = d.live && (!series?.part || d.batteries?.some((c) => c.name === series.part && c.online))
   useEffect(() => {
-    let active = true,
-      timer: number
+    let active = true
     async function refresh() {
       const id = generation.current
       try {
@@ -321,12 +321,11 @@ export function Analysis({
       } catch (e) {
         if (active) fail(localizeMessage(e))
       }
-      if (active) timer = window.setTimeout(refresh, 3000)
     }
-    void refresh()
+    const stop = pollVisible(refresh, 3000)
     return () => {
       active = false
-      window.clearTimeout(timer)
+      stop()
     }
   }, [d.key])
   useEffect(() => {

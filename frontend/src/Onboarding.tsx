@@ -1,8 +1,9 @@
+import { pollVisible } from "./visibility"
 import { ProfileEditor, RuleIcon } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
-import { useEffect, useRef, useState } from "react"
+import { lazy, useEffect, useRef, useState } from "react"
 import { Button, Card, Input, TextArea, Tooltip } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -28,9 +29,10 @@ import { ConfirmTaskQuery, hasQuery, queryHint } from "./ReportPlan"
 import { localizeMessage, t } from "./i18n"
 import { ProfileLab, type LabSelection, labTitle, PartLevels } from "./ProfileLab"
 import { buildTitle, say, kindHint } from "./PartsPicker"
-import { Profiles } from "./Profiles"
 import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
+
+const Profiles = lazy(() => import("./Profiles").then(m => ({ default: m.Profiles })))
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
 type Row = { id: string; enabled: boolean; profile: Profile }
@@ -115,25 +117,21 @@ export function Onboarding({ demo, help, request }: { demo: boolean; help: () =>
       return
     }
     if (state.active) {
-      let polling = false
-      const timer = setInterval(() => {
-        if (polling) return
-        polling = true
-        void sync()
-          .catch((e) => tell(localizeMessage(e)))
-          .finally(() => {
-            polling = false
-          })
-      }, 1200)
-      return () => clearInterval(timer)
+      return pollVisible(() => sync().catch((e) => tell(localizeMessage(e))), 1200)
     }
-    void refresh()
     let timer: ReturnType<typeof setTimeout>
+    function resume() {
+      clearTimeout(timer)
+      if (!document.hidden) void refresh()
+    }
+    resume()
+    document.addEventListener("visibilitychange", resume)
     const un = listen("device-arrival", () => {
       clearTimeout(timer)
-      timer = setTimeout(() => void refresh(), 550)
+      if (!document.hidden) timer = setTimeout(resume, 550)
     })
     return () => {
+      document.removeEventListener("visibilitychange", resume)
       clearTimeout(timer)
       void un.then((remove) => remove())
       loaded.current++

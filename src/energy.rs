@@ -379,6 +379,9 @@ impl Book {
     }
 }
 pub fn observe(key: &str, event: Event) {
+    if matches!(event, Event::Passive) {
+        crate::hid::traffic::passive(key);
+    }
     if let Some(m) = book().entry(key) {
         m.event(event, now())
     }

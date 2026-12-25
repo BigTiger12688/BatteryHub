@@ -286,13 +286,23 @@ impl Collections {
     }
 }
 
-pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>, monitor: bool) -> Vec<Device> {
+pub(super) fn scan(
+    bluetooth: &mut BTreeMap<String, Group>,
+    monitor: bool,
+    targets: Option<&super::Targets>,
+) -> Vec<Device> {
     let mut found = BTreeMap::<String, Device>::new();
     if let Some(rule) = provider("batteryClass").filter(Provider::enabled)
         && let Some(list) = Devices::present(Some(&GUID_DEVICE_BATTERY))
     {
         for (path, node) in list.interfaces(GUID_DEVICE_BATTERY) {
             let id = node.container(&path);
+            if let Some(keys) = targets
+                && let Some([vid, pid]) = rule.src.product
+                && !keys.contains_key(&format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id))
+            {
+                continue;
+            }
             if let Some(device) = battery_class(&rule, &path, &id) {
                 found.insert(id, device);
             }
@@ -348,6 +358,9 @@ pub(super) fn scan(bluetooth: &mut BTreeMap<String, Group>, monitor: bool) -> Ve
             } else {
                 format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id)
             };
+            if targets.is_some_and(|keys| !keys.contains_key(&key)) {
+                continue;
+            }
             // Enumerating a descriptor with no battery usage is not a query.
             // Only enter the accounting scope at a real feature/input GET.
             let mut scope = None;

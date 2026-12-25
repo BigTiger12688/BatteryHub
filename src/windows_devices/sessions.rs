@@ -620,6 +620,7 @@ pub fn collect(
     devices: &mut Vec<Device>,
     stop: Instant,
     receivers: &Receivers,
+    focus: Option<&super::Targets>,
 ) {
     if STOP.load(Ordering::Acquire) {
         return;
@@ -657,6 +658,20 @@ pub fn collect(
         .count();
     let mut wait = false;
     for (key, job) in &jobs {
+        // Preserve the full job list for subscription lifetimes. The filter
+        // only controls which new transfers the current check may start.
+        if let Some(keys) = focus {
+            let selected = if let Key::Serial(pid, _) = key {
+                crate::hid::system::serial(*pid)
+                    .is_some_and(|(rule, _)| keys.values().flatten().any(|id| id == &rule))
+            } else {
+                job.monitoring(key)
+                    .is_some_and(|(id, _)| keys.contains_key(&id))
+            };
+            if !selected {
+                continue;
+            }
+        }
         let slot = match cache.entry(key.clone()) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => {

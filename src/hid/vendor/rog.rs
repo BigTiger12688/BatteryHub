@@ -141,7 +141,7 @@ mod tests {
         if let Some(level) = min {
             ch.min_percent = level
         }
-        r.parse_input(&ch, engine::BASE.wire(id, &ch.template)?, data)
+        r.parse_input(&ch, &engine::BASE.wire(id, &ch.template)?, data)
     }
     #[test]
     fn rog_uses_report_id_aware_offsets() {

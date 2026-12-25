@@ -295,7 +295,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
             .iter()
             .map(|part| format!("{}:{key}:{}:{path}", s.key, part.kind))
             .collect();
-        let chosen = super::traffic::shared_key(&keys, policy);
+        let chosen = super::traffic::shared_key(id, &keys, policy);
         let Some(chosen) = chosen else { continue };
         let _batch = super::traffic::known(id, chosen, policy);
         let Some(r) = s.read(&d, len, &w.request) else {
@@ -319,6 +319,7 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
                     (model, tries) = cache.get(&cache_key).copied().unwrap_or_default()
                 }
                 if model.is_none()
+                    && super::traffic::due(id, &device_key)
                     && tries < probe.tries
                     && len >= probe.min_size
                     && matches_bytes(&r, &probe.when)
@@ -337,7 +338,11 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         }
     }
     if let Ok(mut cache) = PREVIOUS.lock() {
-        *cache = seen
+        if super::traffic::focused() {
+            cache.extend(seen);
+        } else {
+            *cache = seen;
+        }
     }
 }
 #[cfg(test)]

@@ -1078,6 +1078,16 @@ pub(crate) struct Flow {
     fields: Vec<Field>,
 }
 impl Flow {
+    // These fields are queried during discovery, before a device has been
+    // selected. Keep their plans directly addressable in the routing index.
+    pub(super) fn used_for_discovery(&self) -> bool {
+        self.system.is_some()
+            || self.bus.is_some()
+            || self.slot_table.is_some()
+            || self.signature.is_some()
+            || self.prefer.is_some()
+            || self.address.is_some()
+    }
     pub fn valid(&self) -> bool {
         let n = self.steps.len();
         (1..=16).contains(&n)
@@ -2555,7 +2565,7 @@ mod tests {
         assert_eq!((expired.percent, expired.cached_at), (-1, None));
     }
     fn route(id: &str, i: usize) -> Flow {
-        engine::BASE.configs[id].flows[i].clone()
+        engine::BASE.configs.load(id).unwrap().flows[i].clone()
     }
     fn replay(flow: &Flow, packets: &[&[u8]]) -> Option<Device> {
         let mut it = packets.iter();

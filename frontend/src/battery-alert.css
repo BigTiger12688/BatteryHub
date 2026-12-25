@@ -1,3 +1,23 @@
+/* The standalone notification never loads the application or Tailwind. */
+body.popup {
+  margin: 0;
+  overflow: hidden;
+  font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --surface: #fff;
+  --surface-tertiary: #eaeaea;
+  --muted: #656565;
+  --foreground: #161616;
+}
+.dark body.popup {
+  --surface: #1f1f1f;
+  --surface-tertiary: #353535;
+  --muted: #aaa;
+  --foreground: #f6f6f6;
+}
+.popup * { box-sizing: border-box; }
+:where(.popup) button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+.popup svg, .popup img { display: block; }
+
 /* The outer padding belongs to the transparent Windows surface. */
 .ba-desktop {
   width: 376px;

@@ -1,3 +1,4 @@
+import { pollVisible } from "./visibility"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -440,7 +441,7 @@ function Metrics({ summary: s, name }: { summary: Summary; name?: string }) {
 function ChargeLog({ sessions }: { sessions: Session[] }) {
   const [limit, setLimit] = useState(5)
   return (
-    <Card className="min-w-0 gap-3 p-5">
+    <Card className="min-w-0 gap-3 p-5" data-retain={limit !== 5 ? "" : undefined}>
       <div className="flex items-center gap-2">
         <BatteryCharging size={18} aria-hidden />
         <Card.Title>{t("充电记录")}</Card.Title>
@@ -647,10 +648,7 @@ export function History({ devices, selected, select }: Props) {
   useEffect(() => {
     if (!key) return
     let active = true
-    let busy = false
     const refresh = async () => {
-      if (busy || !active) return
-      busy = true
       try {
         const [main, extra] = await Promise.all([
           call<Summary>("history", { key, days }),
@@ -669,18 +667,13 @@ export function History({ devices, selected, select }: Props) {
         }
       } catch (e) {
         if (active) setError(errorText(e))
-      } finally {
-        busy = false
       }
     }
     setError("")
-    void refresh()
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh()
-    }, 60000)
+    const stop = pollVisible(refresh, 60000)
     return () => {
       active = false
-      window.clearInterval(timer)
+      stop()
     }
   }, [
     key,
@@ -705,7 +698,7 @@ export function History({ devices, selected, select }: Props) {
   const data = loaded?.key === key && loaded.days === days && loaded.compare === second ? loaded : null
   const others = devices.filter((d) => d.key !== key)
   return (
-    <div className="history-page flex min-w-0 flex-col gap-4">
+    <div className="history-page flex min-w-0 flex-col gap-4" data-retain={other || days !== 1 ? "" : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 basis-80 items-center gap-2">
           <Choose

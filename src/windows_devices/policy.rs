@@ -41,7 +41,7 @@ pub(crate) fn power_schema() -> Value {
         "maxDeferralMs":{"type":"integer","minimum":100,"maximum":3000,"default":defaults.max_deferral_ms,
             "description":"Maximum input-related delay in milliseconds for gentle mode."},
         "backoffSec":{"type":"integer","minimum":0,"maximum":120,"default":defaults.backoff_sec,
-            "description":"Maximum extra delay in seconds after repeated failures or slow responses. Zero disables this backoff. Separate from Windows session retry."}
+            "description":"Maximum extra delay in seconds after repeated failures. Zero disables this backoff. Separate from Windows session retry."}
     }})
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn schema() -> Value {
         "task":{"type":"string","const":"local:system"},
         "rule":{"type":"string","maxLength":80},
         "probe":{"type":"boolean"},
-        "diagnostics":{"type":"boolean","description":"Read the last saved communication statistics without probing. Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs and remaining backoffMs as of the checkpoint. Missing data means unmeasured."},
+        "diagnostics":{"type":"boolean","description":"Read the last saved communication statistics without probing. Optional devices[].transport shows HID or Bluetooth counters for that run, pause state, interaction, lastDurationMs, lastSuccessMs, timeouts, pending, recent events (newest first), and remaining backoffMs as of the checkpoint. Missing data means unmeasured."},
         "patch":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{
             "powerPolicy":patch,
             "listen":{"type":"boolean"},"interval":{"type":"integer","minimum":5,"maximum":65535},

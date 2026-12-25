@@ -360,6 +360,12 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     let snapshot = SNAPSHOT.replace(false);
     crate::energy::input_snapshot(&key, snapshot && !fallback && result.is_ok());
     let active = ACTIVE.replace(false);
+    if result.as_ref().is_err_and(|reason| reason == TIMEOUT) {
+        crate::hid::traffic::timeout();
+    }
+    if let Ok(d) = &result {
+        crate::hid::traffic::classify(d);
+    }
     crate::hid::traffic::finish(Some(&key), result.is_ok());
     if active {
         observe(&key, Event::Query);

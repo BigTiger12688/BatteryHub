@@ -76,6 +76,11 @@ fn present(app: &AppHandle) {
     crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
     let _ = app.emit("changed", ());
 }
+pub(crate) fn hover_snapshot(app: &AppHandle) -> crate::shell_tray::HoverSnapshot {
+    let rt = app.state::<Runtime>();
+    let m = rt.guard();
+    crate::shell_tray::HoverSnapshot::read(&m, rt.polling.load(Ordering::Relaxed))
+}
 pub(crate) fn tray_action(app: &AppHandle, action: &str) {
     let state = app.state::<Runtime>();
     match action {
@@ -97,6 +102,7 @@ pub(crate) fn tray_action(app: &AppHandle, action: &str) {
             }
             present(app);
         }
+        route if route.starts_with("device:") => reveal(app, route),
         "open" | "settings" | "history" | "support" => reveal(app, action),
         _ => {}
     }
@@ -123,7 +129,7 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
         if rt.stopped.load(Ordering::Acquire) {
             return;
         }
-        let before = m.devices.clone();
+        let before = m.reading_revision();
         let now = Utc::now().timestamp();
         let events = if partial {
             m.receive_power(rows, now)
@@ -138,7 +144,7 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
             .into_iter()
             .map(|(d, event)| battery_alerts::Notice::new(&locale, &m.settings, &d, event))
             .collect::<Vec<_>>();
-        (alerts, before != m.devices)
+        (alerts, before != m.reading_revision())
     };
     if (feed == Feed::Standard && !partial) || changed {
         present(app)
@@ -153,6 +159,8 @@ fn poller(app: AppHandle, feed: Feed) {
         let mut next = Instant::now();
         let mut normal_deadline = next;
         let mut standard_anchor = None;
+        let mut inventory_due = next;
+        let mut wake_check = false;
         let mut revision = 0;
         let mut manual = 0;
         let mut receivers = batteryhub::hid::ReceiverSchedule::default();
@@ -173,7 +181,8 @@ fn poller(app: AppHandle, feed: Feed) {
                 if let Some((last, base)) = standard_anchor {
                     // A stream can go silent while Windows remains idle.
                     // Shorten the existing deadline, never push it forward.
-                    next = next.min(last + budget.delay(feed, base));
+                    inventory_due = inventory_due.min(last + budget.delay(feed, base));
+                    next = next.min(inventory_due);
                 }
                 if was && !budget.conserving {
                     // A passive charging notification restores normal cadence,
@@ -189,9 +198,11 @@ fn poller(app: AppHandle, feed: Feed) {
             if recovered || expired {
                 present(&app);
             }
-            if watch_input && (wake.resumed() || recovered) {
+            let resumed = watch_input && wake.resumed();
+            if watch_input && (resumed || recovered) {
                 // Global idle/resume is only a retry hint. Per-device activity
                 // can restore a link even when the PC was never idle.
+                wake_check = resumed && !recovered;
                 next = next.min(Instant::now() + Duration::from_millis(400));
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
@@ -233,8 +244,15 @@ fn poller(app: AppHandle, feed: Feed) {
             } else {
                 budget.plan(&rt.guard(), feed)
             };
+            let early = feed == Feed::Standard
+                && !force
+                && !reconfigured
+                && !device_changed
+                && start < inventory_due;
+            let targets = early.then(|| rt.guard().follow_up(wake_check));
+            wake_check = false;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
-                Feed::Standard => batteryhub::scan_slow(),
+                Feed::Standard => targets.map_or_else(batteryhub::scan_slow, |plan| plan.scan()),
                 Feed::Scheduled => receivers.poll(&plan, force || reconfigured),
                 Feed::Custom => batteryhub::hid::custom::poll_with(&plan, force),
             }));
@@ -286,26 +304,34 @@ fn poller(app: AppHandle, feed: Feed) {
                 budget.delay(feed, base)
             };
             if feed == Feed::Standard {
+                let regular = Duration::from_secs(m.settings.interval);
+                let period = budget.delay(feed, regular);
+                // A short confirmation interval belongs only to the affected
+                // routes. It must not move the next normal scan in either direction.
+                let anchor = Instant::now();
+                if !early {
+                    standard_anchor = Some((anchor, regular));
+                    inventory_due = anchor + period;
+                    normal_deadline = anchor + regular;
+                }
                 for d in m
                     .devices
                     .iter()
                     .filter(|d| d.connected && Feed::of(&d.key) == feed)
                 {
-                    batteryhub::energy::cadence(&d.key, base, gap);
+                    batteryhub::energy::cadence(&d.key, regular, period);
                 }
+                next = if confirming || m.needs_link_retry() {
+                    inventory_due.min(anchor + gap)
+                } else {
+                    inventory_due
+                };
+                continue;
             }
             drop(m);
-            let anchor = if feed == Feed::Standard {
-                Instant::now()
-            } else {
-                start
-            };
-            normal_deadline = anchor + base;
-            if feed == Feed::Standard {
-                standard_anchor = Some((anchor, base));
-            }
+            normal_deadline = start + base;
             next = match feed {
-                Feed::Standard => anchor + gap,
+                Feed::Standard => unreachable!(),
                 Feed::Scheduled => receivers.next_due(start + gap, &plan),
                 Feed::Custom => batteryhub::hid::custom::next_due(start + gap, &plan),
             };
@@ -315,14 +341,17 @@ fn poller(app: AppHandle, feed: Feed) {
     });
 }
 #[tauri::command]
-fn snapshot(state: State<'_, Runtime>) -> Value {
-    let startup = if state.guard().demo {
+fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<String>) -> Value {
+    let need_startup = page.as_deref().is_none_or(|p| p == "settings");
+    let startup = if !need_startup || state.guard().demo {
         "off"
     } else {
         platform::startup_status()
     };
     #[cfg(not(feature = "ms-store"))]
-    let startup_path = platform::autostart::startup_path();
+    let startup_path = need_startup
+        .then(platform::autostart::startup_path)
+        .flatten();
     #[cfg(feature = "ms-store")]
     let startup_path: Option<String> = None;
     let m = state.guard();
@@ -339,16 +368,21 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
         .map(|d| {
             let mut row = json!(d);
             row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
-            row.as_object_mut().unwrap().remove("library_base");
+            row.as_object_mut().unwrap().remove("libraryBase");
+            if detail_key.as_ref().is_some_and(|key| key != &d.key) {
+                row.as_object_mut().unwrap().remove("reception");
+            }
+            row["pendingReading"] = d.pending_until.is_some_and(|t| t > now).into();
             row["title"] = m.settings.name(d).into();
             if !m.demo
+                && detail_key.as_ref().is_none_or(|key| key == &d.key)
                 && let Some(report) = batteryhub::energy::report(&d.key)
             {
                 row["energy"] = report;
             }
             row["health"] = d.health().into();
             if m.settings.record
-                && (m.settings.card_runtime || m.settings.hover_runtime)
+                && (m.settings.card_runtime || (page.is_none() && m.settings.hover_runtime))
                 && d.live()
             {
                 row["forecast"] = json!(m.forecast(d, now));
@@ -386,7 +420,11 @@ fn snapshot(state: State<'_, Runtime>) -> Value {
     })
 }
 #[tauri::command]
-fn history(state: State<'_, Runtime>, key: String, days: i64) -> Result<Value, String> {
+fn history(
+    state: State<'_, Runtime>,
+    key: String,
+    days: i64,
+) -> Result<batteryhub::history::Summary, String> {
     let m = state.guard();
     let d = m
         .devices
@@ -406,7 +444,7 @@ fn history(state: State<'_, Runtime>, key: String, days: i64) -> Result<Value, S
         stats.percent_per_hour = None;
         stats.full_hours = None;
     }
-    Ok(json!(stats))
+    Ok(stats)
 }
 #[tauri::command]
 fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
@@ -889,7 +927,7 @@ fn desktop_builder() -> tauri::Builder<tauri::Wry> {
 }
 
 fn intercept_close(label: &str) -> bool {
-    matches!(label, "main" | "hover" | "battery-alert")
+    matches!(label, "main" | "battery-alert")
 }
 
 pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
@@ -997,20 +1035,13 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
                     battery_alerts::close_current(win.app_handle(), false);
                     return;
                 }
-                if win.label() == "hover" && win.state::<Runtime>().guard().settings.pinned {
-                    tray_action(win.app_handle(), "pin");
-                }
-                if win.label() == "main" {
-                    window_lifecycle::hide(win);
-                } else {
-                    let _ = win.hide();
-                }
+                window_lifecycle::hide(win);
             }
         })
         .build(tauri::generate_context!())
         .map_err(io::Error::other)?
         .run(|app, event| {
-            // A transient alert or hover can be the last WebView in tray mode.
+            // A transient alert can be the last WebView in tray mode.
             // Explicit app.exit(code) requests must still reach the normal shutdown.
             if let tauri::RunEvent::ExitRequested {
                 code: None,

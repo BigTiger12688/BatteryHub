@@ -1,8 +1,7 @@
 //! Descriptor-scoped transactions. All requests, selectors, timing, byte
 //! layouts and names come from the selected file. No traffic on a mismatch.
 use super::{
-    Device, DeviceInfo, HidApi, Reading, WIRELESS, custom::native, engine, lengths, models,
-    product, query,
+    Device, DeviceInfo, HidApi, Reading, WIRELESS, custom::native, engine, lengths, models, product,
 };
 use serde::{Deserialize, Serialize};
 
@@ -274,14 +273,15 @@ fn routed_wire(
     let parent = library.wire(file, template)?;
     let linked = child.and_then(|id| {
         let wire = library.wire(id, template)?;
-        wire.compatible(parent).then_some((id, wire))
+        wire.compatible(&parent).then_some((id, wire))
     });
-    let child_patch =
-        linked.and_then(|(id, w)| personal(id, template).filter(|patch| patch.compatible(w)));
+    let child_patch = linked
+        .as_ref()
+        .and_then(|(id, w)| personal(id, template).filter(|patch| patch.compatible(w)));
     Some(
         child_patch
-            .or_else(|| personal(file, template).filter(|patch| patch.compatible(parent)))
-            .unwrap_or_else(|| linked.map_or(parent, |(_, w)| w).clone()),
+            .or_else(|| personal(file, template).filter(|patch| patch.compatible(&parent)))
+            .unwrap_or_else(|| linked.map_or(parent, |(_, w)| w)),
     )
 }
 
@@ -517,6 +517,23 @@ impl Endpoint {
     }
 }
 
+// Before retransmitting an identical request, spend a small part of the
+// configured retry window listening on the same handle. A late reply must
+// pass the original matcher. This never adds a write or extends the budget.
+fn retry_window<T>(
+    ms: u64,
+    mut listen: impl FnMut(u64) -> Option<T>,
+    mut resend: impl FnMut(u64) -> Option<T>,
+) -> Option<T> {
+    let drain = (ms / 10).min(125);
+    if drain > 0
+        && let Some(value) = listen(drain)
+    {
+        return Some(value);
+    }
+    resend(ms - drain)
+}
+
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Device> {
     let id = (info.vendor_id(), info.product_id());
     let file = native::binding(id);
@@ -568,6 +585,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
     }
     let _batch = super::traffic::begin(info, 0, None, None);
     let d = info.open_device(api).ok()?;
+    let mut unanswered: Option<Vec<u8>> = None;
     let result = e.execute(
         id,
         &file,
@@ -579,7 +597,28 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
                 rejected.reject(k.clone(), revision, e)
             }
         },
-        |q, ms, accept| query(&d, q, ms, |r| accept(r).then(|| r.to_vec())),
+        |q, ms, accept| {
+            use super::traffic::MonitorIo as _;
+            let retry = unanswered.take().as_deref() == Some(q);
+            let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
+            let mut send = |wait| {
+                super::meter::active();
+                d.monitor_write(q).ok()?;
+                if retry {
+                    super::traffic::retry();
+                }
+                let value = super::read_until(&d, wait, decode);
+                if value.is_none() {
+                    unanswered = Some(q.to_vec());
+                }
+                value
+            };
+            if retry {
+                retry_window(ms, |t| super::listen_until(&d, t, decode, false), send)
+            } else {
+                send(ms)
+            }
+        },
     );
     super::meter::result(info, 0, result.as_ref());
     if result.is_some() && e.usb_only {
@@ -611,6 +650,27 @@ mod tests {
             || {},
             |q, t, ok| ask(q, t).filter(|r| ok(r)),
         )
+    }
+    #[test]
+    fn late_reply_can_cancel_a_resend_without_extending_the_deadline() {
+        for ms in [1, 50, 400, 1500, 5000] {
+            let mut heard = 0;
+            let sent = retry_window(
+                ms,
+                |t| {
+                    heard = t;
+                    None
+                },
+                Some,
+            )
+            .unwrap();
+            assert_eq!(heard + sent, ms);
+            assert!(sent > 0);
+        }
+        assert_eq!(
+            retry_window(500, |_| Some(42), |_| panic!("duplicate write")),
+            Some(42)
+        );
     }
     #[test]
     fn bridge_timeout_and_empty_are_distinct() {

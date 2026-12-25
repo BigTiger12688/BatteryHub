@@ -71,12 +71,27 @@ pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
         }
         Ok::<_, io::Error>(result)
     })?;
-    let mut result = docs[0]
+    let header = docs[0]
         .strip_suffix('}')
-        .ok_or(io::ErrorKind::InvalidData)?
-        .to_owned();
-    result.push_str(",\"rules\":[");
-    result.push_str(&docs[1..].join(","));
-    result.push_str("]}\n");
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let rules = &docs[1..];
+    let prefix = ",\"rules\":[";
+    let suffix = "]}\n";
+    let mut result = String::with_capacity(
+        header.len()
+            + prefix.len()
+            + suffix.len()
+            + rules.len().saturating_sub(1)
+            + rules.iter().map(String::len).sum::<usize>(),
+    );
+    result.push_str(header);
+    result.push_str(prefix);
+    for (i, rule) in rules.iter().enumerate() {
+        if i > 0 {
+            result.push(',');
+        }
+        result.push_str(rule);
+    }
+    result.push_str(suffix);
     Ok(result.into_bytes())
 }

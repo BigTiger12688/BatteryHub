@@ -98,7 +98,7 @@ Background HID and Bluetooth queries also accept the following optional fields. 
 | --- | --- | --- |
 | `interaction` | `normal` | `normal` keeps the schedule. `gentle` briefly defers optional queries during sustained input. `passive` pauses background queries while accepting incoming reports. Devices that require polling may stop updating. |
 | `maxDeferralMs` | 1200 | Maximum input-related delay in gentle mode, 100–3000 ms. |
-| `backoffSec` | 15 | Maximum extra wait after repeated failures or slow responses, 0–120 seconds. Zero disables it. Manual and urgent checks bypass this delay. |
+| `backoffSec` | 15 | Maximum extra wait after repeated failures, 0–120 seconds. Zero disables it. Manual and urgent checks bypass this delay. |
 
 Input deferral uses only the time left in a poll. A standard HID scan shares at most three seconds across its devices. The 1,750 ms batch for personal and catalog rules reserves 1,500 ms for setup, writes and replies. If several components share one indivisible command, another active component can still trigger a full response. Pause the shared rule to stop that request for every component.
 

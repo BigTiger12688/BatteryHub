@@ -55,8 +55,8 @@ Windows 電量工作階段使用 monitorPolicy，task 填 local:system。省略 
 
 先用 monitorPolicy，task=local:system，diagnostics=true 檢視本機通訊統計。按 diagnostics.devices[].rule 對照裝置庫 ID（如 VID:PID）或個人規則 custom:<id>。硬體 ID 共用時核對具體規則。統計按操作分類，不代表封包數量或實際耗電。wakeRisk 表示向靜默裝置查詢後短時間內收到新讀數，也可能是使用者活動造成的。僅在使用條件相近時對照 normalRate 和 idleRate（每小時下降的百分點），null 表示證據不足。不要據此斷言節省了多少電或反覆試讀。 intervalSec 是排程掃描間隔，supplementalMs 是額外查詢的最短間隔，單位為毫秒。請先看 supplementalPaused 判斷額外查詢是否暫停。請勿用設定間隔推算實際次數。
 
-若有 diagnostics.devices[].transport，先核對最近一次儲存時的背景 HID 或藍牙狀態 paused 和 interaction。lastDurationMs 是上次耗時，backoffMs 是當時剩餘的退避時間，單位均為毫秒。sends、retries、failures、slow、deferred、conflicts 只累計該次執行期間的傳送、重試、失敗、回應緩慢、延後及衝突。傳送次數無法證明裝置實際收到多少次。缺少數值代表未計量。對照 current.powerPolicy 和裝置的本機設定後再提出修改。
+若有 diagnostics.devices[].transport，先核對最近一次儲存時的背景 HID 或藍牙狀態 paused 和 interaction。lastDurationMs 是上次耗時，backoffMs 是當時剩餘的退避時間，單位均為毫秒。sends、retries、failures、slow、deferred、conflicts 只累計該次執行期間的傳送、重試、失敗、回應緩慢、延後及衝突。傳送次數無法證明裝置實際收到多少次。缺少數值代表未計量。對照 current.powerPolicy 和裝置的本機設定後再提出修改。 檢查 lastSuccessMs、pending（在線但無電量）、timeouts（個別等待逾時）及 recent（最近 12 筆事件，由新到舊）。查詢成功前可能有等待逾時。回應緩慢本身不代表失敗。
 
 用 {"task":"local:system","rule":"<id>","patch":{"powerPolicy":{"interaction":"gentle","maxDeferralMs":1200,"backoffSec":15}}} 產生匯入檔案，未指定的欄位保留原值。只匯入傳回的 json，避免分享個人診斷紀錄。完整個人設定檔在根層填寫 powerPolicy，必須有 mode 與 idleIntervalSec（3–120 秒）。normal 維持一般閒置間隔，fixed 設定最小間隔，adaptive 可依獨立、穩定的回報延長間隔。裝置原有更長間隔仍然有效。
 
-背景 HID 和藍牙查詢的 interaction 預設為 normal。gentle 僅適用於 HID，在持續輸入時短暫延後非必要查詢，最多 maxDeferralMs 毫秒（100–3000，預設 1200）。passive 暫停主動查詢並保留被動回報與仍有效的通知工作階段，須提醒僅回應查詢的裝置可能停止更新。本機裝置設定可額外延後或暫停，無法解除規則暫停。連續失敗或反覆回應緩慢時，最多額外等候 backoffSec 秒（0–120，預設 15，0 關閉）。手動讀取與緊急檢查會略過此退避。與 Windows 工作階段的 retry 分開設定。
+背景 HID 和藍牙查詢的 interaction 預設為 normal。gentle 僅適用於 HID，在持續輸入時短暫延後非必要查詢，最多 maxDeferralMs 毫秒（100–3000，預設 1200）。passive 暫停主動查詢並保留被動回報與仍有效的通知工作階段，須提醒僅回應查詢的裝置可能停止更新。本機裝置設定可額外延後或暫停，無法解除規則暫停。連續失敗時，最多額外等候 backoffSec 秒（0–120，預設 15，0 關閉）。手動讀取與緊急檢查會略過此退避。與 Windows 工作階段的 retry 分開設定。

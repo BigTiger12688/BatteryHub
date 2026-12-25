@@ -1,5 +1,5 @@
 import { RuleChoice } from "./RuleChoice"
-import { useEffect, useState } from "react"
+import { lazy, useEffect, useState } from "react"
 import { Button, Card, Input, Spinner } from "@heroui/react"
 import {
   ArrowLeft,
@@ -17,10 +17,11 @@ import { localizeMessage, t } from "./i18n"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { RuleDialog, type NativeRule } from "./RuleDialog"
 import { ProfileEditor, RuleIcon } from "./ProfileEditor"
-import { Profiles } from "./Profiles"
 import { ExportProfile } from "./ExportProfile"
 import { copy } from "./clipboard"
 import type { Profile } from "./multiProfile"
+
+const Profiles = lazy(() => import("./Profiles").then(m => ({ default: m.Profiles })))
 
 type Row = { id: string; enabled: boolean; profile: Profile }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })

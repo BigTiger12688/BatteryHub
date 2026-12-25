@@ -49,18 +49,22 @@ pub(crate) fn bluetooth_request_names() -> Vec<String> {
 }
 
 pub fn scan() -> Vec<Device> {
-    poll(false).0
+    poll(false, None).0
+}
+pub(crate) type Targets = std::collections::BTreeMap<String, Option<String>>;
+pub(crate) fn scan_for(targets: Targets) -> Vec<Device> {
+    poll(false, Some(targets)).0
 }
 
 /// Include paired devices without any battery reading. Avoid names, Bluetooth
 /// addresses, interface paths and container IDs in diagnostics.
 pub fn dump() -> String {
-    poll(true).1
+    poll(true, None).1
 }
 
 // Some HID class drivers never finish a synchronous feature read. Bound the
 // time spent waiting and prevent a stuck driver from accumulating threads.
-fn poll(diagnostic: bool) -> (Vec<Device>, String) {
+fn poll(diagnostic: bool, targets: Option<Targets>) -> (Vec<Device>, String) {
     static BUSY: AtomicBool = AtomicBool::new(false);
     struct Guard;
     impl Drop for Guard {
@@ -76,7 +80,7 @@ fn poll(diagnostic: bool) -> (Vec<Device>, String) {
     let worker = std::thread::Builder::new()
         .name("battery-windows".into())
         .spawn(move || {
-            let result = collect(diagnostic);
+            let result = collect(diagnostic, targets.as_ref());
             drop(guard);
             let _ = tx.send(result);
         });
@@ -122,12 +126,20 @@ fn usb_product(instance: &str) -> Option<(u16, u16)> {
     ))
 }
 
-fn collect(diagnostic: bool) -> (Vec<Device>, String) {
+fn requested(targets: Option<&Targets>, provider: &str) -> bool {
+    targets.is_none_or(|keys| {
+        crate::hid::system::provider_id(provider).is_some_and(|id| {
+            keys.iter()
+                .any(|(k, rule)| rule.as_deref() == Some(id) || k.split(':').next() == Some(id))
+        })
+    })
+}
+fn collect(diagnostic: bool, targets: Option<&Targets>) -> (Vec<Device>, String) {
     let stop = std::time::Instant::now() + Duration::from_millis(4300);
     let runtime = Apartment::new();
     let mut receivers = bluetooth::Receivers::default();
     let mut bluetooth = bluetooth::enumerate(&mut receivers);
-    let mut devices = generic::scan(&mut bluetooth, !diagnostic);
+    let mut devices = generic::scan(&mut bluetooth, !diagnostic, targets);
     let mut out = String::new();
     if diagnostic {
         if let Some(list) = pnp::Devices::present(None) {
@@ -151,11 +163,13 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
             devices.len()
         );
     } else {
-        if let Some(phone) = phonelink::read() {
+        if requested(targets, "adaptiveCard")
+            && let Some(phone) = phonelink::read()
+        {
             devices.push(phone);
         }
         if runtime.is_some() {
-            sessions::collect(&mut bluetooth, &mut devices, stop, &receivers);
+            sessions::collect(&mut bluetooth, &mut devices, stop, &receivers, targets);
         }
     }
     devices.extend(bluetooth.into_iter().filter_map(|(id, group)| {
@@ -173,9 +187,14 @@ fn collect(diagnostic: bool) -> (Vec<Device>, String) {
         audio_device(id, group, model.as_ref().map(|m| m.rule()))
     }));
     let n = devices.len();
-    controllers::append(&mut devices, runtime.is_some());
+    if requested(targets, "gamingInput") || requested(targets, "xInput") {
+        controllers::append(&mut devices, runtime.is_some(), targets);
+    }
     if diagnostic {
         let _ = writeln!(out, "Gaming.Input / XInput readings: {}", devices.len() - n);
+    }
+    if let Some(keys) = targets {
+        devices.retain(|d| keys.contains_key(&d.key));
     }
     (devices, out)
 }
@@ -206,6 +225,21 @@ fn opaque_id(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn early_check_limits_windows_providers_by_emitted_key_or_rule() {
+        let mut keys = super::Targets::new();
+        keys.insert("bt:other".to_string(), None);
+        assert!(!super::requested(Some(&keys), "adaptiveCard"));
+        assert!(!super::requested(Some(&keys), "gamingInput"));
+        assert!(!super::requested(Some(&keys), "xInput"));
+        let id = crate::hid::system::provider_id("adaptiveCard").unwrap();
+        keys.insert("any".into(), Some(id.to_owned()));
+        assert!(super::requested(Some(&keys), "adaptiveCard"));
+        assert!(super::requested(None, "xInput"));
+        let slots = crate::hid::system::provider_id("xInput").unwrap();
+        keys.insert(format!("{slots}:1:0"), None);
+        assert!(super::requested(Some(&keys), "xInput"));
+    }
     #[test]
     fn usb_inventory_only_parses_product_fields() {
         assert_eq!(

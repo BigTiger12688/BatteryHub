@@ -308,7 +308,7 @@ mod tests {
                 json!([1, 1, 0]),
             ),
         ] {
-            let base = &engine::BASE.configs[id].flows[0];
+            let base = &engine::BASE.configs.load(id).unwrap().flows[0];
             let mut v = serde_json::to_value(base).unwrap();
             v[section][field] = invalid;
             let bad: Flow = serde_json::from_value(v.clone()).unwrap();
@@ -321,13 +321,13 @@ mod tests {
             old.inherit_peer_layout(base);
             assert_eq!(&old, base, "{id}");
         }
-        let base = &engine::BASE.configs["0B0E:*"].flows[0];
+        let base = &engine::BASE.configs.load("0B0E:*").unwrap().flows[0];
         let mut changed = base.clone();
         let a = changed.address.as_mut().unwrap();
         a.level_step = 1;
         a.name_step = Some(0);
         assert!(changed.compatible(base));
-        let base = &engine::BASE.configs["1B1C:0A3D"].flows[0];
+        let base = &engine::BASE.configs.load("1B1C:0A3D").unwrap().flows[0];
         let mut v = serde_json::to_value(base).unwrap();
         for (step, mask, ok) in [(3, 1, true), (0, 4, false), (4, 1, false), (1, 0, false)] {
             v["bus"]["scanStep"] = json!(step);

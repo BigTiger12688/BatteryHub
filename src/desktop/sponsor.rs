@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn close_destroys_only_the_standalone_window() {
         assert!(!super::super::intercept_close(WINDOW));
-        for label in ["main", "hover", "battery-alert"] {
+        for label in ["main", "battery-alert"] {
             assert!(super::super::intercept_close(label));
         }
     }

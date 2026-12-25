@@ -1,14 +1,17 @@
 //! One Windows notification-area icon, shared by the meter, popup menu and
-//! battery notifications. The hover WebView exists only for recent previews
-//! or while pinned. The Windows tray still works with no WebViews.
+//! battery notifications. The preview uses a native non-activating popup,
+//! independent of the dashboard and WebView2.
+mod hover_model;
+mod hover_window;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
+pub(crate) use hover_model::HoverSnapshot;
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager,
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
@@ -34,7 +37,6 @@ const ID: &str = "batteryhub";
 const TIMER: usize = 0x42485452;
 const SHOW_DELAY: Duration = Duration::from_millis(250);
 const HIDE_DELAY: Duration = Duration::from_millis(450);
-const PREVIEW_CACHE: Duration = Duration::from_secs(30);
 const SIDE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,9 +385,7 @@ thread_local! {
     }) };
     static TIMER_SEQUENCE: Cell<usize> = const { Cell::new(TIMER) };
     static ACTIVE_TIMER: Cell<usize> = const { Cell::new(0) };
-    static CREATING: Cell<bool> = const { Cell::new(false) };
-    static PREVIEW_WINDOW: RefCell<Option<tauri::WebviewWindow>> = const { RefCell::new(None) };
-    static HIDDEN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+
 }
 
 fn stop_timer(hwnd: HWND) {
@@ -425,40 +425,7 @@ fn hide(hwnd: HWND) {
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
     }
-    cache_hidden();
-}
-
-// Avoid keeping a browser alive indefinitely for a read-only preview. Debounce
-// repeated visits, and never retire a timer's owner during menu interaction.
-fn cache_hidden() {
-    let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) else {
-        return;
-    };
-    let hidden = Instant::now();
-    HIDDEN_AT.set(Some(hidden));
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(PREVIEW_CACHE).await;
-        let app = window.app_handle().clone();
-        let _ = app.run_on_main_thread(move || {
-            let panel = PANEL.get();
-            if HIDDEN_AT.get() != Some(hidden) || panel.pinned || panel.popup == Popup::Exiting {
-                return;
-            }
-            if !matches!(panel.popup, Popup::Ready | Popup::UntilLeave) {
-                cache_hidden();
-                return;
-            }
-            if let Ok(hwnd) = window.hwnd()
-                && unsafe { IsWindowVisible(hwnd.0) } == 0
-            {
-                stop_timer(hwnd.0);
-                PREVIEW_WINDOW.take();
-                if let Err(e) = window.destroy() {
-                    batteryhub::trace(&format!("window hover release failed: {e}"));
-                }
-            }
-        });
-    });
+    hover_window::hidden(hwnd);
 }
 
 fn hide_due(outside: &mut Option<Instant>, inside: bool, now: Instant) -> bool {
@@ -569,10 +536,7 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         {
             return;
         }
-        HIDDEN_AT.set(None);
-        if let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) {
-            let _ = window.emit_to("hover", "changed", ());
-        }
+        hover_window::refresh(hwnd);
         if panel.pinned {
             stop_timer(hwnd);
         } else if !start_timer(hwnd) {
@@ -582,82 +546,12 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     }
 }
 
-fn hover(app: &AppHandle) -> Option<HWND> {
-    Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
-}
-
-fn create_hover(app: &AppHandle) {
-    if CREATING.replace(true) {
-        return;
-    }
-    let title = TRAY_LANGUAGE.with_borrow(|locale| hover_title(locale));
-    let result =
-        WebviewWindowBuilder::new(app, "hover", WebviewUrl::App("index.html#hover".into()))
-            .title(title)
-            .inner_size(344., 166.)
-            .resizable(false)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible(false)
-            .focused(false)
-            .build();
-    CREATING.set(false);
-    // Creating WebView2 pumps messages. A click, menu, or leave can
-    // invalidate the original preview while it is being created.
-    let mut panel = PANEL.get();
-    let show = panel.preview_due(cursor(), Instant::now()) || panel.pinned;
-    PANEL.set(panel);
-    match result {
-        Ok(window) => {
-            PREVIEW_WINDOW.set(Some(window));
-            cache_hidden();
-            if show && let Some(hwnd) = hover(app) {
-                present(hwnd, panel, false);
-            }
-        }
-        Err(e) => batteryhub::trace(&format!("window hover creation failed: {e}")),
-    }
-}
-
-// Cold previews have no HWND on which to install the native dwell timer.
-// Require the same pending visit and verify the live pointer before building.
-fn cold_preview(app: AppHandle, pending: Popup) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(SHOW_DELAY).await;
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let mut panel = PANEL.get();
-            if panel.popup != pending {
-                return;
-            }
-            if !panel.anchor.is_some_and(|r| panel.may_preview(r, cursor())) {
-                panel.cancel_preview();
-                PANEL.set(panel);
-            } else if let Some(hwnd) = hover(&handle) {
-                if !start_timer(hwnd) {
-                    panel.cancel_preview();
-                    PANEL.set(panel);
-                }
-            } else {
-                create_hover(&handle);
-            }
-        });
-    });
-}
-
 fn open_menu(tray: &TrayIcon<tauri::Wry>, anchor: Bounds) {
-    track_menu(
-        || hover(tray.app_handle()),
-        anchor,
-        || {
-            // tray-icon releases its borrow and calls TrackPopupMenu synchronously
-            // on Windows. This returns on selection, Esc, outside click or failure.
-            let _ = tray.show_menu();
-        },
-    );
+    track_menu(hover_window::handle, anchor, || {
+        // tray-icon releases its borrow and calls TrackPopupMenu synchronously
+        // on Windows. This returns on selection, Esc, outside click or failure.
+        let _ = tray.show_menu();
+    });
 }
 
 fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOnce()) {
@@ -716,11 +610,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             if !panel.may_preview(rect, cursor()) {
                 return;
             }
-            let Some(hwnd) = hover(app) else {
-                if panel.begin_preview(rect, Instant::now()) {
-                    PANEL.set(panel);
-                    cold_preview(app.clone(), panel.popup);
-                }
+            let Some(hwnd) = hover_window::handle() else {
                 return;
             };
             if unsafe { IsWindowVisible(hwnd) } == 0 {
@@ -749,7 +639,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             }
             panel.popup = Popup::Ready;
             PANEL.set(panel);
-            if let Some(hwnd) = hover(app) {
+            if let Some(hwnd) = hover_window::handle() {
                 stop_timer(hwnd)
             }
         }
@@ -772,7 +662,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
                 panel.popup = Popup::UntilLeave;
                 panel.left = None;
                 PANEL.set(panel);
-                if let Some(hwnd) = hover(app) {
+                if let Some(hwnd) = hover_window::handle() {
                     hide(hwnd);
                     start_timer(hwnd);
                 }
@@ -817,6 +707,11 @@ pub(super) fn hover_title(locale: &str) -> String {
     format!("BatteryHub · {}", translate(locale, "电量", "Battery"))
 }
 
+/// The popup is native. Resolve its thread-local HWND on the tray UI thread.
+pub(crate) fn hover_handle() -> Option<HWND> {
+    hover_window::handle()
+}
+
 // Keep the original menu and event handlers. Only mutate native handles on
 // the UI thread, and never hold the monitor or language borrow across a call.
 fn relabel(app: &AppHandle, locale: &str, pinned: bool, pin_changed: bool) {
@@ -837,9 +732,7 @@ fn relabel(app: &AppHandle, locale: &str, pinned: bool, pin_changed: bool) {
         {
             ok &= main.set_title(&main_title(locale, true)).is_ok();
         }
-        if let Some(hover) = app.get_webview_window("hover") {
-            ok &= hover.set_title(&hover_title(locale)).is_ok();
-        }
+        hover_window::title(locale);
     }
     // Retry failed shell calls on the next read.
     TRAY_LANGUAGE.with_borrow_mut(|old| {
@@ -909,7 +802,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
                     let mut panel = PANEL.get();
                     panel.popup = Popup::Exiting;
                     PANEL.set(panel);
-                    if let Some(hwnd) = hover(app) {
+                    if let Some(hwnd) = hover_window::handle() {
                         hide(hwnd)
                     }
                 }
@@ -923,6 +816,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         demo,
     });
     TRAY_LANGUAGE.set(locale.to_owned());
+    hover_window::create(app, locale);
     Ok(())
 }
 
@@ -958,14 +852,8 @@ pub fn update(
             panel.left = None;
         }
         relabel(app, &locale, pinned, previous.pinned != pinned);
-        let Some(hwnd) = hover(app) else {
-            if pinned {
-                panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
-            }
+        let Some(hwnd) = hover_window::handle() else {
             PANEL.set(panel);
-            if pinned && panel.popup != Popup::Exiting {
-                create_hover(app);
-            }
             return;
         };
         let visible = unsafe { IsWindowVisible(hwnd) } != 0;
@@ -979,6 +867,7 @@ pub fn update(
         match visibility(previous, panel, visible) {
             Visibility::Hide => hide(hwnd),
             Visibility::Show => present(hwnd, panel, visible && pinned),
+            Visibility::Keep if visible => hover_window::refresh(hwnd),
             Visibility::Keep => (),
         }
     });

@@ -42,8 +42,8 @@ pub(in crate::hid) fn options(id: &str) -> Option<library::Config> {
     let mut cfg = patch.config.clone()?;
     if let Some(fields) = &patch.changed_fields {
         let snapshot = library::snapshot();
-        let base = snapshot.configs.get(id)?;
-        cfg.restore_unmodified(base, fields);
+        let base = snapshot.configs.load(id)?;
+        cfg.restore_unmodified(&base, fields);
     }
     Some(cfg)
 }
@@ -149,12 +149,11 @@ pub(crate) fn refresh_for_assistant() -> Result<()> {
 }
 
 pub(crate) fn policy_info(id: &str) -> Result<Value> {
-    summary(|(_, rows, index)| {
-        let row = &rows[*index.get(id).ok_or("Unknown library rule")?];
-        Ok(
-            json!({"rule":id, "deleted":row["deleted"]==true, "powerPolicy":power_policy(id).unwrap_or_default().assistant_view()}),
-        )
-    })
+    let (_, mut rows) = view(Some(id))?;
+    let row = rows.pop().ok_or("Unknown library rule")?;
+    Ok(
+        json!({"rule":id, "deleted":row["deleted"]==true, "powerPolicy":power_policy(id).unwrap_or_default().assistant_view()}),
+    )
 }
 
 pub(crate) fn power_policy(id: &str) -> Option<PowerPolicy> {
@@ -228,10 +227,8 @@ pub fn apply(d: &mut Device) {
     }
 }
 
-// Cache only the lightweight view. Edits and activation invalidate it; opening
-// one rule never rebuilds or serializes the complete list of devices.
-type Summary = (u64, Vec<Value>, BTreeMap<String, usize>);
-static INDEX: Mutex<Option<Summary>> = Mutex::new(None);
+// JSON rows belong to the response. Retaining a second tree of dynamic
+// objects here costs more than the immutable index itself.
 static REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(in crate::hid) fn revision() -> u64 {
     REV.load(std::sync::atomic::Ordering::Acquire)
@@ -239,27 +236,26 @@ pub(in crate::hid) fn revision() -> u64 {
 pub(super) fn invalidate() {
     REV.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
-fn summary<T>(read: impl FnOnce(&Summary) -> Result<T>) -> Result<T> {
-    let mut revision = REV.load(std::sync::atomic::Ordering::Acquire);
-    let mut cache = INDEX.lock().map_err(|_| "设备库暂不可用")?;
-    if let Some(v) = cache.as_ref().filter(|v| v.0 == revision) {
-        return read(v);
-    }
-    // The first read can initialize personal ownership and advance REV.
-    let mut list = rows()?;
-    if revision != self::revision() {
-        revision = self::revision();
-        list = rows()?;
-    }
-    let index = list
-        .iter()
-        .enumerate()
-        .filter_map(|(i, r)| Some((r["id"].as_str()?.to_owned(), i)))
-        .collect();
-    read(cache.insert((revision, list, index)))
-}
 fn rows() -> Result<Vec<Value>> {
-    let mut info = catalog::info()?;
+    Ok(view(None)?.1)
+}
+fn single_row(id: &str) -> Result<(u64, Value)> {
+    let (version, mut rows) = view(Some(id))?;
+    Ok((version, rows.pop().ok_or("设备库规则不存在")?))
+}
+fn view(only: Option<&str>) -> Result<(u64, Vec<Value>)> {
+    // Initializing personal ownership may advance the revision on first use.
+    for _ in 0..2 {
+        let version = revision();
+        let rows = build_rows(only)?;
+        if version == revision() {
+            return Ok((version, rows));
+        }
+    }
+    Err("设备型号、版本或规则状态已变化".into())
+}
+fn build_rows(only: Option<&str>) -> Result<Vec<Value>> {
+    let mut info = catalog::info_for(only)?;
     let Value::Array(mut rows) = info["rows"].take() else {
         return Err("设备库规则不存在".into());
     };
@@ -278,7 +274,7 @@ fn rows() -> Result<Vec<Value>> {
         let cfg = snapshot.configs.get(row["id"].as_str().unwrap());
         row["defaultIcon"] = json!(cfg.and_then(|c| c.icon));
         row["formats"] = json!(
-            cfg.map(|c| c.reports.len() + c.flows.len())
+            cfg.map(|c| c.reports.len() + c.flow_count())
                 .unwrap_or_default()
         );
         row["baseName"] = row["name"].clone();
@@ -353,7 +349,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
             a.id,
             a.name,
             a.power_policy,
-            a.config,
+            std::sync::Arc::unwrap_or_clone(a.config),
             a.templates,
             json!({"adapter":a.adapter,"shared":a.shared,"pair":a.pair,"poll":a.poll}),
         )
@@ -366,7 +362,7 @@ fn normalize(row: &Value, id: &str, file: &Value) -> Result<Portable> {
             b.product,
             b.name,
             b.power_policy,
-            b.config,
+            std::sync::Arc::unwrap_or_clone(b.config),
             b.templates,
             source,
         )
@@ -398,7 +394,7 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
         return Err("配置格式错误".into());
     }
     let snapshot = library::snapshot();
-    let base = snapshot.configs.get(&file.id).cloned().unwrap_or_default();
+    let base = snapshot.configs.load(&file.id).unwrap_or_default();
     // Older exports contained a read-only channel list in the source
     // metadata. Never execute it. The binding supplies its trusted channels.
     if let Some(Value::Object(origin)) = &mut file.source
@@ -412,7 +408,7 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
     let config = file
         .config
         .map(|c| c.inherit(&base))
-        .unwrap_or_else(|| base.clone());
+        .unwrap_or_else(|| (*base).clone());
     if config.icon != base.icon || !config.compatible(&base) {
         return Err("配置格式错误".into());
     }
@@ -422,7 +418,7 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
             .wire(&file.id, &k)
             .filter(|w| base.reports.contains(&k) && t.compatible(w))
             .ok_or("配置格式错误")?;
-        if &t != w {
+        if t != w {
             templates.insert(k, t);
         }
     }
@@ -433,8 +429,8 @@ fn validate(row: &Value, mut file: Portable) -> Result<Patch> {
             .filter(|p| Some(p) != snapshot.power_policies.get(&file.id)),
         name: (row["baseName"] != name).then(|| name.to_owned()),
         icon: file.icon,
-        changed_fields: (config != base).then(|| config.changed_fields(&base)),
-        config: (config != base).then_some(config),
+        changed_fields: (config != *base).then(|| config.changed_fields(&base)),
+        config: (config != *base).then_some(config),
         templates,
         deleted: false,
     })
@@ -443,10 +439,14 @@ fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable>
     let snapshot = library::snapshot();
     let config = match incoming {
         None => library::config(id),
-        Some(p) => p
-            .config
-            .clone()
-            .unwrap_or_else(|| snapshot.configs.get(id).cloned().unwrap_or_default()),
+        Some(p) => p.config.clone().unwrap_or_else(|| {
+            snapshot
+                .configs
+                .load(id)
+                .as_deref()
+                .cloned()
+                .unwrap_or_default()
+        }),
     };
     let templates = config
         .reports
@@ -457,9 +457,9 @@ fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable>
                 .ok_or("设备型号、版本或规则状态已变化")?;
             let value = match incoming {
                 Some(p) => p.templates.get(k).cloned(),
-                None => report(id, k).filter(|w| w.compatible(wire)),
+                None => report(id, k).filter(|w| w.compatible(&wire)),
             };
-            Ok((k.clone(), value.unwrap_or_else(|| wire.clone())))
+            Ok((k.clone(), value.unwrap_or(wire)))
         })
         .collect::<Result<_>>()?;
     let (name, icon) = match incoming {
@@ -493,15 +493,10 @@ fn portable(row: &Value, id: &str, incoming: Option<&Patch>) -> Result<Portable>
 }
 pub(super) fn command(action: &str, data: &Value) -> Result<Value> {
     if action == "ruleIndex" {
-        return summary(|(_, rows, _)| Ok(Value::Array(rows.clone())));
+        return Ok(Value::Array(rows()?));
     }
     let id = data["rule"].as_str().ok_or("请选择设备库规则")?;
-    let (version, row) = summary(|(rev, list, index)| {
-        index
-            .get(id)
-            .map(|i| (*rev, list[*i].clone()))
-            .ok_or_else(|| "设备库规则不存在".to_string())
-    })?;
+    let (version, row) = single_row(id)?;
     let _commit = COMMIT.lock().map_err(|_| "设备库暂不可用")?;
     if version != revision()
         || data
@@ -757,6 +752,14 @@ mod tests {
         assert!(check(&file).is_err());
     }
     #[test]
+    fn single_rule_rows_match_the_directory() {
+        for row in rows().unwrap() {
+            let id = row["id"].as_str().unwrap();
+            assert_eq!(single_row(id).unwrap().1, row);
+        }
+        assert!(single_row("no-such-rule").is_err());
+    }
+    #[test]
     fn rule_view_loads_only_one_full_profile() {
         let begin = Instant::now();
         let rows = command("ruleIndex", &json!({})).unwrap();
@@ -801,10 +804,10 @@ mod tests {
         let check = |f: &Value| validate(&row, serde_json::from_value(f.clone()).unwrap());
         let frame = [164, 86, 160, 15, 0, 36, 0];
         let percent = |w: &Wire| w.decode(&frame).unwrap().percent;
-        assert_eq!(percent(&library::snapshot().protocols["QMK"]), 86);
+        assert_eq!(percent(&library::snapshot().fallback("QMK")), 86);
         file["templates"]["QMK"]["frames"][0]["percent"] = json!(5);
         assert_eq!(percent(&check(&file).unwrap().templates["QMK"]), 36);
-        assert_eq!(percent(&library::snapshot().protocols["QMK"]), 86);
+        assert_eq!(percent(&library::snapshot().fallback("QMK")), 86);
         file["templates"]["QMK"]["frames"][0]["percent"] = json!(99);
         assert!(check(&file).is_err());
         file["templates"]["QMK"]["frames"][0]["percent"] = json!(5);

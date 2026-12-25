@@ -16,6 +16,7 @@ fn measured(
     rule: &Provider,
     controller: &RawGameController,
     index: u32,
+    targets: Option<&super::Targets>,
 ) -> Option<([u16; 2], Device)> {
     let vid = controller.HardwareVendorId().ok()?;
     let pid = controller.HardwareProductId().ok()?;
@@ -23,6 +24,15 @@ fn measured(
         || crate::hid::ignored(vid, pid)
         || crate::hid::matched(vid, pid)
     {
+        return None;
+    }
+    let id = controller
+        .NonRoamableId()
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| index.to_string(), |id| opaque_id(&id.to_string_lossy()));
+    let key = format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id);
+    if targets.is_some_and(|keys| !keys.contains_key(&key)) {
         return None;
     }
     let report = controller.TryGetBatteryReport().ok()?;
@@ -41,11 +51,6 @@ fn measured(
         return None;
     }
     let percent = (i64::from(left) * 100 / i64::from(full)).min(100) as i32;
-    let id = controller
-        .NonRoamableId()
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| index.to_string(), |id| opaque_id(&id.to_string_lossy()));
     let sample = rule.decode(&[percent as u8, u8::from(status == BatteryStatus::Charging)])?;
     let name = rule
         .src
@@ -64,7 +69,7 @@ fn measured(
     Some((
         [vid, pid],
         Device {
-            key: format!("{}:{vid:04x}:{pid:04x}:{id}", rule.id),
+            key,
             name,
             full_mwh: full as u32,
             design_mwh: report
@@ -77,7 +82,11 @@ fn measured(
     ))
 }
 
-fn precise(rule: &Provider, wait: bool) -> Vec<([u16; 2], Device)> {
+fn precise(
+    rule: &Provider,
+    wait: bool,
+    targets: Option<&super::Targets>,
+) -> Vec<([u16; 2], Device)> {
     let Ok(mut controllers) = RawGameController::RawGameControllers() else {
         return Vec::new();
     };
@@ -89,7 +98,7 @@ fn precise(rule: &Provider, wait: bool) -> Vec<([u16; 2], Device)> {
         }
     }
     (0..controllers.Size().unwrap_or(0))
-        .filter_map(|i| measured(rule, &controllers.GetAt(i).ok()?, i))
+        .filter_map(|i| measured(rule, &controllers.GetAt(i).ok()?, i, targets))
         .collect()
 }
 
@@ -147,7 +156,7 @@ impl super::spec::Dedup {
             .collect()
     }
 }
-pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
+pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&super::Targets>) {
     let Some(measurement) = provider("gamingInput") else {
         return;
     };
@@ -171,7 +180,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
         })
         .count();
     let measured = if winrt && measurement.enabled() {
-        precise(&measurement, !users.is_empty())
+        precise(&measurement, !users.is_empty(), targets)
     } else {
         Vec::new()
     };
@@ -197,6 +206,14 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
         return;
     };
     for user in users {
+        // A headset query also needs the pad as an echo check, but never a
+        // different user's controller or the reverse direction.
+        let wanted = |part| {
+            targets.is_none_or(|keys| keys.contains_key(&format!("{}:{user}:{part}", slots.id)))
+        };
+        if !wanted(BATTERY_DEVTYPE_GAMEPAD) && !wanted(BATTERY_DEVTYPE_HEADSET) {
+            continue;
+        }
         let pad = query(user, BATTERY_DEVTYPE_GAMEPAD);
         if let Some((_, level)) = pad {
             if accounted_for > 0 {
@@ -208,6 +225,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool) {
         // Some receivers answer even for an empty slot. Others echo the pad's
         // exact reading for a nonexistent headset.
         if !skip_headsets
+            && wanted(BATTERY_DEVTYPE_HEADSET)
             && let Some(headset) = query(user, BATTERY_DEVTYPE_HEADSET)
             && headset.0 != BATTERY_TYPE_UNKNOWN
             && Some(headset) != pad

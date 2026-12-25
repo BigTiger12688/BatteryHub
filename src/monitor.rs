@@ -387,6 +387,7 @@ const SLEEP_HOLD_SEC: i64 = 60;
 
 fn disconnect(mut d: Device) -> Device {
     d.sleep_hold_until = None;
+    d.pending_until = None;
     d.connected = false;
     d.asleep = false;
     clear_telemetry(&mut d);
@@ -484,6 +485,7 @@ pub struct Monitor {
     // reports, not for every keyboard that sends battery levels infrequently.
     link_retries: HashSet<String>,
     catalog_dirty: bool,
+    reading_revision: u64,
     alerts: Alerts,
     dirty: bool,
     warned: BTreeMap<String, i64>,
@@ -612,6 +614,11 @@ impl Monitor {
         })
     }
 
+    /// Compare before and after receive while holding the monitor lock.
+    /// Avoid a second deep clone of every device just for presentation.
+    pub fn reading_revision(&self) -> u64 {
+        self.reading_revision
+    }
     pub fn accept(&mut self, input: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
         self.receive(Feed::Standard, input, now)
     }
@@ -732,12 +739,10 @@ impl Monitor {
         // A declined request is not evidence of disconnection. Keep only
         // the timestamped previous observation, never an invented live sample.
         for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
-            if crate::hid::traffic::skipped(&old.key)
-                && !(replayed.contains(&old.key)
-                    && old
-                        .reception
-                        .as_ref()
-                        .is_some_and(|r| !r.samples.is_empty()))
+            // On Standard, a replayed sibling can come from an unrelated
+            // input event. Other feeds replay a denied query explicitly.
+            if (feed != Feed::Standard || !replayed.contains(&old.key))
+                && crate::hid::traffic::skipped(&old.key)
                 && !input.iter().any(|row| row.key == old.key)
             {
                 replayed.insert(old.key.clone());
@@ -772,8 +777,13 @@ impl Monitor {
         let mut input = normalize(input);
         self.charge.prune(now);
         let mut sleep_reports = HashSet::new();
+        let mut pending = HashSet::new();
         for d in &mut input {
             d.sleep_hold_until = None;
+            d.pending_until = None;
+            if d.awaiting_level() {
+                pending.insert(d.key.clone());
+            }
             // An offline replacement may be the first thing we see. Invalidate
             // holds before interpreting radio silence, not just at the first
             // valid percentage. Keep the user's history and preferences intact.
@@ -829,6 +839,21 @@ impl Monitor {
             };
             if crate::hid::distinct_identity(&old, current) {
                 continue;
+            }
+            if old.live()
+                && pending.contains(&old.key)
+                && current.connected
+                && !current.live()
+                && let Some(last) = self.last.get(&old.key)
+                && let Some(time) = last.time
+                && (0..=i64::from(current.grace_sec)).contains(&now.saturating_sub(time))
+                && current.grace_sec > 0
+            {
+                last.restore(current);
+                current.pending_until = Some(
+                    now.saturating_add(SLEEP_HOLD_SEC)
+                        .min(time.saturating_add(current.grace_sec.into())),
+                );
             }
             // Only a transition from a real reading may arm this grace period.
             // Repeated sleep reports, partial feeds and input won't restart it.
@@ -914,6 +939,9 @@ impl Monitor {
         self.clear_expired_holds(now);
         self.sort();
         let changed = before != self.devices;
+        if changed {
+            self.reading_revision = self.reading_revision.wrapping_add(1);
+        }
         if !changed
             && feed != Feed::Standard
             && !self
@@ -1023,6 +1051,12 @@ impl Monitor {
     fn clear_expired_holds(&mut self, now: i64) -> bool {
         let mut expired = false;
         for d in &mut self.devices {
+            if d.pending_until
+                .is_some_and(|t| t <= now || t > now.saturating_add(SLEEP_HOLD_SEC))
+            {
+                d.pending_until = None;
+                expired = true;
+            }
             if d.sleep_hold_until
                 .is_some_and(|t| t <= now || t > now.saturating_add(SLEEP_HOLD_SEC))
             {
@@ -1044,6 +1078,32 @@ impl Monitor {
 
     pub(crate) fn confirming(&self, feed: Feed, key: &str) -> bool {
         self.checking[feed as usize].contains_key(key)
+    }
+
+    /// Targets for an early link check. A regular scan, device arrival,
+    /// preferences change or manual refresh always does full discovery.
+    pub fn follow_up(&self, wake: bool) -> crate::FollowUp {
+        let mut plan = crate::FollowUp::default();
+        for d in self
+            .devices
+            .iter()
+            .filter(|d| Feed::of(&d.key) == Feed::Standard)
+        {
+            if self.confirming(Feed::Standard, &d.key)
+                || (self.settings.visible(d)
+                    && (self.link_retries.contains(&d.key)
+                        || wake && !d.live() && self.observed_inputs.contains(&d.key)))
+            {
+                if let Some(pair) = d.usb_id.or(d.input_id) {
+                    plan.hid.pairs.insert(pair);
+                } else {
+                    plan.windows.insert(d.key.clone(), d.library_id.clone());
+                }
+            } else {
+                plan.hid.untouched.insert(d.key.clone());
+            }
+        }
+        plan
     }
 
     pub fn needs_confirmation(&self, feed: Feed) -> bool {
@@ -2015,6 +2075,87 @@ mod tests {
             assert!(current["batteries"][0]["percent"].is_null());
             assert!(monitor.history.summary(&device, now, 7).points.is_empty());
         }
+    }
+
+    #[test]
+    fn local_activity_never_wakes_a_hidden_or_unrelated_device() {
+        let mut m = Monitor::default();
+        for (index, key) in ["a", "b", "h"].into_iter().enumerate() {
+            m.devices.push(Device {
+                key: key.into(),
+                kind: "mouse".into(),
+                connected: false,
+                usb_id: Some((17, index as u16)),
+                ..Default::default()
+            });
+            m.observed_inputs.insert(key.to_owned());
+        }
+        m.settings.edit("h").hidden = true;
+        m.link_retries.insert("a".into());
+        let focused = m.follow_up(false);
+        assert_eq!(focused.hid.pairs.into_iter().collect::<Vec<_>>(), [(17, 0)]);
+        let resumed = m.follow_up(true);
+        assert_eq!(
+            resumed.hid.pairs.into_iter().collect::<Vec<_>>(),
+            [(17, 0), (17, 1)]
+        );
+        assert!(resumed.windows.is_empty());
+    }
+
+    #[test]
+    fn partial_inventory_preserves_other_samples_and_missing_report_has_one_deadline() {
+        let start = 1_760_000_000;
+        let mut m = Monitor::default();
+        let a = Device {
+            key: "flow:a".into(),
+            name: "A".into(),
+            percent: 81,
+            grace_sec: 1800,
+            millivolts: 4000,
+            usb_id: Some((11, 21)),
+            ..Default::default()
+        };
+        let b = Device {
+            key: "flow:b".into(),
+            name: "B".into(),
+            percent: 48,
+            usb_id: Some((11, 22)),
+            ..Default::default()
+        };
+        m.accept(vec![a.clone(), b.clone()], start);
+        m.accept(vec![a.clone(), disconnect(b.clone())], start + 60);
+        let focus = m.follow_up(false);
+        assert!(focus.hid.pairs.contains(&(11, 22)));
+        assert!(!focus.hid.pairs.contains(&(11, 21)));
+        assert!(m.accept(focus.complete(vec![b]), start + 63).is_empty());
+        let current = m.devices.iter().find(|d| d.key == a.key).unwrap();
+        assert!(current.live() && current.millivolts == 4000);
+        assert_eq!(m.last[&a.key].time, Some(start + 60));
+        let missing = Device {
+            percent: -1,
+            millivolts: 0,
+            ..a.clone()
+        };
+        let row = |m: &Monitor| m.devices.iter().find(|d| d.key == a.key).unwrap().clone();
+        assert!(m.accept(vec![missing.clone()], start + 120).is_empty());
+        let cached = row(&m);
+        assert_eq!(cached.cached_at, Some(start + 60));
+        assert_eq!(cached.pending_until, Some(start + 180));
+        assert!(!cached.live() && !cached.holding() && !cached.charging);
+        assert_eq!(cached.millivolts, 0);
+        assert!(m.expire_sleep_holds(start + 180));
+        m.accept(vec![missing], start + 181);
+        assert_eq!(row(&m).pending_until, None);
+        assert_eq!(row(&m).cached_at, Some(start + 60));
+        m.accept(
+            vec![Device {
+                percent: 72,
+                ..a.clone()
+            }],
+            start + 185,
+        );
+        assert_eq!(row(&m).percent, 72);
+        assert!(row(&m).live());
     }
 
     #[test]

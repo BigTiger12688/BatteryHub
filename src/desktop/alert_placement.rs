@@ -1,5 +1,5 @@
 //! Position the battery card without changing the foreground application.
-use tauri::{Manager, WebviewWindow};
+use tauri::WebviewWindow;
 use windows_sys::Win32::{
     Foundation::{POINT, RECT, S_OK},
     Graphics::Gdi::{
@@ -71,7 +71,7 @@ pub(super) fn show(window: &WebviewWindow, width: u32, height: u32) -> bool {
     let Ok(hwnd) = window.hwnd() else {
         return false;
     };
-    let hover = window.get_webview_window("hover");
+    let hover = crate::shell_tray::hover_handle();
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -81,17 +81,15 @@ pub(super) fn show(window: &WebviewWindow, width: u32, height: u32) -> bool {
     // buffers are stack locals and Windows validates the monitor and window handles.
     unsafe {
         let mut panel = None;
-        if let Some(hover) = hover {
-            let Ok(other) = hover.hwnd() else {
+        if let Some(other) = hover
+            && IsWindowVisible(other) != 0
+            && IsIconic(other) == 0
+        {
+            let mut bounds = RECT::default();
+            if GetWindowRect(other, &mut bounds) == 0 {
                 return false;
-            };
-            if IsWindowVisible(other.0) != 0 && IsIconic(other.0) == 0 {
-                let mut bounds = RECT::default();
-                if GetWindowRect(other.0, &mut bounds) == 0 {
-                    return false;
-                }
-                panel = Some(bounds);
             }
+            panel = Some(bounds);
         }
         let monitor = match panel {
             Some(ref bounds) => MonitorFromRect(bounds, MONITOR_DEFAULTTONEAREST),

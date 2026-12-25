@@ -24,7 +24,7 @@ pub use assistant::capture::{
     capture_device, device_reports, device_send, device_targets, finish_detail_capture,
     resolve_device, usb_status,
 };
-mod catalog;
+pub(super) mod catalog;
 pub(crate) mod flow;
 mod lab;
 mod layout;

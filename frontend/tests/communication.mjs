@@ -16,7 +16,7 @@ const locales = ["zh-CN", "en", ...labels[0].slice(1).map(value => value.split("
 const entry = `
 import {createRoot} from "react-dom/client"
 import {Toast} from "@heroui/react"
-import {Details} from "./Devices"
+import {Details} from "./Details"
 import {RuleDialog} from "./RuleDialog"
 import {ProfileEditor} from "./ProfileEditor"
 import {prepare} from "./i18n"
@@ -32,6 +32,12 @@ const transport = {
   path:"PRIVATE", bluetooth:p.has("bt"), paused:mode==="passive" || rule==="passive",
   interaction:rule, lastDurationMs:p.has("pending") ? null : 344, sends:120, retries:23, deferred:6,
   conflicts:7, slow:2, failures:7, backoffMs:1300,
+  ...p.has("oldStats") ? {} : {
+    timeouts:16, pending:12, lastSuccessMs:67,
+    recent:["success","pending","timeout","backoff","busy","pause","defer","passive","failed","PRIVATE"].map((kind,i)=>({
+      at:1761234567+i, kind, durationMs:i===0?67:undefined, secret:"PRIVATE",
+    })),
+  },
 }
 const energy = {
   active:43, passive:11, cached:52, failed:0, skipped:10, wakeRisk:0, intervalSec:30,
@@ -117,6 +123,14 @@ try {
   assert.doesNotMatch(text,/PRIVATE|1761234567/)
   assert.equal(JSON.parse(text).session.deviceMode,"normal")
   assert.equal(JSON.parse(text).session.sends,120)
+  assert.equal(JSON.parse(text).session.timeouts,16)
+  assert.equal(JSON.parse(text).session.pending,12)
+  assert.equal(JSON.parse(text).session.lastSuccessMs,67)
+  assert.equal(JSON.parse(text).session.recent.length,9)
+  assert.deepEqual(JSON.parse(text).session.recent[0],{kind:"success",durationMs:67})
+  await page.getByText("近期通信").click()
+  assert.equal(await page.locator("details li time").count(),9)
+  await page.getByText("失败退避").waitFor()
   assert.equal((await save()).data.patch.query_mode,"passive")
   for (const suffix of ["","&legacy","&empty"]) {
     await details("mode=passive"+suffix)
@@ -135,6 +149,10 @@ try {
   await page.getByRole("definition",{name:""}).filter({hasText:"—"}).waitFor()
   await button("复制脱敏诊断").click()
   assert.equal(await page.evaluate(() => JSON.parse(window.copied).session.lastDurationMs),null)
+  await details("oldStats")
+  assert.equal(await page.getByText("近期通信").count(),0)
+  await button("复制脱敏诊断").click()
+  assert.equal(await page.evaluate(() => "recent" in JSON.parse(window.copied).session),false)
   await details("legacy&mode=gentle")
   await select("跟随规则")
   assert.equal((await save()).data.patch.query_mode,"normal")
@@ -182,6 +200,8 @@ try {
     await details("mode=passive&lang="+lang+(dark ? "&dark" : ""))
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
+    await page.locator("details summary").first().click()
+    assert.equal(await page.locator("details li time").count(),9)
     const clipped = await page.locator('[data-slot="disclosure-body"] *').evaluateAll(items =>
       items.filter(el => el.clientWidth && el.scrollWidth > el.clientWidth+2 && !el.closest('[aria-hidden=true]'))
         .map(el => el.innerText))

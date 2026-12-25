@@ -144,6 +144,9 @@ pub struct Device {
     /// Display-only deadline. Does not extend sample freshness or survive restart.
     #[serde(skip)]
     pub sleep_hold_until: Option<i64>,
+    /// First incomplete online response only. Never treated as current charge.
+    #[serde(skip)]
+    pub pending_until: Option<i64>,
     pub connected: bool,
     pub millivolts: i32,
     #[serde(skip)]
@@ -190,6 +193,7 @@ impl Default for Device {
             library_grace_base: None,
             radio_silent: false,
             sleep_hold_until: None,
+            pending_until: None,
             connected: true,
             millivolts: 0,
             voltage_only: false,
@@ -258,6 +262,19 @@ impl Device {
         value
     }
 
+    pub(crate) fn awaiting_level(&self) -> bool {
+        self.connected
+            && !self.asleep
+            && !self.radio_silent
+            && !self.replayed
+            && self.cached_at.is_none()
+            && self.percent < 0
+            && self.level.is_empty()
+            && self.batteries.is_empty()
+            && !self.charging
+            && !self.full
+            && !self.low_signal
+    }
     pub fn holding(&self) -> bool {
         self.sleep_hold_until.is_some()
             && self.connected
@@ -410,6 +427,54 @@ pub fn scan() -> Vec<Device> {
 /// Desktop slow worker. Dedicated HID workers provide the fast readings.
 pub fn scan_slow() -> Vec<Device> {
     scan_impl(false)
+}
+
+/// Additional pass between two normal inventory deadlines. Carry untouched
+/// keys as empty placeholders so they cannot refresh a sample or lose state.
+#[derive(Default)]
+pub struct FollowUp {
+    hid: hid::traffic::Focus,
+    windows: windows_devices::Targets,
+}
+impl FollowUp {
+    pub fn scan(mut self) -> Vec<Device> {
+        let mut devices = Vec::new();
+        let windows = (!self.windows.is_empty()).then(|| {
+            let targets = std::mem::take(&mut self.windows);
+            let headset = targets.keys().any(|key| key.starts_with("hsc:"));
+            std::thread::spawn(move || {
+                let mut rows = windows_devices::scan_for(targets);
+                if headset {
+                    headset::append(&mut rows);
+                }
+                rows
+            })
+        });
+        if !self.hid.pairs.is_empty() {
+            let focus = hid::traffic::Focus {
+                pairs: std::mem::take(&mut self.hid.pairs),
+                untouched: self.hid.untouched.clone(),
+            };
+            devices.extend(hid::scan_focused(Some(focus)));
+        }
+        if let Some(worker) = windows {
+            devices.extend(worker.join().unwrap_or_default());
+        }
+        self.complete(devices)
+    }
+    fn complete(self, devices: Vec<Device>) -> Vec<Device> {
+        let mut rows = monitor::normalize(devices);
+        for key in self.hid.untouched {
+            if !rows.iter().any(|d| d.key == key) {
+                rows.push(Device {
+                    key,
+                    replayed: true,
+                    ..Default::default()
+                });
+            }
+        }
+        rows
+    }
 }
 
 fn scan_impl(all: bool) -> Vec<Device> {
