@@ -204,8 +204,20 @@ impl Alerts {
         if device.key.is_empty() {
             return None;
         }
-        if self.states.len() >= 256 && !self.states.contains_key(&device.key) {
-            self.states.pop_first();
+        if !self.states.contains_key(&device.key) {
+            // Restored offline rows have no transitions to remember. They
+            // must not evict an active device's once-per-discharge latch.
+            if !device.live()
+                && (!device.connected
+                    || device.asleep
+                    || device.cached_at.is_some()
+                    || device.batteries.is_empty())
+            {
+                return None;
+            }
+            if self.states.len() >= 512 {
+                self.states.pop_first();
+            }
         }
         let group = self.states.entry(device.key.clone()).or_default();
         // Bluetooth reports can omit a sleeping bud. A later return must
@@ -265,16 +277,15 @@ impl State {
             return None;
         }
         let previous = self.previous.replace((level, device.level.is_empty()));
-        if hidden {
-            return None;
-        }
+        // Hidden readings still establish physical charge transitions.
+        // Suppress their notices without replaying them when unhidden.
         let charged = fully_charged(device);
         if device.charging || charged || device.inferred_full {
             self.severity = Severity::Normal;
             if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
                 // the top bar or 100%. Stay quiet on startup and reconnection.
-                let notify = full && self.full_at.is_none() && previous.is_some();
+                let notify = !hidden && full && self.full_at.is_none() && previous.is_some();
                 self.full_at = Some(level);
                 return notify.then_some(if charged {
                     Alert::Full
@@ -296,7 +307,7 @@ impl State {
                     && previous.is_some_and(|(p, exact)| exact && p < charge_limit)
                 {
                     self.notified_limit = Some(charge_limit);
-                    return Some(Alert::ChargeLimit);
+                    return (!hidden).then_some(Alert::ChargeLimit);
                 }
             }
             return None;
@@ -318,7 +329,7 @@ impl State {
             Severity::Critical => Alert::Critical,
             Severity::Emergency => Alert::Emergency,
         };
-        if severity > self.severity {
+        if !hidden && severity > self.severity {
             self.severity = severity;
             Some(alert)
         } else {
@@ -507,6 +518,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn restored_offline_rows_do_not_displace_active_low_warnings() {
+        let mut alerts = Alerts::default();
+        let d = reading(8, false);
+        assert_eq!(
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false),
+            Some(Alert::Critical)
+        );
+        for i in 0..600 {
+            let mut offline = reading(0, false);
+            offline.key = format!("z:{i}");
+            offline.connected = false;
+            assert!(
+                alerts
+                    .evaluate(&offline, DEFAULT_LEVELS, true, true, 0, false)
+                    .is_none()
+            );
+        }
+        assert_eq!(alerts.states.len(), 1);
+        assert!(
+            alerts
+                .evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
+                .is_none()
+        );
+    }
+    #[test]
+    fn hidden_charging_rearms_low_but_unhiding_is_not_a_charge_transition() {
+        for parts in [false, true] {
+            let mut alerts = Alerts::default();
+            let mut poll = |p, charging, full, hidden| {
+                let mut d = if parts {
+                    multi(p, 60)
+                } else {
+                    reading(p, charging)
+                };
+                if parts {
+                    d.batteries[0].charging = charging;
+                    d.batteries[0].full = full;
+                } else {
+                    d.full = full;
+                }
+                alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 80, hidden)
+            };
+            assert_eq!(poll(9, false, false, false), Some(Alert::Critical));
+            assert_eq!(poll(50, true, false, true), None);
+            assert_eq!(poll(9, false, false, false), Some(Alert::Critical));
+            assert_eq!(poll(81, true, false, true), None);
+            assert_eq!(poll(81, true, false, false), None);
+            assert_eq!(poll(100, false, true, true), None);
+            assert_eq!(poll(100, false, true, false), None);
+            assert_eq!(poll(61, true, false, false), None);
+            assert_eq!(poll(82, true, false, false), Some(Alert::ChargeLimit));
+            assert_eq!(poll(100, false, true, false), Some(Alert::Full));
+        }
+    }
     #[test]
     fn simultaneous_warnings_collapse_once_and_rearm_independently() {
         let mut alerts = Alerts::default();
