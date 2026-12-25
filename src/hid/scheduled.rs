@@ -196,6 +196,9 @@ impl ReceiverSchedule {
         })
     }
     fn gap(&self, key: &str, base: Duration, plan: &QueryPlan) -> Duration {
+        if plan.exempt(key) {
+            return base;
+        }
         let normal = plan.interval(key, base);
         self.links
             .get(key)

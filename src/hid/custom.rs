@@ -164,6 +164,9 @@ impl Profile {
             let key = format!("custom:{id}");
             let policy = policy.unwrap_or_default();
             let regular = plan.for_policy(&key, normal, policy);
+            if plan.exempt(&key) {
+                return normal;
+            }
             if self.layout().active_reads() || matches!(self.source, Source::Feature(_)) {
                 regular.max(super::traffic::profile_gap(&key, normal, policy))
             } else {

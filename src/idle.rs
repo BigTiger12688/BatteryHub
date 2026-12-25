@@ -475,6 +475,9 @@ pub struct QueryPlan {
     minimum: BTreeMap<String, u64>,
 }
 impl QueryPlan {
+    pub(crate) fn exempt(&self, key: &str) -> bool {
+        self.exempt.contains(key)
+    }
     #[cfg(test)]
     pub(crate) fn resting(exceptions: &[&str]) -> Self {
         Self {
@@ -537,11 +540,11 @@ impl PollBudget {
         }
     }
     pub fn plan(&self, m: &crate::monitor::Monitor, feed: crate::monitor::Feed) -> QueryPlan {
-        if !self.idle || !m.settings.adaptive_poll {
+        if !m.settings.adaptive_poll {
             return QueryPlan::default();
         }
         let mut plan = QueryPlan {
-            idle: true,
+            idle: self.idle,
             ..Default::default()
         };
         for d in m
@@ -555,7 +558,7 @@ impl PollBudget {
                 || m.confirming(feed, &d.key)
             {
                 plan.exempt.insert(d.key.clone());
-            } else {
+            } else if self.idle {
                 plan.minimum
                     .insert(d.key.clone(), crate::energy::learned(&d.key, policy));
             }
@@ -565,7 +568,9 @@ impl PollBudget {
     fn urgent(m: &crate::monitor::Monitor, d: &crate::Device) -> bool {
         let low = (m.settings.display_levels(&d.key)[0] + 2).min(100);
         // Some wired peers report a fresh charge state with a cached level.
-        (d.connected && !d.asleep && d.charging)
+        (d.connected
+            && !d.asleep
+            && (d.charging || d.pending_until.is_some() || m.pending_gauge(&d.key)))
             || d.live()
                 && (crate::energy::changing(&d.key)
                     || d.low_signal
@@ -603,7 +608,7 @@ impl PollBudget {
                     .is_some_and(|t| now.saturating_duration_since(*t) >= Duration::from_secs(60));
             if idle
                 && !Self::urgent(m, d)
-                && !m.confirming(crate::monitor::Feed::Standard, &d.key)
+                && !m.confirming(crate::monitor::Feed::of(&d.key), &d.key)
                 && crate::hid::custom::power_policy(d).mode != crate::energy::Mode::Normal
             {
                 quiet.insert(pair);
@@ -911,6 +916,43 @@ mod tests {
         );
         assert!(m.devices.iter().all(crate::Device::live));
     }
+    #[test]
+    fn unconfirmed_zero_and_pending_link_keep_normal_cadence_only_on_their_route() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut budget = PollBudget::default();
+        let now = Instant::now();
+        let feed = Feed::Custom;
+        let row = |name: &str, percent| crate::Device {
+            key: format!("custom:{name}"),
+            percent,
+            input_id: Some((20, 30)),
+            ..Default::default()
+        };
+        let base = Duration::from_secs(5);
+        m.receive(feed, vec![row("pending", 0), row("quiet", 82)], 100);
+        assert_eq!(m.minimum(), Some(82));
+        for t in [now, now + Duration::from_secs(310)] {
+            budget.observe(t, Some(7), &m, feed);
+            let plan = budget.plan(&m, feed);
+            assert!(plan.exempt("custom:pending"));
+            assert_eq!(plan.interval("custom:pending", base), base);
+            assert!(!plan.exempt("custom:quiet"));
+            if t != now {
+                assert!(plan.interval("custom:quiet", base) > base);
+            }
+        }
+        m.receive(feed, vec![row("pending", 74), row("quiet", 82)], 105);
+        assert!(!m.pending_gauge("custom:pending"));
+        assert!(!budget.plan(&m, feed).exempt("custom:pending"));
+        let mut pending = row("link", -1);
+        pending.pending_until = Some(160);
+        m.devices.push(pending);
+        assert!(budget.plan(&m, feed).exempt("custom:link"));
+        m.expire_sleep_holds(160);
+        assert!(!budget.plan(&m, feed).exempt("custom:link"));
+    }
+
     #[test]
     fn mixed_devices_keep_independent_deadlines_and_exempt_fresh_charge_bits() {
         use crate::monitor::{Feed, Monitor};
