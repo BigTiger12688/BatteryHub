@@ -350,8 +350,10 @@ You can [donate to BatteryHub](https://bigtiger12688.github.io/BatteryHub/sponso
 
 <!-- github-badges:end -->
 
-## 🙏 Credits and license
+## 📄 License
 
-[BigTiger](https://github.com/BigTiger12688) maintains this Windows rewrite in Rust, based on [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/2c90c5c0b35dce82df7c3b0258453d1f63767e13). Thanks to the [original author and contributors](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/2c90c5c0b35dce82df7c3b0258453d1f63767e13/README.md#credits) for the protocols, model lists and translations.
+BatteryHub is maintained by [BigTiger](https://github.com/BigTiger12688).
 
 Drivers, background services, interface, data storage and tests were modified on December 20, 2026. Distributed under the [GPL-3.0-or-later](LICENSE) without warranty.
+
+[Third-party notices](NOTICE.md)
