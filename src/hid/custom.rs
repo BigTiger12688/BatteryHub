@@ -774,6 +774,39 @@ impl Record {
 }
 
 impl State {
+    fn due_records(
+        &mut self,
+        started: Instant,
+        plan: &QueryPlan,
+        force: bool,
+        ignored: impl Fn(u16, u16) -> bool,
+    ) -> Vec<(Option<Instant>, Record)> {
+        let mut due = vec![];
+        for r in &self.records {
+            if !r.enabled || r.profile.layout().shared_input().is_some() {
+                continue;
+            }
+            let (vid, pid) = r.profile.ids();
+            // Avoid starting discovery for an ignored device. Re-enabling
+            // must not resume a pre-ignore session or inherit its deadline.
+            if ignored(vid, pid) {
+                self.sessions.remove(&r.id);
+                self.cache.remove(&r.id);
+                continue;
+            }
+            let last = self.cache.get(&r.id).map(|v| v.0);
+            if force
+                || last.is_none_or(|t| {
+                    r.profile
+                        .due(&r.id, plan, started.saturating_duration_since(t))
+                })
+            {
+                due.push((last, r.clone()));
+            }
+        }
+        due
+    }
+
     fn record_poll(
         &mut self,
         record: &Record,
@@ -1513,22 +1546,8 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
-    let mut due = with_state(|s| {
-        Ok(s.records
-            .iter()
-            .filter(|r| {
-                r.enabled
-                    && r.profile.layout().shared_input().is_none()
-                    && (force
-                        || s.cache.get(&r.id).is_none_or(|(t, _)| {
-                            r.profile
-                                .due(&r.id, plan, started.saturating_duration_since(*t))
-                        }))
-            })
-            .map(|r| (s.cache.get(&r.id).map(|v| v.0), r.clone()))
-            .collect::<Vec<_>>())
-    })
-    .unwrap_or_default();
+    let mut due =
+        with_state(|s| Ok(s.due_records(started, plan, force, super::ignored))).unwrap_or_default();
     let official = catalog::enabled();
     if !due.is_empty() || !official.is_empty() {
         due.sort_by_key(|v| v.0);
@@ -1691,6 +1710,25 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");
     fn sample() -> Profile {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
+    }
+
+    #[test]
+    fn ignored_rule_does_not_start_a_worker_and_resumes_without_old_deadline() {
+        let record = Record {
+            id: "ignored".into(),
+            profile: sample(),
+            enabled: true,
+        };
+        let mut state = State::default();
+        state.records.push(record.clone());
+        let now = Instant::now();
+        state
+            .cache
+            .insert(record.id.clone(), (now, record.offline()));
+        let plan = QueryPlan::default();
+        assert!(state.due_records(now, &plan, true, |_, _| true).is_empty());
+        assert!(state.cache.is_empty());
+        assert_eq!(state.due_records(now, &plan, false, |_, _| false).len(), 1);
     }
 
     #[test]
