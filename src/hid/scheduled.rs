@@ -193,11 +193,15 @@ impl ReceiverSchedule {
             .map_or(normal, |link| normal.max(link.gap))
     }
     pub fn next_due(&self, fallback: Instant, plan: &QueryPlan) -> Instant {
-        let now = Instant::now();
+        self.next_due_after(Instant::now(), fallback, plan)
+    }
+    // A sibling can become due while another receiver waits for a response.
+    // The caller clamps past deadlines to its non-spinning retry floor.
+    pub fn next_due_after(&self, started: Instant, fallback: Instant, plan: &QueryPlan) -> Instant {
         self.attempts
             .iter()
             .map(|(key, (at, base))| *at + self.gap(key, *base, plan))
-            .filter(|t| *t > now)
+            .filter(|t| *t > started)
             .fold(fallback, Instant::min)
     }
     fn eligible(
@@ -475,6 +479,25 @@ mod tests {
         state.observe(levels(&d), false);
         assert_eq!(state.gap(base, limit), base);
     }
+    #[test]
+    fn a_slow_sibling_cannot_skip_a_deadline_crossed_during_poll() {
+        let mut schedule = ReceiverSchedule::default();
+        let plan = QueryPlan::default();
+        let sec = Duration::from_secs(1);
+        let start = Instant::now() - sec * 5;
+        let fallback = start + sec * 30;
+        schedule.attempts.insert("slow".into(), (start, sec * 60));
+        schedule
+            .attempts
+            .insert("other".into(), (start - sec * 4, sec * 5));
+        assert_eq!(schedule.next_due_after(start, fallback, &plan), start + sec);
+        // An already overdue, blocked rule must not cause a busy loop.
+        assert_eq!(
+            schedule.next_due_after(start + sec, fallback, &plan),
+            fallback
+        );
+    }
+
     #[test]
     fn charging_and_idle_receivers_do_not_share_a_timer() {
         let mut schedule = ReceiverSchedule::default();

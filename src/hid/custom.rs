@@ -1520,7 +1520,10 @@ fn run_bounded<T: Send + 'static>(
 // Wake up for the nearest due rule. A fixed three-second tick would turn
 // a five-second interval into six seconds. Keep discovery on its own cadence.
 pub fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
-    let fallback = catalog::next_due(fallback, plan);
+    next_due_after(Instant::now(), fallback, plan)
+}
+pub fn next_due_after(started: Instant, fallback: Instant, plan: &QueryPlan) -> Instant {
+    let fallback = catalog::next_due(started, fallback, plan);
     with_state(|s| {
         Ok(s.records
             .iter()
@@ -1530,7 +1533,7 @@ pub fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
                     .get(&r.id)
                     .map(|(at, _)| *at + r.profile.cadence(&r.id, plan))
             })
-            .filter(|due| *due > Instant::now())
+            .filter(|due| *due > started)
             .fold(fallback, Instant::min))
     })
     .unwrap_or(fallback)

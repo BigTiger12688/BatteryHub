@@ -445,7 +445,7 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
     })
 }
 
-pub(super) fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
+pub(super) fn next_due(started: Instant, fallback: Instant, plan: &QueryPlan) -> Instant {
     locked(|lib| {
         Ok(lib
             .rules
@@ -455,7 +455,7 @@ pub(super) fn next_due(fallback: Instant, plan: &QueryPlan) -> Instant {
                     .get(&r.id)
                     .map(|at| *at + r.profile.cadence(&r.id, plan))
             })
-            .filter(|due| *due > Instant::now())
+            .filter(|due| *due > started)
             .fold(fallback, Instant::min))
     })
     .unwrap_or(fallback)

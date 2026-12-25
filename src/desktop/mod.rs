@@ -345,8 +345,8 @@ fn poller(app: AppHandle, feed: Feed) {
             normal_deadline = start + base;
             next = match feed {
                 Feed::Standard => unreachable!(),
-                Feed::Scheduled => receivers.next_due(start + gap, &plan),
-                Feed::Custom => batteryhub::hid::custom::next_due(start + gap, &plan),
+                Feed::Scheduled => receivers.next_due_after(start, start + gap, &plan),
+                Feed::Custom => batteryhub::hid::custom::next_due_after(start, start + gap, &plan),
             };
             // Do not spin even if a slow Windows call outlasted the period.
             next = next.max(Instant::now() + Duration::from_millis(200));
