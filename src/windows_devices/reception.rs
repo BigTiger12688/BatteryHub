@@ -137,12 +137,25 @@ impl Observed {
             return self;
         }
         for i in 0..3 {
-            let (Some(candidate), Some(new)) = (other.value.levels[i], other.stamps[i]) else {
+            let (Some(mut candidate), Some(new)) = (other.value.levels[i], other.stamps[i]) else {
                 continue;
             };
+            let mut status = other.status[i];
             if let (Some(current), Some(old)) = (self.value.levels[i].as_mut(), self.stamps[i]) {
+                // Each side may already combine a fine gauge and a later
+                // charging flag. Compare their clocks independently.
+                let last = self.status[i].unwrap_or(old);
+                let incoming = status.unwrap_or(new);
                 if new.time <= old.time {
+                    if incoming.time > last.time {
+                        current.charging = candidate.charging;
+                        self.status[i] = Some(incoming);
+                    }
                     continue;
+                }
+                if incoming.time <= last.time {
+                    candidate.charging = current.charging;
+                    status = Some(last);
                 }
                 // A nearby, coarser measurement can retain a recent fine level,
                 // never an old charge flag, nor an incompatible level.
@@ -152,13 +165,13 @@ impl Observed {
                     && now.max(new.time).duration_since(old.time) <= window
                 {
                     current.charging = candidate.charging;
-                    self.status[i] = Some(new);
+                    self.status[i] = Some(status.unwrap_or(new));
                     continue;
                 }
             }
             self.value.levels[i] = Some(candidate);
             self.stamps[i] = Some(new);
-            self.status[i] = other.status[i];
+            self.status[i] = status;
         }
         self
     }
@@ -188,6 +201,31 @@ impl Observed {
 mod tests {
     use super::super::parts::Level;
     use super::*;
+    #[test]
+    fn delayed_level_never_reverts_a_newer_charge_transition() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let frame = |s, pct, charging, step| {
+            Observed::new(
+                Parts::buds([Level::new(pct, charging), None, None]).unwrap(),
+                at(s),
+                "radio",
+                Some(step),
+            )
+        };
+        let window = Duration::from_secs(10);
+        let combined = frame(0, 87, true, 1).combine_at(frame(3, 80, false, 10), window, at(3));
+        let delayed = frame(2, 86, true, 1);
+        for merged in [
+            combined.combine_at(delayed, window, at(4)),
+            delayed.combine_at(combined, window, at(4)),
+        ] {
+            assert_eq!(merged.value.levels[0], Level::new(86, false));
+            assert_eq!(merged.stamps[0].unwrap().time, at(2));
+            assert_eq!(merged.status[0].unwrap().time, at(3));
+        }
+    }
+
     #[test]
     fn compare_resolution_per_part_without_freezing_charge_or_expired_values() {
         let now = Instant::now();
