@@ -357,6 +357,26 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
     out
 }
 
+// Keep small inventories allocation-free. Large batches used to search all
+// rows again for every callback, replay, and retained profile.
+struct Positions(Option<std::collections::HashMap<String, usize>>);
+impl Positions {
+    fn new(rows: &[Device]) -> Self {
+        Self((rows.len() > 8).then(|| {
+            rows.iter()
+                .enumerate()
+                .map(|(i, d)| (d.key.clone(), i))
+                .collect()
+        }))
+    }
+    fn find(&self, rows: &[Device], key: &str) -> Option<usize> {
+        match &self.0 {
+            Some(index) => index.get(key).copied(),
+            None => rows.iter().position(|d| d.key == key),
+        }
+    }
+}
+
 impl Cache {
     pub fn update(&mut self, devices: Vec<Device>, now: i64) -> Vec<Device> {
         self.update_normalized(normalize(devices), now)
@@ -686,7 +706,8 @@ impl Monitor {
 
     /// Patch only observed devices. Missing rows are not evidence of link loss.
     pub fn receive_power(&mut self, mut rows: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
-        rows.retain_mut(|row| {
+        let known = Positions::new(&self.devices);
+        rows.retain(|row| {
             if !row.live() || Feed::of(&row.key) != Feed::Standard {
                 return false;
             }
@@ -697,7 +718,10 @@ impl Monitor {
             {
                 return false;
             }
-            let Some(old) = self.devices.iter().find(|old| old.key == row.key) else {
+            let Some(old) = known
+                .find(&self.devices, &row.key)
+                .map(|i| &self.devices[i])
+            else {
                 return row.input_id.is_none()
                     && row.library_id.is_some()
                     && row
@@ -772,6 +796,7 @@ impl Monitor {
             self.include_detached(&mut input, crate::hid::detached);
         }
         let before = self.devices.clone();
+        let known = Positions::new(&before);
         let mut replayed = HashSet::new();
         let mut deferred = HashSet::new();
         input.retain_mut(|d| {
@@ -790,7 +815,7 @@ impl Monitor {
                 {
                     return false;
                 }
-                if let Some(old) = self.devices.iter().find(|o| o.key == d.key)
+                if let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
                     && !old.live()
                     && old.library_id == d.library_id
                     && old.input_id == d.input_id
@@ -811,7 +836,9 @@ impl Monitor {
             if d.reception
                 .as_ref()
                 .is_some_and(|new| !new.samples.is_empty())
-                && let Some(old) = self.devices.iter_mut().find(|o| o.key == d.key)
+                && let Some(old) = known
+                    .find(&self.devices, &d.key)
+                    .map(|i| &mut self.devices[i])
                 && !crate::hid::distinct_identity(old, d)
                 && old.connected == d.connected
                 && old.asleep == d.asleep
@@ -850,7 +877,7 @@ impl Monitor {
             if !d.replayed {
                 return true;
             }
-            if self.devices.iter().any(|old| old.key == d.key) {
+            if known.find(&self.devices, &d.key).is_some() {
                 if d.poll_deferred {
                     deferred.insert(d.key.clone());
                 }
@@ -916,7 +943,7 @@ impl Monitor {
             // An offline replacement may be the first thing we see. Invalidate
             // holds before interpreting radio silence, not just at the first
             // valid percentage. Keep the user's history and preferences intact.
-            let old = self.devices.iter().find(|old| old.key == d.key);
+            let old = known.find(&self.devices, &d.key).map(|i| &self.devices[i]);
             let replaced = old.is_some_and(|old| crate::hid::distinct_identity(old, d));
             if replaced {
                 self.interrupted.remove(&d.key);
@@ -968,16 +995,18 @@ impl Monitor {
         let mut retain = vec![];
         let checking = &mut self.checking[feed as usize];
         incoming.retain(|d| !replayed.contains(&d.key));
+        let received = Positions::new(&incoming);
         for old in self.devices.drain(..) {
             if Feed::of(&old.key) != feed || replayed.contains(&old.key) {
                 retain.push(old);
                 continue;
             }
             let prior = checking.remove(&old.key);
-            let current = if let Some(row) = incoming.iter_mut().find(|d| d.key == old.key) {
-                row
+            let current = if let Some(i) = received.find(&incoming, &old.key) {
+                &mut incoming[i]
             } else if feed == Feed::Custom {
                 self.initial_zeros.remove(&old.key);
+                self.last.remove(&old.key);
                 // Removed and disabled profiles should disappear immediately.
                 self.dirty |= self.history.pause_device(&old.key);
                 self.charge.forget(&old.key);
@@ -1094,10 +1123,6 @@ impl Monitor {
             } else {
                 retain.push(d);
             }
-        }
-        if feed == Feed::Custom {
-            self.last
-                .retain(|key, _| Feed::of(key) != feed || retain.iter().any(|d| d.key == *key));
         }
         self.devices = retain;
         if feed == Feed::Standard {

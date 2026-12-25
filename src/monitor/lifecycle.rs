@@ -902,3 +902,40 @@ fn timer_expiry_reorders_sleepers_without_an_extra_read() {
         }
     }
 }
+
+#[test]
+fn larger_targeted_and_complete_inventories_keep_identical_ownership() {
+    for n in [1, 8, 9, 128] {
+        for (feed, prefix) in [(Feed::Custom, "custom:"), (Feed::Standard, "sim:")] {
+            let mut m = Monitor::default();
+            let keys = (0..n)
+                .map(|i| format!("{prefix}{i:04}"))
+                .collect::<Vec<_>>();
+            let batch = keys.iter().rev().map(|k| row(k, 0, START, 75)).collect();
+            m.receive(feed, batch, START);
+            let batch = keys
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    if i % 2 == 0 {
+                        replay(k)
+                    } else {
+                        row(k, 0, START + 1, 73)
+                    }
+                })
+                .collect();
+            m.receive(feed, batch, START + 1);
+            assert_eq!(m.devices.len(), n);
+            for (i, k) in keys.iter().enumerate() {
+                assert_eq!(m.last[k].time, Some(START + (i % 2) as i64));
+            }
+            m.receive(feed, vec![row(&keys[0], 0, START + 2, 72)], START + 2);
+            if feed == Feed::Custom {
+                assert_eq!((m.devices.len(), m.last.len()), (1, 1));
+            } else {
+                assert_eq!(m.devices.len(), n);
+            }
+            assert_eq!(m.minimum(), Some(72));
+        }
+    }
+}
