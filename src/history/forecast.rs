@@ -126,7 +126,7 @@ impl History {
     }
 
     pub(crate) fn observe(&mut self, d: &Device, now: i64, study: &crate::battery::Study) -> bool {
-        if d.replayed {
+        if d.replayed || (d.live() && d.status_only()) {
             return false;
         }
         let mut changed = false;

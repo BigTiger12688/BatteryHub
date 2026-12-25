@@ -327,7 +327,14 @@ impl Cache {
             .retain(|_, (t, d)| now >= *t && now - *t <= i64::from(d.grace_sec.min(86400)));
         for d in &mut out {
             if d.live() && d.grace_sec > 0 {
-                self.0.insert(d.key.clone(), (now, d.clone()));
+                let measured = if d.status_only() {
+                    self.0.get(&d.key).map(|(at, _)| *at)
+                } else {
+                    Some(now)
+                };
+                if let Some(at) = measured {
+                    self.0.insert(d.key.clone(), (at, d.clone()));
+                }
             } else if !d.connected
                 || d.live()
                 || self
@@ -943,6 +950,11 @@ impl Monitor {
         }
         for d in incoming {
             if d.live() {
+                if d.status_only() {
+                    // Still deliver the status to the UI and alerts below.
+                    retain.push(d);
+                    continue;
+                }
                 self.last.insert(
                     d.key.clone(),
                     LastReading {
@@ -1441,6 +1453,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn status_only_update_cannot_extend_grace_or_add_history_points() {
+        let mut m = Monitor::default();
+        let start = 1_790_000_000;
+        let mut d=Device{key:"bt:change".into(),percent:50,grace_sec:600,
+         reception:Some(serde_json::from_value(serde_json::json!({"state":"received","samples":[{"name":"","source":"BLE","at":start,"raw":50}]})).unwrap()),
+         ..Default::default()};
+        m.accept(vec![d.clone()], start);
+        for t in [300, 500] {
+            d.charging = !d.charging;
+            let s = &mut d.reception.as_mut().unwrap().samples[0];
+            s.charging = d.charging;
+            s.status_at = Some(start + t);
+            m.receive_power(vec![d.clone()], start + t);
+            assert_eq!(m.devices[0].charging, d.charging);
+            assert_eq!(m.last[&d.key].time, Some(start));
+            assert_eq!(m.cache[0].0[&d.key].0, start);
+            assert_eq!(m.history.last_sample(&d.key).unwrap().time, start);
+        }
+        m.accept(vec![], start + 601);
+        assert!(m.cache[0].0.is_empty());
+    }
+    #[test]
     fn charging_report_does_not_renew_a_retained_level() {
         let mut cache = Cache::default();
         let mut d = Device {
@@ -1758,6 +1792,7 @@ mod tests {
         d.batteries[0].full_signal = true;
         m.settings.full = true;
         assert_eq!(m.receive_power(vec![d.clone()], 104)[0].1, Alert::Full);
+        assert_eq!(m.last["bt:pair"].time, Some(103));
         assert!(m.receive_power(vec![d], 105).is_empty());
     }
 
@@ -1802,6 +1837,7 @@ mod tests {
         let current = m.devices.iter().find(|d| d.key == "bt:sample").unwrap();
         assert!(current.charging);
         assert_eq!(current.percent, 65);
+        assert_eq!(m.last["bt:sample"].time, Some(109));
         assert_eq!(current.reception.as_ref().unwrap().samples[0].at, 109);
         let mut delayed = sample(110);
         delayed.percent = 64;

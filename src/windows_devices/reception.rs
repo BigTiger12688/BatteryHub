@@ -139,9 +139,11 @@ impl Reception {
                     && old.step == s.step
                     && old.at == s.at
                     && old.raw == s.raw
-                    && old.charging == s.charging
             });
         }
+        self.replayed_levels()
+    }
+    pub(crate) fn replayed_levels(&self) -> bool {
         !self.samples.is_empty() && self.samples.iter().all(|s| s.repeated)
     }
     pub(crate) fn repeated(&self, part: &str) -> bool {

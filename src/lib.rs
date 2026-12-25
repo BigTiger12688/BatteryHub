@@ -298,6 +298,11 @@ impl Device {
             && (0..=100).contains(&self.percent)
     }
 
+    /// A fresh status flag may accompany an unchanged, older gauge.
+    pub(crate) fn status_only(&self) -> bool {
+        self.reception.as_ref().is_some_and(|r| r.replayed_levels())
+    }
+
     pub fn live(&self) -> bool {
         self.connected
             && !self.asleep

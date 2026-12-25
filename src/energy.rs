@@ -237,6 +237,19 @@ impl Meter {
         self.increment(t, index);
     }
     fn sample(&mut self, d: &Device, t: i64, record: bool) {
+        if d.live() && d.status_only() {
+            if d.charging
+                || d.low_signal
+                || d.full
+                || d.batteries
+                    .iter()
+                    .any(|c| c.charging || c.low_signal || c.full)
+            {
+                self.trace.segment = None;
+                self.trace.stable = 0;
+            }
+            return;
+        }
         if !d.live() || d.replayed {
             if !d.replayed {
                 self.trace = Trace {
