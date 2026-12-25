@@ -570,6 +570,9 @@ pub struct Monitor {
     // Fast retries are only warranted after conflicting activity and link
     // reports, not for every keyboard that sends battery levels infrequently.
     link_retries: HashSet<String>,
+    // A custom poll or a passive patch can see Raw Input before the standard
+    // poller does. Latch the first wake separately from ongoing link retries.
+    link_wakes: HashSet<String>,
     settings_dirty: bool,
     purge_learning: bool,
     catalog_dirty: bool,
@@ -1139,6 +1142,11 @@ impl Monitor {
         if matches!(feed, Feed::Standard | Feed::Custom) {
             self.apply_activity(&crate::activity::active(&self.devices));
         }
+        if feed == Feed::Standard {
+            // A route just checked already has a normal retry deadline. Only
+            // untouched routes need an early check, including passive siblings.
+            self.link_wakes.retain(|key| replayed.contains(key));
+        }
         self.clear_expired_holds(now);
         self.sort();
         let changed = before != self.devices;
@@ -1223,8 +1231,8 @@ impl Monitor {
             if d.connected && !d.asleep {
                 continue;
             }
-            if Feed::of(&d.key) == Feed::Standard {
-                self.link_retries.insert(d.key.clone());
+            if Feed::of(&d.key) == Feed::Standard && self.link_retries.insert(d.key.clone()) {
+                self.link_wakes.insert(d.key.clone());
             }
             d.connected = true;
             d.asleep = false;
@@ -1351,6 +1359,17 @@ impl Monitor {
         self.visible().any(|d| self.link_retries.contains(&d.key))
     }
 
+    /// Only the standard poller consumes this hint. Replayed responses
+    /// retain the retry deadline but cannot rearm the initial fast check.
+    pub fn take_link_wake(&mut self) -> bool {
+        if self.link_wakes.is_empty() {
+            return false;
+        }
+        let wake = self.visible().any(|d| self.link_wakes.contains(&d.key));
+        self.link_wakes.clear();
+        wake
+    }
+
     pub fn minimum(&self) -> Option<i32> {
         self.lowest_reading().map(|(percent, _, _)| percent)
     }
@@ -1415,6 +1434,8 @@ impl Monitor {
         self.charge.study.clear(Some(key));
         self.study_saved = 0;
         self.observed_inputs.remove(key);
+        self.link_retries.remove(key);
+        self.link_wakes.remove(key);
         self.catalog_dirty = true;
         self.persist(false);
         true
@@ -2236,6 +2257,81 @@ mod tests {
         assert_eq!(m.minimum(), Some(61));
         assert!(!m.needs_link_retry());
         assert!(!m.apply_activity(&keys));
+    }
+
+    #[test]
+    fn link_wake_survives_unrelated_feeds_and_is_consumed_once() {
+        let mut m = Monitor::default();
+        let sibling = Device {
+            key: "sibling".into(),
+            percent: 85,
+            ..Default::default()
+        };
+        m.devices.push(sibling.clone());
+        m.devices.push(Device {
+            key: "keyboard".into(),
+            kind: "keyboard".into(),
+            connected: false,
+            ..Default::default()
+        });
+        // Another feed already reconciled the input. A second pass sees no
+        // transition, yet the standard poller still needs a targeted check.
+        let active = HashSet::from(["keyboard".into()]);
+        assert!(m.apply_activity(&active));
+        m.receive(Feed::Custom, vec![], 100);
+        m.receive(Feed::Scheduled, vec![], 101);
+        m.receive_power(vec![sibling.clone()], 102);
+        assert!(!m.apply_activity(&active));
+        assert!(m.take_link_wake());
+        let plan = m.follow_up(false);
+        assert!(plan.windows.contains_key("keyboard"));
+        assert!(plan.hid.untouched.contains("sibling"));
+        for now in 103..110 {
+            m.receive_power(vec![sibling.clone()], now);
+            assert!(!m.apply_activity(&active));
+            assert!(!m.take_link_wake());
+            assert!(m.needs_link_retry());
+        }
+        m.accept(
+            vec![
+                sibling,
+                Device {
+                    key: "keyboard".into(),
+                    percent: 52,
+                    ..Default::default()
+                },
+            ],
+            110,
+        );
+        assert!(!m.needs_link_retry() && !m.take_link_wake());
+    }
+
+    #[test]
+    fn link_wake_ignores_hidden_other_routes_and_already_checked_inputs() {
+        let mut m = Monitor::default();
+        for key in ["hidden", "custom:input", "lark:a2:input", "visible"] {
+            m.devices.push(Device {
+                key: key.into(),
+                connected: false,
+                ..Default::default()
+            });
+        }
+        m.settings.edit("hidden").hidden = true;
+        assert!(m.apply_activity(&["custom:input".into(), "lark:a2:input".into()].into()));
+        assert!(m.link_retries.is_empty() && !m.take_link_wake());
+        assert!(m.apply_activity(&["hidden".into()].into()));
+        assert!(!m.needs_link_retry() && !m.take_link_wake());
+        assert!(m.apply_activity(&["visible".into()].into()));
+        assert!(m.needs_link_retry());
+        m.receive_power(
+            vec![Device {
+                key: "visible".into(),
+                percent: 45,
+                ..Default::default()
+            }],
+            100,
+        );
+        assert!(!m.needs_link_retry() && !m.take_link_wake());
     }
 
     #[test]

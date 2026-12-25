@@ -149,6 +149,46 @@ fn handle_readings(app: &AppHandle, feed: Feed, rows: Vec<Device>, partial: bool
         battery_alerts::submit(app, notice);
     }
 }
+
+// The idle floor applies to full discovery only. Link retries and disconnect
+// confirmations are targeted, and cannot postpone the regular inventory.
+fn standard_deadline(
+    inventory: Instant,
+    now: Instant,
+    regular: Duration,
+    confirming: bool,
+    retrying: bool,
+) -> Instant {
+    if confirming {
+        inventory.min(now + Duration::from_secs(2))
+    } else if retrying {
+        inventory.min(now + regular.min(Duration::from_secs(15)))
+    } else {
+        inventory
+    }
+}
+
+#[test]
+fn idle_inventory_never_delays_or_restarts_targeted_link_checks() {
+    let now = Instant::now();
+    let sec = Duration::from_secs(1);
+    let due = |inventory, regular, confirming, retrying| {
+        standard_deadline(
+            now + sec * inventory,
+            now,
+            sec * regular,
+            confirming,
+            retrying,
+        )
+    };
+    assert_eq!(due(120, 60, false, false), now + sec * 120);
+    assert_eq!(due(120, 60, false, true), now + sec * 15);
+    assert_eq!(due(120, 5, false, true), now + sec * 5);
+    assert_eq!(due(120, 60, true, true), now + sec * 2);
+    assert_eq!(due(1, 60, true, true), now + sec);
+    assert_eq!(due(0, 60, false, true), now);
+}
+
 fn poller(app: AppHandle, feed: Feed) {
     thread::spawn(move || {
         let rt = app.state::<Runtime>();
@@ -187,19 +227,22 @@ fn poller(app: AppHandle, feed: Feed) {
                     next = next.min(normal_deadline)
                 }
             }
-            let recovered = feed == Feed::Standard
-                && batteryhub::activity::changed()
-                && rt.guard().reconcile_activity();
-            let expired =
-                feed == Feed::Standard && rt.guard().expire_sleep_holds(Utc::now().timestamp());
-            if recovered || expired {
+            let (changed, retry) = if feed == Feed::Standard {
+                let mut m = rt.guard();
+                let recovered = batteryhub::activity::changed() && m.reconcile_activity();
+                let expired = m.expire_sleep_holds(Utc::now().timestamp());
+                (recovered || expired, m.take_link_wake())
+            } else {
+                (false, false)
+            };
+            if changed {
                 present(&app);
             }
             let resumed = watch_input && wake.resumed();
-            if watch_input && (resumed || recovered) {
+            if resumed || retry {
                 // Global idle/resume is only a retry hint. Per-device activity
                 // can restore a link even when the PC was never idle.
-                wake_check = resumed && !recovered;
+                wake_check |= resumed && !retry;
                 next = next.min(Instant::now() + Duration::from_millis(400));
             }
             let tick = rt.refresh.load(Ordering::Relaxed);
@@ -236,7 +279,8 @@ fn poller(app: AppHandle, feed: Feed) {
                         handle_readings(&app, feed, rows, true);
                     }
                 }
-                thread::sleep(Duration::from_millis(200));
+                let remaining = next.saturating_duration_since(Instant::now());
+                thread::sleep(remaining.min(Duration::from_millis(200)));
                 continue;
             }
             let triggers = batteryhub::hid::Refresh::since(
@@ -306,31 +350,9 @@ fn poller(app: AppHandle, feed: Feed) {
             } else {
                 budget.plan(&m, feed)
             };
-            let normal = match feed {
-                Feed::Standard => {
-                    watch_input = m.needs_wake_scan();
-                    if m.needs_confirmation(feed) {
-                        2
-                    } else if m.needs_link_retry() {
-                        m.settings.interval.min(15)
-                    } else {
-                        m.settings.interval
-                    }
-                }
-                Feed::Scheduled | Feed::Custom => 3,
-            };
             let confirming = m.needs_confirmation(feed);
-            let base = if feed == Feed::Scheduled {
-                batteryhub::hid::receiver_interval()
-            } else {
-                Duration::from_secs(normal)
-            };
-            let gap = if confirming {
-                base
-            } else {
-                budget.delay(feed, base)
-            };
             if feed == Feed::Standard {
+                watch_input = m.needs_wake_scan();
                 let regular = Duration::from_secs(m.settings.interval);
                 let period = budget.delay(feed, regular);
                 // A short confirmation interval belongs only to the affected
@@ -348,18 +370,32 @@ fn poller(app: AppHandle, feed: Feed) {
                 {
                     batteryhub::energy::cadence(&d.key, regular, period);
                 }
-                next = if confirming || m.needs_link_retry() {
-                    inventory_due.min(anchor + gap)
-                } else {
-                    inventory_due
-                };
+                next = standard_deadline(
+                    inventory_due,
+                    anchor,
+                    regular,
+                    confirming,
+                    m.needs_link_retry(),
+                );
                 continue;
             }
             drop(m);
+            let base = if feed == Feed::Scheduled {
+                batteryhub::hid::receiver_interval()
+            } else {
+                Duration::from_secs(3)
+            };
+            let gap = if confirming {
+                base
+            } else {
+                budget.delay(feed, base)
+            };
             normal_deadline = start + base;
             next = match feed {
                 Feed::Standard => unreachable!(),
-                Feed::Scheduled => receivers.next_due_after(start, start + gap, &plan),
+                // Opening and foreground deferral move each receiver's clock.
+                // Keep the fallback scan from running just before its send is due.
+                Feed::Scheduled => receivers.next_due_after(start, Instant::now() + gap, &plan),
                 Feed::Custom => batteryhub::hid::custom::next_due_after(start, start + gap, &plan),
             };
             // Do not spin even if a slow Windows call outlasted the period.

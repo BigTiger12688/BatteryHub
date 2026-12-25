@@ -592,8 +592,15 @@ impl PollBudget {
             self.used.clear();
             return BTreeSet::new();
         }
-        self.used
-            .retain(|key, _| m.devices.iter().any(|d| d.key == *key));
+        if !self.used.is_empty() {
+            let present: std::collections::HashSet<_> = m
+                .devices
+                .iter()
+                .filter(|d| d.input_id.is_some())
+                .map(|d| d.key.as_str())
+                .collect();
+            self.used.retain(|key, _| present.contains(key.as_str()));
+        }
         let mut quiet = BTreeSet::new();
         let mut exempt = BTreeSet::new();
         for d in &m.devices {
@@ -601,11 +608,12 @@ impl PollBudget {
             if recent.contains(&d.key) {
                 self.used.insert(d.key.clone(), now);
             }
-            let idle = self.idle
-                || self
-                    .used
-                    .get(&d.key)
-                    .is_some_and(|t| now.saturating_duration_since(*t) >= Duration::from_secs(60));
+            // A per-device input may arrive between sampling LASTINPUTINFO
+            // and collecting Raw Input. Keep its own 60 s window even if the
+            // global idle stamp still refers to the previous sample.
+            let idle = self.used.get(&d.key).map_or(self.idle, |t| {
+                now.saturating_duration_since(*t) >= Duration::from_secs(60)
+            });
             if idle
                 && !Self::urgent(m, d)
                 && !m.confirming(crate::monitor::Feed::of(&d.key), &d.key)
@@ -652,12 +660,20 @@ impl PollBudget {
         // A shared inventory scan uses the shortest applicable deadline.
         // An offline record must not pin every other device to its interval.
         if self.conserving && feed == crate::monitor::Feed::Standard {
-            let plan = self.plan(m, feed);
+            // A targeted confirmation may bypass the idle floor for that
+            // device, but it must not advance the next full inventory.
             self.standard_floor = m
                 .devices
                 .iter()
                 .filter(|d| d.connected && crate::monitor::Feed::of(&d.key) == feed)
-                .map(|d| plan.interval(&d.key, Duration::ZERO).as_secs())
+                .map(|d| {
+                    let policy = crate::hid::custom::power_policy(d);
+                    if policy.mode == crate::energy::Mode::Normal {
+                        0
+                    } else {
+                        crate::energy::learned(&d.key, policy)
+                    }
+                })
                 .min();
             if self.standard_floor == Some(0) {
                 self.conserving = false;
@@ -916,6 +932,72 @@ mod tests {
         );
         assert!(m.devices.iter().all(crate::Device::live));
     }
+    #[test]
+    fn disconnect_confirmation_does_not_bring_forward_unrelated_inventory() {
+        use crate::monitor::{Feed::Standard, Monitor};
+        let mut m = Monitor::default();
+        let device = |key: &str| crate::Device {
+            key: key.into(),
+            percent: 73,
+            ..Default::default()
+        };
+        m.receive(Standard, vec![device("sim:one"), device("sim:two")], 100);
+        let mut budget = PollBudget::default();
+        let now = Instant::now();
+        let base = Duration::from_secs(5);
+        budget.observe(now, Some(1), &m, Standard);
+        budget.observe(now + Duration::from_secs(300), Some(1), &m, Standard);
+        let original = budget.delay(Standard, base);
+        assert!(original > base);
+        m.receive(Standard, vec![device("sim:two")], 401);
+        assert!(m.confirming(Standard, "sim:one"));
+        budget.observe(now + Duration::from_secs(301), Some(1), &m, Standard);
+        assert_eq!(budget.delay(Standard, base), original);
+        assert_eq!(budget.plan(&m, Standard).interval("sim:one", base), base);
+        assert_eq!(
+            budget.plan(&m, Standard).interval("sim:two", base),
+            original
+        );
+        let mut active = device("sim:two");
+        active.charging = true;
+        m.receive(Standard, vec![active], 402);
+        budget.observe(now + Duration::from_secs(302), Some(1), &m, Standard);
+        assert_eq!(budget.delay(Standard, base), base);
+    }
+    #[test]
+    fn recent_input_overrides_stale_global_idle_only_for_its_receiver() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        for (name, id) in [("mouse", 1), ("sibling", 1), ("other", 2)] {
+            m.devices.push(crate::Device {
+                key: name.into(),
+                input_id: Some((7, id)),
+                percent: 70,
+                ..Default::default()
+            });
+        }
+        let mut budget = PollBudget::default();
+        let boot = Instant::now();
+        let idle = boot + Duration::from_secs(300);
+        budget.observe(boot, Some(7), &m, Feed::Standard);
+        budget.observe(idle, Some(7), &m, Feed::Standard);
+        assert!(budget.conserving);
+        let recent = ["mouse".to_owned()].into();
+        for (sec, activity) in [(0, &recent), (59, &Default::default())] {
+            assert_eq!(
+                budget.quiet_channels(idle + Duration::from_secs(sec), &m, activity),
+                [(7, 2)].into()
+            );
+        }
+        assert_eq!(
+            budget.quiet_channels(idle + Duration::from_secs(60), &m, &Default::default()),
+            [(7, 1), (7, 2)].into()
+        );
+        m.devices[0].input_id = None;
+        budget.quiet_channels(idle + Duration::from_secs(61), &m, &Default::default());
+        assert!(budget.used.is_empty());
+    }
+
     #[test]
     fn unconfirmed_zero_and_pending_link_keep_normal_cadence_only_on_their_route() {
         use crate::monitor::{Feed, Monitor};
