@@ -104,8 +104,9 @@ impl History {
 
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
+            series.pause();
             series.model_start = series.last_seen().saturating_add(1);
-            series.charge_points.clear();
+            series.unresolved_curve = false;
             series.learned = Default::default();
             series.cycles = Default::default();
             series.habits = Some(Default::default());
@@ -119,6 +120,8 @@ impl History {
         for s in self.series.values_mut() {
             s.pause();
             s.model_start = s.last_seen().saturating_add(1);
+            s.learned = Default::default();
+            s.unresolved_curve = false;
             s.cycles = Default::default();
             s.habits = Some(Default::default());
             s.trend = Some(Default::default());

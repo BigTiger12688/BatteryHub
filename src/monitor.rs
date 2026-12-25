@@ -1351,41 +1351,46 @@ impl Monitor {
     pub fn reset_learning(&mut self, key: &str) {
         crate::hid::traffic::clear_stats(Some(key));
         crate::energy::forget(Some(key));
-        self.charge.reset_learning(key);
         self.history.forget_hints(key);
         self.dirty = true;
-        if let Some(d) = self.devices.iter_mut().find(|d| d.key == key) {
+        self.reset_evidence(Some(key));
+        self.persist(false);
+    }
+
+    fn reset_evidence(&mut self, key: Option<&str>) {
+        self.charge.reset_sessions(key);
+        self.warned
+            .retain(|k, _| key.is_some_and(|wanted| k != wanted));
+        for d in self
+            .devices
+            .iter_mut()
+            .filter(|d| key.is_none_or(|k| k == d.key))
+        {
+            self.catalog_dirty |= d.inferred_full || d.batteries.iter().any(|p| p.inferred_full);
             d.inferred_full = false;
             for part in &mut d.batteries {
                 part.inferred_full = false;
             }
         }
         self.study_saved = 0;
-        self.persist(false);
     }
 
     pub fn clear(&mut self, key: Option<&str>) {
         crate::hid::traffic::clear_stats(key);
         crate::energy::forget(key);
         self.dirty |= self.history.clear(key);
-        if let Some(k) = key {
-            self.charge.reset_learning(k)
-        } else {
-            self.charge.study.clear(None)
-        }
-        self.study_saved = 0;
+        self.reset_evidence(key);
         self.persist(false)
     }
 
     pub fn persist(&mut self, settings_changed: bool) {
         self.sort();
-        let Some(dir) = &self.dir else { return };
-        let now = Utc::now().timestamp();
         if !self.settings.record && settings_changed {
             self.dirty |= self.history.pause_all();
-            self.charge.study.clear(None);
-            self.study_saved = 0;
+            self.reset_evidence(None);
         }
+        let Some(dir) = &self.dir else { return };
+        let now = Utc::now().timestamp();
         let due = self.settings.record && !(0..120).contains(&now.saturating_sub(self.study_saved));
         if due {
             self.charge.study.prune(now);
@@ -2688,6 +2693,39 @@ mod tests {
             assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clear_personal_or_all_learning_drops_only_inferred_signals() {
+        let mut m = Monitor::default();
+        let d = |name: &str| Device {
+            key: name.into(),
+            percent: 99,
+            full_signal: true,
+            inferred_full: true,
+            batteries: vec![crate::Component {
+                name: "cell".into(),
+                percent: 99,
+                inferred_full: true,
+                full_signal: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        m.devices = vec![d("a"), d("b")];
+        m.warned.insert("a".into(), 123);
+        m.warned.insert("b".into(), 123);
+        m.clear(Some("a"));
+        assert_eq!(m.warned.len(), 1);
+        assert!(!m.devices[0].inferred_full && !m.devices[0].batteries[0].inferred_full);
+        assert!(m.devices[1].inferred_full);
+        m.clear(None);
+        assert!(m.warned.is_empty());
+        assert!(m.devices.iter().all(|d| !d.inferred_full
+            && d.full_signal
+            && !d.batteries[0].inferred_full
+            && d.batteries[0].full_signal
+            && d.percent == 99));
     }
 
     #[test]

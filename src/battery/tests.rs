@@ -352,3 +352,34 @@ fn mixed_components_do_not_publish_invalid_bytes_or_label_weights_as_percentages
         }
     }
 }
+
+#[test]
+fn clearing_all_sessions_resets_pending_evidence_like_single_reset() {
+    let mut t = Tracker::default();
+    for key in ["one", "two"] {
+        for (i, pct) in [62, 64].into_iter().enumerate() {
+            t.adjust(&mut row(key, pct), 100 + i as i64);
+        }
+    }
+    t.reset_learning("one");
+    assert!(
+        t.sessions["one"].parts[""]
+            .as_ref()
+            .unwrap()
+            .previous
+            .is_none()
+    );
+    assert!(
+        t.sessions["two"].parts[""]
+            .as_ref()
+            .unwrap()
+            .previous
+            .is_some()
+    );
+    t.reset_sessions(None);
+    for k in ["one", "two"] {
+        let r = t.sessions[k].parts[""].as_ref().unwrap();
+        assert!(r.previous.is_none() && r.accepted.is_none() && !r.saw_charging);
+        assert_eq!(r.value.percent, 62);
+    }
+}

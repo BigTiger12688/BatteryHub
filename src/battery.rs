@@ -736,8 +736,15 @@ impl Tracker {
         }
     }
     pub fn reset_learning(&mut self, key: &str) {
-        self.study.clear(Some(key));
-        if let Some(session) = self.sessions.get_mut(key) {
+        self.reset_sessions(Some(key));
+    }
+    pub(crate) fn reset_sessions(&mut self, key: Option<&str>) {
+        self.study.clear(key);
+        for (_, session) in self
+            .sessions
+            .iter_mut()
+            .filter(|(k, _)| key.is_none_or(|wanted| wanted == k.as_str()))
+        {
             for part in session.parts.values_mut().flatten() {
                 part.pending = Pending::default();
                 part.previous = None;
