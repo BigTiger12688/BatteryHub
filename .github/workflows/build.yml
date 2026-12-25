@@ -3,7 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened]
+    # The device bot validates these two data files before opening a draft.
+    # Human data-only submissions have a read-only base-side validator.
+    paths-ignore:
+      - 'device-library/metadata.json'
+      - 'device-library/rules/issue-*.json'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -28,7 +34,7 @@ jobs:
         with:
           node-version: 22
       - name: Test automation without publishing
-        run: node --test scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
+        run: node --test scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
       - name: Check for Windows build inputs
         id: plan
         env:
@@ -63,6 +69,35 @@ jobs:
         with:
           cache-bin: false
           shared-key: windows-ci
+      - name: Identify shared device tools
+        id: tools
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/device-cache.mjs
+      - name: Reuse unchanged device tools
+        id: restore
+        if: steps.tools.outputs.key != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.key }}
+          path: |
+            target/debug/examples/device_request.exe
+            target/debug/examples/device_trial.exe
+            target/debug/device-library
+      - name: Build device tools before the application
+        if: steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+        run: cargo build --locked --example device_request --example device_trial
+      - name: Validate the tools against current intake scripts
+        if: steps.tools.outputs.key != ''
+        run: node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
+      - name: Share the tested classifier with device requests on this main revision
+        if: steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ steps.tools.outputs.key }}
+          path: |
+            target/debug/examples/device_request.exe
+            target/debug/examples/device_trial.exe
+            target/debug/device-library
       - name: Install NSIS
         if: github.event_name != 'pull_request'
         shell: pwsh
@@ -82,16 +117,7 @@ jobs:
       - name: Test and package Windows x64
         if: github.event_name != 'pull_request'
         shell: pwsh
-        run: ./scripts/package.ps1 -ZstdZip
-      - name: Share the tested classifier with device requests on this main revision
-        if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          key: device-request-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          path: |
-            target/debug/examples/device_request.exe
-            target/debug/examples/device_trial.exe
-            target/debug/device-library
+        run: ./scripts/package.ps1 -ZstdZip -DeviceToolsChecked:$('${{ steps.tools.outputs.key }}' -ne '')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name != 'pull_request'
         with:

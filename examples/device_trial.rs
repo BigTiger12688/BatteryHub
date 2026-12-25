@@ -324,6 +324,12 @@ fn bot(issue: u32) -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if args == ["validate-library"] {
+        let bytes = batteryhub::library_files::source(std::path::Path::new("device-library"))?;
+        let count = validate_library(&bytes)?;
+        println!("Validated {count} library entries");
+        return Ok(());
+    }
     if let [action, number] = args.as_slice()
         && action == "bot"
     {
