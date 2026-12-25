@@ -333,6 +333,20 @@ impl Catalog {
         selected
     }
 
+    // Unplugging a known receiver is not deletion of its rule. Releasing
+    // the timer lets the same path be read immediately on reattachment.
+    fn detached(&mut self, rule: &Rule, started: Instant, known: bool) {
+        self.attempted.remove(&rule.id);
+        self.sessions.remove(&rule.id);
+        self.cache.remove(&rule.id);
+        if known && self.active(rule) {
+            self.cache.insert(
+                rule.id.clone(),
+                (started, rule.profile.offline_row(&rule.id)),
+            );
+        }
+    }
+
     fn record_poll(
         &mut self,
         rule: &Rule,
@@ -629,6 +643,10 @@ pub(super) fn read(
         .map(|v| v.with_hid_identity(c))
 }
 
+fn observed_row(rule: &Rule, result: Option<Device>, seen: bool, deferred: bool) -> Option<Device> {
+    result.or_else(|| (seen && !deferred).then(|| rule.profile.offline_row(&rule.id)))
+}
+
 // Do not open absent products or publish a library rule
 // before its first valid reply. Misses never create phantom offline devices.
 pub(super) fn poll(
@@ -638,6 +656,7 @@ pub(super) fn poll(
     deadline: Instant,
     plan: &QueryPlan,
     force: bool,
+    known_ids: &BTreeSet<String>,
 ) {
     let present: BTreeSet<_> = candidates(api)
         .into_iter()
@@ -648,9 +667,7 @@ pub(super) fn poll(
         for r in rules {
             let pair = r.profile.ids();
             if !present.contains(&(pair, r.release)) {
-                lib.cache.remove(&r.id);
-                lib.attempted.remove(&r.id);
-                lib.sessions.remove(&r.id);
+                lib.detached(r, started, known_ids.contains(&r.id));
                 continue;
             }
             let time = lib.attempted.get(&r.id).copied();
@@ -676,7 +693,8 @@ pub(super) fn poll(
             .unwrap_or_default();
         let key = format!("custom:{}", rule.id);
         let _scope = crate::hid::traffic::known(rule.profile.ids(), &key, policy);
-        let result = if assistant::has_standard_battery(api, rule.profile.ids()) {
+        let standard = assistant::has_standard_battery(api, rule.profile.ids());
+        let result = if standard {
             None
         } else {
             super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
@@ -687,9 +705,12 @@ pub(super) fn poll(
             Instant::now(),
             deadline,
         );
-        let known = denied && crate::hid::traffic::has_preference(&key);
+        // Preferences alone do not prove that this rule ever matched.
+        let seen = !standard && known_ids.contains(&rule.id);
+        let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
         let _ = locked(|lib| {
-            lib.record_poll(rule, started, result, denied, known);
+            let result = observed_row(rule, result, seen, denied);
+            lib.record_poll(rule, started, result, denied, preference);
             Ok(())
         });
     }
@@ -749,6 +770,47 @@ mod tests {
             assert!(Arc::ptr_eq(&b.config, configs.shared(&b.product).unwrap()));
         }
     }
+    #[test]
+    fn library_detach_preserves_only_known_rows_and_allows_fast_reattach() {
+        use crate::monitor::{Feed, Monitor};
+        let (rules, details) = parse(&doc(json!([rule()]))).unwrap();
+        let r = rules[0].clone();
+        let mut lib = Catalog {
+            details,
+            rules,
+            sessions: Default::default(),
+            disabled: Default::default(),
+            cache: Default::default(),
+            attempted: Default::default(),
+        };
+        let start = Instant::now();
+        lib.detached(&r, start, false);
+        assert!(lib.cache.is_empty());
+        let mut m = Monitor::default();
+        let mut live = r.profile.offline_row(&r.id);
+        live.connected = true;
+        live.percent = 69;
+        m.receive(Feed::Custom, vec![live.clone()], 100);
+        assert!(observed_row(&r, None, false, false).is_none());
+        assert!(observed_row(&r, None, true, true).is_none());
+        lib.record_poll(&r, start, observed_row(&r, None, true, false), false, false);
+        assert!(lib.attempted.contains_key(&r.id));
+        m.receive(Feed::Custom, vec![lib.cache[&r.id].1.clone()], 103);
+        lib.detached(&r, start + Duration::from_secs(6), true);
+        assert!(!lib.attempted.contains_key(&r.id));
+        m.receive(Feed::Custom, vec![lib.cache[&r.id].1.clone()], 106);
+        assert!(!m.devices[0].connected);
+        assert_eq!(
+            (m.devices[0].percent, m.devices[0].cached_at),
+            (69, Some(100))
+        );
+        live.percent = 68;
+        m.receive(Feed::Custom, vec![live], 107);
+        assert_eq!(m.minimum(), Some(68));
+        lib.detached(&r, start, false);
+        assert!(lib.cache.is_empty());
+    }
+
     #[test]
     fn inactive_library_rules_drop_samples_and_deadlines_before_resume() {
         let (rules, details) = parse(&doc(json!([rule()]))).unwrap();

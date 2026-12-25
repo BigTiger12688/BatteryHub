@@ -1565,6 +1565,10 @@ pub fn poll() -> Vec<Device> {
 }
 
 pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
+    poll_known(plan, force, BTreeSet::new())
+}
+
+pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec<Device> {
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
@@ -1605,7 +1609,15 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
                     })?;
                 }
                 if !official.is_empty() && Instant::now() < deadline {
-                    catalog::poll(api, &official, started, deadline, &worker_plan, force);
+                    catalog::poll(
+                        api,
+                        &official,
+                        started,
+                        deadline,
+                        &worker_plan,
+                        force,
+                        &known,
+                    );
                 }
                 Ok(())
             },

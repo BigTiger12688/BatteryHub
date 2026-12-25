@@ -267,7 +267,16 @@ fn poller(app: AppHandle, feed: Feed) {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => targets.map_or_else(batteryhub::scan_slow, |plan| plan.scan()),
                 Feed::Scheduled => receivers.poll(&plan, force || reconfigured),
-                Feed::Custom => batteryhub::hid::custom::poll_with(&plan, force),
+                Feed::Custom => {
+                    // Snapshot only keys; never hold the monitor lock over USB I/O.
+                    let known = rt
+                        .guard()
+                        .devices
+                        .iter()
+                        .filter_map(|d| d.key.strip_prefix("custom:").map(str::to_owned))
+                        .collect();
+                    batteryhub::hid::custom::poll_known(&plan, force, known)
+                }
             }));
             if feed == Feed::Standard {
                 rt.polling.store(false, Ordering::Relaxed);
