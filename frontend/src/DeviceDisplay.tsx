@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react"
 import { Button, ListBox, Select } from "@heroui/react"
 import {
-  Battery, Check, ChevronDown, CircleGauge, Monitor, PanelBottom, PencilRuler, RefreshCw, RotateCcw,
+  Battery, Check, ChevronDown, CircleGauge, Layers, Monitor, PanelBottom, PencilRuler, RefreshCw, RotateCcw,
 } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { CustomIcon, ImageImport } from "./IconImage"
+import { IconPreview } from "./IconLayout"
+import { IconStudio } from "./IconStudio"
+import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
 import { call, type Device, type Preference, type Settings } from "./model"
 import { IconPicker } from "./ProfileEditor"
@@ -16,6 +19,7 @@ type PanelProps = {
   d: Device
   settings: Settings
   patch: (changes: Partial<Preference>) => void
+  applyDesign?: (changes: Partial<Preference>) => Promise<void>
   disabled?: boolean
 }
 type Face = Settings["tray_style"]
@@ -101,9 +105,10 @@ function Position({ d, patch, disabled }: PanelProps) {
 
 // Render from the same native rasterizer as the Windows notification area.
 // Use one reference level so a low-battery alert never masks a color choice.
-function useSamples(kind: string, color: string, dark: boolean) {
+function useSamples(kind: string, color: string, dark: boolean, enabled: boolean) {
   const [samples, setSamples] = useState<Partial<Record<Face, number[]>>>({})
   useEffect(() => {
+    if (!enabled) return
     let stopped = false
     const timer = setTimeout(() => {
       void Promise.all(faces.map(async ([style]) => {
@@ -116,13 +121,15 @@ function useSamples(kind: string, color: string, dark: boolean) {
       }).catch(() => { if (!stopped) setSamples({}) })
     }, 60)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [kind, color, dark])
+  }, [kind, color, dark, enabled])
   return samples
 }
 
 function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const { settings, d, patch, disabled } = props
+  const [editing, edit] = useState(false)
   const p = d.pref
+  const layout = dock ? p.dock_layout : p.tray_layout
   const dark = useDarkMode(settings.dark)
   const base = p.display_icon ?? d.icon ?? d.kind
   const icon = dock ? p.dock_icon : p.tray_icon
@@ -137,7 +144,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     : location !== "taskbar"
   const custom = image || (dock ? p.dock_color || p.dock_style || p.dock_icon || p.dock_size || p.dock_label
     : p.tray_color || p.tray_style || p.tray_icon)
-  const samples = useSamples(kind, color, dark)
+  const samples = useSamples(kind, color, dark, !layout)
   const DeviceIcon = deviceIcon({ ...d, pref: { ...p, display_icon: kind } })
   const title = t(dock ? "任务栏图标" : "系统托盘图标")
   const SectionIcon = dock ? PanelBottom : Battery
@@ -162,23 +169,48 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     builtIn(dock ? { ...face, dock_color: next } : { ...face, tray_color: next })
   }
   const iconSize = dock ? { compact: 16, normal: 20, large: 24 }[size] : 21
+  const reset = () => builtIn(dock ?
+    { dock_layout: null, dock_icon: null, dock_style: null, dock_color: null, dock_size: null, dock_label: null } :
+    { tray_layout: null, tray_icon: null, tray_style: null, tray_color: null })
+  const resetLabel = <><RotateCcw size={14} />{t("恢复默认外观")}</>
+  const openLabel = t(dock ? "设计任务栏图标" : "设计托盘图标")
   return <section className="channel-design" data-icon-channel={dock ? "taskbar" : "tray"} aria-label={title}>
     <div className="display-field">
       <strong className="flex items-center gap-2"><SectionIcon size={16} />{title}</strong>
-      <Button variant="ghost" size="sm" isDisabled={disabled || !custom} onPress={() => builtIn(dock ?
-        { dock_icon: null, dock_style: null, dock_color: null, dock_size: null, dock_label: null } :
-        { tray_icon: null, tray_style: null, tray_color: null })}>
-        <RotateCcw size={14} />{t("恢复默认外观")}
-      </Button>
+      {layout ? <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复默认外观")}
+        description={d.title + " · " + title} onConfirm={reset} disabled={disabled}>
+        <Button variant="ghost" size="sm" isDisabled={disabled}>{resetLabel}</Button>
+      </ConfirmAction> : <Button variant="ghost" size="sm" isDisabled={disabled || !custom} onPress={reset}>{resetLabel}</Button>}
     </div>
-    <div className="channel-preview" data-size={dock ? size : "normal"}>
+    {layout ? <div className="channel-result">
+      <div className="display-field display-caption">
+        <span className="flex items-center gap-1"><Layers size={13} />{t("图层")} · {layout.items.length}</span>
+        <span>{t("预览")} · 76%</span>
+        <span>{layout.width} × {layout.height}</span>
+      </div>
+      {[true, false].map(onDark => <div className="channel-backdrop" key={String(onDark)} data-dark={onDark}>
+        <div style={{ width: dock ? layout.width : 48, aspectRatio: layout.width / layout.height }}>
+          <IconPreview d={d} dock={dock} image={image} layout={layout} percent={76} />
+        </div>
+      </div>)}
+    </div> : <div className="channel-preview" data-size={dock ? size : "normal"}>
       <span className="display-caption">{t("预览")} · 76%</span>
       <div>{image ? <CustomIcon image={image} size={iconSize} /> : preview(style, iconSize)}
         {dock && label === "name" && <span className="truncate">{d.title}</span>}
         {dock && label !== "icon" && <b>76%</b>}
       </div>
-    </div>
+    </div>}
+    <Button className="channel-open-studio" variant="secondary" isDisabled={disabled} onPress={() => edit(true)}>
+      <PencilRuler size={16} />{openLabel}
+    </Button>
+    {editing && <IconStudio d={d} settings={settings} dock={dock} onClose={() => edit(false)}
+        onSave={async (next, artwork) => {
+          const changes = dock ? { dock_layout: next, dock_image: artwork } : { tray_layout: next, tray_image: artwork }
+          await (props.applyDesign ?? patch)(changes)
+          edit(false)
+        }} />}
     {!active && <p className="display-caption">{t(dock ? "当前未显示在任务栏。" : "当前未显示在系统托盘。")}</p>}
+    {!layout && <>
     <ImageImport key={[style, kind, color, !!image].join("/")} image={image} disabled={disabled}
       change={value => patch(dock ? { dock_image: value } : { tray_image: value })} />
     <div className="channel-faces" role="group" aria-label={t("图标样式")}>
@@ -209,13 +241,15 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       </div>
       <p className="display-caption mt-1">{t(style === "classic" ? "为经典样式选色会切换到彩色电池。" : "低电量时使用警示色。")}</p>
     </div>
+    </>}
   </section>
 }
 
 function DockControls(props: PanelProps) {
   const { d: { pref: p }, patch, disabled } = props
   const label = p.dock_label ?? "value"
-  return <div className="dock-controls">
+  return <div className="dock-controls" data-custom={!!p.dock_layout}>
+      {!p.dock_layout && <>
       <div className="display-controls">
         <span>{t("显示内容")}</span>
         <Options label={t("显示内容")} value={label} disabled={disabled}
@@ -228,6 +262,7 @@ function DockControls(props: PanelProps) {
           choices={[["default", "默认大小"], ["compact", "紧凑"], ["normal", "标准"], ["large", "大号"]]}
           select={v => patch({ dock_size: v === "default" ? null : v })} />
       </div>
+      </>}
       <Position {...props} />
   </div>
 }
@@ -247,6 +282,10 @@ export function DeviceRow({ d, settings, inspect, focused }: {
   d: Device; settings: Settings; inspect: (key: string) => void; focused?: { key: string }
 }) {
   const [open, expand] = useState(!!focused)
+  // The device command can resolve one frame before the changed snapshot.
+  // Reopening during that gap must edit the design that was just accepted.
+  const [saved, remember] = useState<{ before: Preference; after: Preference }>()
+  const shown = saved?.before === d.pref ? { ...d, pref: saved.after } : d
   const row = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!focused) return
@@ -280,6 +319,11 @@ export function DeviceRow({ d, settings, inspect, focused }: {
       </Button>
     </div>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {open && <div id={id}><DeviceAppearance d={d} settings={settings} patch={patch} taskbarFirst={!!focused} /></div>}
+    {open && <div id={id}><DeviceAppearance d={shown} settings={settings} patch={patch} taskbarFirst={!!focused}
+      applyDesign={async changes => {
+        setError("")
+        await call("device", { key: d.key, patch: changes })
+        remember({ before: d.pref, after: { ...shown.pref, ...changes } })
+      }} /></div>}
   </div>
 }

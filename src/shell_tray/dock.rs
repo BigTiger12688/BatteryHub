@@ -2,12 +2,12 @@
 //! live in the snapshot, so it is cheap to compare before repainting.
 use super::{
     Meter, Severity,
+    canvas::Composition,
+    composition::{reading, single_line},
     icons::{Face, symbol},
 };
 use batteryhub::{
     Device,
-    alerts::Alert,
-    localize,
     monitor::{Settings, hardware_warning},
 };
 use std::ptr::null_mut;
@@ -16,8 +16,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::{
         ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC,
         CreateDIBSection, CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS,
-        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_SEMIBOLD,
-        GdiFlush, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+        DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
+        DrawTextW, FW_SEMIBOLD, GdiFlush, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
     },
 };
 
@@ -33,6 +33,7 @@ enum Mark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Badge {
     face: Face,
+    composition: Option<Composition>,
     artwork: Option<std::sync::Arc<str>>,
     severity: Severity,
     mark: Option<Mark>,
@@ -45,6 +46,7 @@ pub(crate) struct Badge {
 impl Badge {
     pub(crate) fn new(d: &Device, s: &Settings) -> Self {
         let pref = s.devices.get(&d.key);
+        let composition = Composition::from_device(d, s, true);
         let icon = pref
             .and_then(|p| p.dock_icon.or(p.display_icon))
             .or(d.icon)
@@ -95,22 +97,14 @@ impl Badge {
         };
         let value = if label == "icon" {
             String::new()
-        } else if d.connected && !current {
-            "—".into()
         } else {
-            let reading = if named && current {
-                // Use the same translated level names as the alert cards.
-                let locale = s.language.clone().unwrap_or_else(localize::system);
-                Alert::Low.reading(&locale, d)
-            } else {
-                d.display_level()
-            };
-            // Draw the indicator ourselves, even for icon-only layouts,
-            // without depending on the presence of an emoji font.
-            single_line(reading.trim_start_matches("⚡ ").trim_start_matches("✓ "))
+            composition
+                .as_ref()
+                .map_or_else(|| reading(d, s), |c| c.reading.clone())
         };
         Self {
             face: Face::new(meter, style, color, named, Some(icon)),
+            composition,
             artwork: pref.and_then(|p| p.dock_image.clone()),
             severity,
             mark,
@@ -126,6 +120,15 @@ impl Badge {
     }
 
     pub(crate) fn size(&self, dpi: u32, max_height: u32) -> (i32, i32) {
+        if let Some(composition) = &self.composition {
+            let design = &composition.layout;
+            // Scale once from logical units. A short taskbar must reduce both
+            // dimensions together, without changing the saved layout.
+            let scale = (f64::from(dpi.clamp(1, 768)) / 96.)
+                .min(f64::from(max_height.max(1)) / f64::from(design.height));
+            let px = |n: u16| (f64::from(n) * scale).round().max(1.) as i32;
+            return (px(design.width), px(design.height));
+        }
         let h = ((self.height as u64 * u64::from(dpi) + 48) / 96)
             .clamp(1, u64::from(max_height.clamp(1, 1024))) as i32;
         let layout = self.layout(h);
@@ -185,6 +188,26 @@ impl Badge {
         // including zero-size messages during taskbar recreation.
         if !(1..=32768).contains(&width) || !(1..=1024).contains(&height) {
             return Vec::new();
+        }
+        if let Some(composition) = &self.composition {
+            let mut rgba = composition.render(width as u32, height as u32);
+            if rgba.len() == width as usize * height as usize * 4 {
+                // The canvas owns its background, even when floating. Preserve
+                // clear pixels as near-transparent drag targets for Explorer.
+                let tint = if light { [29, 42, 62] } else { [234, 241, 255] };
+                for pixel in rgba.chunks_exact_mut(4) {
+                    let a = u16::from(pixel[3]);
+                    pixel.swap(0, 2);
+                    for channel in &mut pixel[..3] {
+                        *channel = ((u16::from(*channel) * a + 127) / 255) as u8;
+                    }
+                    pixel[3] = pixel[3].max(1);
+                    if hover {
+                        over(pixel, tint, if light { 21 } else { 32 });
+                    }
+                }
+                return rgba;
+            }
         }
         let layout = self.layout(height);
         let mut image = vec![0; width as usize * height as usize * 4];
@@ -247,6 +270,9 @@ impl Badge {
                 height,
                 layout.font,
                 value_x,
+                "Segoe UI",
+                FW_SEMIBOLD as i32,
+                "center",
             );
             for (i, alpha) in mask.into_iter().enumerate() {
                 if alpha == 0 {
@@ -273,10 +299,6 @@ struct Layout {
     font: i32,
     value: i32,
     text: i32,
-}
-
-fn single_line(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).take(96).collect()
 }
 
 fn estimate(text: &str, font: i32) -> i32 {
@@ -394,9 +416,31 @@ fn indicator(image: &mut [u8], w: i32, h: i32, right: i32, top: i32, mark: Mark,
 /// Draw white on black, then read only grayscale coverage. ClearType's
 /// per-channel subpixels and GDI's undefined alpha cannot be copied into a
 /// translucent layered window. A 2x mask keeps small stems and curves smooth.
-fn text_mask(name: &str, value: &str, width: i32, height: i32, font: i32, value_x: i32) -> Vec<u8> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn text_mask(
+    name: &str,
+    value: &str,
+    width: i32,
+    height: i32,
+    font: i32,
+    value_x: i32,
+    family: &str,
+    weight: i32,
+    align: &str,
+) -> Vec<u8> {
+    if !(1..=32768).contains(&width) || !(1..=1024).contains(&height) {
+        return Vec::new();
+    }
     let w = width * 2;
     let h = height * 2;
+    let font = font.clamp(1, 4096);
+    let value_x = value_x.clamp(0, width);
+    let align = match align {
+        "left" => DT_LEFT,
+        "right" => DT_RIGHT,
+        _ => DT_CENTER,
+    };
+    let family: Vec<u16> = family.encode_utf16().take(31).chain([0]).collect();
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -428,7 +472,7 @@ fn text_mask(name: &str, value: &str, width: i32, height: i32, font: i32, value_
             0,
             0,
             0,
-            FW_SEMIBOLD as i32,
+            weight,
             0,
             0,
             0,
@@ -437,7 +481,7 @@ fn text_mask(name: &str, value: &str, width: i32, height: i32, font: i32, value_
             0,
             u32::from(ANTIALIASED_QUALITY),
             0,
-            windows_sys::w!("Segoe UI"),
+            family.as_ptr(),
         );
         if !bitmap.is_null() && !bits.is_null() && !face.is_null() {
             let old_bitmap = SelectObject(dc, bitmap);
@@ -464,7 +508,7 @@ fn text_mask(name: &str, value: &str, width: i32, height: i32, font: i32, value_
             if value_x > 0 && !name.is_empty() {
                 draw(&name, 0, (2 * value_x - font / 2).max(1), 0);
             }
-            draw(&value, 2 * value_x, w, DT_CENTER);
+            draw(&value, 2 * value_x, w, align);
             if GdiFlush() != 0 {
                 let bytes = std::slice::from_raw_parts(bits.cast::<u8>(), len);
                 let stride = (w * 4) as usize;
@@ -491,6 +535,40 @@ fn text_mask(name: &str, value: &str, width: i32, height: i32, font: i32, value_
         }
     }
     mask
+}
+
+#[cfg(test)]
+pub(crate) fn example_layout(
+    width: u16,
+    height: u16,
+    kind: &str,
+) -> std::sync::Arc<batteryhub::monitor::IconLayout> {
+    use batteryhub::monitor::{IconLayer, IconLayout};
+    std::sync::Arc::new(IconLayout {
+        version: 1,
+        width,
+        height,
+        items: vec![IconLayer {
+            id: "item".into(),
+            kind: kind.into(),
+            x: 1,
+            y: 1,
+            w: width - 2,
+            h: height - 2,
+            color: "#c87828".into(),
+            track: "#222222".into(),
+            font: "Segoe UI".into(),
+            size: 14,
+            bold: true,
+            percent: true,
+            align: "center".into(),
+            radius: 0,
+            opacity: 50,
+            icon: None,
+            text: String::new(),
+            warning: false,
+        }],
+    })
 }
 
 #[cfg(test)]
@@ -527,6 +605,48 @@ mod tests {
         pref.dock_label = Some("icon".into());
         assert_eq!(Badge::new(&d, &s).size(144, 96), (63, 63));
         assert_eq!(Badge::new(&d, &s).size(144, 52), (52, 52));
+    }
+
+    #[test]
+    fn custom_dimensions_scale_from_the_design_even_when_the_taskbar_limits_height() {
+        let mut s = Settings::default();
+        let d = mouse(68);
+        let p = s.edit(&d.key);
+        p.dock_size = Some("compact".into());
+        p.dock_label = Some("icon".into());
+        p.dock_layout = Some(example_layout(157, 31, "shape"));
+        let badge = Badge::new(&d, &s);
+        assert_eq!(badge.size(96, 48), (157, 31));
+        assert_eq!(badge.size(120, 48), (196, 39));
+        assert_eq!(badge.size(192, 59), (299, 59));
+        assert_eq!(badge.size(192, 96), (314, 62));
+        s.edit(&d.key).dock_layout = Some(example_layout(320, 48, "shape"));
+        assert_eq!(Badge::new(&d, &s).size(768, 1024), (2560, 384));
+        s.edit(&d.key).dock_layout = None;
+        assert_eq!(Badge::new(&d, &s).size(96, 48), (26, 26));
+    }
+
+    #[test]
+    fn custom_badge_converts_canvas_rgba_to_layered_bgra_without_an_extra_plate() {
+        let mut s = Settings::default();
+        let d = mouse(68);
+        s.edit(&d.key).dock_layout = Some(example_layout(96, 34, "shape"));
+        let badge = Badge::new(&d, &s);
+        let rgba = badge.composition.as_ref().unwrap().render(96, 34);
+        let pixels = badge.render(96, 34, true, false, false);
+        assert_eq!(pixels.len(), 96 * 34 * 4);
+        assert_eq!(pixels, badge.render(96, 34, false, false, true));
+        assert_ne!(pixels, badge.render(96, 34, true, true, false));
+        assert_eq!(&pixels[..4], &[0, 0, 0, 1]);
+        let at = (17 * 96 + 48) * 4;
+        let a = rgba[at + 3];
+        assert!((127..=128).contains(&a));
+        assert_eq!(&pixels[at..at + 4], &[20, 60, 100, a]);
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .all(|p| p[3] != 0 && p[..3].iter().all(|&c| c <= p[3]))
+        );
     }
 
     #[test]

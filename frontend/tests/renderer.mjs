@@ -35,6 +35,7 @@ function installMock() {
   }))
   window.devicePrefs = Object.fromEntries(devices.map(d => [d.key, d.pref]))
   window.previewRequests = []
+  window.canvasRequests = []
   window.__TAURI_INTERNALS__ = {
     metadata: {currentWindow:{label:"main"},currentWebview:{label:"main"}},
     transformCallback: cb => callbacks.push(cb)-1,
@@ -47,6 +48,7 @@ function installMock() {
       if (cmd==="window_ready") window.ready=true
       if (cmd==="profiles") return []
       if (cmd==="device") {
+        if (window.rejectDesign && (args.patch.tray_layout || args.patch.dock_layout)) throw new Error("Save failed")
         Object.assign(devices.find(d=>d.key===args.key).pref, args.patch)
         window.fire("changed")
         return
@@ -59,6 +61,11 @@ function installMock() {
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
         return Array(args.percent == null ? 3 : 1).fill(new Array(4096).fill(128))
+      }
+      if (cmd==="preview_icon_layout") {
+        const s = args.sample
+        window.canvasRequests.push(s)
+        return new Uint8Array(s.width * s.height * 4).fill(127).buffer
       }
       if (cmd==="taskbars") return [
         {monitor:"main", primary:true, available:true, width:1920, height:1080},
@@ -81,13 +88,14 @@ function installMock() {
         if (args.name==="deviceSend") throw new Error("Unexpected send")
       }
       if (cmd==="snapshot") {
+        const hoverKey = window.hoverKey
         window.snapshots.push(args)
         if (window.blockNext) {
           window.blockNext=false
           await new Promise(resolve=>{ window.resume=resolve })
         }
         const value = {
-          devices:structuredClone(devices), updated:window.snapshots.length,
+          devices:structuredClone(devices), updated:window.snapshots.length, hoverKey,
           settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView,
             tray_style:"classic", tray_mode:"single", tray_color:"#22c55e", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
@@ -215,6 +223,115 @@ async function importIcons(page, tray, dock, pref) {
   await button(dock,"设备图标").click()
   await button(dock,"移除图片").waitFor({state:"detached"})
   assert.equal((await pref()).dock_image,null)
+}
+
+async function iconCanvas(page, device, pref) {
+  const studio = page.locator(".icon-studio")
+  const stage = studio.locator(".icon-studio-art")
+  const layer = kind => stage.locator('[data-layer-kind="' + kind + '"]')
+  const tool = name => studio.getByRole("button",{ name, exact:true })
+  const add = name => studio.locator('[data-add="' + name + '"]')
+  const click = (area, name) => area.getByRole("button",{ name, exact:true }).click()
+  const value = name => studio.locator(".icon-inspect").getByLabel(name,{exact:true}).inputValue().then(Number)
+  const closed = () => studio.waitFor({state:"detached"})
+  const drag = async (from, dx, dy) => {
+    const box = await from.boundingBox()
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+dx,y+dy,{steps:6})
+    await page.mouse.up()
+  }
+  const before = await pref()
+  await click(device,"设计任务栏图标")
+  await stage.waitFor()
+  await page.waitForFunction(()=>window.canvasRequests.some(s=>s.dock && s.key==="k1" && s.kind==="microphone"))
+  await tool("清空画布").click()
+  assert(await tool("保存设计").isDisabled())
+  await tool("撤销").click()
+  await layer("reading").waitFor()
+  await layer("bar").waitFor()
+  const frame = await stage.boundingBox()
+  await add("text").dragTo(stage,{targetPosition:{x:Math.round(frame.width*.43),y:Math.round(frame.height*.45)}})
+  const text = layer("text")
+  await text.waitFor()
+  await studio.getByLabel("文字内容",{exact:true}).fill("Mouse QA")
+  await studio.getByLabel("字体",{exact:true}).fill("Consolas")
+  await studio.getByLabel("图层颜色",{exact:true}).fill("#ac72ef")
+  const size = studio.getByRole("slider",{name:"字号"})
+  await size.press("ArrowRight")
+  const fontSize = +await size.inputValue()
+  const x = await value("X"), y = await value("Y")
+  await drag(text, frame.width*.08, frame.height*.1)
+  assert(await value("X")>x)
+  assert(await value("Y")>y)
+  const w = await value("宽度"), h = await value("高度")
+  await drag(stage.locator('[data-corner="se"]'),-frame.width*.15,-frame.height*.1)
+  assert(await value("宽度")<w && await value("高度")<h)
+  const moved = await value("X")
+  await stage.press("ArrowRight")
+  assert.equal(await value("X"),moved+1)
+  await tool("下移一层").click()
+  await tool("复制图层").click()
+  assert.equal(await text.count(),2)
+  await tool("删除图层").click()
+  assert.equal(await text.count(),1)
+  await tool("撤销").click()
+  assert.equal(await text.count(),2)
+  await tool("重做").click()
+  assert.equal(await text.count(),1)
+  await page.evaluate(()=>window.rejectDesign=true)
+  await tool("保存设计").click()
+  await studio.getByRole("alert").filter({hasText:"Save failed"}).waitFor()
+  assert.deepEqual(await pref(), before)
+  await page.evaluate(()=>window.rejectDesign=false)
+  await tool("保存设计").click()
+  await closed()
+  const dock = (await pref()).dock_layout
+  const label = dock.items.find(item=>item.kind==="text")
+  assert.deepEqual([label.text,label.font,label.size,label.color,label.x],["Mouse QA","Consolas",fontSize,"#ac72ef",moved+1])
+  assert.equal(dock.items.at(-2).kind,"text")
+  assert.equal((await pref()).tray_layout,before.tray_layout)
+  await click(device,"设计托盘图标")
+  await stage.waitFor()
+  await layer("reading").click()
+  await tool("百分号").click()
+  await add("icon").click()
+  await click(studio.locator(".icon-inspect"),"鼠标")
+  await add("bar").click()
+  await studio.getByLabel("轨道颜色",{exact:true}).fill("#222244")
+  await tool("保存设计").click()
+  await closed()
+  const tray = (await pref()).tray_layout
+  assert.equal(tray.width,64)
+  assert.equal(tray.height,64)
+  assert.equal(tray.items.find(l=>l.kind==="icon").icon,"mouse")
+  assert.equal(tray.items.find(l=>l.kind==="reading").percent,true)
+  assert.equal(tray.items.at(-1).track,"#222244")
+  assert.deepEqual((await pref()).dock_layout,dock)
+  assert(!(await pref("k2")).tray_layout && !(await pref("k2")).dock_layout)
+  await click(device,"设计任务栏图标")
+  await tool("清空画布").click()
+  await tool("取消设计").click()
+  await closed()
+  assert.deepEqual((await pref()).dock_layout,dock)
+  // A nested designer must apply edits only to the device dialog's draft.
+  await click(device,"Test 1")
+  const dialog=page.locator(".device-dialog")
+  await click(dialog,"独立图标设计")
+  await click(dialog,"设计托盘图标")
+  await add("shape").click()
+  await tool("保存设计").click()
+  await closed()
+  assert.deepEqual((await pref()).tray_layout,tray)
+  await click(dialog,"保存")
+  await dialog.waitFor({state:"detached"})
+  assert.equal((await pref()).tray_layout.items.at(-1).kind,"shape")
+  await click(device.locator('[data-icon-channel="tray"]'),"恢复默认外观")
+  await click(page.getByRole("alertdialog"),"恢复默认外观")
+  await device.locator('[data-icon-channel="tray"] .channel-faces').waitFor()
+  assert.equal((await pref()).tray_layout,null)
+  assert.deepEqual((await pref()).dock_layout,dock)
 }
 
 async function personalization(page) {
@@ -346,6 +463,7 @@ async function personalization(page) {
   const clearDock=await pref()
   assert.deepEqual([clearDock.dock_style,clearDock.dock_icon,clearDock.dock_color,clearDock.dock_size,clearDock.dock_label],[null,null,null,null,null])
   assert.equal(clearDock.display_location,"both")
+  await iconCanvas(page,device,pref)
   await tab("游戏模式")
   await button("始终开启").click()
   await page.locator(".game-status[data-active=true]").waitFor()
@@ -463,6 +581,32 @@ async function measure(folder, alert, check, previewScale=0) {
     assert.equal((await customized.boundingBox()).height,86)
     assert.equal(await page.locator(".peek").count(),17)
     assert.equal(await page.locator(".studio-tile").count(),1)
+    await page.evaluate(() => {
+      window.devicePrefs.k1.display_location = "taskbar"
+      window.fire("hover-target",window.hoverKey = "k1")
+    })
+    await page.locator('.hover-details[data-hover-key="k1"]').waitFor()
+    assert.equal(await page.locator(".peek").count(),0)
+    assert.equal(await customized.count(),1)
+    await page.getByRole("button",{name:"查看设备详情"}).click()
+    assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),{name:"inspect",data:{key:"k1"}})
+    await page.evaluate(() => {
+      window.blockNext=true
+      window.fire("changed")
+    })
+    await page.waitForFunction(() => !!window.resume)
+    await page.evaluate(() => {
+      window.fire("hover-target",window.hoverKey = "k0")
+      window.fire("hover-target",window.hoverKey = "k2")
+      window.resume()
+    })
+    await page.locator('.hover-details[data-hover-key="k2"]').waitFor()
+    assert.equal(await page.locator(".peek").count(),1)
+    assert.equal(await customized.count(),0)
+    assert.equal(await page.locator(".hover-details").evaluate(el=>el.offsetHeight),108)
+    await page.evaluate(() => {window.preferences.pinned=true;window.fire("changed")})
+    await page.locator(".hover-details").waitFor({state:"detached"})
+    assert.equal(await page.locator(".peek").count(),17)
     assert.deepEqual(errors,[])
     await page.close()
     return

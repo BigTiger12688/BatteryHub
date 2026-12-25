@@ -91,6 +91,16 @@
 .channel-design[data-icon-channel="tray"] { grid-area: tray }
 .channel-design[data-icon-channel="taskbar"] { grid-area: dock }
 .channel-design > div:last-child { margin-top: auto }
+.channel-design .channel-open-studio {
+  width: 100%; background: var(--rail); color: var(--accent-ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.channel-result { display: grid; gap: 6px; min-width: 0 }
+.channel-backdrop { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); padding: 10px; border-radius: var(--field-radius); background: #edf0f4 }
+.channel-backdrop[data-dark="true"] { background: #161b23 }
+.channel-backdrop > div { position: relative; max-width: 100% }
+.channel-backdrop .icon-layout-preview { position: absolute; inset: 0 }
+.icon-layout-error { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; color: var(--danger); pointer-events: none }
 .display-field { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px }
 .display-field > strong { font-size: 14px }
 .display-field > strong svg { color: var(--accent-ink) }
@@ -127,6 +137,7 @@
   align-items: start; gap: 10px 16px;
 }
 .display-controls, .display-position { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 5px }
+.dock-controls[data-custom="true"] { grid-template-columns: minmax(0, 1fr) }
 .display-controls > span { display: flex; align-items: center; min-height: 32px }
 .display-controls .mode-buttons { width: 100%; align-items: stretch }
 .display-controls .mode-buttons .button { padding-inline: 6px; flex: 1 1 auto }

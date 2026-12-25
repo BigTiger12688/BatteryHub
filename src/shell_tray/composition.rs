@@ -1,0 +1,145 @@
+//! Capture a device's presentation data without doing any drawing under the
+//! monitor lock. Native taskbar and notification icons share the same rules.
+use super::{Severity, canvas::Composition, icons::symbol};
+use batteryhub::{
+    Device,
+    alerts::Alert,
+    localize,
+    monitor::{Settings, hardware_warning, valid_icon_image},
+};
+
+pub(super) fn single_line(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(96).collect()
+}
+
+pub(super) fn reading(d: &Device, s: &Settings) -> String {
+    if !d.connected {
+        return "×".into();
+    }
+    if !d.live() && !d.holding() {
+        return "—".into();
+    }
+    let text = if d.level.is_empty() {
+        d.display_level()
+    } else {
+        let locale = s.language.clone().unwrap_or_else(localize::system);
+        Alert::Low.reading(&locale, d)
+    };
+    // The preset dock draws its own charge indicator. The editor receives
+    // just the reading, including the approximation marker for held values.
+    single_line(text.trim_start_matches("⚡ ").trim_start_matches("✓ "))
+}
+
+impl Composition {
+    pub(super) fn from_device(d: &Device, s: &Settings, dock: bool) -> Option<Self> {
+        let pref = s.devices.get(&d.key)?;
+        let (layout, artwork, icon) = if dock {
+            (&pref.dock_layout, &pref.dock_image, pref.dock_icon)
+        } else {
+            (&pref.tray_layout, &pref.tray_image, pref.tray_icon)
+        };
+        let layout = layout.as_ref().filter(|layout| layout.valid(dock))?;
+        let image = if layout.needs_image() {
+            Some(
+                artwork
+                    .as_ref()
+                    .filter(|raw| valid_icon_image(raw))?
+                    .clone(),
+            )
+        } else {
+            None
+        };
+        let current = d.live() || d.holding();
+        Some(Self {
+            layout: layout.clone(),
+            image,
+            icon: icon
+                .or(pref.display_icon)
+                .or(d.icon)
+                .unwrap_or_else(|| symbol(&d.kind)),
+            name: single_line(s.name(d)),
+            reading: reading(d, s),
+            // Named battery levels have a sorting weight, never a percentage.
+            pct: (current && d.level.is_empty()).then_some(d.percent as u8),
+            severity: if current {
+                Severity::measured(
+                    &d.level,
+                    d.percent,
+                    s.display_levels(&d.key),
+                    hardware_warning(d),
+                )
+            } else {
+                Severity::Normal
+            },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell_tray::dock::example_layout;
+    use batteryhub::DeviceIcon;
+
+    #[test]
+    fn designs_use_channel_specific_art_and_fall_back_on_invalid_settings() {
+        let d = &batteryhub::demo()[0];
+        let mut s = Settings::default();
+        let pref = s.edit(&d.key);
+        pref.alias = "Desk\nmouse".into();
+        pref.display_icon = Some(DeviceIcon::Keyboard);
+        pref.tray_icon = Some(DeviceIcon::Microphone);
+        pref.tray_layout = Some(example_layout(64, 64, "image"));
+        pref.dock_layout = Some(example_layout(86, 30, "icon"));
+        pref.dock_image = Some("0055ddff".repeat(4096).into());
+        assert!(Composition::from_device(d, &s, false).is_none());
+        let dock = Composition::from_device(d, &s, true).unwrap();
+        assert!(dock.image.is_none());
+        assert_eq!(dock.icon, DeviceIcon::Keyboard);
+        assert_eq!(dock.name, "Deskmouse");
+        s.edit(&d.key).tray_image = Some("not an image".into());
+        assert!(Composition::from_device(d, &s, false).is_none());
+        let source: std::sync::Arc<str> = "33ff99ff".repeat(4096).into();
+        s.edit(&d.key).tray_image = Some(source.clone());
+        let tray = Composition::from_device(d, &s, false).unwrap();
+        assert_eq!(tray.image, Some(source));
+        assert_eq!(tray.icon, DeviceIcon::Microphone);
+        s.edit(&d.key).dock_layout = Some(example_layout(64, 64, "image"));
+        assert!(Composition::from_device(d, &s, true).is_none());
+    }
+
+    #[test]
+    fn named_offline_and_stale_readings_never_become_fake_percentages() {
+        let mut d = batteryhub::demo().remove(0);
+        let mut s = Settings {
+            language: Some("zh-CN".into()),
+            ..Default::default()
+        };
+        let p = s.edit(&d.key);
+        p.tray_layout = Some(example_layout(64, 64, "reading"));
+        p.dock_layout = Some(example_layout(88, 32, "reading"));
+        p.levels = Some([60, 45, 20]);
+        let check = |d: &Device, text: &str, pct: Option<u8>, severity: Severity| {
+            for dock in [false, true] {
+                let c = Composition::from_device(d, &s, dock).unwrap();
+                assert_eq!(c.reading, text);
+                assert_eq!(c.pct, pct);
+                assert_eq!(c.severity, severity);
+            }
+        };
+        d.percent = 42;
+        check(&d, "42%", Some(42), Severity::Critical);
+        d.level = "Medium".into();
+        check(&d, "电量适中", None, Severity::Normal);
+        d.level = "Low".into();
+        check(&d, "电量低", None, Severity::Low);
+        d.level.clear();
+        d.cached_at = Some(10);
+        d.sleep_hold_until = Some(40);
+        check(&d, "~42%", Some(42), Severity::Critical);
+        d.sleep_hold_until = None;
+        check(&d, "—", None, Severity::Normal);
+        d.connected = false;
+        check(&d, "×", None, Severity::Normal);
+    }
+}

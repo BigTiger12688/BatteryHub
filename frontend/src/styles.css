@@ -843,6 +843,23 @@
   .hover-list {
     overflow: auto;
   }
+  .hover-details {
+    height: 108px;
+    display: grid;
+    grid-auto-rows: 1fr;
+    padding: 4px 16px 10px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hover-details > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid var(--separator);
+    gap: 12px;
+  }
+  .hover-details dt { color: var(--muted); flex-shrink: 0; }
+  .hover-details dd { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .peek {
     display: flex;
     gap: 12px;

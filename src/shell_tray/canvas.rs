@@ -1,0 +1,413 @@
+//! The editor, notification area and taskbar all rasterize the same logical
+//! layout. Pixels here are straight RGBA; only the Windows window compositor
+//! converts to premultiplied BGRA.
+use super::{Severity, artwork, dock, icons};
+use batteryhub::{
+    DeviceIcon,
+    monitor::{IconLayer, IconLayout},
+};
+use std::{f32::consts::TAU, sync::Arc};
+
+type Rgb = [u8; 3];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Composition {
+    pub layout: Arc<IconLayout>,
+    pub image: Option<Arc<str>>,
+    pub icon: DeviceIcon,
+    pub name: String,
+    pub reading: String,
+    pub pct: Option<u8>,
+    pub severity: Severity,
+}
+
+#[derive(Clone, Copy)]
+struct Region {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+}
+
+impl Region {
+    fn square(self) -> Self {
+        let side = self.w.min(self.h);
+        Self {
+            x: self.x + (self.w - side) / 2,
+            y: self.y + (self.h - side) / 2,
+            w: side,
+            h: side,
+        }
+    }
+}
+
+struct Canvas {
+    pixels: Vec<u8>,
+    width: usize,
+    height: usize,
+}
+
+impl Canvas {
+    fn region(&self, layout: &IconLayout, item: &IconLayer) -> Region {
+        // Round shared edges, not widths, so adjacent layers stay flush at
+        // fractional DPI and on the small notification icon.
+        let axis = |start: u16, size: u16, logical: u16, pixels: usize| {
+            let logical = usize::from(logical);
+            let edge = |v: usize| (v.min(logical) * pixels + logical / 2) / logical;
+            let start = usize::from(start);
+            (edge(start), edge(start + usize::from(size)) - edge(start))
+        };
+        let (x, w) = axis(item.x, item.w, layout.width, self.width);
+        let (y, h) = axis(item.y, item.h, layout.height, self.height);
+        Region { x, y, w, h }
+    }
+
+    fn paint(&mut self, area: Region, opacity: u8, sample: impl Fn(usize, usize) -> [u8; 4]) {
+        let opacity = u32::from(opacity.min(100));
+        for y in 0..area.h {
+            let start = 4 * ((area.y + y) * self.width + area.x);
+            let row = &mut self.pixels[start..start + 4 * area.w];
+            for (x, dest) in row.chunks_exact_mut(4).enumerate() {
+                let src = sample(x, y);
+                let alpha = (u32::from(src[3]) * opacity + 50) / 100;
+                if alpha == 0 {
+                    continue;
+                }
+                if alpha == 255 || dest[3] == 0 {
+                    dest[..3].copy_from_slice(&src[..3]);
+                    dest[3] = alpha as u8;
+                    continue;
+                }
+                // Source over, retaining the full alpha product until the
+                // final division to preserve colour at translucent edges.
+                let front = alpha * 255;
+                let back = u32::from(dest[3]) * (255 - alpha);
+                let total = front + back;
+                for c in 0..3 {
+                    dest[c] = ((u32::from(src[c]) * front + u32::from(dest[c]) * back + total / 2)
+                        / total) as u8;
+                }
+                dest[3] = ((total + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+fn pixel([r, g, b]: Rgb, coverage: f32) -> [u8; 4] {
+    [r, g, b, (coverage.clamp(0., 1.) * 255.).round() as u8]
+}
+
+fn mix(track: Rgb, fill: Rgb, t: f32) -> Rgb {
+    if t <= 0. {
+        return track;
+    }
+    if t >= 1. {
+        return fill;
+    }
+    std::array::from_fn(|i| (f32::from(track[i]) * (1. - t) + f32::from(fill[i]) * t).round() as u8)
+}
+
+impl Composition {
+    pub(crate) fn render(&self, width: u32, height: u32) -> Vec<u8> {
+        if !(1..=4096).contains(&width)
+            || !(1..=1024).contains(&height)
+            || width * height > 2_097_152
+            || self.layout.width == 0
+            || self.layout.height == 0
+        {
+            return Vec::new();
+        }
+        let mut canvas = Canvas {
+            pixels: vec![0; (width * height * 4) as usize],
+            width: width as usize,
+            height: height as usize,
+        };
+        let scale = (width as f32 / f32::from(self.layout.width))
+            .min(height as f32 / f32::from(self.layout.height));
+        for item in self.layout.items.iter().take(24) {
+            let area = canvas.region(&self.layout, item);
+            if item.opacity == 0 || area.w == 0 || area.h == 0 {
+                continue;
+            }
+            self.layer(&mut canvas, item, area, scale);
+        }
+        canvas.pixels
+    }
+
+    fn layer(&self, canvas: &mut Canvas, item: &IconLayer, area: Region, scale: f32) {
+        let kind = item.kind.as_str();
+        let ink = icons::warning_ink(self.severity)
+            .filter(|_| item.warning)
+            .unwrap_or_else(|| icons::accent(&item.color));
+        let progress = f32::from(self.pct.unwrap_or(0).min(100)) / 100.;
+        let size = (f32::from(item.size) * scale).max(1.);
+        match kind {
+            "icon" | "image" => {
+                let area = area.square();
+                let image = if kind == "image" {
+                    let Some(image) = self
+                        .image
+                        .as_deref()
+                        .and_then(|s| artwork::layer(s, area.w))
+                    else {
+                        return;
+                    };
+                    image
+                } else {
+                    icons::glyph(area.w, ink, item.icon.unwrap_or(self.icon))
+                };
+                let pixels = image.rgba();
+                canvas.paint(area, item.opacity, |x, y| {
+                    let i = 4 * (y * area.w + x);
+                    [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+                });
+            }
+            "name" | "reading" | "text" => {
+                let value = match kind {
+                    "reading" if !item.percent => {
+                        self.reading.strip_suffix('%').unwrap_or(&self.reading)
+                    }
+                    "reading" => &self.reading,
+                    "name" => &self.name,
+                    _ => &item.text,
+                };
+                if value.is_empty() {
+                    return;
+                }
+                let mask = dock::text_mask(
+                    "",
+                    value,
+                    area.w as i32,
+                    area.h as i32,
+                    size.round() as i32,
+                    0,
+                    &item.font,
+                    if item.bold { 700 } else { 400 },
+                    &item.align,
+                );
+                if mask.len() == area.w * area.h {
+                    let [r, g, b] = ink;
+                    canvas.paint(area, item.opacity, |x, y| [r, g, b, mask[y * area.w + x]]);
+                }
+            }
+            "shape" | "bar" => {
+                let track = icons::accent(&item.track);
+                let (cx, cy) = (area.w as f32 * 0.5, area.h as f32 * 0.5);
+                let radius = (f32::from(item.radius) * scale).min(cx.min(cy));
+                let end = progress * area.w as f32;
+                canvas.paint(area, item.opacity, |x, y| {
+                    let dx = (x as f32 + 0.5 - cx).abs() - cx + radius;
+                    let dy = (y as f32 + 0.5 - cy).abs() - cy + radius;
+                    let coverage = if dx <= 0. || dy <= 0. {
+                        1.
+                    } else {
+                        radius + 0.5 - dx.hypot(dy)
+                    };
+                    let color = if kind == "bar" {
+                        mix(track, ink, end - x as f32)
+                    } else {
+                        ink
+                    };
+                    pixel(color, coverage)
+                });
+            }
+            "ring" => {
+                let area = area.square();
+                let track = icons::accent(&item.track);
+                let radius = area.w as f32 * 0.5;
+                let inner = radius - size;
+                let (sin, cos) = (progress * TAU).sin_cos();
+                canvas.paint(area, item.opacity, |x, y| {
+                    let dx = x as f32 + 0.5 - radius;
+                    let dy = y as f32 + 0.5 - radius;
+                    let distance = dx.hypot(dy);
+                    let outer = radius + 0.5 - distance;
+                    let coverage = if inner > 0. {
+                        outer.min(distance - inner + 0.5)
+                    } else {
+                        outer
+                    };
+                    // Clockwise from twelve o'clock. Two signed half-planes
+                    // give antialiased ends without a per-pixel angle lookup.
+                    let end = -cos * dx - sin * dy;
+                    let t = if progress == 0. {
+                        0.
+                    } else if progress == 1. {
+                        1.
+                    } else if progress <= 0.5 {
+                        dx.min(end) + 0.5
+                    } else {
+                        dx.max(end) + 0.5
+                    };
+                    pixel(mix(track, ink, t), coverage)
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(kind: &str) -> Composition {
+        let mut layout = dock::example_layout(64, 64, kind);
+        let item = &mut Arc::make_mut(&mut layout).items[0];
+        item.x = 0;
+        item.y = 0;
+        item.w = 64;
+        item.h = 64;
+        item.opacity = 100;
+        item.color = "#ff0000".into();
+        item.track = "#0000ff".into();
+        item.size = 8;
+        Composition {
+            layout,
+            image: None,
+            icon: DeviceIcon::Mouse,
+            name: "Desk".into(),
+            reading: "25%".into(),
+            pct: Some(25),
+            severity: Severity::Normal,
+        }
+    }
+
+    fn first(c: &mut Composition) -> &mut IconLayer {
+        &mut Arc::make_mut(&mut c.layout).items[0]
+    }
+
+    fn at(pixels: &[u8], x: usize, y: usize) -> &[u8] {
+        let offset = (64 * y + x) * 4;
+        &pixels[offset..offset + 4]
+    }
+
+    #[test]
+    fn dimensions_are_bounded_before_allocation_and_blank_drafts_are_transparent() {
+        let mut c = sample("image");
+        for (w, h) in [(0, 8), (64, 0), (1, 1025), (4096, 1024), (u32::MAX, 2)] {
+            assert!(c.render(w, h).is_empty());
+        }
+        assert_eq!(c.render(64, 64), vec![0; 64 * 64 * 4]);
+        Arc::make_mut(&mut c.layout).items.clear();
+        assert_eq!(c.render(2560, 384).len(), 2560 * 384 * 4);
+        assert_eq!(c.render(16, 16), vec![0; 16 * 16 * 4]);
+    }
+
+    #[test]
+    fn ordered_layers_use_straight_alpha_and_fractional_dpi_edges_match() {
+        let mut c = sample("shape");
+        first(&mut c).opacity = 50;
+        let mut blue = c.layout.items[0].clone();
+        blue.id = "second".into();
+        blue.x = 27;
+        blue.w = 37;
+        blue.color = "#0000ff".into();
+        Arc::make_mut(&mut c.layout).items.push(blue);
+        let rgba = c.render(64, 64);
+        assert_eq!(at(&rgba, 26, 32), [255, 0, 0, 128]);
+        assert_eq!(at(&rgba, 27, 32), [85, 0, 170, 192]);
+        first(&mut c).w = 27;
+        for side in [16, 20, 24, 32, 64, 80, 96, 112, 128] {
+            assert!(c.render(side, side).chunks_exact(4).all(|p| p[3] == 128));
+        }
+    }
+
+    #[test]
+    fn transparent_uploaded_art_is_centered_without_offline_or_warning_overlays() {
+        let mut c = sample("image");
+        c.image = Some("aabbcc80".repeat(64 * 64).into());
+        c.severity = Severity::Emergency;
+        c.pct = None;
+        let item = first(&mut c);
+        item.h = 32;
+        item.warning = true;
+        item.opacity = 50;
+        let rgba = c.render(64, 64);
+        assert_eq!(at(&rgba, 15, 16), [0; 4]);
+        assert_eq!(at(&rgba, 16, 16), [170, 187, 204, 64]);
+        assert_eq!(at(&rgba, 40, 24), [170, 187, 204, 64]);
+        assert_eq!(at(&rgba, 48, 16), [0; 4]);
+    }
+
+    #[test]
+    fn progress_is_clockwise_and_unknown_levels_leave_only_the_track() {
+        let mut c = sample("ring");
+        let rgba = c.render(64, 64);
+        assert_eq!(at(&rgba, 51, 12), [255, 0, 0, 255]);
+        assert_eq!(at(&rgba, 51, 51), [0, 0, 255, 255]);
+        assert_eq!(at(&rgba, 12, 12), [0, 0, 255, 255]);
+        assert_eq!(at(&rgba, 32, 32), [0; 4]);
+        c.pct = Some(75);
+        let rgba = c.render(64, 64);
+        assert_eq!(at(&rgba, 12, 51), [255, 0, 0, 255]);
+        assert_eq!(at(&rgba, 12, 12), [0, 0, 255, 255]);
+        c.pct = None;
+        assert_eq!(at(&c.render(64, 64), 51, 12), [0, 0, 255, 255]);
+        first(&mut c).kind = "bar".into();
+        first(&mut c).radius = 8;
+        assert_eq!(at(&c.render(64, 64), 12, 12), [0, 0, 255, 255]);
+        c.pct = Some(25);
+        let rgba = c.render(64, 64);
+        assert_eq!(at(&rgba, 15, 32), [255, 0, 0, 255]);
+        assert_eq!(at(&rgba, 16, 32), [0, 0, 255, 255]);
+        assert_eq!(at(&rgba, 0, 0), [0; 4]);
+    }
+
+    #[test]
+    fn glyph_override_and_opt_in_warning_colours_are_independent() {
+        let mut c = sample("icon");
+        c.severity = Severity::Critical;
+        first(&mut c).color = "#ffffff".into();
+        let mouse = c.render(64, 64);
+        assert!(mouse.chunks_exact(4).any(|p| p == [255; 4]));
+        let zoom = c.render(192, 192);
+        assert!(zoom.chunks_exact(4).any(|p| (1..255).contains(&p[3])));
+        assert!(zoom.chunks_exact(4).any(|p| p == [255; 4]));
+        first(&mut c).icon = Some(DeviceIcon::Keyboard);
+        let keyboard = c.render(64, 64);
+        assert_ne!(keyboard, mouse);
+        first(&mut c).warning = true;
+        let warning = c.render(64, 64);
+        assert!(warning.chunks_exact(4).any(|p| p == [255, 126, 44, 255]));
+        assert!(
+            warning
+                .chunks_exact(4)
+                .zip(keyboard.chunks_exact(4))
+                .all(|(a, b)| a[3] == b[3])
+        );
+    }
+
+    #[test]
+    fn gdi_renders_aligned_text_and_only_strips_an_actual_percent_suffix() {
+        let mut c = sample("reading");
+        first(&mut c).size = 16;
+        first(&mut c).align = "left".into();
+        let full = c.render(64, 64);
+        first(&mut c).percent = false;
+        let digits = c.render(64, 64);
+        assert_ne!(digits, full);
+        first(&mut c).kind = "text".into();
+        first(&mut c).text = "25".into();
+        assert_eq!(digits, c.render(64, 64));
+        first(&mut c).align = "right".into();
+        let aligned = c.render(64, 64);
+        let first_x = |pixels: &[u8]| {
+            pixels
+                .chunks_exact(4)
+                .enumerate()
+                .filter_map(|(i, p)| (p[3] > 0).then_some(i % 64))
+                .min()
+                .unwrap()
+        };
+        assert!(first_x(&aligned) > first_x(&digits));
+        first(&mut c).kind = "reading".into();
+        c.reading = "Low".into();
+        c.pct = None;
+        let level = c.render(64, 64);
+        first(&mut c).percent = true;
+        assert_eq!(level, c.render(64, 64));
+        first(&mut c).kind = "name".into();
+        assert_ne!(level, c.render(64, 64));
+    }
+}

@@ -4,7 +4,7 @@ mod placement;
 mod screens;
 mod window;
 use super::{Runtime, game, reveal};
-use crate::shell_tray::dock::Badge;
+use crate::shell_tray::{BadgeHover, dock::Badge, on_badge};
 use batteryhub::monitor::DockPosition;
 use placement::{Place, Target};
 use screens::{Bounds, Screen};
@@ -212,6 +212,8 @@ struct Desktop {
     scanned: Option<Instant>,
     light: bool,
     hover: Option<String>,
+    hover_rect: Option<Bounds>,
+    suppressed: Option<String>,
     drag: Option<Drag>,
 }
 
@@ -219,6 +221,9 @@ impl Desktop {
     fn update(&mut self, app: &AppHandle) {
         let mut desired = items(app);
         if desired.is_empty() {
+            if let Some(key) = self.hover.take() {
+                on_badge(app, BadgeHover::Leave(key));
+            }
             *self = Self::default();
             return;
         }
@@ -314,10 +319,20 @@ impl Desktop {
         }
     }
 
-    fn start(&mut self, hwnd: windows_sys::Win32::Foundation::HWND, p: POINT) {
+    fn press(
+        &mut self,
+        app: &AppHandle,
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        point: Option<POINT>,
+    ) {
         let Some((key, entry)) = self.entries.iter().find(|(_, e)| e.win.hwnd == hwnd) else {
             return;
         };
+        // A click or drag cancels even a cold, still-pending preview. Do not
+        // reopen it over the drop position until the user leaves the badge.
+        self.suppressed = Some(key.clone());
+        on_badge(app, BadgeHover::Press);
+        let Some(p) = point else { return };
         let r = entry.win.rect;
         self.drag = Some(Drag {
             key: key.clone(),
@@ -408,7 +423,7 @@ impl Desktop {
         false
     }
 
-    fn check_hover(&mut self) {
+    fn check_hover(&mut self, app: &AppHandle) {
         let mut p = POINT::default();
         // SAFETY: only compare the returned handle with our own live windows.
         let key = unsafe {
@@ -420,8 +435,32 @@ impl Desktop {
                 .iter()
                 .find_map(|(key, e)| (e.win.hwnd == h).then(|| key.clone()))
         };
-        if key != self.hover {
+        if key != self.suppressed {
+            self.suppressed = None;
+        }
+        let rect = key
+            .as_ref()
+            .and_then(|k| self.entries.get(k))
+            .map(|e| e.win.rect);
+        if key != self.hover || rect != self.hover_rect {
             let old = std::mem::replace(&mut self.hover, key);
+            self.hover_rect = rect;
+            if let (Some(key), Some(r)) = (&self.hover, rect) {
+                if self.suppressed.is_none() {
+                    on_badge(
+                        app,
+                        BadgeHover::Enter {
+                            key: key.clone(),
+                            x: r.x,
+                            y: r.y,
+                            width: r.w,
+                            height: r.h,
+                        },
+                    );
+                }
+            } else if let Some(key) = &old {
+                on_badge(app, BadgeHover::Leave(key.clone()));
+            }
             for k in [old.as_ref(), self.hover.as_ref()].into_iter().flatten() {
                 if let Some(e) = self.entries.get_mut(k) {
                     e.win.show(
@@ -457,7 +496,10 @@ fn run(app: AppHandle) {
             match msg.message {
                 WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => dirty = true,
                 WM_QUIT => return,
-                WM_LBUTTONDOWN if desktop.drag.is_none() => desktop.start(msg.hwnd, msg.pt),
+                WM_LBUTTONDOWN if desktop.drag.is_none() => {
+                    desktop.press(&app, msg.hwnd, Some(msg.pt))
+                }
+                WM_RBUTTONDOWN if desktop.drag.is_none() => desktop.press(&app, msg.hwnd, None),
                 WM_RBUTTONUP => {
                     if let Some((key, _)) =
                         desktop.entries.iter().find(|(_, e)| e.win.hwnd == msg.hwnd)
@@ -483,7 +525,7 @@ fn run(app: AppHandle) {
                 last = Instant::now();
                 dirty = false;
             }
-            desktop.check_hover();
+            desktop.check_hover(&app);
             if desktop.entries.is_empty() && desktop.screens.is_empty() {
                 u32::MAX
             } else if desktop.hover.is_some() {

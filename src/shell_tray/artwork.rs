@@ -1,7 +1,7 @@
 //! Imported art is normalized to a small RGBA square before it reaches the
 //! native renderer. Resample in premultiplied space so hidden RGB at transparent
 //! edges cannot tint the icon. Tauri consumes straight (unassociated) RGBA.
-use super::{Meter, Severity};
+use super::{Meter, icons::warning_ink};
 use tauri::image::Image;
 
 const SOURCE: usize = 64;
@@ -91,14 +91,30 @@ pub(super) fn image(hex: &str, side: usize, meter: Meter, light: bool) -> Option
     if !(1..=256).contains(&side) || meter.pct.is_some_and(|p| p > 100) {
         return None;
     }
+    let dot = warning_ink(meter.severity).map(|ink| {
+        let [r, g, b] = ink.map(f32::from);
+        ([r, g, b, 255.], light)
+    });
+    resample(hex, side, meter.pct.is_none(), dot)
+}
+
+// A custom layout handles warnings and opacity per layer. The imported art
+// itself should have neither an automatic warning badge nor an offline tint.
+pub(super) fn layer(hex: &str, side: usize) -> Option<Image<'static>> {
+    if !(1..=1024).contains(&side) {
+        return None;
+    }
+    resample(hex, side, false, None)
+}
+
+fn resample(
+    hex: &str,
+    side: usize,
+    offline: bool,
+    dot: Option<(Pixel, bool)>,
+) -> Option<Image<'static>> {
     let source = decode(hex)?;
     let axis: Vec<_> = (0..side).map(|i| weights(i, side)).collect();
-    let dot = match meter.severity {
-        Severity::Normal => None,
-        Severity::Low => Some([251., 197., 44., 255.]),
-        Severity::Critical => Some([255., 126., 44., 255.]),
-        Severity::Emergency => Some([244., 63., 94., 255.]),
-    };
     let mut pixels = Vec::with_capacity(side * side * 4);
     for (y, rows) in axis.iter().enumerate() {
         for (x, cols) in axis.iter().enumerate() {
@@ -111,10 +127,10 @@ pub(super) fn image(hex: &str, side: usize, meter: Meter, light: bool) -> Option
                     }
                 }
             }
-            if meter.pct.is_none() {
+            if offline {
                 pixel.iter_mut().for_each(|v| *v *= 0.48);
             }
-            if let Some(color) = dot
+            if let Some((color, light)) = dot
                 && x >= side / 2
                 && y >= side / 2
             {
@@ -136,6 +152,7 @@ pub(super) fn image(hex: &str, side: usize, meter: Meter, light: bool) -> Option
 
 #[cfg(test)]
 mod tests {
+    use super::super::Severity;
     use super::*;
 
     fn normal() -> Meter {

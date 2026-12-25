@@ -166,7 +166,10 @@ export function Details({
                     className="display-design-toggle" onPress={() => design(!designing)}>
                     <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
                   </Button>
-                  {designing && <DeviceAppearance d={{ ...d, pref }} settings={snap.settings} patch={patch} disabled={busy} />}
+                  {designing && <>
+                    <p className="text-xs text-muted">{t("图标设计会随设备详情一起保存。")}</p>
+                    <DeviceAppearance d={{ ...d, pref }} settings={snap.settings} patch={patch} disabled={busy} />
+                  </>}
                 </div>
                 <div className="flex flex-col gap-2">
                   <IconPicker kind={d.icon ?? d.kind} value={pref.display_icon ?? undefined}

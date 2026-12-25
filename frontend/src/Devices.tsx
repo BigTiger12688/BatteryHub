@@ -441,18 +441,45 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
   )
 })
 
+function HoverDetails({ d, snap, custom }: { d: Device; snap: Snapshot; custom: boolean }) {
+  const levels = deviceLevels(d, snap.settings)
+  const muted = !snap.settings.low_alerts || d.pref.levels?.[0] === 0
+  const last = d.cachedAt ?? (d.live ? snap.updated : null)
+  const connected = [d.via, (custom || !d.via) && status(d, levels)].filter(Boolean).join(" · ")
+  const reading = custom && snap.settings.hover_percent && (d.live || d.holding) ? formatReading(d) : ""
+  const cells = d.batteries?.length && d.live ? d.batteries.map(cell =>
+    cellName(cell.name, d.kind) + " " + (snap.settings.hover_percent && cell.online && cell.percent >= 0
+      ? formatReading(cell) : formatCellStatus(cell)) + (cell.muted ? " " + t("已静音") : "")).join(" · ") : ""
+  const details = cells || [
+    reading, d.health != null && t("电池健康度") + " " + d.health + "%",
+    d.live && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V",
+  ].filter(Boolean).join(" · ")
+  const rows = [
+    [t("连接方式"), connected],
+    ...(details ? [[t("电池信息"), details]] : []),
+    [t("低电提醒"), muted ? t("已关闭") : levels.map(n => n + "%").join(" / ")],
+    ...(last ? [[t("上次更新"), new Date(last * 1000).toLocaleString(dateLocale())]] : []),
+  ]
+  return <dl className="hover-details" data-hover-key={d.key}>
+    {rows.map(([label, value]) => <div key={label}>
+      <dt>{label}</dt><dd title={value}>{value}</dd>
+    </div>)}
+  </dl>
+}
+
 export function Hover({ snap }: { snap: Snapshot }) {
   const { pinned, hover_percent } = snap.settings
+  const focused = !pinned && snap.hoverKey
   const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
   const list = snap.devices
-    .filter(d => !d.pref.hidden && d.pref.display_location !== "taskbar")
+    .filter(d => !d.pref.hidden && (focused ? d.key === focused : d.pref.display_location !== "taskbar"))
     .map(d => ({ d, design: resolveDesign(layouts, "tray", d.key) }))
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
         <img className="mark small" src="./batteryhub.svg" alt="" draggable={false} />
-        <strong className="text-sm flex-1" data-tauri-drag-region>
-          BatteryHub
+        <strong className="text-sm flex-1 min-w-0 truncate" data-tauri-drag-region>
+          {focused ? (list[0]?.design ? list[0].d.title : t("设备详情")) : "BatteryHub"}
         </strong>
         <Button
           size="sm"
@@ -491,7 +518,7 @@ export function Hover({ snap }: { snap: Snapshot }) {
               <span className="min-w-0 flex-1 flex flex-col gap-1">
                 <span className="text-sm truncate font-semibold" title={d.title}>{d.title}</span>
                 <span className="text-xs text-muted truncate">
-                  {d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
+                  {!focused && d.batteries?.length && d.connected && !d.asleep && !d.pendingReading ? (
                     <>
                       <Cells d={d} percent={hover_percent} compact />
                       {snap.settings.record && snap.settings.hover_runtime &&
@@ -513,14 +540,16 @@ export function Hover({ snap }: { snap: Snapshot }) {
             {snap.polling ? t("正在扫描设备…") : t("未找到设备")}
           </div>
         )}
+        {focused && list[0] && <HoverDetails d={list[0].d} snap={snap} custom={!!list[0].design} />}
       </div>
       <footer>
         <Button variant="ghost" size="sm" onPress={() => void action("settings")}>
           <Settings2 size={15} />
           {t("设置")}
         </Button>
-        <Button variant="ghost" size="sm" className="text-accent" onPress={() => void action("open")}>
-          {t("打开主界面")}
+        <Button variant="ghost" size="sm" className="text-accent" onPress={() =>
+          void (focused ? action("inspect", { key: focused }) : action("open"))}>
+          {focused ? t("查看设备详情") : t("打开主界面")}
           <ChevronRight size={14} />
         </Button>
       </footer>

@@ -4,7 +4,7 @@ use super::{Image, Meter, Severity};
 use batteryhub::DeviceIcon;
 mod device;
 
-pub(super) fn symbol(kind: &str) -> DeviceIcon {
+pub(crate) fn symbol(kind: &str) -> DeviceIcon {
     match kind {
         "mouse" => DeviceIcon::Mouse,
         "keyboard" => DeviceIcon::Keyboard,
@@ -34,7 +34,22 @@ pub(super) enum Face {
     Glyph(Rgb, DeviceIcon),
 }
 
-fn accent(color: &str) -> Rgb {
+// The composition editor owns its background and foreground colours. Keep
+// the exact selected ink, including white and black, for these layers.
+pub(super) fn glyph(side: usize, ink: Rgb, kind: DeviceIcon) -> Image<'static> {
+    device::glyph(side, ink, kind)
+}
+
+pub(super) fn warning_ink(severity: Severity) -> Option<Rgb> {
+    match severity {
+        Severity::Emergency => Some([244, 63, 94]),
+        Severity::Critical => Some([255, 126, 44]),
+        Severity::Low => Some([251, 197, 44]),
+        Severity::Normal => None,
+    }
+}
+
+pub(super) fn accent(color: &str) -> Rgb {
     let value = color
         .strip_prefix('#')
         .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -82,13 +97,13 @@ impl Face {
         named: bool,
         symbol: Option<DeviceIcon>,
     ) -> Self {
-        let ink = match meter.severity {
-            Severity::Emergency => [244, 63, 94],
-            Severity::Critical => [255, 126, 44],
-            Severity::Low => [251, 197, 44],
-            Severity::Normal if meter.pct.is_none() => [148, 163, 184],
-            Severity::Normal => accent(color),
-        };
+        let ink = warning_ink(meter.severity).unwrap_or_else(|| {
+            if meter.pct.is_none() {
+                [148, 163, 184]
+            } else {
+                accent(color)
+            }
+        });
         match style {
             "device" => symbol.map_or(Self::Classic(meter), |kind| Self::Device(meter, ink, kind)),
             "glyph" => symbol.map_or(Self::Classic(meter), |kind| Self::Glyph(ink, kind)),
@@ -178,15 +193,29 @@ impl Painted {
     }
 }
 fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'static> {
+    // Keep the native icon's 4x4 antialiasing. Large editor previews have
+    // many more physical pixels per stroke, and redraw during every drag.
+    if side > 128 {
+        supersample::<2>(side, pixel)
+    } else {
+        supersample::<4>(side, pixel)
+    }
+}
+
+fn supersample<const N: usize>(
+    side: usize,
+    pixel: impl Fn(f32, f32) -> Option<Rgb>,
+) -> Image<'static> {
     let mut pixels = Vec::with_capacity(side * side * 4);
-    let axis = |coord: usize| (coord as f32 + 0.5) * 4. / side as f32 - 8.;
+    let axis = |coord: usize| (coord as f32 + 0.5) * (16. / N as f32) / side as f32 - 8.;
+    let count = (N * N) as u16;
     for row in 0..side {
         for col in 0..side {
             let mut sum = [0u16; 3];
             let mut hits = 0u16;
-            for j in 0..4 {
-                for i in 0..4 {
-                    if let Some(rgb) = pixel(axis(col * 4 + i), axis(row * 4 + j)) {
+            for j in 0..N {
+                for i in 0..N {
+                    if let Some(rgb) = pixel(axis(col * N + i), axis(row * N + j)) {
                         for k in 0..3 {
                             sum[k] += u16::from(rgb[k]);
                         }
@@ -195,7 +224,7 @@ fn rasterize(side: usize, pixel: impl Fn(f32, f32) -> Option<Rgb>) -> Image<'sta
                 }
             }
             pixels.extend(sum.map(|v| (v / hits.max(1)) as u8));
-            pixels.push(((hits * 255 + 8) / 16) as u8);
+            pixels.push(((hits * 255 + count / 2) / count) as u8);
         }
     }
     Image::new_owned(pixels, side as u32, side as u32)

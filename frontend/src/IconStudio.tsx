@@ -1,0 +1,532 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
+import {
+  AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
+  Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
+  RotateCcw, Square, Sun, Trash2, Type, Undo2, ZoomIn, ZoomOut, type LucideIcon,
+} from "lucide-react"
+import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
+import { ImageImport } from "./IconImage"
+import { IconPicker } from "./ProfileEditor"
+import { localizeMessage, t } from "./i18n"
+import type { Device, Settings } from "./model"
+import "./IconStudio.css"
+
+type Props = {
+  d: Device
+  dock: boolean
+  settings: Settings
+  onClose: () => void
+  onSave: (layout: IconLayout, image: string | null) => void | Promise<void>
+}
+type Draft = { layout: IconLayout; image: string | null }
+type Frame = Pick<IconLayout, "width" | "height">
+type Drag = {
+  pointer: number; x: number; y: number
+  add?: IconKind; move?: IconLayer; edge?: string
+}
+const labels: Record<IconKind, [LucideIcon, string]> = {
+  icon: [Mouse, "设备图案"], reading: [Percent, "电量读数"], bar: [Minus, "进度条"],
+  ring: [CircleGauge, "圆形进度"], text: [Type, "文字"], name: [CaseSensitive, "设备名称"],
+  image: [ImageIcon, "图片"], shape: [Square, "色块"],
+}
+const nameOf = (k: IconKind) => t(labels[k][1])
+const fonts = ["Segoe UI", "Microsoft YaHei UI", "Arial", "Consolas"]
+const maxItems = 24
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(n)))
+const words = (k: IconKind) => k === "name" || k === "reading" || k === "text"
+function fit(frame: Frame, item: IconLayer): IconLayer {
+  const w = clamp(item.w, 1, frame.width), h = clamp(item.h, 1, frame.height)
+  return { ...item, w, h, x: clamp(item.x, 0, frame.width - w), y: clamp(item.y, 0, frame.height - h) }
+}
+function nextId(items: IconLayer[]) {
+  const ids = new Set(items.map(i => i.id))
+  let n = 1
+  while (ids.has("l" + n)) n++
+  return "l" + n
+}
+function bounds(layout: IconLayout, item: IconLayer) {
+  return {
+    left: item.x / layout.width * 100 + "%", top: item.y / layout.height * 100 + "%",
+    width: item.w / layout.width * 100 + "%", height: item.h / layout.height * 100 + "%",
+  }
+}
+
+function fresh(layout: IconLayout, kind: IconKind, dock: boolean, color: string, patch: Partial<IconLayer> = {}) {
+  const side = Math.min(layout.width, layout.height)
+  const w = kind === "bar" || words(kind) ? layout.width * .7 : side * .68
+  const h = kind === "bar" ? side * .13 : words(kind) ? side * .54 : side * .68
+  return fit(layout, {
+    kind, id: nextId(layout.items), w, h, x: (layout.width - w) / 2, y: (layout.height - h) / 2,
+    size: kind === "ring" ? (dock ? 3 : 5) : Math.round(side * .38), bold: true,
+    percent: dock, align: "center", color, track: "#485366", font: fonts[0],
+    text: "BT", opacity: 100, radius: 4, icon: null,
+    warning: kind === "bar" || kind === "reading" || kind === "ring", ...patch,
+  })
+}
+
+function starter(d: Device, dock: boolean, color: string, image: string | null): IconLayout {
+  const label = d.pref.dock_label ?? "value"
+  const layout: IconLayout = {
+    version: 1, width: dock ? (label === "icon" ? 32 : label === "name" ? 172 : 84) : 64,
+    height: dock ? 32 : 64, items: [],
+  }
+  function put(kind: IconKind, patch: Partial<IconLayer>) {
+    layout.items.push(fresh(layout, kind, dock, color, patch))
+  }
+  if (dock) {
+    put(image ? "image" : "icon", { x: 3, y: 3, w: 26, h: 26, icon: d.pref.dock_icon ?? null, warning: true })
+    if (label === "name") put("name", { x: 32, y: 2, w: 88, h: 23, size: 12, align: "left", color: "#d9e3ed" })
+    if (label !== "icon") {
+      put("reading", { x: layout.width - 52, y: 1, w: 50, h: 24, size: 15, color: "#f5f8ff" })
+      put("bar", { x: 33, y: 25, w: layout.width - 38, h: 4, radius: 2 })
+    }
+  } else if (image) {
+    put("image", { x: 0, y: 0, w: 64, h: 64 })
+  } else {
+    put("ring", { x: 1, y: 1, w: 62, h: 62, size: 5 })
+    put("reading", { x: 6, y: 12, w: 52, h: 40, size: 29, color: "#f5f8ff" })
+  }
+  // Windows and the app can use opposite palettes. Give the starter's
+  // light text contrast on both, as an ordinary, removable bottom layer.
+  if (layout.items.some(item => item.kind === "reading")) {
+    layout.items.unshift(fresh(layout, "shape", dock, "#172435", {
+      id: "base", x: 0, y: 0, w: layout.width, h: layout.height, radius: dock ? 9 : 32,
+    }))
+  }
+  return layout
+}
+
+function Tool({ label, icon: Icon, onPress, disabled, active, danger }: {
+  label: string; icon: LucideIcon; onPress: () => void; disabled?: boolean; active?: boolean; danger?: boolean
+}) {
+  return <Tooltip delay={320}>
+    <Button size="sm" isIconOnly aria-label={label} isDisabled={disabled} aria-pressed={active}
+      variant={danger ? "danger-soft" : active ? "secondary" : "ghost"} onPress={onPress}>
+      <Icon size={16} aria-hidden />
+    </Button>
+    <Tooltip.Content>{label}</Tooltip.Content>
+  </Tooltip>
+}
+
+function Scale({ label, min, max, value, set }: {
+  label: string; min: number; max: number; value: number; set: (value: number) => void
+}) {
+  return <Slider className="icon-scale" aria-label={label} value={value} minValue={min} maxValue={max}
+    onChange={n => typeof n === "number" && set(n)}>
+    <Label>{label}</Label><Slider.Output />
+    <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+  </Slider>
+}
+
+// Allow transient empty and partial values while editing multi-digit coordinates.
+function Field({ label, short, value, max, min = 0, defer, set }: {
+  label: string; short?: string; value: number; min?: number; max: number; defer?: boolean; set: (n: number) => void
+}) {
+  const [typing, setTyping] = useState<string>()
+  return <label className="icon-number">
+    <span>{short ?? label}</span>
+    <input aria-label={label} type="number" value={typing ?? value} min={min} max={max}
+      onChange={e => {
+        setTyping(e.target.value)
+        if (!defer && e.target.validity.valid && e.target.value !== "") set(+e.target.value)
+      }} onBlur={() => {
+        const next = typing ? clamp(+typing, min, max) : value
+        if (next !== value) set(next)
+        setTyping(undefined)
+      }}
+      onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur() }} />
+  </label>
+}
+
+function Color({ label, value, set }: { label: string; value: string; set: (v: string) => void }) {
+  return <label className="icon-color">
+    <span>{label}</span><code>{value.toUpperCase()}</code>
+    <span style={{ background: value }}><input type="color" aria-label={label} value={value}
+      onChange={e => set(e.target.value)} /></span>
+  </label>
+}
+
+function Properties({ item, layout, image, baseIcon, update, picture }: {
+  item: IconLayer; layout: IconLayout; image: string | null; baseIcon: string
+  update: (changes: Partial<IconLayer>) => void
+  picture: (value: string | null) => void
+}) {
+  const type = item.kind
+  const gauge = type === "bar" || type === "ring"
+  return <div className="icon-inspect">
+    <div className="icon-measures">
+      <Field label="X" value={item.x} max={layout.width - item.w} set={x => update({ x })} />
+      <Field label="Y" value={item.y} max={layout.height - item.h} set={y => update({ y })} />
+      <Field label={t("宽度")} min={1} max={layout.width - item.x} value={item.w} set={w => update({ w })} />
+      <Field label={t("高度")} min={1} max={layout.height - item.y} value={item.h} set={h => update({ h })} />
+    </div>
+    {type === "image" && <>
+      <ImageImport layer image={image} change={picture} />
+      <p>{t("此图标中的图片图层共用一张图片。")}</p>
+    </>}
+    {type === "icon" && <IconPicker kind={baseIcon} value={item.icon ?? undefined}
+      disabled={false} change={icon => update({ icon: icon ?? null })} />}
+    {words(type) && <>
+      {type === "text" && <label>{t("文字内容")}
+        <Input aria-label={t("文字内容")} maxLength={64} value={item.text} onChange={e => update({ text: e.target.value.replace(/\p{Cc}/gu, "") })} />
+      </label>}
+      <label>{t("字体")}
+        <Input aria-label={t("字体")} maxLength={31} value={item.font}
+          onChange={e => update({ font: e.target.value.replace(/\p{Cc}/gu, "") })}
+          onBlur={() => { if (!item.font.trim()) update({ font: fonts[0] }) }} />
+      </label>
+      <div className="icon-fonts">
+        {fonts.map(font => <button type="button" key={font} style={{ fontFamily: font }} aria-pressed={item.font === font}
+          onClick={() => update({ font })}>{font}</button>)}
+      </div>
+      <div className="icon-tools">
+        <Tool label={t("加粗")} icon={Bold} active={item.bold} onPress={() => update({ bold: !item.bold })} />
+        <Tool label={t("左对齐")} icon={AlignLeft} active={item.align === "left"} onPress={() => update({ align: "left" })} />
+        <Tool label={t("居中")} icon={AlignCenter} active={item.align === "center"} onPress={() => update({ align: "center" })} />
+        <Tool label={t("右对齐")} icon={AlignRight} active={item.align === "right"} onPress={() => update({ align: "right" })} />
+        {type === "reading" && <Tool label={t("百分号")} icon={Percent}
+          active={item.percent} onPress={() => update({ percent: !item.percent })} />}
+      </div>
+    </>}
+    {(words(type) || type === "ring") && <Scale label={t(type === "ring" ? "线宽" : "字号")}
+      value={item.size} min={1} max={128} set={size => update({ size })} />}
+    {(type === "shape" || type === "bar") && <Scale label={t("圆角")}
+      value={item.radius} min={0} max={160} set={radius => update({ radius })} />}
+    {type !== "image" && <Color label={t("图层颜色")} value={item.color} set={color => update({ color })} />}
+    {gauge && <Color label={t("轨道颜色")} value={item.track} set={track => update({ track })} />}
+    <Scale label={t("不透明度")} min={0} max={100} value={item.opacity} set={opacity => update({ opacity })} />
+    {type !== "image" && <Switch aria-label={t("低电时使用警示色")} isSelected={item.warning}
+      className="w-full" onChange={warning => update({ warning })}>
+      <Switch.Content className="w-full justify-between">
+        <span>{t("低电时使用警示色")}</span>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Content>
+    </Switch>}
+  </div>
+}
+
+export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
+  const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.tray_color ?? "#22c55e"
+  const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
+  const [draft, setDraft] = useState<Draft>(() => {
+    const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
+    const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
+    return { layout: saved ?? starter(d, dock, color, image), image }
+  })
+  const [selected, select] = useState<string>()
+  const [percent, setPercent] = useState(76)
+  const [saving, setSaving] = useState(false)
+  const [error, fail] = useState("")
+  const [light, setLight] = useState(false)
+  const [zoom, setZoom] = useState(1)
+  const [preview, setPreview] = useState<IconLayout>()
+  const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind }>()
+  const stage = useRef<HTMLDivElement>(null)
+  const drag = useRef<Drag | null>(null)
+  const history = useRef({ undo: [] as Draft[], redo: [] as Draft[], last: "", time: 0 })
+  const { layout, image } = draft
+  const { items, width, height } = layout
+  const painting = preview ?? layout
+  // A temporary blank family while the user types must not invalidate
+  // native preview or hide every other layer in the draft.
+  const active = painting.items.every(l => l.font.trim()) ? painting : {
+    ...painting, items: painting.items.map(l => l.font.trim() ? l : { ...l, font: fonts[0] }),
+  }
+  const index = items.findIndex(l => l.id === selected)
+  const item = items[index]
+  const hit = active.items.find(l => l.id === selected)
+  const full = items.length >= maxItems
+  const missing = !image && items.some(l => l.kind === "image")
+  const problem = missing ? t("请为图片图层导入图片，或删除该图层。") :
+    items.some(l => !l.font.trim()) ? t("请选择一个有效的字体名称。") :
+    !items.some(l => l.opacity && (l.kind !== "text" || l.text.trim())) ? t("请添加一个可见图层。") : ""
+
+  // Zoom the work area independently of the Windows-size preview. Keep a
+  // selected layer in view without snapping the viewport on each edit.
+  useLayoutEffect(() => {
+    const art = stage.current, space = art?.parentElement
+    if (!art || !space) return
+    const x = item ? (item.x + item.w / 2) / width : .5
+    const y = item ? (item.y + item.h / 2) / height : .5
+    space.scrollLeft = art.offsetLeft + art.clientWidth * x - space.clientWidth / 2
+    space.scrollTop = art.offsetTop + art.clientHeight * y - space.clientHeight / 2
+  }, [zoom])
+
+  async function save() {
+    if (problem || saving) return
+    setSaving(true)
+    fail("")
+    try {
+      await onSave(layout, items.some(l => l.kind === "image") ? image : null)
+    } catch (e) {
+      fail(localizeMessage(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function commit(next: IconLayout, merge = "", picture = image) {
+    const h = history.current
+    const time = performance.now()
+    if (!merge || merge !== h.last || time - h.time > 560) {
+      h.undo.push(draft)
+      if (h.undo.length > 50) h.undo.shift()
+    }
+    h.redo = []
+    h.last = merge
+    h.time = time
+    setDraft({ layout: next, image: picture })
+  }
+  function undo(redo = false) {
+    const h = history.current
+    const next = (redo ? h.redo : h.undo).pop()
+    if (!next) return
+    ;(redo ? h.undo : h.redo).push(draft)
+    h.last = ""
+    setDraft(next)
+    if (!next.layout.items.some(l => l.id === selected)) select(undefined)
+  }
+  function update(patch: Partial<IconLayer>) {
+    const layer = fit(layout, { ...item, ...patch })
+    if (JSON.stringify(layer) === JSON.stringify(item)) return
+    const key = Object.keys(patch)[0]
+    const merge = ["bold", "align", "percent", "warning", "icon"].includes(key) ? "" : item.id + "/" + key
+    commit({ ...layout, items: items.map(l => l.id === selected ? layer : l) }, merge)
+  }
+  function resize(frame: Frame) {
+    commit({ ...layout, ...frame, items: items.map(l => fit(frame, l)) })
+  }
+  function remove() {
+    if (!item) return
+    commit({ ...layout, items: items.filter(l => l.id !== selected) })
+    select(undefined)
+  }
+  function reorder(to: number, duplicate = false) {
+    if (!item || (duplicate && full)) return
+    const next = items.slice()
+    const layer = duplicate ? fit(layout, { ...item, id: nextId(items), x: item.x + 2, y: item.y + 2 }) : item
+    if (!duplicate) next.splice(index, 1)
+    next.splice(to, 0, layer)
+    commit({ ...layout, items: next })
+    select(layer.id)
+  }
+  function add(kind: IconKind, x = width / 2, y = height / 2) {
+    const layer = fresh(layout, kind, dock, color)
+    const placed = fit(layout, { ...layer, x: x - layer.w / 2, y: y - layer.h / 2 })
+    return { ...layout, items: [...items, placed] }
+  }
+  function insert(next: IconLayout) {
+    if (full) return
+    commit(next)
+    select(next.items.at(-1)?.id)
+    stage.current?.focus({ preventScroll: true })
+  }
+  function cancelDrag() {
+    drag.current = null
+    setPreview(undefined)
+    setGhost(undefined)
+  }
+  function start(e: PointerEvent, changes: Partial<Drag>) {
+    if (!e.isPrimary || e.button || drag.current) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    stage.current?.focus({ preventScroll: true })
+    drag.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, ...changes }
+    if (changes.move) select(changes.move.id)
+  }
+  // Pointer events and getBoundingClientRect share logical coordinates.
+  // Always derive from the original layer, never a rounded previous frame.
+  function move(e: PointerEvent, done: boolean) {
+    const g = drag.current
+    const rect = stage.current?.getBoundingClientRect()
+    if (!g || g.pointer !== e.pointerId || !rect?.width || !rect.height) return
+    const dx = e.clientX - g.x, dy = e.clientY - g.y
+    let next: IconLayout | undefined
+    if (g.add) {
+      const viewport = stage.current!.parentElement!.getBoundingClientRect()
+      const inside = (r: DOMRect) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+      if (Math.hypot(dx, dy) < 4) {
+        if (done) next = add(g.add)
+      } else if (inside(rect) && inside(viewport)) {
+        next = add(g.add, (e.clientX - rect.left) * width / rect.width, (e.clientY - rect.top) * height / rect.height)
+      }
+      setGhost(next ? undefined : { x: e.clientX + 12, y: e.clientY + 8, kind: g.add })
+    } else if (g.move) {
+      const l = g.move
+      const multiplier = e.shiftKey ? 4 : 1
+      const x = Math.round(dx * width / rect.width / multiplier) * multiplier
+      const y = Math.round(dy * height / rect.height / multiplier) * multiplier
+      let changed: IconLayer
+      if (g.edge) {
+        const left = g.edge.includes("w") ? clamp(l.x + x, 0, l.x + l.w - 1) : l.x
+        const right = g.edge.includes("e") ? clamp(l.x + l.w + x, l.x + 1, width) : l.x + l.w
+        const top = g.edge.includes("n") ? clamp(l.y + y, 0, l.y + l.h - 1) : l.y
+        const bottom = g.edge.includes("s") ? clamp(l.y + l.h + y, l.y + 1, height) : l.y + l.h
+        changed = { ...l, x: left, y: top, w: right - left, h: bottom - top }
+      } else changed = fit(layout, { ...l, x: l.x + x, y: l.y + y })
+      next = { ...layout, items: items.map(it => it.id === l.id ? changed : it) }
+    }
+    if (done) {
+      cancelDrag()
+      if (next && g.add) insert(next)
+      else if (next && JSON.stringify(next) !== JSON.stringify(layout)) commit(next)
+    } else setPreview(next)
+  }
+  function keys(e: KeyboardEvent) {
+    if (e.key === "Escape" && drag.current) {
+      e.preventDefault()
+      e.stopPropagation()
+      cancelDrag()
+      return
+    }
+    if (drag.current || (e.target as HTMLElement).closest("input,textarea,[role=slider]")) return
+    const key = e.key.toLowerCase()
+    if (e.ctrlKey && (key === "z" || key === "y")) {
+      e.preventDefault()
+      undo(key === "y" || e.shiftKey)
+    } else if (item) {
+      if (key === "delete" || key === "backspace") {
+        e.preventDefault()
+        remove()
+      } else if (e.ctrlKey && key === "d") {
+        e.preventDefault()
+        reorder(index + 1, true)
+      } else if (key.startsWith("arrow") && stage.current?.contains(e.target as Node)) {
+        e.preventDefault()
+        const step = e.shiftKey ? 4 : 1
+        const x = key === "arrowleft" ? -step : key === "arrowright" ? step : 0
+        const y = key === "arrowup" ? -step : key === "arrowdown" ? step : 0
+        update(e.altKey ? { w: clamp(item.w + x, 1, width - item.x), h: clamp(item.h + y, 1, height - item.y) }
+          : { x: item.x + x, y: item.y + y })
+      }
+    }
+  }
+  const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} />
+  return <Modal>
+    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving}
+      onOpenChange={value => { if (!value && !saving) onClose() }}>
+      <Modal.Container placement="center" size="cover" scroll="inside" className="icon-studio-container">
+        <Modal.Dialog className="icon-studio">
+          <Modal.Header className="icon-head">
+            <div>
+              <Modal.Heading>{t("图标设计器")}</Modal.Heading>
+              <span><PanelBottom size={14} />{t(dock ? "任务栏图标" : "系统托盘图标")} · {d.title}</span>
+            </div>
+            <div className="icon-tools">
+              <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
+              <Tool label={t("重做")} icon={Redo2} disabled={saving || !history.current.redo.length} onPress={() => undo(true)} />
+              <Tool label={t("重置设计")} icon={RotateCcw} disabled={saving} onPress={() => {
+                commit(starter(d, dock, color, image))
+                select(undefined)
+              }} />
+              <Button variant="ghost" size="sm" isDisabled={saving} onPress={onClose}>{t("取消设计")}</Button>
+              <Button size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
+                <Check size={15} />{t("保存设计")}
+              </Button>
+            </div>
+          </Modal.Header>
+          {(error || problem) && <div role="alert" className="icon-save-error">{error || problem}</div>}
+          <Modal.Body className="icon-body">
+            <div className="icon-workspace" inert={saving} onKeyDown={keys} onPointerMove={e => move(e, false)}
+              onPointerUp={e => move(e, true)} onLostPointerCapture={cancelDrag} onPointerCancel={cancelDrag}>
+              <section className="icon-library">
+                <h3>{t("添加元素")}</h3>
+                <p>{full ? t("最多添加 24 个图层。") : t("拖入画布，或点击添加")}</p>
+                <div className="icon-materials">
+                  {(Object.keys(labels) as IconKind[]).map(kind => {
+                    const Icon = labels[kind][0]
+                    return <button key={kind} type="button" data-add={kind} disabled={full}
+                      onPointerDown={e => start(e, { add: kind })}
+                      onClick={e => { if (e.detail === 0) insert(add(kind)) }}>
+                      <Icon size={18} aria-hidden />{nameOf(kind)}
+                    </button>
+                  })}
+                </div>
+              </section>
+              <section className="icon-stack">
+                <div className="icon-stack-head">
+                  <h3><Layers size={14} />{t("图层")} · {items.length}</h3>
+                  <Button size="sm" variant="ghost" isDisabled={!items.length}
+                    onPress={() => { commit({ ...layout, items: [] }); select(undefined) }}>{t("清空画布")}</Button>
+                </div>
+                <div className="icon-stack-items">
+                  {items.map((l, i) => {
+                    const Icon = labels[l.kind][0]
+                    return <button key={l.id} type="button" data-layer-id={l.id} aria-pressed={l.id === selected}
+                      onClick={() => { select(l.id); stage.current?.focus({ preventScroll: true }) }}>
+                      <Icon size={15} /><span>{l.kind === "text" && l.text || nameOf(l.kind)}</span><small>{i + 1}</small>
+                    </button>
+                  }).reverse()}
+                </div>
+              </section>
+              <section className="icon-space">
+                <div className="icon-space-tools">
+                  <span>{t("画布")} · {width} × {height}</span>
+                  <div className="icon-tools">
+                    <Tool label={t("缩小画布预览")} icon={ZoomOut} disabled={zoom === 1} onPress={() => setZoom(zoom / 2)} />
+                    <span className="icon-zoom">{zoom}×</span>
+                    <Tool label={t("放大画布预览")} icon={ZoomIn} disabled={zoom === 4} onPress={() => setZoom(zoom * 2)} />
+                    <Tool label={t("浅色背景")} icon={Sun} active={light} onPress={() => setLight(true)} />
+                    <Tool label={t("深色背景")} icon={Moon} active={!light} onPress={() => setLight(false)} />
+                  </div>
+                </div>
+                <div className="icon-stage" data-light={light} onPointerDown={() => select(undefined)}>
+                  <div className="icon-studio-art" ref={stage} tabIndex={0} aria-label={t("画布")}
+                    style={{ aspectRatio: width + "/" + height, "--icon-ratio": width / height, "--icon-zoom": zoom } as React.CSSProperties}>
+                    {render}
+                    {active.items.map(l => <button type="button" key={l.id} className="icon-hit" data-layer-kind={l.kind}
+                      aria-label={nameOf(l.kind) + " " + l.id} aria-pressed={l.id === selected} style={bounds(active, l)}
+                      onPointerDown={e => start(e, { move: l })}
+                      onClick={e => { if (e.detail === 0) select(l.id) }}>
+                      {l.kind === "image" && !image && <ImageIcon size={24} />}
+                    </button>)}
+                    {hit && <div className="icon-selection" style={bounds(active, hit)}>
+                      {index < items.length - 1 && <span className="icon-grip" title={t("拖动所选图层")}
+                        onPointerDown={e => start(e, { move: hit })} />}
+                      {["nw", "ne", "sw", "se"].map(edge => <span key={edge} data-corner={edge}
+                        onPointerDown={e => start(e, { move: hit, edge })} />)}
+                    </div>}
+                  </div>
+                </div>
+                <p>{t("拖动边角缩放，方向键微调，Alt + 方向键调整大小。")}</p>
+                <div className="icon-real-caption">
+                  <span>{t("原尺寸")}</span>
+                  <span>{dock ? width + " × " + height : "16 × 16"}</span>
+                </div>
+                <div className="icon-real" data-light={light}>
+                  <div style={{ width: dock ? width : 16, height: dock ? height : 16 }}>{render}</div>
+                </div>
+                <Scale label={t("示例电量")} value={percent} min={0} max={100} set={setPercent} />
+              </section>
+              <section className="icon-properties">
+                {dock && <>
+                  <h3>{t("画布尺寸")}</h3>
+                  <div className="icon-measures">
+                    <Field label={t("画布宽度")} short={t("宽度")} value={width} min={24} max={320} defer
+                      set={next => resize({ width: next, height })} />
+                    <Field label={t("画布高度")} short={t("高度")} value={height} min={20} max={48} defer
+                      set={next => resize({ width, height: next })} />
+                  </div>
+                </>}
+                <h3>{t("图层属性")}{item && " · " + nameOf(item.kind)}</h3>
+                {!item ? <p>{t("点击图层编辑，或从元素库拖入新内容。")}</p> : <>
+                  <div className="icon-tools">
+                    <Tool label={t("下移一层")} icon={ArrowDown} disabled={index === 0} onPress={() => reorder(index - 1)} />
+                    <Tool label={t("上移一层")} icon={ArrowUp} disabled={index === items.length - 1} onPress={() => reorder(index + 1)} />
+                    <Tool label={t("复制图层")} icon={Copy} disabled={full} onPress={() => reorder(index + 1, true)} />
+                    <Tool label={t("删除图层")} icon={Trash2} danger onPress={remove} />
+                  </div>
+                  <Properties key={item.id} layout={layout} item={item} image={image} update={update}
+                    baseIcon={baseIcon} picture={v => commit(layout, "", v)} />
+                </>}
+              </section>
+              {ghost && <div className="icon-ghost" style={{ left: ghost.x, top: ghost.y }}>{nameOf(ghost.kind)}</div>}
+            </div>
+          </Modal.Body>
+        </Modal.Dialog>
+      </Modal.Container>
+    </Modal.Backdrop>
+  </Modal>
+}

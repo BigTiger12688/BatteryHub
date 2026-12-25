@@ -1,0 +1,353 @@
+//! Device icon designs use logical coordinates. No paths, executable markup
+//! or platform font handles are stored in the settings file.
+use crate::DeviceIcon;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconLayout {
+    pub version: u8,
+    pub width: u16,
+    pub height: u16,
+    /// Back to front in painting order.
+    pub items: Vec<IconLayer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconLayer {
+    pub id: String,
+    pub kind: String,
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub color: String,
+    pub track: String,
+    pub font: String,
+    pub size: u16,
+    pub bold: bool,
+    pub percent: bool,
+    pub align: String,
+    pub radius: u16,
+    pub opacity: u8,
+    pub icon: Option<DeviceIcon>,
+    pub text: String,
+    pub warning: bool,
+}
+
+pub(super) fn color(s: &str) -> bool {
+    s.strip_prefix('#')
+        .is_some_and(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub fn valid_icon_image(s: &str) -> bool {
+    s.len() == 64 * 64 * 8
+        && s.bytes().all(|b| b.is_ascii_hexdigit())
+        && s.as_bytes()
+            .chunks_exact(8)
+            .any(|pixel| &pixel[6..] != b"00")
+}
+
+impl IconLayout {
+    pub fn needs_image(&self) -> bool {
+        self.items.iter().any(|layer| layer.kind == "image")
+    }
+
+    /// Empty or temporarily invisible drafts may be previewed, never installed.
+    pub fn valid_draft(&self, dock: bool) -> bool {
+        let size_ok = if dock {
+            (24..=320).contains(&self.width) && (20..=48).contains(&self.height)
+        } else {
+            self.width == 64 && self.height == 64
+        };
+        self.version == 1
+            && size_ok
+            && self.items.len() <= 24
+            && self.items.iter().enumerate().all(|(i, layer)| {
+                matches!(
+                    layer.kind.as_str(),
+                    "icon" | "reading" | "bar" | "ring" | "name" | "text" | "shape" | "image"
+                ) && (1..=64).contains(&layer.id.len())
+                    && !self.items[..i].iter().any(|other| other.id == layer.id)
+                    && layer.w > 0
+                    && layer.h > 0
+                    && u32::from(layer.x) + u32::from(layer.w) <= u32::from(self.width)
+                    && u32::from(layer.y) + u32::from(layer.h) <= u32::from(self.height)
+                    && (1..=128).contains(&layer.size)
+                    && layer.opacity <= 100
+                    && layer.radius <= 160
+                    && matches!(layer.align.as_str(), "left" | "center" | "right")
+                    && color(&layer.color)
+                    && color(&layer.track)
+                    && !layer.font.trim().is_empty()
+                    && layer.font.encode_utf16().count() <= 31
+                    && !layer.font.chars().any(char::is_control)
+                    && layer.text.chars().count() <= 64
+                    && !layer.text.chars().any(char::is_control)
+            })
+    }
+
+    pub fn valid(&self, dock: bool) -> bool {
+        self.valid_draft(dock)
+            && self.items.iter().any(|item| {
+                item.opacity > 0 && (item.kind != "text" || !item.text.trim().is_empty())
+            })
+    }
+}
+
+// Skip a broken or newer design on disk without losing the other channel,
+// devices or monitor settings. The IPC write path rejects invalid edits.
+fn load<'de, D: Deserializer<'de>>(de: D, dock: bool) -> Result<Option<Arc<IconLayout>>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(de)?;
+    Ok(raw
+        .and_then(|value| serde_json::from_value::<IconLayout>(value).ok())
+        .filter(|layout| layout.valid(dock))
+        .map(Arc::new))
+}
+
+pub(super) fn tray<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Arc<IconLayout>>, D::Error> {
+    load(de, false)
+}
+
+pub(super) fn dock<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Arc<IconLayout>>, D::Error> {
+    load(de, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IconLayer, IconLayout, valid_icon_image};
+    use crate::{
+        Device, DeviceIcon,
+        monitor::{self, Preference, Settings},
+    };
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn layout(width: u16, height: u16, kinds: &[&str]) -> IconLayout {
+        let items = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| IconLayer {
+                id: format!("layer-{i}"),
+                kind: (*kind).into(),
+                x: 0,
+                y: 0,
+                w: width,
+                h: height,
+                color: "#CaB384".into(),
+                track: "#102030".into(),
+                font: "Microsoft YaHei UI".into(),
+                size: 16,
+                bold: true,
+                percent: false,
+                align: "right".into(),
+                radius: 6,
+                opacity: 80,
+                icon: Some(DeviceIcon::Headset),
+                text: "电量".into(),
+                warning: true,
+            })
+            .collect();
+        IconLayout {
+            version: 1,
+            width,
+            height,
+            items,
+        }
+    }
+
+    #[test]
+    fn settings_file_preserves_order_images_and_independent_device_channels() {
+        let path = std::env::temp_dir().join(format!(
+            "batteryhub-icons-{}-{}.json",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let mut settings = Settings::default();
+        let a = settings.edit("mouse");
+        a.tray_layout = Some(Arc::new(layout(64, 64, &["image", "ring", "reading"])));
+        a.dock_layout = Some(Arc::new(layout(92, 32, &["image", "name", "bar"])));
+        a.tray_image = Some("aaBBCCff".repeat(4096).into());
+        a.dock_image = Some("11223380".repeat(4096).into());
+        let b = settings.edit("keyboard");
+        b.tray_layout = Some(Arc::new(layout(64, 64, &["icon"])));
+        b.dock_layout = Some(Arc::new(layout(180, 42, &["shape", "text"])));
+        assert!(settings.devices.values().all(Preference::valid_appearance));
+
+        monitor::save(&path, &settings).unwrap();
+        let mut loaded: Settings = monitor::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(json!(loaded), json!(settings));
+        loaded.edit("mouse").tray_layout = None;
+        loaded.edit("mouse").tray_image = None;
+        assert_eq!(
+            loaded.pref("mouse").dock_layout,
+            settings.pref("mouse").dock_layout
+        );
+        assert_eq!(
+            loaded.pref("mouse").dock_image,
+            settings.pref("mouse").dock_image
+        );
+        assert_eq!(
+            json!(loaded.pref("keyboard")),
+            json!(settings.pref("keyboard"))
+        );
+    }
+
+    #[test]
+    fn damaged_layout_is_discarded_without_resetting_other_preferences() {
+        let tray = layout(64, 64, &["reading"]);
+        let dock = layout(120, 32, &["name"]);
+        let mut future = tray.clone();
+        future.version = 2;
+        let mut broken = json!(dock);
+        broken["items"][0]["size"] = json!("large");
+        let settings: Settings = serde_json::from_value(json!({
+            "interval": 275,
+            "devices": {
+                "a": {"alias": "Desk", "tray_layout": future, "dock_layout": dock},
+                "b": {"tray_layout": tray, "dock_layout": broken},
+                "c": {"tray_layout": dock, "dock_layout": tray},
+                "d": {"tray_layout": tray, "dock_layout": dock},
+                "legacy": {"alias": "Old"}
+            }
+        }))
+        .unwrap();
+        assert_eq!(settings.interval, 275);
+        assert_eq!(settings.pref("a").alias, "Desk");
+        for key in ["a", "b", "c", "d", "legacy"] {
+            let p = &settings.devices[key];
+            assert_eq!(
+                p.tray_layout.as_deref(),
+                matches!(key, "b" | "d").then_some(&tray),
+                "{key}"
+            );
+            assert_eq!(
+                p.dock_layout.as_deref(),
+                matches!(key, "a" | "d").then_some(&dock),
+                "{key}"
+            );
+            assert!(p.valid_appearance());
+        }
+    }
+
+    #[test]
+    fn dock_layout_preserves_shared_tray_but_tray_layout_opts_out() {
+        let mut settings = Settings::default();
+        let mouse = Device {
+            key: "mouse".into(),
+            ..Default::default()
+        };
+        let board = Device {
+            key: "keyboard".into(),
+            ..Default::default()
+        };
+        let p = settings.edit(&mouse.key);
+        p.display_icon = Some(DeviceIcon::Mouse);
+        p.dock_layout = Some(Arc::new(layout(84, 32, &["name", "reading"])));
+        assert!(settings.shares_tray_icon(&mouse));
+        settings.edit(&mouse.key).tray_layout = Some(Arc::new(layout(64, 64, &["ring"])));
+        assert!(!settings.shares_tray_icon(&mouse));
+        assert!(settings.shares_tray_icon(&board));
+        settings.edit(&mouse.key).tray_layout = None;
+        assert!(settings.shares_tray_icon(&mouse));
+        settings.tray_mode = "device".into();
+        assert!(!settings.shares_tray_icon(&mouse) && !settings.shares_tray_icon(&board));
+    }
+
+    #[test]
+    fn draft_and_installed_layouts_have_distinct_visibility_rules() {
+        let mut draft = layout(64, 64, &[]);
+        assert!(draft.valid_draft(false) && !draft.valid(false));
+        draft = layout(64, 64, &["shape", "text"]);
+        draft.items[0].opacity = 0;
+        draft.items[1].text = "  ".into();
+        assert!(draft.valid_draft(false) && !draft.valid(false));
+        draft.items[1].text = "A".into();
+        assert!(draft.valid(false));
+        let mut full = layout(64, 64, &["icon"; 24]);
+        assert!(full.valid(false));
+        full.items[1].id = full.items[0].id.clone();
+        assert!(!full.valid_draft(false));
+        assert!(!layout(64, 64, &["icon"; 25]).valid_draft(false));
+    }
+
+    #[test]
+    fn device_dimensions_and_layer_edges_are_checked_without_wrapping() {
+        for (w, h) in [(24, 20), (320, 48)] {
+            assert!(layout(w, h, &["shape"]).valid(true));
+        }
+        for (w, h) in [(23, 20), (24, 19), (321, 48), (320, 49), (64, 64)] {
+            assert!(!layout(w, h, &["shape"]).valid_draft(true));
+        }
+        assert!(!layout(63, 64, &["shape"]).valid_draft(false));
+        assert!(!layout(64, 65, &["shape"]).valid_draft(false));
+        let mut edge = layout(64, 64, &["shape"]);
+        let last = &mut edge.items[0];
+        last.x = 63;
+        last.y = 63;
+        last.w = 1;
+        last.h = 1;
+        last.size = 128;
+        last.radius = 160;
+        last.opacity = 100;
+        last.id = "x".repeat(64);
+        last.font = "界".repeat(31);
+        last.text = "字".repeat(64);
+        assert!(edge.valid(false));
+        for (field, invalid) in [
+            ("x", json!(64)),
+            ("y", json!(64)),
+            ("w", json!(0)),
+            ("h", json!(0)),
+            ("w", json!(u16::MAX)),
+            ("h", json!(u16::MAX)),
+            ("size", json!(0)),
+            ("size", json!(129)),
+            ("radius", json!(161)),
+            ("opacity", json!(101)),
+            ("id", json!("")),
+            ("id", json!("x".repeat(65))),
+            ("kind", json!("svg")),
+            ("align", json!("start")),
+            ("color", json!("aabbcc")),
+            ("track", json!("#gg0000")),
+            ("font", json!("  ")),
+            ("font", json!("A\0B")),
+            ("font", json!("🖱".repeat(16))),
+            ("text", json!("A\nB")),
+            ("text", json!("字".repeat(65))),
+        ] {
+            let mut bad = json!(edge);
+            bad["items"][0][field] = invalid;
+            let layout: IconLayout = serde_json::from_value(bad).unwrap();
+            assert!(!layout.valid_draft(false), "{field}");
+        }
+    }
+
+    #[test]
+    fn image_layers_require_visible_rgba_data_on_the_same_channel() {
+        let pixels = "aBcDeF00".repeat(4095) + "01234501";
+        assert!(valid_icon_image(&pixels));
+        for bad in [
+            "ffffffff".repeat(4095),
+            "ffeedd00".repeat(4096),
+            "abcdegff".repeat(4096),
+            format!("#{pixels}"),
+        ] {
+            assert!(!valid_icon_image(&bad));
+        }
+        let mut pref = Preference {
+            tray_layout: Some(Arc::new(layout(64, 64, &["shape", "image"]))),
+            dock_image: Some(pixels.into()),
+            ..Default::default()
+        };
+        assert!(!pref.valid_appearance());
+        pref.tray_image = pref.dock_image.take();
+        assert!(pref.valid_appearance());
+        pref.dock_layout = Some(Arc::new(layout(96, 32, &["image"])));
+        assert!(!pref.valid_appearance());
+        pref.dock_image = pref.tray_image.clone();
+        assert!(pref.valid_appearance());
+    }
+}

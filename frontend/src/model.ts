@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Interaction } from "./multiProfile"
+import type { IconLayout } from "./IconLayout"
 
 export type Levels = [number, number, number]
 export type Preference = {
@@ -9,10 +10,12 @@ export type Preference = {
   tray_color?: string | null
   tray_icon?: string | null
   tray_image?: string | null
+  tray_layout?: IconLayout | null
   dock_style?: Settings["tray_style"] | null
   dock_color?: string | null
   dock_icon?: string | null
   dock_image?: string | null
+  dock_layout?: IconLayout | null
   dock_size?: Settings["dock_size"] | null
   dock_position?: Settings["dock_position"]
   dock_floating?: boolean
@@ -240,6 +243,7 @@ export type UpdateResult = {
   downloadError?: string
 }
 export type Snapshot = {
+  hoverKey?: string | null
   gameActive?: boolean
   updates?: {
     software: UpdateResult | null

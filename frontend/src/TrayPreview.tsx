@@ -28,7 +28,9 @@ function usePopupSnapshot(page: "hover") {
           const value = await call<Snapshot>("snapshot", { page, detailKey: "" })
           if (closed) return
           await prepare(value.locale)
-          if (!closed) setSnap(old => shareSnapshot(old, value))
+          // A request started over the previous icon can finish after the
+          // pointer has already moved. Only publish the latest response.
+          if (!closed && !pending && !document.hidden) setSnap(old => shareSnapshot(old, value))
         } while (pending && !closed && !document.hidden)
       } finally {
         loading = false
@@ -41,6 +43,11 @@ function usePopupSnapshot(page: "hover") {
     }
     window.addEventListener("keydown", shortcut)
     const subscription = listen("changed", update)
+    const target = listen<string | null>("hover-target", ({ payload }) => {
+      if (closed) return
+      setSnap(old => (old?.hoverKey ?? null) === payload ? old : undefined)
+      void update()
+    })
     document.addEventListener("visibilitychange", update)
     void subscription.then(update)
     return () => {
@@ -48,6 +55,7 @@ function usePopupSnapshot(page: "hover") {
       window.removeEventListener("keydown", shortcut)
       document.removeEventListener("visibilitychange", update)
       void subscription.then(stop => stop())
+      void target.then(stop => stop())
     }
   }, [page])
 

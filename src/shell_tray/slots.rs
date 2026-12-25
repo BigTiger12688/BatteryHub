@@ -2,14 +2,15 @@
 //! icons by identity, never by battery level, connection state or list order.
 use super::icons::{Face, NATIVE_SIDE, symbol};
 use super::{
-    AppHandle, ID, Manager, Meter, RefCell, Severity, TrayIconBuilder, TrayItems, on_tray, wide,
+    AppHandle, ID, Image, Manager, Meter, RefCell, Severity, TrayIconBuilder, TrayItems,
+    canvas::Composition, on_tray, wide,
 };
 use batteryhub::{
     Device, DeviceIcon,
     monitor::{Monitor, Settings, hardware_warning},
 };
 use serde::Deserialize;
-use serde_json::{Value, value::RawValue};
+use serde_json::value::RawValue;
 use std::{collections::BTreeMap, sync::Mutex};
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
@@ -27,54 +28,95 @@ fn taskbar_light() -> Option<bool> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Slot {
     key: Option<String>,
+    composition: Option<Composition>,
     artwork: Option<(std::sync::Arc<str>, Meter)>,
     tooltip: String,
     face: Face,
     light: bool,
-    // Logical height of the first page with this device moved to the top.
+    // Logical height of the list or a single card with its detail section.
     hover_height: i32,
 }
 
 pub(crate) struct TrayState {
     list_height: i32,
+    badges: BTreeMap<String, i32>,
     pub(super) pin_preference: bool,
     slots: Vec<Slot>,
 }
 
 thread_local! {
     static ICONS: RefCell<BTreeMap<String, Slot>> = const { RefCell::new(BTreeMap::new()) };
+    static BADGES: RefCell<BTreeMap<String, i32>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 // The snapshot command can run on a different thread from the icon event.
 // Do not hold this lock across a Wry call or while taking the monitor lock.
-static HOVER_KEY: Mutex<Option<String>> = Mutex::new(None);
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Group,
+    Tray(String),
+    Taskbar(String),
+}
+
+static TARGET: Mutex<Option<Target>> = Mutex::new(None);
+// The test harness runs independent UI threads in parallel but they still
+// share the process-wide snapshot target.
+#[cfg(test)]
+pub(super) static TARGET_TEST: Mutex<()> = Mutex::new(());
+
+pub(crate) fn hover_target() -> Option<String> {
+    match TARGET.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(Target::Tray(key) | Target::Taskbar(key)) => Some(key.clone()),
+        Some(Target::Group) | None => None,
+    }
+}
+
+pub(super) fn clear_focus() {
+    *TARGET.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+pub(super) fn over_badge(key: Option<&str>) -> bool {
+    matches!(TARGET.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
+        Some(Target::Taskbar(active)) if key.is_none_or(|k| k == active))
+}
 
 pub(super) fn device_key(id: &str) -> Option<String> {
     ICONS.with_borrow(|icons| icons.get(id).and_then(|s| s.key.clone()))
 }
 
-pub(super) fn focus(id: &str) -> Option<i32> {
-    ICONS.with_borrow(|icons| {
-        let slot = icons.get(id)?;
-        let mut active = HOVER_KEY.lock().unwrap_or_else(|e| e.into_inner());
-        if *active == slot.key {
-            return None;
-        }
-        active.clone_from(&slot.key);
-        Some(slot.hover_height)
-    })
+pub(super) fn icon_ids() -> Vec<String> {
+    ICONS.with_borrow(|icons| icons.keys().cloned().collect())
 }
 
-pub(crate) fn prioritize_hover(devices: &mut [Value]) {
-    let key = HOVER_KEY.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(key) = key
-        && let Some(pos) = devices.iter().position(|d| d["key"].as_str() == Some(&key))
-    {
-        devices[..=pos].rotate_right(1);
+pub(super) enum Source<'a> {
+    Tray(&'a str),
+    Taskbar(&'a str),
+}
+
+pub(super) fn focus(source: Source<'_>) -> Option<(i32, bool)> {
+    let (target, height) = match source {
+        Source::Tray(id) => ICONS.with_borrow(|icons| {
+            let slot = icons.get(id)?;
+            Some((
+                slot.key.clone().map_or(Target::Group, Target::Tray),
+                slot.hover_height,
+            ))
+        })?,
+        Source::Taskbar(key) => {
+            let height = BADGES.with_borrow(|badges| badges.get(key).copied())?;
+            (Target::Taskbar(key.into()), height)
+        }
+    };
+    let mut active = TARGET.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = active.as_ref() != Some(&target);
+    if changed {
+        *active = Some(target);
     }
+    Some((height, changed))
 }
 
 pub(super) const DEFAULT_ROW: i32 = 62;
+const DETAIL_HEIGHT: i32 = 108;
 const PAGE_ROWS: usize = 7;
 
 // Match resolveDesign(..., "tray", key). Borrow the device entries so a bad
@@ -177,6 +219,7 @@ impl Slot {
         };
         Self {
             key: Some(d.key.clone()),
+            composition: Composition::from_device(d, s, false),
             artwork: pref
                 .and_then(|p| p.tray_image.clone())
                 .map(|image| (image, meter)),
@@ -205,6 +248,7 @@ impl Slot {
             // A click on the group opens the overview, even if a single
             // device remains. Only a dedicated slot opens a device's page.
             key: None,
+            composition: None,
             artwork: None,
             tooltip: String::new(),
             light: false,
@@ -221,22 +265,33 @@ impl Slot {
 
     fn needs_icon(&self, old: Option<&Self>) -> bool {
         old.is_none_or(|s| {
-            s.face != self.face || s.light != self.light || s.artwork != self.artwork
+            s.face != self.face
+                || s.light != self.light
+                || s.artwork != self.artwork
+                || s.composition != self.composition
         })
     }
 
+    fn image(&self) -> Image<'static> {
+        if let Some(composition) = &self.composition {
+            let side = NATIVE_SIDE as u32;
+            let pixels = composition.render(side, side);
+            if pixels.len() == NATIVE_SIDE * NATIVE_SIDE * 4 {
+                return Image::new_owned(pixels, side, side);
+            }
+        }
+        self.artwork
+            .as_ref()
+            .and_then(|(source, meter)| {
+                super::artwork::image(source, NATIVE_SIDE, *meter, self.light)
+            })
+            .unwrap_or_else(|| self.face.on_light(self.light).image(NATIVE_SIDE))
+    }
+
     fn install(&self, app: &AppHandle, id: &str, old: Option<&Self>) -> tauri::Result<()> {
-        let image = || {
-            self.artwork
-                .as_ref()
-                .and_then(|(source, meter)| {
-                    super::artwork::image(source, NATIVE_SIDE, *meter, self.light)
-                })
-                .unwrap_or_else(|| self.face.on_light(self.light).image(NATIVE_SIDE))
-        };
         if let Some(tray) = app.tray_by_id(id) {
             if self.needs_icon(old) {
-                tray.set_icon(Some(image()))?;
+                tray.set_icon(Some(self.image()))?;
             }
             if old.map_or("", |s| &s.tooltip) != self.tooltip {
                 tray.set_tooltip((!self.tooltip.is_empty()).then_some(&self.tooltip))?;
@@ -245,7 +300,7 @@ impl Slot {
             // Only setup() registers the global on_menu_event callback.
             let menu = app.state::<TrayItems>();
             let mut builder = TrayIconBuilder::with_id(id)
-                .icon(image())
+                .icon(self.image())
                 .menu(&menu.menu)
                 .show_menu_on_left_click(false)
                 .show_menu_on_right_click(false)
@@ -265,37 +320,31 @@ impl TrayState {
         let layouts = Layouts::read(&s.card_layouts);
         let global = layouts.global_height();
         let mut slots = Vec::new();
+        let mut badges = BTreeMap::new();
         let mut shared = false;
-        let mut first_page_icons = 0;
+        let mut rows = 0;
         let mut list_height = 0;
-        let mut last_row = 0;
-        // Use the monitor's visible order before the primary icon is assigned.
-        // Moving an off-page device to the front displaces only the last row.
-        for (index, d) in m.visible().filter(|d| s.in_tray(d)).enumerate() {
-            let grouped = s.shares_tray_icon(d);
-            shared |= grouped;
-            if grouped && index >= PAGE_ROWS {
+        // Taskbar-only devices need a detail height but never consume a row
+        // in the group or pinned list.
+        for d in m.visible() {
+            let row = layouts.row_height(&d.key, global);
+            if s.on_taskbar(d) {
+                badges.insert(d.key.clone(), row + DETAIL_HEIGHT);
+            }
+            if !s.in_tray(d) {
                 continue;
             }
-            let row = layouts.row_height(&d.key, global);
-            if index < PAGE_ROWS {
+            let grouped = s.shares_tray_icon(d);
+            shared |= grouped;
+            if rows < PAGE_ROWS {
                 list_height += row;
-                last_row = row;
+                rows += 1;
             }
             if !grouped {
                 let mut slot = Slot::device(d, s);
-                if index >= PAGE_ROWS {
-                    slot.hover_height = list_height - last_row + row;
-                } else {
-                    first_page_icons += 1;
-                }
+                slot.hover_height = row + DETAIL_HEIGHT;
                 slots.push(slot);
             }
-        }
-        // The first seven rows can include shared devices, so the number of
-        // dedicated icons for those rows may be smaller than PAGE_ROWS.
-        for slot in slots.iter_mut().take(first_page_icons) {
-            slot.hover_height = list_height;
         }
         if shared {
             slots.insert(0, Slot::aggregate(m, list_height));
@@ -305,6 +354,7 @@ impl TrayState {
             list_height = DEFAULT_ROW;
             slots.push(Slot {
                 key: None,
+                composition: None,
                 artwork: None,
                 tooltip: String::new(),
                 light: false,
@@ -317,31 +367,44 @@ impl TrayState {
         }
         Self {
             slots,
+            badges,
             list_height,
             pin_preference: s.pinned,
         }
     }
 
-    // Match the snapshot's ordering. A pinned list always shows the regular
-    // first page, even if the last hovered device is still connected.
-    fn height_for(&self, focused: Option<&str>) -> i32 {
-        if !self.pin_preference
-            && let Some(key) = focused
-            && let Some(slot) = self.slots.iter().find(|s| s.key.as_deref() == Some(key))
-        {
-            return slot.hover_height;
+    fn height_for(&self, target: &Target) -> Option<i32> {
+        match target {
+            Target::Group => self
+                .slots
+                .iter()
+                .any(|s| s.key.is_none())
+                .then_some(self.list_height),
+            Target::Tray(key) => self
+                .slots
+                .iter()
+                .find(|s| s.key.as_ref() == Some(key))
+                .map(|s| s.hover_height),
+            Target::Taskbar(key) => self.badges.get(key).copied(),
         }
-        self.list_height
     }
 
-    pub(super) fn list_height(&self) -> i32 {
-        let mut focused = HOVER_KEY.lock().unwrap_or_else(|e| e.into_inner());
-        // A previously dedicated device can rejoin the group while its
-        // preview is open. Do not keep moving it to the front of snapshots.
-        if focused.is_some() && !self.slots.iter().any(|s| s.key == *focused) {
-            *focused = None;
+    // An active device may disappear, change destination or rejoin the
+    // aggregate. Cancel its visit rather than showing an unrelated device.
+    pub(super) fn preview_height(&self, enabled: bool) -> (i32, bool) {
+        let mut active = TARGET.lock().unwrap_or_else(|e| e.into_inner());
+        if enabled
+            && !self.pin_preference
+            && let Some(target) = active.as_ref()
+        {
+            if let Some(height) = self.height_for(target) {
+                return (height, false);
+            }
+            *active = None;
+            return (self.list_height, true);
         }
-        self.height_for(focused.as_deref())
+        *active = None;
+        (self.list_height, false)
     }
 
     fn assign(mut self, previous: Option<&str>) -> impl Iterator<Item = (String, Slot)> + use<> {
@@ -365,7 +428,8 @@ impl TrayState {
         })
     }
 
-    pub(super) fn sync(self, app: &AppHandle) {
+    pub(super) fn sync(mut self, app: &AppHandle) {
+        BADGES.set(std::mem::take(&mut self.badges));
         // Avoid holding any RefCell borrow while interacting with Explorer.
         let mut previous = ICONS.take();
         let light = taskbar_light().unwrap_or_else(|| previous.get(ID).is_some_and(|s| s.light));
@@ -471,6 +535,37 @@ mod tests {
             before
         );
         m.settings.edit(&key).tray_image = None;
+        assert_eq!(slots(&m, None).len(), 1);
+    }
+
+    #[test]
+    fn tray_canvas_splits_a_device_and_repaints_when_edited_or_readings_change() {
+        use crate::shell_tray::dock::example_layout;
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        let key = "demo:mouse";
+        let id = format!("{ID}:{key}");
+        m.settings.edit(key).dock_layout = Some(example_layout(112, 34, "shape"));
+        assert_eq!(slots(&m, None).len(), 1);
+        m.settings.edit(key).tray_layout = Some(example_layout(64, 64, "shape"));
+        let split = slots(&m, None);
+        assert_eq!(split.len(), 2);
+        assert!(split[ID].composition.is_none());
+        let first = &split[&id];
+        let pixels = first.image();
+        let at = (NATIVE_SIDE / 2 * NATIVE_SIDE + NATIVE_SIDE / 2) * 4;
+        assert_eq!(&pixels.rgba()[at..at + 4], &[200, 120, 40, 128]);
+        assert_eq!(&pixels.rgba()[..4], &[0; 4]);
+        m.settings.edit(key).tray_layout = Some(example_layout(64, 64, "bar"));
+        let changed = slots(&m, None);
+        let live = &changed[&id];
+        assert!(live.needs_icon(Some(first)));
+        assert_ne!(live.image().rgba(), pixels.rgba());
+        m.devices[0].percent = 31;
+        let updated = slots(&m, None);
+        assert!(updated[&id].needs_icon(Some(live)));
+        assert_ne!(updated[&id].image().rgba(), live.image().rgba());
+        m.settings.edit(key).tray_layout = None;
         assert_eq!(slots(&m, None).len(), 1);
     }
 
@@ -623,7 +718,11 @@ mod tests {
         assert_eq!(split.len(), 2);
         assert_eq!(split[ID].key.as_deref(), Some("demo:headset"));
         assert!(split.contains_key(&format!("{ID}:demo:keyboard")));
-        assert!(split.values().all(|s| s.hover_height == 62 + 95));
+        assert_eq!(split[ID].hover_height, DEFAULT_ROW + DETAIL_HEIGHT);
+        assert_eq!(
+            split[&format!("{ID}:demo:keyboard")].hover_height,
+            95 + DETAIL_HEIGHT
+        );
         m.settings.tray_mode = "device".into();
         assert_eq!(slots(&m, Some("demo:mouse")), split);
     }
@@ -712,44 +811,59 @@ mod tests {
     }
 
     #[test]
-    fn focus_moves_only_the_selected_row_and_leaves_relative_order_intact() {
+    fn hover_targets_track_source_identity_and_fall_back_to_the_list_on_pin_or_disable() {
+        let _guard = TARGET_TEST.lock().unwrap();
         let mut m = Monitor::default();
         m.devices = batteryhub::demo();
-        m.settings.tray_mode = "device".into();
-        let mut list: Vec<_> = m.devices.iter().map(|d| json!({"key": d.key})).collect();
-        let original = list.clone();
+        let key = "demo:keyboard";
+        let dock_only = "demo:mouse";
+        m.settings.edit(key).display_location = DisplayLocation::Both;
+        m.settings.edit(dock_only).display_location = DisplayLocation::Taskbar;
+        m.settings.card_layouts = json!({"version":1, "byDevice":{
+            "demo:mouse":{"tray":{"height":157, "items":[]}}
+        }})
+        .to_string();
+        let state = TrayState::from_monitor(&m);
+        let list_height = 3 * DEFAULT_ROW;
+        assert_eq!(state.list_height, list_height);
+        BADGES.set(state.badges.clone());
         ICONS.set(slots(&m, None));
-        let key = &m.devices[2].key;
         let id = format!("{ID}:{key}");
-        assert_eq!(
-            focus(&id),
-            Some(list.len().min(PAGE_ROWS) as i32 * DEFAULT_ROW)
-        );
-        assert_eq!(focus(&id), None);
-        assert_eq!(device_key(&id).as_ref(), Some(key));
-        prioritize_hover(&mut list);
-        assert_eq!(list[0], original[2]);
-        assert_eq!(list[1..3], original[0..2]);
-        assert_eq!(list[3..], original[3..]);
-        m.settings.tray_mode = "single".into();
-        m.settings.edit(key).display_location = DisplayLocation::Tray;
-        ICONS.set(slots(&m, None));
+        clear_focus();
         assert_eq!(device_key(ID), None);
-        assert_eq!(device_key(&id).as_ref(), Some(key));
-        assert!(focus(ID).is_some());
-        list = original.clone();
-        prioritize_hover(&mut list);
-        assert_eq!(list, original);
-        assert!(focus(&id).is_some());
-        prioritize_hover(&mut list);
-        assert_eq!(list[0], original[2]);
+        assert_eq!(focus(Source::Tray(ID)), Some((list_height, true)));
+        assert_eq!(hover_target(), None);
+        assert_eq!(device_key(&id).as_deref(), Some(key));
+        assert_eq!(focus(Source::Tray(&id)), Some((170, true)));
+        assert_eq!(focus(Source::Tray(&id)), Some((170, false)));
+        assert_eq!(hover_target().as_deref(), Some(key));
+        assert_eq!(focus(Source::Taskbar(key)), Some((170, true)));
+        assert!(over_badge(Some(key)));
+        assert_eq!(
+            focus(Source::Taskbar(dock_only)),
+            Some((165 + DETAIL_HEIGHT, true))
+        );
+        assert!(!over_badge(Some(key)));
+        assert_eq!(hover_target().as_deref(), Some(dock_only));
+        assert_eq!(state.preview_height(true), (273, false));
+        assert_eq!(state.preview_height(false), (list_height, false));
+        assert_eq!(hover_target(), None);
+        focus(Source::Taskbar(dock_only));
+        m.settings.pinned = true;
+        assert_eq!(
+            TrayState::from_monitor(&m).preview_height(true),
+            (list_height, false)
+        );
+        assert_eq!(hover_target(), None);
+        m.settings.pinned = false;
+        focus(Source::Tray(&id));
         m.settings.edit(key).display_location = DisplayLocation::Default;
         let grouped = TrayState::from_monitor(&m);
-        assert_eq!(grouped.list_height(), grouped.list_height);
-        list = original.clone();
-        prioritize_hover(&mut list);
-        assert_eq!(list, original);
+        assert_eq!(grouped.preview_height(true), (list_height, true));
+        assert_eq!(hover_target(), None);
+        assert_eq!(focus(Source::Taskbar("unknown")), None);
         ICONS.take();
+        BADGES.take();
     }
 
     #[test]
@@ -791,13 +905,19 @@ mod tests {
         m.settings.tray_mode = "device".into();
         let state = TrayState::from_monitor(&m);
         assert_eq!(state.slots.len(), 4);
-        assert!(state.slots.iter().all(|s| s.hover_height == 109 + 3 * 78));
+        assert_eq!(state.list_height, 109 + 3 * 78);
+        assert_eq!(state.slots[0].hover_height, 109 + DETAIL_HEIGHT);
+        assert!(
+            state.slots[1..]
+                .iter()
+                .all(|s| s.hover_height == 78 + DETAIL_HEIGHT)
+        );
         m.devices.clear();
         assert_eq!(TrayState::from_monitor(&m).list_height, DEFAULT_ROW);
     }
 
     #[test]
-    fn hovering_an_off_page_device_displaces_only_the_seventh_visible_row() {
+    fn off_page_details_show_only_the_selected_card_but_group_and_pin_keep_seven_rows() {
         let mut m = Monitor::default();
         m.devices = (0..=9)
             .map(|i| Device {
@@ -818,38 +938,52 @@ mod tests {
         .to_string();
         let head = 5 * DEFAULT_ROW + 56;
         let state = TrayState::from_monitor(&m);
-        for key in [None, Some("row0"), Some("row7"), Some("removed")] {
-            assert_eq!(state.height_for(key), head + 108);
-        }
-        assert_eq!(state.height_for(Some("row8")), head + 228);
-        assert_eq!(state.height_for(Some("row9")), head + 62);
+        assert_eq!(state.list_height, head + 108);
+        assert_eq!(state.height_for(&Target::Tray("row0".into())), None);
+        assert_eq!(
+            state.height_for(&Target::Tray("row8".into())),
+            Some(228 + DETAIL_HEIGHT)
+        );
+        assert_eq!(
+            state.height_for(&Target::Tray("row9".into())),
+            Some(62 + DETAIL_HEIGHT)
+        );
         // Rebinding the primary icon must not change the snapshot order.
         let assigned: BTreeMap<_, _> = state.assign(Some("row8")).collect();
-        assert_eq!(assigned[ID].hover_height, head + 228);
-        assert_eq!(assigned[&format!("{ID}:row1")].hover_height, head + 108);
-        m.settings.pinned = true;
+        assert_eq!(assigned[ID].hover_height, 228 + DETAIL_HEIGHT);
         assert_eq!(
-            TrayState::from_monitor(&m).height_for(Some("row8")),
-            head + 108
+            assigned[&format!("{ID}:row1")].hover_height,
+            62 + DETAIL_HEIGHT
         );
+        m.settings.pinned = true;
+        assert_eq!(TrayState::from_monitor(&m).list_height, head + 108);
         m.settings.pinned = false;
         m.settings.edit("row7").display_location = DisplayLocation::Taskbar;
         let filtered = TrayState::from_monitor(&m);
         assert_eq!(filtered.list_height, head + 228);
-        assert_eq!(filtered.height_for(Some("row7")), head + 228);
-        assert_eq!(filtered.height_for(Some("row9")), head + 62);
+        assert_eq!(filtered.height_for(&Target::Tray("row7".into())), None);
+        assert_eq!(
+            filtered.height_for(&Target::Taskbar("row7".into())),
+            Some(108 + DETAIL_HEIGHT)
+        );
         m.settings.edit("row7").display_location = DisplayLocation::Both;
         m.settings.tray_mode = "single".into();
         assert_eq!(
-            TrayState::from_monitor(&m).height_for(Some("row8")),
-            head + 108
+            TrayState::from_monitor(&m).height_for(&Target::Group),
+            Some(head + 108)
         );
         m.settings.edit("row8").tray_style = Some("glyph".into());
         let mixed = slots(&m, Some("row8"));
         assert_eq!(mixed.len(), 3);
         assert_eq!(mixed[ID].key, None);
         assert_eq!(mixed[ID].hover_height, head + 108);
-        assert_eq!(mixed[&format!("{ID}:row7")].hover_height, head + 108);
-        assert_eq!(mixed[&format!("{ID}:row8")].hover_height, head + 228);
+        assert_eq!(
+            mixed[&format!("{ID}:row7")].hover_height,
+            108 + DETAIL_HEIGHT
+        );
+        assert_eq!(
+            mixed[&format!("{ID}:row8")].hover_height,
+            228 + DETAIL_HEIGHT
+        );
     }
 }

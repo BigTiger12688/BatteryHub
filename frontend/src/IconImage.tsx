@@ -78,8 +78,9 @@ export function CustomIcon({ image, size }: { image: string; size: number }) {
     style={{ width: size, height: size }} aria-hidden />
 }
 
-export function ImageImport({ image, change, disabled }: {
+export function ImageImport({ image, change, disabled, layer }: {
   image?: string | null
+  layer?: boolean
   change: (value: string | null) => void
   disabled?: boolean
 }) {
@@ -157,6 +158,6 @@ export function ImageImport({ image, change, disabled }: {
         }}>{t("确认导入")}</Button>
       </div>
     </div>}
-    {image && !bitmap && <p className="display-caption">{t("低电时显示警示圆点，离线时变淡。选择内置样式、图案或颜色会移除此图片。")}</p>}
+    {image && !bitmap && !layer && <p className="display-caption">{t("低电时显示警示圆点，离线时变淡。选择内置样式、图案或颜色会移除此图片。")}</p>}
   </div>
 }

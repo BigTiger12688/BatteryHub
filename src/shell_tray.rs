@@ -2,12 +2,16 @@
 //! The first icon remains registered for the lifetime of the process so
 //! system notifications work even while the device list is empty.
 mod artwork;
+pub(crate) mod canvas;
+mod composition;
 pub(crate) mod dock;
 mod icons;
+mod overflow;
 mod slots;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
-pub(super) use slots::{TrayState, prioritize_hover};
+pub(crate) use icons::symbol as device_symbol;
+pub(super) use slots::{TrayState, hover_target};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
@@ -23,6 +27,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
         Shell::{
             NIF_INFO, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY, NOTIFYICONDATAW,
             NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
@@ -462,6 +467,7 @@ fn start_timer(hwnd: HWND) -> bool {
 }
 
 fn hide(hwnd: HWND) {
+    slots::clear_focus();
     stop_timer(hwnd);
     // SAFETY: only the hover window is hidden.
     unsafe {
@@ -524,6 +530,8 @@ unsafe extern "system" fn check_pointer(hwnd: HWND, _msg: u32, timer: usize, _ti
             stop_timer(hwnd);
             if show {
                 present(hwnd, panel, false);
+            } else {
+                slots::clear_focus();
             }
         }
         return;
@@ -585,6 +593,7 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     let Some((work, dpi)) = display(old.unwrap_or(anchor).center()) else {
         return;
     };
+    let anchor = overflow::placement_anchor(anchor);
     let r = placement(anchor, work, dpi, panel.list_height, old);
     // SWP_NOACTIVATE is important for a preview: focus stays with the user's
     // current application, but the preview remains scrollable and clickable.
@@ -622,7 +631,11 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
         }
         HIDDEN_AT.set(None);
         if let Some(window) = PREVIEW_WINDOW.with_borrow(Clone::clone) {
-            let _ = window.emit_to("hover", "changed", ());
+            let _ = window.emit_to(
+                "hover",
+                "hover-target",
+                if panel.pinned { None } else { hover_target() },
+            );
         }
         if panel.pinned {
             stop_timer(hwnd);
@@ -686,6 +699,9 @@ fn create_hover(app: &AppHandle) {
     let mut panel = PANEL.get();
     let show = panel.preview_due(cursor(), Instant::now()) || panel.pinned;
     PANEL.set(panel);
+    if !show && panel.popup == Popup::Ready {
+        slots::clear_focus();
+    }
     match result {
         Ok(window) => {
             watch_scale(&window);
@@ -695,7 +711,12 @@ fn create_hover(app: &AppHandle) {
                 present(hwnd, panel, false);
             }
         }
-        Err(e) => batteryhub::trace(&format!("window hover creation failed: {e}")),
+        Err(e) => {
+            if panel.popup == Popup::Ready {
+                slots::clear_focus();
+            }
+            batteryhub::trace(&format!("window hover creation failed: {e}"))
+        }
     }
 }
 
@@ -712,10 +733,12 @@ fn cold_preview(app: AppHandle, pending: Popup) {
             }
             if !panel.anchor.is_some_and(|r| panel.may_preview(r, cursor())) {
                 panel.cancel_preview();
+                slots::clear_focus();
                 PANEL.set(panel);
             } else if let Some(hwnd) = hover(&handle) {
                 if !start_timer(hwnd) {
                     panel.cancel_preview();
+                    slots::clear_focus();
                     PANEL.set(panel);
                 }
             } else {
@@ -747,6 +770,7 @@ fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOn
         && (matches!(panel.popup, Popup::Closing { preserve_pin: true })
             || window.is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) } != 0));
     panel.popup = Popup::Menu;
+    slots::clear_focus();
     panel.anchor = Some(anchor);
     panel.left = None;
     PANEL.set(panel);
@@ -781,6 +805,127 @@ fn track_menu(lookup: impl Fn() -> Option<HWND>, anchor: Bounds, show: impl FnOn
     }
 }
 
+// Both native sources use the same dwell, monitor choice and leave timer.
+// Only the UI thread may touch PANEL or create a preview window.
+fn preview_at(app: &AppHandle, rect: Bounds, source: slots::Source<'_>) {
+    let mut panel = PANEL.get();
+    let point = cursor();
+    // A badge can be dragged across another monitor's notification area.
+    // Never start a second preview while either mouse button is down.
+    // SAFETY: these calls read the current button states only.
+    if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0 }
+    {
+        return;
+    }
+    if panel.popup == Popup::UntilLeave
+        && point.is_some_and(|p| panel.anchor.is_none_or(|old| !old.contains(p)))
+    {
+        panel.popup = Popup::Ready;
+    }
+    if !panel.may_preview(rect, point) {
+        return;
+    }
+    let Some((height, switched)) = slots::focus(source) else {
+        return;
+    };
+    let changed = switched || panel.anchor != Some(rect) || panel.list_height != height;
+    panel.list_height = height;
+    if switched {
+        panel.cancel_preview();
+    }
+    let window = hover(app);
+    if let Some(hwnd) = window
+        && unsafe { IsWindowVisible(hwnd) } != 0
+    {
+        panel.anchor = Some(rect);
+        panel.left = None;
+        PANEL.set(panel);
+        if changed {
+            present(hwnd, panel, false);
+        }
+    } else if panel.begin_preview(rect, Instant::now()) {
+        PANEL.set(panel);
+        if let Some(hwnd) = window {
+            if !start_timer(hwnd) {
+                panel.cancel_preview();
+                slots::clear_focus();
+                PANEL.set(panel);
+            }
+        } else {
+            cold_preview(app.clone(), panel.popup);
+        }
+    }
+}
+
+fn leave_preview(app: &AppHandle) {
+    let mut panel = PANEL.get();
+    let left_after_menu = panel.popup == Popup::UntilLeave
+        && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
+    if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
+        // A visible preview has its own leave timer, allowing the pointer
+        // to cross the gap between the badge and its contents.
+        return;
+    }
+    slots::clear_focus();
+    panel.popup = Popup::Ready;
+    PANEL.set(panel);
+    if let Some(hwnd) = hover(app) {
+        stop_timer(hwnd)
+    }
+}
+
+pub(super) enum BadgeHover {
+    Enter {
+        key: String,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    },
+    Leave(String),
+    Press,
+}
+
+pub(super) fn on_badge(app: &AppHandle, event: BadgeHover) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || match event {
+        BadgeHover::Enter {
+            key,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let rect = Bounds {
+                left: x,
+                top: y,
+                right: x + width,
+                bottom: y + height,
+            };
+            preview_at(&handle, rect, slots::Source::Taskbar(&key));
+        }
+        BadgeHover::Leave(key) => {
+            if slots::over_badge(Some(&key)) {
+                leave_preview(&handle);
+            }
+        }
+        BadgeHover::Press => {
+            let mut panel = PANEL.get();
+            if panel.pinned || !matches!(panel.popup, Popup::Ready | Popup::Pending { .. }) {
+                return;
+            }
+            panel.cancel_preview();
+            panel.left = None;
+            panel.anchor = None;
+            PANEL.set(panel);
+            slots::clear_focus();
+            if let Some(hwnd) = hover(&handle) {
+                hide(hwnd);
+            }
+        }
+    });
+}
+
 fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
     let app = tray.app_handle();
     let mut panel = PANEL.get();
@@ -789,57 +934,17 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
     }
     match event {
         TrayIconEvent::Enter { rect, .. } | TrayIconEvent::Move { rect, .. } => {
-            let rect = Bounds::tray(rect);
-            if !panel.may_preview(rect, cursor()) {
-                return;
-            }
-            let focus_height = slots::focus(tray.id().as_ref());
-            if let Some(height) = focus_height {
-                // Also update an already pending visit. Creating the window
-                // or waiting for the dwell timer must use the current order.
-                panel.list_height = height;
-                PANEL.set(panel);
-            }
-            let Some(hwnd) = hover(app) else {
-                if panel.begin_preview(rect, Instant::now()) {
-                    PANEL.set(panel);
-                    cold_preview(app.clone(), panel.popup);
-                }
-                return;
-            };
-            if unsafe { IsWindowVisible(hwnd) } == 0 {
-                if panel.begin_preview(rect, Instant::now()) {
-                    PANEL.set(panel);
-                    if !start_timer(hwnd) {
-                        panel.cancel_preview();
-                        PANEL.set(panel);
-                    }
-                }
-                return;
-            }
-            let changed = Some(rect) != panel.anchor;
-            panel.anchor = Some(rect);
-            panel.left = None;
-            PANEL.set(panel);
-            if changed || focus_height.is_some() {
-                present(hwnd, panel, false);
-            }
+            preview_at(
+                app,
+                Bounds::tray(rect),
+                slots::Source::Tray(tray.id().as_ref()),
+            );
         }
         TrayIconEvent::Leave { rect, .. } => {
             // Windows detects Leave using a separate timer on each icon.
             // A late Leave from A must not cancel B's pending preview.
-            if panel.anchor != Some(Bounds::tray(rect)) {
-                return;
-            }
-            let left_after_menu = panel.popup == Popup::UntilLeave
-                && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
-            if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
-                return;
-            }
-            panel.popup = Popup::Ready;
-            PANEL.set(panel);
-            if let Some(hwnd) = hover(app) {
-                stop_timer(hwnd)
+            if panel.anchor == Some(Bounds::tray(rect)) && !slots::over_badge(None) {
+                leave_preview(app);
             }
         }
         TrayIconEvent::Click {
@@ -857,6 +962,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             ..
         } => {
             if !panel.pinned && !matches!(panel.popup, Popup::Closing { .. }) {
+                slots::clear_focus();
                 panel.anchor = Some(Bounds::tray(rect));
                 panel.popup = Popup::UntilLeave;
                 panel.left = None;
@@ -1032,7 +1138,9 @@ pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool,
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        panel.list_height = state.list_height();
+        let (height, lost_target) = state.preview_height(show_hover && !pinned);
+        overflow::sync(app, show_hover && !pinned);
+        panel.list_height = height;
         panel.pin_preference = state.pin_preference;
         if !panel.pin_preference {
             panel.suspended_pin = None;
@@ -1040,7 +1148,7 @@ pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool,
         state.sync(app);
         panel.enabled = show_hover;
         panel.pinned = pinned;
-        let cancelled = (!show_hover || pinned) && panel.cancel_preview();
+        let cancelled = (!show_hover || pinned || lost_target) && panel.cancel_preview();
         if previous.pinned != pinned {
             panel.left = None;
         }
@@ -1073,6 +1181,10 @@ pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool,
             panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
         }
         PANEL.set(panel);
+        if lost_target && visible {
+            hide(hwnd);
+            return;
+        }
         match visibility(previous, panel, visible) {
             Visibility::Hide => hide(hwnd),
             Visibility::Show => present(hwnd, panel, visible && pinned),
@@ -1449,6 +1561,7 @@ mod tests {
 
     #[test]
     fn cold_menu_runs_without_creating_a_preview_or_needing_a_timer() {
+        let _guard = slots::TARGET_TEST.lock().unwrap();
         let old = PANEL.get();
         let anchor = bounds(10, 10, 34, 34);
         PANEL.set(Panel {

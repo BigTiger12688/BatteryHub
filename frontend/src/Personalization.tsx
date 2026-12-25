@@ -118,7 +118,8 @@ export function TraySettings({ snap, change, inspect, focusDevice }: Props & {
   return <>
     <Card className="personal-panel display-panel">
       <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
-      <p className="display-caption">{t("此处设置立即生效。托盘与任务栏的外观可分别调整。")}</p>
+      <p className="display-caption">{t("展开独立图标设计，分别拖动排版托盘和任务栏图标。保存后立即生效。")}</p>
+      <p className="display-caption">{t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。")}</p>
       {visible.length ? <div className="device-placements">
         {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect}
           focused={d.key === focusDevice?.key ? focusDevice : undefined} />)}

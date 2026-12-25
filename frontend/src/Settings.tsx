@@ -319,7 +319,7 @@ function General({
       <Section title={t("系统托盘")} icon={SlidersHorizontal}>
         <Toggle
           title={t("悬停显示电量")}
-          hint={t("将鼠标移到托盘图标上，查看各设备的电量。")}
+          hint={t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。")}
           value={s.hover}
           set={(hover) => change({ hover })}
         />

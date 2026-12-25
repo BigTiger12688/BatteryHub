@@ -5,6 +5,8 @@ use super::{
     history::History,
 };
 use chrono::Utc;
+mod icon_layout;
+pub use icon_layout::{IconLayer, IconLayout, valid_icon_image};
 mod initial;
 #[cfg(test)]
 mod lifecycle;
@@ -72,10 +74,14 @@ pub struct Preference {
     /// Hex-encoded 64x64 RGBA pixels only. Never persist an original file
     /// path, decoder metadata or a remote URL in the settings.
     pub tray_image: Option<std::sync::Arc<str>>,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub tray_layout: Option<std::sync::Arc<IconLayout>>,
     pub dock_style: Option<String>,
     pub dock_color: Option<String>,
     pub dock_icon: Option<crate::DeviceIcon>,
     pub dock_image: Option<std::sync::Arc<str>>,
+    #[serde(deserialize_with = "icon_layout::dock")]
+    pub dock_layout: Option<std::sync::Arc<IconLayout>>,
     pub dock_size: Option<String>,
     pub dock_label: Option<String>,
     pub dock_position: Option<DockPosition>,
@@ -101,20 +107,15 @@ impl Preference {
                 "classic" | "battery" | "ring" | "number" | "device" | "glyph"
             )
         };
-        let color = |s: &str| {
-            s.strip_prefix('#').is_some_and(|digits| {
-                digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+        use icon_layout::color;
+        self.tray_image.as_deref().is_none_or(valid_icon_image)
+            && self.dock_image.as_deref().is_none_or(valid_icon_image)
+            && self.tray_layout.as_ref().is_none_or(|layout| {
+                layout.valid(false) && (!layout.needs_image() || self.tray_image.is_some())
             })
-        };
-        let image = |s: &str| {
-            s.len() == 64 * 64 * 8
-                && s.bytes().all(|b| b.is_ascii_hexdigit())
-                && s.as_bytes()
-                    .chunks_exact(8)
-                    .any(|pixel| &pixel[6..] != b"00")
-        };
-        self.tray_image.as_deref().is_none_or(image)
-            && self.dock_image.as_deref().is_none_or(image)
+            && self.dock_layout.as_ref().is_none_or(|layout| {
+                layout.valid(true) && (!layout.needs_image() || self.dock_image.is_some())
+            })
             && self.tray_style.as_deref().is_none_or(style)
             && self.dock_style.as_deref().is_none_or(style)
             && self.tray_color.as_deref().is_none_or(color)
@@ -265,6 +266,7 @@ impl Settings {
                     && p.tray_color.is_none()
                     && p.tray_icon.is_none()
                     && p.tray_image.is_none()
+                    && p.tray_layout.is_none()
             })
     }
 

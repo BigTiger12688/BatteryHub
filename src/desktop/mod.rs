@@ -404,12 +404,24 @@ fn snapshot(
             || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
             || layout_runtime(&m.settings.card_layouts, page.as_deref()));
     let locations = bar.status();
-    let mut devices: Vec<_> = m
+    // Resolve the target once. A taskbar-only device has no tray slot and
+    // must be matched by identity before the aggregate tray filter is used.
+    let hover_key = if page.as_deref() == Some("hover") && !m.settings.pinned {
+        crate::shell_tray::hover_target()
+    } else {
+        None
+    };
+    let devices: Vec<_> = m
         .devices
         .iter()
         .filter(|d| batteryhub::hid::custom::native::visible(d))
         .filter(|d| match page.as_deref() {
-            Some("hover") => m.settings.visible(d) && m.settings.in_tray(d),
+            Some("hover") => {
+                m.settings.visible(d)
+                    && hover_key
+                        .as_ref()
+                        .map_or_else(|| m.settings.in_tray(d), |key| key == &d.key)
+            }
             _ => true,
         })
         .map(|d| {
@@ -459,11 +471,9 @@ fn snapshot(
             row
         })
         .collect();
-    if page.as_deref() == Some("hover") && !m.settings.pinned {
-        crate::shell_tray::prioritize_hover(&mut devices);
-    }
     json!({
         "devices": devices,
+        "hoverKey": hover_key,
         "minimum": m.minimum(),
         "updates": state.checks.lock().unwrap_or_else(|e|e.into_inner()).view(),
         "settings": m.settings,
@@ -541,6 +551,60 @@ fn preview_meters(
         kind.as_deref(),
         light.unwrap_or(true),
     ))
+}
+
+#[derive(serde::Deserialize)]
+struct IconSample {
+    key: String,
+    kind: String,
+    name: String,
+    dock: bool,
+    percent: u8,
+    layout: std::sync::Arc<batteryhub::monitor::IconLayout>,
+    image: Option<std::sync::Arc<str>>,
+    width: u32,
+    height: u32,
+}
+
+// Return raw bytes to WebView2. Never write a draft to the monitor, read the
+// hardware, or hold the monitor lock while rasterizing the editing surface.
+#[tauri::command]
+async fn preview_icon_layout(
+    state: State<'_, Runtime>,
+    sample: IconSample,
+) -> Result<tauri::ipc::Response, String> {
+    if sample.percent > 100
+        || !(1..=1024).contains(&sample.width)
+        || !(1..=512).contains(&sample.height)
+        || !sample.layout.valid_draft(sample.dock)
+        || sample
+            .image
+            .as_deref()
+            .is_some_and(|s| !batteryhub::monitor::valid_icon_image(s))
+    {
+        return Err("无效的设备设置".into());
+    }
+    let levels = state.guard().settings.display_levels(&sample.key);
+    let composition = crate::shell_tray::canvas::Composition {
+        layout: sample.layout,
+        image: sample.image,
+        icon: crate::shell_tray::device_symbol(&sample.kind),
+        name: sample
+            .name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(96)
+            .collect(),
+        reading: format!("{}%", sample.percent),
+        pct: Some(sample.percent),
+        severity: batteryhub::alerts::Severity::at(i32::from(sample.percent), levels),
+    };
+    let pixels = tauri::async_runtime::spawn_blocking(move || {
+        composition.render(sample.width, sample.height)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(pixels))
 }
 
 fn layout_runtime(layouts: &str, page: Option<&str>) -> bool {
@@ -667,7 +731,10 @@ fn device(
     }
     let mut p: batteryhub::monitor::Preference =
         serde_json::from_value(obj).map_err(|e| e.to_string())?;
-    if !p.valid_appearance() {
+    if !p.valid_appearance()
+        || (!patch["tray_layout"].is_null() && p.tray_layout.is_none())
+        || (!patch["dock_layout"].is_null() && p.dock_layout.is_none())
+    {
         return Err("无效的设备设置".into());
     }
     p.remember_levels(&m.settings.pref(&key));
@@ -1140,6 +1207,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
+        preview_icon_layout,
         desk_bar::taskbars,
         window_lifecycle::window_ready,
         window_lifecycle::window_release,

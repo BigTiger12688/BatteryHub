@@ -76,6 +76,34 @@ def drag(pid, badge, host):
         window["user"].SetCursorPos(*previous)
 
 
+def check_popup(pid, expected, other):
+    """Hover a taskbar-only device and check the UIA tree of our popup."""
+    _, (x, y, r, b), handle = badges(pid)[expected]
+    point = ((x + r) // 2, (y + b) // 2)
+    if owner(handle) != pid or gui.WindowFromPoint(point) != handle:
+        raise RuntimeError("The test device is obscured")
+    mouse.move(coords=point)
+
+    def matching_popup():
+        candidates = []
+        def inspect(h, _):
+            if (owner(h) == pid and gui.IsWindowVisible(h)
+                    and gui.GetWindowText(h) in ("BatteryHub · 电量", "BatteryHub · Battery")):
+                candidates.append(h)
+        gui.EnumWindows(inspect, 0)
+        for h in candidates:
+            view = Desktop(backend="uia").window(handle=h)
+            texts = [e.window_text() for e in view.descendants()]
+            if (any(expected in s for s in texts)
+                    and any(s in ("查看设备详情", "View device details") for s in texts)):
+                assert not any(other in s for s in texts), texts
+                return h
+        return None
+
+    popup = wait(matching_popup, "single-device popup for " + expected)
+    print("Single device", expected, gui.GetWindowRect(popup))
+
+
 def check(pid, move):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
@@ -121,6 +149,12 @@ def check(pid, move):
         after = badges(pid)
         assert after[pointer] == original[pointer]
         print("Independent placement", after)
+        previous = gui.GetCursorPos()
+        try:
+            check_popup(pid, pointer, keyboard)
+            check_popup(pid, keyboard, pointer)
+        finally:
+            window["user"].SetCursorPos(*previous)
     invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
     wait(lambda: set(badges(pid)) == {pointer}, "taskbar to tray")
     invoke(taskbar, index=names.index(keyboard))

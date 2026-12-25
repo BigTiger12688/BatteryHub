@@ -81,6 +81,17 @@ impl Target<'_> {
         let screen = self.screen;
         let s = screen.area;
         let gap = (screen.dpi as i32 / 48).max(2);
+        // A wide canvas can exceed a vertical taskbar or even a narrow HiDPI
+        // desktop. Fit both axes before applying the grab point or saved anchor.
+        let size = |max_width: i32, max_height: i32| {
+            let (w, h) = item.badge.size(screen.dpi, max_height.max(1) as u32);
+            let width = max_width.max(1);
+            if w <= width {
+                (w, h)
+            } else {
+                (width, ((h * width + w / 2) / w).max(1))
+            }
+        };
         let goal = |w, h| match drag {
             Some((pt, fx, fy)) => (
                 pt.x - (fx * w as f64).round() as i32,
@@ -96,12 +107,7 @@ impl Target<'_> {
         {
             let bar = host.area;
             let horizontal = bar.w >= bar.h;
-            let mut height = if horizontal { bar.h - gap } else { bar.h };
-            let (mut w, mut h) = item.badge.size(screen.dpi, height.max(1) as u32);
-            if !horizontal && w > bar.w {
-                height = (bar.w * h / w).max(1);
-                (w, h) = item.badge.size(screen.dpi, height as u32);
-            }
+            let (w, h) = size(bar.w, if horizontal { bar.h - gap } else { bar.h });
             let (x, y) = goal(w, h);
             let axis = |r: Bounds| {
                 if horizontal {
@@ -153,9 +159,9 @@ impl Target<'_> {
         }
         // A display may have no taskbar, or Explorer can be rebuilding it.
         // Keep the user's dock preference so we will retry on the next refresh.
-        let (w, h) = item.badge.size(screen.dpi, s.h as u32);
-        let (x, y) = goal(w, h);
         let area = if floating { s } else { screen.work };
+        let (w, h) = size(area.w, area.h);
+        let (x, y) = goal(w, h);
         let x = x.clamp(area.x, area.x + (area.w - w).max(0));
         let y = y.clamp(area.y, area.y + (area.h - h).max(0));
         let mut rect = Bounds { x, y, w, h };
@@ -320,6 +326,69 @@ mod tests {
         assert_eq!(pos.parent, 8);
         assert!(pos.rect.x >= 0 && pos.rect.x + pos.rect.w <= area.w);
         assert_eq!(t.place(&item, Some(&pos.saved), None, false), pos);
+    }
+
+    #[test]
+    fn wide_custom_layout_fits_a_narrow_high_dpi_monitor_and_its_side_taskbar() {
+        let mut item = example();
+        let mut settings = batteryhub::monitor::Settings::default();
+        settings.edit(&item.key).dock_layout =
+            Some(crate::shell_tray::dock::example_layout(320, 48, "shape"));
+        item.badge = Badge::new(&batteryhub::demo()[0], &settings);
+        let screen = Screen {
+            id: "portrait".into(),
+            primary: false,
+            dpi: 384,
+            area: Bounds {
+                x: -960,
+                y: -1440,
+                w: 960,
+                h: 1440,
+            },
+            work: Bounds {
+                x: -800,
+                y: -1440,
+                w: 800,
+                h: 1440,
+            },
+            host: Some(Host {
+                hwnd: 11,
+                area: Bounds {
+                    x: -960,
+                    y: -1440,
+                    w: 160,
+                    h: 1440,
+                },
+                controls: vec![],
+            }),
+        };
+        let target = Target {
+            screen: &screen,
+            buttons: &[],
+            taken: &[],
+        };
+        let docked = target.place(&item, None, None, false);
+        assert_eq!(docked.parent, 11);
+        assert_eq!(
+            (docked.rect.x, docked.rect.w, docked.rect.h),
+            (-960, 160, 24)
+        );
+        let desktop = target.place(&item, None, None, true);
+        assert_eq!(
+            (desktop.rect.x, desktop.rect.w, desktop.rect.h),
+            (-960, 960, 144)
+        );
+        assert_eq!(
+            desktop,
+            target.place(&item, Some(&desktop.saved), None, true)
+        );
+        let busy = Target {
+            buttons: &[(11, screen.host.as_ref().unwrap().area)],
+            ..target
+        }
+        .place(&item, None, None, false);
+        assert_eq!(busy.parent, 0);
+        assert_eq!((busy.rect.x, busy.rect.w, busy.rect.h), (-800, 800, 120));
     }
 
     #[test]
