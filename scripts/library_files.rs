@@ -42,23 +42,36 @@ pub fn paths(root: &Path) -> io::Result<Vec<String>> {
     }
     Ok(paths)
 }
-pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
-    let read = |name: &String| -> io::Result<String> {
-        let path = root.join(name);
-        let meta = path.symlink_metadata()?;
-        if !meta.is_file() || meta.len() > 128 * 1024 {
-            return Err(io::ErrorKind::InvalidData.into());
+// Signed downloads store trimmed JSON. Bundled files may have CRLF and
+// indentation. Hash the exact same canonical bytes in both layouts.
+pub fn read_part(path: &Path) -> io::Result<String> {
+    use io::Read;
+    const LIMIT: u64 = 128 * 1024;
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut data = String::with_capacity(meta.len() as usize);
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_string(&mut data)?;
+    if data.len() > LIMIT as usize {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut normalized = String::with_capacity(data.len());
+    for line in data.trim().lines() {
+        if !normalized.is_empty() {
+            normalized.push('\n');
         }
-        // JSON strings cannot contain literal newlines. Drop indentation for
-        // the signed payload, without changing string contents or key order.
-        Ok(fs::read_to_string(path)?
-            .lines()
-            .map(str::trim)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim()
-            .to_owned())
-    };
+        normalized.push_str(line.trim());
+    }
+    Ok(normalized)
+}
+pub fn assemble(root: &Path, paths: &[String]) -> io::Result<Vec<u8>> {
+    if paths.is_empty() || paths.len() > 2049 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let read = |name: &String| read_part(&root.join(name));
     let chunk = paths.len().div_ceil(6).max(1);
     let docs = std::thread::scope(|scope| {
         let mut jobs = vec![];

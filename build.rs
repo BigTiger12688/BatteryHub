@@ -29,6 +29,11 @@ fn prepare_library() -> std::io::Result<()> {
     );
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("library.index"), paths.join("\n"))?;
+    let hashes = paths
+        .iter()
+        .map(|name| files::read_part(&root.join(name)).map(|part| files::digest(part.as_bytes())))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    fs::write(out.join("library.hashes"), hashes.join("\n"))?;
     let stage = files::cargo_profile(&out)
         .expect("Cargo build directory")
         .join("device-library");

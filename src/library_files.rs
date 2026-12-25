@@ -8,6 +8,14 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 const INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "/library.index"));
+const HASHES: &str = include_str!(concat!(env!("OUT_DIR"), "/library.hashes"));
+fn verified_part(dir: &Path, name: &str, hash: &str) -> io::Result<String> {
+    let data = files::read_part(&dir.join(name))?;
+    if files::digest(data.as_bytes()) != hash {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(data)
+}
 const HASH: &str = env!("BATTERYHUB_CATALOG_HASH");
 static BUNDLED: OnceLock<Vec<u8>> = OnceLock::new();
 
@@ -35,6 +43,11 @@ fn root() -> io::Result<PathBuf> {
 }
 fn load(dir: &Path) -> io::Result<Vec<u8>> {
     let paths = INDEX.lines().map(str::to_owned).collect::<Vec<_>>();
+    verified_part(
+        dir,
+        paths.first().ok_or(io::ErrorKind::InvalidData)?,
+        HASHES.lines().next().ok_or(io::ErrorKind::InvalidData)?,
+    )?;
     let bytes = files::assemble(dir, &paths)?;
     if files::digest(&bytes) != HASH {
         return Err(io::ErrorKind::InvalidData.into());
@@ -229,4 +242,30 @@ fn published_upgrade_and_restart() {
         );
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn independent_parts_match_signed_bytes_and_reject_changes() {
+    let root = root().unwrap();
+    assert_eq!(INDEX.lines().count(), HASHES.lines().count());
+    for (name, hash) in INDEX.lines().zip(HASHES.lines()) {
+        verified_part(&root, name, hash).unwrap();
+    }
+    let temp = std::env::temp_dir().join(format!("batteryhub-part-{}", getrandom::u64().unwrap()));
+    std::fs::create_dir(&temp).unwrap();
+    let file = temp.join("sample");
+    let hash = files::digest(b"{\n\"key\": \"a  b\"\n}");
+    for text in [
+        "{\r\n  \"key\": \"a  b\"\r\n}\r\n",
+        "{\n\"key\": \"a  b\"\n}",
+    ] {
+        std::fs::write(&file, text).unwrap();
+        verified_part(&temp, "sample", &hash).unwrap();
+    }
+    std::fs::write(&file, b"{}").unwrap();
+    assert!(verified_part(&temp, "sample", &hash).is_err());
+    std::fs::write(&file, vec![b' '; 128 * 1024 + 1]).unwrap();
+    assert!(files::read_part(&file).is_err());
+    assert!(files::assemble(&temp, &[]).is_err());
+    std::fs::remove_dir_all(temp).unwrap();
 }
