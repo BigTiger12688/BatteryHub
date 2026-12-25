@@ -1222,6 +1222,7 @@ impl Monitor {
             return false;
         }
         self.sort();
+        self.reading_revision = self.reading_revision.wrapping_add(1);
         self.catalog_dirty = true;
         self.persist(false);
         true
@@ -1251,6 +1252,10 @@ impl Monitor {
         if !self.clear_expired_holds(now) {
             return false;
         }
+        // Expiry changes both ordering and eligibility even without a poll.
+        self.sort();
+        self.reading_revision = self.reading_revision.wrapping_add(1);
+        self.catalog_dirty = true;
         self.persist(false);
         true
     }

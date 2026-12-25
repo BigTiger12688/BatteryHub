@@ -873,3 +873,32 @@ fn first_zero_on_unstamped_profiles_requires_a_distinct_read() {
         }
     }
 }
+
+#[test]
+fn timer_expiry_reorders_sleepers_without_an_extra_read() {
+    for rollback in [false, true] {
+        let mut m = Monitor::default();
+        let [a, b, _] = KEYS;
+        m.accept(vec![row(a, 0, START, 32), row(b, 0, START, 81)], START);
+        for dt in [1, 5] {
+            let mut sleeper = row(a, 0, START + dt, -1);
+            sleeper.asleep = true;
+            sleeper.reception = None;
+            m.accept(vec![sleeper, replay(b)], START + dt);
+        }
+        assert!(m.devices[0].holding());
+        assert_eq!(m.minimum(), Some(32));
+        let rev = m.reading_revision();
+        let at = if rollback { START - 100 } else { START + 61 };
+        assert!(m.expire_sleep_holds(at));
+        assert_eq!(m.devices[0].key, b);
+        assert_eq!(m.minimum(), Some(81));
+        assert_ne!(rev, m.reading_revision());
+        let rev = m.reading_revision();
+        assert!(!m.expire_sleep_holds(at + 1));
+        assert_eq!(m.reading_revision(), rev);
+        for k in [a, b] {
+            assert_eq!(m.last[k].time, Some(START));
+        }
+    }
+}
