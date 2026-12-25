@@ -50,7 +50,9 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
             }
         }
     }
-    let live = old.filter(|o| o.live());
+    // An ordinal low bucket, a voltage estimate or the former aggregate
+    // of several cells cannot corroborate a new exact zero.
+    let live = old.filter(|o| o.live() && !o.voltage_only);
     let mut hold = |name: Option<&str>, prior: Option<i32>| {
         // A previously low, continuously reporting gauge can really reach 0.
         if prior.is_some_and(|p| (0..=DEFAULT_LEVELS[0]).contains(&p)) {
@@ -67,7 +69,17 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
             if stamp > *first && !sample.is_some_and(|s| s.repeated) {
                 return false;
             }
-            waiting.insert(key, *first);
+            // An unstamped report uses the local clock. After a rollback
+            // require one more observation in the new time base. Never
+            // rebase on a late packet that carries its own sample time.
+            waiting.insert(
+                key,
+                if sample.is_none() {
+                    stamp.min(*first)
+                } else {
+                    *first
+                },
+            );
         } else {
             waiting.insert(key, stamp);
         }
@@ -83,7 +95,11 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
                 || d.library_id.is_some()
                 || super::Feed::of(&d.key) != super::Feed::Standard
                 || d.reception.is_some())
-            && hold(None, live.map(|o| o.percent))
+            && hold(
+                None,
+                live.filter(|o| o.batteries.is_empty() && o.level.is_empty())
+                    .map(|o| o.percent),
+            )
         {
             d.percent = -1;
             d.charging = false;
@@ -101,7 +117,7 @@ pub(super) fn screen(d: &mut Device, old: Option<&Device>, previous: Pending, no
             let prior = live.and_then(|o| {
                 o.batteries
                     .iter()
-                    .find(|b| b.name == cell.name && b.reporting())
+                    .find(|b| b.name == cell.name && b.reporting() && b.level.is_empty())
                     .map(|b| b.percent)
             });
             if hold(Some(&cell.name), prior) {

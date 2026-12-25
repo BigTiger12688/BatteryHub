@@ -981,8 +981,18 @@ impl Monitor {
             }
             // An online flag can precede the first populated gauge. Resolve
             // this before energy accounting, calibration, history and alerts.
-            let previous = self.initial_zeros.remove(&d.key).unwrap_or_default();
-            let waiting = initial::screen(d, old.filter(|_| !replaced), previous, now);
+            let same_route = old.filter(|o| {
+                !replaced
+                    && d.usb_id == o.usb_id
+                    && d.input_id == o.input_id
+                    && d.library_id == o.library_id
+            });
+            let previous = self
+                .initial_zeros
+                .remove(&d.key)
+                .filter(|_| same_route.is_some())
+                .unwrap_or_default();
+            let waiting = initial::screen(d, same_route, previous, now);
             if !waiting.is_empty() {
                 self.initial_zeros.insert(d.key.clone(), waiting);
                 if !d.live()

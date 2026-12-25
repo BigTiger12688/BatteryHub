@@ -1134,3 +1134,64 @@ fn forget_blocks_late_callbacks_even_without_an_in_process_disconnect_transition
         }
     }
 }
+
+#[test]
+fn zero_confirmation_uses_the_same_route_and_same_scale() {
+    for key in [KEYS[0], KEYS[2]] {
+        let feed = Feed::of(key);
+        for cell in [false, true] {
+            for boundary in 0..5 {
+                let mut m = Monitor::default();
+                let frame = |time, pct| {
+                    let mut d = row(key, 0, time, pct);
+                    d.library_id = Some("sim:v1".into());
+                    d.usb_id = Some((1, 2));
+                    d.input_id = Some((1, 2));
+                    if cell {
+                        cells(&mut d, &[pct]);
+                    }
+                    d
+                };
+                let mut old = frame(START, if boundary < 3 { 0 } else { 10 });
+                let mut next = frame(START + 5, 0);
+                match boundary {
+                    0 => next.library_id = Some("sim:v2".into()),
+                    1 => next.usb_id = Some((1, 3)),
+                    2 => next.input_id = Some((1, 4)),
+                    3 => {
+                        old.level = "1/5".into();
+                        if cell {
+                            old.batteries[0].level = "1/5".into();
+                        }
+                    }
+                    _ => old.voltage_only = true,
+                }
+                m.receive(feed, vec![old], START);
+                let warnings = m.receive(feed, vec![next.clone()], START + 5);
+                assert!(warnings.is_empty(), "{key} {cell} {boundary}");
+                assert_ne!(m.minimum(), Some(0), "{key} {cell} {boundary}");
+                assert!(m.pending_gauge(key));
+                next.reception.as_mut().unwrap().samples[0].at = START + 10;
+                m.receive(feed, vec![next], START + 10);
+                assert_eq!(m.minimum(), Some(0));
+            }
+        }
+    }
+}
+
+#[test]
+fn clock_rollback_rebases_unstamped_zeros_without_promoting_a_replay() {
+    for key in [KEYS[0], KEYS[2]] {
+        let feed = Feed::of(key);
+        let mut m = Monitor::default();
+        let mut d = row(key, 0, START, 0);
+        d.reception = None;
+        d.usb_id = Some((101, 102));
+        for at in [START, START - 3600, START - 3600] {
+            assert!(m.receive(feed, vec![d.clone()], at).is_empty());
+            assert_eq!(m.minimum(), None);
+        }
+        m.receive(feed, vec![d], START - 3599);
+        assert_eq!(m.minimum(), Some(0));
+    }
+}
