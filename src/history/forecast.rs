@@ -53,10 +53,11 @@ fn part_id(key: &str, part: &str) -> String {
     }
 }
 fn usable(d: &Device, c: &Component) -> bool {
+    c.level.is_empty() && unique_reading(d, c)
+}
+fn unique_reading(d: &Device, c: &Component) -> bool {
     c.reporting()
         && valid_key(&c.name)
-        && (0..=100).contains(&c.percent)
-        && c.level.is_empty()
         && d.batteries
             .iter()
             .filter(|other| other.name == c.name)
@@ -146,7 +147,7 @@ impl History {
             } else {
                 d.batteries
                     .iter()
-                    .any(|c| c.online && c.name == part && !c.level.is_empty())
+                    .any(|c| c.name == part && !c.level.is_empty() && unique_reading(d, c))
             };
             if d.live() && ordinal {
                 continue;
@@ -192,18 +193,13 @@ impl History {
             .chain(
                 d.batteries
                     .iter()
-                    .filter(|c| {
-                        c.online
-                            && valid_key(&c.name)
-                            && !matches!(
-                                c.status.as_str(),
-                                "sleeping" | "offline" | "error" | "unknown"
-                            )
-                            && d.batteries.iter().filter(|b| b.name == c.name).count() == 1
-                    })
+                    .filter(|c| unique_reading(d, c))
                     .map(|c| (c.name.as_str(), c.level.as_str(), c.charging)),
             );
         for (name, level, charging) in levels.filter(|(_, l, _)| !l.is_empty()) {
+            if d.reception.as_ref().is_some_and(|r| r.repeated(name)) {
+                continue;
+            }
             let s = self.series.entry(part_id(&d.key, name)).or_default();
             if s.habits.is_some() || !s.cycles.empty() {
                 s.trend = None;
@@ -298,7 +294,7 @@ impl History {
             && t.is_ordinal()
         {
             f.trend = Some(t.report(now, 0, false));
-            f.updated = Some(now);
+            f.updated = t.ordinal_at();
         }
         let (pct, charging, full) = if part.is_empty() {
             if !d.level.is_empty() || !d.batteries.is_empty() {
@@ -307,7 +303,9 @@ impl History {
             }
             (d.percent, d.charging, crate::alerts::fully_charged(d))
         } else {
-            let Some(cell) = d.batteries.iter().find(|c| c.name == part && c.online) else {
+            let Some(cell) = d.batteries.iter().find(|c| c.name == part && c.reporting()) else {
+                f.trend = None;
+                f.updated = None;
                 f.reason = "offline";
                 return f;
             };

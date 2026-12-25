@@ -239,3 +239,43 @@ fn continuity_unresolved_measurements_withhold_all_projections() {
     assert!(f.trend.unwrap().projection.is_none());
     assert!(f.hours.is_none() && f.full_hours.is_none() && f.learning.unwrap().next.is_none());
 }
+
+#[test]
+fn ordinal_timestamps_are_observations_not_dashboard_refresh_or_late_delivery() {
+    let mut h = History::default();
+    let mut d = device(50);
+    d.level = "2/4".into();
+    h.observe(&d, START, &Default::default());
+    h.observe(&d, START + 30, &Default::default());
+    d.level = "1/4".into();
+    h.observe(&d, START + 10, &Default::default());
+    let f = h.forecast(&d, START + 1200);
+    assert_eq!(f.updated, Some(START + 30));
+    assert!(f.hours.is_none());
+}
+#[test]
+fn ordinal_parts_cannot_bridge_silent_or_ambiguous_gaps() {
+    for state in ["sleeping", "error", "unknown", "offline", "duplicate"] {
+        let mut h = History::default();
+        let mut d = device(50);
+        d.batteries.push(crate::Component {
+            name: "A".into(),
+            percent: 50,
+            level: "2/4".into(),
+            ..Default::default()
+        });
+        h.observe(&d, START, &Default::default());
+        assert_eq!(h.part_forecast(&d, "A", START + 2).updated, Some(START));
+        if state == "duplicate" {
+            d.batteries.push(d.batteries[0].clone());
+        } else {
+            d.batteries[0].status = state.into();
+        }
+        h.observe(&d, START + 60, &Default::default());
+        let f = h.part_forecast(&d, "A", START + 600);
+        assert!(
+            f.trend.is_none() && f.hours.is_none() && f.updated.is_none(),
+            "{state}"
+        );
+    }
+}

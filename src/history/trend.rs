@@ -95,6 +95,12 @@ impl Trend {
     pub(super) fn empty(&self) -> bool {
         self.daily.is_empty() && !self.is_ordinal()
     }
+    pub(super) fn ordinal_at(&self) -> Option<i64> {
+        self.level
+            .as_ref()
+            .map(|v| v.2)
+            .or_else(|| self.dwell.back().map(|v| v.1))
+    }
     pub(super) fn is_ordinal(&self) -> bool {
         self.level.is_some() || !self.dwell.is_empty()
     }
@@ -164,6 +170,9 @@ impl Trend {
     pub(super) fn ordinal(&mut self, name: &str, now: i64) -> bool {
         if name.len() > 128 || name.is_empty() {
             self.level = None;
+            return false;
+        }
+        if self.ordinal_at().is_some_and(|last| now < last) {
             return false;
         }
         let mut known_start = false;
