@@ -600,6 +600,31 @@ mod tests {
     }
 
     #[test]
+    fn online_bit_can_precede_the_gauge_in_a_valid_receiver_reply() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let key = format!("{}reconnect", target().spec.identity);
+        let mut frame = sample();
+        for (delta, online, gauge, expected) in [
+            (0, 1, 66, Some(66)),
+            (3, 0, 0, None),
+            (6, 0, 0, None),
+            (24, 1, 0, None),
+            (27, 1, 66, Some(66)),
+        ] {
+            frame[7] = online;
+            frame[9] = gauge;
+            let row = target().attach(decode(&frame, &key).unwrap(), false);
+            assert!(
+                m.receive(Feed::Scheduled, vec![row], 1_760_000_000 + delta)
+                    .is_empty()
+            );
+            assert_eq!(m.minimum(), expected);
+            assert_eq!(m.status()["devices"][0]["low"], false);
+        }
+    }
+
+    #[test]
     fn monitored_pair_rejects_rebound_without_suppressing_other_transmitter() {
         let mut tracker = crate::battery::Tracker::default();
         let mut r = sample();

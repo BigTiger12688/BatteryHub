@@ -5,6 +5,7 @@ use super::{
     history::History,
 };
 use chrono::Utc;
+mod initial;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -470,6 +471,7 @@ impl LastReading {
 #[derive(Default)]
 pub struct Monitor {
     last: BTreeMap<String, LastReading>,
+    initial_zeros: BTreeMap<String, initial::Pending>,
     pub settings: Settings,
     pub devices: Vec<Device>,
     pub history: History,
@@ -790,11 +792,10 @@ impl Monitor {
             // An offline replacement may be the first thing we see. Invalidate
             // holds before interpreting radio silence, not just at the first
             // valid percentage. Keep the user's history and preferences intact.
-            if self
-                .devices
-                .iter()
-                .any(|old| old.key == d.key && crate::hid::distinct_identity(old, d))
-            {
+            let old = self.devices.iter().find(|old| old.key == d.key);
+            let replaced = old.is_some_and(|old| crate::hid::distinct_identity(old, d));
+            if replaced {
+                self.initial_zeros.remove(&d.key);
                 crate::hid::traffic::clear_stats(Some(&d.key));
                 crate::energy::forget(Some(&d.key));
                 self.last.remove(&d.key);
@@ -804,6 +805,19 @@ impl Monitor {
                 self.dirty |= self.history.replace_device(&d.key, now);
                 self.warned.remove(&d.key);
                 self.alerts.forget(&d.key);
+            }
+            // An online flag can precede the first populated gauge. Resolve
+            // this before energy accounting, calibration, history and alerts.
+            let previous = self.initial_zeros.remove(&d.key).unwrap_or_default();
+            let waiting = initial::screen(d, old.filter(|_| !replaced), previous, now);
+            if !waiting.is_empty() {
+                self.initial_zeros.insert(d.key.clone(), waiting);
+                if !d.live()
+                    && let Some(last) = self.last.get(&d.key)
+                    && last.time.is_some_and(|t| t <= now)
+                {
+                    last.restore(d);
+                }
             }
             crate::energy::sample(d, now);
             if (d.radio_silent || (d.connected && d.asleep && d.batteries.is_empty()))
@@ -829,6 +843,7 @@ impl Monitor {
             let current = if let Some(row) = incoming.iter_mut().find(|d| d.key == old.key) {
                 row
             } else if feed == Feed::Custom {
+                self.initial_zeros.remove(&old.key);
                 // Removed and disabled profiles should disappear immediately.
                 self.charge.forget(&old.key);
                 self.alerts.forget(&old.key);
@@ -837,6 +852,7 @@ impl Monitor {
                 self.study_saved = 0;
                 continue;
             } else {
+                self.initial_zeros.remove(&old.key);
                 incoming.push(disconnect(old.clone()));
                 incoming.last_mut().unwrap()
             };
@@ -1175,6 +1191,7 @@ impl Monitor {
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
         self.devices.retain(|d| d.key != key);
+        self.initial_zeros.remove(key);
         self.last.remove(key);
         self.warned.remove(key);
         self.alerts.forget(key);
@@ -2320,6 +2337,12 @@ mod tests {
                 assert_eq!(m.status()["devices"][0]["low"], false);
             }
             m.receive(feed, vec![row(true, 0)], now + 650);
+            // A link returning with a bare zero does not replace the last
+            // reading until another fresh report agrees, even while charging.
+            assert_eq!(m.minimum(), None);
+            assert_eq!(m.devices[0].percent, 94);
+            assert_eq!(m.devices[0].cached_at, Some(now + 1));
+            m.receive(feed, vec![row(true, 0)], now + 653);
             assert_eq!(m.minimum(), Some(0));
             m.receive(feed, vec![row(false, -1)], now + 660);
             assert_eq!(m.devices[0].percent, 0);
