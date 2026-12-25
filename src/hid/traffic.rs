@@ -660,8 +660,29 @@ pub(super) fn directory(info: &DeviceInfo) -> Guard {
 pub(crate) fn known(pair: Product, key: &str, policy: PowerPolicy) -> Guard {
     scope(Batch::new(pair, String::new(), Some(key), policy))
 }
+/// Acquire the transaction lease without recording a hardware read.
+pub(super) fn reserve() -> bool {
+    admit(None)
+}
 pub(crate) fn io(write: bool) -> bool {
-    CURRENT.with_borrow_mut(|b| b.as_mut().is_none_or(|x| x.io(write)))
+    admit(Some(write))
+}
+fn admit(transfer: Option<bool>) -> bool {
+    let write = transfer.unwrap_or(false);
+    if !super::access::still_allowed() {
+        return false;
+    }
+    CURRENT.with_borrow_mut(|b| {
+        b.as_mut().is_none_or(|x| {
+            if !x.io(write) || !super::access::still_allowed() {
+                return false;
+            }
+            if !x.remote && transfer.is_some() {
+                super::access::admitted(x.pair, write);
+            }
+            true
+        })
+    })
 }
 pub(crate) fn denied() -> bool {
     CURRENT.with_borrow(|b| {
@@ -671,6 +692,7 @@ pub(crate) fn denied() -> bool {
     })
 }
 pub(super) fn timeout() {
+    super::access::abnormal();
     CURRENT.with_borrow_mut(|b| {
         if let Some(x) = b
             && x.started.is_some()

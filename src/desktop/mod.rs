@@ -375,11 +375,22 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             }
             row["pendingReading"] = d.pending_until.is_some_and(|t| t > now).into();
             row["title"] = m.settings.name(d).into();
-            if !m.demo
-                && detail_key.as_ref().is_none_or(|key| key == &d.key)
-                && let Some(report) = batteryhub::energy::report(&d.key)
-            {
-                row["energy"] = report;
+            if !m.demo && detail_key.as_ref().is_none_or(|key| key == &d.key) {
+                let mut report = batteryhub::energy::report(&d.key);
+                if let Some(counts) = d
+                    .usb_id
+                    .or(d.input_id)
+                    .and_then(batteryhub::hid::access::counters)
+                {
+                    if let Some(stats) = report.as_mut() {
+                        stats["hidAccess"] = json!(counts);
+                    } else {
+                        row["hidAccess"] = json!(counts);
+                    }
+                }
+                if let Some(stats) = report {
+                    row["energy"] = stats;
+                }
             }
             row["health"] = d.health().into();
             if m.settings.record
@@ -866,8 +877,10 @@ fn action_blocking(app: AppHandle, name: String, data: Value) -> Result<Value, S
             platform::open_startup_settings().map_err(|e| e.to_string())?;
             present(&app);
         }
+        "probeDiagnostics" if demo => return Ok(json!({"devices":{},"probes":[]})),
+        "probeDiagnostics" => return Ok(batteryhub::hid::access::diagnostics()),
         "ids" => {
-            let api = hidapi::HidApi::new().map_err(|e| e.to_string())?;
+            let api = batteryhub::hid::inventory_ids().map_err(|e| e.to_string())?;
             let mut seen = std::collections::BTreeSet::new();
             let items = api
                 .device_list()

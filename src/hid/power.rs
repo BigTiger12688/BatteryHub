@@ -271,7 +271,7 @@ fn watch(
     plan: Plan,
     path: String,
 ) -> Option<Arc<Channel>> {
-    let device = info.open_device(api).ok()?;
+    let device = crate::hid::access::open(info, api).ok()?;
     let channel = Arc::new(Channel {
         path,
         identity: super::identity::signature(info),
@@ -381,7 +381,7 @@ fn watch(
                         drop(batch.take());
                         let policy = custom::policy_for_id(&rule).unwrap_or_default();
                         batch = Some(super::traffic::supplement(id, &key, policy));
-                        if !super::traffic::io(false) {
+                        if !super::traffic::reserve() {
                             drop(batch.take());
                             continue;
                         }

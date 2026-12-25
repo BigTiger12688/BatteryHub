@@ -401,10 +401,11 @@ impl Transport for Usb<'_> {
             // Feature responses must use the same handle as the preceding request.
             let mut bytes = vec![0; usize::from(r.length)];
             bytes[0] = r.id;
-            let n = self
-                .device
-                .as_ref()
-                .ok_or(MISMATCH)?
+            let dev = self.device.as_ref().ok_or(MISMATCH)?;
+            if !crate::hid::traffic::io(false) {
+                return Err(MISMATCH.into());
+            }
+            let n = dev
                 .get_feature_report(&mut bytes)
                 .map_err(|_| "无法读取查询回包")?;
             if n != bytes.len() {
@@ -425,10 +426,7 @@ impl Transport for Usb<'_> {
     }
     fn prepare(&mut self) -> Result<()> {
         // Start a fresh queue for an independent command or a new session.
-        let dev = self
-            .info
-            .open_device(self.api)
-            .map_err(|_| "无法打开查询接口")?;
+        let dev = crate::hid::access::open(self.info, self.api).map_err(|_| "无法打开查询接口")?;
         self.device = Some(dev);
         Ok(())
     }
@@ -617,7 +615,7 @@ impl Profile {
             };
             // Admission may wait for input to settle. Do not charge that
             // time against the reply timeout, nor outlive the outer deadline.
-            if !crate::hid::traffic::io(false) {
+            if !crate::hid::traffic::reserve() {
                 return Err(MISMATCH.into());
             }
             guard(deadline)?;

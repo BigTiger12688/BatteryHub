@@ -68,7 +68,7 @@ impl Signature {
         {
             return None;
         }
-        let d = c.open_device(api).ok()?;
+        let d = crate::hid::access::open(c, api).ok()?;
         let product = super::super::product(c, "");
         let generic = self.generic.iter().any(|name| product.contains(name));
         let mut name = None;

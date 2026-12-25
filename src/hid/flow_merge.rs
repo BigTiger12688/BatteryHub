@@ -72,7 +72,12 @@ impl Merge {
                 if input == 0 && output == 0 {
                     return None;
                 }
-                Some((i.usage_page(), input, output, i.open_device(api).ok()?))
+                Some((
+                    i.usage_page(),
+                    input,
+                    output,
+                    crate::hid::access::open(i, api).ok()?,
+                ))
             })
             .collect();
         channels.sort_by_key(|v| v.0 != preferred);

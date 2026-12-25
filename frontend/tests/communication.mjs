@@ -17,6 +17,7 @@ const entry = `
 import {createRoot} from "react-dom/client"
 import {Toast} from "@heroui/react"
 import {Details} from "./Details"
+import {Identification} from "./Settings"
 import {RuleDialog} from "./RuleDialog"
 import {ProfileEditor} from "./ProfileEditor"
 import {prepare} from "./i18n"
@@ -40,6 +41,7 @@ const transport = {
   },
 }
 const energy = {
+  hidAccess: p.has("bt") ? undefined : {enumerations:1,opens:4,openFailures:2,slowOpens:1,reads:2,writes:0,path:"PRIVATE"},
   active:43, passive:11, cached:52, failed:0, skipped:10, wakeRisk:0, intervalSec:30,
   conserving:true, lastQuery:1761234567, rule:"PRIVATE",
   comparison:{normalHours:20, idleHours:15, normalRate:0.9, idleRate:0.5},
@@ -48,11 +50,18 @@ const energy = {
 const device = {
   name:"Example", title:"Example", key:"PRIVATE", kind:"mouse", via:"HID",
   connected:true, live:!p.has("empty"), percent:p.has("empty") ? -1 : 51,
+  hidAccess:p.has("accessOnly") ? energy.hidAccess : undefined,
   pref:{query_mode:mode, order:0, alias:"PRIVATE", charge_limit:0}, energy:p.has("empty") ? null : energy,
 }
 const snap = {settings:{levels:[30,20,10], low_alerts:true, record:true}}
 const done = () => {}
+const unit="1234:ABCD@0123456789abcdef"
+const second="1234:ABCD@0123456789aaaaaa"
+const ids = {settings:{experimental:true, ignored:[],probe_exclusions:[unit]}}
 window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
+  if(cmd==="action" && data.name==="ids") return [{vid:0x1234,pid:0xabcd,name:"Receiver"}]
+  if(cmd==="action" && data.name==="probeDiagnostics")return {devices:{[unit]:"Receiver", [second]:"Receiver"},
+    probes:[{unit,rule:"auto:example",endpoint:"IF 1 · FF00:0001",attempts:9,successes:3,deferred:2,last:1761234567,durationMs:1678,backoffMs:27000}]}
   if (cmd==="phrases") return data.labels.map(([,en])=>window.translations[en]??en)
   if (cmd==="profiles" && data.action==="ruleFile") {
     const flow = {name:"Test", steps:[], fields:[], usages:[]}
@@ -69,7 +78,8 @@ document.documentElement.className = document.documentElement.dataset.theme = p.
 await prepare(p.get("lang")||"zh-CN")
 createRoot(document.getElementById("root")).render(<>
   <Toast.Provider />
-  {view==="personal" ? <ProfileEditor profile={profile} disabled={false} onSave={async data=>{window.sent=data}} />
+  {view==="probe" ? <div className="settings-page devices"><Identification snap={ids} change={patch=>{window.sent=patch}}/></div>
+    : view==="personal" ? <ProfileEditor profile={profile} disabled={false} onSave={async data=>{window.sent=data}} />
    : view==="library" ? <RuleDialog rule={{id:win?"test":"1234:ABCD",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
        close={done} done={done} />
    : <Details d={device} snap={snap} close={done} history={done} />}
@@ -126,6 +136,7 @@ try {
   assert.doesNotMatch(text,/PRIVATE|1761234567/)
   assert.equal(JSON.parse(text).session.deviceMode,"normal")
   assert.equal(JSON.parse(text).session.sends,120)
+  assert.deepEqual(JSON.parse(text).hidAccess,{enumerations:1,opens:4,openFailures:2,slowOpens:1,reads:2,writes:0})
   assert.equal(JSON.parse(text).session.timeouts,16)
   assert.equal(JSON.parse(text).session.pending,12)
   assert.equal(JSON.parse(text).session.lastSuccessMs,67)
@@ -221,7 +232,23 @@ try {
   assert.equal(edited.data.file.powerPolicy.interaction,"gentle")
   assert.deepEqual(edited.data.file.config.flows[0].steps[0].request,[1,3])
 
+  await details("empty&accessOnly")
+  await page.locator("[data-hid-access]").waitFor()
+  assert.equal(await page.getByText("主动查询",{exact:true}).count(),0)
+  await open("view=probe")
+  await button("移除排除项").click()
+  assert.deepEqual(await page.evaluate(()=>window.sent),{probe_exclusions:[]})
+  const area = page.locator("[data-probe-settings]")
+  await area.getByRole("button",{name:/排除实验性探测/}).click()
+  await page.getByRole("option",{name:/AAAAAA/}).click()
+  await area.getByRole("button",{name:"添加"}).click()
+  assert.deepEqual(await page.evaluate(()=>window.sent),{probe_exclusions:["1234:ABCD@0123456789abcdef","1234:ABCD@0123456789aaaaaa"]})
   for (const dark of [true, false]) for (const [i, lang] of locales.entries()) {
+    await open("view=probe&lang="+lang+(dark?"&dark":""))
+    await area.getByText("auto:example").waitFor()
+    assert.deepEqual(await area.locator("*").evaluateAll(items=>items
+      .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2 && !el.closest('[aria-hidden=true]') && el.tagName!=="SELECT")
+      .map(el=>el.innerText)),[],lang+" probe overflow")
     await open("view=library&flow&lang="+lang+(dark ? "&dark" : ""))
     const modes = page.locator('[role="dialog"] .mode-buttons button')
     await modes.nth(1).click()
@@ -231,6 +258,7 @@ try {
       el.innerText.trim() && el.scrollWidth <= el.clientWidth + 2 && el.getBoundingClientRect().right <= innerWidth
     )),lang+" rule mode switch")
     await details("mode=passive&lang="+lang+(dark ? "&dark" : ""))
+    await page.locator("[data-hid-access]").waitFor()
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
     await page.locator("details summary").first().click()

@@ -369,7 +369,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             continue;
         };
         let p = q.policy;
-        let Ok(d) = info.open_device(api) else {
+        let Ok(d) = crate::hid::access::open(info, api) else {
             continue;
         };
         let directory = crate::hid::traffic::directory(info);
@@ -395,7 +395,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
                 let _batch =
                     crate::hid::traffic::begin(info, s.transaction, Some(&device.key), None);
                 if active {
-                    if !crate::hid::traffic::io(false) {
+                    if !crate::hid::traffic::reserve() {
                         continue;
                     }
                     crate::energy::observe(&device.key, crate::energy::Event::Query);
@@ -428,7 +428,7 @@ pub(super) fn receivers(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             .unwrap_or(pid);
         let direct_key = p.device(id, &p.kind, name.into(), &p.via).key;
         let direct_session = crate::hid::traffic::begin(info, 0, Some(&direct_key), None);
-        if !crate::hid::traffic::io(false) {
+        if !crate::hid::traffic::reserve() {
             continue;
         }
         let mut replied = false;

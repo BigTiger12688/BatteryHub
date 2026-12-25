@@ -1,10 +1,7 @@
 //! Metered audio reads and Bluetooth usage estimates.
 use super::*;
 use std::time::Instant;
-use std::{
-    collections::BTreeMap,
-    sync::{Mutex, atomic::Ordering},
-};
+use std::{collections::BTreeMap, sync::Mutex};
 use windows::Win32::{
     Devices::FunctionDiscovery::PKEY_Device_FriendlyName,
     Media::Audio::{
@@ -152,7 +149,7 @@ pub(super) fn gate(
     (token, [startup, busy, success, miss, ttl, rise, fall]): &(String, [u16; 7]),
     read: impl FnOnce() -> Option<Device>,
 ) -> Option<Device> {
-    if !super::super::safety::EXPERIMENTAL.load(Ordering::Acquire) {
+    if !crate::hid::access::permitted(info) {
         return None;
     }
     let now = Instant::now();
@@ -173,7 +170,14 @@ pub(super) fn gate(
         s.asleep = true;
         return Some(s);
     }
+    let probe = crate::hid::access::Probe::start(
+        info,
+        &engine::key((info.vendor_id(), info.product_id())),
+    )?;
     let value = read();
+    if value.is_some() {
+        probe.success();
+    }
     g.due = Some(
         Instant::now() + Duration::from_secs(if value.is_some() { *success } else { *miss }.into()),
     );

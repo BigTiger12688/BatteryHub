@@ -25,17 +25,21 @@ impl Features {
             .encode_utf16()
             .chain([0])
             .collect();
-        let h = unsafe {
-            CreateFileW(
-                path.as_ptr(),
-                0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                std::ptr::null(),
-                OPEN_EXISTING,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
+        let h = crate::hid::access::opening(
+            (info.vendor_id(), info.product_id()),
+            || unsafe {
+                CreateFileW(
+                    path.as_ptr(),
+                    0,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            },
+            |h| *h == INVALID_HANDLE_VALUE,
+        );
         (h != INVALID_HANDLE_VALUE).then_some(h).map(Self)
     }
     fn send(&self, mut r: Report) -> Option<()> {

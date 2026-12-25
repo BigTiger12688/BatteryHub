@@ -52,7 +52,7 @@ pub(super) fn ranked(
             p.interface_number() == c.interface_number()
                 && lengths(p).is_some_and(|v| (min..=1024).contains(&v.0))
         })
-        .and_then(|p| p.open_device(api).ok());
+        .and_then(|p| crate::hid::access::open(p, api).ok());
     let readers = [
         (min..=1024).contains(&lengths(c)?.0).then_some(d),
         other.as_ref(),

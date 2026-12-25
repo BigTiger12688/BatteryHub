@@ -129,7 +129,7 @@ pub(super) fn read(api: &HidApi, info: &DeviceInfo, f: &Flow) -> Option<Device> 
         return None;
     }
     let input = if p.output {
-        Some(info.open_device(api).ok()?)
+        Some(crate::hid::access::open(info, api).ok()?)
     } else {
         None
     };

@@ -294,7 +294,7 @@ fn start(
         w.stop.store(true, Ordering::Release);
     }
     let (v, p) = (c.vendor_id(), c.product_id());
-    let d = c.open_device(api).ok()?;
+    let d = crate::hid::access::open(c, api).ok()?;
     let watcher = Arc::new(Listener {
         event,
         id: (v, p),

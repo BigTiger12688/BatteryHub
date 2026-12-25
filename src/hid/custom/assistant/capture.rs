@@ -916,7 +916,7 @@ fn input_event(
     if !fields.buttons.is_empty() || fields.values.iter().any(|v| v.UsagePage < 0xff00) {
         return Err(NO_SNAPSHOT.into());
     }
-    let dev = info.open_device(api).map_err(|_| NO_SNAPSHOT)?;
+    let dev = crate::hid::access::open(info, api).map_err(|_| NO_SNAPSHOT)?;
     let end = deadline.min(Instant::now() + Duration::from_millis(350));
     let skip = usize::from(report_id == 0);
     for _ in 0..32 {

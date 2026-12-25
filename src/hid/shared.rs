@@ -284,7 +284,9 @@ pub(super) fn poll_slots(api: &HidApi, tx: &Sender<Device>) {
         let Some(w) = engine::report_by_id(&key, &s.report) else {
             continue;
         };
-        let Ok(d) = c.open_device(api) else { continue };
+        let Ok(d) = crate::hid::access::open(c, api) else {
+            continue;
+        };
         // All parts arrive in a single indivisible frame. As long as a
         // sibling needs it, keep the shared read and omit optional probes
         // for paused parts. Do not bind the receiver to the first reply.

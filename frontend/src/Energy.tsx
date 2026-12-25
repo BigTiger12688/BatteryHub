@@ -186,6 +186,11 @@ function diagnostics(data: Energy, saved: Interaction) {
       intervalSec: data.intervalSec, conserving: data.conserving,
       supplementalMs: data.supplementalMs, supplementalPaused: data.supplementalPaused,
     },
+    hidAccess: data.hidAccess ? {
+      enumerations: data.hidAccess.enumerations, opens: data.hidAccess.opens,
+      openFailures: data.hidAccess.openFailures, slowOpens: data.hidAccess.slowOpens,
+      reads: data.hidAccess.reads, writes: data.hidAccess.writes,
+    } : undefined,
     session: link ? {
       transport: link.bluetooth ? "Bluetooth" : "HID",
       ruleMode: link.interaction, deviceMode: saved, paused: link.paused,
@@ -222,6 +227,26 @@ function Session({ link }: { link: Transport }) {
       ))}
     </dl>
     <Timeline link={link} />
+  </section>
+}
+
+function AccessCounts({ counts }: { counts: NonNullable<Energy["hidAccess"]> }) {
+  const rows = [
+    ["enumerations", t("完整枚举")], ["opens", t("接口打开尝试")],
+    ["openFailures", t("打开失败")], ["slowOpens", t("打开缓慢") + " (≥500 ms)"],
+    ["reads", t("主动读取")], ["writes", t("发送调用")],
+  ] as const
+  return <section className="border-t border-separator pt-3 space-y-2" data-hid-access>
+    <div className="flex flex-wrap justify-between gap-x-3">
+      <strong>HID · {t("按 VID:PID 汇总")}</strong>
+      <span className="text-muted">{t("仅本次运行")}</span>
+    </div>
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,155px),1fr))] gap-x-5 gap-y-1">
+      {rows.map(([key, label]) => <div key={key} className="flex flex-wrap justify-between gap-x-2">
+        <dt className="text-muted">{label}</dt>
+        <dd className="font-medium"><bdi>{counts[key].toLocaleString(dateLocale())}</bdi></dd>
+      </div>)}
+    </dl>
   </section>
 }
 
@@ -271,6 +296,7 @@ function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
         <time dateTime={query.toISOString()}>{query.toLocaleString(locale, { dateStyle: "short", timeStyle: "medium" })}</time>
       </div>}
       {data.wakeRisk > 0 && <p className="text-muted">{t("休眠设备在查询后回复，无法确认是否由查询唤醒。")}</p>}
+      {data.hidAccess && <AccessCounts counts={data.hidAccess} />}
       {data.transport && <Session link={data.transport} />}
       <Button variant="secondary" size="sm" className="w-full whitespace-normal h-auto min-h-8 py-1.5"
         onPress={() => void copyReport()}>
@@ -282,8 +308,9 @@ function Activity({ data, saved }: { data: Energy; saved: Interaction }) {
   )
 }
 
-export function EnergyDetails({ energy, draft = "normal", saved = "normal", change, disabled }: {
+export function EnergyDetails({ energy, access, draft = "normal", saved = "normal", change, disabled }: {
   energy?: Energy | null
+  access?: Energy["hidAccess"]
   draft?: Interaction
   saved?: Interaction
   change: (next: Interaction) => void
@@ -305,7 +332,7 @@ export function EnergyDetails({ energy, draft = "normal", saved = "normal", chan
           {(link || saved !== "normal") && <QueryMode mode={draft} rule={link?.interaction ?? null}
             change={change} disabled={disabled} gentle={!!link && !link.bluetooth} canResume={saved === "passive"} />}
           {saved !== draft && <p role="status" className="text-xs text-muted">{t("保存后生效")}</p>}
-          {energy ? <Activity data={energy} saved={saved} /> : <p className="text-xs text-muted">{t("样本不足")}</p>}
+          {energy ? <Activity data={energy} saved={saved} /> : access ? <AccessCounts counts={access} /> : <p className="text-xs text-muted">{t("样本不足")}</p>}
         </Disclosure.Body>
       </Disclosure.Content>
     </Disclosure>

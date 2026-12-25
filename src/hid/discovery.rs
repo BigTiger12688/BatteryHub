@@ -20,6 +20,7 @@ type Paths = BTreeSet<String>;
 
 struct Entry {
     index: usize,
+    unit: String,
     sizes: OnceLock<Sizes>,
 }
 struct Inventory {
@@ -156,16 +157,69 @@ fn valid(
     previous == now && now.iter().all(|p| known.contains_key(p) || !accessible(p))
 }
 
+pub fn inventory_ids() -> HidResult<Arc<HidApi>> {
+    api()
+}
+fn enumerate() -> HidResult<Arc<HidApi>> {
+    let api = HidApi::new()?;
+    super::access::enumerate(&api);
+    Ok(Arc::new(api))
+}
+
+// SetupAPI's container groups sibling collections. No report or device handle
+// is required. Never expose the container GUID, local path or serial number.
+fn containers() -> BTreeMap<String, String> {
+    let class = GUID_DEVINTERFACE_HID;
+    let Some(list) = crate::windows_devices::pnp::Devices::present(Some(&class)) else {
+        return BTreeMap::new();
+    };
+    list.interfaces(class)
+        .filter_map(|(path, node)| {
+            let id = node.container(&path);
+            (id.starts_with('{') && id != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}")
+                .then(|| (path.to_ascii_lowercase(), super::opaque(id.as_bytes())))
+        })
+        .collect()
+}
+fn label(d: &DeviceInfo) -> String {
+    super::engine::key((d.vendor_id(), d.product_id()))
+}
+pub(super) fn unit(d: &DeviceInfo) -> String {
+    current()
+        .and_then(|c| {
+            c.entries
+                .get(&d.path().to_string_lossy().to_ascii_lowercase())
+                .map(|e| e.unit.clone())
+        })
+        .unwrap_or_else(|| label(d))
+}
+pub(super) fn units() -> BTreeMap<String, String> {
+    let Some(c) = current() else {
+        return BTreeMap::new();
+    };
+    let mut names = BTreeMap::new();
+    for d in c.api.device_list() {
+        if let Some(e) = c
+            .entries
+            .get(&d.path().to_string_lossy().to_ascii_lowercase())
+        {
+            names
+                .entry(e.unit.clone())
+                .or_insert_with(|| super::product(d, "USB HID"));
+        }
+    }
+    names
+}
 pub(super) fn api() -> HidResult<Arc<HidApi>> {
     if WATCHERS.load(Ordering::Acquire) == 0 {
-        return HidApi::new().map(Arc::new);
+        return enumerate();
     }
     // Serialize only discovery, never an exchange, listener or wait for a reply.
     let _guard = REBUILD.lock().unwrap_or_else(|e| e.into_inner());
     let epoch = EPOCH.load(Ordering::Acquire);
     let Some(now) = paths() else {
         invalidate_inventory();
-        return HidApi::new().map(Arc::new);
+        return enumerate();
     };
     if let Some(c) = current()
         && valid(&c.paths, &now, &c.entries, |path| {
@@ -176,14 +230,22 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
         return Ok(c.api.clone());
     }
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = None;
-    let api = Arc::new(HidApi::new()?);
+    let api = enumerate()?;
+    let containers = containers();
     let entries: BTreeMap<_, _> = api
         .device_list()
         .enumerate()
         .map(|(index, d)| {
+            let path = d.path().to_string_lossy().to_ascii_lowercase();
+            let mut unit = label(d);
+            if let Some(hash) = containers.get(&path) {
+                unit.push('@');
+                unit.push_str(hash);
+            }
             (
-                d.path().to_string_lossy().to_ascii_lowercase(),
+                path,
                 Entry {
+                    unit,
                     index,
                     sizes: OnceLock::new(),
                 },
@@ -244,6 +306,7 @@ mod tests {
                     p.clone(),
                     Entry {
                         index,
+                        unit: String::new(),
                         sizes: OnceLock::new(),
                     },
                 )

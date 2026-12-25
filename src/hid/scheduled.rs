@@ -204,7 +204,7 @@ impl ReceiverSchedule {
                 if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {
                     continue;
                 }
-                let Ok(device) = info.open_device(&api) else {
+                let Ok(device) = crate::hid::access::open(info, &api) else {
                     continue;
                 };
                 if ignored(vid, pid) {
@@ -216,7 +216,7 @@ impl ReceiverSchedule {
                     .or_else(|| super::custom::policy_for_id(&super::engine::key(input.product)))
                     .unwrap_or_default();
                 let _batch = super::traffic::known(input.product, &key, policy);
-                if !super::traffic::io(false) {
+                if !super::traffic::reserve() {
                     out.push(Device {
                         key,
                         replayed: true,

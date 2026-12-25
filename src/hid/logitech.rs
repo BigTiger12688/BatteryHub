@@ -9,7 +9,7 @@ use hidapi::BusType;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    sync::{Mutex, atomic::Ordering, mpsc::Sender},
+    sync::{Mutex, mpsc::Sender},
     time::{Duration, Instant},
 };
 type Product = (u16, u16);
@@ -309,7 +309,7 @@ fn select(c: &DeviceInfo) -> Option<(String, bool)> {
         return (!super::blocked(c)).then_some((id, false));
     }
     // A wildcard can never override an exact binding or opt a user into a probe.
-    if !super::safety::EXPERIMENTAL.load(Ordering::Acquire) || matches!(pair.1, 0 | 65535) {
+    if !super::access::permitted(c) || matches!(pair.1, 0 | 65535) {
         return None;
     }
     let family = format!("{:04X}:*", pair.0);
@@ -351,10 +351,11 @@ impl Session<'_> {
         let mut report = [0u8; 1024];
         while Instant::now() < deadline {
             for (_, device) in &self.endpoints {
-                let left = deadline
-                    .checked_duration_since(Instant::now())?
-                    .as_millis()
-                    .max(1);
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    super::access::abnormal();
+                    return None;
+                };
+                let left = remaining.as_millis().max(1);
                 let wait = left.min(u128::from(self.policy.read_ms)) as i32;
                 let size = device.read_timeout(&mut report[..longest], wait).ok()?;
                 if let Some(reply) = self.policy.parse(&report[..size], slot, feature, op) {
@@ -362,6 +363,7 @@ impl Session<'_> {
                 }
             }
         }
+        super::access::abnormal();
         None
     }
     fn ping(&self, slot: u8) -> Option<Reply> {
@@ -516,6 +518,14 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
         if cfg.flows.is_empty() {
             continue;
         }
+        let attempt = if probe {
+            let Some(a) = super::access::Probe::start(info, &id) else {
+                continue;
+            };
+            Some(a)
+        } else {
+            None
+        };
         if probe && let Ok(mut retry) = RETRY_AFTER.lock() {
             let now = Instant::now();
             retry.retain(|_, t| *t > now);
@@ -531,7 +541,9 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             policy: p,
             endpoints: group
                 .iter()
-                .filter_map(|(&i, d)| Some((p.endpoints.get(i)?, d.open_device(api).ok()?)))
+                .filter_map(|(&i, d)| {
+                    Some((p.endpoints.get(i)?, crate::hid::access::open(d, api).ok()?))
+                })
                 .collect(),
         };
         let path = info.path().to_string_lossy();
@@ -612,7 +624,8 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             if !register {
                 session.identify(slot, &mut d)
             }
-            if probe {
+            if let Some(a) = &attempt {
+                a.success();
                 super::safety::detected(pair.0, pair.1);
                 if let Ok(mut retry) = RETRY_AFTER.lock() {
                     retry.remove(&key);

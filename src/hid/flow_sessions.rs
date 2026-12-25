@@ -159,7 +159,7 @@ pub(super) fn select(
     if state.next.is_some_and(|at| at > Instant::now()) {
         return None;
     }
-    let d = c.open_device(api).ok()?;
+    let d = crate::hid::access::open(c, api).ok()?;
     let product = super::super::product(c, "Wireless keyboard");
     let mut options: Vec<_> = flows
         .iter()

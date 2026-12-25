@@ -29,31 +29,28 @@ impl Directory {
 
     pub(super) fn run(&self, api: &HidApi, c: &DeviceInfo, f: &Flow) -> Option<Device> {
         let id = super::super::special::receiver_key(c.path().to_str().ok()?)?;
-        let ctrl = api
-            .device_list()
-            .find(|v| {
-                v.vendor_id() == c.vendor_id()
-                    && v.product_id() == c.product_id()
-                    && v.interface_number() == c.interface_number()
-                    && !super::super::blocked(v)
-                    && v.path()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .contains(&format!("&col{:02}#", self.control))
-                    && v.path()
-                        .to_str()
-                        .ok()
-                        .and_then(super::super::special::receiver_key)
-                        .as_ref()
-                        == Some(&id)
-                    && lengths(v).is_some_and(|(a, b, _)| {
-                        f.sizes
-                            .iter()
-                            .all(|&[i, x, y]| (x..=y).contains(&if i == 0 { a } else { b }))
-                    })
-            })?
-            .open_device(api)
-            .ok()?;
+        let ctrl = api.device_list().find(|v| {
+            v.vendor_id() == c.vendor_id()
+                && v.product_id() == c.product_id()
+                && v.interface_number() == c.interface_number()
+                && !super::super::blocked(v)
+                && v.path()
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains(&format!("&col{:02}#", self.control))
+                && v.path()
+                    .to_str()
+                    .ok()
+                    .and_then(super::super::special::receiver_key)
+                    .as_ref()
+                    == Some(&id)
+                && lengths(v).is_some_and(|(a, b, _)| {
+                    f.sizes
+                        .iter()
+                        .all(|&[i, x, y]| (x..=y).contains(&if i == 0 { a } else { b }))
+                })
+        })?;
+        let ctrl = crate::hid::access::open(ctrl, api).ok()?;
         let mut selected = None;
         let mut d = f.execute(|s, q, a, test| {
             if std::ptr::eq(s, f.steps.get(self.scan_step)?) {
@@ -69,7 +66,7 @@ impl Directory {
                     .find_map(|p| self.entries.iter().find(|v| v.0 == p));
                 Some(selected?.0.to_le_bytes().to_vec())
             } else {
-                s.transfer(&c.open_device(api).ok()?, q, 0, a, test)
+                s.transfer(&crate::hid::access::open(c, api).ok()?, q, 0, a, test)
             }
         })?;
         let (_, key, name) = selected?;
@@ -203,7 +200,7 @@ impl Address {
         if peer.absent || peer.skip.is_some_and(|t| t > Instant::now()) {
             return None;
         }
-        let d = c.open_device(api).ok()?;
+        let d = crate::hid::access::open(c, api).ok()?;
         let product = super::super::product(c, &f.name);
         let [bridge, direct] = self.targets;
         let link = peer.address.map_or_else(

@@ -440,7 +440,95 @@ function parseId(text: string): [number, number] | null {
   const match = /^(?:0x)?([0-9a-f]{4})\s*:\s*(?:0x)?([0-9a-f]{4})$/i.exec(text.trim())
   return match ? [parseInt(match[1], 16), parseInt(match[2], 16)] : null
 }
-function Identification({ snap, change }: GroupProps) {
+type ProbeLog = {
+  unit: string; rule: string; endpoint: string; attempts: number; successes: number; deferred: number
+  durationMs: number; last: number; backoffMs: number
+}
+type ProbeData = { devices: Record<string, string>; probes: ProbeLog[] }
+
+function ProbeSettings({ snap, change, devices, revision }: GroupProps & { devices: Usb[]; revision: number }) {
+  const excluded = snap.settings.probe_exclusions ?? []
+  const [summary, setSummary] = useState<ProbeData>({ devices: {}, probes: [] })
+  const [selected, select] = useState("")
+  const [error, setError] = useState(false)
+  const [version, refresh] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const end = Math.max(0, ...summary.probes.map(row => row.backoffMs))
+    if (!end) return
+    const start = performance.now()
+    const timer = window.setInterval(() => {
+      const ms = performance.now() - start
+      setElapsed(ms)
+      if (ms >= end) window.clearInterval(timer)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [summary])
+  useEffect(() => {
+    if (snap.demo) return
+    let current = true
+    void action<ProbeData>("probeDiagnostics").then(data => {
+      if (current) { setSummary(data); setElapsed(0); setError(false) }
+    }).catch(() => { if (current) setError(true) })
+    return () => { current = false }
+  }, [snap.demo, revision, devices, version])
+  const names = new Map(Object.entries(summary.devices))
+  for (const d of devices) {
+    const pair = usbId([d.vid, d.pid])
+    if (![...names.keys()].some(id => id.startsWith(pair + "@"))) names.set(pair, d.name)
+  }
+  const describe = (unit: string) => {
+    const [id, token] = unit.split("@")
+    const scope = token ? "#" + token.slice(-6).toUpperCase() : t("相同 VID:PID 的全部设备")
+    return [names.get(unit) || t("未连接的设备"), id, scope].join(" · ")
+  }
+  const options = [...new Set([...names.keys(), ...summary.probes.map(row => row.unit)])]
+    .filter(unit => !excluded.includes(unit) && !excluded.includes(unit.split("@")[0]))
+    .map((unit): Item => [unit, describe(unit)])
+  const active = options.some(([key]) => key === selected)
+  function exclude(unit: string) {
+    change({ probe_exclusions: [...excluded, unit] })
+    select("")
+  }
+  return <div data-probe-settings className="min-w-0 wrap-anywhere">
+    <Row title={t("排除实验性探测")} hint={t("只停止实验性探测，保留常规监测。")}>
+      <Choice label={t("排除实验性探测")} wide options={options} value={active ? selected : null}
+        set={select} disabled={snap.demo} />
+      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={!active || snap.demo} onPress={() => exclude(selected)}>
+        <Plus size={14} aria-hidden />{t("添加")}
+      </Button>
+    </Row>
+    {excluded.map(unit => <Row key={unit} title={describe(unit)}>
+      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={snap.demo}
+        onPress={() => change({ probe_exclusions: excluded.filter(id => id !== unit) })}>
+        {t("移除排除项")}
+      </Button>
+    </Row>)}
+    <div className="flex flex-wrap gap-2 justify-between items-center pb-2">
+      <strong className="text-sm">{t("探测记录")} · {t("仅本次运行")}</strong>
+      <Button className="ms-auto" size="sm" variant="secondary" isDisabled={snap.demo} onPress={() => refresh(n => n + 1)}>
+        <RefreshCw size={14} aria-hidden />{t("刷新")}
+      </Button>
+    </div>
+    {error ? <Feedback message={t("未能读取设备列表，请重试。")} /> :
+      !summary.probes.length && <p className="text-muted text-xs pb-3">{t("暂无探测记录")}</p>}
+    {[...summary.probes].sort((a,b) => b.last - a.last).map(row =>
+      <div key={row.unit+"|"+row.rule+"|"+row.endpoint} className="rounded-lg bg-surface-secondary px-3 py-2 mb-2 text-xs leading-5 tabular-nums">
+        <div className="font-medium"><bdi>{describe(row.unit)}</bdi></div>
+        <div className="flex flex-wrap justify-between gap-x-3 text-muted">
+          <bdi className="font-mono">{row.rule}</bdi><bdi>{row.endpoint}</bdi>
+          <time>{new Date(row.last*1000).toLocaleString(dateLocale())}</time>
+        </div>
+        <div className="flex flex-wrap gap-x-4">
+          <span>{t("探测次数")} {row.attempts}</span><span>{t("成功次数")} {row.successes}</span>
+          <span>{t("上次耗时")} {row.durationMs} ms</span><span>{t("推迟次数")} {row.deferred}</span>
+          {row.backoffMs > elapsed && <span>{t("剩余退避时间")} {Math.ceil((row.backoffMs - elapsed) / 1000)} {t("秒")}</span>}
+        </div>
+      </div>)}
+  </div>
+}
+
+export function Identification({ snap, change }: GroupProps) {
   const { ignored, experimental } = snap.settings
   const [devices, setDevices] = useState<Usb[]>([])
   const [text, setText] = useState("")
@@ -488,6 +576,7 @@ function Identification({ snap, change }: GroupProps) {
           set={(experimental) => change({ experimental })}
           hint={t("为部分未知设备尝试读取电量。可能唤醒设备或暂时影响音频，遇到异常请关闭。")}
         />
+        <ProbeSettings snap={snap} change={change} devices={devices} revision={revision} />
       </Section>
       <Section title={t("忽略 HID 设备")} icon={SlidersHorizontal}>
         <Row

@@ -115,8 +115,8 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
         if lengths(tx)?.2 != len || wire.request.len() != len as usize {
             return None;
         }
-        let rx = info.open_device(api).ok()?;
-        let tx = tx.open_device(api).ok()?;
+        let rx = crate::hid::access::open(info, api).ok()?;
+        let tx = crate::hid::access::open(tx, api).ok()?;
         let _batch = super::traffic::begin(info, 0, None, Some(&key));
         let result = tx
             .monitor_set(&wire.request)

@@ -96,6 +96,7 @@ pub struct Settings {
     pub card_runtime: bool,
     pub hover_runtime: bool,
     pub experimental: bool,
+    pub probe_exclusions: Vec<String>,
     pub ignored: Vec<(u16, u16)>,
     pub warn_today: bool,
     pub auto_update: bool,
@@ -125,6 +126,7 @@ impl Default for Settings {
             card_runtime: true,
             hover_runtime: true,
             experimental: false,
+            probe_exclusions: vec![],
             ignored: vec![],
             warn_today: false,
             auto_update: true,
@@ -170,6 +172,7 @@ impl Settings {
         {
             crate::hid::traffic::configure(self);
             crate::hid::ignore(&self.ignored);
+            crate::hid::access::configure(&self.probe_exclusions);
             crate::hid::set_experimental(self.experimental || crate::TRY.get() == Some(&true));
         }
     }

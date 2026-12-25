@@ -1708,14 +1708,21 @@ fn start_control(
     q: &[u8],
     size: u16,
 ) -> Option<std::os::windows::io::OwnedHandle> {
-    use crate::windows_devices::pnp::open;
+    use crate::windows_devices::pnp::open_raw as open;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::{
         Devices::HumanInterfaceDevice::HidD_SetFeature,
         Foundation::{GENERIC_READ, GENERIC_WRITE},
     };
     let path = info.path().to_str().ok()?;
-    let handle = open(path, GENERIC_READ | GENERIC_WRITE).or_else(|| open(path, 0))?;
+    let attempt = |access| {
+        crate::hid::access::opening(
+            (info.vendor_id(), info.product_id()),
+            || open(path, access),
+            Option::is_none,
+        )
+    };
+    let handle = attempt(GENERIC_READ | GENERIC_WRITE).or_else(|| attempt(0))?;
     let mut buf = vec![0; usize::from(size)];
     buf.get_mut(..q.len())?.copy_from_slice(q);
     // SAFETY: the verified HID descriptor gives the complete padded feature
@@ -1953,7 +1960,7 @@ fn presence(
         return None;
     }
     let fresh = receiver.and_then(|c| {
-        let dev = c.open_device(api).ok()?;
+        let dev = crate::hid::access::open(c, api).ok()?;
         flow.execute(|s, q, a, test| s.transfer(&dev, q, 0, a, test))
     });
     let mut last = LAST.lock().ok()?;
@@ -2095,7 +2102,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             ..Device::default()
         });
     }
-    let dev = match info.open_device(api) {
+    let dev = match crate::hid::access::open(info, api) {
         Ok(d) => d,
         Err(_) => {
             return Some(Device {
@@ -2160,7 +2167,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             if lengths(peer)?.0 != length {
                 return None;
             }
-            peer.open_device(api).ok()
+            crate::hid::access::open(peer, api).ok()
         });
     if matches!(sibling, Some(None)) {
         return None;
@@ -2191,7 +2198,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
             {
                 return None;
             }
-            Some(peer.open_device(api).ok()?)
+            Some(crate::hid::access::open(peer, api).ok()?)
         } else {
             None
         };
@@ -2277,7 +2284,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 if lengths(tx)?.1 != size {
                     return None;
                 }
-                let tx = tx.open_device(api).ok()?;
+                let tx = crate::hid::access::open(tx, api).ok()?;
                 tx.monitor_write(q).ok()?;
                 return read_until(&dev, step.timeout.into(), |r| accept(r).then(|| r.to_vec()));
             }

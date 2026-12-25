@@ -121,7 +121,7 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
             && path.contains(&c.collection_path)
     })?;
     let w = engine::report_by_id(&id, &ch.template)?;
-    let d = info.open_device(api).ok()?;
+    let d = crate::hid::access::open(info, api).ok()?;
     query(
         &d,
         &w.request,

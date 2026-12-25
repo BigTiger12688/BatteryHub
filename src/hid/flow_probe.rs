@@ -20,7 +20,7 @@ impl Probe {
         flows: &[Flow],
         f: u16,
     ) -> Option<Device> {
-        let d = c.open_device(api).ok()?;
+        let d = crate::hid::access::open(c, api).ok()?;
         let first = &flows[0];
         let read = |s: &Step| {
             crate::hid::meter::active();
@@ -50,7 +50,7 @@ impl Probe {
         let mut readers = vec![];
         for input in inputs {
             if trigger {
-                if let Ok(reader) = input.open_device(api) {
+                if let Ok(reader) = crate::hid::access::open(input, api) {
                     readers.push(reader)
                 }
             } else {

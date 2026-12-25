@@ -15,6 +15,12 @@ pub(super) fn wide_str(buf: &[u16]) -> String {
 }
 
 pub(crate) fn open(path: &str, access: u32) -> Option<OwnedHandle> {
+    if let Some((pair, _)) = crate::hid::discovery::identity(path) {
+        return crate::hid::access::opening(pair, || open_raw(path, access), Option::is_none);
+    }
+    open_raw(path, access)
+}
+pub(crate) fn open_raw(path: &str, access: u32) -> Option<OwnedHandle> {
     let name: Vec<u16> = path.encode_utf16().chain([0]).collect();
     // SAFETY: name is NUL terminated and CreateFileW returns a new owned handle.
     let h = unsafe {

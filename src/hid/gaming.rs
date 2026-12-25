@@ -24,7 +24,7 @@ pub(super) fn pooled<T>(
     let mut handles = HANDLES.lock().ok()?;
     let fresh = !handles.contains_key(&key);
     if fresh {
-        handles.insert(key.clone(), info.open_device(api).ok()?);
+        handles.insert(key.clone(), crate::hid::access::open(info, api).ok()?);
     }
     let d = handles.get(&key)?;
     // Discard any stale responses queued before this transaction.

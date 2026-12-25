@@ -202,7 +202,7 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
             if !flow.accepts(api, c, [i, o, f]) {
                 continue;
             }
-            let Ok(dev) = c.open_device(api) else {
+            let Ok(dev) = crate::hid::access::open(c, api) else {
                 continue;
             };
             let mut port = Port {

@@ -746,7 +746,7 @@ impl Route {
                     .is_some_and(|[mask, v]| pair.1 & mask != v)
             });
         let wire = engine::report_by_id(id, &self.report)?;
-        let d = info.open_device(api).ok()?;
+        let d = crate::hid::access::open(info, api).ok()?;
         let _batch = super::traffic::begin(info, 0, None, Some(id));
         let scan = super::power::begin(info);
         let response = self.read(&d, &wire, sz.2, wired, timeout);
@@ -941,6 +941,14 @@ fn family_device(
             if !r.layouts.iter().any(|l| l.accepts_info(info, sz)) {
                 continue;
             }
+            let probe = if key != engine::key(id) {
+                let Some(guard) = super::access::Probe::start(info, &key) else {
+                    continue;
+                };
+                Some(guard)
+            } else {
+                None
+            };
             let Some(mut s) = r.run(
                 api,
                 info,
@@ -951,6 +959,9 @@ fn family_device(
             ) else {
                 continue;
             };
+            if let Some(guard) = probe {
+                guard.success();
+            }
             if r.infer_kind == Some(true) {
                 let count = |u| {
                     all.iter()
@@ -1004,6 +1015,7 @@ pub(super) fn poll_families(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) 
         let id = (c.vendor_id(), c.product_id());
         if !super::blocked(c)
             && family_candidate(id.0, id.1)
+            && (super::matched(id.0, id.1) || super::access::permitted(c))
             && !super::custom::configured(id.0, id.1)
             && !matches!(c.bus_type(), hidapi::BusType::Bluetooth)
             && let Some(sz) = lengths(c)

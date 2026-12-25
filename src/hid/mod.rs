@@ -1,11 +1,14 @@
 //! Battery queries for known HID collections. Never open an arbitrary device to
 //! guess a protocol. See README.md for transport assumptions and attribution.
 
+pub mod access;
 mod autodetect;
 mod boards;
 pub mod custom;
 pub(crate) mod discovery;
-pub use discovery::{device_broadcast, hotplug_revision, invalidate_inventory, watch_inventory};
+pub use discovery::{
+    device_broadcast, hotplug_revision, invalidate_inventory, inventory_ids, watch_inventory,
+};
 mod endpoints;
 mod engine;
 mod events;

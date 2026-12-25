@@ -182,6 +182,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             || mice::family_candidate(id.0, id.1)
             || super::endpoints::candidate(c)
             || safety::blocked(c)
+            || !super::access::permitted(c)
             || !matches!(c.bus_type(), hidapi::BusType::Usb)
         {
             continue;
@@ -235,6 +236,7 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
         let Some(name) = names.remove(&id) else {
             continue;
         };
+        let Some(profile) = policy(f) else { continue };
         let mut skipped = false;
         let reply = interfaces.into_iter().take(4).find_map(|c| {
             if safety::blocked(c)
@@ -244,12 +246,21 @@ pub(super) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>, excluded:
             {
                 return None;
             }
-            ask(api, c, f, &mut skipped).map(|r| (r, c))
+            let Some(probe) = super::access::Probe::start(c, &format!("auto:{f}")) else {
+                skipped = true;
+                return None;
+            };
+            let r = ask(api, c, f, &mut skipped)?;
+            if (r.percent > 0 || log.confirmed.contains_key(&id))
+                && !(profile.reject_charging == Some(true) && r.charging)
+            {
+                probe.success();
+            }
+            Some((r, c))
         });
         if skipped && reply.is_none() {
             continue;
         }
-        let Some(profile) = policy(f) else { continue };
         let reading = reply.filter(|(r, _)| {
             (r.percent > 0 || log.confirmed.contains_key(&id))
                 && !(profile.reject_charging == Some(true) && r.charging)

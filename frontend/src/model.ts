@@ -27,6 +27,7 @@ export type Settings = {
   pinned: boolean
   hover_percent: boolean
   experimental: boolean
+  probe_exclusions?: string[]
   ignored: [number, number][]
   warn_today: boolean
   auto_update: boolean
@@ -138,6 +139,14 @@ export type Transport = {
   failures: number
 }
 export type Energy = {
+  hidAccess?: {
+    enumerations: number
+    opens: number
+    openFailures: number
+    slowOpens: number
+    reads: number
+    writes: number
+  }
   transport?: Transport | null
   active: number
   passive: number
@@ -158,6 +167,7 @@ export type Energy = {
   }
 }
 export type Device = {
+  hidAccess?: Energy["hidAccess"]
   energy?: Energy | null
   reception?: Reception
   forecast?: Forecast

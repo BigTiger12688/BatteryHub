@@ -42,17 +42,21 @@ impl Control {
                 .collect();
             // SAFETY: HID enumeration supplied the path, held and terminated
             // above. No creation, exclusive access, or asynchronous operations.
-            let raw = unsafe {
-                CreateFileW(
-                    path.as_ptr(),
-                    GENERIC_READ | GENERIC_WRITE,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    std::ptr::null(),
-                    OPEN_EXISTING,
-                    0,
-                    std::ptr::null_mut(),
-                )
-            };
+            let raw = crate::hid::access::opening(
+                (info.vendor_id(), info.product_id()),
+                || unsafe {
+                    CreateFileW(
+                        path.as_ptr(),
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        std::ptr::null(),
+                        OPEN_EXISTING,
+                        0,
+                        std::ptr::null_mut(),
+                    )
+                },
+                |h| *h == INVALID_HANDLE_VALUE,
+            );
             if raw == INVALID_HANDLE_VALUE {
                 return None;
             }
