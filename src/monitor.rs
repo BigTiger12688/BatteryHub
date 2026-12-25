@@ -356,16 +356,19 @@ impl Cache {
                 d.charging = charging;
             }
         }
+        let present: HashSet<_> = out.iter().map(|d| d.key.as_str()).collect();
+        let mut absent = Vec::new();
         for (key, (time, old)) in &self.0 {
-            if !out.iter().any(|d| &d.key == key) {
+            if !present.contains(key.as_str()) {
                 let mut stale = old.clone();
                 stale.cached_at = Some(*time);
                 stale.asleep = true;
                 stale.detail.clear();
                 clear_telemetry(&mut stale);
-                out.push(stale);
+                absent.push(stale);
             }
         }
+        out.extend(absent);
         out
     }
 }
@@ -842,7 +845,16 @@ impl Monitor {
             }
             self.charge.adjust(d, now);
         }
-        let mut incoming = self.cache[feed as usize].update_normalized(input, now);
+        let cache = &mut self.cache[feed as usize];
+        if feed == Feed::Custom && !cache.0.is_empty() {
+            // The custom scheduler emits a row or a replay marker for every
+            // retained profile. A removed profile must not return from grace.
+            let present: HashSet<_> = input.iter().map(|d| d.key.as_str()).collect();
+            cache
+                .0
+                .retain(|k, _| replayed.contains(k) || present.contains(k.as_str()));
+        }
+        let mut incoming = cache.update_normalized(input, now);
         let mut retain = vec![];
         let checking = &mut self.checking[feed as usize];
         incoming.retain(|d| !replayed.contains(&d.key));
@@ -2067,6 +2079,45 @@ mod tests {
         poll(&mut m, row(false, false), 360);
         m.receive(Feed::Custom, vec![], now + 361);
         assert!(m.devices.is_empty() && !m.needs_confirmation(Feed::Custom));
+    }
+
+    #[test]
+    fn custom_removal_expires_grace_but_replay_and_other_feeds_keep_their_own_age() {
+        let mut m = Monitor::default();
+        let row = |key: &str| Device {
+            key: key.into(),
+            percent: 64,
+            grace_sec: 300,
+            ..Default::default()
+        };
+        m.accept(vec![row("ordinary")], 100);
+        m.receive(
+            Feed::Custom,
+            vec![row("custom:drop"), row("custom:stay")],
+            100,
+        );
+        let mut stay = row("custom:stay");
+        stay.replayed = true;
+        m.receive(Feed::Custom, vec![stay], 101);
+        assert_eq!(m.devices.len(), 2);
+        assert!(!m.last.contains_key("custom:drop"));
+        assert_eq!(m.last["custom:stay"].time, Some(100));
+        assert_eq!(m.cache[Feed::Custom as usize].0.len(), 1);
+        m.receive(Feed::Custom, vec![], 102);
+        assert_eq!(m.devices.len(), 1);
+        assert_eq!(m.devices[0].key, "ordinary");
+        let mut readd = row("custom:drop");
+        readd.percent = -1;
+        m.receive(Feed::Custom, vec![readd], 103);
+        assert_eq!(
+            m.devices
+                .iter()
+                .find(|d| d.key == "custom:drop")
+                .unwrap()
+                .percent,
+            -1
+        );
+        assert!(m.cache[Feed::Custom as usize].0.is_empty());
     }
 
     #[test]
