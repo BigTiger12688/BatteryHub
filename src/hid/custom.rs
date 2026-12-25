@@ -1577,15 +1577,38 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
     poll_known(plan, force, BTreeSet::new())
 }
 
+enum Work<'a> {
+    Personal(&'a Record),
+    Library(&'a catalog::Rule),
+}
+
+// Both sources consume the same worker budget. Use the oldest attempt
+// across both, including a failed one, so a slow rule rotates to the back.
+fn work_order<'a>(
+    personal: &'a [(Option<Instant>, Record)],
+    library: Vec<(Option<Instant>, &'a catalog::Rule)>,
+) -> impl Iterator<Item = Work<'a>> {
+    let mut queue: Vec<_> = personal
+        .iter()
+        .map(|(time, r)| (*time, Work::Personal(r)))
+        .chain(
+            library
+                .into_iter()
+                .map(|(time, r)| (time, Work::Library(r))),
+        )
+        .collect();
+    queue.sort_by_key(|p| p.0);
+    queue.into_iter().map(|(_, job)| job)
+}
+
 pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec<Device> {
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
-    let mut due =
+    let due =
         with_state(|s| Ok(s.due_records(started, plan, force, super::ignored))).unwrap_or_default();
     let official = catalog::enabled();
     if !due.is_empty() || !official.is_empty() {
-        due.sort_by_key(|v| v.0);
         let deadline = Instant::now() + Duration::from_millis(1750);
         let worker_plan = plan.clone();
         let known_for_worker = if official.is_empty() {
@@ -1600,9 +1623,27 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                 // The 1.75s batch must still fit a complete 1.4s query plan
                 // plus handle setup. Passive reads share this worker too.
                 super::traffic::inventory(deadline, Duration::from_millis(1500));
-                for (_, r) in due {
+                let library = catalog::due_rules(
+                    api,
+                    &official,
+                    started,
+                    &worker_plan,
+                    force,
+                    &known_for_worker,
+                );
+                for job in work_order(&due, library) {
                     if Instant::now() >= deadline {
                         break;
+                    }
+                    let r = match job {
+                        Work::Library(rule) => {
+                            catalog::poll_one(api, rule, started, deadline, &known_for_worker);
+                            continue;
+                        }
+                        Work::Personal(r) => r,
+                    };
+                    if !r.current() {
+                        continue;
                     }
                     let _scope = crate::hid::traffic::known(
                         r.profile.ids(),
@@ -1610,7 +1651,7 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                         r.profile.power_policy.unwrap_or_default(),
                     );
                     let result =
-                        transaction::measured(&r.id, || read_one(api, &r, deadline, true)).ok();
+                        transaction::measured(&r.id, || read_one(api, r, deadline, true)).ok();
                     let (result, denied) = batch_result(
                         result,
                         crate::hid::traffic::denied(),
@@ -1618,20 +1659,9 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                         deadline,
                     );
                     with_state(|s| {
-                        s.record_poll(&r, started, result, denied);
+                        s.record_poll(r, started, result, denied);
                         Ok(())
                     })?;
-                }
-                if !official.is_empty() && Instant::now() < deadline {
-                    catalog::poll(
-                        api,
-                        &official,
-                        started,
-                        deadline,
-                        &worker_plan,
-                        force,
-                        &known_for_worker,
-                    );
                 }
                 Ok(())
             },
@@ -1794,6 +1824,55 @@ mod tests {
         assert_eq!(selected_interval(driver, Some(&selected)), expected);
         assert_ne!(base, expected);
         assert_eq!(selected_interval(driver, None), base);
+    }
+
+    #[test]
+    fn slow_first_job_cannot_starve_either_source_across_bounded_batches() {
+        let now = Instant::now();
+        let personal = |id: &str| Record {
+            id: id.into(),
+            profile: sample(),
+            enabled: true,
+        };
+        let mut own = [(None, personal("a")), (None, personal("b"))];
+        let rule = catalog::Rule {
+            id: "official-c".into(),
+            release: 256,
+            profile: sample(),
+            review: None,
+        };
+        let mut last = None;
+        let mut sequence = String::new();
+        // Simulate a slow transfer exhausting the whole budget on each pass.
+        for i in 0..12 {
+            let at = Some(now + Duration::from_secs(i * 60));
+            let id = match work_order(&own, vec![(last, &rule)]).next().unwrap() {
+                Work::Personal(r) => r.id.clone(),
+                Work::Library(r) => r.id.clone(),
+            };
+            match id.as_str() {
+                "a" => {
+                    own[0].0 = at;
+                    sequence.push('a');
+                }
+                "b" => {
+                    own[1].0 = at;
+                    sequence.push('b');
+                }
+                "official-c" => {
+                    last = at;
+                    sequence.push('c');
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(sequence, "abcabcabcabc");
+        assert!(matches!(
+            work_order(&own, vec![(None, &rule)]).next(),
+            Some(Work::Library(_))
+        ));
+        assert_eq!(work_order(&own, vec![]).count(), 2);
+        assert_eq!(work_order(&[], vec![(last, &rule)]).count(), 1);
     }
 
     #[test]

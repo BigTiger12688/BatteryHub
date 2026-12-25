@@ -649,20 +649,22 @@ fn observed_row(rule: &Rule, result: Option<Device>, seen: bool, deferred: bool)
 
 // Do not open absent products or publish a library rule
 // before its first valid reply. Misses never create phantom offline devices.
-pub(super) fn poll(
+pub(super) fn due_rules<'a>(
     api: &HidApi,
-    rules: &[Rule],
+    rules: &'a [Rule],
     started: Instant,
-    deadline: Instant,
     plan: &QueryPlan,
     force: bool,
     known_ids: &BTreeSet<String>,
-) {
+) -> Vec<(Option<Instant>, &'a Rule)> {
+    if rules.is_empty() {
+        return Vec::new();
+    }
     let present: BTreeSet<_> = candidates(api)
         .into_iter()
         .map(|c| ((c.vendor_id(), c.product_id()), c.release_number()))
         .collect();
-    let mut pending = locked(|lib| {
+    locked(|lib| {
         let mut pending = Vec::new();
         for r in rules {
             let pair = r.profile.ids();
@@ -682,38 +684,44 @@ pub(super) fn poll(
         }
         Ok(pending)
     })
-    .unwrap_or_default();
-    pending.sort_by_key(|p| p.0);
-    for (_, rule) in pending {
-        if Instant::now() >= deadline {
-            break;
-        }
-        let policy = super::native::power_policy(&rule.id)
-            .or(rule.profile.power_policy)
-            .unwrap_or_default();
-        let key = format!("custom:{}", rule.id);
-        let _scope = crate::hid::traffic::known(rule.profile.ids(), &key, policy);
-        let standard = assistant::has_standard_battery(api, rule.profile.ids());
-        let result = if standard {
-            None
-        } else {
-            super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
-        };
-        let (result, denied) = batch_result(
-            result,
-            crate::hid::traffic::denied(),
-            Instant::now(),
-            deadline,
-        );
-        // Preferences alone do not prove that this rule ever matched.
-        let seen = !standard && known_ids.contains(&rule.id);
-        let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
-        let _ = locked(|lib| {
-            let result = observed_row(rule, result, seen, denied);
-            lib.record_poll(rule, started, result, denied, preference);
-            Ok(())
-        });
+    .unwrap_or_default()
+}
+
+pub(super) fn poll_one(
+    api: &HidApi,
+    rule: &Rule,
+    started: Instant,
+    deadline: Instant,
+    known_ids: &BTreeSet<String>,
+) {
+    if !available(rule) {
+        return;
     }
+    let policy = super::native::power_policy(&rule.id)
+        .or(rule.profile.power_policy)
+        .unwrap_or_default();
+    let key = format!("custom:{}", rule.id);
+    let _scope = crate::hid::traffic::known(rule.profile.ids(), &key, policy);
+    let standard = assistant::has_standard_battery(api, rule.profile.ids());
+    let result = if standard {
+        None
+    } else {
+        super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
+    };
+    let (result, denied) = batch_result(
+        result,
+        crate::hid::traffic::denied(),
+        Instant::now(),
+        deadline,
+    );
+    // Preferences alone do not prove that this rule ever matched.
+    let seen = !standard && known_ids.contains(&rule.id);
+    let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
+    let _ = locked(|lib| {
+        let result = observed_row(rule, result, seen, denied);
+        lib.record_poll(rule, started, result, denied, preference);
+        Ok(())
+    });
 }
 
 pub(super) fn visible(started: Instant, plan: &QueryPlan, known: &BTreeSet<String>) -> Vec<Device> {
