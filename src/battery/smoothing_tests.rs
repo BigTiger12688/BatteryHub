@@ -164,7 +164,7 @@ fn rate_windows_exclude_gaps_voltage_only_and_unconfirmed_steps() {
     }
     let study: Study = serde_json::from_value(serde_json::to_value(&t.study).unwrap()).unwrap();
     assert_eq!(study.report(), data);
-    t.reset_learning("draining");
+    t.reset_sessions(Some("draining"));
     assert!(
         t.study.select(Some("draining"))["batteries"]
             .as_array()

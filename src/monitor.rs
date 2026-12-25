@@ -236,9 +236,28 @@ pub(crate) fn save(path: &Path, value: &impl Serialize) -> io::Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?
     }
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, data)?;
-    fs::rename(tmp, path)
+    use std::{
+        io::Write,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    // Each writer owns its temporary file, including when two saves overlap.
+    let (tmp, mut file) = loop {
+        let nonce = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("{}.{nonce}.tmp", std::process::id()));
+        match fs::File::create_new(&tmp) {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let result = file.write_all(&data);
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 
 const STUDY: &str = "battery-study.json";
@@ -517,6 +536,8 @@ pub struct Monitor {
     // Fast retries are only warranted after conflicting activity and link
     // reports, not for every keyboard that sends battery levels infrequently.
     link_retries: HashSet<String>,
+    settings_dirty: bool,
+    purge_learning: bool,
     catalog_dirty: bool,
     reading_revision: u64,
     alerts: Alerts,
@@ -637,6 +658,7 @@ impl Monitor {
         }
         Ok(Self {
             last,
+            purge_learning: !settings.record,
             settings,
             devices,
             history,
@@ -1414,20 +1436,33 @@ impl Monitor {
         }
         // A diagnostic file error must never prevent saving user data.
         let metrics = crate::energy::persist(dir, self.settings.record, settings_changed);
-        let write = || -> io::Result<()> {
-            if !self.settings.record && settings_changed {
-                for file in [STUDY, "runtime-learning.json"] {
-                    match fs::remove_file(dir.join(file)) {
-                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                        _ => {}
-                    }
+        // Persist preferences independently of derived data. Retry a failed
+        // preference write on the next ordinary save, even without a UI edit.
+        self.settings_dirty |= settings_changed;
+        if settings_changed {
+            self.purge_learning = !self.settings.record;
+        }
+        let preferences = if self.settings_dirty {
+            let result = save(&dir.join("settings.json"), &self.settings);
+            self.settings_dirty = result.is_err();
+            result
+        } else {
+            Ok(())
+        };
+        let mut cleanup = Ok(());
+        if self.purge_learning && !self.settings.record {
+            for file in [STUDY, "runtime-learning.json"] {
+                if let Err(e) = fs::remove_file(dir.join(file))
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    cleanup = Err(e);
                 }
             }
+            self.purge_learning = cleanup.is_err();
+        }
+        let write = || -> io::Result<()> {
             if due {
                 save(&dir.join(STUDY), &self.charge.study)?;
-            }
-            if settings_changed {
-                save(&dir.join("settings.json"), &self.settings)?
             }
             if self.catalog_dirty {
                 let mut saved = self.devices.clone();
@@ -1455,7 +1490,11 @@ impl Monitor {
             }
             self.catalog_dirty = false;
             self.dirty = false;
-            self.error = metrics.err().map(|err| err.to_string())
+            self.error = preferences
+                .and(cleanup)
+                .and(metrics)
+                .err()
+                .map(|err| err.to_string())
         }
     }
 
@@ -1473,6 +1512,66 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_settings_retry_until_success_and_never_leave_partial_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-retry-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        let path = dir.join("settings.json");
+        fs::create_dir_all(&path).unwrap();
+        m.settings.interval = 301;
+        for edited in [true, false] {
+            m.persist(edited);
+            assert!(m.settings_dirty && m.error.is_some());
+            assert!(dir.join("status.json").exists());
+            assert!(!fs::read_dir(&dir).unwrap().any(|f| {
+                f.unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext == "tmp")
+            }));
+        }
+        fs::remove_dir(&path).unwrap();
+        m.persist(false);
+        assert!(m.error.is_none() && !m.settings_dirty);
+        assert_eq!(
+            Monitor::from_dir(dir.clone()).unwrap().settings.interval,
+            301
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn blocked_learning_cleanup_cannot_undo_preferences_and_retries_after_restart() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-purge-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let mut m = Monitor::from_dir(dir.clone()).unwrap();
+        let blocker = dir.join(STUDY);
+        fs::create_dir_all(&blocker).unwrap();
+        let model = dir.join("runtime-learning.json");
+        fs::write(&model, b"{}").unwrap();
+        m.settings.record = false;
+        m.settings.interval = 200;
+        m.persist(true);
+        assert!(m.error.is_some() && m.purge_learning && !m.settings_dirty);
+        assert!(!model.exists());
+        let mut reopened = Monitor::from_dir(dir.clone()).unwrap();
+        assert!(!reopened.settings.record);
+        assert_eq!(reopened.settings.interval, 200);
+        fs::remove_dir(&blocker).unwrap();
+        fs::write(&blocker, b"{}").unwrap();
+        reopened.persist(false);
+        assert!(!blocker.exists());
+        assert!(reopened.error.is_none() && !reopened.purge_learning && !model.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn status_only_update_cannot_extend_grace_or_add_history_points() {

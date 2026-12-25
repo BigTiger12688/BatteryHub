@@ -361,7 +361,7 @@ fn clearing_all_sessions_resets_pending_evidence_like_single_reset() {
             t.adjust(&mut row(key, pct), 100 + i as i64);
         }
     }
-    t.reset_learning("one");
+    t.reset_sessions(Some("one"));
     assert!(
         t.sessions["one"].parts[""]
             .as_ref()

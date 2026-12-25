@@ -735,9 +735,6 @@ impl Tracker {
                 .insert(String::new(), Some(r));
         }
     }
-    pub fn reset_learning(&mut self, key: &str) {
-        self.reset_sessions(Some(key));
-    }
     pub(crate) fn reset_sessions(&mut self, key: Option<&str>) {
         self.study.clear(key);
         for (_, session) in self
