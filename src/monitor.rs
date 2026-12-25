@@ -675,7 +675,9 @@ impl Monitor {
         for d in &self.devices {
             if d.connected
                 && Feed::of(&d.key) == Feed::Standard
-                && d.input_id.is_some_and(&missing)
+                // Non-input HID devices have no activity ID. Prefer the
+                // physical transport over a routed child or input identity.
+                && d.usb_id.or(d.input_id).is_some_and(&missing)
                 && !input.iter().any(|row| row.key == d.key)
             {
                 let mut gone = disconnect(d.clone());
@@ -1700,6 +1702,33 @@ mod tests {
         m.receive_power(vec![sample(109)], 109);
         assert_eq!(m.last["bt:sample"].time, Some(109));
         assert_eq!(m.last["other"].time, Some(100));
+    }
+
+    #[test]
+    fn detached_usb_without_input_id_cannot_survive_on_grace_cache() {
+        let mut m = Monitor::default();
+        let d = Device {
+            key: "audio".into(),
+            usb_id: Some((31, 41)),
+            grace_sec: 600,
+            percent: 55,
+            charging: true,
+            ..Default::default()
+        };
+        m.accept(vec![d.clone()], 100);
+        let mut live = vec![d];
+        m.include_detached(&mut live, |_| true);
+        assert_eq!(live.len(), 1);
+        for t in [101, 104] {
+            let mut rows = vec![];
+            m.include_detached(&mut rows, |pair| pair == (31, 41));
+            assert_eq!(rows.len(), 1);
+            assert!(!rows[0].connected && !rows[0].charging);
+            m.accept(rows, t);
+        }
+        assert!(!m.devices[0].connected);
+        assert_eq!(m.devices[0].cached_at, Some(100));
+        assert_eq!(m.minimum(), None);
     }
 
     #[test]
