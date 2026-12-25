@@ -190,7 +190,7 @@ fn decode<'a>(
         };
         let mut intern = |id: &str, cfg: &mut Arc<engine::Config>| -> Result<()> {
             if let Some((count, _)) = &header {
-                Arc::make_mut(cfg).defer_file(i + 1, *count);
+                Arc::make_mut(cfg).defer_file(*count);
                 return Ok(());
             }
             let source: Source = serde_json::from_str(row.get()).map_err(|_| "设备库格式无效")?;
@@ -225,7 +225,7 @@ fn decode<'a>(
         let mut rule = match entry {
             Entry::Adapter(mut a) => {
                 if let Some((_, refs)) = &header {
-                    snapshot.register_headers(&a.id, refs.clone())?;
+                    snapshot.register_headers(&a.id, refs.clone(), i + 1)?;
                 }
                 snapshot.register_policy(&a.id, a.power_policy);
                 snapshot.register(&a.id, std::mem::take(&mut a.templates));
@@ -241,7 +241,7 @@ fn decode<'a>(
                     intern(&b.product, cfg)
                 })?;
                 if let Some((_, refs)) = &header {
-                    snapshot.register_headers(&b.product, refs.clone())?;
+                    snapshot.register_headers(&b.product, refs.clone(), i + 1)?;
                 }
                 snapshot.register_policy(&b.product, b.power_policy);
                 snapshot.register(&b.product, std::mem::take(&mut b.templates));
@@ -287,12 +287,31 @@ pub fn validate_library(bytes: &[u8]) -> Result<usize> {
 
 // A partial profile document is useful for layout validation. Only a complete
 // snapshot may advance the persistent version floor.
-pub(crate) fn validate_snapshot(bytes: &[u8]) -> Result<usize> {
-    let (rules, details) = parse(bytes)?;
-    if details.models.is_empty() {
-        return Err("设备库缺少基础型号".into());
+// Hold the immutable validated graph across verified staging. Never
+// publish it before the disk generation has been committed.
+pub(crate) struct Prepared(Library);
+impl Prepared {
+    pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
+        let library = parse(bytes)?;
+        if library.1.models.is_empty() {
+            return Err("设备库缺少基础型号".into());
+        }
+        Ok(Self(library))
     }
-    Ok(rules.len() + details.snapshot.configs.len())
+    pub(crate) fn count(&self) -> usize {
+        let (rules, details) = &self.0;
+        rules.len() + details.snapshot.configs.len()
+    }
+    pub(crate) fn version(&self) -> u32 {
+        let (_, details) = &self.0;
+        details.meta["version"]
+            .as_u64()
+            .expect("decoded catalog version") as u32
+    }
+}
+#[cfg(test)]
+fn validate_snapshot(bytes: &[u8]) -> Result<usize> {
+    Prepared::parse(bytes).map(|p| p.count())
 }
 
 struct Catalog {
@@ -421,11 +440,8 @@ fn locked<T>(f: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
 }
 
 /// Called only by the authenticated update path, never by a profile import.
-pub fn activate_library(bytes: &[u8]) -> Result<usize> {
-    let (parsed, details) = parse(bytes)?;
-    if details.models.is_empty() {
-        return Err("设备库缺少基础型号".into());
-    }
+pub(crate) fn activate_library(prepared: Prepared) -> Result<usize> {
+    let Prepared((parsed, details)) = prepared;
     let n = with_state(|state| {
         let current = engine::snapshot();
         let mut records = state.records.clone();

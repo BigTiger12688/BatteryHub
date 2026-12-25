@@ -3,7 +3,7 @@
 
 use super::sources::{self, Source};
 use super::{REPO, get, io_error, parse_key, replace, unhex};
-use crate::hid::custom::{activate_library, validate_snapshot};
+use crate::hid::custom::{Prepared, activate_library};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,6 +41,7 @@ struct Manifest {
     sha256: String,
 }
 
+#[cfg(test)]
 #[derive(Deserialize)]
 struct Version {
     version: u32,
@@ -50,16 +51,17 @@ fn key() -> Option<VerifyingKey> {
     parse_key(PUBLIC_KEY?)
 }
 
-fn document(bytes: &[u8]) -> Result<Status, String> {
-    let count = validate_snapshot(bytes)?;
-    let version = serde_json::from_slice::<Version>(bytes)
-        .map_err(|_| "设备库缺少版本号。")?
-        .version;
-    Ok(Status {
-        version,
-        count,
-        updated: false,
-        configured: key().is_some(),
+struct Verified {
+    version: u32,
+    count: usize,
+    snapshot: Prepared,
+}
+fn document(bytes: &[u8]) -> Result<Verified, String> {
+    let snapshot = Prepared::parse(bytes)?;
+    Ok(Verified {
+        version: snapshot.version(),
+        count: snapshot.count(),
+        snapshot,
     })
 }
 
@@ -82,8 +84,15 @@ pub fn status() -> Status {
     *current().lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn activate(bytes: &[u8], mut next: Status) -> Result<Status, String> {
-    activate_library(bytes)?;
+fn activate(verified: Verified) -> Result<Status, String> {
+    let mut next = Status {
+        version: verified.version,
+        count: verified.count,
+        updated: false,
+        configured: key().is_some(),
+    };
+    // Conflict checks against personal rules still run under the state lock.
+    activate_library(verified.snapshot)?;
     let mut active = current().lock().unwrap_or_else(|p| p.into_inner());
     let changed = active.version != next.version;
     *active = next;
@@ -120,7 +129,7 @@ impl Manifest {
         Ok(())
     }
 
-    fn verify(&self, bytes: &[u8]) -> Result<Status, String> {
+    fn verify(&self, bytes: &[u8]) -> Result<Verified, String> {
         self.check_digest(bytes)?;
         let result = document(bytes)?;
         if result.version != self.version || result.count != self.count {
@@ -204,13 +213,13 @@ fn load_catalog(migrate: bool) -> Result<Status, String> {
         if let Some(data) =
             cache::previous_data(&dir, &key, base.version.max(status().version), m.version)
         {
-            activate(&data, document(&data)?)?;
+            activate(data)?;
         }
         // Surface the failure so the updater can repair this same generation.
         return Err("设备库缓存已损坏，请重新下载已签名的设备库。".into());
     };
     let next = m.verify(&bytes)?;
-    activate(&bytes, next)?;
+    activate(next)?;
     Ok(status())
 }
 
@@ -287,7 +296,7 @@ fn signed_index(key: VerifyingKey) -> Result<Option<Signed>, String> {
 fn download_document(
     manifest: &Manifest,
     mut read: impl FnMut(Source) -> Result<Vec<u8>, String>,
-) -> Result<(Vec<u8>, Status), String> {
+) -> Result<(Vec<u8>, Verified), String> {
     let attempt = |bytes: Vec<u8>| manifest.verify(&bytes).map(|status| (bytes, status));
     read(Source::R2)
         .and_then(attempt)
@@ -369,11 +378,11 @@ fn remote(install: bool) -> Result<Status, String> {
         if manifest.version == active.version {
             return Ok(active);
         }
-        return activate(&bytes, manifest.verify(&bytes)?);
+        return activate(manifest.verify(&bytes)?);
     }
     let (bytes, next) = download_document(&manifest, |source| download_from(source, &manifest))?;
     cache.store(&dir, &manifest, &proof, &bytes)?;
-    activate(&bytes, next)
+    activate(next)
 }
 
 // A bootstrap copy must match the executable exactly. This path runs
@@ -667,7 +676,11 @@ mod tests {
         let m8 = unpack(&proof8, &key).unwrap().0;
         c.store(&dir, &m8, &proof8, &newer).unwrap();
         assert!(root.exists());
-        assert_eq!(cache::previous_data(&dir, &key, 6, 8).unwrap(), data);
+        let recovered = cache::previous_data(&dir, &key, 6, 8).unwrap();
+        assert_eq!(recovered.version, 7);
+        assert_eq!(recovered.count, m.count);
+        assert_eq!(recovered.snapshot.count(), m.count);
+        assert_eq!(crate::library_files::source(&m.folder(&dir)).unwrap(), data);
         assert!(cache::previous_data(&dir, &key, 7, 8).is_none());
         assert!(cache::previous_data(&dir, &key, 6, 7).is_none());
         replace(&path, b"{}").unwrap();

@@ -247,14 +247,13 @@ pub(super) fn previous_data(
     key: &VerifyingKey,
     base: u32,
     floor: u32,
-) -> Option<Vec<u8>> {
+) -> Option<Verified> {
     let previous = previous(dir, key)?;
     if previous.version <= base || previous.version >= floor {
         return None;
     }
     let data = previous.reassemble(&previous.folder(dir)).ok()?;
-    previous.verify(&data).ok()?;
-    Some(data)
+    previous.verify(&data).ok()
 }
 pub(super) fn stage_files(
     dir: &Path,

@@ -50,7 +50,7 @@ pub(super) struct Deferred {
 #[derive(Debug, PartialEq, Eq)]
 enum PlanSource {
     Inline(std::borrow::Cow<'static, str>),
-    File(usize),
+    File,
 }
 #[derive(Default, Deserialize)]
 struct Decoded {
@@ -60,9 +60,12 @@ struct Decoded {
     templates: Protocols,
 }
 impl Config {
-    pub fn defer_file(&mut self, offset: usize, count: usize) {
+    pub fn defer_file(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
         self.deferred = Some(Arc::new(Deferred {
-            source: PlanSource::File(offset),
+            source: PlanSource::File,
             count,
         }));
     }
@@ -176,6 +179,9 @@ pub(super) struct Adapter {
 #[derive(Default)]
 pub(super) struct ConfigIndex {
     entries: BTreeMap<String, Arc<Config>>,
+    // A template can be lazy even if the whole config is already present.
+    // Keep offsets out of editable configs and their equality semantics.
+    files: BTreeMap<String, usize>,
     decoded: Cache<Config, Arc<Decoded>>,
 }
 
@@ -188,15 +194,15 @@ impl std::ops::Deref for ConfigIndex {
 impl ConfigIndex {
     pub fn load(&self, id: &str) -> Option<Arc<Config>> {
         let entry = self.entries.get(id)?;
-        let Some(deferred) = &entry.deferred else {
+        if entry.deferred.is_none() && !self.files.contains_key(id) {
             return Some(entry.clone());
-        };
-        Some(self.decode(entry, deferred)?.config.clone())
+        }
+        Some(self.decode(id, entry)?.config.clone())
     }
-    fn decode(&self, entry: &Arc<Config>, deferred: &Deferred) -> Option<Arc<Decoded>> {
+    fn decode(&self, id: &str, entry: &Arc<Config>) -> Option<Arc<Decoded>> {
         self.decoded.read(entry, || {
-            let decoded = match &deferred.source {
-                PlanSource::Inline(raw) => {
+            let decoded = match entry.deferred.as_ref().map(|d| &d.source) {
+                Some(PlanSource::Inline(raw)) => {
                     let mut cfg = (**entry).clone();
                     cfg.flows = serde_json::from_str(raw).ok()?;
                     cfg.deferred = None;
@@ -205,11 +211,12 @@ impl ConfigIndex {
                         ..Default::default()
                     }
                 }
-                PlanSource::File(offset) => {
+                Some(PlanSource::File) | None => {
+                    let offset = self.files.get(id)?;
                     let raw = crate::library_files::part(*offset).ok()?;
                     let decoded: Decoded = serde_json::from_str(&raw).ok()?;
                     if !decoded.config.valid()
-                        || decoded.config.flows.len() != deferred.count
+                        || decoded.config.flows.len() != entry.flow_count()
                         || decoded.config.reports.len() != decoded.templates.len()
                         || !decoded
                             .config
@@ -352,7 +359,9 @@ impl Snapshot {
         &mut self,
         id: &str,
         collections: BTreeMap<String, String>,
+        offset: usize,
     ) -> Result<(), String> {
+        self.configs.files.insert(id.to_owned(), offset);
         let mut refs = BTreeMap::new();
         for (name, pair) in collections {
             let source = WireSource {
@@ -373,7 +382,7 @@ impl Snapshot {
         let source = self.per_device.get(id)?.get(name)?;
         if source.encoded.is_empty() {
             let entry = self.configs.shared(id)?;
-            let data = self.configs.decode(entry, entry.deferred.as_ref()?)?;
+            let data = self.configs.decode(id, entry)?;
             return data
                 .templates
                 .get(name)
@@ -616,6 +625,7 @@ mod tests {
         let doc: Document = serde_json::from_slice(crate::library_files::bundled()).unwrap();
         let mut configs = ConfigIndex::default();
         configs.entries.clone_from(&BASE.configs.entries);
+        configs.files.clone_from(&BASE.configs.files);
         let mut first = None;
         for raw in doc.rules {
             let entry: Original = serde_json::from_str(raw.get()).unwrap();
@@ -625,6 +635,10 @@ mod tests {
             let id = entry.product.or(entry.id).unwrap();
             let header = configs.get(&id).unwrap();
             assert_eq!(header.flow_count(), original.flows.len(), "{id}");
+            if original.flows.is_empty() {
+                assert_eq!(header, &original, "{id}");
+                assert!(header.compatible(&original), "{id}");
+            }
             let loaded = configs.load(&id).unwrap();
             assert_eq!(*loaded, original, "{id}");
             for (name, wire) in entry.templates {
