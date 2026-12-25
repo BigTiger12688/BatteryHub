@@ -200,6 +200,20 @@ impl ReceiverSchedule {
             .filter(|t| *t > now)
             .fold(fallback, Instant::min)
     }
+    fn eligible(
+        &self,
+        key: &str,
+        now: Instant,
+        base: Duration,
+        plan: &QueryPlan,
+        force: bool,
+    ) -> bool {
+        force
+            || self.attempts.get(key).is_none_or(|(last, previous)| {
+                *previous != base
+                    || now.saturating_duration_since(*last) >= self.gap(key, base, plan)
+            })
+    }
     fn due(
         &mut self,
         key: &str,
@@ -208,21 +222,27 @@ impl ReceiverSchedule {
         plan: &QueryPlan,
         force: bool,
     ) -> bool {
-        if !force
-            && let Some((last, previous)) = self.attempts.get(key)
-            && *previous == base
-            && now.saturating_duration_since(*last) < self.gap(key, base, plan)
-        {
+        if !self.eligible(key, now, base, plan, force) {
             return false;
         }
         self.attempts.insert(key.into(), (now, base));
         true
     }
+    fn unavailable(&mut self) -> Vec<Device> {
+        // Discovery failed. There is no evidence of removal and no usable
+        // handle until enumeration recovers. Keep the last poll deadlines.
+        self.links.clear();
+        self.attempts
+            .keys()
+            .cloned()
+            .map(Device::deferred)
+            .collect()
+    }
     pub fn poll(&mut self, plan: &QueryPlan, force: bool) -> Vec<Device> {
         let start = Instant::now();
         let mut present = BTreeSet::new();
         let Ok(api) = super::discovery::api() else {
-            return vec![];
+            return self.unavailable();
         };
         let mut out = vec![];
         for input in SHARED.iter() {
@@ -296,12 +316,26 @@ impl ReceiverSchedule {
                 }
                 let effective = self.gap(&key, interval, plan);
                 crate::energy::cadence(&key, interval, effective);
-                if guard.is_err() || !self.due(&key, start, interval, plan, force || hinted) {
-                    if guard.is_ok()
-                        && self
-                            .attempts
-                            .get(&key)
-                            .is_some_and(|(at, _)| start.saturating_duration_since(*at) >= interval)
+                if guard.is_err() {
+                    // Do not spin on a latched wake hint while a foreground
+                    // operation owns this interface. Leave the attempt due.
+                    if self.eligible(&key, start, interval, plan, force || hinted) {
+                        self.links.remove(&key);
+                        out.push(Device::deferred(key));
+                    } else {
+                        out.push(Device {
+                            key,
+                            replayed: true,
+                            ..Default::default()
+                        });
+                    }
+                    continue;
+                }
+                if !self.due(&key, start, interval, plan, force || hinted) {
+                    if self
+                        .attempts
+                        .get(&key)
+                        .is_some_and(|(at, _)| start.saturating_duration_since(*at) >= interval)
                     {
                         crate::energy::deferred(&key, interval);
                     }
@@ -322,11 +356,7 @@ impl ReceiverSchedule {
                 let _batch = super::traffic::known(input.product, &key, policy);
                 if !super::traffic::reserve() {
                     self.links.remove(&key);
-                    out.push(Device {
-                        key,
-                        replayed: true,
-                        ..Default::default()
-                    });
+                    out.push(Device::deferred(key));
                     continue;
                 }
                 let mut receiver = match self.links.remove(&key) {
@@ -400,6 +430,30 @@ impl ReceiverSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_discovery_is_not_an_empty_inventory_or_a_new_sample() {
+        use crate::monitor::{Feed, Monitor};
+        let mut m = Monitor::default();
+        let mut schedule = ReceiverSchedule::default();
+        let now = Instant::now();
+        let key = format!("{}inventory", target().spec.identity);
+        let base = Duration::from_secs(3);
+        let plan = QueryPlan::default();
+        assert!(schedule.due(&key, now, base, &plan, false));
+        m.receive(Feed::Scheduled, vec![decode(&sample(), &key).unwrap()], 100);
+        for t in [103, 106] {
+            m.receive(Feed::Scheduled, schedule.unavailable(), t);
+            assert_eq!(m.devices[0].cached_at, Some(100));
+            assert!(m.devices[0].connected && !m.devices[0].live());
+            assert!(!m.needs_confirmation(Feed::Scheduled));
+        }
+        assert!(schedule.due(&key, now + base, base, &plan, false));
+        for t in [109, 112] {
+            m.receive(Feed::Scheduled, vec![], t);
+        }
+        assert!(!m.devices[0].connected);
+    }
+
     #[test]
     fn a_changed_component_breaks_the_run_even_when_minimum_is_unchanged() {
         let mut d = decode(&sample(), "test").unwrap();
