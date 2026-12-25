@@ -239,6 +239,11 @@ fn poller(app: AppHandle, feed: Feed) {
                 thread::sleep(Duration::from_millis(200));
                 continue;
             }
+            let triggers = batteryhub::hid::Refresh::since(
+                requested != manual || (feed == Feed::Scheduled && tick != revision),
+                hardware,
+                attached,
+            );
             manual = requested;
             hardware = attached;
             let reconfigured = tick != revision;
@@ -266,7 +271,7 @@ fn poller(app: AppHandle, feed: Feed) {
             wake_check = false;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => targets.map_or_else(batteryhub::scan_slow, |plan| plan.scan()),
-                Feed::Scheduled => receivers.poll(&plan, force || reconfigured),
+                Feed::Scheduled => receivers.poll_changes(&plan, triggers),
                 Feed::Custom => {
                     // Snapshot only keys; never hold the monitor lock over USB I/O.
                     let known = rt
@@ -275,7 +280,7 @@ fn poller(app: AppHandle, feed: Feed) {
                         .iter()
                         .filter_map(|d| d.key.strip_prefix("custom:").map(str::to_owned))
                         .collect();
-                    batteryhub::hid::custom::poll_known(&plan, force, known)
+                    batteryhub::hid::custom::poll_changes(&plan, triggers, known)
                 }
             }));
             if feed == Feed::Standard {

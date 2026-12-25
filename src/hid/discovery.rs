@@ -54,17 +54,115 @@ pub fn invalidate_inventory() {
     EPOCH.fetch_add(1, Ordering::AcqRel);
 }
 
+type Product = (u16, u16);
+const HISTORY: usize = 64;
+#[derive(Default)]
+struct Changes(std::collections::VecDeque<(u64, Option<Product>)>);
+static CHANGES: Mutex<Changes> = Mutex::new(Changes(std::collections::VecDeque::new()));
+#[derive(Default, Clone)]
+pub struct Refresh {
+    all: bool,
+    products: BTreeSet<Product>,
+}
+impl From<bool> for Refresh {
+    fn from(all: bool) -> Self {
+        Self {
+            all,
+            ..Default::default()
+        }
+    }
+}
+impl Refresh {
+    pub fn since(force: bool, before: u64, after: u64) -> Self {
+        if force || before == after {
+            return force.into();
+        }
+        CHANGES
+            .lock()
+            .map_or_else(|_| true.into(), |events| events.since(before, after))
+    }
+    pub(super) fn includes(&self, pair: Product) -> bool {
+        self.all || self.products.contains(&pair)
+    }
+}
+impl Changes {
+    fn record(&mut self, seq: u64, pair: Option<Product>) {
+        if self.0.len() == HISTORY {
+            self.0.pop_front();
+        }
+        self.0.push_back((seq, pair));
+    }
+    fn since(&self, before: u64, after: u64) -> Refresh {
+        let mut scope = Refresh::default();
+        let mut n = 0;
+        for &(seq, id) in &self.0 {
+            if seq > before && seq <= after {
+                let Some(id) = id else { return true.into() };
+                scope.products.insert(id);
+                n += 1;
+            }
+        }
+        // An overflow, fallback broadcast or concurrent callback can leave a
+        // gap. Keep the original full refresh in every ambiguous case.
+        if after.checked_sub(before) == Some(n) {
+            scope
+        } else {
+            true.into()
+        }
+    }
+}
+// Only consume the fixed VID/PID prefix, never keep a serial number.
+fn interface_product(path: &[u16]) -> Option<Product> {
+    let mut prefix = [0u8; 26];
+    for (out, &unit) in prefix.iter_mut().zip(path) {
+        *out = u8::try_from(unit).ok()?.to_ascii_uppercase();
+    }
+    let text = std::str::from_utf8(&prefix).ok()?;
+    let rest = text.strip_prefix(r"\\?\HID#VID_")?;
+    let (vid, rest) = rest.split_once("&PID_")?;
+    let pid = rest.get(..4)?;
+    if vid.len() != 4
+        || !vid
+            .bytes()
+            .chain(pid.bytes())
+            .all(|b| b.is_ascii_hexdigit())
+        || !matches!(rest.as_bytes().get(4), Some(b'&' | b'#' | 0))
+    {
+        return None;
+    }
+    Some((
+        u16::from_str_radix(vid, 16).ok()?,
+        u16::from_str_radix(pid, 16).ok()?,
+    ))
+}
 unsafe extern "system" fn changed(
     _: HCMNOTIFICATION,
     _: *const c_void,
     _: CM_NOTIFY_ACTION,
-    _: *const CM_NOTIFY_EVENT_DATA,
-    _: u32,
+    data: *const CM_NOTIFY_EVENT_DATA,
+    size: u32,
 ) -> u32 {
     // Even removal and reinsertion at the same path invalidate identity,
     // release number, report lengths and HID collections. No I/O in callbacks.
     invalidate_inventory();
-    HOTPLUG.fetch_add(1, Ordering::Release);
+    let offset = std::mem::offset_of!(CM_NOTIFY_EVENT_DATA, u)
+        + std::mem::offset_of!(CM_NOTIFY_EVENT_DATA_0_0, SymbolicLink);
+    let product = if !data.is_null() && size as usize >= offset + 26 * 2 {
+        // SAFETY: this subscription receives only device-interface events.
+        // The callback's byte count covers all 26 WCHARs, including the
+        // product delimiter. Read no variable-length tail outside that span.
+        let path =
+            unsafe { std::slice::from_raw_parts(data.cast::<u8>().add(offset).cast::<u16>(), 26) };
+        interface_product(path)
+    } else {
+        None
+    };
+    if let Ok(mut changes) = CHANGES.try_lock() {
+        let seq = HOTPLUG.fetch_add(1, Ordering::Release).wrapping_add(1);
+        changes.record(seq, product);
+    } else {
+        HOTPLUG.fetch_add(1, Ordering::Release);
+    }
     super::notify_change();
     0
 }
@@ -369,6 +467,41 @@ mod tests {
                 assert_eq!(initial.reconcile(initial, (value, false)), (value, false));
             }
         }
+    }
+    #[test]
+    fn hotplug_targets_only_known_products_and_falls_back_on_gaps() {
+        let parse = |s: &str| interface_product(&s.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(
+            parse(r"\\?\hid#vid_aBcD&pid_0001&mi_02#serial"),
+            Some((0xabcd, 1))
+        );
+        assert_eq!(
+            parse(r"\\?\HID#VID_1234&PID_5678#device"),
+            Some((0x1234, 0x5678))
+        );
+        for bad in [
+            r"\\?\HID#VID_1234&PID_56789",
+            r"\\?\HID#VID_1234&PID_00ZZ",
+            r"\\?\HID#BTHENUM",
+            "",
+        ] {
+            assert!(parse(bad).is_none());
+        }
+        let mut events = Changes::default();
+        events.record(1, Some((1, 2)));
+        events.record(2, Some((1, 2)));
+        events.record(3, Some((1, 3)));
+        let scope = events.since(0, 3);
+        assert!(scope.includes((1, 2)) && scope.includes((1, 3)) && !scope.includes((1, 4)));
+        assert!(!events.since(2, 3).includes((1, 2)));
+        events.record(4, None);
+        assert!(events.since(3, 4).all && events.since(4, 5).all);
+        for i in 5..75 {
+            events.record(i, Some((2, 1)))
+        }
+        assert!(events.since(4, 74).all);
+        assert!(!events.since(70, 74).all);
+        assert!(Refresh::since(true, 3, 3).all);
     }
     fn known(paths: &Paths) -> BTreeMap<String, Entry> {
         paths

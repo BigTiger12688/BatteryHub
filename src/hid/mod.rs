@@ -7,7 +7,8 @@ mod boards;
 pub mod custom;
 pub(crate) mod discovery;
 pub use discovery::{
-    device_broadcast, hotplug_revision, invalidate_inventory, inventory_ids, watch_inventory,
+    Refresh, device_broadcast, hotplug_revision, invalidate_inventory, inventory_ids,
+    watch_inventory,
 };
 mod endpoints;
 mod engine;

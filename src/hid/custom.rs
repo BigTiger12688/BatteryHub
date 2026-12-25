@@ -804,9 +804,10 @@ impl State {
         &mut self,
         started: Instant,
         plan: &QueryPlan,
-        force: bool,
+        force: impl Into<super::Refresh>,
         ignored: impl Fn(u16, u16) -> bool,
     ) -> Vec<(Option<Instant>, Record)> {
+        let force = force.into();
         let mut due = vec![];
         for r in &self.records {
             if !r.enabled || r.profile.layout().shared_input().is_some() {
@@ -821,7 +822,7 @@ impl State {
                 continue;
             }
             let last = self.cache.get(&r.id).map(|v| v.0);
-            if force
+            if force.includes((vid, pid))
                 || last.is_none_or(|t| {
                     r.profile
                         .due(&r.id, plan, started.saturating_duration_since(t))
@@ -1602,11 +1603,18 @@ fn work_order<'a>(
 }
 
 pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec<Device> {
+    poll_changes(plan, force.into(), known)
+}
+pub fn poll_changes(
+    plan: &QueryPlan,
+    force: super::Refresh,
+    known: BTreeSet<String>,
+) -> Vec<Device> {
     // The desktop schedules from each poll's start. Anchoring to completion
     // would turn a 3 s interval into 6 s whenever a request takes >0 ms.
     let started = Instant::now();
-    let due =
-        with_state(|s| Ok(s.due_records(started, plan, force, super::ignored))).unwrap_or_default();
+    let due = with_state(|s| Ok(s.due_records(started, plan, force.clone(), super::ignored)))
+        .unwrap_or_default();
     let official = catalog::enabled();
     if !due.is_empty() || !official.is_empty() {
         let deadline = Instant::now() + Duration::from_millis(1750);

@@ -262,6 +262,9 @@ impl ReceiverSchedule {
             .collect()
     }
     pub fn poll(&mut self, plan: &QueryPlan, force: bool) -> Vec<Device> {
+        self.poll_changes(plan, force.into())
+    }
+    pub fn poll_changes(&mut self, plan: &QueryPlan, refresh: super::Refresh) -> Vec<Device> {
         let start = Instant::now();
         let mut present = BTreeSet::new();
         let Ok(api) = super::discovery::api() else {
@@ -292,6 +295,7 @@ impl ReceiverSchedule {
             if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
+            let force = refresh.includes(input.product);
             let stamp = super::discovery::ReadStamp::capture();
             let custom = if receivers.len() == 1 {
                 super::custom::override_for(input)

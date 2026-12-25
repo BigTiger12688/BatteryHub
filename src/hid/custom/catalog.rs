@@ -689,7 +689,7 @@ pub(super) fn due_rules<'a>(
     rules: &'a [Rule],
     started: Instant,
     plan: &QueryPlan,
-    force: bool,
+    force: crate::hid::Refresh,
     known_ids: &BTreeSet<String>,
 ) -> Vec<(Option<Instant>, &'a Rule)> {
     if rules.is_empty() {
@@ -708,7 +708,7 @@ pub(super) fn due_rules<'a>(
                 continue;
             }
             let time = lib.attempted.get(&r.id).copied();
-            if force
+            if force.includes(pair)
                 || time.is_none_or(|t| {
                     r.profile
                         .due(&r.id, plan, started.saturating_duration_since(t))
