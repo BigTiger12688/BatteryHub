@@ -764,6 +764,22 @@ impl Profile {
     }
 }
 
+// This budget belongs to the entire worker, not the receiver. If it
+// expires during I/O, neither a late success nor a timeout is a new
+// observation. Retain the attempt time to avoid immediately repeating I/O.
+fn batch_result<T>(
+    result: Option<T>,
+    denied: bool,
+    finished: Instant,
+    deadline: Instant,
+) -> (Option<T>, bool) {
+    if finished >= deadline {
+        (None, true)
+    } else {
+        (result, denied)
+    }
+}
+
 impl Record {
     fn offline(&self) -> Device {
         self.profile.offline_row(&self.id)
@@ -821,6 +837,7 @@ impl State {
         }
         // A passive input may still have arrived after a refused snapshot.
         let device = result.unwrap_or_else(|| {
+            self.sessions.remove(&record.id);
             if denied {
                 record
                     .profile
@@ -1576,15 +1593,18 @@ pub fn poll_with(plan: &QueryPlan, force: bool) -> Vec<Device> {
                     );
                     let result =
                         transaction::measured(&r.id, || read_one(api, &r, deadline, true)).ok();
-                    let denied = crate::hid::traffic::denied();
+                    let (result, denied) = batch_result(
+                        result,
+                        crate::hid::traffic::denied(),
+                        Instant::now(),
+                        deadline,
+                    );
                     with_state(|s| {
-                        if Instant::now() < deadline || (denied && result.is_none()) {
-                            s.record_poll(&r, started, result, denied);
-                        }
+                        s.record_poll(&r, started, result, denied);
                         Ok(())
                     })?;
                 }
-                if !official.is_empty() {
+                if !official.is_empty() && Instant::now() < deadline {
                     catalog::poll(api, &official, started, deadline, &worker_plan, force);
                 }
                 Ok(())
@@ -1747,6 +1767,44 @@ mod tests {
         assert_eq!(selected_interval(driver, Some(&selected)), expected);
         assert_ne!(base, expected);
         assert_eq!(selected_interval(driver, None), base);
+    }
+
+    #[test]
+    fn exhausted_batch_discards_late_results_without_failing_or_retrying_immediately() {
+        let at = Instant::now();
+        let end = at + Duration::from_millis(1750);
+        let r = Record {
+            id: "batch".into(),
+            enabled: true,
+            profile: sample(),
+        };
+        let mut state = State::default();
+        state.records.push(r.clone());
+        let good = Device {
+            key: "custom:batch".into(),
+            percent: 74,
+            ..Default::default()
+        };
+        state.record_poll(&r, at, Some(good.clone()), false);
+        for finished in [end, end + Duration::from_secs(1)] {
+            for result in [None, Some(good.clone())] {
+                let (value, deferred) = batch_result(result, false, finished, end);
+                state.record_poll(&r, at, value, deferred);
+                assert!(state.cache["batch"].1.poll_deferred);
+                assert!(
+                    state
+                        .due_records(
+                            at + Duration::from_millis(50),
+                            &QueryPlan::default(),
+                            false,
+                            |_, _| false
+                        )
+                        .is_empty()
+                );
+            }
+        }
+        assert_eq!(batch_result(Some(42), false, at, end), (Some(42), false));
+        assert_eq!(batch_result(None::<u8>, false, at, end), (None, false));
     }
 
     #[test]

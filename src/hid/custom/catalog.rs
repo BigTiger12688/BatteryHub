@@ -681,16 +681,15 @@ pub(super) fn poll(
         } else {
             super::transaction::measured(&rule.id, || read(api, rule, deadline, true)).ok()
         };
-        let denied = crate::hid::traffic::denied();
+        let (result, denied) = batch_result(
+            result,
+            crate::hid::traffic::denied(),
+            Instant::now(),
+            deadline,
+        );
         let known = denied && crate::hid::traffic::has_preference(&key);
         let _ = locked(|lib| {
-            lib.record_poll(
-                rule,
-                started,
-                result.filter(|_| Instant::now() < deadline),
-                denied,
-                known,
-            );
+            lib.record_poll(rule, started, result, denied, known);
             Ok(())
         });
     }
@@ -820,7 +819,9 @@ mod tests {
         lib.record_poll(&rule, at, Some(restored), false, false);
         assert!(row(&lib, at).live());
         let next = at + Duration::from_secs(60);
-        lib.record_poll(&rule, next, None, true, false);
+        let (late, deferred) = batch_result(Some(row(&lib, at)), false, next, next);
+        lib.record_poll(&rule, next, late, deferred, false);
+        assert!(lib.cache[&rule.id].1.poll_deferred);
         assert_eq!(lib.attempted[&rule.id], next);
         for time in [next, next + Duration::from_secs(180)] {
             let marker = row(&lib, time);
