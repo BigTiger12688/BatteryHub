@@ -199,7 +199,9 @@ To build the installer, also install PowerShell 7 and NSIS 3, then run `pwsh -Fi
 From the repository root on Windows, run `cargo test --locked --lib lifecycle:: -- --nocapture`. Synthetic reports and virtual time drive the production monitor, scheduler, personal rules and history. These tests send no queries to peripherals. Restart cases use isolated temporary directories.
 
 - The default suite checks ordered transitions, pinned regressions, a day of receiver scheduling and 48 random sequences of 96 steps each.
-- An invariant failure prints the seed, zero-based step and a reduced sequence. Use the same commit and seed and enough steps to include the failure.
+- Battery level and charge status can have separate timestamps. The suite delivers four overlapping reports in all 24 orders, routing each through a full scan or a notification. For all 384 combinations it checks both fields and sample age against an independent reference after every delivery and verifies the other device's age stays unchanged.
+- Run `cargo test --locked --lib independent_clocks_match_reference` to isolate that check. Failures show the order, delivery paths and step. Read the path bits from the least significant bit first, with 0 for a scan and 1 for a notification.
+- A random sequence invariant failure prints the seed, zero-based step and a reduced sequence. Use the same commit and seed and enough steps to include the failure.
 - The PowerShell example replays seed 584. For a longer run, set the seed to 0, runs to 8192 and steps to 256 for 2,097,152 random events.
 
 ```powershell

@@ -939,3 +939,65 @@ fn larger_targeted_and_complete_inventories_keep_identical_ownership() {
         }
     }
 }
+
+// The event generator checks broad invariants. Here a separate two-clock
+// oracle knows the exact last gauge and charging signal at every prefix.
+// Deliver the same four packets in every order and on every mix of paths.
+#[test]
+fn independent_clocks_match_reference_for_all_delivery_permutations() {
+    let reports = [(1, 4), (3, 1), (2, 3), (4, 2)];
+    let key = KEYS[0];
+    let mut runs = 0;
+    for encoded in 0usize..256 {
+        let order = [0, 2, 4, 6].map(|shift| (encoded >> shift) & 3);
+        if order.iter().fold(0, |bits, n| bits | (1 << n)) != 15 {
+            continue;
+        }
+        for paths in 0..16 {
+            let mut m = Monitor::default();
+            let mut first = row(key, 0, START, 78);
+            stamp(&mut first, 0, START, false);
+            m.accept(vec![first, row(KEYS[1], 0, START, 91)], START);
+            let (mut gauge, mut status, mut last) = (0, 0, START);
+            for (i, index) in order.into_iter().enumerate() {
+                let (g, s) = reports[index];
+                let now = START + 10 + i as i64;
+                let mut d = row(key, 0, START + g, 78 - g as i32);
+                stamp(&mut d, 0, START + s, s % 2 == 1);
+                if g > gauge {
+                    last = now;
+                }
+                gauge = gauge.max(g);
+                status = status.max(s);
+                let alerts = if paths & (1 << i) == 0 {
+                    m.accept(vec![d, replay(KEYS[1])], now)
+                } else {
+                    m.receive_power(vec![d], now)
+                };
+                assert!(alerts.is_empty());
+                let active = m.devices.iter().find(|x| x.key == key).unwrap();
+                let sample = &active.reception.as_ref().unwrap().samples[0];
+                assert_eq!(
+                    (
+                        sample.raw,
+                        sample.at,
+                        sample.status_at.unwrap_or(sample.at),
+                        active.charging,
+                        m.last[key].time
+                    ),
+                    (
+                        78 - gauge as i32,
+                        START + gauge,
+                        START + status,
+                        status % 2 == 1,
+                        Some(last)
+                    ),
+                    "order={order:?} paths={paths:04b} step={i}"
+                );
+                assert_eq!(m.last[KEYS[1]].time, Some(START));
+            }
+            runs += 1;
+        }
+    }
+    assert_eq!(runs, 384);
+}
