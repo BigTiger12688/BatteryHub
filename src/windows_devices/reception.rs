@@ -30,6 +30,90 @@ pub struct Sample {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_source: Option<String>,
 }
+impl crate::Device {
+    /// A patch may contain a new level for one part and delayed bytes for
+    /// another. Never promote a stale value just because a sibling changed.
+    pub(crate) fn merge_power_patch(&mut self, old: &Self) -> bool {
+        let (Some(new), Some(previous)) = (&mut self.reception, &old.reception) else {
+            return true;
+        };
+        if new.entirely_older_than(previous) {
+            return false;
+        }
+        if !old.live() {
+            return true;
+        }
+        let mut changed = false;
+        for s in &mut new.samples {
+            let Some(prior) = previous
+                .samples
+                .iter()
+                .find(|p| p.name == s.name && p.source == s.source && p.step == s.step)
+            else {
+                continue;
+            };
+            let at = s.status_at.unwrap_or(s.at);
+            let old_at = prior.status_at.unwrap_or(prior.at);
+            if s.at >= prior.at && at >= old_at {
+                continue;
+            }
+            if s.name.is_empty() && self.batteries.is_empty() && old.batteries.is_empty() {
+                if s.at < prior.at {
+                    self.percent = prior.raw;
+                    self.level.clone_from(&old.level);
+                    self.full = old.full;
+                    self.full_signal = old.full_signal;
+                    self.low_signal = old.low_signal;
+                    self.millivolts = old.millivolts;
+                }
+                if at < old_at {
+                    self.charging = prior.charging;
+                }
+            } else if let Some(c) = self
+                .batteries
+                .iter_mut()
+                .find(|c| c.name == s.name && c.reporting())
+                && let Some(before) = old
+                    .batteries
+                    .iter()
+                    .find(|c| c.name == s.name && c.reporting())
+            {
+                if s.at < prior.at {
+                    let charging = c.charging;
+                    c.clone_from(before);
+                    c.percent = prior.raw;
+                    c.charging = charging;
+                }
+                if at < old_at {
+                    c.charging = prior.charging;
+                }
+                changed = true;
+            } else {
+                continue;
+            }
+            if at < old_at {
+                s.status_at = Some(old_at);
+                s.status_source = Some(
+                    prior
+                        .status_source
+                        .as_ref()
+                        .unwrap_or(&prior.source)
+                        .clone(),
+                );
+                s.charging = prior.charging;
+            }
+            if s.at < prior.at {
+                s.at = prior.at;
+                s.raw = prior.raw;
+            }
+        }
+        if changed {
+            self.summarize_batteries();
+        }
+        true
+    }
+}
+
 impl Reception {
     // Notification delivery can lag behind a full scan. Only discard a patch
     // proven older for every part, never a new source, finer replacement,
@@ -221,6 +305,25 @@ impl Observed {
 mod tests {
     use super::super::parts::Level;
     use super::*;
+    #[test]
+    fn patch_merges_siblings_without_resurrecting_earlier_low_bytes() {
+        let pair = |a, b, t1, t2| {
+            crate::Device{
+            batteries:vec![crate::Component{name:"L".into(),percent:a,..Default::default()},crate::Component{name:"R".into(),percent:b,..Default::default()}],percent:a.min(b),
+            reception:Some(serde_json::from_value(serde_json::json!({"state":"received","samples":[{"name":"L","source":"radio","raw":a,"at":t1},{"name":"R","source":"radio","raw":b,"at":t2}]})).unwrap()),..Default::default()
+        }
+        };
+        let old = pair(70, 60, 100, 100);
+        let mut newer = pair(2, 59, 98, 101);
+        assert!(newer.merge_power_patch(&old));
+        assert_eq!((newer.percent, newer.batteries[0].percent), (59, 70));
+        assert_eq!(newer.reception.as_ref().unwrap().samples[0].at, 100);
+        let mut same = pair(67, 58, 100, 100);
+        assert!(same.merge_power_patch(&old));
+        assert_eq!(same.percent, 58);
+        assert!(!pair(2, 3, 87, 88).merge_power_patch(&old));
+    }
+
     #[test]
     fn delayed_level_never_reverts_a_newer_charge_transition() {
         let t = Instant::now();

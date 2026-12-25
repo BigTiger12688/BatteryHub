@@ -633,32 +633,24 @@ impl Monitor {
 
     /// Patch only observed devices. Missing rows are not evidence of link loss.
     pub fn receive_power(&mut self, mut rows: Vec<Device>, now: i64) -> Vec<(Device, Alert)> {
-        rows.retain(|row| {
-            row.live()
-                && Feed::of(&row.key) == Feed::Standard
-                && self
-                    .devices
-                    .iter()
-                    .find(|old| old.key == row.key)
-                    .map_or_else(
-                        || {
-                            row.input_id.is_none()
-                                && row.library_id.is_some()
-                                && row
-                                    .reception
-                                    .as_ref()
-                                    .is_some_and(|r| !r.samples.is_empty())
-                        },
-                        |old| {
-                            // A full scan can switch transport while a callback
-                            // is queued. Only a full scan may rebind the key.
-                            old.input_id == row.input_id
-                                && old.usb_id == row.usb_id
-                                && old.battery_identity == row.battery_identity
-                                && !matches!((&row.reception, &old.reception),
-                                    (Some(new), Some(previous)) if new.entirely_older_than(previous))
-                        },
-                    )
+        rows.retain_mut(|row| {
+            if !row.live() || Feed::of(&row.key) != Feed::Standard {
+                return false;
+            }
+            let Some(old) = self.devices.iter().find(|old| old.key == row.key) else {
+                return row.input_id.is_none()
+                    && row.library_id.is_some()
+                    && row
+                        .reception
+                        .as_ref()
+                        .is_some_and(|r| !r.samples.is_empty());
+            };
+            // Only a full scan may rebind an identity, interface or rule.
+            old.input_id == row.input_id
+                && old.usb_id == row.usb_id
+                && old.battery_identity == row.battery_identity
+                && old.library_id == row.library_id
+                && row.merge_power_patch(old)
         });
         if rows.is_empty() {
             return vec![];
@@ -1801,11 +1793,25 @@ mod tests {
         assert_eq!(m.last["bt:sample"].time, Some(109));
         let mut status = sample(108);
         status.charging = true;
+        status.percent = 2;
         let cell = &mut status.reception.as_mut().unwrap().samples[0];
+        cell.raw = 2;
         cell.status_at = Some(111);
         cell.charging = true;
-        m.receive_power(vec![status], 111);
-        assert!(m.devices.iter().any(|d| d.key == "bt:sample" && d.charging));
+        assert!(m.receive_power(vec![status], 111).is_empty());
+        let current = m.devices.iter().find(|d| d.key == "bt:sample").unwrap();
+        assert!(current.charging);
+        assert_eq!(current.percent, 65);
+        assert_eq!(current.reception.as_ref().unwrap().samples[0].at, 109);
+        let mut delayed = sample(110);
+        delayed.percent = 64;
+        delayed.reception.as_mut().unwrap().samples[0].raw = 64;
+        m.receive_power(vec![delayed], 112);
+        assert!(
+            m.devices
+                .iter()
+                .any(|d| d.key == "bt:sample" && d.charging && d.percent == 64)
+        );
         assert_eq!(m.last["other"].time, Some(100));
     }
 
