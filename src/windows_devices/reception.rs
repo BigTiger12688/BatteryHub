@@ -162,27 +162,30 @@ impl Observed {
                 // charging flag. Compare their clocks independently.
                 let last = self.status[i].unwrap_or(old);
                 let incoming = status.unwrap_or(new);
-                if new.time <= old.time {
+                // Choose the gauge independently of argument order. An older
+                // fine value must still agree within one coarse step and fit
+                // the freshness window. A zero window never revives old data.
+                let prefer_fine = |fine: Stamp, coarse: Stamp| {
+                    matches!((fine.step,coarse.step),(Some(a),Some(b)) if a<b
+                        && current.percent.abs_diff(candidate.percent)<b
+                        && (fine.time==coarse.time ||
+                            now.max(coarse.time).saturating_duration_since(fine.time)<window))
+                };
+                let use_incoming = if new.time <= old.time {
+                    prefer_fine(new, old)
+                } else {
+                    !prefer_fine(old, new)
+                };
+                if !use_incoming {
                     if incoming.time > last.time {
                         current.charging = candidate.charging;
                         self.status[i] = Some(incoming);
                     }
                     continue;
                 }
-                if incoming.time <= last.time {
+                if incoming.time < last.time {
                     candidate.charging = current.charging;
                     status = Some(last);
-                }
-                // A nearby, coarser measurement can retain a recent fine level,
-                // never an old charge flag, nor an incompatible level.
-                if let (Some(a), Some(b)) = (old.step, new.step)
-                    && a < b
-                    && current.percent.abs_diff(candidate.percent) < b
-                    && now.max(new.time).duration_since(old.time) <= window
-                {
-                    current.charging = candidate.charging;
-                    self.status[i] = Some(status.unwrap_or(new));
-                    continue;
                 }
             }
             self.value.levels[i] = Some(candidate);
@@ -239,6 +242,53 @@ mod tests {
             assert_eq!(merged.value.levels[0], Level::new(86, false));
             assert_eq!(merged.stamps[0].unwrap().time, at(2));
             assert_eq!(merged.status[0].unwrap().time, at(3));
+        }
+    }
+
+    #[test]
+    fn gauge_selection_is_symmetric_without_extending_a_precise_samples_age() {
+        let t = Instant::now();
+        let frame = |at, pct, step, charging| {
+            Observed::new(
+                Parts::buds([Level::new(pct, charging), None, None]).unwrap(),
+                at,
+                "source",
+                Some(step),
+            )
+        };
+        let span = Duration::from_secs(10);
+        let fine = frame(t, 87, 1, false);
+        for (delta, age, coarse, expected) in [
+            (1, 1, 80, 87),
+            (1, 9, 80, 87),
+            (1, 10, 80, 80),
+            (2, 3, 70, 70),
+            (1, 2, 77, 77),
+        ] {
+            let radio = frame(t + Duration::from_secs(delta), coarse, 10, true);
+            for (a, b) in [(fine, radio), (radio, fine)] {
+                let r = a.combine_at(b, span, t + Duration::from_secs(age));
+                assert_eq!(r.value.levels[0], Level::new(expected, true));
+                assert_eq!(
+                    r.stamps[0].unwrap().time,
+                    if expected == 87 {
+                        t
+                    } else {
+                        t + Duration::from_secs(delta)
+                    }
+                );
+                assert_eq!(
+                    a.combine_at(b, Duration::ZERO, t + span).value.levels[0],
+                    Level::new(coarse, true)
+                );
+            }
+        }
+        let same = frame(t, 80, 10, true);
+        for (a, b) in [(fine, same), (same, fine)] {
+            assert_eq!(
+                a.combine_at(b, span, t).value.levels[0],
+                Level::new(87, false)
+            );
         }
     }
 
