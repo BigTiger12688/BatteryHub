@@ -43,16 +43,31 @@ fn root() -> io::Result<PathBuf> {
 }
 fn load(dir: &Path) -> io::Result<Vec<u8>> {
     let paths = INDEX.lines().map(str::to_owned).collect::<Vec<_>>();
-    verified_part(
-        dir,
-        paths.first().ok_or(io::ErrorKind::InvalidData)?,
-        HASHES.lines().next().ok_or(io::ErrorKind::InvalidData)?,
-    )?;
     let bytes = files::assemble(dir, &paths)?;
     if files::digest(&bytes) != HASH {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(bytes)
+}
+// Offset 0 is metadata. Every rule offset is chosen by the trusted build
+// index, never by user input or a filename from a portable profile.
+static PARTS: std::sync::LazyLock<Vec<(&str, &str)>> =
+    std::sync::LazyLock::new(|| INDEX.lines().zip(HASHES.lines()).collect());
+fn read_from(
+    primary: &Path,
+    offset: usize,
+    recovery: impl FnOnce() -> PathBuf,
+) -> io::Result<String> {
+    let &(name, hash) = PARTS.get(offset).ok_or(io::ErrorKind::InvalidInput)?;
+    verified_part(primary, name, hash)
+        .or_else(|e| verified_part(&recovery(), name, hash).map_err(|_| e))
+}
+pub(crate) fn part(offset: usize) -> io::Result<String> {
+    read_from(&root()?, offset, || recovery_root().join(HASH))
+}
+/// Check the catalog identity without opening unrelated product files.
+pub fn verify_metadata() -> io::Result<()> {
+    part(0).map(drop)
 }
 fn recovery_root() -> PathBuf {
     crate::monitor::data_dir().join("updates/device-library/bundled")
@@ -268,4 +283,48 @@ fn independent_parts_match_signed_bytes_and_reject_changes() {
     assert!(files::read_part(&file).is_err());
     assert!(files::assemble(&temp, &[]).is_err());
     std::fs::remove_dir_all(temp).unwrap();
+}
+
+#[test]
+fn routing_projection_preserves_order_and_never_embeds_request_bodies() {
+    use serde_json::Value;
+    let rows: Vec<Value> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/library.routes"))).unwrap();
+    assert_eq!(rows.len() + 1, PARTS.len());
+    let mut eager = 0;
+    for (i, row) in rows.iter().enumerate() {
+        if row.is_null() {
+            eager += 1;
+            continue;
+        }
+        let head = &row[0];
+        let id = head["id"].as_str().or(head["product"].as_str()).unwrap();
+        assert_eq!(
+            PARTS[i + 1].0,
+            format!("rules/{}.json", id.replace(':', "-").replace('*', "any"))
+        );
+        assert!(head.get("templates").is_none() && head["config"].get("flows").is_none());
+        assert!(row[2].as_object().unwrap().values().all(Value::is_string));
+    }
+    eprintln!("{} rules, {eager} discovery dependencies", rows.len());
+    assert!(eager < rows.len() / 10);
+}
+#[test]
+fn one_lookup_needs_no_siblings_and_recovers_only_the_expected_content() {
+    let tmp = std::env::temp_dir().join(format!("batteryhub-one-{}", getrandom::u64().unwrap()));
+    let primary = tmp.join("original");
+    let backup = tmp.join("backup");
+    for base in [&primary, &backup] {
+        std::fs::create_dir_all(base.join("rules")).unwrap();
+    }
+    let name = PARTS[1].0;
+    let value = part(1).unwrap();
+    std::fs::write(primary.join(name), &value).unwrap();
+    assert_eq!(read_from(&primary, 1, || panic!()).unwrap(), value);
+    std::fs::write(primary.join(name), part(2).unwrap()).unwrap();
+    assert!(read_from(&primary, 1, || backup.clone()).is_err());
+    std::fs::write(backup.join(name), &value).unwrap();
+    assert_eq!(read_from(&primary, 1, || backup.clone()).unwrap(), value);
+    assert!(part(usize::MAX).is_err());
+    std::fs::remove_dir_all(tmp).unwrap();
 }

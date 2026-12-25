@@ -1,5 +1,46 @@
 #[path = "scripts/library_files.rs"]
 mod files;
+// Only routing metadata goes into the executable. Discovery plans must be
+// available before we know which product to open, so leave those in files.
+fn route(row: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let mut head = row.clone();
+    let Some(mut config) = head["config"].as_object().cloned() else {
+        return Value::Null;
+    };
+    let plans = config.remove("flows");
+    let flows = plans
+        .as_ref()
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if row.get("poll").is_some()
+        || !flows.is_empty()
+            && (config.contains_key("radio")
+                || config.contains_key("wireless")
+                || flows.iter().any(|f| {
+                    [
+                        "system",
+                        "bus",
+                        "slotTable",
+                        "signature",
+                        "prefer",
+                        "address",
+                    ]
+                    .iter()
+                    .any(|k| f.get(k).is_some())
+                }))
+    {
+        return Value::Null;
+    }
+    head["config"] = Value::Object(config);
+    let mut collections = serde_json::Map::new();
+    if let Some(Value::Object(templates)) = head.as_object_mut().unwrap().remove("templates") {
+        for (name, wire) in templates {
+            collections.insert(name, wire["collection"].clone());
+        }
+    }
+    json!([head, flows.len(), collections])
+}
 fn prepare_library() -> std::io::Result<()> {
     use std::{
         fs,
@@ -28,6 +69,13 @@ fn prepare_library() -> std::io::Result<()> {
         files::digest(&bytes)
     );
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let routes = rules.iter().map(route).collect::<Vec<_>>();
+    fs::write(out.join("library.routes"), serde_json::to_vec(&routes)?)?;
+    println!("cargo:rustc-env=BATTERYHUB_CATALOG_LENGTH={}", bytes.len());
+    println!(
+        "cargo:rustc-env=BATTERYHUB_CATALOG_VERSION={}",
+        doc["version"]
+    );
     fs::write(out.join("library.index"), paths.join("\n"))?;
     let hashes = paths
         .iter()
