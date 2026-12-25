@@ -101,6 +101,11 @@ impl Trend {
             .map(|v| v.2)
             .or_else(|| self.dwell.back().map(|v| v.1))
     }
+    pub(super) fn last_reading(&self) -> i64 {
+        self.last
+            .map_or(0, |v| v.0)
+            .max(self.ordinal_at().unwrap_or(0))
+    }
     pub(super) fn is_ordinal(&self) -> bool {
         self.level.is_some() || !self.dwell.is_empty()
     }
@@ -156,8 +161,9 @@ impl Trend {
             self.level = None;
         }
     }
-    pub(super) fn pause(&mut self, sleep: bool) {
-        self.level = None;
+    pub(super) fn pause(&mut self, sleep: bool) -> bool {
+        let changed =
+            self.level.take().is_some() || (self.last.is_some() && (!sleep || !self.sleeping));
         self.sleeping = sleep;
         if !sleep {
             self.last = None;
@@ -166,6 +172,7 @@ impl Trend {
                 check.pending = None;
             }
         }
+        changed
     }
     pub(super) fn ordinal(&mut self, name: &str, now: i64) -> bool {
         if name.len() > 128 || name.is_empty() {
@@ -297,6 +304,7 @@ impl Trend {
         let dt = now.saturating_sub(time);
         let gap = dt > HOUR || sleep;
         if !(0..=DAY).contains(&dt)
+            || (!sleep && dt > MAX_GAP)
             || (gap && old != pct)
             || pct > self.low + 2
             || self.low - pct > 20

@@ -121,6 +121,8 @@ impl Trace {
         let e = &mut self.data;
         let dt = now.saturating_sub(self.last);
         if !(0..=DAY).contains(&dt)
+            // Equal endpoints across a long silence do not prove sleep.
+            || (!self.sleeping && dt > MAX_GAP)
             || (!self.sleeping && dt > HOUR && pct != e.low)
             || (self.sleeping && (e.low - pct).abs() > 1)
             || pct > e.low + 2

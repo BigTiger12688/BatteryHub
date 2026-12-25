@@ -279,3 +279,209 @@ fn ordinal_parts_cannot_bridge_silent_or_ambiguous_gaps() {
         );
     }
 }
+
+#[test]
+fn fresh_sibling_does_not_renew_the_cached_minimum() {
+    let mut h = History::default();
+    let mut d = device(20);
+    d.batteries = [("A", 20), ("B", 80)]
+        .map(|(name, percent)| Component {
+            name: name.into(),
+            percent,
+            ..Default::default()
+        })
+        .into();
+    d.reception = Some(
+        serde_json::from_value(serde_json::json!({
+            "state": "received",
+            "samples": [
+                {"name":"A","source":"radio","raw":20,"at":START},
+                {"name":"B","source":"radio","raw":80,"at":START}
+            ]
+        }))
+        .unwrap(),
+    );
+    h.observe(&d, START, &Default::default());
+    let previous = d.reception.clone().unwrap();
+    for (time, pct) in [(START + 1800, 70), (START + HOUR, 20)] {
+        let r = d.reception.as_mut().unwrap();
+        r.samples[1].at = time;
+        r.samples[1].raw = pct;
+        r.mark_repeats(&previous);
+        d.batteries[1].percent = pct;
+        d.summarize_batteries();
+        assert!(h.observe(&d, time, &Default::default()));
+        assert_eq!(h.part_forecast(&d, "A", time).updated, Some(START));
+        assert_eq!(h.part_forecast(&d, "B", time).updated, Some(time));
+        let expected = if pct == 20 { time } else { START };
+        assert_eq!(h.last_sample(&d.key).unwrap().time, expected);
+    }
+}
+
+#[test]
+fn case_only_can_supply_the_chart_but_cannot_refresh_a_cached_bud() {
+    let mut h = History::default();
+    let mut d = device(55);
+    d.battery_summary = crate::BatterySummary::DischargingBuds;
+    d.batteries.push(Component {
+        name: "Case".into(),
+        percent: 55,
+        ..Default::default()
+    });
+    let reception = |time| {
+        serde_json::from_value(serde_json::json!({
+            "state":"received",
+            "samples":[
+                {"name":"Case","source":"radio","raw":55,"at":time},
+                {"name":"Left","source":"radio","raw":55,"at":START + 1800}
+            ]
+        }))
+        .unwrap()
+    };
+    let mut first: crate::windows_devices::Reception = reception(START);
+    first.samples.pop();
+    d.reception = Some(first);
+    d.summarize_batteries();
+    assert!(h.observe(&d, START, &Default::default()));
+    assert_eq!(h.last_sample(&d.key).unwrap().time, START);
+
+    d.batteries.push(Component {
+        name: "Left".into(),
+        percent: 55,
+        ..Default::default()
+    });
+    d.reception = Some(reception(START + 1800));
+    d.summarize_batteries();
+    assert!(h.observe(&d, START + 1800, &Default::default()));
+    let mut newer = reception(START + HOUR);
+    newer.mark_repeats(d.reception.as_ref().unwrap());
+    d.reception = Some(newer);
+    assert!(h.observe(&d, START + HOUR, &Default::default()));
+    assert_eq!(h.last_sample(&d.key).unwrap().time, START + 1800);
+    assert_eq!(
+        h.part_forecast(&d, "Case", START + HOUR).updated,
+        Some(START + HOUR)
+    );
+}
+
+#[test]
+fn pending_replacement_keeps_ordinal_dwell_across_split_snapshot_reload() {
+    let mut h = History::default();
+    let mut d = device(75);
+    h.record(&d, START);
+    assert!(h.replace_device(&d.key, START + 1));
+    let mut now = START;
+    for level in ["4/4", "3/4", "2/4", "3/4", "2/4"] {
+        now += 1800;
+        d.level = level.into();
+        h.observe(&d, now, &Default::default());
+    }
+    let (chart, model) = h.snapshots();
+    let chart = serde_json::to_value(chart).unwrap();
+    let model = serde_json::to_value(model).unwrap();
+    let mut legacy = model.clone();
+    legacy["series"]["cell"]
+        .as_object_mut()
+        .unwrap()
+        .remove("awaiting_sample");
+    for saved in [model, legacy] {
+        let mut restored: History = serde_json::from_value(chart.clone()).unwrap();
+        restored.restore_models(serde_json::from_value(saved).unwrap());
+        restored.prune(now);
+        assert!(restored.last_sample(&d.key).is_none());
+        let result = restored.forecast(&d, now);
+        assert_eq!(result.updated, Some(now));
+        assert_eq!(result.trend.unwrap().dwell, [("3/4".to_owned(), 0.5, 2)]);
+    }
+}
+
+#[test]
+fn newer_swap_model_cannot_restore_an_older_charging_chart() {
+    let mut h = History::default();
+    let mut d = device(65);
+    d.charging = true;
+    h.record(&d, START);
+    h.record(&d, START + 1800);
+    let mut stale: History =
+        serde_json::from_value(serde_json::to_value(h.snapshots().0).unwrap()).unwrap();
+    h.replace_device(&d.key, START + 1800);
+    let model = serde_json::from_value(serde_json::to_value(h.snapshots().1).unwrap()).unwrap();
+    stale.restore_models(model);
+    assert!(stale.last_sample(&d.key).is_none());
+    let summary = stale.summary(&d, START + 1810, 1);
+    assert_eq!(summary.count, 2);
+    assert!(!summary.sessions[0].active);
+    stale.record(&device(35), START + 1810);
+    let next = stale.last_sample(&d.key).unwrap();
+    assert!(next.gap);
+    assert_eq!(next.percent, 35);
+}
+
+#[test]
+fn late_packets_after_restart_cannot_rewind_a_model_between_chart_points() {
+    let mut h = History::default();
+    h.record(&device(60), START);
+    h.record(&device(59), START + 120);
+    let mut h: History = serde_json::from_value(serde_json::to_value(&h).unwrap()).unwrap();
+    let before = serde_json::to_value(&h).unwrap();
+    for d in [
+        Device {
+            connected: false,
+            ..device(35)
+        },
+        Device {
+            level: "1/4".into(),
+            ..device(25)
+        },
+        device(95),
+    ] {
+        assert!(!h.observe(&d, START + 90, &Default::default()));
+        assert_eq!(serde_json::to_value(&h).unwrap(), before);
+    }
+}
+
+#[test]
+fn ordinal_charge_and_second_sleep_must_persist_the_interruption() {
+    let mut h = History::default();
+    let mut d = device(50);
+    d.level = "2/4".into();
+    h.observe(&d, START, &Default::default());
+    d.charging = true;
+    assert!(h.observe(&d, START + 10, &Default::default()));
+    assert!(!h.observe(&d, START + 15, &Default::default()));
+    d.charging = false;
+    for t in [30, 90] {
+        d.asleep = false;
+        assert!(h.observe(&d, START + t, &Default::default()));
+        d.asleep = true;
+        assert!(h.observe(&d, START + t + 5, &Default::default()));
+        assert!(!h.observe(&d, START + t + 10, &Default::default()));
+    }
+}
+
+#[test]
+fn equal_percentages_across_silence_do_not_establish_overnight_sleep() {
+    for sleep in [false, true] {
+        let mut h = History::default();
+        let study = crate::battery::Study::default();
+        for block in 0..2 {
+            let start = START + 12 * HOUR * block;
+            let initial = 90 - 16 * block as i32;
+            if block == 1 && sleep {
+                let mut sleeping = device(initial);
+                sleeping.asleep = true;
+                h.observe(&sleeping, START + 4 * HOUR + 60, &study);
+            }
+            for i in 0..=8 {
+                h.observe(&device(initial - 2 * i as i32), start + i * 1800, &study);
+            }
+        }
+        let f = h.forecast(&device(58), START + 16 * HOUR);
+        let t = f.trend.unwrap();
+        let l = f.learning.unwrap();
+        let elapsed = if sleep { 16. } else { 8. };
+        assert_eq!((t.online_hours, t.elapsed_hours), (8., elapsed));
+        assert_eq!((l.online_hours, l.elapsed_hours), (8., elapsed));
+        assert_eq!(l.points, 32);
+    }
+}

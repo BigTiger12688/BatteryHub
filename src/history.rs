@@ -225,6 +225,14 @@ impl Series {
             .map_or(0, |p| p.time)
             .max(self.sessions.back().map_or(0, |s| s.end))
     }
+
+    // The model can contain polls newer than the last point written to the
+    // chart, including after a restart when last_observed is unavailable.
+    fn last_reading(&self) -> i64 {
+        self.last_seen()
+            .max(self.last_observed.map_or(0, |p| p.time))
+            .max(self.trend.as_ref().map_or(0, trend::Trend::last_reading))
+    }
 }
 
 impl History {
@@ -247,6 +255,7 @@ impl History {
         #[derive(Serialize)]
         struct Model<'a> {
             model_start: i64,
+            awaiting_sample: bool,
             unresolved_curve: bool,
             cycles: &'a cycles::Cycles,
             habits: &'a Option<habits::Habits>,
@@ -273,6 +282,7 @@ impl History {
                     key.clone(),
                     Model {
                         model_start: s.model_start,
+                        awaiting_sample: s.awaiting_sample,
                         unresolved_curve: s.unresolved_curve,
                         cycles: &s.cycles,
                         habits: &s.habits,
@@ -286,8 +296,27 @@ impl History {
     pub(crate) fn restore_models(&mut self, models: Self) {
         for (key, data) in models.series {
             let s = self.series.entry(key).or_default();
-            if data.model_start < s.model_start {
+            // A replacement that reports bars may never supply a numeric chart
+            // point. Older model files lack awaiting_sample, so also accept
+            // ordinal evidence strictly newer than the replacement itself.
+            if data.model_start < s.model_start
+                || (s.awaiting_sample
+                    && !data.awaiting_sample
+                    && data.model_start == s.model_start
+                    && data
+                        .trend
+                        .as_ref()
+                        .and_then(trend::Trend::ordinal_at)
+                        .is_none_or(|at| at <= s.model_start))
+            {
                 continue;
+            }
+            // The model is saved before the chart. A crash between these
+            // writes must not restore a previous unit's gauge or active charge.
+            if data.model_start > s.model_start && valid_time(data.model_start) {
+                s.pause();
+                s.awaiting_sample = data.awaiting_sample
+                    || s.samples.back().is_some_and(|p| p.time < data.model_start);
             }
             s.model_start = data.model_start;
             s.unresolved_curve = data.unresolved_curve;
@@ -318,17 +347,21 @@ impl History {
             || !valid_time(now)
             || !device.live()
             || device.replayed
+            || device.status_only()
             || !device.level.is_empty()
         {
             return false;
         }
         let changed = self.record_parts(device, now, study);
+        if !forecast::fresh_aggregate(device) {
+            return changed;
+        }
         self.record_one(&device.key, device, now, gauge) || changed
     }
 
     fn record_one(&mut self, key: &str, device: &Device, now: i64, gauge: i32) -> bool {
         let series = self.series.entry(key.to_owned()).or_default();
-        if now < series.last_seen() || series.last_observed.is_some_and(|last| now < last.time) {
+        if now < series.last_reading() || now < series.model_start {
             return false;
         }
         if series

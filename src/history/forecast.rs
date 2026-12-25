@@ -55,6 +55,25 @@ fn part_id(key: &str, part: &str) -> String {
 fn usable(d: &Device, c: &Component) -> bool {
     c.level.is_empty() && unique_reading(d, c)
 }
+// A packet for another cell can leave the selected gauge entirely cached.
+// An equal, freshly observed contributing cell is independent evidence.
+pub(super) fn fresh_aggregate(d: &Device) -> bool {
+    let Some(r) = &d.reception else { return true };
+    if d.batteries.is_empty() {
+        return !r.repeated("");
+    }
+    // DischargingBuds displays the case only while neither bud reports.
+    // This fallback is for the chart, not for charge completion or runtime.
+    let case_only = d.battery_summary == crate::BatterySummary::DischargingBuds
+        && !d.batteries.iter().any(|c| d.contributes(c));
+    d.batteries.iter().any(|c| {
+        (d.contributes(c) || (case_only && c.name == "Case"))
+            && usable(d, c)
+            && c.percent == d.percent
+            && c.charging == d.charging
+            && !r.repeated(&c.name)
+    })
+}
 fn unique_reading(d: &Device, c: &Component) -> bool {
     c.reporting()
         && valid_key(&c.name)
@@ -105,7 +124,7 @@ impl History {
     pub(crate) fn forget_hints(&mut self, key: &str) {
         for (_, series) in self.series.iter_mut().filter(|(id, _)| owner(id) == key) {
             series.pause();
-            series.model_start = series.last_seen().saturating_add(1);
+            series.model_start = series.model_start.max(series.last_seen().saturating_add(1));
             series.unresolved_curve = false;
             series.learned = Default::default();
             series.cycles = Default::default();
@@ -136,7 +155,7 @@ impl History {
         // explicit empty model also prevents replay after recording resumes.
         for s in self.series.values_mut() {
             s.pause();
-            s.model_start = s.last_seen().saturating_add(1);
+            s.model_start = s.model_start.max(s.last_seen().saturating_add(1));
             s.learned = Default::default();
             s.unresolved_curve = false;
             s.cycles = Default::default();
@@ -147,12 +166,15 @@ impl History {
     }
 
     pub(crate) fn observe(&mut self, d: &Device, now: i64, study: &crate::battery::Study) -> bool {
-        if d.replayed || (d.live() && d.status_only()) {
+        if d.replayed || (d.live() && d.status_only()) || !valid_key(&d.key) || !valid_time(now) {
             return false;
         }
         let mut changed = false;
         for (id, s) in self.series.iter_mut().filter(|(k, _)| owner(k) == d.key) {
             let part = id.split_once('\0').map_or("", |(_, p)| p);
+            if now < s.last_reading() || now < s.model_start {
+                continue;
+            }
             if study.replaced(&d.key, part, now) {
                 s.reset_cell(now);
                 changed = true;
@@ -182,11 +204,7 @@ impl History {
             {
                 changed |= s.cycles.disconnect(s.last_observed, now);
             }
-            if !d.live()
-                || !valid
-                || now.saturating_sub(s.last_observed.map_or_else(|| s.last_seen(), |p| p.time))
-                    > HOUR
-            {
+            if !d.live() || !valid || now.saturating_sub(s.last_reading()) > HOUR {
                 if !d.live() || !valid {
                     let sleeping = d.asleep
                         || d.holding()
@@ -196,7 +214,7 @@ impl History {
                                 .iter()
                                 .any(|c| c.name == part && c.status == "sleeping"));
                     if let Some(t) = &mut s.trend {
-                        t.pause(sleeping);
+                        changed |= t.pause(sleeping);
                     }
                     if let Some(h) = &mut s.habits {
                         changed |= h.interrupt(sleeping);
@@ -205,7 +223,7 @@ impl History {
                 changed |= s.pause();
             }
         }
-        if !d.live() || !valid_key(&d.key) || !valid_time(now) {
+        if !d.live() {
             return changed;
         }
         let levels = std::iter::once(("", d.level.as_str(), d.charging))
@@ -221,16 +239,21 @@ impl History {
                 continue;
             }
             let s = self.series.entry(part_id(&d.key, name)).or_default();
-            if s.habits.is_some() || !s.cycles.empty() {
+            if now < s.last_reading() || now < s.model_start {
+                continue;
+            }
+            if s.habits.is_some() || !s.cycles.empty() || (!s.interrupted && !s.samples.is_empty())
+            {
                 s.trend = None;
                 s.habits = None;
                 s.cycles = Default::default();
+                s.model_start = now;
                 s.pause();
                 changed = true;
             }
             let t = s.trend.get_or_insert_default();
             if charging {
-                t.pause(false);
+                changed |= t.pause(false);
             } else {
                 changed |= t.ordinal(level, now);
             }
@@ -330,6 +353,10 @@ impl History {
                 return f;
             };
             if !usable(d, cell) {
+                if !unique_reading(d, cell) {
+                    f.trend = None;
+                    f.updated = None;
+                }
                 f.reason = "scale";
                 return f;
             }
@@ -674,10 +701,11 @@ impl Series {
             self.samples.push_back(p);
         }
         self.charge_points.clear();
-        if let Some(last) = self.sessions.back_mut() {
-            last.active = false;
-        }
-        !std::mem::replace(&mut self.interrupted, true)
+        let ended = self
+            .sessions
+            .back_mut()
+            .is_some_and(|s| std::mem::take(&mut s.active));
+        !std::mem::replace(&mut self.interrupted, true) || ended
     }
     fn estimate(&self, f: &mut Forecast, now: i64, pct: i32, charging: bool) {
         let mut points: Vec<_> = self
