@@ -700,17 +700,31 @@ impl Route {
         } else {
             self.timeouts.iter().enumerate().find_map(|(i, t)| {
                 let req = if i > 0 {
-                    super::traffic::retry();
                     self.alternate.as_ref().unwrap_or(&w.request)
                 } else {
                     &w.request
                 };
                 let timeout = timeout.unwrap_or(*t).into();
-                if self.feature_send == Some(true) {
-                    d.monitor_set(req).ok()?;
-                    read_until(d, timeout, |r| self.decode(w, r, wired))
+                let decode = |r: &[u8]| self.decode(w, r, wired);
+                let send = |wait| {
+                    if i > 0 {
+                        super::traffic::retry();
+                    }
+                    if self.feature_send == Some(true) {
+                        d.monitor_set(req).ok()?;
+                        read_until(d, wait, decode)
+                    } else {
+                        query(d, req, wait, decode)
+                    }
+                };
+                if i > 0 && (i > 1 || req == &w.request) {
+                    super::endpoints::retry_window(
+                        timeout,
+                        |ms| super::listen_until(d, ms, decode, false),
+                        send,
+                    )
                 } else {
-                    query(d, req, timeout, |r| self.decode(w, r, wired))
+                    send(timeout)
                 }
             })
         };
@@ -746,10 +760,25 @@ impl Route {
                     .is_some_and(|[mask, v]| pair.1 & mask != v)
             });
         let wire = engine::report_by_id(id, &self.report)?;
-        let d = crate::hid::access::open(info, api).ok()?;
         let _batch = super::traffic::begin(info, 0, None, Some(id));
+        if !super::traffic::reserve() {
+            return None;
+        }
         let scan = super::power::begin(info);
-        let response = self.read(&d, &wire, sz.2, wired, timeout);
+        let reusable = self.feature.is_none()
+            && self.feature_send != Some(true)
+            && self.pairing.is_none()
+            && !wire.request.is_empty();
+        let mut paired = None;
+        let response = super::session::transaction(info, api, reusable, |d| {
+            let result = self.read(d, &wire, sz.2, wired, timeout)?;
+            if !super::traffic::denied()
+                && let Some(p) = &self.pairing
+            {
+                paired = p.identify(d, info, result.connected && !result.asleep);
+            }
+            Some(result)
+        });
         if super::traffic::denied() {
             return None;
         }
@@ -782,9 +811,7 @@ impl Route {
                 self.name.as_deref().unwrap_or(default).into()
             };
         }
-        if let Some(p) = &self.pairing
-            && let Some(name) = p.identify(&d, info, s.connected && !s.asleep)
-        {
+        if let (Some(p), Some(name)) = (&self.pairing, paired) {
             s.key = format!("{}:{}", p.prefix, super::opaque(name.as_bytes()));
             s.name = name;
         }

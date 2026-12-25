@@ -161,7 +161,14 @@ impl Profile {
             } else {
                 self.power_policy
             };
-            plan.for_policy(&format!("custom:{id}"), normal, policy.unwrap_or_default())
+            let key = format!("custom:{id}");
+            let policy = policy.unwrap_or_default();
+            let regular = plan.for_policy(&key, normal, policy);
+            if self.layout().active_reads() || matches!(self.source, Source::Feature(_)) {
+                regular.max(super::traffic::profile_gap(&key, normal, policy))
+            } else {
+                regular
+            }
         } else {
             normal
         }

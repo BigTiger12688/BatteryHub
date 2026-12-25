@@ -28,6 +28,7 @@ struct Inventory {
     api: Arc<HidApi>,
     entries: BTreeMap<String, Entry>,
     paths: Paths,
+    sessions: super::session::Pool,
 }
 static CURRENT: RwLock<Option<Arc<Inventory>>> = RwLock::new(None);
 static REBUILD: Mutex<()> = Mutex::new(());
@@ -254,6 +255,7 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
         .collect();
     if entries.keys().all(|p| now.contains(p)) && epoch == EPOCH.load(Ordering::Acquire) {
         let snapshot = Inventory {
+            sessions: Default::default(),
             epoch,
             api: api.clone(),
             entries,
@@ -262,6 +264,27 @@ pub(super) fn api() -> HidResult<Arc<HidApi>> {
         *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(snapshot));
     }
     Ok(api)
+}
+
+// Never reuse a handle for an independently enumerated API, a previous
+// inventory, or a different collection of a composite USB device.
+pub(super) fn session(info: &DeviceInfo, api: &HidApi) -> Option<super::session::Slot> {
+    let inventory = current()?;
+    if !std::ptr::eq(api, &*inventory.api) {
+        return None;
+    }
+    let index = inventory
+        .entries
+        .get(&info.path().to_str().ok()?.to_ascii_lowercase())?
+        .index;
+    if !std::ptr::eq(inventory.api.device_list().nth(index)?, info) {
+        return None;
+    }
+    Some(inventory.sessions.slot(index))
+}
+
+pub(super) fn generation() -> u64 {
+    EPOCH.load(Ordering::Acquire)
 }
 
 pub(super) fn lengths(info: &DeviceInfo) -> Option<Sizes> {

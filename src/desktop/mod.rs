@@ -211,7 +211,19 @@ fn poller(app: AppHandle, feed: Feed) {
             // Consume coalesced device events even when a refresh or a timer
             // already requires a scan. A short circuit here runs it twice.
             let device_changed = feed == Feed::Standard && batteryhub::hid::take_change();
-            if tick == revision && !force && Instant::now() < next && !device_changed {
+            let links = if feed == Feed::Standard {
+                batteryhub::hid::take_link_changes()
+            } else {
+                Default::default()
+            };
+            let hint = feed == Feed::Scheduled && receivers.wake_requested();
+            if tick == revision
+                && !force
+                && Instant::now() < next
+                && !device_changed
+                && links.is_empty()
+                && !hint
+            {
                 if feed == Feed::Standard {
                     let mut rows = {
                         let m = rt.guard();
@@ -250,7 +262,7 @@ fn poller(app: AppHandle, feed: Feed) {
                 && !reconfigured
                 && !device_changed
                 && start < inventory_due;
-            let targets = early.then(|| rt.guard().follow_up(wake_check));
+            let targets = early.then(|| rt.guard().follow_up_links(wake_check, &links));
             wake_check = false;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match feed {
                 Feed::Standard => targets.map_or_else(batteryhub::scan_slow, |plan| plan.scan()),

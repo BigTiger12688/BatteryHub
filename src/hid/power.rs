@@ -1,10 +1,7 @@
 //! Watch only unambiguous, known status collections. Read all valid battery
 //! messages, including replies to another client. If that stream goes quiet,
 //! refresh just this endpoint, never the entire HID inventory.
-use super::{
-    Device, DeviceInfo, HidApi, Reading, blocked, custom, engine, ignored, lengths, mice,
-    notify_change,
-};
+use super::{Device, DeviceInfo, HidApi, Reading, blocked, custom, engine, ignored, lengths, mice};
 use crate::energy::{Event, observe};
 use std::{
     collections::BTreeMap,
@@ -16,6 +13,14 @@ use std::{
     time::{Duration, Instant},
 };
 type Pair = (u16, u16);
+static LINK_CHANGES: Mutex<std::collections::BTreeSet<Pair>> =
+    Mutex::new(std::collections::BTreeSet::new());
+pub fn take_link_changes() -> std::collections::BTreeSet<Pair> {
+    LINK_CHANGES
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
+}
 #[cfg(test)]
 use super::{models, vgn};
 #[cfg(test)]
@@ -31,9 +36,10 @@ pub(crate) fn conserve_power(quiet: &std::collections::BTreeSet<Pair>) {
             {
                 crate::energy::supplement(
                     key,
-                    channel
-                        .running()
-                        .then_some((channel.plan.stream.period_ms, paused)),
+                    channel.running().then_some((
+                        traffic.period.unwrap_or(channel.plan.stream.period_ms),
+                        paused,
+                    )),
                 );
             }
         }
@@ -59,6 +65,7 @@ struct Channel {
 // scan. Keep that data available, but do not count it as a passive report.
 #[derive(Default)]
 struct Traffic {
+    period: Option<u16>,
     key: Option<String>,
     rule: String,
     scanning: bool,
@@ -116,6 +123,8 @@ impl Channel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Plan {
+    adaptive: bool,
+    policy: crate::energy::PowerPolicy,
     revision: u64,
     wire: super::models::Wire,
     route: mice::Route,
@@ -145,6 +154,9 @@ impl Plan {
             return None;
         }
         (revision == custom::native::revision()).then_some(Self {
+            adaptive: custom::policy_for_id(&key).unwrap_or_default().mode
+                == crate::energy::Mode::Adaptive,
+            policy: custom::policy_for_id(&key).unwrap_or_default(),
             revision,
             wire,
             route,
@@ -164,6 +176,8 @@ enum Request {
     Battery,
 }
 struct Stream {
+    stable: super::session::Stability<(u8, bool, bool, Option<bool>)>,
+    period: Duration,
     plan: Plan,
     link: Option<(Instant, bool)>,
     battery: Option<Instant>,
@@ -174,6 +188,8 @@ struct Stream {
 impl Stream {
     fn new(plan: Plan) -> Self {
         Self {
+            period: Duration::from_millis(plan.stream.period_ms.into()),
+            stable: Default::default(),
             plan,
             link: None,
             battery: None,
@@ -192,6 +208,9 @@ impl Stream {
         {
             self.link = Some((now, up));
             if !up {
+                self.stable = Default::default();
+                self.period = Duration::from_millis(self.plan.stream.period_ms.into());
+                self.battery = None;
                 self.waiting = None
             }
             return None;
@@ -211,6 +230,10 @@ impl Stream {
             .voltage(d.millivolts.try_into().ok()?);
         reading.low = d.low_signal;
         reading.full = d.full_signal.then_some(d.full);
+        self.stable.observe(
+            (reading.percent, reading.charging, reading.low, reading.full),
+            reading.charging || reading.low,
+        );
         self.battery = Some(now);
         self.skipped = false;
         self.waiting = None;
@@ -224,7 +247,7 @@ impl Stream {
     }
     fn ready(&self, now: Instant) -> bool {
         self.battery.is_some_and(|last| {
-            now.duration_since(last) >= Duration::from_millis(self.plan.stream.period_ms.into())
+            now.duration_since(last) >= self.period
                 && self.requested.is_none_or(|t| t < last)
                 && (!self.plan.requires_link() || self.link.is_some_and(|(_, up)| up))
         })
@@ -318,14 +341,27 @@ fn watch(
                         drop(batch.take());
                         pending_query = None;
                     }
+                    if receiver
+                        && previous.is_some_and(|(_, up)| !up)
+                        && state.link == Some((now, true))
+                        && worker.independent(now).is_some()
+                        && let Ok(mut changes) = LINK_CHANGES.lock()
+                    {
+                        changes.insert(id);
+                    }
                     if receiver && state.link.is_some_and(|(_, up)| !up) {
                         if let Ok(mut pending) = worker.sample.lock() {
                             pending.take();
                         }
                         // One negative reply may race a wake-up. Let the standard
                         // driver confirm a sustained loss, not a single frame.
-                        if previous.is_some_and(|(_, up)| up) && !rejected {
-                            notify_change();
+                        if previous.is_some_and(|(_, up)| up)
+                            && !rejected
+                            && worker.independent(now).is_some()
+                        {
+                            if let Ok(mut changes) = LINK_CHANGES.lock() {
+                                changes.insert(id);
+                            }
                             rejected = true;
                         }
                     }
@@ -339,6 +375,16 @@ fn watch(
                 if let Some((key, _)) = pending_query.take_if(|(_, deadline)| now > *deadline) {
                     drop(batch.take());
                     observe(&key, Event::Failed);
+                }
+                if state.plan.adaptive
+                    && state.battery.is_some()
+                    && let Ok(mut traffic) = worker.traffic.lock()
+                    && let Some(key) = traffic.key.as_ref()
+                {
+                    let base = Duration::from_millis(state.plan.stream.period_ms.into());
+                    let limit = super::traffic::adaptive_limit(key, state.plan.policy);
+                    state.period = state.stable.gap(base, limit);
+                    traffic.period = Some(state.period.as_millis() as u16);
                 }
                 if worker.passive.load(Ordering::Acquire) {
                     if state.skip(now)

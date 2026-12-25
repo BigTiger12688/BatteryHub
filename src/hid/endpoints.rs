@@ -520,7 +520,7 @@ impl Endpoint {
 // Before retransmitting an identical request, spend a small part of the
 // configured retry window listening on the same handle. A late reply must
 // pass the original matcher. This never adds a write or extends the budget.
-fn retry_window<T>(
+pub(super) fn retry_window<T>(
     ms: u64,
     mut listen: impl FnMut(u64) -> Option<T>,
     mut resend: impl FnMut(u64) -> Option<T>,
@@ -584,42 +584,46 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: Pair) -> Option<Devic
         return None;
     }
     let _batch = super::traffic::begin(info, 0, None, None);
-    let d = crate::hid::access::open(info, api).ok()?;
+    if !super::traffic::reserve() {
+        return None;
+    }
     let mut unanswered: Option<Vec<u8>> = None;
-    let result = e.execute(
-        id,
-        &file,
-        &raw,
-        || {
-            if let Some(k) = &path
-                && let Ok(mut rejected) = REJECTED.lock()
-            {
-                rejected.reject(k.clone(), revision, e)
-            }
-        },
-        |q, ms, accept| {
-            use super::traffic::MonitorIo as _;
-            let retry = unanswered.take().as_deref() == Some(q);
-            let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
-            let mut send = |wait| {
-                super::meter::active();
-                d.monitor_write(q).ok()?;
+    let result = super::session::transaction(info, api, e.probe.is_none(), |d| {
+        e.execute(
+            id,
+            &file,
+            &raw,
+            || {
+                if let Some(k) = &path
+                    && let Ok(mut rejected) = REJECTED.lock()
+                {
+                    rejected.reject(k.clone(), revision, e)
+                }
+            },
+            |q, ms, accept| {
+                use super::traffic::MonitorIo as _;
+                let retry = unanswered.take().as_deref() == Some(q);
+                let decode = |r: &[u8]| accept(r).then(|| r.to_vec());
+                let mut send = |wait| {
+                    super::meter::active();
+                    d.monitor_write(q).ok()?;
+                    if retry {
+                        super::traffic::retry();
+                    }
+                    let value = super::read_until(d, wait, decode);
+                    if value.is_none() {
+                        unanswered = Some(q.to_vec());
+                    }
+                    value
+                };
                 if retry {
-                    super::traffic::retry();
+                    retry_window(ms, |t| super::listen_until(d, t, decode, false), send)
+                } else {
+                    send(ms)
                 }
-                let value = super::read_until(&d, wait, decode);
-                if value.is_none() {
-                    unanswered = Some(q.to_vec());
-                }
-                value
-            };
-            if retry {
-                retry_window(ms, |t| super::listen_until(&d, t, decode, false), send)
-            } else {
-                send(ms)
-            }
-        },
-    );
+            },
+        )
+    });
     super::meter::result(info, 0, result.as_ref());
     if result.is_some() && e.usb_only {
         super::safety::detected(id.0, id.1)

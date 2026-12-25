@@ -1705,6 +1705,7 @@ impl Flow {
 }
 fn start_control(
     info: &DeviceInfo,
+    previous: Option<std::os::windows::io::OwnedHandle>,
     q: &[u8],
     size: u16,
 ) -> Option<std::os::windows::io::OwnedHandle> {
@@ -1722,7 +1723,9 @@ fn start_control(
             Option::is_none,
         )
     };
-    let handle = attempt(GENERIC_READ | GENERIC_WRITE).or_else(|| attempt(0))?;
+    let handle = previous
+        .or_else(|| attempt(GENERIC_READ | GENERIC_WRITE))
+        .or_else(|| attempt(0))?;
     let mut buf = vec![0; usize::from(size)];
     buf.get_mut(..q.len())?.copy_from_slice(q);
     // SAFETY: the verified HID descriptor gives the complete padded feature
@@ -1741,24 +1744,35 @@ fn start_control(
     }
     Some(handle)
 }
-fn control(info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
+fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_GetFeature;
-    let mut handle = None;
-    flow.execute(|s, q, attempt, accept| {
-        if attempt == 0 {
-            handle = start_control(info, q, size);
+    if !super::traffic::reserve() {
+        return None;
+    }
+    super::session::control(info, api, |handle| {
+        let mut failed = false;
+        let result = flow.execute(|s, q, attempt, accept| {
+            if attempt == 0 {
+                *handle = start_control(info, handle.take(), q, size);
+            }
+            let h = handle.as_ref()?;
+            thread::sleep(Duration::from_millis(s.delay.into()));
+            let mut buf = vec![0; size.into()];
+            buf[0] = *q.first()?;
+            // SAFETY: descriptor length and allocation agree, h lives across all retries.
+            crate::hid::traffic::io(false).then_some(())?;
+            if !unsafe { HidD_GetFeature(h.as_raw_handle(), buf.as_mut_ptr().cast(), size.into()) }
+            {
+                failed = true;
+                return None;
+            }
+            accept(&buf).then_some(buf)
+        });
+        if failed {
+            handle.take();
         }
-        let h = handle.as_ref()?;
-        thread::sleep(Duration::from_millis(s.delay.into()));
-        let mut buf = vec![0; size.into()];
-        buf[0] = *q.first()?;
-        // SAFETY: descriptor length and allocation agree, h lives across all retries.
-        crate::hid::traffic::io(false).then_some(())?;
-        if !unsafe { HidD_GetFeature(h.as_raw_handle(), buf.as_mut_ptr().cast(), size.into()) } {
-            return None;
-        }
-        accept(&buf).then_some(buf)
+        result
     })
 }
 pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<Device> {
@@ -2082,7 +2096,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         return pipes::read(api, info, flow);
     }
     if flow.steps[0].op == Op::Control {
-        return control(info, flow, f);
+        return control(api, info, flow, f);
     }
     if let Some([_, min_in, min_out]) = flow.descriptor
         && (lengths(info)?.0 < min_in || o < min_out)

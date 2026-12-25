@@ -138,6 +138,9 @@ struct Attempt {
     ok: bool,
 }
 thread_local! { static CURRENT:RefCell<Option<Attempt>>=const {RefCell::new(None)}; }
+pub(super) fn probing() -> bool {
+    CURRENT.with_borrow(Option::is_some)
+}
 pub(super) struct Probe(Option<Attempt>, std::marker::PhantomData<std::rc::Rc<()>>);
 impl Probe {
     pub(super) fn start(info: &DeviceInfo, rule: &str) -> Option<Self> {
@@ -330,6 +333,70 @@ mod tests {
         assert_eq!(diagnostics()["probes"], serde_json::json!([]));
         safety::set_experimental(false);
         configure(&[]);
+    }
+    #[test]
+    #[ignore = "Physical HID monitor comparison. Run alone, with other monitors stopped."]
+    fn attached_monitor_cadence() {
+        use super::super::{self as hid, discovery, traffic};
+        let _watch = discovery::watch_inventory();
+        hid::set_experimental(false);
+        traffic::configure(&crate::monitor::Settings {
+            adaptive_poll: true,
+            interval: 60,
+            ..Default::default()
+        });
+        hid::enable_power_events();
+        let plan = crate::idle::QueryPlan::default();
+        let mut scheduled = hid::ReceiverSchedule::default();
+        let mut keys = BTreeMap::new();
+        let start = Instant::now();
+        let mut next = start;
+        let mut rounds = 0;
+        loop {
+            scheduled.wake_requested();
+            let mut rows = scheduled.poll(&plan, false);
+            if Instant::now() >= next {
+                let t = Instant::now();
+                rows.extend(hid::scan());
+                println!("standard={} ms", t.elapsed().as_millis());
+                next = t + Duration::from_secs(60);
+                rounds += 1;
+            }
+            for row in rows.iter().filter(|r| !r.replayed) {
+                let Some(pair) = row.usb_id else { continue };
+                keys.insert(row.key.clone(), pair);
+                println!(
+                    "{}s {:04X}:{:04X} live={} online={} charge={}",
+                    start.elapsed().as_secs(),
+                    pair.0,
+                    pair.1,
+                    row.live(),
+                    row.connected,
+                    row.charging
+                );
+            }
+            if rounds >= 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(!keys.is_empty());
+        for (key, pair) in keys {
+            let c = counters(pair).unwrap();
+            let diag = serde_json::to_value(traffic::snapshot(&key)).unwrap();
+            println!(
+                "{:04X}:{:04X} opens={} reads={} writes={} retries={} timeouts={} failures={}",
+                pair.0,
+                pair.1,
+                c.opens,
+                c.reads,
+                c.writes,
+                diag["retries"],
+                diag["timeouts"],
+                diag["failures"]
+            );
+            assert_eq!(c.open_failures, 0);
+        }
     }
     #[test]
     #[ignore = "Uses only attached HID metadata. No probe command or device write."]

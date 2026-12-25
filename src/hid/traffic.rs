@@ -44,6 +44,8 @@ struct Record {
 
 #[derive(Default)]
 struct Stats {
+    cadence_samples: super::session::Stability<super::scheduled::Levels>,
+    sample_revision: (u64, u64),
     policy: PowerPolicy,
     last: Option<Duration>,
     last_success: Option<Duration>,
@@ -145,6 +147,7 @@ struct State {
     // always belong to an endpoint/slot or the final logical key.
     in_flight: BTreeSet<(bool, Product)>,
     manual: Option<Instant>,
+    adaptive: Option<u64>,
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 fn state() -> std::sync::MutexGuard<'static, State> {
@@ -162,6 +165,7 @@ pub(crate) fn has_preference(key: &str) -> bool {
 }
 pub fn configure(s: &Settings) {
     let mut st = state();
+    st.adaptive = s.adaptive_poll.then_some(s.interval);
     st.prefs.clear();
     for (key, p) in &s.devices {
         if p.query_mode != Interaction::Normal {
@@ -191,6 +195,24 @@ pub(crate) fn cadence(key: &str, d: Duration) {
 pub fn manual_refresh() {
     state().manual = Some(Instant::now());
 }
+/// User, warning, charging and confirmation priorities supersede a stable run.
+pub(super) fn adaptive_limit(key: &str, policy: PowerPolicy) -> Option<Duration> {
+    if policy.mode != crate::energy::Mode::Adaptive {
+        return None;
+    }
+    let st = state();
+    let limit = st.adaptive?;
+    if st
+        .stats
+        .get(key)
+        .is_some_and(|m| !m.can_delay(Instant::now(), st.manual))
+    {
+        return None;
+    }
+    Some(Duration::from_secs(
+        limit.min(policy.idle_interval_sec.into()).min(15),
+    ))
+}
 pub(crate) fn priority(key: &str, urgent: bool, recent: bool, policy: PowerPolicy) {
     if let Some(m) = state().stats.get_mut(key) {
         m.urgent = urgent;
@@ -204,6 +226,37 @@ pub(crate) fn priority(key: &str, urgent: bool, recent: bool, policy: PowerPolic
 pub(crate) fn clear_stats(key: Option<&str>) {
     let mut st = state();
     st.stats.retain(|k, _| key.is_some_and(|v| k != v));
+}
+fn revision() -> (u64, u64) {
+    (super::discovery::generation(), custom::native::revision())
+}
+pub(super) fn observe_profile(key: &str, sample: Option<&crate::Device>) {
+    let mut st = state();
+    let Some(m) = st.meter(key) else { return };
+    let revision = revision();
+    if m.sample_revision != revision {
+        m.cadence_samples = Default::default();
+        m.sample_revision = revision;
+    }
+    if let Some(d) = sample.filter(|d| !d.replayed && (d.live() || !d.batteries.is_empty())) {
+        let stats = super::scheduled::levels(d);
+        let urgent = stats
+            .iter()
+            .any(|&(on, level, charge, low, _)| on && (charge || low || level < 0));
+        m.cadence_samples.observe(stats, urgent);
+    } else {
+        m.cadence_samples = Default::default();
+    }
+}
+pub(super) fn profile_gap(key: &str, base: Duration, policy: PowerPolicy) -> Duration {
+    let Some(limit) = adaptive_limit(key, policy) else {
+        return base;
+    };
+    state()
+        .stats
+        .get(key)
+        .filter(|m| m.sample_revision == revision())
+        .map_or(base, |m| m.cadence_samples.gap(base, Some(limit)))
 }
 pub(crate) fn forget(key: Option<&str>) {
     let mut st = state();

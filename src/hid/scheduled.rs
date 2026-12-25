@@ -106,13 +106,97 @@ pub fn poll_scheduled() -> Vec<Device> {
 #[derive(Default)]
 pub struct ReceiverSchedule {
     attempts: BTreeMap<String, (Instant, Duration)>,
+    links: BTreeMap<String, Receiver>,
+}
+
+pub(super) type Levels = Vec<(bool, i32, bool, bool, bool)>;
+pub(super) fn levels(d: &Device) -> Levels {
+    std::iter::once((d.connected, d.percent, d.charging, d.low_signal, d.full))
+        .chain(
+            d.batteries
+                .iter()
+                .map(|b| (b.online, b.percent, b.charging, b.low_signal, b.full)),
+        )
+        .collect()
+}
+struct Receiver {
+    device: hidapi::HidDevice,
+    input: &'static SharedInput,
+    api: std::sync::Weak<hidapi::HidApi>,
+    revision: u64,
+    epoch: u64,
+    last: Levels,
+    stable: super::session::Stability<Levels>,
+    gap: Duration,
+    wake: bool,
+    adaptive: bool,
+    personal: bool,
+}
+impl Receiver {
+    fn current(&self) -> bool {
+        self.epoch == super::discovery::generation()
+            && self.revision == super::custom::native::revision()
+            && self.api.strong_count() != 0
+    }
+    // An unsolicited frame can be old or belong to a previous transaction.
+    // Use it as a hint only. A fresh, validated exchange supplies the reading.
+    fn hint(&mut self, key: &str) -> bool {
+        if !self.current() || !self.adaptive || self.wake {
+            return false;
+        }
+        if !self.last.first().is_some_and(|t| t.0) && crate::activity::busy(self.input.product) {
+            self.wake = true;
+            return true;
+        }
+        let mut buf = [0; 1024];
+        for _ in 0..8 {
+            match self.device.read_timeout(&mut buf, 0) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let row = if self.personal {
+                        super::custom::override_for(self.input)
+                            .and_then(|p| p.decode(&buf[..n], key))
+                    } else {
+                        self.input.decode(&buf[..n], key)
+                    };
+                    if let Some(row) = row
+                        && levels(&row) != self.last
+                    {
+                        self.wake = true;
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 impl ReceiverSchedule {
+    pub fn wake_requested(&mut self) -> bool {
+        let now = Instant::now();
+        self.links.iter_mut().any(|(key, link)| {
+            // Do not turn a stream of duplicate inputs or a noisy composite
+            // interface into a 200 ms query loop. Latch hints until eligible.
+            link.hint(key);
+            link.wake
+                && self
+                    .attempts
+                    .get(key)
+                    .is_some_and(|(at, base)| now.saturating_duration_since(*at) >= *base)
+        })
+    }
+    fn gap(&self, key: &str, base: Duration, plan: &QueryPlan) -> Duration {
+        let normal = plan.interval(key, base);
+        self.links
+            .get(key)
+            .filter(|l| l.current() && l.adaptive)
+            .map_or(normal, |link| normal.max(link.gap))
+    }
     pub fn next_due(&self, fallback: Instant, plan: &QueryPlan) -> Instant {
         let now = Instant::now();
         self.attempts
             .iter()
-            .map(|(key, (at, base))| *at + plan.interval(key, *base))
+            .map(|(key, (at, base))| *at + self.gap(key, *base, plan))
             .filter(|t| *t > now)
             .fold(fallback, Instant::min)
     }
@@ -127,7 +211,7 @@ impl ReceiverSchedule {
         if !force
             && let Some((last, previous)) = self.attempts.get(key)
             && *previous == base
-            && now.saturating_duration_since(*last) < plan.interval(key, base)
+            && now.saturating_duration_since(*last) < self.gap(key, base, plan)
         {
             return false;
         }
@@ -182,9 +266,37 @@ impl ReceiverSchedule {
             for info in receivers {
                 let key = format!("{}{}", input.spec.identity, opaque(info.path().to_bytes()));
                 present.insert(key.clone());
-                let effective = plan.interval(&key, interval);
+                let policy = custom
+                    .as_ref()
+                    .map(|r| r.policy())
+                    .or_else(|| super::custom::policy_for_id(&super::engine::key(input.product)))
+                    .unwrap_or_default();
+                let limit = super::traffic::adaptive_limit(&key, policy);
+                // A personal decoder sharing this transport follows its own
+                // power policy. Fixed and Normal always respect the chosen period.
+                let adaptive = limit.is_some();
+                let mut hinted = false;
+                if let Some(link) = self.links.get_mut(&key) {
+                    hinted = !link.current()
+                        || (link.wake
+                            && self.attempts.get(&key).is_some_and(|(at, base)| {
+                                start.saturating_duration_since(*at) >= *base
+                            }));
+                    if !adaptive
+                        || force
+                        || hinted
+                        || link.personal != custom.is_some()
+                        || !std::ptr::eq(link.api.as_ptr(), &*api)
+                    {
+                        link.gap = interval;
+                        link.stable = Default::default();
+                    }
+                    link.adaptive = adaptive;
+                    link.personal = custom.is_some();
+                }
+                let effective = self.gap(&key, interval, plan);
                 crate::energy::cadence(&key, interval, effective);
-                if guard.is_err() || !self.due(&key, start, interval, plan, force) {
+                if guard.is_err() || !self.due(&key, start, interval, plan, force || hinted) {
                     if guard.is_ok()
                         && self
                             .attempts
@@ -204,19 +316,12 @@ impl ReceiverSchedule {
                 if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {
                     continue;
                 }
-                let Ok(device) = crate::hid::access::open(info, &api) else {
-                    continue;
-                };
                 if ignored(vid, pid) {
                     continue;
                 }
-                let policy = custom
-                    .as_ref()
-                    .map(|r| r.policy())
-                    .or_else(|| super::custom::policy_for_id(&super::engine::key(input.product)))
-                    .unwrap_or_default();
                 let _batch = super::traffic::known(input.product, &key, policy);
                 if !super::traffic::reserve() {
+                    self.links.remove(&key);
                     out.push(Device {
                         key,
                         replayed: true,
@@ -224,15 +329,58 @@ impl ReceiverSchedule {
                     });
                     continue;
                 }
+                let mut receiver = match self.links.remove(&key) {
+                    Some(link)
+                        if link.current()
+                            && std::ptr::eq(link.api.as_ptr(), &*api)
+                            && super::session::ready(&link.device) =>
+                    {
+                        link
+                    }
+                    _ => {
+                        let Ok(device) = crate::hid::access::open(info, &api) else {
+                            continue;
+                        };
+                        Receiver {
+                            device,
+                            input,
+                            api: std::sync::Arc::downgrade(&api),
+                            revision: super::custom::native::revision(),
+                            epoch: super::discovery::generation(),
+                            last: vec![],
+                            stable: Default::default(),
+                            gap: interval,
+                            wake: false,
+                            adaptive,
+                            personal: custom.is_some(),
+                        }
+                    }
+                };
+                receiver.wake = false;
                 crate::energy::observe(&key, crate::energy::Event::Query);
-                if let Some(reading) = query(&device, request, timeout, |r| match &custom {
-                    Some(rule) => rule.decode(r, &key).map(|mut d| {
-                        input.detail(r, &mut d);
-                        d
-                    }),
-                    None => input.decode(r, &key),
-                }) {
+                if let Some(reading) =
+                    query(&receiver.device, request, timeout, |r| match &custom {
+                        Some(rule) => rule.decode(r, &key).map(|mut d| {
+                            input.detail(r, &mut d);
+                            d
+                        }),
+                        None => input.decode(r, &key),
+                    })
+                {
                     super::traffic::finish(Some(&key), true);
+                    receiver.last = levels(&reading);
+                    let urgent = receiver
+                        .last
+                        .iter()
+                        .any(|&(online, level, charging, low, _)| {
+                            online && (level < 0 || charging || low)
+                        });
+                    receiver.stable.observe(receiver.last.clone(), urgent);
+                    receiver.gap = receiver.stable.gap(interval, limit);
+                    if receiver.current() {
+                        self.links.insert(key.clone(), receiver);
+                    }
+                    crate::energy::cadence(&key, interval, self.gap(&key, interval, plan));
                     out.push(
                         input
                             .attach(reading, custom.is_some())
@@ -244,6 +392,7 @@ impl ReceiverSchedule {
             }
         }
         self.attempts.retain(|k, _| present.contains(k));
+        self.links.retain(|k, _| present.contains(k));
         out
     }
 }
@@ -251,6 +400,27 @@ impl ReceiverSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_changed_component_breaks_the_run_even_when_minimum_is_unchanged() {
+        let mut d = decode(&sample(), "test").unwrap();
+        let mut state = super::super::session::Stability::default();
+        let base = Duration::from_secs(3);
+        let limit = Some(Duration::from_secs(15));
+        for _ in 0..10 {
+            state.observe(levels(&d), false)
+        }
+        assert_eq!(state.gap(base, limit).as_secs(), 15);
+        d.batteries[1].online = true;
+        d.batteries[1].percent = 99;
+        state.observe(levels(&d), false);
+        assert_eq!(state.gap(base, limit), base);
+        for _ in 0..10 {
+            state.observe(levels(&d), false)
+        }
+        d.batteries[1].charging = true;
+        state.observe(levels(&d), false);
+        assert_eq!(state.gap(base, limit), base);
+    }
     #[test]
     fn charging_and_idle_receivers_do_not_share_a_timer() {
         let mut schedule = ReceiverSchedule::default();

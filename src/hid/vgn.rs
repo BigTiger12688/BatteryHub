@@ -105,17 +105,27 @@ impl Link {
     }
     pub fn probe(&self, d: &HidDevice) -> LinkState {
         let mut attempts = 0u8;
+        let mut unanswered = false;
         let state = self.confirm(|delay| {
-            attempts += 1;
-            if delay > 0 {
+            // Use the configured gap for a late reply to the same request.
+            // Never count a duplicate negative report as a second vote.
+            if delay > 0 && unanswered {
+                if let Some(late) = super::listen_until(d, delay, |r| self.online(r), false) {
+                    unanswered = false;
+                    return Some(late);
+                }
+            } else if delay > 0 {
                 thread::sleep(Duration::from_millis(delay))
             }
+            attempts += 1;
             let timeout = if delay == 0 {
                 self.timeout
             } else {
                 self.retry_timeout
             };
-            query(d, &self.request, timeout.into(), |r| self.online(r))
+            let answer = query(d, &self.request, timeout.into(), |r| self.online(r));
+            unanswered = answer.is_none();
+            answer
         });
         crate::trace(&format!("receiver link={state:?} attempts={attempts}"));
         state

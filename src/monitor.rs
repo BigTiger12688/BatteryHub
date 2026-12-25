@@ -1086,13 +1086,23 @@ impl Monitor {
     /// Targets for an early link check. A regular scan, device arrival,
     /// preferences change or manual refresh always does full discovery.
     pub fn follow_up(&self, wake: bool) -> crate::FollowUp {
+        self.follow_up_links(wake, &Default::default())
+    }
+    pub fn follow_up_links(
+        &self,
+        wake: bool,
+        changes: &std::collections::BTreeSet<(u16, u16)>,
+    ) -> crate::FollowUp {
         let mut plan = crate::FollowUp::default();
         for d in self
             .devices
             .iter()
             .filter(|d| Feed::of(&d.key) == Feed::Standard)
         {
-            if self.confirming(Feed::Standard, &d.key)
+            if d.usb_id
+                .or(d.input_id)
+                .is_some_and(|id| changes.contains(&id))
+                || self.confirming(Feed::Standard, &d.key)
                 || (self.settings.visible(d)
                     && (self.link_retries.contains(&d.key)
                         || wake && !d.live() && self.observed_inputs.contains(&d.key)))
@@ -1772,6 +1782,23 @@ mod tests {
         assert_eq!(m.devices[0].percent, -1);
     }
 
+    #[test]
+    fn a_single_radio_change_does_not_query_sibling_products() {
+        let mut m = Monitor::default();
+        for (id, key) in [((1, 2), "first"), ((3, 4), "second")] {
+            m.devices.push(Device {
+                usb_id: Some(id),
+                key: key.into(),
+                connected: true,
+                percent: 80,
+                ..Default::default()
+            });
+        }
+        let retry = m.follow_up_links(false, &[(1, 2)].into());
+        assert_eq!(retry.hid.pairs, [(1, 2)].into());
+        assert!(retry.hid.untouched.contains("second"));
+        assert!(!retry.hid.untouched.contains("first"));
+    }
     #[test]
     fn link_confirmation_is_per_device_and_does_not_confuse_input_with_recovery() {
         let mut m = Monitor::default();

@@ -67,6 +67,7 @@ impl Profile {
                 && s.when.elapsed() <= Duration::from_secs(u64::from(p.interval_sec) * 2 + 5)
         });
         let mut transport = Usb {
+            prepared: None,
             api,
             info,
             desc,

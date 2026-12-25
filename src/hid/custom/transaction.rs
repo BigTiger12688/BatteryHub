@@ -360,6 +360,10 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     let snapshot = SNAPSHOT.replace(false);
     crate::energy::input_snapshot(&key, snapshot && !fallback && result.is_ok());
     let active = ACTIVE.replace(false);
+    crate::hid::traffic::observe_profile(
+        &key,
+        result.as_ref().ok().filter(|_| active && !fallback),
+    );
     if result.as_ref().is_err_and(|reason| reason == TIMEOUT) {
         crate::hid::traffic::timeout();
     }
@@ -379,6 +383,7 @@ pub(super) fn measured(id: &str, read: impl FnOnce() -> Result<Device>) -> Resul
     result
 }
 struct Usb<'a> {
+    prepared: Option<(crate::hid::session::Slot, u64)>,
     api: &'a HidApi,
     info: &'a DeviceInfo,
     desc: &'a Descriptor,
@@ -425,6 +430,12 @@ impl Transport for Usb<'_> {
         }
     }
     fn prepare(&mut self) -> Result<()> {
+        if let Some((slot, revision)) = self.prepared.take()
+            && let Some(d) = slot.take_ready(revision)
+        {
+            self.device = Some(d);
+            return Ok(());
+        }
         // Start a fresh queue for an independent command or a new session.
         let dev = crate::hid::access::open(self.info, self.api).map_err(|_| "无法打开查询接口")?;
         self.device = Some(dev);
@@ -491,8 +502,47 @@ impl Profile {
         deadline: Instant,
         permission: impl Fn() -> bool,
     ) -> Result<Device> {
-        let frames = self.collect_frames(id, api, info, desc, deadline, permission)?;
-        self.decode_set(id, &frames)
+        let plan = self.plan();
+        // Only stateless single Output -> Input polls share this cache.
+        // Manual trials have a separate inventory. Stateful protocols keep
+        // their original validation, session, sequence and expiry semantics.
+        if let [reply] = plan.as_slice()
+            && reply.mode == ReportMode::Input
+            && reply.query.is_some_and(|q| {
+                q.mode == SendMode::Output
+                    && !q.initialize
+                    && q.sequence.is_none()
+                    && q.branch.is_none()
+                    && q.stream.is_none()
+                    && q.parameters.is_empty()
+            })
+            && let Some(slot) = crate::hid::discovery::session(info, api)
+        {
+            let revision = super::native::revision();
+            let _guard = profile_policy::pause(self.ids())?;
+            let mut usb = Usb {
+                api,
+                info,
+                desc,
+                device: None,
+                deadline,
+                prepared: Some((slot.clone(), revision)),
+            };
+            let frames = self.read_plan(
+                &Capabilities::from_descriptor(desc, true),
+                &mut usb,
+                deadline,
+                || !blocked(info) && info.release_number() == desc.release && permission(),
+            )?;
+            let row = self.decode_set(id, &frames)?;
+            if let Some(d) = usb.device {
+                slot.keep(revision, d);
+            }
+            Ok(row)
+        } else {
+            let frames = self.collect_frames(id, api, info, desc, deadline, permission)?;
+            self.decode_set(id, &frames)
+        }
     }
 
     pub(super) fn collect_frames(
@@ -508,6 +558,7 @@ impl Profile {
         let strict = self.layout().has_query() || !self.layout().reports.is_empty() || id == "test";
         let caps = Capabilities::from_descriptor(desc, strict);
         let mut transport = Usb {
+            prepared: None,
             api,
             info,
             desc,
