@@ -4,12 +4,12 @@ on:
     branches: [main]
   pull_request:
     types: [opened]
-    # The device bot validates these two data files before opening a draft.
-    # Human data-only submissions have a read-only base-side validator.
+    # Human data-only opens use device-data.yml. Bot drafts are prevalidated.
     paths-ignore:
       - 'device-library/metadata.json'
       - 'device-library/rules/issue-*.json'
   workflow_call:
+  # Generate a complete test artifact without publishing a release.
   workflow_dispatch:
 
 permissions:
@@ -18,39 +18,85 @@ permissions:
 jobs:
   checks:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      tree: ${{ steps.plan.outputs.tree }}
       windows: ${{ steps.plan.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+      - name: Parse PowerShell automation without executing it
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join [Environment]::NewLine) }
+          }
       - name: Test automation without publishing
         run: node --test scripts/device-cache.test.mjs scripts/ci-plan.test.mjs scripts/device-intake.test.mjs scripts/download-stats.test.mjs scripts/update-index.test.mjs scripts/winget.test.mjs
-      - name: Check for Windows build inputs
+      - name: Select checks and verify any matching PR
         id: plan
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const mod = await import(require('node:url').pathToFileURL(process.cwd()+'/scripts/ci-plan.mjs').href)
+            await mod.decide({github,context,core})
+      - name: Build UI and embedded assets
+        if: steps.plan.outputs.mode == 'web'
+        run: |
+          npm --prefix frontend ci --no-audit --no-fund
+          npm --prefix frontend run build
+      - name: Summarize checks
         env:
-          BEFORE: ${{ github.event.before }}
-        run: node scripts/ci-plan.mjs
+          MODE: ${{ steps.plan.outputs.mode }}
+          VERIFIED: ${{ steps.plan.outputs.verified }}
+        run: |
+          echo "CI plan: **$MODE**" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$VERIFIED" ]]; then
+            echo "Same tree verified by [PR run $VERIFIED]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$VERIFIED)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Coalesce only automatic installer builds. Ordinary checks and manually
+  # requested artifacts never cancel or wait for a different kind of work.
+  settle:
+    needs: checks
+    if: github.event_name == 'push' && needs.checks.outputs.mode == 'package'
+    concurrency:
+      group: installer-wait-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: sleep 120
 
   windows:
-    needs: checks
-    if: needs.checks.outputs.windows == 'true'
+    name: Windows ${{ needs.checks.outputs.mode }} ${{ needs.checks.outputs.tree }}
+    needs: [checks, settle]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' && needs.checks.outputs.windows == 'true' &&
+      (needs.settle.result == 'success' || needs.settle.result == 'skipped')
     concurrency:
-      group: windows-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+      group: windows-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}-${{ github.event_name == 'push' && needs.checks.outputs.mode || 'ci' }}
       cancel-in-progress: true
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: '0'
+      MODE: ${{ needs.checks.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,18 +106,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Select stable Rust
-        run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add clippy rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          cache-bin: false
-          shared-key: windows-ci
       - name: Identify shared device tools
         id: tools
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' || env.MODE == 'tools' || env.MODE == 'library'
         run: node scripts/device-cache.mjs
       - name: Reuse unchanged device tools
         id: restore
@@ -83,14 +120,35 @@ jobs:
             target/debug/examples/device_request.exe
             target/debug/examples/device_trial.exe
             target/debug/device-library
+      - name: Select CI Rust toolchain
+        if: env.MODE != 'tools' || steps.restore.outputs.cache-hit != 'true'
+        id: rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt --no-self-update
+          if ($LASTEXITCODE) { throw 'Cannot install the CI toolchain' }
+          rustup default 1.101.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: steps.rust.outcome == 'success'
+        with:
+          cache-bin: false
+          shared-key: windows-ci
+          save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build device tools before the application
         if: steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
         run: cargo build --locked --example device_request --example device_trial
       - name: Validate the tools against current intake scripts
         if: steps.tools.outputs.key != ''
         run: node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
-      - name: Share the tested classifier with device requests on this main revision
-        if: steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
+      - name: Validate library data and parser
+        if: env.MODE == 'library'
+        run: |
+          ./target/debug/examples/device_trial.exe validate-library
+          if ($LASTEXITCODE) { throw 'Invalid library' }
+          cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history::
+          if ($LASTEXITCODE) { throw 'Library tests failed' }
+          cargo test --locked --example device_trial
+      - name: Share tested tools only from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tools.outputs.key != '' && steps.restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           key: ${{ steps.tools.outputs.key }}
@@ -98,28 +156,25 @@ jobs:
             target/debug/examples/device_request.exe
             target/debug/examples/device_trial.exe
             target/debug/device-library
+      - name: Test application without packaging
+        if: env.MODE == 'check'
+        run: ./scripts/package.ps1 -CheckOnly -DeviceToolsChecked:($env:GITHUB_EVENT_NAME -eq 'push')
       - name: Install NSIS
-        if: github.event_name != 'pull_request'
-        shell: pwsh
+        if: env.MODE == 'package'
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
             choco install nsis -y --no-progress
             if ($LASTEXITCODE) { throw 'NSIS installation failed' }
           }
       - uses: actions/setup-python@v5
-        if: github.event_name != 'pull_request'
+        if: env.MODE == 'package'
         with:
           python-version: '3.14'
-      - name: Test pull request without building release packages
-        if: github.event_name == 'pull_request'
-        shell: pwsh
-        run: ./scripts/package.ps1 -CheckOnly
       - name: Test and package Windows x64
-        if: github.event_name != 'pull_request'
-        shell: pwsh
-        run: ./scripts/package.ps1 -ZstdZip -DeviceToolsChecked:$('${{ steps.tools.outputs.key }}' -ne '')
+        if: env.MODE == 'package'
+        run: ./scripts/package.ps1 -ZstdZip -DeviceToolsChecked:($env:GITHUB_EVENT_NAME -eq 'push')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: github.event_name != 'pull_request'
+        if: env.MODE == 'package'
         with:
           name: BatteryHub-Windows-x64
           path: |
