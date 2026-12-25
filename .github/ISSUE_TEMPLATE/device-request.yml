@@ -72,7 +72,7 @@ body:
     id: testing
     attributes:
       label: "Can you test on the device? / 你能用实物协助验证吗？"
-      description: "Testing is voluntary. A maintainer may ask for a second reading or a local trial. 协助测试完全自愿，可能需要补充不同状态的读数或在本机试读。"
+      description: "Testing is optional. Eligible requests may receive a JSON trial from github-actions[bot]. 自愿试读且有对照读数时，符合条件的设备可收到机器人提供的 JSON。"
       options:
         - "Yes, I can try a profile and compare readings / 可以试用配置并对照读数"
         - "I can provide observations only / 只能补充读数或现象"

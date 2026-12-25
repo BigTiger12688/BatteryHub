@@ -1,0 +1,218 @@
+// Real Windows classifier, importer, decoder and library validation. GitHub writes are simulated.
+import {test} from "node:test"
+import assert from "node:assert/strict"
+import {classify,parse,triage} from "./device-request.mjs"
+import {checkTrial,selectTemplate,researchInput} from "./device-templates.mjs"
+import {trialStore} from "./device-trial-git.mjs"
+import {assess} from "./device-trials.mjs"
+
+const keyboard=["SONiX key","342D:BEEF","2.4 GHz","0101","keyboard",["if1 0001:0006 8/0/0","if2 FF60:0061 33/33/0"]]
+const vk=["VK M5 Super","374A:A337","2.4 GHz","0800","mouse",["if0 0001:0002 8/0/0","if1 0001:0006 8/0/0",
+  "if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FFFF:0001 4/0/0","if2 FFFF:0002 0/0/65"]]
+const m220=["Lenovo Legion M220 Wireless RGB Gaming Mouse","17EF:627F","USB HID","0110","mouse",
+  ["if0 0001:0002 8/0/65","if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FF1C:0092 64/64/0","if1 FFEF:0000 64/64/0","if1 FFFE:0091 64/64/0"]]
+function form([model,key,connection,release,type,interfaces]){
+  return ["### Brand and exact model",model,"### Connection",connection,"### BatteryHub device info",
+    "VID:PID "+key,"HID release: "+release,...interfaces,"Device type: "+type,
+    "### Where can you see the battery level?","Windows","### Readings and symptoms","@untrusted",
+    "### Can you test on the device?","Yes, I can try a profile and compare readings / 可以试用配置并对照读数"].join("\n")
+}
+const sample=(level,status="normal",release=0x800)=>({verdict:"match",reference:level?level+"%":"Offline",release,
+  cells:[{value:level?level+"%":null,online:!!level,charging:status==="charging",full:false,muted:false,status}]})
+function fixture(device=vk){
+  const labels=["device-request","bug"]
+  const issue={number:123,title:"[Device] test",state:"open",body:form(device),user:{id:1,login:"op"},
+    labels:labels.map(name=>({name}))}
+  const comments=[],profiles=[],drafts=[]
+  const api={
+    get:async()=>({data:structuredClone(issue)}), listForRepo:async()=>({data:[]}),
+    createLabel:async()=>{},addLabels:async({labels})=>issue.labels.push(...labels.map(name=>({name}))),
+    removeLabel:async({name})=>issue.labels=issue.labels.filter(l=>l.name!==name),
+    createComment:async({body})=>comments.push({body,id:1,user:{login:"github-actions[bot]"}}),
+    updateComment:async({body,comment_id})=>{comments.find(c=>c.id===comment_id).body=body}
+  }
+  const store={current:async()=>true,flagStale:async n=>{store.stale=n},
+    publish:async(n,trial)=>{profiles.push(trial);return "https://raw.githubusercontent.com/a/b/"+"c".repeat(40)+"/"+n+"/"+trial.filename},
+    draft:async(n,trial,evidence)=>{drafts.push({trial,evidence});return 999}}
+  const context={issue:{number:123},repo:{owner:"me",repo:"project"},payload:{}}
+  const github={rest:{issues:api,repos:{getCollaboratorPermissionLevel:async()=>({data:{permission:"write"}})}},paginate:async()=>structuredClone(comments)}
+  const run=(eventName="issues",light=false)=>triage({trials:true,store,context:{...context,eventName},github,light})
+  function feedback(samples,overrides={}){
+    const report={trial:1,issue:123,device:device[1],version:"1.2.0",fingerprint:profiles.at(-1).fingerprint,samples,...overrides}
+    comments.push({id:comments.length+1,user:{type:"User",id:1},body:"```json\n"+JSON.stringify(report)+"\n```"})
+  }
+  return {api,context,issue,comments,profiles,drafts,store,run,feedback,labels:()=>issue.labels.map(l=>l.name).sort()}
+}
+
+test("only exact reviewed hardware can auto-issue a known query",()=>{
+  const raw=form(vk), result=classify(raw)
+  for(const [before,after] of [["0800","0801"],["VK M5","VK M6"],["2.4 GHz","USB"],["mouse","keyboard"],
+    ["if2","if1"],["65","64"],["if0","if? "],["A337","A338"],["if1 000C:0001 3/0/0",""],["if2","if2 FFFF:0002 0/0/65\nif2"],
+    ["### Connection","### Connection\nBluetooth\n### Connection"]]){
+    assert.equal(selectTemplate(parse(raw.replace(before,after)),result),undefined)
+  }
+  assert.equal(selectTemplate(parse(raw),{status:"layout-match"}),undefined)
+  assert.doesNotMatch(JSON.stringify(researchInput(parse(raw))),/VK|untrusted/)
+  for (const [device,number,prefix] of [[vk,10,"550fd1c30d09c105"],[m220,7,"b1c23d6acfab92d0"]]){
+    const text=form(device), template=selectTemplate(parse(text),classify(text))
+    const checked=checkTrial(template,number)
+    assert.equal(checked.filename,"BatteryHub-"+number+"-"+prefix+".json")
+    assert.throws(()=>checkTrial({...template,expected:[1,2,-1]},number))
+  }
+})
+
+test("feedback is scoped, accumulated and checked by Rust before staging",async()=>{
+  const f=fixture()
+  await f.run()
+  assert.deepEqual(f.labels(),["bug","device-request","device:374a-a337","status:awaiting-hardware-test","trial:managed"])
+  assert.doesNotMatch(f.comments[0].body,/@untrusted/)
+  assert.ok(f.comments[0].body.includes(f.profiles[0].filename))
+  assert.deepEqual(await f.run("issue_comment",true),{native:true})
+  f.feedback([sample(55)],{fingerprint:f.profiles[0].fingerprint.slice(0,16)+"0".repeat(48)})
+  f.feedback([sample(54,"normal",0x801)])
+  await f.run("issue_comment")
+  assert.ok(!f.labels().includes("feedback-received"))
+  f.feedback([sample(72)])
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:needs-more-tests"))
+  f.feedback([sample(65)])
+  await f.run("issue_comment")
+  assert.match(f.comments[0].body,/offline state/)
+  assert.equal(f.drafts.length,0)
+  f.feedback([sample(null,"offline")])
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:awaiting-merge"))
+  assert.equal(f.drafts[0].trial.rule.review.samples,3)
+  assert.equal(f.drafts[0].trial.rule.id,"issue-123-374a-a337-0800")
+  assert.equal(f.drafts[0].trial.metadata.rules,undefined)
+  assert.match(f.comments[0].body,/PR #999/)
+  assert.equal(f.comments.filter(c=>c.user.login==="github-actions[bot]").length,1)
+  f.comments.pop()
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:needs-more-tests"))
+  assert.ok(!f.labels().includes("status:awaiting-merge"))
+  assert.equal(f.store.stale,123)
+})
+
+test("timeout revision changes only the timeout once and isolates old evidence",async()=>{
+  const f=fixture()
+  await f.run()
+  const failure={failure:"timeout",verdict:"failed"}
+  f.feedback([failure])
+  await f.run("issue_comment")
+  const revised=JSON.parse(f.profiles[0].json)
+  revised.source.query.timeoutMs=1000
+  assert.deepEqual(JSON.parse(f.profiles[1].json),revised)
+  assert.notEqual(f.profiles[1].fingerprint,f.profiles[0].fingerprint)
+  f.feedback([failure])
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:trial-failed"))
+  assert.doesNotMatch(f.comments[0].body,/raw.githubusercontent/)
+  assert.equal(f.drafts.length,0)
+  f.issue.body=f.issue.body.replace("0800","0801")
+  await f.run()
+  assert.ok(f.labels().includes("status:needs-review"))
+  assert.ok(!f.labels().includes("trial:managed"))
+})
+
+test("same-vendor SONiX only after explicit approval on unchanged form",async()=>{
+  const f=fixture(keyboard)
+  await f.run()
+  assert.ok(f.labels().includes("status:needs-review"))
+  assert.equal(f.profiles.length,0)
+  f.issue.labels.push({name:"approve-trial"})
+  f.context.payload={issue:structuredClone(f.issue),label:{name:"approve-trial"},sender:{login:"maintainer"}}
+  await f.run()
+  assert.equal(JSON.parse(f.profiles[0].json).source.pid,"BEEF")
+  assert.ok(!f.labels().includes("approve-trial"))
+})
+
+test("no trial for missing consent, stale input or a contradictory reading",async()=>{
+  const limited=fixture()
+  limited.issue.body=limited.issue.body.replace(/Yes,.*/,"Not available / 暂时无法协助")
+  await limited.run()
+  assert.equal(limited.profiles.length,0)
+  const stale=fixture()
+  stale.store.current=async()=>false
+  await assert.rejects(stale.run(),/Stale/)
+  assert.equal(stale.profiles.length,0)
+  const f=fixture(m220)
+  await f.run()
+  f.feedback([sample(55,"normal",0x110),{...sample(60,"charging",0x110),reference:"67%"}])
+  await f.run("issue_comment")
+  assert.ok(f.labels().includes("status:trial-failed"))
+  assert.equal(f.drafts.length,0)
+  const row={user:1,r:{samples:[sample(54)]}}
+  assert.equal(assess([row,{...row,user:2}]),"review")
+})
+test("git publication is append only, pinned and idempotent, draft uses exactly two files",async()=>{
+  const main="a".repeat(40),heads={main},pr=[],trees=[]
+  const ok=data=>({data})
+  const absent=()=>{throw Object.assign(Error("Missing"),{status:404})}
+  const git={
+    getRef:({ref})=>{const sha=heads[ref.slice(6)];return sha?ok({object:{sha}}):absent()},
+    getCommit:()=>ok({tree:{sha:main}}),
+    createTree:({tree})=>{trees.push(tree);return ok({sha:String(trees.length).repeat(40)})},
+    createCommit:({tree})=>ok({sha:tree}),
+    createRef:({ref,sha})=>{assert.ok(!heads[ref.slice(11)]);heads[ref.slice(11)]=sha},
+    updateRef:({ref,sha,force})=>{assert.equal(force,false);heads[ref.slice(6)]=sha}
+  }
+  const repos={getContent:({ref,path})=>{
+    const row=trees[Number(ref[0])-1]?.find(x=>x.path===path)
+    if(!row) return absent()
+    return ok({type:"file",encoding:"base64",content:Buffer.from(row.content).toString("base64")})
+  }}
+  const pulls={list:()=>ok(pr),create:args=>{
+    pr.push({...args,labels:[],user:{login:"github-actions[bot]"},state:"open",number:43})
+    return ok(pr[0])
+  }}
+  const flagged=[]
+  const store=trialStore({rest:{git,repos,pulls,issues:{addLabels:async args=>flagged.push(args)}}},{owner:"a",repo:"b"},main)
+  const trial={filename:"BatteryHub-123-550fd1c30d09c105.json",json:"{}",fingerprint:"a".repeat(64),
+    rule:{id:"issue-123-374a-a337-0800",release:2048,review:{issue:123,fingerprint:"a".repeat(64),samples:3}},metadata:{version:10}}
+  assert.equal(await store.current(),true)
+  const url=await store.publish(123,trial)
+  assert.equal(url,"https://raw.githubusercontent.com/a/b/"+"1".repeat(40)+"/123/"+trial.filename)
+  assert.equal(await store.publish(123,trial),url)
+  await assert.rejects(store.publish(123,{...trial,json:"changed"}),/Conflicting/)
+  assert.equal(await store.draft(123,trial,"digest"),43)
+  assert.equal(await store.draft(123,trial,"digest"),43)
+  assert.equal(await store.draft(123,trial,"stale"),null)
+  await store.flagStale(123)
+  assert.equal(flagged[0].issue_number,43)
+  assert.equal(pr.length,1)
+  assert.equal(pr[0].draft,true)
+  assert.equal(trees.length,2)
+  assert.deepEqual(trees[1].map(f=>f.path),["device-library/metadata.json","device-library/rules/issue-123-374a-a337-0800.json"])
+  assert.equal(heads.main,main)
+})
+test("owner trials accept matching volunteers without reposting on unrelated activity",async()=>{
+  const f=fixture()
+  f.issue.number=f.context.issue.number=10
+  f.issue.body=f.issue.body.replace(/Yes,.*/,"Not available / 暂时无法协助")
+  f.issue.labels.push({name:"status:awaiting-hardware-test"},{name:"device:374a-a337"})
+  f.comments.push({id:1,user:{login:"github-actions[bot]"},body:"<!-- batteryhub-request-v1 --> existing"},
+    {id:2,user:{login:"me"},body:"BatteryHub-10-550fd1c30d09c105.json"})
+  await f.run("issue_comment")
+  assert.equal(f.profiles.length,0)
+  const candidate=selectTemplate(parse(f.issue.body),classify(f.issue.body))
+  f.profiles.push(checkTrial(candidate,10))
+  f.feedback([sample(65),sample(66),sample(null,"offline")],{issue:10})
+  f.comments.at(-1).user.id=2
+  await f.run("issue_comment")
+  assert.equal(f.drafts.length,1)
+  assert.equal(f.comments[1].body,"BatteryHub-10-550fd1c30d09c105.json")
+  f.issue.labels.push({name:"trial:hold"})
+  await f.run("issue_comment")
+  assert.equal(f.drafts.length,1)
+})
+
+test("approved SONiX snapshot cannot be reused for an edited issue",async()=>{
+  const f=fixture(keyboard)
+  f.issue.labels.push({name:"approve-trial"})
+  f.context.payload={issue:structuredClone(f.issue),label:{name:"approve-trial"},sender:{login:"maintainer"}}
+  f.issue.body=f.issue.body.replace("BEEF","BEEA")
+  await f.run()
+  assert.equal(f.profiles.length,0)
+  assert.ok(f.labels().includes("status:needs-review"))
+})

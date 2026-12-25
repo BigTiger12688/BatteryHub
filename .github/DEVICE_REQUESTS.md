@@ -12,6 +12,12 @@
 2. 核对设备类型和连接方式。检测到的接口类型可能与实际设备不同。保留 HID release 行，便于区分同一编号的硬件版本。2.4 GHz 接收器、蓝牙直连和数据线连接可能用三个不同的协议。检查要提交的内容后，打开 GitHub 草稿。保留设备信息栏里的 VID:PID 和 HID 行。如果缺少这些字段，说明设备类型、接入方式和软件能否识别。找不到设备也能申请。
 3. 说明 Windows 或哪款厂商软件能显示电量、实际读数、BatteryHub 显示什么、能否协助试读。没有对照就写明尝试过的方法。**首次申请不要求安装抓包驱动。** 不要公开姓名、账号、蓝牙地址、设备序列号、密钥、任务码、完整日志或原始抓包。
 
+## 自动试读
+
+选「可以试用配置并对照读数」，并选择同一连接方式下的独立读数来源。符合条件的申请会在机器人的同一条回复中得到 JSON 下载链接、可复制的配置和完整指纹。请核对发帖账号、型号、HID release 和配置指纹，尤其要区分有线与接收器模式。离线模拟通过不能证明实机兼容。没有收到配置时，请按初审提示补充信息。
+
+机器人只读取公开文本。导入、发送厂商查询和提交测试结果都由你在本机确认。反馈使用客户端生成的单个 JSON 代码块。若误填了参考值，请更正原反馈。请保留真实的失败记录供维护者复核。配置变更后要用新指纹重新测试。
+
 ## 需要补测时
 
 机器人只检查你提交的文字，不会连接你的电脑。请在原帖补充情况。修改申请正文会重新分类。一个 VID:PID 可能由多个型号共用，请先核对型号、连接方式和接口。
@@ -33,8 +39,11 @@
 | `needs-reference` | 缺少独立读数。可补充产品资料或指示灯含义，暂时不用抓包。 |
 | `awaiting-tester` | 暂无可试读的同款设备，等待其他持有人自愿协助。 |
 | `duplicate-review` | 找到同一账号的相同申请。请到较早的申请补充，或编辑本帖注明区别。由维护者核对后处理。 |
-| `awaiting-hardware-test` | 维护者已接手，按本帖说明核对试用配置。 |
-| `awaiting-merge` | 修复正在等待合并。实际可用版本请看发布说明。 |
+| `awaiting-hardware-test` | 按本帖说明核对试用配置。 |
+| `needs-more-tests` | 还需另一档电量或指定的充电、离线等状态。在原帖追加同一版本、同一配置的测试报告。 |
+| `trial-failed` | 本次读取失败或对照不符。停止使用有问题的配置，按提示核对。 |
+| `awaiting-merge` | 修复或候选规则正在等待审核合并。 |
+| `awaiting-release` | 候选规则已合并，尚待发布。实际可用版本请看发布说明。 |
 
 ### 如何提供可验证的证据
 
@@ -60,7 +69,7 @@
 
 **收到候选配置后怎么试？**
 
-1. 打开「申请设备支持 → 试用候选配置」，只使用维护者在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
+1. 打开「申请设备支持 → 试用候选配置」，只使用维护者或本仓库 `github-actions[bot]` 在原申请里提供的 JSON。选择文件可从标准文件名填入申请编号。粘贴配置时填写申请编号或完整链接，再点「验证并导入」。没有此入口时可通过「自定义设备 → 导入配置」手动试读并回帖。
 2. 核对型号、VID:PID 和配置指纹。只连接一台目标设备。点「读取一次」，厂商查询需另行核对并确认。导入本身不会发命令。
 3. 在「参考电量」填写同一时刻的厂商读数，如 `72%`、`3/4` 或「电量低」。单独核对充电等状态，再选择「一致」或「不一致」。改变电量或充电状态后再测，最多记录 32 轮。按部件分别填写参考值，格数、文字、休眠或离线状态按原样记录。没有对照时不要选「一致」。读不到也可以反馈。
 4. 展开「测试反馈」检查记录。点「复制并打开申请」，在原帖粘贴，核对后自行提交。包含你填写的参考值，请勿填写个人信息。可补充重新连接后是否正常。
@@ -88,15 +97,28 @@ If available, share a public protocol reference, a reviewed profile or sanitized
 
 Compare any proposed fix against real readings, charging changes and reconnects before enabling monitoring. Reply in the original issue with the result.
 
+If you opt in and can compare an independent reading, eligible requests get a pinned download and a copyable JSON block in the bot’s original reply. Verify its author, hardware revision, mode and fingerprint. Post one unmodified report block per reply. A new profile needs fresh evidence. `needs-more-tests` indicates missing levels or states. Stop using a failed profile. A draft or merged rule is not a published update.
+
 **How do I test a proposed profile?**
 
-1. Choose **Request device support → Try a proposed profile**. Use JSON provided by the maintainer on your issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
+1. Choose **Request device support → Try a proposed profile**. Use JSON from a maintainer or this repository’s `github-actions[bot]` on the original issue. A standard filename fills in the issue number. If pasting JSON, enter the issue number or URL and select **Validate and import**. If this entry is missing, use **Custom devices → Import profile** and report your findings manually.
 2. Connect only the target device. Check the model, VID:PID and profile fingerprint. Choose **Read once**. Vendor queries need separate review and approval. Importing alone sends no commands.
 3. Enter the simultaneous reference reading, such as `72%`, `3/4` or `Low`. Check charging and other flags separately. Select **Matches** or **Does not match**. Change one level or charging state and test again, up to 32 rounds. Enter a reference for each part. Preserve bars, labels, sleep and offline states. Choose Matches only after checking each part. Failed reads can also be reported.
 4. Expand **Test report** and review the records. Select **Copy and open issue**, paste the report into the original thread and submit it yourself. Your reference text is included. Omit personal information and mention any reconnect problems.
 5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
 
 ## 维护者 · Maintainers
+
+### 自动化范围与交接
+
+- [模板](../scripts/device-templates.mjs)只允许仓库内审核过的查询。首批精确匹配 Lenovo Legion M220（USB、17EF:627F、0110）和 VK M5 Super（2.4 GHz、374A:A337、0800），同时核对型号、鼠标类型及完整接口表。二者是候选，尚未确认实机兼容。M220 保留鼠标查询，VK 只读鼠标电量和在线状态，不能区分所有槽位或推断充电。两者都不能凭零值收录。
+- 新 PID 的 SONiX 键盘还需人工核对相同厂商、无线模式、型号和只读命令。确认后加 `approve-trial`，仅对当前申请正文生效，修改后须重新核对。BY 多步查询仍走下方补丁流程。未知协议、共用编号或多个候选均不猜测命令。后续研究接口 `researchInput` 只返回结构化硬件字段，当前不调用外部服务。
+- 校验调用 `device_trial bot`，用客户端导入、导出并回放正常和无效的模拟帧。试用文件存入独立的 `device-trials` 分支（首份配置时自动创建），公开回复固定到具体提交。已有文件不覆盖。自动试读使用 `trial:managed`。要人工接手先加 `trial:hold` 暂停处理，恢复时移除并手动重新运行。VK 首次仅报告超时时可换一次 1000 ms 配置，保持命令不变。其他异常需复核。
+- 反馈只处理试用回复之后、完整指纹匹配的客户端报告。多份报告要求同一账号和软件版本，合计最多 32 轮。错误、矛盾、混合来源和未确认读数均不触发草稿。原有 #7、#10 的维护者配置继续接受自愿测试者的匹配反馈。普通手工发出的其他配置仍走下方人工审核。
+- 通过 Rust 收录校验后，机器人从 main 新建 `device-review/issue-N` 和草稿 PR，仅修改设备库元数据及一条规则。原始报告、用户输入及日志不会写进设备库。相同证据重跑复用原草稿，冲突时保留维护者修改。用户修改或撤回证据后重新检查 Issue 状态，失效草稿标为 `status:needs-review`，合并前务必回看原帖。草稿需人工审阅、转为可审核并检查 CI。关闭未合并的草稿返回复核，合并进入等待发布。不会自动关闭申请、批准 PR、合并、签名或发布。
+- The bot replays allowlisted templates and offers a pinned profile to consenting testers with a reference source. Review a new SONiX keyboard PID before applying `approve-trial`. Use `trial:hold` to pause processing. Check the latest evidence on the issue before marking any draft ready. Review the full library diff and CI yourself. Releasing the library remains a separate manual operation.
+
+### 人工处理
 
 - 初审只更新机器人原有的一条评论。相同账号、标题、正文和明确硬件信息完全一致的较早开放申请会触发 `status:duplicate-review`。核对后使用 GitHub 的重复关闭功能指向原帖。单凭硬件编号不会关闭申请。
 - 发试用配置时在仓库所有者的回复里保留标准文件名 `BatteryHub-申请编号-16位指纹.json`，再加 `status:awaiting-hardware-test`。待合并时移除该标签并加 `status:awaiting-merge`。这两个阶段优先于自动分类。改回初审前先移除人工进度标签。
@@ -107,8 +129,8 @@ Compare any proposed fix against real readings, charging changes and reconnects 
 - 本地初审 / Offline review (Windows, repository root)
 
 ```powershell
-cargo build --locked --example device_request
-node --test scripts/device-request.test.mjs
+cargo build --locked --example device_request --example device_trial
+node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
 node scripts/device-request.mjs path/to/issue-body.md
 ```
 

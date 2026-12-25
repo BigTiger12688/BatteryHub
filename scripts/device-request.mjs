@@ -83,7 +83,12 @@ export function parse(body) {
   if ((info.match(/\bif(?:-?\d+|\?)(?=\s)/gi)||[]).length!==layouts.length) incomplete=true
   const release = revisions.length === 1 && !ambiguous ? parseInt(revisions[0].slice(-4),16) : undefined
   const productProvided = /(?:HID product|USB product|product string|产品串|产品名称|接收器产品名)\s*(?:[：:]|是|为|is)\s*\S/i.test(text)
-  return {key,vid,pid,layouts,release,type,model,productProvided,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection),incomplete}
+  const product = info.match(/^HID product:\s*(.+)$/im)?.[1] || ""
+  const singleForm = [/^(Brand and exact model|品牌和完整型号)/i,/^(Connection|连接方式)/i,
+    /^(BatteryHub device info|Device info|设备信息)/i,/^Can you test on the device\?/i,
+    /^Where can you see the battery level\?/i].every(pattern=>
+    text.split(/^### /m).slice(1).filter(s=>pattern.test(s.split("\n")[0])).length===1)
+  return {key,vid,pid,layouts,release,type,model,productProvided,product,connection,singleForm,ambiguous,bluetooth:/^(?:Bluetooth|BLE\b|蓝牙|藍牙)/i.test(connection),incomplete}
 }
 
 // Use only the fixed choices in the issue form. Free text never enters the reply.
@@ -92,6 +97,9 @@ function preferences(body) {
   const ref = section(text, /^Where can you see the battery level\?/i)
   const testing = section(text, /^Can you test on the device\?/i)
   return {
+    willing: testing==="Yes, I can try a profile and compare readings / 可以试用配置并对照读数",
+    reference: !!ref && !ref.includes("No reading found") && ref.split(", ").every(value=>
+      ["Windows","Vendor app or website / 厂商软件或网页","Device screen or LEDs / 设备屏幕或指示灯","Another tool / 其他工具"].includes(value)),
     noReading: /^No reading found \/ 暂未找到$/.test(ref),
     limited: /^(I can provide observations only|Not available) \//.test(testing),
     unavailable: /^Not available \//.test(testing),
@@ -285,7 +293,7 @@ export function response(result, related=[]) {
   ].filter(Boolean).join("\n\n")}
 }
 
-const managed = new Set([...Object.keys(advice), "listed", "duplicate-review", "awaiting-tester", "needs-reference"])
+const managed = new Set([...Object.keys(advice), "listed", "duplicate-review", "awaiting-tester", "needs-reference", "needs-more-tests", "trial-failed"])
 const feedbackLabel = "feedback-received"
 const lifecycle = ["awaiting-merge", "awaiting-hardware-test"]
 const has = (issue, name) => issue.labels.some(l => l.name === name)
@@ -329,7 +337,7 @@ export function trialFeedback(issue, comments, owner) {
   })
 }
 
-export async function triage({github,context,light=false}) {
+export async function triage({github,context,light=false,trials=false,store}) {
   const {owner,repo}=context.repo
   const issue_number=context.eventName==="workflow_dispatch" ? Number(context.payload.inputs.issue) : context.issue.number
   if (!Number.isSafeInteger(issue_number) || issue_number<1) throw Error("Invalid issue number")
@@ -342,9 +350,12 @@ export async function triage({github,context,light=false}) {
   const key=data.bluetooth ? "" : data.key
   const stage=lifecycle.find(x=>has(issue,"status:"+x))
   const feedback=context.eventName==="issue_comment"
-  if (feedback && stage!=="awaiting-hardware-test") return
+  const automatic=has(issue,"trial:managed")
+  if (has(issue,"trial:hold") || has(issue,"status:awaiting-release")) return
+  if (feedback && !automatic && stage!=="awaiting-hardware-test") return
+  if (light && trials && (automatic || (feedback && ["17EF:627F","374A:A337"].includes(key)))) return {native:true}
   let result, links=[]
-  if (stage) {
+  if (stage || automatic) {
     // A maintainer has taken over. Never restore experimental or capture advice.
     result={key,status:stage,drivers:[],...preferences(source)}
   } else {
@@ -363,20 +374,43 @@ export async function triage({github,context,light=false}) {
     }
   }
   const comments=await github.paginate(api.listComments,{...args,per_page:100})
-  if (stage==="awaiting-hardware-test" && key && has(issue,hardwareLabel(key))) {
-    const offered=comments.filter(c=>c.user?.login===owner &&
+  let offered
+  if ((stage==="awaiting-hardware-test" || automatic) && key && has(issue,hardwareLabel(key))) {
+    offered=comments.filter(c=>c.user?.login===owner &&
       new RegExp("BatteryHub-"+issue_number+"-[a-f0-9]{16}\\.json\\b","i").test(c.body)).at(-1)
     if (Number.isSafeInteger(offered?.id)) result.trialComment=offered.id
   }
-  const {labels,body}=response(result,links)
   const old=comments.find(c=>c.user?.login==="github-actions[bot]" && c.body?.startsWith(marker))
-  if (stage==="awaiting-hardware-test" && trialFeedback(issue,comments,owner)) labels.push(feedbackLabel)
-  // Recheck before writing. A user may have edited the form or closed the
-  // request while the classifier ran. A later event handles the new state.
-  const {data:current}=await api.get(args)
-  if (current.state!=="open" || current.body!==issue.body || current.title!==issue.title ||
-      lifecycle.some(x=>has(current,"status:"+x)!==has(issue,"status:"+x)) ||
-      !has(current,"device-request") || has(current,"duplicate")) return
+  const sameIssue=current=>current.state==="open" && current.body===issue.body && current.title===issue.title &&
+    JSON.stringify(current.labels.map(l=>l.name).sort())===JSON.stringify(issue.labels.map(l=>l.name).sort())
+  const fresh=async()=>{
+    if (!sameIssue((await api.get(args)).data)) return false
+    const latest=await github.paginate(api.listComments,{...args,per_page:100})
+    return comments.length===latest.length && comments.every((c,i)=>c.id===latest[i].id && c.body===latest[i].body)
+  }
+  let proposal
+  if (trials && !light && !result.duplicate && (!stage || automatic || offered)) {
+    const approved=context.payload?.label?.name==="approve-trial" && has(issue,"approve-trial") &&
+      context.payload.issue.body===source && context.payload.issue.updated_at===issue.updated_at &&
+      ["admin","write","maintain"].includes((await github.rest.repos.getCollaboratorPermissionLevel({
+        owner,repo,username:context.payload.sender.login})).data.permission)
+    const {automate}=await import("./device-trials.mjs")
+    proposal=await automate({github,context,issue,data,result:stage||automatic?classify(source):result,
+      old,comments,offered,fresh,approved,store})
+  }
+  if (automatic && !proposal) return
+  const {labels,body}=proposal??response(result,links)
+  if (!proposal && stage==="awaiting-hardware-test" && trialFeedback(issue,comments,owner)) labels.push(feedbackLabel)
+  if (proposal ? !(await fresh()) : !sameIssue((await api.get(args)).data)) return
+  // Write the bound receipt first so an interrupted label update can be retried.
+  if (automatic && stage==="awaiting-merge" && proposal && !labels.includes("status:awaiting-merge")) {
+    const {trialStore}=await import("./device-trial-git.mjs")
+    await (store??trialStore(github,context.repo,context.sha)).flagStale(issue_number)
+  }
+  if (proposal && (!old || old.body!==body)) {
+    if (!old) await api.createComment({...args,body})
+    else await api.updateComment({owner,repo,comment_id:old.id,body})
+  }
   const missing=labels.filter(name=>!has(issue,name))
   if (missing.length) {
     for (const name of missing) {
@@ -386,12 +420,13 @@ export async function triage({github,context,light=false}) {
     await api.addLabels({...args,labels:missing})
   }
   for (const {name} of issue.labels) {
-    if ((name===feedbackLabel || /^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) ||
+    if ((name===feedbackLabel || (proposal && (name==="trial:managed" || name==="approve-trial" ||
+        lifecycle.some(x=>name==="status:"+x))) || /^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) ||
         name.startsWith("status:") && managed.has(name.slice(7))) && !labels.includes(name)) {
       await api.removeLabel({...args,name})
     }
   }
-  if (feedback) return result
+  if (feedback || proposal) return result
   if (!old && !stage) await api.createComment({...args,body})
   else if (old && old.body!==body) await api.updateComment({owner,repo,comment_id:old.id,body})
   if (result.key && ["[Device]","Device support request"].includes(issue.title.trim())) {
