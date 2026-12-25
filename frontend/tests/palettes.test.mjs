@@ -1,0 +1,43 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { palettePatch, palettes, selectedPalette } from "../src/palettes.ts"
+
+function luminance(hex) {
+  const channels = hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16) / 255)
+  const [r, g, b] = channels.map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+  return .2126 * r + .7152 * g + .0722 * b
+}
+
+test("40 distinct palettes have readable content and action labels", () => {
+  assert.equal(palettes.length, 40)
+  assert.equal(palettes.filter(p => p.dark).length, 20)
+  assert.equal(new Set(palettes.map(p => p.id)).size, 40)
+  assert.equal(new Set(palettes.map(p => p.zh)).size, 40)
+  assert.equal(new Set(palettes.map(p => p.accent)).size, 40)
+  for (const p of palettes) {
+    const base = luminance(p.background) + .05
+    for (const color of [p.foreground, p.accent]) {
+      const ink = luminance(color) + .05
+      assert.ok((p.dark ? ink / base : base / ink) >= 4.5, p.name)
+    }
+  }
+})
+
+test("palette selections round-trip independently for the two modes", () => {
+  for (const palette of palettes) {
+    const { id, dark } = palette
+    const key = dark ? "theme_dark" : "theme_light"
+    assert.deepEqual(palettePatch(id, dark), { [key]: id })
+    assert.deepEqual(palettePatch(id, !dark), { [key]: id, dark })
+    assert.equal(selectedPalette({ [key]: id }, dark), palette)
+  }
+})
+
+test("missing, unknown and wrong-mode IDs fall back without injecting CSS", () => {
+  for (const settings of [undefined, {}, { theme_dark: "mint", theme_light: "ocean" },
+    { theme_dark: "none", theme_light: "var(--accent)" }]) {
+    assert.equal(selectedPalette(settings, false).id, "snow")
+    assert.equal(selectedPalette(settings, true).id, "onyx")
+  }
+  assert.deepEqual(palettePatch("bad", true), {})
+})

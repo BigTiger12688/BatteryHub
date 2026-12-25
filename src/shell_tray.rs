@@ -1,8 +1,11 @@
-//! One Windows notification-area icon, shared by the meter, popup menu and
-//! battery notifications. The hover WebView exists only for recent previews
-//! or while pinned. The Windows tray still works with no WebViews.
+//! Windows notification icons share one menu and one on-demand preview.
+//! The first icon remains registered for the lifetime of the process so
+//! system notifications work even while the device list is empty.
+mod icons;
+mod slots;
 use batteryhub::alerts::{DEFAULT_LEVELS, Severity};
 use batteryhub::localize::translate;
+pub(super) use slots::{TrayState, prioritize_hover};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
@@ -54,24 +57,25 @@ impl Meter {
 
     // A 16-unit grid keeps the edges crisp on 100% scale. Four samples per
     // axis anti-alias both the outline and the continuously varying fill.
-    fn image(self) -> Image<'static> {
+    fn image(self, side: usize) -> Image<'static> {
         fn rounded(x: f32, y: f32, half_w: f32, half_h: f32, r: f32) -> bool {
             let dx = (x.abs() - half_w + r).max(0.);
             let dy = (y.abs() - half_h + r).max(0.);
             dx * dx + dy * dy <= r * r
         }
-        let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
+        let mut pixels = Vec::with_capacity(side * side * 4);
+        let samples_per_unit = side as f32 / 4.;
         // A dark outside edge and a white well keep the battery legible on
         // both light and dark taskbars, independent of the app theme.
         let end = 2. + 10.5 * f32::from(self.pct.unwrap_or_default()) / 100.;
-        for row in 0..SIDE {
-            for col in 0..SIDE {
+        for row in 0..side {
+            for col in 0..side {
                 let mut hits = 0u16;
                 let mut gray = 0u16;
                 for j in 0..4 {
                     for i in 0..4 {
-                        let x = ((col * 4 + i) as f32 + 0.5) / 8.;
-                        let y = ((row * 4 + j) as f32 + 0.5) / 8. - 8.;
+                        let x = ((col * 4 + i) as f32 + 0.5) / samples_per_unit;
+                        let y = ((row * 4 + j) as f32 + 0.5) / samples_per_unit - 8.;
                         // Use the entire 16 px slot but keep a landscape
                         // silhouette. Reusing a square outline squeezes the fill.
                         let shell = rounded(x - 7.25, y, 7.25, 5., 2.);
@@ -144,17 +148,43 @@ impl Meter {
                 pixels.extend_from_slice(&[value, value, value, ((hits * 255 + 8) / 16) as u8]);
             }
         }
-        Image::new_owned(pixels, SIDE as u32, SIDE as u32)
+        Image::new_owned(pixels, side as u32, side as u32)
     }
 }
 
-/// Use exactly the bytes that would be submitted to the system tray at
-/// each boundary. These previews do not modify the tray or the monitor.
-pub(super) fn preview_meters(levels: [i32; 3]) -> Vec<Vec<u8>> {
-    levels
-        .into_iter()
-        .map(|pct| Meter::from_level(Some(pct), levels).image().rgba().to_vec())
-        .collect()
+#[cfg(test)]
+pub(super) fn preview_meters(
+    levels: [i32; 3],
+    style: &str,
+    color: &str,
+    percent: Option<i32>,
+    kind: Option<&str>,
+) -> Vec<Vec<u8>> {
+    preview_meters_on(levels, style, color, percent, kind, true)
+}
+
+/// Render the same shapes at a fixed size for the settings canvases.
+pub(super) fn preview_meters_on(
+    levels: [i32; 3],
+    style: &str,
+    color: &str,
+    percent: Option<i32>,
+    kind: Option<&str>,
+    light: bool,
+) -> Vec<Vec<u8>> {
+    let symbol = icons::symbol(kind.unwrap_or("mouse"));
+    let sample = |pct| {
+        let meter = Meter::from_level(Some(pct), levels);
+        icons::Face::new(meter, style, color, false, Some(symbol))
+            .on_light(light)
+            .image(SIDE)
+            .rgba()
+            .to_vec()
+    };
+    match percent {
+        Some(pct) => vec![sample(pct)],
+        None => levels.map(sample).into(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,12 +260,20 @@ fn display(point: POINT) -> Option<(Bounds, u32)> {
     Some((monitor.rcWork.into(), x.clamp(48, 768)))
 }
 
-fn placement(anchor: Bounds, work: Bounds, dpi: u32, count: usize, keep: Option<Bounds>) -> Bounds {
+fn placement(
+    anchor: Bounds,
+    work: Bounds,
+    dpi: u32,
+    list_height: i32,
+    keep: Option<Bounds>,
+) -> Bounds {
     let px = |n: i32| (n * dpi as i32 + 48) / 96;
     let gap = px(8);
     let width = px(344).min((work.right - work.left - 2 * gap).max(1));
-    let height =
-        px(104 + 62 * count.clamp(1, 7) as i32).min((work.bottom - work.top - 2 * gap).max(1));
+    // Sum the CSS heights before scaling. Round up once so fractional DPI
+    // never clips the last row. The header, footer and borders total 104.
+    let height = (((104 + list_height) * dpi as i32 + 95) / 96)
+        .min((work.bottom - work.top - 2 * gap).max(1));
     let c = anchor.center();
     let (x, y) = if let Some(old) = keep {
         (old.left, old.top)
@@ -319,10 +357,11 @@ impl Popup {
 #[derive(Clone, Copy)]
 struct Panel {
     popup: Popup,
-    meter: Option<Meter>,
-    rows: usize,
+    pin_preference: bool,
+    list_height: i32,
     enabled: bool,
     pinned: bool,
+    suspended_pin: Option<Bounds>,
     anchor: Option<Bounds>,
     left: Option<Instant>,
 }
@@ -374,10 +413,11 @@ thread_local! {
     static TRAY_LANGUAGE: RefCell<String> = const { RefCell::new(String::new()) };
     static PANEL: Cell<Panel> = const { Cell::new(Panel {
         popup: Popup::Ready,
-        meter: None,
-        rows: 1,
+        pin_preference: false,
+        list_height: slots::DEFAULT_ROW,
         enabled: true,
         pinned: false,
+        suspended_pin: None,
         anchor: None,
         left: None,
     }) };
@@ -519,7 +559,10 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     if panel.popup.blocks(panel.pinned) {
         return;
     }
-    let old = preserve.then(|| window_bounds(hwnd)).flatten();
+    let old = preserve
+        .then(|| window_bounds(hwnd))
+        .flatten()
+        .or(panel.suspended_pin.filter(|_| panel.pinned));
     // At sign-in Explorer can hide the icon in a closed overflow panel.
     // A pinned list then belongs at the corner of the primary work area.
     let Some(anchor) = panel
@@ -540,13 +583,19 @@ fn present(hwnd: HWND, panel: Panel, preserve: bool) {
     let Some((work, dpi)) = display(old.unwrap_or(anchor).center()) else {
         return;
     };
-    let r = placement(anchor, work, dpi, panel.rows, old);
+    let r = placement(anchor, work, dpi, panel.list_height, old);
     // SWP_NOACTIVATE is important for a preview: focus stays with the user's
     // current application, but the preview remains scrollable and clickable.
     unsafe {
-        // Move the hidden window first so WM_DPICHANGED is processed before
-        // applying the target monitor's already-scaled dimensions.
-        if IsWindowVisible(hwnd) == 0 {
+        // A preview can jump directly between icons on different monitors
+        // while visible. Move first, letting WM_DPICHANGED settle before
+        // applying the target monitor's physical dimensions.
+        if IsWindowVisible(hwnd) == 0
+            || window_bounds(hwnd).is_some_and(|old| {
+                MonitorFromPoint(old.center(), MONITOR_DEFAULTTONEAREST)
+                    != MonitorFromPoint(r.center(), MONITOR_DEFAULTTONEAREST)
+            })
+        {
             SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
@@ -586,6 +635,31 @@ fn hover(app: &AppHandle) -> Option<HWND> {
     Some(app.get_webview_window("hover")?.hwnd().ok()?.0)
 }
 
+// A user can drag a pinned panel between monitors without a new tray event.
+// Let Windows finish WM_DPICHANGED, then refit the logical card dimensions.
+fn watch_scale(window: &tauri::WebviewWindow) {
+    let app = window.app_handle().clone();
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let panel = PANEL.get();
+                if panel.pinned
+                    && let Some(hwnd) = hover(&handle)
+                    && unsafe { IsWindowVisible(hwnd) } != 0
+                {
+                    present(hwnd, panel, true);
+                }
+            });
+        });
+    });
+}
+
 fn create_hover(app: &AppHandle) {
     if CREATING.replace(true) {
         return;
@@ -612,6 +686,7 @@ fn create_hover(app: &AppHandle) {
     PANEL.set(panel);
     match result {
         Ok(window) => {
+            watch_scale(&window);
             PREVIEW_WINDOW.set(Some(window));
             cache_hidden();
             if show && let Some(hwnd) = hover(app) {
@@ -716,6 +791,13 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             if !panel.may_preview(rect, cursor()) {
                 return;
             }
+            let focus_height = slots::focus(tray.id().as_ref());
+            if let Some(height) = focus_height {
+                // Also update an already pending visit. Creating the window
+                // or waiting for the dwell timer must use the current order.
+                panel.list_height = height;
+                PANEL.set(panel);
+            }
             let Some(hwnd) = hover(app) else {
                 if panel.begin_preview(rect, Instant::now()) {
                     PANEL.set(panel);
@@ -737,11 +819,16 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
             panel.anchor = Some(rect);
             panel.left = None;
             PANEL.set(panel);
-            if changed {
+            if changed || focus_height.is_some() {
                 present(hwnd, panel, false);
             }
         }
-        TrayIconEvent::Leave { .. } => {
+        TrayIconEvent::Leave { rect, .. } => {
+            // Windows detects Leave using a separate timer on each icon.
+            // A late Leave from A must not cancel B's pending preview.
+            if panel.anchor != Some(Bounds::tray(rect)) {
+                return;
+            }
             let left_after_menu = panel.popup == Popup::UntilLeave
                 && cursor().is_some_and(|p| panel.anchor.is_none_or(|r| !r.contains(p)));
             if !matches!(panel.popup, Popup::Pending { .. }) && !left_after_menu {
@@ -778,7 +865,11 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
                 }
             }
             if button == MouseButton::Left && button_state == MouseButtonState::Up {
-                crate::desktop::tray_action(app, "open");
+                if let Some(key) = slots::device_key(tray.id().as_ref()) {
+                    crate::desktop::tray_action(app, &format!("device:{key}"));
+                } else {
+                    crate::desktop::tray_action(app, "open");
+                }
             }
         }
         _ => (),
@@ -787,6 +878,7 @@ fn on_tray(tray: &TrayIcon<tauri::Wry>, event: TrayIconEvent) {
 
 struct TrayItems {
     handles: [MenuItem<tauri::Wry>; 6],
+    menu: Menu<tauri::Wry>,
     demo: bool,
 }
 
@@ -869,7 +961,9 @@ fn visibility(old: Panel, next: Panel, visible: bool) -> Visibility {
     // pointer over the tray will open a fresh preview at the tray position.
     if visible && !next.pinned && (old.pinned || !next.enabled) {
         Visibility::Hide
-    } else if next.pinned && (!visible || !old.pinned) || visible && next.rows != old.rows {
+    } else if next.pinned && (!visible || !old.pinned)
+        || visible && next.list_height != old.list_height
+    {
         Visibility::Show
     } else {
         Visibility::Keep
@@ -894,7 +988,7 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         &[&open, &refresh, &settings, &pin, &support, &sep, &exit],
     )?;
     TrayIconBuilder::with_id(ID)
-        .icon(Meter::from_level(None, DEFAULT_LEVELS).image())
+        .icon(Meter::from_level(None, DEFAULT_LEVELS).image(icons::NATIVE_SIDE))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .show_menu_on_right_click(false)
@@ -920,21 +1014,14 @@ pub fn setup(app: &AppHandle, locale: &str, demo: bool) -> tauri::Result<()> {
         .build(app)?;
     app.manage(TrayItems {
         handles: [open, refresh, settings, pin, support, exit],
+        menu,
         demo,
     });
     TRAY_LANGUAGE.set(locale.to_owned());
     Ok(())
 }
 
-pub fn update(
-    app: &AppHandle,
-    min: Option<i32>,
-    count: usize,
-    pinned: bool,
-    show_hover: bool,
-    severity: Severity,
-    locale: String,
-) {
+pub fn update(app: &AppHandle, state: TrayState, pinned: bool, show_hover: bool, locale: String) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let app = &app_handle;
@@ -943,23 +1030,26 @@ pub fn update(
         };
         let previous = PANEL.get();
         let mut panel = previous;
-        let meter = Meter {
-            pct: min.map(|n| n as u8),
-            severity,
-        };
-        if panel.meter != Some(meter) && tray.set_icon(Some(meter.image())).is_ok() {
-            panel.meter = Some(meter);
+        panel.list_height = state.list_height();
+        panel.pin_preference = state.pin_preference;
+        if !panel.pin_preference {
+            panel.suspended_pin = None;
         }
-        panel.rows = count.clamp(1, 7);
+        state.sync(app);
         panel.enabled = show_hover;
         panel.pinned = pinned;
         let cancelled = (!show_hover || pinned) && panel.cancel_preview();
         if previous.pinned != pinned {
             panel.left = None;
         }
-        relabel(app, &locale, pinned, previous.pinned != pinned);
+        relabel(
+            app,
+            &locale,
+            panel.pin_preference,
+            previous.pin_preference != panel.pin_preference,
+        );
         let Some(hwnd) = hover(app) else {
-            if pinned {
+            if pinned && panel.anchor.is_none() {
                 panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
             }
             PANEL.set(panel);
@@ -969,10 +1059,15 @@ pub fn update(
             return;
         };
         let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+        // Game mode may hide the panel long enough for the WebView to be
+        // retired. Remember the dragged position without changing settings.
+        if previous.pinned && !pinned && panel.pin_preference {
+            panel.suspended_pin = window_bounds(hwnd);
+        }
         if cancelled {
             stop_timer(hwnd);
         }
-        if pinned && !visible {
+        if pinned && !visible && panel.anchor.is_none() {
             panel.anchor = tray.rect().ok().flatten().map(Bounds::tray);
         }
         PANEL.set(panel);
@@ -1008,7 +1103,7 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = tray.with_inner_tray_icon(move |icon| {
         let hwnd = icon.window_handle();
         // A closed overflow area may not provide any rectangle. In that case
-        // tray-icon 0.27 assigns the first (and only) Windows icon ID 1.
+        // tray-icon 0.27 assigns the permanent first Windows icon ID 1.
         let uid = (1..=8)
             .find(|&uid| {
                 let id = NOTIFYICONIDENTIFIER {
@@ -1062,13 +1157,13 @@ mod tests {
         let zero = Meter::from_level(Some(0), DEFAULT_LEVELS);
         assert_eq!(zero.severity, Severity::Emergency);
         assert_eq!(unknown.severity, Severity::Normal);
-        let img = unknown.image();
+        let img = unknown.image(SIDE);
         let pixel = |x: usize, y: usize| &img.rgba()[4 * (y * SIDE + x)..][..4];
         assert_eq!(pixel(14, 16)[0], 24);
         assert_eq!(pixel(7, 16)[0], 255);
         assert_eq!(pixel(30, 16)[3], 255);
         assert_eq!(pixel(0, 0)[3], 0);
-        assert_ne!(zero.image().rgba(), img.rgba());
+        assert_ne!(zero.image(SIDE).rgba(), img.rgba());
     }
 
     #[test]
@@ -1109,7 +1204,7 @@ mod tests {
     fn the_monochrome_meter_fills_as_the_battery_charges() {
         let mut last = 0;
         for pct in [21, 25, 50, 75, 100] {
-            let image = Meter::from_level(Some(pct), DEFAULT_LEVELS).image();
+            let image = Meter::from_level(Some(pct), DEFAULT_LEVELS).image(SIDE);
             let pixels = image.rgba().as_chunks::<4>().0;
             assert!(pixels.iter().all(|p| p[0] == p[1] && p[1] == p[2]));
             let ink = pixels[18 * SIDE..19 * SIDE]
@@ -1124,14 +1219,14 @@ mod tests {
     #[test]
     fn previews_use_the_actual_distinct_grayscale_icons() {
         let levels = [35, 16, 7];
-        let previews = preview_meters(levels);
+        let previews = preview_meters(levels, "classic", "", None, None);
         assert_eq!(previews.len(), 3);
         for (index, pct) in levels.into_iter().enumerate() {
             let pixels = &previews[index];
             assert_eq!(pixels.len(), 32 * 32 * 4);
             assert_eq!(
                 pixels.as_slice(),
-                Meter::from_level(Some(pct), levels).image().rgba()
+                Meter::from_level(Some(pct), levels).image(SIDE).rgba()
             );
             assert!(
                 pixels
@@ -1160,7 +1255,7 @@ mod tests {
         assert_eq!(severity(30), Severity::Low);
         assert_eq!(severity(18), Severity::Critical);
         assert_eq!(severity(8), Severity::Emergency);
-        let image = Meter::from_level(Some(0), DEFAULT_LEVELS).image();
+        let image = Meter::from_level(Some(0), DEFAULT_LEVELS).image(SIDE);
         let center_rows: Vec<_> = (0..SIDE)
             .filter(|y| image.rgba()[(y * SIDE + 14) * 4 + 3] != 0)
             .collect();
@@ -1172,25 +1267,83 @@ mod tests {
     fn negative_monitor_origin_and_dpi() {
         let icon = bounds(-40, 1030, -16, 1054);
         let area = bounds(-1920, 0, 0, 1024);
-        let list = placement(icon, area, 144, 20, None);
+        let list = placement(icon, area, 144, 7 * 62, None);
         assert_eq!(list.right, -12);
         assert_eq!(list.right - list.left, 516);
         assert_eq!(list.bottom - list.top, 807);
         assert_eq!(list.bottom, 1012);
         assert!(list.contains(list.center()));
-        assert_eq!(list, placement(icon, area, 144, 7, None));
+    }
+
+    #[test]
+    fn custom_layout_resizes_a_pinned_preview_and_scales_once_on_nonprimary_monitors() {
+        let old = Panel {
+            pinned: true,
+            ..PANEL.get()
+        };
+        let next = Panel {
+            list_height: 2 * 108,
+            ..old
+        };
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        let work = bounds(-2560, -1440, 0, -44);
+        let anchor = bounds(-122, -35, -96, -8);
+        for dpi in [96, 120, 144, 168, 192, 240, 288, 384] {
+            let px = |n| (n * dpi as i32 + 48) / 96;
+            let rect = placement(anchor, work, dpi, next.list_height, None);
+            assert_eq!(rect.right - rect.left, px(344));
+            assert_eq!(rect.bottom - rect.top, px(320));
+            let tall = placement(anchor, work, dpi, 7 * 228, Some(rect));
+            assert!(tall.left >= work.left && tall.right <= work.right);
+            assert!(tall.top >= work.top && tall.bottom <= work.bottom);
+        }
+    }
+
+    #[test]
+    fn mixed_rows_resize_around_the_tray_or_preserve_the_dragged_pin() {
+        let anchor = bounds(-420, -35, -392, -7);
+        let work = bounds(-2560, -1440, 0, -44);
+        let old = Panel {
+            list_height: 62 + 56 + 109,
+            ..PANEL.get()
+        };
+        let next = Panel {
+            list_height: 62 + 56 + 109 + 62,
+            ..old
+        };
+        assert_eq!(visibility(old, next, false), Visibility::Keep);
+        assert_eq!(visibility(old, next, true), Visibility::Show);
+        let first = placement(anchor, work, 120, old.list_height, None);
+        let resized = placement(anchor, work, 120, next.list_height, None);
+        assert_eq!(first.bottom, resized.bottom);
+        assert_eq!(resized.bottom - resized.top, 492); // ceil(393 * 1.25)
+        let dragged = bounds(-1810, -1230, -1380, -816);
+        let pinned = placement(anchor, work, 168, next.list_height, Some(dragged));
+        assert_eq!((pinned.left, pinned.top), (dragged.left, dragged.top));
+        assert_eq!(pinned.bottom - pinned.top, 688); // ceil(393 * 1.75)
+        let capped = placement(anchor, work, 192, 7 * 228, Some(dragged));
+        assert_eq!(
+            (capped.top, capped.bottom),
+            (work.top + 16, work.bottom - 16)
+        );
     }
 
     #[test]
     fn top_and_side_taskbars_keep_preview_in_work_area() {
         let area = bounds(0, 50, 1920, 1080);
-        let list = placement(bounds(1850, 10, 1880, 40), area, 96, 0, None);
+        let list = placement(
+            bounds(1850, 10, 1880, 40),
+            area,
+            96,
+            slots::DEFAULT_ROW,
+            None,
+        );
         assert_eq!(list, bounds(1568, 58, 1912, 224));
         let area = bounds(54, 0, 1024, 768);
-        let list = placement(bounds(10, 510, 42, 542), area, 96, 2, None);
+        let list = placement(bounds(10, 510, 42, 542), area, 96, 2 * 62, None);
         assert_eq!(list.left, 62);
         let old = bounds(134, 160, 478, 388);
-        let resized = placement(list, area, 96, 3, Some(old));
+        let resized = placement(list, area, 96, 3 * 62, Some(old));
         assert_eq!(resized, bounds(134, 160, 478, 450));
     }
 
@@ -1203,7 +1356,10 @@ mod tests {
         let almost = now + Duration::from_millis(249);
         assert!(!panel.begin_preview(icon, almost));
         assert!(!panel.preview_due(Some(icon.center()), almost));
-        let next = Panel { rows: 5, ..panel };
+        let next = Panel {
+            list_height: 5 * 62,
+            ..panel
+        };
         assert_eq!(visibility(panel, next, false), Visibility::Keep);
         assert!(panel.preview_due(Some(icon.center()), now + Duration::from_millis(250)));
         assert_eq!(panel.popup, Popup::Ready);
@@ -1334,7 +1490,7 @@ mod tests {
                 let next = Panel {
                     popup,
                     pinned,
-                    rows: 6,
+                    list_height: 6 * 62,
                     ..old
                 };
                 assert!(!next.may_preview(anchor, Some(anchor.center())));

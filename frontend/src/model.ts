@@ -3,6 +3,8 @@ import type { Interaction } from "./multiProfile"
 
 export type Levels = [number, number, number]
 export type Preference = {
+  display_icon?: string | null
+  display_location?: "default" | "tray" | "taskbar" | "both"
   query_mode?: Interaction
   alias: string
   hidden: boolean
@@ -23,6 +25,18 @@ export type Settings = {
   card_runtime: boolean
   hover_runtime: boolean
   dark: boolean | null
+  theme_dark: string
+  theme_light: string
+  card_layouts?: string
+  tray_mode: "single" | "device"
+  tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+  tray_color: string
+  dock_enabled: boolean
+  dock_size: "compact" | "normal" | "large"
+  dock_position: { monitor: string; x: number; y: number } | null
+  game_mode: "off" | "auto" | "on"
+  game_emergency: boolean
+  game_hide: boolean
   hover: boolean
   pinned: boolean
   hover_percent: boolean
@@ -213,6 +227,7 @@ export type UpdateResult = {
   downloadError?: string
 }
 export type Snapshot = {
+  gameActive?: boolean
   updates?: {
     software: UpdateResult | null
     library: UpdateResult | null

@@ -2,7 +2,11 @@ import { microsoftStore } from "./distribution"
 import { Feedback } from "./Feedback"
 import { t, localizeMessage, dateLocale } from "./i18n"
 import { LevelSettings } from "./Levels"
-import { useEffect, useState, type ReactNode } from "react"
+import { CardStudio } from "./CardStudio"
+import { readLayouts } from "./CardStudioLayout"
+import { AppearanceMode, ThemePicker } from "./ThemePicker"
+import { TraySettings, GameSettings } from "./Personalization"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Alert,
   AlertDialog,
@@ -24,9 +28,6 @@ import {
   FileText,
   FolderOpen,
   History,
-  Monitor,
-  Moon,
-  Sun,
   Palette,
   Plus,
   RefreshCw,
@@ -243,11 +244,17 @@ function Confirm({
   )
 }
 
-const modes = [
-  [null, "跟随系统", Monitor],
-  [false, "浅色", Sun],
-  [true, "深色", Moon],
-] as const
+function useCardDesigns(settings: Settings) {
+  return useMemo(() => {
+    const layouts = readLayouts(settings.card_layouts)
+    const scopes = [layouts, ...Object.values(layouts.byDevice ?? {})]
+    return {
+      overview: scopes.some(scope => scope.overview),
+      tray: scopes.some(scope => scope.tray),
+    }
+  }, [settings.card_layouts])
+}
+
 function General({
   snap,
   change,
@@ -255,6 +262,7 @@ function General({
   busy,
 }: GroupProps & { run: Run; busy: boolean }) {
   const s = snap.settings
+  const designs = useCardDesigns(s)
   const status = snap.startupStatus
   const alternate = status === "other" || status === "duplicate"
   const managed = status === "disabled" || status === "external" || status === "unknown"
@@ -268,20 +276,7 @@ function General({
     <>
       <Section title={t("外观与启动")} icon={Palette}>
         <Row title={t("外观模式")}>
-          <div className="mode-buttons" role="group" aria-label={t("外观模式")}>
-            {modes.map(([value, label, Icon]) => (
-              <Button
-                key={label}
-                variant="ghost"
-                size="sm"
-                aria-pressed={s.dark === value}
-                onPress={() => change({ dark: value })}
-              >
-                <Icon size={15} />
-                {t(label)}
-              </Button>
-            ))}
-          </div>
+          <AppearanceMode snap={snap} change={change} />
         </Row>
         <Row title={t("显示语言")}>
           <Choice
@@ -330,7 +325,7 @@ function General({
         />
         <Toggle
           title={t("浮窗显示百分比")}
-          hint={t("关闭后，浮窗只用圆环表示电量。")}
+          hint={designs.tray ? t("当前使用自定义卡片，此项仅影响内置布局。") : t("关闭后，浮窗只用圆环表示电量。")}
           value={s.hover_percent}
           disabled={!s.hover && !s.pinned}
           set={(hover_percent) => change({ hover_percent })}
@@ -348,6 +343,7 @@ function General({
 
 function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => void; busy: boolean }) {
   const s = snap.settings
+  const designs = useCardDesigns(s)
   return (
     <>
       <Section title={t("监控频率")} icon={ScanLine}>
@@ -406,14 +402,14 @@ function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => v
         />
         <Toggle
           title={t("总览卡片显示预估时间")}
-          hint={s.record ? t("续航根据实际放电记录估算，使用强度变化会影响结果。") : t("需先开启电量记录。")}
+          hint={designs.overview ? t("当前使用自定义卡片，此项仅影响内置布局。") : s.record ? t("续航根据实际放电记录估算，使用强度变化会影响结果。") : t("需先开启电量记录。")}
           value={s.card_runtime}
           disabled={!s.record}
           set={(card_runtime) => change({ card_runtime })}
         />
         <Toggle
           title={t("浮窗显示预估时间")}
-          hint={s.record ? t("连续放电记录不足时，不估算剩余使用时间。") : t("需先开启电量记录。")}
+          hint={designs.tray ? t("当前使用自定义卡片，此项仅影响内置布局。") : s.record ? t("连续放电记录不足时，不估算剩余使用时间。") : t("需先开启电量记录。")}
           value={s.hover_runtime}
           disabled={!s.record}
           set={(hover_runtime) => change({ hover_runtime })}
@@ -926,7 +922,9 @@ export function SettingsPage({
   snap,
   save,
   library,
+  inspect,
 }: {
+  inspect: (key: string) => void
   library: () => void
   snap: Snapshot
   save: (patch: Partial<Settings>) => Promise<void>
@@ -957,6 +955,10 @@ export function SettingsPage({
   }
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
+    ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
+    ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect} />],
+    ["cards", t("卡片设计"), <CardStudio snap={snap} change={change} />],
+    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [
       "levels",
       t("低电提醒"),

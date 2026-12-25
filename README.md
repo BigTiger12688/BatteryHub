@@ -50,7 +50,9 @@
 | 🗂️ **Editable device library** | Search 1,500+ rules by name or VID:PID. Adjust how a device is recognized and how its battery is read. Export one profile or restore the original. |
 | 🍃 **Lower power use while idle** | Cut back on active queries while devices are idle. BatteryHub still listens for incoming reports and resumes regular checks when you return, the battery runs low or charging starts. |
 | 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
-| 🔋 **One tray icon** | See the lowest live battery level across visible devices. Hover for the full list. Connected devices come first, with last known readings for sleeping and offline devices. |
+| 🔋 **Tray icons and floating bar** | Show the lowest level or use one icon per device. Drag the floating battery bar anywhere on the desktop or taskbar, including another monitor. |
+| 🎨 **Card designer and 40 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
+| 🎮 **Game mode** | Turn it on manually or when an app goes full screen. Monitoring continues while ordinary alerts and automatic update checks are paused. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
 | 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
 | 📈 **[History and runtime](#-alerts-and-battery-life)** | Compare discharge curves over up to 30 days. Once the estimate has enough evidence, check time remaining on the Dashboard and in the tray panel. |
@@ -177,9 +179,25 @@ In the tray example below, both microphones are online. TX1 has **18%** left and
 
 ### Reading the tray icon
 
-One icon changes with the battery level. The five states below are normal, low, critical, almost empty and no reading. Each group pairs an enlarged view with a 16-pixel icon. The numbers are captions and never appear on the taskbar.
+The default classic icon changes with the battery level. The five states below are normal, low, critical, almost empty and no reading. Each group pairs an enlarged view with a 16-pixel icon.
 
 ![Five battery icon states on light and dark taskbars](docs/screenshots-en/tray.png)
+
+In **Settings → Tray**, select a single icon or one per device. Device icons include a charge bar. Color outlines show the device silhouette and change color at low charge. Select a device name to override its icon.
+
+Choose **Tray only**, **Taskbar only**, **Both** or **Use defaults** next to any device. By default, devices appear in the tray. Enable **Show on taskbar by default** to also show connected devices on the floating bar. Taskbar-only devices still receive alerts and are excluded from the tray minimum. If all devices move to the bar, one tray entry remains for the app menu.
+
+Windows manages notification slots and may place new icons in the overflow menu. Drag the floating bar by its left handle to position it on the desktop or taskbar of any display. It overlays existing buttons without moving them.
+
+### Customize one device card
+
+1. Open **Settings → Card designer** and choose **Overview** or **Tray popup**. In **All devices**, the preview device only supplies sample readings for your shared design.
+2. Choose **Specific device** and select the device to edit. Drag a large battery ring onto a mouse card or individual readings onto a headset card. Drag the corner handles to resize a layer. Under **Card → Custom outline**, drag the edge points to reshape the card.
+3. Switch between devices and views within the designer to work on multiple drafts. Choose **Apply designs** before leaving. To remove one override, select its device and view, choose **Use shared design**, then apply.
+
+**Settings → Themes** remembers one light and one dark palette. The 40 choices include [28 Ferloom palettes](https://ferloom.lol/batteryhub/) and 12 additional designs.
+
+**Settings → Game mode** is off by default. Automatic mode also detects full-screen video. You can allow emergency alerts and temporarily hide the pinned panel and floating bar. On exit, the panels return and only the most urgent pending alert that still applies is delivered.
 
 ## 🚀 Getting started
 

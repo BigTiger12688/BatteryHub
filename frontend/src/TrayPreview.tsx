@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from "react"
+import { useEffect, useState } from "react"
+import { useAppTheme } from "./useAppTheme"
 import { MotionConfig } from "motion/react"
 import { listen } from "@tauri-apps/api/event"
 import { Hover } from "./Devices"
@@ -8,7 +9,7 @@ import { shareSnapshot } from "./snapshot"
 import "./styles.css"
 
 // The tray consumes the monitor's cached readings. Opening it never scans hardware.
-export function TrayPreview() {
+export function usePopupSnapshot(page: "hover" | "desk-bar") {
   const [snap, setSnap] = useState<Snapshot>()
   useEffect(() => {
     let closed = false
@@ -24,7 +25,7 @@ export function TrayPreview() {
       try {
         do {
           pending = false
-          const value = await call<Snapshot>("snapshot", { page: "hover", detailKey: "" })
+          const value = await call<Snapshot>("snapshot", { page, detailKey: "" })
           if (closed) return
           await prepare(value.locale)
           if (!closed) setSnap(old => shareSnapshot(old, value))
@@ -48,19 +49,13 @@ export function TrayPreview() {
       document.removeEventListener("visibilitychange", update)
       void subscription.then(stop => stop())
     }
-  }, [])
+  }, [page])
 
-  const preference = snap?.settings.dark
-  useLayoutEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)")
-    function apply() {
-      const html = document.documentElement
-      html.className = html.dataset.theme = html.style.colorScheme = (preference ?? media.matches) ? "dark" : "light"
-    }
-    apply()
-    media.addEventListener("change", apply)
-    return () => media.removeEventListener("change", apply)
-  }, [preference])
+  useAppTheme(snap?.settings)
+  return snap
+}
 
+export function TrayPreview() {
+  const snap = usePopupSnapshot("hover")
   return snap ? <MotionConfig reducedMotion="user"><Hover snap={snap} /></MotionConfig> : null
 }

@@ -134,7 +134,11 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
         let _ = app.emit("device-arrival", ());
     }
     let _ = app.emit("changed", ());
-    if automatic && row["state"] == "available" && !rt.stopped.load(Ordering::Relaxed) {
+    if automatic
+        && row["state"] == "available"
+        && !rt.stopped.load(Ordering::Relaxed)
+        && !rt.game_active.load(Ordering::Acquire)
+    {
         // A language switch may have completed while the request was in flight.
         let locale = rt.locale();
         let title = if software {
@@ -232,6 +236,10 @@ pub fn schedule(app: AppHandle) {
         let rt = app.state::<Runtime>();
         let mut startup_pending = true;
         while !rt.stopped.load(Ordering::Acquire) {
+            if rt.game_active.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_secs(8));
+                continue;
+            }
             let s = rt.guard().settings.clone();
             let startup = startup_pending;
             let (software, rules) = {
@@ -241,7 +249,10 @@ pub fn schedule(app: AppHandle) {
             if software {
                 let _ = run(&app, true, false, true);
             }
-            if rules && !rt.stopped.load(Ordering::Acquire) {
+            if rules
+                && !rt.stopped.load(Ordering::Acquire)
+                && !rt.game_active.load(Ordering::Acquire)
+            {
                 let (auto, apply) = {
                     let m = rt.guard();
                     (m.settings.auto_library, m.settings.auto_apply_library)

@@ -4,9 +4,11 @@ import { Feedback } from "./Feedback"
 import "./styles.css"
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
+import { useAppTheme } from "./useAppTheme"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import {
   Database,
+  Gamepad2,
   Usb,
   Moon,
   Sun,
@@ -280,19 +282,7 @@ function App() {
       window.removeEventListener("unhandledrejection", failed)
     }
   }, [])
-  const [systemDark, setSystemDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches)
-  const dark = snap?.settings.dark ?? systemDark
-  useLayoutEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)")
-    const sync = () => setSystemDark(media.matches)
-    media.addEventListener("change", sync)
-    sync()
-    return () => media.removeEventListener("change", sync)
-  }, [])
-  useLayoutEffect(() => {
-    const html = document.documentElement
-    html.className = html.dataset.theme = html.style.colorScheme = dark ? "dark" : "light"
-  }, [dark])
+  const dark = useAppTheme(snap?.settings, page === "capture")
   useEffect(() => {
     if (notice && snap) {
       const timer = setTimeout(() => tell(""), 4800)
@@ -346,7 +336,7 @@ function App() {
         </nav>
         <footer>
           <span>{snap.demo ? t("演示模式") : "v" + snap.version}</span>
-          <ThemeButton dark={dark} save={save} />
+          {page !== "capture" && <ThemeButton dark={dark} save={save} />}
         </footer>
       </aside>
       <div className="titlebar" data-tauri-drag-region>
@@ -358,10 +348,16 @@ function App() {
             <h1>{t(pages.find((p) => p[0] === page)![1])}</h1>
             {page === "overview" && (
               <div className="tools">
+                <Tool label={snap.gameActive ? t("退出游戏模式") : t("开启游戏模式")}
+                  active={!!snap.gameActive}
+                  press={() => void save({ game_mode: snap.gameActive ? "off" : "on" })}>
+                  <Gamepad2 size={18} />
+                </Tool>
                 <Tool
                   label={snap.settings.pinned ? t("取消固定") : t("固定浮窗")}
                   press={() => void action("pin")}
                   active={snap.settings.pinned}
+                  disabled={snap.gameActive && snap.settings.game_hide}
                 >
                   {snap.settings.pinned ? <PinOff size={17} /> : <Pin size={17} />}
                 </Tool>
@@ -404,7 +400,7 @@ function App() {
             {page === "help" && <Help route={route} />}
             {page === "author" && <Author />}
             {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} />}
+            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} inspect={setInspect} />}
           </motion.div>
         </div>
       </main>

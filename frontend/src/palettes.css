@@ -1,0 +1,39 @@
+/* Only use these tokens when a palette is active. The USB route clears the
+   palette and keeps its own black/green tokens, including portal content. */
+html[data-palette] {
+  --background: var(--palette-canvas);
+  --foreground: var(--palette-ink);
+  --accent: var(--palette-accent);
+  --accent-foreground: var(--background);
+  /* Keep the primary button above 4.5:1 on hover, including Apricot. */
+  --accent-hover: color-mix(in oklab, var(--accent) 94%, var(--accent-foreground));
+  --accent-ink: color-mix(in srgb, var(--accent) 87%, var(--foreground));
+  --surface: color-mix(in srgb, var(--background) 30%, white);
+  --surface-secondary: color-mix(in srgb, var(--background) 78%, white);
+  --surface-tertiary: color-mix(in srgb, var(--background) 94%, var(--foreground));
+  --overlay: var(--surface);
+  --field-background: var(--surface);
+  --segment: var(--surface);
+  --muted: color-mix(in srgb, var(--foreground) 77%, var(--background));
+  --border: color-mix(in srgb, var(--background) 79%, var(--foreground));
+  --separator: color-mix(in srgb, var(--background) 89%, var(--foreground));
+  --rail: color-mix(in srgb, var(--surface) 90%, var(--accent));
+  --danger: #a42b3c;
+  --warning: #854408;
+  --success: #105d41;
+  --warning-ink: var(--danger);
+}
+html[data-palette].dark {
+  --surface: color-mix(in srgb, var(--background) 94%, var(--foreground));
+  --surface-secondary: color-mix(in srgb, var(--background) 90%, var(--foreground));
+  --surface-tertiary: color-mix(in srgb, var(--background) 83%, var(--foreground));
+  --overlay: color-mix(in srgb, var(--background) 92%, var(--foreground));
+  --field-background: var(--surface-secondary);
+  --segment: var(--surface-tertiary);
+  --muted: color-mix(in srgb, var(--foreground) 70%, var(--background));
+  --border: color-mix(in srgb, var(--background) 75%, var(--foreground));
+  --separator: color-mix(in srgb, var(--background) 85%, var(--foreground));
+  --danger: #ff9c9c;
+  --warning: #ffca7d;
+  --success: #82e2ac;
+}

@@ -100,7 +100,10 @@ button.ba-x:hover { background: var(--surface-tertiary); color: var(--foreground
   fill: none;
   stroke-width: 4;
 }
-.ba-gauge circle + circle { stroke: currentColor; stroke-linecap:round }
+.ba-gauge circle + circle { stroke: var(--accent); stroke-linecap:round }
+.ba-card:is([data-stage="emergency"], [data-stage="critical"]) .ba-gauge circle + circle {
+  stroke: var(--danger);
+}
 @container (max-width: 270px) {
   .ba-head { padding: 6px 7px 0 12px; font-size:11px }
   .ba-body { gap:8px; padding:5px 12px 12px; min-height:64px }

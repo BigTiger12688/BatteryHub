@@ -1,7 +1,10 @@
-//! BatteryHub Windows shell. The monitor owns the state. The main and hover windows
-//! consume the same snapshot and the tray only receives its aggregate.
+//! BatteryHub Windows shell. Main window, tray, and optional desk bar share
+//! cached monitor readings. Opening a display never triggers a hardware query.
 mod alert_placement;
 mod battery_alerts;
+mod desk_bar;
+mod display;
+mod game;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
 mod platform;
@@ -39,6 +42,8 @@ struct Runtime {
     manual: AtomicU64,
     polling: AtomicBool,
     stopped: AtomicBool,
+    game_active: AtomicBool,
+    game_epoch: AtomicU64,
     idle: Mutex<batteryhub::idle::Watcher>,
     launch_history: bool,
 }
@@ -63,17 +68,18 @@ fn language(settings: &Settings) -> String {
 }
 fn present(app: &AppHandle) {
     let rt = app.state::<Runtime>();
-    let ((min, severity), count, pinned, hover, locale) = {
+    let (tray, pinned, hover, locale) = {
         let m = rt.guard();
+        let hidden = game::hide_overlays(&rt, &m.settings);
         (
-            m.tray_meter(),
-            m.visible().count(),
-            m.settings.pinned,
-            m.settings.hover,
+            crate::shell_tray::TrayState::from_monitor(&m),
+            m.settings.pinned && !hidden,
+            m.settings.hover && !hidden,
             language(&m.settings),
         )
     };
-    crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
+    crate::shell_tray::update(app, tray, pinned, hover, locale);
+    desk_bar::sync(app);
     let _ = app.emit("changed", ());
 }
 pub(crate) fn tray_action(app: &AppHandle, action: &str) {
@@ -388,10 +394,20 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
     } else {
         chrono::Utc::now().timestamp()
     };
-    let devices: Vec<_> = m
+    let need_forecasts = page.as_deref() != Some("desk-bar")
+        && m.settings.record
+        && (m.settings.card_runtime
+            || (matches!(page.as_deref(), None | Some("hover")) && m.settings.hover_runtime)
+            || layout_runtime(&m.settings.card_layouts, page.as_deref()));
+    let mut devices: Vec<_> = m
         .devices
         .iter()
         .filter(|d| batteryhub::hid::custom::native::visible(d))
+        .filter(|d| match page.as_deref() {
+            Some("desk-bar") => m.settings.visible(d) && m.settings.on_taskbar(d),
+            Some("hover") => m.settings.visible(d) && m.settings.in_tray(d),
+            _ => true,
+        })
         .map(|d| {
             let mut row = json!(d);
             row["libraryRule"] = json!(batteryhub::hid::custom::native::rule_id(d));
@@ -419,12 +435,7 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
                 }
             }
             row["health"] = d.health().into();
-            if m.settings.record
-                && (m.settings.card_runtime
-                    || (matches!(page.as_deref(), None | Some("hover"))
-                        && m.settings.hover_runtime))
-                && d.live()
-            {
+            if need_forecasts && d.live() {
                 row["forecast"] = json!(m.forecast(d, now));
             }
             row["live"] = d.live().into();
@@ -441,11 +452,15 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             row
         })
         .collect();
+    if page.as_deref() == Some("hover") && m.settings.tray_mode == "device" && !m.settings.pinned {
+        crate::shell_tray::prioritize_hover(&mut devices);
+    }
     json!({
         "devices": devices,
         "minimum": m.minimum(),
         "updates": state.checks.lock().unwrap_or_else(|e|e.into_inner()).view(),
         "settings": m.settings,
+        "gameActive": state.game_active.load(Ordering::Acquire),
         "updated": m.updated,
         "demo": m.demo,
         "error": m.error,
@@ -494,9 +509,56 @@ fn phrases(locale: String, labels: Vec<(String, String)>) -> Vec<String> {
         .collect()
 }
 #[tauri::command]
-fn preview_meters(levels: [i32; 3]) -> Result<Vec<Vec<u8>>, String> {
+fn preview_meters(
+    state: State<'_, Runtime>,
+    levels: [i32; 3],
+    style: Option<String>,
+    color: Option<String>,
+    percent: Option<i32>,
+    kind: Option<String>,
+    light: Option<bool>,
+) -> Result<Vec<Vec<u8>>, String> {
     batteryhub::alerts::validate_levels(levels)?;
-    Ok(crate::shell_tray::preview_meters(levels))
+    let (style, color) = {
+        let m = state.guard();
+        (
+            style.unwrap_or_else(|| m.settings.tray_style.clone()),
+            color.unwrap_or_else(|| m.settings.tray_color.clone()),
+        )
+    };
+    Ok(crate::shell_tray::preview_meters_on(
+        levels,
+        &style,
+        &color,
+        percent,
+        kind.as_deref(),
+        light.unwrap_or(true),
+    ))
+}
+
+fn layout_runtime(layouts: &str, page: Option<&str>) -> bool {
+    if !layouts.contains("\"runtime\"") {
+        return false;
+    }
+    let contains = |scope: &Value| {
+        let has_runtime = |context: &str| {
+            scope[context]["items"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item["kind"] == "runtime"))
+        };
+        match page {
+            Some("hover") => has_runtime("tray"),
+            Some("desk-bar") => false,
+            Some("settings") | None => has_runtime("overview") || has_runtime("tray"),
+            _ => has_runtime("overview"),
+        }
+    };
+    serde_json::from_str::<Value>(layouts).is_ok_and(|v| {
+        contains(&v)
+            || v["byDevice"]
+                .as_object()
+                .is_some_and(|devices| devices.values().any(contains))
+    })
 }
 
 fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
@@ -508,6 +570,28 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         obj[k] = v.clone();
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
+    if !matches!(s.tray_mode.as_str(), "single" | "device")
+        || !matches!(
+            s.tray_style.as_str(),
+            "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+        )
+        || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
+        || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
+        || s.tray_color.len() != 7
+        || !s.tray_color.starts_with('#')
+        || !s.tray_color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        || s.theme_dark.len() > 64
+        || s.theme_light.len() > 64
+        || s.card_layouts.len() > 2 * 1024 * 1024
+        || (patch.get("card_layouts").is_some()
+            && !s.card_layouts.is_empty()
+            && !serde_json::from_str::<Value>(&s.card_layouts).is_ok_and(|v| v["version"] == 1))
+        || s.dock_position
+            .as_ref()
+            .is_some_and(|p| p.x > 10000 || p.y > 10000 || p.monitor.len() > 256)
+    {
+        return Err("无效的设置".into());
+    }
     s.interval = s.interval.clamp(5, 3600);
     s.check_hours = s.check_hours.clamp(1, 168);
     if !m.demo {
@@ -516,8 +600,10 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
     m.settings = s;
     Ok(())
 }
+// A preference can open a pinned WebView2 window. Dispatch outside the IPC
+// handler so WebView2 never has to initialize inside another webview callback.
 #[tauri::command]
-fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
+async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(), String> {
     let error = {
         let mut m = state.guard();
         patch_settings(&mut m, &patch)?;
@@ -541,6 +627,13 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
     .any(|k| patch.get(k).is_some())
     {
         state.request()
+    }
+    if patch.get("game_mode").is_some() {
+        game::refresh(&app);
+        game::watch(app.clone());
+    }
+    if patch.get("game_emergency").is_some() {
+        game::recheck_alerts(&app);
     }
     present(&app);
     error.map_or(Ok(()), Err)
@@ -1023,6 +1116,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         manual: AtomicU64::new(0),
         polling: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
+        game_active: AtomicBool::new(false),
+        game_epoch: AtomicU64::new(0),
         idle: Mutex::default(),
         launch_history,
     };
@@ -1036,12 +1131,14 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
+        desk_bar::move_bar,
         window_lifecycle::window_ready,
         window_lifecycle::window_release,
         battery_alerts::alert_event
     ];
     desktop_builder()
         .manage(rt)
+        .manage(desk_bar::Bar::default())
         .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {
             // The standalone sponsor page has no access to BatteryHub commands.
@@ -1051,6 +1148,8 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             let handle = app.handle();
             crate::shell_tray::setup(handle, &locale, demo)?;
             battery_alerts::start(handle);
+            game::refresh(handle);
+            game::watch(handle.clone());
             platform::listen(handle.clone(), demo);
             present(handle);
             if !demo {
@@ -1065,6 +1164,16 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             Ok(())
         })
         .on_window_event(|win, event| {
+            if win.label() == desk_bar::LABEL {
+                desk_bar::event(win, event);
+            }
+            if matches!(
+                event,
+                tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Moved(_)
+            ) && matches!(win.label(), "main" | "sponsor")
+            {
+                display::refit(win);
+            }
             if win.label() == "main" && matches!(event, tauri::WindowEvent::Focused(true)) {
                 platform::refresh_startup();
                 let _ = win.emit("changed", ());
@@ -1117,4 +1226,101 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
             }
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod personalization_tests {
+    use super::*;
+
+    #[test]
+    fn existing_installations_keep_builtin_cards_and_one_icon() {
+        let old: Settings = serde_json::from_value(json!({"interval": 42, "dark": true})).unwrap();
+        assert_eq!(old.interval, 42);
+        assert_eq!(old.dark, Some(true));
+        assert_eq!(old.tray_mode, "single");
+        assert_eq!(old.tray_style, "classic");
+        assert_eq!(old.game_mode, "off");
+        assert!(!old.dock_enabled);
+        assert!(old.card_layouts.is_empty());
+    }
+
+    #[test]
+    fn device_location_is_independent_of_monitoring_and_global_default() {
+        use batteryhub::monitor::DisplayLocation::*;
+        let mut m = Monitor::open(true);
+        m.devices = batteryhub::demo();
+        let d = &m.devices[0];
+        let key = &d.key;
+        for global in [false, true] {
+            m.settings.dock_enabled = global;
+            for (location, tray, bar) in [
+                (Default, true, global),
+                (Tray, true, false),
+                (Taskbar, false, true),
+                (Both, true, true),
+            ] {
+                m.settings.edit(key).display_location = location;
+                let s: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+                assert!(s.visible(d));
+                assert_eq!(s.in_tray(d), tray);
+                assert_eq!(s.on_taskbar(d), bar);
+            }
+        }
+        let min = m.minimum();
+        assert!(min.is_some());
+        for d in &m.devices {
+            m.settings.edit(&d.key).display_location = Taskbar;
+        }
+        assert_eq!(m.minimum(), min);
+        assert_eq!(m.tray_meter().0, None);
+        assert_eq!(m.tray_reading().0, None);
+    }
+
+    #[test]
+    fn device_card_layouts_can_request_estimates_independently() {
+        let mut m = Monitor::open(true);
+        let layouts = json!({
+            "version":1,
+            "byDevice": {
+                "keyboard:1":{"overview":{"items":[{"kind":"runtime"}]}},
+                "mouse:2":{"tray":{"items":[{"kind":"bar"}]}}
+            }
+        })
+        .to_string();
+        patch_settings(&mut m, &json!({"card_layouts":layouts})).unwrap();
+        let restored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert_eq!(restored.card_layouts, layouts);
+        assert!(layout_runtime(&layouts, Some("overview")));
+        assert!(layout_runtime(&layouts, Some("settings")));
+        assert!(!layout_runtime(&layouts, Some("hover")));
+        assert!(!layout_runtime(&layouts, Some("desk-bar")));
+    }
+
+    #[test]
+    fn layout_and_position_roundtrip_and_invalid_patches_are_atomic() {
+        let mut m = Monitor::open(true);
+        let layouts =
+            json!({"version":1, "tray":{"height":80,"items":[{"kind":"runtime"}]}}).to_string();
+        let patch = json!({
+            "card_layouts": layouts, "game_mode":"auto", "theme_light":"lagoon",
+            "dock_position":{"monitor":"Display 2","x":7500,"y":10000},
+            "tray_mode":"device", "tray_style":"ring", "tray_color":"#ff8cb1"
+        });
+        patch_settings(&mut m, &patch).unwrap();
+        let stored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
+        assert!(layout_runtime(&stored.card_layouts, Some("hover")));
+        assert!(!layout_runtime(&stored.card_layouts, Some("overview")));
+        for (key, value) in patch.as_object().unwrap() {
+            assert_eq!(json!(stored)[key], *value);
+        }
+        for invalid in [
+            json!({"tray_mode":"device2"}),
+            json!({"card_layouts":"{}"}),
+            json!({"game_mode":"on","tray_color":"yellow"}),
+            json!({"dock_size":"tiny"}),
+        ] {
+            assert!(patch_settings(&mut m, &invalid).is_err());
+            assert_eq!(json!(m.settings), json!(stored));
+        }
+    }
 }

@@ -1,0 +1,516 @@
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { createPortal } from "react-dom"
+import { Button, Card, Input, Label, ListBox, Select, Slider, Tooltip } from "@heroui/react"
+import {
+  AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BatteryCharging, BatteryMedium, Bluetooth,
+  Bold, CaseSensitive, Check, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
+  Mouse, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
+  Wifi, Zap, type LucideIcon,
+} from "lucide-react"
+import { CardFace } from "./Devices"
+import { t, localeCode } from "./i18n"
+import type { Device, Settings, Snapshot } from "./model"
+import {
+  clamp, devicePair, fit, heights, kinds, layer, layoutByteLimit, maxLayers, position, readLayouts, template, width, writeLayouts,
+  type Design, type Kind, type Layer, type Pair, type Point, type Target,
+} from "./CardStudioLayout"
+import "./CardStudio.css"
+
+const names: Record<Kind, [LucideIcon, string, string]> = {
+  icon: [Mouse, "图标", "Icon"], name: [CaseSensitive, "名称", "Name"], status: [Wifi, "状态", "Status"],
+  connection: [Bluetooth, "连接", "Link"], reading: [Percent, "电量", "Level"],
+  bar: [BatteryMedium, "电量条", "Bar"], ring: [CircleGauge, "电量环", "Ring"],
+  cells: [BatteryCharging, "分电池", "Cells"], runtime: [Gauge, "续航", "Runtime"],
+  health: [HeartPulse, "健康度", "Health"], voltage: [Zap, "电压", "Voltage"],
+  updated: [Clock, "更新时间", "Updated"], text: [Type, "文字", "Text"], shape: [Square, "图形", "Shape"],
+}
+const tr = (cn: string, en: string) => localeCode().startsWith("zh") ? cn : en
+const name = (kind: Kind) => tr(names[kind][1], names[kind][2])
+const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
+
+type Revision = Design | undefined
+type History = { before: Revision[]; now: Revision; after: Revision[] }
+const history = (now?: Design): History => ({ before: [], now, after: [] })
+const equal = (a: Revision, b: Revision) => JSON.stringify(a) === JSON.stringify(b)
+const histories = (pair?: Pair) => ({ overview: history(pair?.overview), tray: history(pair?.tray) })
+type Draft = Record<Target, History>
+const designs = (draft: Draft): Pair => ({ overview: draft.overview.now, tray: draft.tray.now })
+
+function sample(): Device {
+  return {
+    key: "", name: "Aura", title: tr("无线耳机", "Wireless headphones"), kind: "headset", via: "Bluetooth",
+    connected: true, live: true, charging: false, asleep: false, level: "", detail: "", percent: 76,
+    graceSec: 0, idleSupported: false, health: 98, millivolts: 3960, cachedAt: Date.now() / 1000,
+    batteries: ["Left", "Right"].map((name, i) => ({
+      name, percent: i ? 82 : 76, full: false, online: true, muted: false, charging: false,
+    })),
+    pref: {
+      hidden: false, levels: null, alias: "", charge_limit: 0, order: 0, keep_connected: false,
+    },
+  }
+}
+
+function Tool({ title, icon: Icon, run, disabled, active, danger }: {
+  title: string; icon: LucideIcon; run: () => void; disabled?: boolean; active?: boolean; danger?: boolean
+}) {
+  return <Tooltip delay={350}><Button size="sm" isIconOnly aria-label={title} isDisabled={disabled}
+    aria-pressed={active} variant={danger ? "danger-soft" : active ? "secondary" : "ghost"} onPress={run}>
+    <Icon size={16} aria-hidden />
+  </Button><Tooltip.Content>{title}</Tooltip.Content></Tooltip>
+}
+
+function Range({ title, value, min, max, set, done }: {
+  title: string; value: number; min: number; max: number; set: (value: number) => void
+  done?: () => void
+}) {
+  return <Slider className="studio-slider" value={value} minValue={min} maxValue={max}
+    onChange={n => typeof n === "number" && set(n)} onChangeEnd={done}>
+    <Label>{title}</Label><Slider.Output />
+    <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+  </Slider>
+}
+
+function Paint({ title, value, set }: { title: string; value: string; set: (s: string) => void }) {
+  return <div className="studio-paint">
+    <label>
+      <input type="color" aria-label={title} value={value || "#4285d4"} onChange={e => set(e.target.value)} />
+      <span style={{ background: value || undefined }} aria-hidden>{!value && <Plus size={14} />}</span>
+      {title}
+    </label>
+    {value && <Tool title={tr("恢复自动配色", "Reset color")} icon={RotateCcw} run={() => set("")} />}
+  </div>
+}
+
+function Inspector({ design, index, target, update, select }: {
+  design: Design; index: number; target: Target
+  update: (design: Design, merge?: string) => void
+  select: (index: number) => void
+}) {
+  const item = design.items[index]
+  const items = design.items.slice()
+  const resizing = useRef<Layer[] | null>(null)
+  function edit(patch: Partial<Layer>) {
+    items[index] = fit({ ...item, ...patch }, target, design.height)
+    update({ ...design, items }, index + Object.keys(patch)[0])
+  }
+  const outline = design.outline
+  function reorder(to: number, copy = false) {
+    if (!copy) items.splice(index, 1)
+    items.splice(to, 0, copy ? fit({ ...item, x: item.x + 10, y: item.y + 10 }, target, design.height) : item)
+    update({ ...design, items })
+    select(to)
+  }
+  const typography = item && !["icon", "bar", "ring", "shape"].includes(item.kind)
+  return (
+    <aside className="studio-inspector">
+      <div className="studio-line">
+        <Button size="sm" variant={item ? "ghost" : "secondary"} onPress={() => select(-1)}>
+          <PencilRuler size={15} />{tr("卡片", "Card")}
+        </Button>
+        <Select className="studio-layers" aria-label={tr("图层", "Layers")}
+          placeholder={tr("图层", "Layers") + " · " + items.length} isDisabled={!items.length}
+          value={item ? String(index) : null} onChange={key => key != null && select(Number(key))}>
+          <Select.Trigger className="w-full"><Layers size={14} /><Select.Value /><Select.Indicator /></Select.Trigger>
+          <Select.Popover>
+            <ListBox>
+              {items.map((l, i) => {
+                const label = (i + 1) + " · " + (l.text || name(l.kind))
+                return <ListBox.Item key={i} id={String(i)} textValue={label}>
+                  <span className="truncate">{label}</span><ListBox.ItemIndicator />
+                </ListBox.Item>
+              }).reverse()}
+            </ListBox>
+          </Select.Popover>
+        </Select>
+      </div>
+      {!item ? <>
+        <div className="studio-line studio-shapes">
+          {[
+            [tr("矩形", "Rectangle"), 0], [tr("圆角", "Rounded"), 16],
+            [tr("胶囊", "Pill"), 140], [tr("自定义轮廓", "Custom outline"), -1],
+          ].map(([title, radius]) => (
+            <Button key={title} size="sm" aria-label={String(title)}
+              variant={outline ? radius === -1 ? "secondary" : "ghost" : radius === design.radius ? "secondary" : "ghost"}
+              onPress={() => update({ ...design, outline: radius === -1 ? cut : undefined, radius: Math.max(0, +radius) })}>
+              <span title={String(title)} style={{ borderRadius: Number(radius) / 3, clipPath: radius === -1 ?
+                "polygon(20% 0,80% 0,100% 30%,100% 70%,80% 100%,20% 100%,0 70%,0 30%)" : undefined }} />
+            </Button>
+          ))}
+        </div>
+        {outline ? <p>{tr("拖动卡片边缘的圆点塑形。", "Drag the edge points to reshape the card.")}</p> :
+          <Range title={tr("圆角", "Radius")} min={0} max={140} value={design.radius}
+            set={radius => update({ ...design, radius }, "radius")} />}
+        <Range title={tr("高度", "Height")} min={heights[target][0]} max={heights[target][1]}
+          value={design.height} set={height => {
+            // Dragging the track back and forth must not permanently pile
+            // layers against the bottom edge at the smallest height visited.
+            resizing.current ??= items
+            update({ ...design, height, items: resizing.current.map(l => fit(l, target, height)) }, "height")
+          }} done={() => { resizing.current = null }} />
+        <Paint title={tr("背景", "Background")} value={design.background}
+          set={background => update({ ...design, background }, "background")} />
+        <Paint title={tr("渐变终点", "Gradient end")} value={design.gradient}
+          set={gradient => update({ ...design, gradient }, "gradient")} />
+        <Paint title={tr("前景", "Foreground")} value={design.ink} set={ink => update({ ...design, ink }, "ink")} />
+      </> : <>
+        <div className="studio-line">
+          <Tool title={tr("下移一层", "Send backward")} icon={ArrowDown} disabled={index === 0} run={() => reorder(index - 1)} />
+          <Tool title={tr("上移一层", "Bring forward")} icon={ArrowUp} disabled={index === items.length - 1} run={() => reorder(index + 1)} />
+          <Tool title={tr("复制图层", "Duplicate layer")} icon={Copy} disabled={items.length >= maxLayers} run={() => reorder(index + 1, true)} />
+          <Tool title={tr("删除图层", "Delete layer")} icon={Trash2} danger run={() => {
+            items.splice(index, 1)
+            update({ ...design, items })
+            select(-1)
+          }} />
+        </div>
+        {item.kind === "text" && <Input aria-label={tr("文字内容", "Text content")} maxLength={96} value={item.text}
+          onChange={e => edit({ text: e.target.value })} />}
+        {typography && <div className="studio-line">
+          <Tool title={tr("加粗", "Bold")} icon={Bold} active={item.bold} run={() => edit({ bold: !item.bold })} />
+          <Tool title={tr("左对齐", "Align left")} icon={AlignLeft} active={item.align === "left"} run={() => edit({ align: "left" })} />
+          <Tool title={tr("居中", "Center")} icon={AlignCenter} active={item.align === "center"} run={() => edit({ align: "center" })} />
+          <Tool title={tr("右对齐", "Align right")} icon={AlignRight} active={item.align === "right"} run={() => edit({ align: "right" })} />
+        </div>}
+        {item.kind !== "icon" && <Range title={typography ? tr("字号", "Text size") :
+          item.kind === "ring" ? tr("环宽", "Thickness") : tr("圆角", "Radius")}
+          min={typography ? 8 : item.kind === "ring" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
+          value={item.size} set={size => edit(typography ? { size, h: Math.max(item.h, size * 1.2) } : { size })} />}
+        <Range title={tr("不透明度", "Opacity")} min={5} max={100} value={item.opacity}
+          set={opacity => edit({ opacity })} />
+        <Paint title={tr("颜色", "Color")} value={item.color} set={color => edit({ color })} />
+      </>}
+    </aside>
+  )
+}
+
+type Gesture = {
+  id: number; origin: Point; base: Design
+  add?: Kind; at?: number; corner?: string; point?: number
+}
+
+export function CardStudio({ snap, change }: {
+  snap: Snapshot
+  change: (patch: Partial<Settings>) => void
+}) {
+  const saved = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
+  const [target, setTarget] = useState<Target>("overview")
+  const [global, setGlobal] = useState(() => histories(saved))
+  const [drafts, setDrafts] = useState(() => new Map<string, Draft>())
+  const [scope, setScope] = useState<string | null>(null)
+  const [tooLarge, setTooLarge] = useState(false)
+  const [index, select] = useState(-1)
+  const [preview, setPreview] = useState<Design>()
+  const [device, setDevice] = useState("")
+  const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind }>()
+  const stage = useRef<HTMLDivElement>(null)
+  const drag = useRef<Gesture | null>(null)
+  const last = useRef({ key: "", at: 0 })
+  const demo = useMemo(sample, [snap.locale])
+  const devices = snap.devices.filter(d => !d.pref.hidden)
+  const choices = new Map(snap.devices.map(v => [v.key, v.title]))
+  for (const key of [...Object.keys(saved.byDevice || {}), ...drafts.keys(), ...(scope ? [scope] : [])]) {
+    if (!choices.has(key)) choices.set(key, key)
+  }
+  const d = snap.devices.find(d => d.key === (scope ?? device)) || demo
+  const edits = scope == null ? global : drafts.get(scope) ?? histories(devicePair(saved, scope))
+  const current = edits[target]
+  const base = current.now ?? global[target].now
+  const design = preview || base || template(target)
+  const selected = design.items[index]
+  const w = width[target]
+  const isDirty = (pair: Pair | undefined, draft: Draft, key: Target) => !equal(pair?.[key], draft[key].now)
+  const dirty = (key: Target) => isDirty(scope == null ? saved : devicePair(saved, scope), edits, key)
+  const modified = new Set<string>()
+  for (const [key, draft] of drafts) {
+    const pair = devicePair(saved, key)
+    if (isDirty(pair, draft, "overview") || isDirty(pair, draft, "tray")) modified.add(key)
+  }
+  const changed = modified.size > 0 || isDirty(saved, global, "overview") || isDirty(saved, global, "tray")
+  const starter = !changed && !base
+  const atLimit = (base || template(target)).items.length >= maxLayers
+  function switchScope(key: string | null) {
+    cancel()
+    setScope(key)
+    last.current.key = ""
+    select(-1)
+  }
+  function replace(next: History) {
+    const draft = { ...edits, [target]: next }
+    if (scope == null) setGlobal(draft)
+    else setDrafts(new Map(drafts).set(scope, draft))
+    setTooLarge(false)
+  }
+  function update(now: Revision, merge = "") {
+    if (equal(current.now, now)) return
+    const at = performance.now()
+    const combine = merge && merge === last.current.key && at - last.current.at < 550
+    last.current = { key: merge, at }
+    replace({
+      before: combine ? current.before : [...current.before.slice(-49), current.now],
+      now, after: [],
+    })
+  }
+  function undo(redo = false) {
+    const from = redo ? current.after : current.before
+    if (!from.length) return
+    const next = redo ?
+      { before: [...current.before, current.now], now: from[0], after: from.slice(1) } :
+      { before: from.slice(0, -1), now: from.at(-1), after: [current.now, ...current.after] }
+    replace(next)
+    last.current.key = ""
+    select(-1)
+  }
+  function save() {
+    // Include drafts for every device and retain overrides for disconnected
+    // devices. An omitted target inherits the latest shared design.
+    const data = designs(global)
+    const pairs = new Map(Object.entries(saved.byDevice || {}))
+    for (const [key, draft] of drafts) pairs.set(key, designs(draft))
+    if (starter) {
+      if (scope == null) data[target] = design
+      else pairs.set(scope, { ...pairs.get(scope), [target]: design })
+      update(design)
+    }
+    const card_layouts = writeLayouts({ ...data, byDevice: Object.fromEntries(pairs) })
+    if (new TextEncoder().encode(card_layouts).length > layoutByteLimit) {
+      setTooLarge(true)
+      return
+    }
+    change({ card_layouts })
+  }
+  function add(base: Design, kind: Kind, x = w / 2, y = base.height / 2) {
+    const item = layer(kind, x, y, { text: kind === "text" ? tr("自定义文字", "Your text") : "" })
+    item.x -= item.w / 2
+    item.y -= item.h / 2
+    return { ...base, items: [...base.items, fit(item, target, base.height)] }
+  }
+  function insert(next: Design) {
+    update(next)
+    select(next.items.length - 1)
+    stage.current?.focus({ preventScroll: true })
+  }
+  function start(e: PointerEvent, action: Partial<Gesture>) {
+    if (e.button || !e.isPrimary || drag.current) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    stage.current?.focus({ preventScroll: true })
+    drag.current = { id: e.pointerId, origin: [e.clientX, e.clientY], base: design, ...action }
+    if (action.at != null) select(action.at)
+  }
+  function cancel() {
+    drag.current = null
+    setPreview(undefined)
+    setGhost(undefined)
+  }
+  function move(e: PointerEvent, end: boolean) {
+    const g = drag.current
+    const box = stage.current?.getBoundingClientRect()
+    if (!g || !box?.width || !box.height || e.pointerId !== g.id) return
+    const { base, origin, point, at } = g
+    const dx = e.clientX - origin[0], dy = e.clientY - origin[1]
+    const x = (e.clientX - box.left) * w / box.width
+    const y = (e.clientY - box.top) * base.height / box.height
+    let next: Design | undefined
+    if (g.add) {
+      if (Math.hypot(dx, dy) < 4) {
+        if (end) next = add(base, g.add)
+      } else if (x >= 0 && x <= w && y >= 0 && y <= base.height) {
+        next = add(base, g.add, x, y)
+      }
+      setGhost(next ? undefined : { x: e.clientX, y: e.clientY, kind: g.add })
+    } else if (point != null && base.outline) {
+      const outline = base.outline.slice()
+      outline[point] = [clamp(x / w * 100, 0, 100), clamp(y / base.height * 100, 0, 100)]
+      next = { ...base, outline }
+    } else if (at != null) {
+      const items = base.items.slice()
+      const item = { ...items[at] }
+      const grid = e.shiftKey ? 8 : 1
+      const shiftX = Math.round(dx * w / box.width / grid) * grid
+      const shiftY = Math.round(dy * base.height / box.height / grid) * grid
+      if (g.corner) {
+        if (g.corner.includes("w")) {
+          const right = item.x + item.w
+          item.x = clamp(item.x + shiftX, 0, right - 8)
+          item.w = right - item.x
+        } else item.w = clamp(item.w + shiftX, 8, w - item.x)
+        if (g.corner.includes("n")) {
+          const bottom = item.y + item.h
+          item.y = clamp(item.y + shiftY, 0, bottom - 4)
+          item.h = bottom - item.y
+        } else item.h = clamp(item.h + shiftY, 4, base.height - item.y)
+      } else {
+        item.x += shiftX
+        item.y += shiftY
+      }
+      items[at] = fit(item, target, base.height)
+      next = { ...base, items }
+    }
+    if (end) {
+      cancel()
+      if (next && !equal(base, next)) {
+        if (g.add) insert(next)
+        else update(next)
+      }
+    } else setPreview(next)
+  }
+  function keys(e: KeyboardEvent) {
+    if ((e.target as Element).closest("input, textarea, [role=listbox]")) return
+    const key = e.key.toLowerCase()
+    if (e.key === "Escape") {
+      cancel()
+      select(-1)
+    } else if (!drag.current && e.ctrlKey && (key === "z" || key === "y")) {
+      e.preventDefault()
+      undo(key === "y" || e.shiftKey)
+    } else if (selected && !drag.current && stage.current?.contains(e.target as Node)) {
+      const items = design.items.slice()
+      if (key === "delete" || key === "backspace") {
+        items.splice(index, 1)
+        select(-1)
+      } else if (key.startsWith("arrow")) {
+        const step = e.shiftKey ? 8 : 1
+        const x = selected.x + (key === "arrowright" ? step : key === "arrowleft" ? -step : 0)
+        const y = selected.y + (key === "arrowdown" ? step : key === "arrowup" ? -step : 0)
+        items[index] = e.altKey ? {
+          ...selected, w: clamp(selected.w + x - selected.x, 8, w - selected.x),
+          h: clamp(selected.h + y - selected.y, 4, design.height - selected.y),
+        } : fit({ ...selected, x, y }, target, design.height)
+      } else return
+      e.preventDefault()
+      update({ ...design, items }, key.startsWith("arrow") ? "move" + index : "")
+    }
+  }
+  const title = tr("卡片画布", "Card canvas")
+  return (
+    <Card className="card-studio" onKeyDown={keys} onPointerMove={e => move(e, false)}
+      onPointerUp={e => move(e, true)} onPointerCancel={cancel} onLostPointerCapture={cancel}>
+      <div className="studio-toolbar">
+        <div className="studio-line">
+          {(["overview", "tray"] as const).map(key => (
+            <Button key={key} size="sm" variant={target === key ? "secondary" : "ghost"}
+              aria-pressed={target === key} onPress={() => {
+                cancel()
+                setTarget(key)
+                last.current.key = ""
+                select(-1)
+              }}>
+              {key === "overview" ? <LayoutGrid size={15} /> : <PanelBottom size={15} />}
+              {key === "overview" ? tr("设备总览", "Overview") : tr("托盘弹窗", "Tray popup")}
+              {dirty(key) && " •"}
+            </Button>
+          ))}
+        </div>
+        <div className="studio-line">
+          <Tool title={tr("撤销", "Undo")} icon={Undo2} run={() => undo()} disabled={!current.before.length} />
+          <Tool title={tr("重做", "Redo")} icon={Redo2} run={() => undo(true)} disabled={!current.after.length} />
+          <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
+            <RotateCcw size={14} />{scope == null ? tr("恢复内置", "Use default") : tr("恢复跟随", "Use shared design")}
+          </Button>
+          <Button size="sm" isDisabled={!changed && !!base} onPress={save}>
+            <Check size={15} />{starter ? tr("使用模板", "Apply template") :
+              changed ? tr("应用设计", "Apply designs") : tr("已应用", "Applied")}
+          </Button>
+        </div>
+      </div>
+      <div className="studio-scope">
+        <div className="studio-line" role="group" aria-label={tr("应用范围", "Scope")}>
+          <Button size="sm" variant={scope == null ? "secondary" : "ghost"} aria-pressed={scope == null}
+            onPress={() => switchScope(null)}>{tr("所有设备", "All devices")}</Button>
+          <Button size="sm" variant={scope != null ? "secondary" : "ghost"} aria-pressed={scope != null}
+            isDisabled={!choices.size}
+            onPress={() => switchScope(scope ?? (choices.has(device) ? device : devices[0]?.key ?? [...choices.keys()][0]))}>
+            {tr("指定设备", "Specific device")}
+          </Button>
+        </div>
+        {scope != null && <Select className="studio-owner" aria-label={tr("编辑设备", "Device to edit")}
+          value={scope} onChange={key => key != null && switchScope(String(key))}>
+          <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+          <Select.Popover><ListBox>
+            {[...choices].map(([key, title]) => (
+              <ListBox.Item key={key} id={key} textValue={title}>
+                <span className="truncate" title={key}>{title}</span>
+                {modified.has(key) && " •"}<ListBox.ItemIndicator />
+              </ListBox.Item>
+            ))}
+          </ListBox></Select.Popover>
+        </Select>}
+        <span className="studio-scope-note">
+          {scope == null ? tr("单独设计的设备保留原样。", "Individual overrides stay in place.") :
+            current.now ? tr("仅此设备", "Only this device") : tr("跟随所有设备，编辑后独立。", "Shared until edited.")}
+          {!!modified.size && " " + tr(`待应用 ${modified.size} 台设备`, `${modified.size} device drafts`)}
+        </span>
+      </div>
+      {tooLarge && <p role="alert">{tr("设计总大小超过 2 MiB，请减少图层或恢复部分设备跟随。", "Designs exceed 2 MiB. Remove layers or reset some overrides.")}</p>}
+      <div className="studio-workbench">
+        <div className="studio-editor">
+          <div className="studio-preview">
+            {scope != null ? <span className="studio-preview-owner">
+              {d.key ? tr("预览", "Preview") + " · " + d.title : tr("示例数据", "Sample data")}
+            </span> : <Select className="studio-example" aria-label={tr("预览设备", "Preview device")}
+              value={d.key || "#sample"} onChange={k => setDevice(k === "#sample" ? "" : String(k))}>
+              <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
+              <Select.Popover><ListBox>
+                <ListBox.Item id="#sample" textValue={tr("示例数据", "Sample data")}>{tr("示例数据", "Sample data")}</ListBox.Item>
+                {devices.map(v => <ListBox.Item key={v.key} id={v.key} textValue={v.title}>{v.title}</ListBox.Item>)}
+              </ListBox></Select.Popover>
+            </Select>}
+            <div className="studio-size">
+              {selected ? "X " + selected.x + "  Y " + selected.y + " · " + selected.w + " × " + selected.h :
+                w + " × " + design.height}
+            </div>
+          </div>
+          <div className="studio-stage" onPointerDown={() => select(-1)}>
+            <div className="studio-art" ref={stage} tabIndex={0} aria-label={title}
+              style={{ aspectRatio: w + "/" + design.height, maxWidth: w * 1.35 }}>
+              <CardFace design={design} target={target} settings={snap.settings} d={d} />
+              {design.items.map((item, i) => (
+                <button type="button" key={i} className="studio-hit" style={position(item, target, design.height)}
+                  aria-label={name(item.kind) + " " + (i + 1)} aria-pressed={i === index}
+                  onPointerDown={e => start(e, { at: i })}
+                  onClick={e => { if (e.detail === 0) select(i) }} />
+              ))}
+              {selected && <div className="studio-selection" style={position(selected, target, design.height)}>
+                {["nw", "sw", "ne", "se"].map(corner => <span key={corner} data-corner={corner}
+                  onPointerDown={e => start(e, { at: index, corner })} />)}
+              </div>}
+              {!selected && design.outline?.map(([x, y], i) => (
+                <span className="studio-node" key={i} style={{ left: x + "%", top: y + "%" }}
+                  onPointerDown={e => start(e, { point: i })} />
+              ))}
+            </div>
+          </div>
+          <div className="studio-help">
+            <span>{atLimit ? tr("已达 32 个图层上限", "32-layer limit reached") :
+              tr("拖入或点击添加，拖动角点缩放。", "Drag or click to add. Drag corners to resize.")}</span>
+            <Button variant="ghost" size="sm" isDisabled={!design.items.length} onPress={() => {
+              update({ ...design, items: [] })
+              select(-1)
+            }}>{tr("清空画布", "Clear canvas")}</Button>
+          </div>
+          <div className="studio-tools">
+            {kinds.map(kind => {
+              const Icon = names[kind][0]
+              return <button type="button" disabled={atLimit} key={kind} data-add={kind}
+                onPointerDown={e => start(e, { add: kind })}
+                onClick={e => { if (e.detail === 0) insert(add(design, kind)) }}>
+                <Icon size={16} aria-hidden />{name(kind)}
+              </button>
+            })}
+          </div>
+          <p className="studio-hint">
+            {!base && (dirty(target) ? tr("应用后恢复内置卡片。", "Apply to restore built-in cards.") :
+              tr("正在预览可编辑模板。", "Previewing the starter template."))}{" "}
+            {tr("方向键微调，Alt + 方向键缩放，Delete 删除。无数据时显示横线。", "Arrows move, Alt + arrows resize, Delete removes. Dashes indicate missing data.")}
+            {design.items.some(l => l.kind === "runtime") && !snap.settings.record && " " + t("需先开启电量记录。")}
+          </p>
+        </div>
+        <Inspector design={design} index={index} target={target} update={update} select={select} />
+      </div>
+      {ghost && createPortal(<div className="studio-ghost" style={{ left: ghost.x + 10, top: ghost.y + 10 }}>
+        {name(ghost.kind)}
+      </div>, document.body)}
+    </Card>
+  )
+}

@@ -135,7 +135,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .shadow(false)
         .inner_size(1120., 758.)
-        .min_inner_size(875., 590.)
+        .prevent_overflow()
         .center()
         .visible(false)
         .build()?;
@@ -145,6 +145,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         let _ = window.set_position(position);
         let _ = window.set_size(size);
     }
+    let _ = display::fit(&window);
     let app = app.clone();
     if let Err(e) = window.with_webview(move |view| {
         // SAFETY: the controller and the callback are both used on their STA.
@@ -280,6 +281,7 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
     foreground(window, true);
     // Keep Tao's cached visibility flag in sync so the next close really
     // hides the window. Fall back to Win32 if its cache was out of date.
+    let _ = display::fit(window);
     window.show()?;
     // SAFETY: all operations target this live top-level window on its owner
     // thread. SW_RESTORE on a maximized window would lose the maximized state.

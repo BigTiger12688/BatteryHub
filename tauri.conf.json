@@ -27,6 +27,7 @@
           "identifier": "local-ui",
           "windows": [
             "main",
+            "desk-bar",
             "hover"
           ],
           "permissions": [

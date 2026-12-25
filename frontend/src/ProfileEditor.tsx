@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
-import { Battery, Laptop, MonitorSmartphone, Pencil, SlidersHorizontal } from "lucide-react"
+import { Battery, Laptop, Tablet, Pencil, SlidersHorizontal } from "lucide-react"
 import { localizeMessage, t } from "./i18n"
 import { deviceKinds } from "./PartsPicker"
 import { type PowerPolicy, type Profile } from "./multiProfile"
@@ -10,7 +10,7 @@ function icons() {
   return [
     ...deviceKinds().filter(([key]) => key !== "other"),
     ["laptop", t("笔记本"), Laptop],
-    ["tablet", t("平板"), MonitorSmartphone],
+    ["tablet", t("平板"), Tablet],
     ["battery", t("电池"), Battery],
   ] as const
 }
@@ -33,7 +33,7 @@ export function IconPicker({ value, kind, change, disabled }: {
         <Button key={key} type="button" isIconOnly size="sm" variant={selected === key ? "primary" : "secondary"}
           aria-label={label} aria-pressed={selected === key} isDisabled={disabled}
           onPress={() => change(key === kind || (key === "battery" && kind === "other") ? undefined : key)}>
-          <Icon size={18} strokeWidth={1.75} aria-hidden />
+          <span title={label}><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
         </Button>
       ))}
     </div>

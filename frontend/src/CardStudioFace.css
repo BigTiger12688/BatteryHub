@@ -1,0 +1,53 @@
+.studio-tile, .studio-art {
+  container-type: inline-size;
+  display: block;
+  width: 100%;
+  position: relative;
+  min-width: 0;
+  border-radius: var(--field-radius);
+}
+.studio-tile {
+  align-self: start;
+}
+.studio-tile:hover {
+  filter: brightness(.965);
+}
+.studio-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+  padding: 4px 8px;
+}
+.studio-list .studio-tile {
+  flex: none;
+}
+.studio-face, .studio-content {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.studio-face {
+  inset: 0;
+}
+.studio-content > span {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.studio-content .studio-bar, .studio-content .studio-rect {
+  height: 100%;
+}
+.studio-bar {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+}
+.studio-bar > span, .studio-rect {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}

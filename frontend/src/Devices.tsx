@@ -1,11 +1,13 @@
-import { RuntimeEstimate } from "./RuntimeEstimate"
+import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
+import { type Design, type Layer, type Target, position, readLayouts, resolveDesign, width } from "./CardStudioLayout"
+import "./CardStudioFace.css"
 import { motion } from "motion/react"
-import { memo, useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { cellName, formatReading, formatCellStatus, lowReading, stateLabel } from "./reading"
 import { Button, Card } from "@heroui/react"
 import {
   Battery, CircleAlert, Bluetooth, History as HistoryIcon, Check, ChevronRight, CircleDashed,
-  Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, MonitorSmartphone, Moon, Mouse, Radio,
+  Gamepad2, Headphones, Keyboard, Laptop, Mic, MicOff, Tablet, Moon, Mouse, Radio,
   Pin, PinOff, RefreshCw, Settings2, Search, Smartphone, Speaker, Unplug, Usb, WifiOff, Zap, type LucideIcon,
 } from "lucide-react"
 import { action, type Device, type Snapshot } from "./model"
@@ -22,10 +24,10 @@ const glyphs: Record<string, LucideIcon> = {
   phone: Smartphone,
   speaker: Speaker,
   laptop: Laptop,
-  tablet: MonitorSmartphone,
+  tablet: Tablet,
 }
 export function deviceIcon(d: Device) {
-  return glyphs[d.icon ?? d.kind] ?? Battery
+  return glyphs[d.pref.display_icon ?? d.icon ?? d.kind] ?? Battery
 }
 export function SymbolIcon({ d, small = false }: { d: Device; small?: boolean }) {
   const Icon = deviceIcon(d)
@@ -217,12 +219,110 @@ function CardReading({ d, estimate }: { d: Device; estimate: boolean }) {
   )
 }
 
-const Tile = memo(function Tile({ d, settings, open }: {
+type FaceProps = {
+  d: Device
+  design: Design
+  target: Target
+  settings: Snapshot["settings"]
+}
+
+// The editor preview and both live surfaces share the same data formatting
+// and geometry. Drag handles live outside this clipped, read-only drawing.
+export function CardFace({ d, design, target, settings }: FaceProps) {
+  const limits = deviceLevels(d, settings)
+  const known = d.percent >= 0 && d.percent <= 100
+  const recent = (d.live || d.holding) && !d.pendingReading
+  const reading = !known ? status(d, limits, true) :
+    recent ? formatReading(d) : t("上次电量") + " " + formatReading(d)
+  const fill = recent && known && !stateLabel(d.level) ? d.percent : undefined
+  const Icon = deviceIcon(d)
+  const background = design.background || (target === "tray" ? "var(--surface-secondary)" : "var(--surface)")
+  const unit = (n: number) => n * 100 / width[target] + "cqw"
+  const outline = design.outline?.map(([x, y]) => x + "% " + y + "%").join(", ")
+  function value(item: Layer) {
+    switch (item.kind) {
+      case "name": return d.title
+      case "status": return status(d, limits)
+      case "connection": return d.via
+      // Keep the actual percentage visible even in a small tray ring. Cached
+      // values always carry a history mark, even with no separate state layer.
+      case "reading": return !known ? "—" : recent ? reading : "↺ " + formatReading(d)
+      case "cells": return recent && d.batteries?.map(c =>
+        cellName(c.name, d.kind) + " " + (c.online && c.percent >= 0 ? formatReading(c) : formatCellStatus(c)),
+      ).join(" · ")
+      case "health": return d.health != null && t("电池健康度") + " " + d.health + "%"
+      case "voltage": return recent && d.millivolts > 0 && (d.millivolts / 1000).toFixed(2) + " V"
+      case "runtime": {
+        const text = d.live && !d.holding && settings.record && runtimeValue(d.forecast)
+        return text && (d.forecast?.toFull === 0 ? text :
+          t(d.forecast?.toFull != null ? "约 %s 充满" : "约剩 %s").replace("%s", text))
+      }
+      case "updated": return d.cachedAt != null && new Date(d.cachedAt * 1000).toLocaleTimeString(dateLocale())
+      case "text": return item.text
+      case "icon": return <Icon width="100%" height="100%" strokeWidth={1.75} aria-hidden />
+      case "bar": return (
+        <span className="studio-bar" style={{ borderRadius: unit(item.size) }} title={reading}>
+          {fill != null && <span style={{ width: fill + "%" }} />}
+        </span>
+      )
+      case "ring": {
+        const stroke = Math.max(1, Math.min(46, item.size))
+        return <svg width="100%" height="100%" viewBox="0 0 100 100" aria-hidden>
+          <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke="currentColor" strokeWidth={stroke} opacity=".16" />
+          {fill != null && fill > 0 && <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke="currentColor"
+            strokeWidth={stroke} transform="rotate(-90 50 50)" pathLength="100" strokeDasharray={fill + " 100"} />}
+        </svg>
+      }
+      case "shape": return <span className="studio-rect" style={{ borderRadius: unit(item.size) }} />
+    }
+  }
+  return (
+    <span className={"studio-face " + color(d, limits[0])} style={{
+      background: design.gradient ? `linear-gradient(120deg, ${background}, ${design.gradient})` : background,
+      borderRadius: outline ? 0 : unit(design.radius), clipPath: outline ? "polygon(" + outline + ")" : undefined,
+      color: design.ink || "var(--foreground)",
+    }}>
+      {design.items.map((item, i) => {
+        const output = value(item) || "—"
+        const tone = item.kind === "status" || (item.kind === "reading" && (!recent || d.hardwareLow || lowReading(d, limits[0]))) ? "var(--status)" :
+          ["bar", "ring", "icon", "shape"].includes(item.kind) ? "var(--meter)" :
+          ["name", "text", "reading"].includes(item.kind) ? undefined : "var(--muted)"
+        return (
+          <span key={i} className="studio-content" data-kind={item.kind} style={{
+            ...position(item, target, design.height), opacity: item.opacity / 100,
+            fontSize: unit(item.kind === "reading" && !recent ? Math.min(item.size, item.w / 4.5) : item.size),
+            color: item.color || design.ink || tone,
+            fontWeight: item.bold ? 600 : 400, textAlign: item.align,
+          }}>
+            {typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+function CustomTile({ open, ...props }: FaceProps & { open: (key: string) => void }) {
+  const { d, settings, target, design } = props
+  const tray = target === "tray"
+  return (
+    <button className="studio-tile" data-device-key={d.key}
+      style={tray ? { height: design.height } : { aspectRatio: width[target] + "/" + design.height }}
+      aria-label={[d.title, status(d, deviceLevels(d, settings)), d.live && formatReading(d)].filter(Boolean).join(" · ")}
+      onClick={() => open(d.key)}>
+      <CardFace {...props} />
+    </button>
+  )
+}
+
+const Tile = memo(function Tile({ d, settings, open, design }: {
+  design?: Design
   d: Device
   settings: Snapshot["settings"]
   open: (key: string) => void
 }) {
   const limits = deviceLevels(d, settings)
+  if (design) return <CustomTile d={d} design={design} target="overview" settings={settings} open={open} />
   const low = limits[0]
   return (
     <Card className={"tile " + color(d, low)}>
@@ -265,6 +365,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
 }) {
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState("all")
+  const layouts = useMemo(() => readLayouts(settings.card_layouts), [settings.card_layouts])
   const counts: Record<string, number> = { all: 0, online: 0, sleep: 0, offline: 0, hidden: 0 }
   const search = query.trim().toLowerCase()
   const shown = devices.filter(d => {
@@ -306,7 +407,7 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
       {shown.length ? (
         <div className="devices">
           {shown.map((d) => (
-            <Tile d={d} settings={settings} key={d.key} open={inspect} />
+            <Tile d={d} design={resolveDesign(layouts, "overview", d.key)} settings={settings} key={d.key} open={inspect} />
           ))}
         </div>
       ) : (
@@ -342,7 +443,10 @@ export const Overview = memo(function Overview({ devices, polling, settings, ins
 
 export function Hover({ snap }: { snap: Snapshot }) {
   const { pinned, hover_percent } = snap.settings
-  const list = snap.devices.filter((d) => !d.pref.hidden)
+  const layouts = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
+  const list = snap.devices
+    .filter(d => !d.pref.hidden && d.pref.display_location !== "taskbar")
+    .map(d => ({ d, design: resolveDesign(layouts, "tray", d.key) }))
   return (
     <section className="panel">
       <header className="flex items-center gap-2 pl-4 pr-2" data-tauri-drag-region>
@@ -369,9 +473,15 @@ export function Hover({ snap }: { snap: Snapshot }) {
           {pinned ? <PinOff size={15} /> : <Pin size={15} />}
         </Button>
       </header>
-      <div className="hover-list">
+      <div className="hover-list"
+        key={snap.settings.tray_mode === "device" && !pinned ? list[0]?.d.key : undefined}>
         {list.length ? (
-          list.map((d) => (
+          list.map(({ d, design }) => design ? (
+            <div className="studio-list" key={d.key}>
+              <CustomTile d={d} target="tray" settings={snap.settings} design={design}
+                open={key => void action("inspect", { key })} />
+            </div>
+          ) : (
             <button
               key={d.key}
               className={"peek " + color(d, deviceLevels(d, snap.settings)[0])}

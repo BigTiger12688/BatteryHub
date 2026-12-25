@@ -4,6 +4,7 @@ import { useState } from "react"
 import { cellName, formatReading, formatCellStatus } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
+import { IconPicker } from "./ProfileEditor"
 import { Button, Input, Modal, Switch } from "@heroui/react"
 import { Activity, ChartSpline, Check, ChevronRight, MicOff, Trash2, Usb, Zap } from "lucide-react"
 import { action, call, type Device, type Preference, type Snapshot } from "./model"
@@ -63,7 +64,7 @@ export function Details({
             <Modal.CloseTrigger />
             <Modal.Header>
               <div className="flex gap-4 items-center min-w-0 pr-5">
-                <SymbolIcon d={d} />
+                <SymbolIcon d={{ ...d, pref }} />
                 <div className="min-w-0">
                   <Modal.Heading className="truncate">{d.name}</Modal.Heading>
                   <div className="text-sm text-muted flex gap-2 items-center mt-1">
@@ -153,6 +154,33 @@ export function Details({
                     />
                   </label>
                 </div>
+                <div className="@container flex min-w-0 flex-col gap-2">
+                  <span className="font-medium">{t("显示位置")}</span>
+                  <div role="group" aria-label={t("显示位置")}
+                    className="mode-buttons grid! grid-cols-2 items-stretch! @[25rem]:grid-cols-4">
+                    {([
+                      ["default", "跟随全局"],
+                      ["tray", "仅系统托盘"],
+                      ["taskbar", "仅任务栏"],
+                      ["both", "两处显示"],
+                    ] as const).map(([location, label]) => (
+                      <Button key={location} size="sm" variant="ghost" isDisabled={busy}
+                        aria-pressed={(pref.display_location ?? "default") === location}
+                        onPress={() => patch({ display_location: location })}>
+                        {t(label)}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <IconPicker kind={d.icon ?? d.kind} value={pref.display_icon ?? undefined}
+                    disabled={busy} change={icon => patch({ display_icon: icon ?? null })} />
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span>{t("图标用于卡片、电量条和托盘的设备图标样式。")}</span>
+                    <Button size="sm" variant="ghost" isDisabled={busy || !pref.display_icon}
+                      onPress={() => patch({ display_icon: null })}>{t("恢复自动")}</Button>
+                  </div>
+                </div>
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-medium">{t("低电提醒")}</span>
@@ -183,6 +211,8 @@ export function Details({
                   {mode === "custom" && (
                     <LevelEditor
                       compact
+                      settings={snap.settings}
+                      kind={pref.display_icon ?? d.icon ?? d.kind}
                       levels={custom}
                       deviceName={pref.alias || d.name}
                       onChange={(levels) => {

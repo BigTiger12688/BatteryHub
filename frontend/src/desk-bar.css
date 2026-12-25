@@ -1,0 +1,28 @@
+.desk-bar, .desk-grip, .desk-devices, .desk-devices button {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  user-select: none;
+}
+.desk-bar {
+  --meter-width: 76px;
+  font: 600 13px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.desk-bar[data-size=compact] { --meter-width: 62px; font-size: 12px; border-radius: 7px }
+.desk-bar[data-size=large] { --meter-width: 92px; font-size: 16px }
+.desk-grip { flex: 0 0 23px; justify-content: center; cursor: grab; touch-action: none; color: var(--muted) }
+.desk-grip:active { cursor: grabbing }
+.desk-devices { overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory }
+.desk-devices button { scroll-snap-align: start; justify-content: center; gap: 4px; flex: 0 0 var(--meter-width); min-width: 0; padding: 0 3px }
+.desk-devices button + button { border-left: 1px solid var(--separator) }
+.desk-devices button[data-status] { flex-basis: auto; min-width: var(--meter-width); max-width: 15em; padding-inline: 7px }
+.desk-devices button:hover, .desk-grip:hover { background: var(--rail) }
+.desk-devices svg { flex: none }
+.desk-devices span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.desk-devices .desk-symbol { position: relative; flex: none; overflow: visible }
+.desk-symbol svg + svg { position: absolute; bottom: -.2em; right: -.2em; color: var(--success); background: var(--surface); border-radius: 50% }

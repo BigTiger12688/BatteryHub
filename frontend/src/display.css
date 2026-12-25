@@ -1,0 +1,33 @@
+/* WebView2 scales CSS pixels. Reflow short or narrow logical viewports
+   instead of applying an additional zoom or clipping the navigation rail. */
+@media (max-height: 625px) {
+  .shell .sidebar { padding-block: 10px; overflow-y: auto; min-height: 0 }
+  .shell .sidebar nav { gap: 3px; margin-block: 12px; }
+  .shell .sidebar nav button { height: clamp(32px, 7.5vh, 43px) }
+  .shell .sidebar footer { flex-shrink: 0 }
+}
+@media (max-width: 830px) {
+  .shell .devices:not(.settings-page), .settings-page:is(.devices, .levels):not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell .filters, .shell .tools { flex-wrap: wrap }
+  .shell .states button { padding-inline: 8px }
+  .shell .find { flex: 1 1 128px }
+  .shell .content { padding-inline: 16px }
+  .shell .heading { gap: 10px }
+}
+@media (max-width: 660px) {
+  .shell { grid-template-columns: 56px minmax(0, 1fr) }
+  .shell .sidebar { padding-inline: 6px }
+  .shell .heading h1 { font-size: 20px }
+  .shell .tools { gap: 4px }
+  .shell .heading .tools .button { max-width: 100%; white-space: normal }
+  .shell .setting-row { flex-wrap: wrap }
+  .shell .workspace { min-width: 0 }
+  .shell .settings-tabs .tabs__tab { padding: 6px 8px; min-height: 32px; height: auto }
+}
+@media (max-height: 565px), (max-width: 745px) {
+  .shell[data-page="capture"] .content { height: auto; min-height: 100% }
+  .shell[data-page="capture"] .usb-monitor { min-height: 215px; max-height: 45vh }
+  .shell[data-page="capture"] .usb-sender { position: static }
+}

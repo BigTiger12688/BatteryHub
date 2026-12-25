@@ -49,10 +49,23 @@ fn device_levels<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<[i32;
     Ok(levels)
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayLocation {
+    #[default]
+    Default,
+    Tray,
+    Taskbar,
+    Both,
+}
+
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preference {
     pub alias: String,
+    /// Presentation only. Leave the hardware classification and driver intact.
+    pub display_icon: Option<crate::DeviceIcon>,
+    pub display_location: DisplayLocation,
     pub hidden: bool,
     pub keep_connected: bool,
     pub query_mode: crate::energy::Interaction,
@@ -81,6 +94,15 @@ impl Preference {
     }
 }
 
+/// Coordinates in ten-thousandths of the available travel on the selected
+/// display, including the taskbar. Independent of resolution and scaling.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DockPosition {
+    pub monitor: String,
+    pub x: u16,
+    pub y: u16,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -93,6 +115,18 @@ pub struct Settings {
     pub full: bool,
     pub record: bool,
     pub dark: Option<bool>,
+    pub theme_dark: String,
+    pub theme_light: String,
+    pub card_layouts: String,
+    pub tray_mode: String,
+    pub tray_style: String,
+    pub tray_color: String,
+    pub dock_enabled: bool,
+    pub dock_size: String,
+    pub dock_position: Option<DockPosition>,
+    pub game_mode: String,
+    pub game_emergency: bool,
+    pub game_hide: bool,
     pub hover: bool,
     pub pinned: bool,
     pub hover_percent: bool,
@@ -123,6 +157,18 @@ impl Default for Settings {
             full: true,
             record: true,
             dark: None,
+            theme_dark: "onyx".into(),
+            theme_light: "snow".into(),
+            card_layouts: String::new(),
+            tray_mode: "single".into(),
+            tray_style: "classic".into(),
+            tray_color: "#22c55e".into(),
+            dock_enabled: false,
+            dock_size: "normal".into(),
+            dock_position: None,
+            game_mode: "off".into(),
+            game_emergency: true,
+            game_hide: true,
             hover: true,
             pinned: false,
             hover_percent: true,
@@ -145,6 +191,27 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    fn location(&self, d: &Device) -> DisplayLocation {
+        self.devices
+            .get(&d.key)
+            .map(|p| p.display_location)
+            .unwrap_or_default()
+    }
+
+    pub fn in_tray(&self, d: &Device) -> bool {
+        self.location(d) != DisplayLocation::Taskbar
+    }
+
+    // Explicitly placed devices keep their slot when they go offline.
+    // Only inherited devices follow the global switch and connection state.
+    pub fn on_taskbar(&self, d: &Device) -> bool {
+        match self.location(d) {
+            DisplayLocation::Default => self.dock_enabled && d.connected,
+            DisplayLocation::Tray => false,
+            DisplayLocation::Taskbar | DisplayLocation::Both => true,
+        }
+    }
+
     /// A device-specific mute affects notifications only. The meter still
     /// uses the user's global levels for a muted device.
     pub fn display_levels(&self, key: &str) -> [i32; 3] {
@@ -1284,14 +1351,17 @@ impl Monitor {
     }
 
     pub fn minimum(&self) -> Option<i32> {
-        self.lowest_reading().map(|(percent, _, _)| percent)
+        self.visible()
+            .filter(|d| d.live() || d.holding())
+            .map(|d| d.percent)
+            .min()
     }
 
     /// Select the lowest displayed reading. For equal percentages the more
     /// urgent per-device rule wins, regardless of display ordering.
-    fn lowest_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
+    fn lowest_tray_reading(&self) -> Option<(i32, [i32; 3], Severity)> {
         self.visible()
-            .filter(|d| d.live() || d.holding())
+            .filter(|d| self.settings.in_tray(d) && (d.live() || d.holding()))
             .map(|d| {
                 let levels = self.settings.display_levels(&d.key);
                 (
@@ -1304,14 +1374,14 @@ impl Monitor {
     }
 
     pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
-        self.lowest_reading()
+        self.lowest_tray_reading()
             .map_or((None, self.settings.levels), |(pct, levels, _)| {
                 (Some(pct), levels)
             })
     }
 
     pub fn tray_meter(&self) -> (Option<i32>, Severity) {
-        self.lowest_reading()
+        self.lowest_tray_reading()
             .map_or((None, Severity::Normal), |(pct, _, severity)| {
                 (Some(pct), severity)
             })
