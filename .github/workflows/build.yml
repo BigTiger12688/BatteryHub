@@ -87,9 +87,10 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          key: device-request-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: device-request-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           path: |
             target/debug/examples/device_request.exe
+            target/debug/examples/device_trial.exe
             target/debug/device-library
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name != 'pull_request'

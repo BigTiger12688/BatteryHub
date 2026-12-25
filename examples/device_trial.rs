@@ -281,8 +281,54 @@ fn approval(bytes: &[u8], feedback: &[u8]) -> String {
     h.update(Sha256::digest(feedback));
     format!("{:x}", h.finalize())
 }
+// Offline only. The workflow supplies a repository template and replay fixtures.
+// Return only canonical profile data and the two files needed for a draft PR.
+fn bot(issue: u32) -> Result<(), Box<dyn std::error::Error>> {
+    let input: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let profile = input["profile"].to_string();
+    let checked = command("trialProfile", json!({"json":profile}))?;
+    let exported = portable_profile(&json!({"profile":checked["profile"]}))?;
+    let raw = exported["json"].as_str().ok_or("Missing export")?;
+    let play = command(
+        "lab",
+        json!({"json":raw, "packets":input["packets"], "expected":input["expected"]}),
+    )?;
+    if play["isolated"] != true
+        || play["enabled"] != true
+        || play["profile"] != checked["profile"]
+        || input["expected"]
+            .as_array()
+            .is_none_or(|a| a.len() < 3 || !a.contains(&json!(-1)))
+    {
+        return Err("Trial replay failed".into());
+    }
+    let mut output = json!({"fingerprint":checked["fingerprint"],"json":raw});
+    if let Some(report) = input.get("report") {
+        let base = batteryhub::library_files::source(std::path::Path::new("device-library"))?;
+        let review = serde_json::from_value::<Report>(report.clone())
+            .map_err(|_| "Invalid report".to_string())
+            .and_then(|r| stage(issue, &checked, &r, &base));
+        match review {
+            Ok(bytes) => {
+                let mut doc: Value = serde_json::from_slice(&bytes)?;
+                output["rule"] = doc["rules"].as_array_mut().unwrap().pop().unwrap();
+                doc.as_object_mut().unwrap().remove("rules");
+                output["metadata"] = doc;
+            }
+            Err(reason) => output["reason"] = json!(reason),
+        }
+    }
+    println!("{output}");
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = env::args().skip(1).collect::<Vec<_>>();
+    if let [action, number] = args.as_slice()
+        && action == "bot"
+    {
+        return bot(number.parse::<std::num::NonZeroU32>()?.get());
+    }
     if !matches!(
         (args.first().map(String::as_str), args.len()),
         (Some("prepare"), 3) | (Some("stage"), 4) | (Some("include"), 5)

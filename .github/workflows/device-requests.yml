@@ -6,6 +6,8 @@ on:
     types: [edited, labeled, reopened]
   issue_comment:
     types: [created, edited, deleted]
+  pull_request:
+    types: [closed]
   workflow_dispatch:
     inputs:
       issue:
@@ -17,6 +19,41 @@ permissions:
   contents: read
 
 jobs:
+  finish:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'github-actions[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'device-review/issue-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const pr=context.payload.pull_request
+            const id=pr.head.ref.match(/^device-review\/issue-([1-9]\d*)$/)?.[1]
+            if (!id || !pr.body?.startsWith("<!-- batteryhub-evidence ")) return
+            const args={...context.repo,issue_number:Number(id)}
+            const api=github.rest.issues
+            const {data}=await api.get(args)
+            if (data.state!=="open" || data.pull_request || data.labels.some(l=>l.name==="trial:hold") ||
+                !["device-request","trial:managed","status:awaiting-merge"].every(key=>data.labels.some(l=>l.name===key))) return
+            const comments=await github.paginate(api.listComments,{...args,per_page:100})
+            const old=comments.find(c=>c.user.login==="github-actions[bot]" &&
+              c.body.startsWith("<!-- batteryhub-request-v1 -->") && c.body.includes("\n\nPR #"+pr.number+"\n"))
+            if(!old) return
+            const status=pr.merged?"status:awaiting-release":"status:needs-review"
+            const note=pr.merged?"已合并，等待设备库发布。 / Merged, pending library release.":
+              "草稿已关闭，等待维护者复核。 / Draft closed, awaiting maintainer review."
+            await api.updateComment({...context.repo,comment_id:old.id,body:"<!-- batteryhub-request-v1 -->\n\nPR #"+pr.number+" · "+note})
+            await api.addLabels({...args,labels:[status]})
+            for(const name of ["trial:managed","status:awaiting-merge","feedback-received"]) {
+              if(data.labels.some(l=>l.name===name)) await api.removeLabel({...args,name})
+            }
+
   intake:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
@@ -24,8 +61,9 @@ jobs:
        github.event.issue.state == 'open' && contains(github.event.issue.labels.*.name, 'device-request') &&
        ((github.event_name == 'issues' &&
          (github.event.action == 'reopened' || github.event.changes.body != null ||
-          contains(fromJSON('["device-request","prepare-patch","status:awaiting-hardware-test","status:awaiting-merge"]'), github.event.label.name))) ||
-        (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'status:awaiting-hardware-test') &&
+          contains(fromJSON('["device-request","approve-trial","prepare-patch","status:awaiting-hardware-test","status:awaiting-merge"]'), github.event.label.name))) ||
+        (github.event_name == 'issue_comment' &&
+         (contains(github.event.issue.labels.*.name, 'status:awaiting-hardware-test') || contains(github.event.issue.labels.*.name, 'trial:managed')) &&
          (contains(github.event.comment.body, '"trial"') || contains(github.event.issue.labels.*.name, 'feedback-received')))))
     concurrency:
       group: device-intake-${{ github.event.issue.number || inputs.issue || github.run_id }}-${{ github.event.label.name == 'prepare-patch' && 'patch' || 'review' }}
@@ -46,7 +84,7 @@ jobs:
             /scripts/device-request.mjs
             /scripts/library.mjs
       - name: Handle duplicate requests, missing details, manual progress and trial reports
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         id: plan
         with:
           result-encoding: string
@@ -60,7 +98,7 @@ jobs:
               if (!["admin","write","maintain"].includes(data.permission)) throw Error("Maintainer required")
               return "patch"
             }
-            const result = await mod.triage({github,context,light:true})
+            const result = await mod.triage({github,context,light:true,trials:true})
             return result?.native ? "native" : "done"
 
   review:
@@ -72,7 +110,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
+      pull-requests: write
       issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -82,19 +121,20 @@ jobs:
         id: classifier
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          key: device-request-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: device-request-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           path: |
             target/debug/examples/device_request.exe
+            target/debug/examples/device_trial.exe
             target/debug/device-library
       - name: Build the offline classifier against the Windows drivers
         if: steps.classifier.outputs.cache-hit != 'true'
-        run: cargo build --locked --example device_request
+        run: cargo build --locked --example device_request --example device_trial
       - name: Check request handling without posting
         if: steps.classifier.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
-        run: node --test scripts/device-request.test.mjs
+        run: node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
       - name: Review the request
         if: needs.intake.outputs.route != 'patch'
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
             const {pathToFileURL} = require("node:url")
@@ -104,10 +144,10 @@ jobs:
               if (result.status !== "needs-capture") throw Error("Unexpected classification")
               return
             }
-            await mod.triage({github,context})
+            await mod.triage({github,context,trials:true})
       - name: Prepare a candidate only when a maintainer labels the request
         if: needs.intake.outputs.route == 'patch'
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
             const {owner,repo}=context.repo
