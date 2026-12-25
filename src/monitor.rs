@@ -775,6 +775,37 @@ impl Monitor {
         let mut replayed = HashSet::new();
         let mut deferred = HashSet::new();
         input.retain_mut(|d| {
+            // Inventory workers can finish after the link was lost or forgotten.
+            // A recent scan completion is not proof of a recent measurement.
+            if feed == Feed::Standard
+                && d.live()
+                && let Some(new) = &d.reception
+                && !new.samples.is_empty()
+                && new.samples.iter().all(|s| s.at < now)
+            {
+                if self
+                    .retired_at
+                    .get(&d.key)
+                    .is_some_and(|cutoff| new.samples.iter().all(|s| s.at <= *cutoff))
+                {
+                    return false;
+                }
+                if let Some(old) = self.devices.iter().find(|o| o.key == d.key)
+                    && !old.live()
+                    && old.library_id == d.library_id
+                    && old.input_id == d.input_id
+                    && old.usb_id == d.usb_id
+                    && !crate::hid::distinct_identity(old, d)
+                    && !initial::confirms_low(d, self.initial_zeros.get(&d.key))
+                    && old
+                        .reception
+                        .iter()
+                        .chain(self.interrupted.get(&d.key))
+                        .any(|r| new.no_new_gauge(&r.samples))
+                {
+                    d.replayed = true;
+                }
+            }
             // Connection and diagnostics may change independently of the
             // sample. Do not learn, notify or lengthen grace from cached data.
             if d.reception

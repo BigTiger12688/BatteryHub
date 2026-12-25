@@ -820,3 +820,30 @@ fn same_batch_equal_clocks_cannot_hide_fresher_fields() {
         assert_eq!(normalize(batch)[0].percent, 33);
     }
 }
+
+#[test]
+fn delayed_inventory_cannot_reanimate_a_stale_or_forgotten_unit() {
+    for forget in [false, true] {
+        for offset in [-5, 0] {
+            let mut m = Monitor::default();
+            let key = KEYS[0];
+            m.accept(vec![row(key, 0, START, 72)], START);
+            for delay in [1, 4] {
+                let mut down = row(key, 0, START + delay, -1);
+                down.connected = false;
+                down.reception = None;
+                m.accept(vec![down], START + delay);
+            }
+            assert!(!m.devices[0].connected);
+            if forget {
+                assert!(m.forget(key));
+            }
+            let stale = row(key, 0, START + offset, if offset == 0 { 72 } else { 2 });
+            assert!(m.accept(vec![stale], START + 50).is_empty());
+            assert_eq!(m.minimum(), None);
+            assert_eq!(m.devices.is_empty(), forget);
+            m.accept(vec![row(key, 0, START + 51, 71)], START + 51);
+            assert_eq!(m.minimum(), Some(71));
+        }
+    }
+}
