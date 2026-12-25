@@ -1001,3 +1001,61 @@ fn independent_clocks_match_reference_for_all_delivery_permutations() {
     }
     assert_eq!(runs, 384);
 }
+
+#[test]
+fn unavailable_reports_have_no_active_telemetry_with_or_without_a_cache() {
+    for key in [KEYS[0], KEYS[2]] {
+        for prior in [false, true] {
+            for asleep in [false, true] {
+                for parts in [false, true] {
+                    let mut m = Monitor::default();
+                    let feed = Feed::of(key);
+                    if prior {
+                        m.receive(feed, vec![row(key, 0, START, 72)], START);
+                    }
+                    let mut d = row(key, 0, START + 1, 0);
+                    if parts {
+                        cells(&mut d, &[0, 100]);
+                        for c in &mut d.batteries {
+                            c.charging = true;
+                            c.muted = true;
+                            c.full_signal = true;
+                            c.low_signal = true;
+                            c.millivolts = 4300;
+                        }
+                    }
+                    d.connected = asleep;
+                    d.asleep = asleep;
+                    d.charging = true;
+                    d.low_signal = true;
+                    d.full = true;
+                    d.inferred_full = true;
+                    d.full_signal = true;
+                    d.millivolts = 4100;
+                    for offset in [1, 5, 200] {
+                        assert!(m.receive(feed, vec![d.clone()], START + offset).is_empty());
+                        let current = &m.devices[0];
+                        assert!(!current.live());
+                        assert!(
+                            !current.charging
+                                && !current.full
+                                && !current.inferred_full
+                                && !current.low_signal
+                                && !current.full_signal
+                        );
+                        assert_eq!(current.millivolts, 0);
+                        assert!(current.batteries.iter().all(|c| !c.reporting()
+                            && !c.charging
+                            && !c.muted
+                            && !c.full_signal
+                            && !c.low_signal
+                            && c.millivolts == 0));
+                        assert_eq!(m.last.get(key).and_then(|t| t.time), prior.then_some(START));
+                    }
+                    m.receive(feed, vec![row(key, 0, START + 201, 71)], START + 201);
+                    assert_eq!(m.minimum(), Some(71));
+                }
+            }
+        }
+    }
+}

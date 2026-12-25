@@ -319,6 +319,12 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
         if !(0..=100).contains(&d.percent) {
             d.percent = -1
         }
+        // Drivers can report residual cell bytes together with sleep or
+        // disconnect. Scrub before ranking and caching, even on a cold start
+        // or after the last cache entry has expired.
+        if d.asleep || !d.connected {
+            clear_telemetry(&mut d);
+        }
         if d.name.trim().is_empty() {
             d.name = d.kind.clone()
         }
@@ -468,8 +474,10 @@ fn disconnect(mut d: Device) -> Device {
 }
 
 fn clear_telemetry(d: &mut Device) {
-    if let Some(r) = &mut d.reception {
-        r.state = "disconnected".into()
+    if !d.connected
+        && let Some(r) = &mut d.reception
+    {
+        r.state = "disconnected".into();
     }
     d.millivolts = 0;
     d.full_signal = false;
