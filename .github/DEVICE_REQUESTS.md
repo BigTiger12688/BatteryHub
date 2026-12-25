@@ -2,6 +2,10 @@
 
 [提交申请 / Request support](https://github.com/BigTiger12688/BatteryHub/issues/new?template=device-request.yml) · [查找同款 / Existing requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) · [English](#english)
 
+## 先查已有申请
+
+[按型号或硬件编号查找](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request)。同型号、同连接方式、同硬件版本可以在原帖补充。更正设备信息请编辑原帖正文。其他型号共用同一编号时，请单独提交并注明区别。
+
 ## 首次申请
 
 1. 只接入需要测试的接收器，唤醒设备。右键托盘图标 → **申请设备支持**，选择设备。把「Wireless Receiver」一类的通用名称改成产品上的完整型号。写清接收器版本、硬件批次和固件版本（如果知道）。
@@ -26,6 +30,11 @@
 | `pid-add` | 有复用现有驱动的线索。等维护者核对后试读，不代表已经支持。 |
 | `needs-review` | 多种协议可能共用接口，或存在特殊限制。请提供产品与软件的公开链接。 |
 | `needs-capture` | 尚无匹配规则。按下方方法补充对照信息。 |
+| `needs-reference` | 缺少独立读数。可补充产品资料或指示灯含义，暂时不用抓包。 |
+| `awaiting-tester` | 暂无可试读的同款设备，等待其他持有人自愿协助。 |
+| `duplicate-review` | 找到同一账号的相同申请。请到较早的申请补充，或编辑本帖注明区别。由维护者核对后处理。 |
+| `awaiting-hardware-test` | 维护者已接手，按本帖说明核对试用配置。 |
+| `awaiting-merge` | 修复正在等待合并。实际可用版本请看发布说明。 |
 
 ### 如何提供可验证的证据
 
@@ -59,6 +68,8 @@
 
 ## English
 
+[Search by model or VID:PID](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request) before filing. Add to an existing request when the model, connection and hardware revision match. Edit the original description to correct it. A matching ID alone does not establish a duplicate. If testing is unavailable, another owner may volunteer.
+
 Right-click the tray icon, select **Request device support** and choose the device. Check the device type even if Windows reports a keyboard interface. Keep the HID release line to identify possible hardware variants. Check the exact model, receiver revision, firmware if known, and connection mode. Keep the VID:PID and HID lines. If these are missing, give the device type and describe detection. Include a reference reading, its source, the BatteryHub result and whether you can help test. No capture driver is needed to file a request.
 
 The bot compares public metadata with the Windows drivers. It cannot access your computer. An ID or layout match is a lead, not a hardware test. Edit the original issue to rerun the check. Related IDs can cover different hardware.
@@ -86,6 +97,12 @@ Compare any proposed fix against real readings, charging changes and reconnects 
 5. Copy before closing. Trials are temporary. Skip saving if you are only testing. To use the profile early, choose **Save only**, then test and enable it in **Custom devices**. Even a paused personal profile reserves the device. Once a published rule covers the same receiver and hardware revision, use **Copy profile** to back it up and remove that personal profile to switch to the official rule.
 
 ## 维护者 · Maintainers
+
+- 初审只更新机器人原有的一条评论。相同账号、标题、正文和明确硬件信息完全一致的较早开放申请会触发 `status:duplicate-review`。核对后使用 GitHub 的重复关闭功能指向原帖。单凭硬件编号不会关闭申请。
+- 发试用配置时在仓库所有者的回复里保留标准文件名 `BatteryHub-申请编号-16位指纹.json`，再加 `status:awaiting-hardware-test`。待合并时移除该标签并加 `status:awaiting-merge`。这两个阶段优先于自动分类。改回初审前先移除人工进度标签。
+- [待复核的试读反馈](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aopen%20label%3Afeedback-received) 包括失败、不一致和待确认结果。机器人只核对回复格式、申请编号、设备编号、配置指纹前缀和可用的硬件版本。该标签只用于提醒。核对完整指纹和原始参考读数后，再按下方流程审核。未带报告的文字回复仍需人工查看。
+- 在 Actions → Device support requests 手动运行时，留空只执行离线测试。填入申请编号将重新读取当前正文、标签和反馈，更新开放申请。不会自动合并、关闭或发布。
+- Keep the standard trial filename in the repository owner's reply. Apply `status:awaiting-hardware-test` for a trial or `status:awaiting-merge` for pending code. Review `feedback-received` manually, including failures and mismatches. A report is only a lead. A manual run with an issue number refreshes one open request. Leave it blank for offline tests.
 
 - 本地初审 / Offline review (Windows, repository root)
 

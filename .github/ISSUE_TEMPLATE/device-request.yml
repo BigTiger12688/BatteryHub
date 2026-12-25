@@ -6,28 +6,25 @@ body:
   - type: markdown
     attributes:
       value: |
-        [Check existing requests / 查看已有申请](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request)
+        **先[搜索型号或 VID:PID](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request)。** 同型号、同连接方式、同硬件版本请在原帖补充。已提交过的申请可以直接编辑，不用重发。
+        **[Search existing requests](https://github.com/BigTiger12688/BatteryHub/issues?q=is%3Aissue%20label%3Adevice-request)** by model or VID:PID first. Add to the original thread if the model, connection and hardware revision match. Edit a submitted form to correct it.
 
-        **One model per issue.** In BatteryHub, right-click the tray icon and choose **Request device support** to fill this form. You can also enter the model and connection here. Replace generic receiver names with the model on the device.
+        一次填写一个型号。可从托盘「申请设备支持」自动填写前三项。无需先安装抓包工具。请勿公开姓名、地址、序列号、密钥、原始抓包或完整日志。
+        One model per issue. The tray menu can fill the first three fields. No capture needed. Keep personal details, addresses, serial numbers, keys, raw captures and full logs private.
 
-        **每次申请一个型号。** 右键点击 BatteryHub 托盘图标，选择「申请设备支持」可自动填写。也可直接在这里填写型号与连接方式。如果只显示通用接收器名称，请改为设备上的实际型号。
-
-        [How to help verify a device / 如何协助实测](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md)
-        A bot checks the device info and suggests next steps. 机器人会核对设备信息并提示下一步。
-
-        This issue is public. Remove personal names, serial numbers, addresses and keys. Do not attach raw captures or full logs.
-        提交后公开可见。请移除个人姓名、序列号、地址及密钥，不要上传原始抓包或完整日志。
+        [试读及反馈指南 / Trial and feedback guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md)
   - type: input
     id: model
     attributes:
       label: "Brand and exact model / 品牌和完整型号"
-      description: "Include the hardware or firmware revision if known. 知道硬件或固件版本时可以一并填写。"
+      description: "Use the printed model, not a generic receiver name. 请填写机身上的型号，如有不同版本请注明。"
     validations:
       required: true
   - type: input
     id: connection
     attributes:
       label: "Connection / 连接方式"
+      description: "Use the connection being reported. 同一设备请按当前连接方式申请，接收器和数据线请分清。"
       placeholder: "Bluetooth / 2.4 GHz receiver / USB / Other"
     validations:
       required: true
@@ -49,6 +46,7 @@ body:
     id: reference
     attributes:
       label: "Where can you see the battery level? / 在哪里能看到电量？"
+      description: "Select sources for this connection only. Choose No reading found alone if none. 仅选当前连接方式下能看到电量的来源。没有读数时请单选「暂未找到」。"
       multiple: true
       options:
         - "Windows"
@@ -63,13 +61,13 @@ body:
     attributes:
       label: "Readings and symptoms / 对照读数与实际表现"
       description: |
-        Which parts have batteries? What does BatteryHub show? Include the reference app name and a reading if available. If no reading is available, describe what you tried. A public product or software link helps.
-        哪些部件有电池？BatteryHub 显示什么？请提供可对照的软件名和实际读数。没有参考读数时写明尝试过的方法，可附产品或厂商软件公开链接。
+        已自动填写的接口信息无需重复粘贴。可补充缺哪个部件、读数差异、软件名称或官方链接。暂时无法对照可留空。
+        Skip repeated interface data. Add the affected component, reference app or public link if known. Leave blank if unavailable.
       placeholder: |
-        The receiver reports the keyboard at 3/4 bars and the mouse as Low. BatteryHub only shows the keyboard.
-        接收器显示键盘还有 3/4 格，鼠标为低电量。BatteryHub 只显示键盘。
+        例：鼠标已唤醒，厂商软件显示 72%，未充电。BatteryHub 只显示键盘。
+        Example: Mouse awake, vendor app 72%, unplugged. BatteryHub only shows the keyboard.
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: testing
     attributes:

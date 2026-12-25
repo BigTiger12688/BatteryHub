@@ -219,7 +219,9 @@ export function writeCandidate(body) {
 export function response(result, related=[]) {
   const {key,status,drivers}=result
   const label=key && "device:"+key.replace(":","-").toLowerCase()
-  const labels=["device-request","status:"+status,label].filter(Boolean)
+  const next = status!=="needs-capture" ? status :
+    result.limited ? "awaiting-tester" : result.noReading ? "needs-reference" : status
+  const labels=["device-request","status:"+next,label].filter(Boolean)
   const {noReading,limited,unavailable,vendor}=result
   let guidance=advice[status]
   if (result.typeConflict) guidance=[
@@ -246,52 +248,152 @@ export function response(result, related=[]) {
       "Model recorded. Observations about each part, its units and the source of the reading are welcome. Another owner can test a candidate."
     ]
     else if (vendor) guidance=[
-      "请在同一连接方式下打开厂商电量页，在「自定义设备」授权 AI 观察对应接口。每轮只变一个部件或状态，保留一轮新读数复核。只回复单位、变化和脱敏后的结果。",
-      "Open the vendor battery page in the same connection mode. In Custom devices, authorize AI observation of that interface. Vary one part or state per round and reserve a new reading for verification. Reply only with units, changes and sanitized results."
+      "请先在相同连接方式下对照厂商软件和 BatteryHub。请回复软件名、两个读数和充电状态。保留一次新读数复核。无需先安装抓包驱动。",
+      "Compare the same connection in the vendor app and BatteryHub. Share the app name, both readings and charging state, and reserve a new reading for verification. No capture driver needed."
     ]
   }
-  if (unavailable && status!=="needs-info") guidance=[
-    ...(["shared-id","layout-mismatch","model-review","id-only"].includes(status) ? guidance : []),
+  if (limited && !unavailable && ["auto-detect","vendor","pid-add"].includes(status)) guidance=[
+    "如方便，只需补充电量来源和实际显示内容，无需试读或开启实验性探测。",
+    "Observations are enough. Share the source and displayed value if available. No trial or experimental detection needed."
+  ]
+  if (unavailable) guidance=[
+    ...(["shared-id","layout-mismatch","model-review","id-only","needs-info"].includes(status) ? guidance : []),
     "已记录申请，等待同款设备持有人协助核实。暂时无需试读。",
     "Request recorded. Another owner can help verify this model. No testing is requested from you."
+  ]
+  if (status==="duplicate-review") guidance=[
+    "同一账号已经提交过相同的申请 #"+result.duplicate+"。请在原帖补充进展。如果是另一台设备，请修改本帖注明区别，维护者会核对。",
+    "This appears to repeat #"+result.duplicate+". Add updates there, or edit this request to explain what differs. A maintainer will review it."
+  ]
+  if (status==="awaiting-hardware-test") guidance=[
+    "已进入实机验证阶段。请以维护者在本帖的说明为准。暂时无法协助的申请人无需操作。",
+    "Awaiting hardware feedback. Follow the maintainer’s instructions in this thread. Participation is optional."
+  ]
+  if (status==="awaiting-merge") guidance=[
+    "修复已提交，等待合并。合并后还需确认所用版本是否包含修复。",
+    "A fix is awaiting merge. Check the version you use for availability."
   ]
   const heading=[key,...drivers].filter(Boolean).join(" · ")
   const links=related.filter(Number.isSafeInteger).slice(0,8).map(n=>"#"+n).join(", ")
   return {labels,body:[marker,"**BatteryHub · 设备申请初审 / Device request review** "+heading,
-    ...guidance, links && "同编号申请，型号可能不同 / Same ID, possibly different models: "+links,
+    ...guidance,
+    result.trialComment && "[查看维护者的试读说明 / Maintainer’s trial instructions](#issuecomment-"+result.trialComment+")",
+    links && "同编号申请，型号可能不同 / Same ID, possibly different models: "+links,
     "请勿上传完整抓包、日志、序列号或密钥。 / Keep raw captures, full logs, serial numbers and keys private.",
     !limited && !noReading && ["pid-add","needs-capture","auto-detect","vendor"].includes(status) && "收到维护者提供的 JSON 后，在「申请设备支持 → 试用候选配置」中试读并在此回复。 / When you receive a JSON profile, use Request device support → Try a proposed profile and reply here with the test report.",
     "[说明 / Guide](https://github.com/BigTiger12688/BatteryHub/blob/main/.github/DEVICE_REQUESTS.md) · 修改原申请可重新分析 / Edit the issue to recheck."
   ].filter(Boolean).join("\n\n")}
 }
 
-export async function triage({github,context}) {
+const managed = new Set([...Object.keys(advice), "listed", "duplicate-review", "awaiting-tester", "needs-reference"])
+const feedbackLabel = "feedback-received"
+const lifecycle = ["awaiting-merge", "awaiting-hardware-test"]
+const has = (issue, name) => issue.labels.some(l => l.name === name)
+const hardwareLabel = key => "device:" + key.replace(":", "-").toLowerCase()
+
+// Only link to older open requests. Sharing a VID:PID alone is never a duplicate.
+export function duplicateOf(issue, previous) {
+  const data=parse(issue.body || "")
+  const clean = text => text?.replaceAll("\r","").trim()
+  if (!issue.user?.id || !data.key || !data.model || data.bluetooth || data.incomplete ||
+      data.ambiguous || !data.layouts.length || data.release === undefined) return
+  return previous.filter(p => Number.isSafeInteger(p.number) && p.number < issue.number && !p.pull_request &&
+    p.state === "open" && p.user?.id === issue.user.id && clean(p.title) === clean(issue.title) &&
+    clean(p.body) === clean(issue.body)).sort((a,b) => a.number-b.number)[0]?.number
+}
+
+// A matching filename in the owner's reply identifies the trial to follow up.
+// A receipt is a review flag only. It does not verify accuracy or enable a rule.
+export function trialFeedback(issue, comments, owner) {
+  const data = parse(issue.body || "")
+  if (!data.key || data.release === undefined || data.ambiguous || data.bluetooth ||
+      !has(issue,hardwareLabel(data.key))) return false
+  const pattern = new RegExp("BatteryHub-"+issue.number+"-([a-f0-9]{16})\\.json\\b","i")
+  const trial = comments.filter(c => c.user?.login === owner && pattern.test(c.body)).at(-1)
+  if (!trial) return false
+  const prefix = trial.body.match(pattern)[1].toLowerCase()
+  return comments.some(c => {
+    if (!c.user || c.user.type !== "User" || c.user.login === owner || c.id <= trial.id) return false
+    const block = c.body?.match(/^```json[ \t]*\r?\n([\s\S]+?)\r?\n```[ \t]*\r?$/im)
+    if (!block) return false
+    let r
+    try { r=JSON.parse(block[1]) } catch { return false }
+    if (r?.trial !== 1 || r.issue !== issue.number || r.device !== data.key ||
+        typeof r.fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(r.fingerprint) ||
+        !r.fingerprint.startsWith(prefix) || !Array.isArray(r.samples) ||
+        !r.samples.length || r.samples.length > 32) return false
+    return r.samples.every(s => s?.verdict === "failed" ? typeof s.failure === "string" && !!s.failure :
+      ["match","mismatch","unknown"].includes(s?.verdict) && s.release === data.release &&
+      Array.isArray(s.cells) && s.cells.length > 0 && s.cells.length <= 8 &&
+      s.cells.every(cell => typeof cell?.online === "boolean" && typeof cell.charging === "boolean"))
+  })
+}
+
+export async function triage({github,context,light=false}) {
   const {owner,repo}=context.repo
-  const issue_number=context.issue.number
+  const issue_number=context.eventName==="workflow_dispatch" ? Number(context.payload.inputs.issue) : context.issue.number
+  if (!Number.isSafeInteger(issue_number) || issue_number<1) throw Error("Invalid issue number")
   const args={owner,repo,issue_number}
   const api=github.rest.issues
   const {data:issue}=await api.get(args)
-  if (!issue.labels.some(l=>l.name==="device-request") || issue.pull_request || issue.state!=="open") return
-  const result=classify(issue.body||"")
-  const {labels}=response(result)
-  for (const name of labels) {
-    if (issue.labels.some(l=>l.name===name)) continue
-    try {await api.createLabel({owner,repo,name,color:"515151"})}
-    catch(e) {if(e.status!==422) throw e}
+  if (!has(issue,"device-request") || issue.pull_request || issue.state!=="open" || has(issue,"duplicate")) return
+  const source=issue.body||""
+  const data=parse(source)
+  const key=data.bluetooth ? "" : data.key
+  const stage=lifecycle.find(x=>has(issue,"status:"+x))
+  const feedback=context.eventName==="issue_comment"
+  if (feedback && stage!=="awaiting-hardware-test") return
+  let result, links=[]
+  if (stage) {
+    // A maintainer has taken over. Never restore experimental or capture advice.
+    result={key,status:stage,drivers:[],...preferences(source)}
+  } else {
+    if (key && issue.user?.id) {
+      const previous=(await api.listForRepo({owner,repo,creator:issue.user.login,labels:"device-request",
+        state:"open",per_page:50})).data
+      const duplicate=duplicateOf(issue,previous)
+      if (duplicate) result={key,status:"duplicate-review",drivers:[],duplicate}
+    }
+    if (!result && light && key && data.layouts.length && !data.ambiguous) return {native:true}
+    result ??= classify(source)
+    if (key && !result.duplicate) {
+      links=(await api.listForRepo({owner,repo,labels:hardwareLabel(key),state:"all",per_page:25})).data
+        .filter(item=>!item.pull_request && item.number!==issue_number && item.state_reason!=="duplicate")
+        .map(item=>item.number)
+    }
   }
-  await api.addLabels({...args,labels})
+  const comments=await github.paginate(api.listComments,{...args,per_page:100})
+  if (stage==="awaiting-hardware-test" && key && has(issue,hardwareLabel(key))) {
+    const offered=comments.filter(c=>c.user?.login===owner &&
+      new RegExp("BatteryHub-"+issue_number+"-[a-f0-9]{16}\\.json\\b","i").test(c.body)).at(-1)
+    if (Number.isSafeInteger(offered?.id)) result.trialComment=offered.id
+  }
+  const {labels,body}=response(result,links)
+  const old=comments.find(c=>c.user?.login==="github-actions[bot]" && c.body?.startsWith(marker))
+  if (stage==="awaiting-hardware-test" && trialFeedback(issue,comments,owner)) labels.push(feedbackLabel)
+  // Recheck before writing. A user may have edited the form or closed the
+  // request while the classifier ran. A later event handles the new state.
+  const {data:current}=await api.get(args)
+  if (current.state!=="open" || current.body!==issue.body || current.title!==issue.title ||
+      lifecycle.some(x=>has(current,"status:"+x)!==has(issue,"status:"+x)) ||
+      !has(current,"device-request") || has(current,"duplicate")) return
+  const missing=labels.filter(name=>!has(issue,name))
+  if (missing.length) {
+    for (const name of missing) {
+      try { await api.createLabel({owner,repo,name,color:name===feedbackLabel?"D4C5F9":"515151"}) }
+      catch(e) { if(e.status!==422) throw e }
+    }
+    await api.addLabels({...args,labels:missing})
+  }
   for (const {name} of issue.labels) {
-    if ((name==="status:listed" || /^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) || Object.hasOwn(advice,name.replace(/^status:/,"")) && name.startsWith("status:")) && !labels.includes(name)) {
+    if ((name===feedbackLabel || /^device:[a-f0-9]{4}-[a-f0-9]{4}$/i.test(name) ||
+        name.startsWith("status:") && managed.has(name.slice(7))) && !labels.includes(name)) {
       await api.removeLabel({...args,name})
     }
   }
-  const related=result.key ? (await api.listForRepo({owner,repo,labels:labels.at(-1),state:"all",per_page:12})).data
-    .filter(item=>!item.pull_request && item.number!==issue_number).map(item=>item.number) : []
-  const {body}=response(result,related)
-  const comments=await github.paginate(api.listComments,{...args,per_page:100})
-  const old=comments.find(c=>c.user?.login==="github-actions[bot]" && c.body?.startsWith(marker))
-  if (!old) await api.createComment({...args,body})
-  else if (old.body!==body) await api.updateComment({owner,repo,comment_id:old.id,body})
+  if (feedback) return result
+  if (!old && !stage) await api.createComment({...args,body})
+  else if (old && old.body!==body) await api.updateComment({owner,repo,comment_id:old.id,body})
   if (result.key && ["[Device]","Device support request"].includes(issue.title.trim())) {
     await api.update({...args,title:"[Device] "+result.key})
   }

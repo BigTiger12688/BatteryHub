@@ -60,6 +60,7 @@ test('trusted release and Store steps produce receipts, not uploads or shell ech
   assert.deepEqual(receipts('sync-updates.yml',log.join('\n')),[[range.today,'github',tag,'portable'],[range.today,'r2',tag,'installer']])
   const store=line('Verified store/1.2.3/'+base+'-Setup.exe').replace('synchronize','build')
   assert.equal(receipts('docs.yml',store).length,1)
+  assert.equal(receipts('docs.yml',line('Verified cached installer for 1.2.3').replace('synchronize','build')).length,0)
   assert.equal(receipts('docs.yml',store.replace('Verified','echo Verified')).length,0)
 })
 test('daily and version totals, exclusions and CSV agree after repeat sync and rollover',()=>{

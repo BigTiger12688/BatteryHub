@@ -23,16 +23,19 @@ concurrency:
 
 jobs:
   build:
+    timeout-minutes: 15
     outputs:
       changed: ${{ steps.changes.outputs.urls }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/docs/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: scripts/docs
       - run: node scripts/docs/build.mjs
@@ -43,6 +46,11 @@ jobs:
         id: changes
         continue-on-error: true
         run: node scripts/docs/indexnow.mjs changes
+      - name: Reuse pinned installers, rechecking every digest before deployment
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/docs-installers
+          key: docs-installers-v1-${{ hashFiles('scripts/docs/store-packages.json') }}
       - name: Verify and mirror versioned EXE packages for Microsoft Store
         run: node scripts/docs/store-packages.mjs
       - uses: actions/upload-pages-artifact@v4
@@ -50,6 +58,7 @@ jobs:
           path: target/docs-site
 
   deploy:
+    timeout-minutes: 15
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -63,14 +72,17 @@ jobs:
         id: deployment
 
   notify:
+    timeout-minutes: 6
     needs: [build, deploy]
     if: github.repository == 'BigTiger12688/BatteryHub' && needs.build.outputs.changed != '' && needs.build.outputs.changed != '[]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/docs/indexnow.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
       - name: Notify IndexNow about changed public pages
