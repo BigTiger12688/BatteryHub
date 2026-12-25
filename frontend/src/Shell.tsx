@@ -2,7 +2,7 @@ import { motion, MotionConfig } from "motion/react"
 import { ContextMenu } from "./ContextMenu"
 import { Feedback } from "./Feedback"
 import "./styles.css"
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { shareSnapshot } from "./snapshot"
 import { Button, Toast, Tooltip } from "@heroui/react"
 import {
@@ -31,17 +31,24 @@ import { listen } from "@tauri-apps/api/event"
 import { type Settings, type Snapshot, call, action } from "./model"
 import { t, prepare, localizeMessage } from "./i18n"
 import { Overview } from "./Devices"
+import { CapturePage as CaptureView } from "./DeviceCapture"
+import { DeviceLibrary as LibraryView } from "./Library"
+import { Details } from "./Details"
+import { History as HistoryView } from "./History"
+import { DeviceRequest } from "./DeviceRequest"
+import { Onboarding as OnboardingView } from "./Onboarding"
+import { Help as HelpView, Author as AuthorView } from "./Help"
+import { SettingsPage } from "./Settings"
+import { Analysis } from "./Analysis"
 
-const CapturePage = lazy(() => import("./DeviceCapture").then(m => ({ default: memo(m.CapturePage) })))
-const DeviceLibrary = lazy(() => import("./Library").then(m => ({ default: memo(m.DeviceLibrary) })))
-const Details = lazy(() => import("./Details").then(m => ({ default: m.Details })))
-const History = lazy(() => import("./History").then(m => ({ default: memo(m.History) })))
-const DeviceRequest = lazy(() => import("./DeviceRequest").then(m => ({ default: m.DeviceRequest })))
-const Onboarding = lazy(() => import("./Onboarding").then(m => ({ default: memo(m.Onboarding) })))
-const Help = lazy(() => import("./Help").then(m => ({ default: memo(m.Help) })))
-const Author = lazy(() => import("./Help").then(m => ({ default: memo(m.Author) })))
-const SettingsPage = lazy(() => import("./Settings").then(m => ({ default: m.SettingsPage })))
-const Analysis = lazy(() => import("./Analysis").then(m => ({ default: m.Analysis })))
+// Keep the animated page mounted when opening editors and dialogs. Suspending
+// this subtree mid-transition can leave Motion at its initial opacity.
+const CapturePage = memo(CaptureView)
+const DeviceLibrary = memo(LibraryView)
+const History = memo(HistoryView)
+const Onboarding = memo(OnboardingView)
+const Help = memo(HelpView)
+const Author = memo(AuthorView)
 
 const win = isTauri() ? getCurrentWindow() : undefined
 const save = (patch: Partial<Settings>) => call("settings", { patch })
@@ -369,67 +376,59 @@ function App() {
             )}
           </header>
           {snap.error && <Feedback message={localizeMessage(snap.error)} />}
-          <Suspense fallback={null}>
-            {usb && (
-              <div className="usb-host" hidden={page !== "capture"}>
-                <CapturePage preference={usb} demo={snap.demo} onLocked={lockUsb}
-                  active={page === "capture"} retain={retainCapture} />
-              </div>
+          {usb && (
+            <div className="usb-host" hidden={page !== "capture"}>
+              <CapturePage preference={usb} demo={snap.demo} onLocked={lockUsb}
+                active={page === "capture"} retain={retainCapture} />
+            </div>
+          )}
+          <motion.div
+            key={page + snap.locale}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+          >
+            {page === "overview" && <Overview devices={snap.devices} polling={snap.polling} settings={snap.settings} inspect={setInspect} />}
+            {page === "profiles" && (
+              <>
+                <Onboarding demo={snap.demo} help={help} request={setRequest} />
+                <p role="note" className="mt-4 flex items-start gap-2 text-[13px] leading-6 text-muted">
+                  <Lightbulb size={16} className="mt-1 shrink-0" aria-hidden />
+                  <span className="min-w-0 wrap-anywhere">
+                    {t("自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成")}
+                  </span>
+                </p>
+              </>
             )}
-          </Suspense>
-          <Suspense fallback={<span role="status" className="text-muted">{t("正在读取设备…")}</span>}>
-            <motion.div
-              key={page + snap.locale}
-              initial={{ opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16 }}
-            >
-              {page === "overview" && <Overview devices={snap.devices} polling={snap.polling} settings={snap.settings} inspect={setInspect} />}
-              {page === "profiles" && (
-                <>
-                  <Onboarding demo={snap.demo} help={help} request={setRequest} />
-                  <p role="note" className="mt-4 flex items-start gap-2 text-[13px] leading-6 text-muted">
-                    <Lightbulb size={16} className="mt-1 shrink-0" aria-hidden />
-                    <span className="min-w-0 wrap-anywhere">
-                      {t("自定义设备较为复杂，需要抓取设备通讯数据，建议优先使用AI协助您完成")}
-                    </span>
-                  </p>
-                </>
-              )}
-              {page === "library" && <DeviceLibrary devices={snap.devices} demo={snap.demo} />}
-              {page === "help" && <Help route={route} />}
-              {page === "author" && <Author />}
-              {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
-              {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} />}
-            </motion.div>
-          </Suspense>
+            {page === "library" && <DeviceLibrary devices={snap.devices} demo={snap.demo} />}
+            {page === "help" && <Help route={route} />}
+            {page === "author" && <Author />}
+            {page === "history" && <History devices={snap.devices} selected={selected} select={select} />}
+            {page === "settings" && startupReady && <SettingsPage snap={snap} save={save} library={library} />}
+          </motion.div>
         </div>
       </main>
-      <Suspense fallback={null}>
-        {studied && !chosen && request === undefined && (
-          <Analysis key={studied.key} d={studied} close={() => analyze("")} record={snap.settings.record}
-            subtitle={studied.via + " · " + t(studied.live ? "已连接" : studied.asleep ? "休眠" : "未连接")} />
-        )}
-      </Suspense>
+      {studied && !chosen && request === undefined && (
+        <Analysis key={studied.key} d={studied} close={() => analyze("")} record={snap.settings.record}
+          subtitle={studied.via + " · " + t(studied.live ? "已连接" : studied.asleep ? "休眠" : "未连接")} />
+      )}
       <ContextMenu analyze={analyze} snap={snap} refresh={refresh} busy={busy} route={route} inspect={setInspect}
         history={history} notify={tell} />
-      <Suspense fallback={null}>
-        {request !== undefined && <DeviceRequest version={snap.version} preferred={request} close={() => setRequest(undefined)} />}
-        {chosen && request === undefined && (
-          <Details
-            key={chosen.key}
-            snap={snap}
-            d={chosen}
-            captureBusy={!!lockedUsb && !lockedUsb.startsWith(chosen.captureProduct + "-")}
-            capture={()=>{route("capture");pickUsb({product:chosen.captureProduct})}}
-            close={() => setInspect("")}
-            history={() => {
-              select(chosen.key)
-              route("history")
-            }}
-          />
-        )}
-      </Suspense>
+      {request !== undefined && <DeviceRequest version={snap.version} preferred={request} close={() => setRequest(undefined)} />}
+      {chosen && request === undefined && (
+        <Details
+          key={chosen.key}
+          snap={snap}
+          d={chosen}
+          captureBusy={!!lockedUsb && !lockedUsb.startsWith(chosen.captureProduct + "-")}
+          capture={()=>{route("capture");pickUsb({product:chosen.captureProduct})}}
+          close={() => setInspect("")}
+          history={() => {
+            select(chosen.key)
+            route("history")
+          }}
+        />
+      )}
       {notice && <Feedback message={localizeMessage(notice)} />}
     </div>
   )

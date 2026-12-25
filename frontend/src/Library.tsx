@@ -1,5 +1,6 @@
+import { Profiles } from "./Profiles"
 import { RuleChoice } from "./RuleChoice"
-import { lazy, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { Button, Card, Input, Spinner } from "@heroui/react"
 import {
   ArrowLeft,
@@ -21,7 +22,6 @@ import { ExportProfile } from "./ExportProfile"
 import { copy } from "./clipboard"
 import type { Profile } from "./multiProfile"
 
-const Profiles = lazy(() => import("./Profiles").then(m => ({ default: m.Profiles })))
 
 type Row = { id: string; enabled: boolean; profile: Profile }
 const profiles = <T,>(action: string, data: unknown = {}) => call<T>("profiles", { action, data })

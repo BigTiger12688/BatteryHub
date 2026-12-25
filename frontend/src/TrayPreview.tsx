@@ -3,7 +3,7 @@ import { MotionConfig } from "motion/react"
 import { listen } from "@tauri-apps/api/event"
 import { Hover } from "./Devices"
 import { prepare } from "./i18n"
-import { call, type Snapshot } from "./model"
+import { action, call, type Snapshot } from "./model"
 import { shareSnapshot } from "./snapshot"
 import "./styles.css"
 
@@ -33,11 +33,18 @@ export function TrayPreview() {
         loading = false
       }
     }
+    function shortcut(event: KeyboardEvent) {
+      if (event.key !== "F5") return
+      event.preventDefault()
+      void action("refresh")
+    }
+    window.addEventListener("keydown", shortcut)
     const subscription = listen("changed", update)
     document.addEventListener("visibilitychange", update)
     void subscription.then(update)
     return () => {
       closed = true
+      window.removeEventListener("keydown", shortcut)
       document.removeEventListener("visibilitychange", update)
       void subscription.then(stop => stop())
     }

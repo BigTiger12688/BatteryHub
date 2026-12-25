@@ -80,6 +80,35 @@ function installMock() {
 }
 
 const browser = await chromium.launch()
+// Use a fresh document for each entry. Once Profiles had loaded, reopening
+// either editor used to hide the first-open regression.
+async function checkEditorEntry(page, target) {
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.goto("http://127.0.0.1/index.html")
+  await page.locator(".tile-inner").first().waitFor()
+  await page.evaluate(() => { window.fakeCapture=true; window.fire("changed") })
+  await page.waitForFunction(() => window.snapshots.length >= 2)
+  const library = target === "library"
+  const byName = name => page.getByRole("button", { name, exact:true })
+  await byName(library ? "设备库" : "自定义设备").first().click()
+  const visiblePage = () => page.waitForFunction(() => {
+    const body = document.querySelector(".content > div:not(.usb-host)")
+    return body && body.offsetHeight > 0 && getComputedStyle(body).opacity === "1"
+  })
+  await visiblePage()
+  await byName(library ? "导入配置" : "高级管理").first().click()
+  if (library) {
+    await page.getByRole("dialog").waitFor()
+    await page.keyboard.press("Escape")
+    await page.getByRole("dialog").waitFor({state:"detached"})
+    await page.locator(".bh-panel").first().waitFor()
+  } else {
+    await byName("返回自动识别").waitFor()
+  }
+  // Playwright considers a transparent element visible if it has a layout box.
+  await visiblePage()
+}
+
 async function measure(folder, alert, check, previewScale=0) {
   const page = await browser.newPage(previewScale
     ? {viewport:{width:344,height:422},deviceScaleFactor:previewScale}
@@ -120,6 +149,8 @@ async function measure(folder, alert, check, previewScale=0) {
     await page.getByRole("button",{name:"打开主界面",exact:true}).click()
     await page.getByRole("button",{name:"刷新",exact:true}).click()
     assert.deepEqual(await page.evaluate(()=>window.actions.map(a=>a.name)),["inspect","pin","settings","open","refresh"])
+    await page.keyboard.press("F5")
+    assert.deepEqual(await page.evaluate(()=>window.actions.slice(5).map(a=>a.name)),["refresh"])
     assert.deepEqual(errors,[])
     await page.close()
     return
@@ -154,7 +185,7 @@ async function measure(folder, alert, check, previewScale=0) {
     result.burst=await track()-count
     if(check) {
       assert(result.burst>0 && result.burst<=4)
-      assert(![...loaded.keys()].some(key=>/\/(History|Analysis|Settings|Library|Details|DeviceCapture)-/.test(key)))
+      const initialScripts = bytes(".js")
       await page.locator('nav [aria-current="page"] .active').waitFor()
       const tile=page.locator('[data-device-key="k0"]')
       assert.match(await tile.innerText(), /上次电量/)
@@ -221,6 +252,9 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.locator(".usb-packet").first().waitFor()
       assert.equal(await draft.inputValue(),"01 00 03")
       assert.equal(await page.locator(".usb-packet").count(),32)
+      await checkEditorEntry(page,"profiles")
+      await checkEditorEntry(page,"library")
+      assert.equal(bytes(".js"),initialScripts,"Navigation and editors must not wait for additional JS chunks")
     }
   }
   assert.deepEqual(errors,[])
@@ -234,7 +268,7 @@ try {
     const prior=process.argv[2] && await measure(resolve(process.argv[2]),alert,false)
     const now=await measure(outDir,alert,true)
     if(prior) {
-      assert(now.js < prior.js)
+      if (alert) assert(now.js < prior.js)
       if (!alert) assert(now.burst < prior.burst)
     }
   }

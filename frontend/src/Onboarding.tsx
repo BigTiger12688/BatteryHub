@@ -1,9 +1,10 @@
+import { Profiles } from "./Profiles"
 import { pollVisible } from "./visibility"
 import { ProfileEditor, RuleIcon } from "./ProfileEditor"
 import { ExportProfile } from "./ExportProfile"
 import { ConfirmAction, Feedback } from "./Feedback"
 import { copy } from "./clipboard"
-import { lazy, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button, Card, Input, TextArea, Tooltip } from "@heroui/react"
 import { listen } from "@tauri-apps/api/event"
 import {
@@ -32,7 +33,6 @@ import { buildTitle, say, kindHint } from "./PartsPicker"
 import { UsbSetup, UsbAccess, type UsbCapability } from "./UsbCapture"
 import { CapturePanel, sharesQuery, queryDisclosure, type LiveReports } from "./CapturePanel"
 
-const Profiles = lazy(() => import("./Profiles").then(m => ({ default: m.Profiles })))
 
 type Device = { name: string; vid: number; pid: number; ambiguous?: boolean }
 type Row = { id: string; enabled: boolean; profile: Profile }

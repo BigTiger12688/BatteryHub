@@ -1,5 +1,6 @@
+import { Analysis } from "./Analysis"
 import { ConfirmAction } from "./Feedback"
-import { lazy, useState } from "react"
+import { useState } from "react"
 import { cellName, formatReading, formatCellStatus } from "./reading"
 import { EnergyDetails } from "./Energy"
 import { ReceptionInfo } from "./ReceptionInfo"
@@ -12,7 +13,6 @@ import type { Levels } from "./model"
 
 import { lastReadingTime, status, SymbolIcon } from "./Devices"
 
-const Analysis = lazy(() => import("./Analysis").then(m => ({ default: m.Analysis })))
 
 export function Details({
   capture,
