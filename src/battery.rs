@@ -48,10 +48,13 @@ impl Device {
     /// different active cell is allowed to raise the displayed aggregate.
     pub(crate) fn summarize_batteries(&mut self) {
         use BatterySummary::*;
-        let valid = || {
-            self.batteries
-                .iter()
-                .filter(|c| c.reporting() && (0..=100).contains(&c.percent))
+        let valid = || self.batteries.iter().filter(|c| c.reporting());
+        let display = |c: &crate::Component| {
+            if c.level.is_empty() {
+                format!("{}%", c.percent)
+            } else {
+                c.level.clone()
+            }
         };
         let selected = match self.battery_summary {
             Lowest => valid().min_by_key(|c| (c.percent, c.charging)),
@@ -78,7 +81,7 @@ impl Device {
         match self.battery_summary {
             Buds | Pair => {
                 self.detail = valid()
-                    .map(|c| format!("{} {}%", c.name, c.percent))
+                    .map(|c| format!("{} {}", c.name, display(c)))
                     .collect::<Vec<_>>()
                     .join(" · ")
             }
@@ -92,8 +95,8 @@ impl Device {
                             other => other,
                         };
                         format!(
-                            "{label} {}%{}",
-                            c.percent,
+                            "{label} {}{}",
+                            display(c),
                             if c.charging { " ⚡" } else { "" }
                         )
                     })

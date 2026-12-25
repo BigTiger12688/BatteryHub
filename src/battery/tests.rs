@@ -316,3 +316,39 @@ fn monitor_uses_one_result_for_tray_history_and_alerts() {
         assert_eq!(m.history.last_sample(key).unwrap().percent, 50);
     }
 }
+
+#[test]
+fn mixed_components_do_not_publish_invalid_bytes_or_label_weights_as_percentages() {
+    for policy in [
+        crate::BatterySummary::Buds,
+        crate::BatterySummary::DischargingBuds,
+        crate::BatterySummary::Pair,
+    ] {
+        for invalid in [-200, -1, 101, 255] {
+            let mut d = row("multi", invalid);
+            d.battery_summary = policy;
+            d.batteries = vec![
+                crate::Component {
+                    name: "Left".into(),
+                    percent: invalid,
+                    low_signal: true,
+                    ..Default::default()
+                },
+                crate::Component {
+                    name: "Right".into(),
+                    percent: 50,
+                    level: "2/4".into(),
+                    ..Default::default()
+                },
+            ];
+            let public = d.external_reading();
+            assert_eq!(public["percent"].is_null(), invalid != -1);
+            assert_eq!(public["batteries"][0]["percent"].is_null(), invalid != -1);
+            assert!(!d.batteries[0].reporting());
+            d.summarize_batteries();
+            assert_eq!(d.percent, 50);
+            assert!(d.detail.contains("2/4") && !d.detail.contains('%'));
+            assert!(!crate::monitor::hardware_warning(&d));
+        }
+    }
+}

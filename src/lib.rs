@@ -28,6 +28,7 @@ pub struct Component {
 impl Component {
     pub(crate) fn reporting(&self) -> bool {
         self.online
+            && (0..=100).contains(&self.percent)
             && !matches!(
                 self.status.as_str(),
                 "unknown" | "sleeping" | "error" | "offline"
@@ -259,7 +260,7 @@ impl Device {
                 row.insert("radioSilent".into(), true.into());
             }
         }
-        if !self.level.is_empty() {
+        if !self.level.is_empty() || !(-1..=100).contains(&self.percent) {
             value["percent"] = serde_json::Value::Null;
         }
         if let Some(parts) = value
@@ -269,7 +270,7 @@ impl Device {
             for (part, cell) in parts.iter_mut().zip(&self.batteries) {
                 // Keep the offline -1 sentinel used by profile replay. Hide
                 // stale numeric bytes from invalid reports, including zero.
-                if !cell.level.is_empty() || (!cell.reporting() && cell.percent >= 0) {
+                if !cell.level.is_empty() || (!cell.reporting() && cell.percent != -1) {
                     part["percent"] = serde_json::Value::Null;
                 }
             }
