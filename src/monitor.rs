@@ -647,8 +647,13 @@ impl Monitor {
                                     .is_some_and(|r| !r.samples.is_empty())
                         },
                         |old| {
+                            // A full scan can switch transport while a callback
+                            // is queued. Only a full scan may rebind the key.
                             old.input_id == row.input_id
+                                && old.usb_id == row.usb_id
                                 && old.battery_identity == row.battery_identity
+                                && !matches!((&row.reception, &old.reception),
+                                    (Some(new), Some(previous)) if new.entirely_older_than(previous))
                         },
                     )
         });
@@ -1706,7 +1711,39 @@ mod tests {
         assert_eq!(m.last["bt:sample"].time, Some(102));
         m.receive_power(vec![sample(109)], 109);
         assert_eq!(m.last["bt:sample"].time, Some(109));
+        let mut late = sample(103);
+        late.percent = 3;
+        late.reception.as_mut().unwrap().samples[0].raw = 3;
+        assert!(m.receive_power(vec![late], 110).is_empty());
+        assert_eq!(m.last["bt:sample"].time, Some(109));
+        let mut status = sample(108);
+        status.charging = true;
+        let cell = &mut status.reception.as_mut().unwrap().samples[0];
+        cell.status_at = Some(111);
+        cell.charging = true;
+        m.receive_power(vec![status], 111);
+        assert!(m.devices.iter().any(|d| d.key == "bt:sample" && d.charging));
         assert_eq!(m.last["other"].time, Some(100));
+    }
+
+    #[test]
+    fn queued_partial_cannot_switch_back_to_previous_usb_transport() {
+        let mut m = Monitor::default();
+        let row = |pid, percent| Device {
+            key: "headset".into(),
+            usb_id: Some((33, pid)),
+            percent,
+            ..Default::default()
+        };
+        m.accept(vec![row(41, 83)], 100);
+        m.accept(vec![row(42, 82)], 110);
+        assert!(m.receive_power(vec![row(41, 1)], 111).is_empty());
+        assert_eq!(m.last["headset"].time, Some(110));
+        assert_eq!(m.devices[0].usb_id, Some((33, 42)));
+        assert_eq!(m.minimum(), Some(82));
+        m.receive_power(vec![row(42, 81)], 112);
+        assert_eq!(m.last["headset"].time, Some(112));
+        assert_eq!(m.minimum(), Some(81));
     }
 
     #[test]

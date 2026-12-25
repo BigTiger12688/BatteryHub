@@ -31,6 +31,22 @@ pub struct Sample {
     pub status_source: Option<String>,
 }
 impl Reception {
+    // Notification delivery can lag behind a full scan. Only discard a patch
+    // proven older for every part, never a new source, finer replacement,
+    // newer charging flag or a change inside the same timestamp second.
+    pub(crate) fn entirely_older_than(&self, previous: &Self) -> bool {
+        !self.samples.is_empty()
+            && self.samples.iter().all(|s| {
+                previous.samples.iter().any(|old| {
+                    s.name == old.name
+                        && s.source == old.source
+                        && s.step == old.step
+                        && s.at < old.at
+                        && s.status_at.unwrap_or(s.at) < old.status_at.unwrap_or(old.at)
+                })
+            })
+    }
+
     pub(crate) fn mark_repeats(&mut self, previous: &Self) -> bool {
         for s in &mut self.samples {
             s.repeated = previous.samples.iter().any(|old| {
