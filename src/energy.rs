@@ -213,6 +213,8 @@ impl Meter {
             }
             Event::Failed => {
                 self.trace.probe = None;
+                self.trace.segment = None;
+                self.trace.passive_streak = 0;
                 self.trace.stable = 0;
                 self.trace.start = t;
                 1
@@ -236,17 +238,21 @@ impl Meter {
         };
         self.increment(t, index);
     }
+    fn active_status(d: &Device) -> bool {
+        d.charging
+            || d.low_signal
+            || d.full
+            || d.inferred_full
+            || d.batteries
+                .iter()
+                .any(|p| p.reporting() && (p.charging || p.low_signal || p.full || p.inferred_full))
+    }
     fn sample(&mut self, d: &Device, t: i64, record: bool) {
         if d.live() && d.status_only() {
-            if d.charging
-                || d.low_signal
-                || d.full
-                || d.batteries
-                    .iter()
-                    .any(|c| c.charging || c.low_signal || c.full)
-            {
+            if Self::active_status(d) {
                 self.trace.segment = None;
                 self.trace.stable = 0;
+                self.trace.start = t;
             }
             return;
         }
@@ -270,13 +276,17 @@ impl Meter {
         self.trace.sleeping = false;
         let s = &mut self.trace;
         let gap = t - s.last;
-        let parts: Vec<_> = d
+        // Compare live cells by identity, not transport order or residual
+        // bytes in unoccupied slots. A disappearing cell is still a change.
+        let mut parts: Vec<_> = d
             .batteries
             .iter()
+            .filter(|p| p.reporting())
             .map(|p| (p.name.clone(), p.percent))
             .collect();
-        let charging = d.charging || d.batteries.iter().any(|p| p.charging);
-        let valid = !charging && !d.low_signal && !d.batteries.iter().any(|p| p.low_signal);
+        parts.sort_unstable();
+        let charging = d.charging || d.batteries.iter().any(|p| p.reporting() && p.charging);
+        let valid = !Self::active_status(d);
         let continuous = s.last != 0 && (0..=300).contains(&gap);
         if continuous && (d.percent != s.pct || parts != s.part || charging) {
             s.changed = Some(t);
@@ -291,7 +301,7 @@ impl Meter {
         // Exclude categorical levels and voltage-only estimates.
         if !record
             || !valid
-            || !parts.is_empty()
+            || !d.batteries.is_empty()
             || d.voltage_only
             || !d.level.is_empty()
             || self.query.is_none_or(|q| !(0..=300).contains(&(t - q)))
@@ -617,6 +627,71 @@ mod tests {
             key: "trace".into(),
             percent,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stable_reports_ignore_part_order_and_unavailable_residue_but_observe_live_cells() {
+        let mut m = Meter::default();
+        let mut d = raw(60);
+        d.batteries = vec![
+            crate::Component {
+                name: "A".into(),
+                percent: 60,
+                ..Default::default()
+            },
+            crate::Component {
+                name: "B".into(),
+                percent: 70,
+                ..Default::default()
+            },
+            crate::Component {
+                name: "C".into(),
+                percent: 3,
+                online: false,
+                charging: true,
+                low_signal: true,
+                ..Default::default()
+            },
+        ];
+        m.sample(&d, 1000, true);
+        d.batteries.swap(0, 1);
+        d.batteries[2].percent = 99;
+        m.sample(&d, 1030, true);
+        assert_eq!(m.trace.changed, None);
+        assert_eq!(m.trace.stable, 1);
+        d.batteries[0].percent = 69;
+        m.sample(&d, 1060, true);
+        assert_eq!(m.trace.changed, Some(1060));
+        d.batteries[0].full = true;
+        m.sample(&d, 1090, true);
+        assert_eq!(m.trace.stable, 0);
+        d.batteries[0].full = false;
+        d.batteries[0].charging = true;
+        m.sample(&d, 1120, true);
+        assert_eq!(m.trace.changed, Some(1120));
+    }
+
+    #[test]
+    fn failed_queries_and_full_readings_break_energy_learning_spans() {
+        let mut m = Meter::default();
+        for t in 1001..1007 {
+            m.event(Event::Passive, t);
+        }
+        m.event(Event::Query, 1010);
+        m.sample(&raw(98), 1010, true);
+        assert!(m.trace.segment.is_some());
+        m.event(Event::Failed, 1011);
+        assert!(m.trace.segment.is_none());
+        assert_eq!(m.trace.passive_streak, 0);
+        for full in [false, true] {
+            let mut d = raw(100);
+            d.full = full;
+            d.inferred_full = !full;
+            m.sample(&d, 1020, true);
+            m.sample(&d, 1030, true);
+            assert_eq!(m.trace.stable, 0);
+            assert!(m.trace.segment.is_none());
         }
     }
 
