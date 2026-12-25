@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ inputs.product == 'software' && 'npm' || '' }}
           cache-dependency-path: frontend/package-lock.json
       - name: Cache Cargo dependency downloads only
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -67,17 +67,16 @@ jobs:
       - name: Validate the bundled library with the runtime parser
         if: inputs.product == 'library'
         run: |
-          npm --prefix frontend ci --no-audit --no-fund
-          if ($LASTEXITCODE) { throw 'npm ci failed' }
-          npm --prefix frontend run build
-          if ($LASTEXITCODE) { throw 'Frontend build failed' }
+          # Library tests only compile the Rust library and examples.
           cargo test --locked --lib -- hid::custom:: hid::vgn:: update:: library_files:: battery:: history::
           if ($LASTEXITCODE) { throw 'Library tests failed' }
           cargo test --locked --example device_trial
           if ($LASTEXITCODE) { throw 'Device review tests failed' }
-          cargo build --locked --example device_request
+          cargo build --locked --example device_request --example device_trial
           if ($LASTEXITCODE) { throw 'Device request build failed' }
-          node --test scripts/device-request.test.mjs
+          ./target/debug/examples/device_trial.exe validate-library
+          if ($LASTEXITCODE) { throw 'Library validation failed' }
+          node --test scripts/device-request.test.mjs scripts/device-trials.test.mjs
           if ($LASTEXITCODE) { throw 'Request triage tests failed' }
       - name: Prepare files for offline signing
         env:
