@@ -14,6 +14,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+#[cfg(test)]
 use crate::library_files::bundled;
 const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
 const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
@@ -62,16 +63,18 @@ fn document(bytes: &[u8]) -> Result<Status, String> {
     })
 }
 
+fn bundled_status() -> Status {
+    let (version, count, _, _) = crate::library_files::identity();
+    Status {
+        version,
+        count,
+        updated: false,
+        configured: key().is_some(),
+    }
+}
 fn current() -> &'static Mutex<Status> {
     static ACTIVE: OnceLock<Mutex<Status>> = OnceLock::new();
-    ACTIVE.get_or_init(|| {
-        Mutex::new(document(bundled()).unwrap_or(Status {
-            version: 0,
-            count: 0,
-            updated: false,
-            configured: key().is_some(),
-        }))
-    })
+    ACTIVE.get_or_init(|| Mutex::new(bundled_status()))
 }
 
 /// No file or network access in the snapshot path.
@@ -180,7 +183,8 @@ pub(crate) fn assistant_snapshot() -> Result<Status, String> {
 fn load_catalog(migrate: bool) -> Result<Status, String> {
     let _guard = WRITER.lock().map_err(|_| "设备库暂不可用。")?;
     let base = if migrate {
-        document(bundled())?
+        crate::library_files::verify_startup().map_err(|e| e.to_string())?;
+        bundled_status()
     } else {
         status()
     };
@@ -317,9 +321,14 @@ fn already_bundled(
     if manifest.version != base {
         return Ok(false);
     }
-    manifest
-        .verify(bundled())
-        .map_err(|_| "设备库与同版本内置内容不一致。")?;
+    let (version, count, length, hash) = crate::library_files::identity();
+    if manifest.version != version
+        || manifest.count != count
+        || manifest.length != length
+        || !manifest.sha256.eq_ignore_ascii_case(hash)
+    {
+        return Err("设备库与同版本内置内容不一致。".into());
+    }
     Ok(true)
 }
 
@@ -337,7 +346,7 @@ fn remote(install: bool) -> Result<Status, String> {
     let dir = directory();
     let cache = Cache::read(&dir, &key)?;
     let active = status();
-    let base = serde_json::from_slice::<Version>(bundled()).map_err(|_| "设备库缺少版本号。")?;
+    let base = bundled_status();
     if already_bundled(
         &manifest,
         cache.floor.as_ref(),
@@ -492,6 +501,12 @@ mod tests {
         let mut conflict = current.clone();
         conflict.length += 1;
         assert!(already_bundled(&conflict, None, v, v).is_err());
+        let mut wrong_count = current.clone();
+        wrong_count.count += 1;
+        assert!(already_bundled(&wrong_count, None, v, v).is_err());
+        let mut wrong_digest = current.clone();
+        wrong_digest.sha256 = "0".repeat(64);
+        assert!(already_bundled(&wrong_digest, None, v, v).is_err());
         conflict.version += 1;
         assert!(!already_bundled(&conflict, None, v, v).unwrap());
     }

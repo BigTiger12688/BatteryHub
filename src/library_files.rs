@@ -1,5 +1,5 @@
-//! The executable embeds a filename index and digest, not a second device library.
-//! Read the rule files once per process. Only the in-memory image is shared.
+//! Bundled independent files with trusted routing headers and per-file digests.
+//! Full assembly is reserved for explicit audits, recovery and migration.
 #[path = "../scripts/library_files.rs"]
 pub(crate) mod files;
 use std::{
@@ -66,8 +66,27 @@ pub(crate) fn part(offset: usize) -> io::Result<String> {
     read_from(&root()?, offset, || recovery_root().join(HASH))
 }
 /// Check the catalog identity without opening unrelated product files.
-pub fn verify_metadata() -> io::Result<()> {
-    part(0).map(drop)
+pub fn verify_startup() -> io::Result<()> {
+    routing().map(drop)
+}
+pub(crate) fn identity() -> (u32, usize, usize, &'static str) {
+    let version = env!("BATTERYHUB_CATALOG_VERSION").parse().unwrap();
+    #[cfg(test)]
+    let version = BUNDLED
+        .get()
+        .and_then(|v| serde_json::from_slice::<serde_json::Value>(v).ok())
+        .and_then(|d| d["version"].as_u64())
+        .map_or(version, |v| v as u32);
+    (
+        version,
+        PARTS.len() - 1,
+        env!("BATTERYHUB_CATALOG_LENGTH").parse().unwrap(),
+        HASH,
+    )
+}
+pub(crate) fn is_bundle(bytes: &[u8]) -> bool {
+    let (_, _, size, hash) = identity();
+    bytes.len() == size && files::digest(bytes) == hash
 }
 // Keep only the discovery dependencies and compact directory in memory.
 // OnceLock is populated only on success so an explicit repair can retry.
@@ -113,10 +132,13 @@ fn read_verified(primary: &Path, recovery: &Path) -> io::Result<Vec<u8>> {
 // against the binary's digest before every use. Never write to Program Files.
 pub fn prepare_recovery() -> Result<(), String> {
     let dir = recovery_root();
-    if load(&dir.join(HASH)).is_ok() {
+    // Recovery is published atomically. Validate members as they are
+    // requested, not by reading a second complete library on every launch.
+    if verified_part(&dir.join(HASH), PARTS[0].0, PARTS[0].1).is_ok() {
         return Ok(());
     }
-    crate::update::library::save_bootstrap(&dir, HASH, bundled())
+    let bytes = load(&root().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    crate::update::library::save_bootstrap(&dir, HASH, &bytes)
 }
 
 pub fn repair() -> Result<(), String> {

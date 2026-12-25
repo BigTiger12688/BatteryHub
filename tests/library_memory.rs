@@ -71,7 +71,7 @@ fn library_memory() {
         );
         start = Instant::now();
     };
-    library_files::verify().unwrap();
+    library_files::verify_startup().unwrap();
     sample("verified");
     let status = library::load().unwrap();
     sample("loaded");
@@ -86,6 +86,13 @@ fn library_memory() {
     assert_eq!(ids.len(), status.count);
     drop(rows);
     sample("index + ids");
+    let first = json!({"rule":ids[0]});
+    let expected = command("ruleFile", first.clone()).unwrap();
+    sample("first export");
+    for _ in 0..100 {
+        assert_eq!(expected, command("ruleFile", first.clone()).unwrap());
+    }
+    sample("100 cached exports");
     for id in &ids {
         command("ruleFile", json!({"rule":id})).unwrap();
     }

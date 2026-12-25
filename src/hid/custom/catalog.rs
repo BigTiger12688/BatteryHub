@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, LazyLock, OnceLock},
 };
 
+#[cfg(test)]
 use crate::library_files::bundled;
 const PREFERENCES: &str = "official-disabled.json";
 
@@ -112,7 +113,7 @@ fn check((rules, details): &Library) -> Result<()> {
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Library> {
-    if bytes == bundled() {
+    if crate::library_files::is_bundle(bytes) {
         static CHECK: OnceLock<Result<()>> = OnceLock::new();
         let base = BASE.as_ref().map_err(Clone::clone)?;
         CHECK.get_or_init(|| check(base)).clone()?;
@@ -303,7 +304,7 @@ impl Catalog {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
             Err(e) => return Err(e.to_string()),
         };
-        let (rules, details) = parse(bundled())?;
+        let (rules, details) = BASE.as_ref().map_err(Clone::clone)?.clone();
         Ok(Self {
             rules,
             details,
