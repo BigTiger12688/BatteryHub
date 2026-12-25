@@ -307,7 +307,25 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
         }
         if let Some(&i) = seen.get(&d.key) {
             let rank = |row: &Device| (row.live(), row.connected, !row.asleep);
-            if rank(&d) > rank(&out[i]) {
+            let prior = &out[i];
+            // Arrival order is not observation order. Break ties only for
+            // comparable endpoints, never across different rules or clocks.
+            let fresher = || {
+                if d.library_id != prior.library_id
+                    || d.input_id != prior.input_id
+                    || d.usb_id != prior.usb_id
+                    || d.battery_identity != prior.battery_identity
+                {
+                    return false;
+                }
+                if d.live() {
+                    return matches!((&prior.reception, &d.reception), (Some(a), Some(b))
+                        if a.entirely_older_than(b));
+                }
+                let dated = |row: &Device| row.cached_at.filter(|_| row.percent >= 0);
+                dated(&d).is_some() && prior.cached_at.is_some() && dated(&d) > dated(prior)
+            };
+            if rank(&d) > rank(prior) || (rank(&d) == rank(prior) && fresher()) {
                 out[i] = d;
             }
         } else {
@@ -662,19 +680,17 @@ impl Monitor {
         if rows.is_empty() {
             return vec![];
         }
-        for d in self
+        let observed: HashSet<_> = rows.iter().map(|row| row.key.as_str()).collect();
+        let missing: Vec<_> = self
             .devices
             .iter()
-            .filter(|d| Feed::of(&d.key) == Feed::Standard)
-        {
-            if !rows.iter().any(|r| r.key == d.key) {
-                rows.push(Device {
-                    key: d.key.clone(),
-                    replayed: true,
-                    ..Device::default()
-                });
-            }
-        }
+            .filter(|d| Feed::of(&d.key) == Feed::Standard && !observed.contains(d.key.as_str()))
+            .collect();
+        rows.extend(missing.into_iter().map(|d| Device {
+            key: d.key.clone(),
+            replayed: true,
+            ..Device::default()
+        }));
         self.receive(Feed::Standard, rows, now)
     }
 
@@ -761,6 +777,7 @@ impl Monitor {
             }
             false
         });
+        let observed: HashSet<_> = input.iter().map(|row| row.key.as_str()).collect();
         // A declined request is not evidence of disconnection. Keep only
         // the timestamped previous observation, never an invented live sample.
         for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
@@ -769,7 +786,7 @@ impl Monitor {
             if (deferred.contains(&old.key)
                 || ((feed != Feed::Standard || !replayed.contains(&old.key))
                     && crate::hid::traffic::skipped(&old.key)))
-                && !input.iter().any(|row| row.key == old.key)
+                && !observed.contains(old.key.as_str())
             {
                 replayed.insert(old.key.clone());
                 if old.live()
@@ -2996,6 +3013,47 @@ mod tests {
                 assert_eq!(devices[0].via, label);
                 assert_eq!(devices[0].name, "USB Receiver");
             }
+        }
+    }
+
+    #[test]
+    fn duplicate_reports_prefer_provably_newer_levels_and_status_in_both_orders() {
+        let row = |at: i64, status: i64, source: &str, raw: i32| {
+            Device {
+            key:"bt:duplicate".into(), percent:raw,
+            reception:Some(serde_json::from_value(serde_json::json!({
+                "state":"received","samples":[{"name":"","source":source,"at":at,"statusAt":status,"raw":raw}]
+            })).unwrap()), ..Default::default()
+        }
+        };
+        let prev = row(100, 100, "BLE", 5);
+        let next = row(101, 101, "BLE", 60);
+        for mut batch in [
+            vec![prev.clone(), next.clone()],
+            vec![next.clone(), prev.clone()],
+        ] {
+            let mut m = Monitor::default();
+            m.accept(batch.clone(), 110);
+            assert_eq!(m.devices.len(), 1);
+            assert_eq!(m.devices[0].percent, 60);
+            for d in &mut batch {
+                d.cached_at = Some(d.reception.take().unwrap().samples[0].at);
+            }
+            assert_eq!(normalize(batch)[0].percent, 60);
+        }
+        for other in [
+            row(101, 99, "BLE", 60),
+            row(101, 101, "HID", 60),
+            Device {
+                library_id: Some("other".into()),
+                ..next.clone()
+            },
+            Device {
+                cached_at: Some(101),
+                ..next.clone()
+            },
+        ] {
+            assert_eq!(normalize(vec![prev.clone(), other])[0].percent, 5);
         }
     }
 
