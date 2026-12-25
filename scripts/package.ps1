@@ -1,5 +1,5 @@
 # Run with PowerShell 7 from a clean checkout on Windows.
-param([switch]$ZstdZip)
+param([switch]$ZstdZip, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 
 function Get-InstallerNumericVersion([string]$Version) {
@@ -36,6 +36,7 @@ try {
     if ($LASTEXITCODE) { throw "Device request classifier build failed" }
     node --test scripts/device-request.test.mjs
     if ($LASTEXITCODE) { throw "Device request tests failed" }
+    if ($CheckOnly) { return }
     cargo build --release --locked
     if ($LASTEXITCODE) { throw "Build failed" }
 

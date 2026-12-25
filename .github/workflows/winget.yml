@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  winget:
+  check:
     if: >-
       github.repository == 'BigTiger12688/BatteryHub' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_run' ||
@@ -29,6 +29,37 @@ jobs:
         !startsWith(github.event.workflow_run.head_branch, 'device-library-') &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.path == '.github/workflows/sync-updates.yml'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+    steps:
+      # Never execute the triggering release's code or download a workflow artifact.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/winget*.mjs
+            /scripts/update-index.mjs
+            /keys/software.pub
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - name: Test version selection and manifest updates
+        run: node --test scripts/winget.test.mjs
+      - name: Check the official catalog, open PRs and signed stable release
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: node scripts/winget.mjs prepare
+
+  # Keep the write token and Windows runner out of routine no-op checks.
+  winget:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
     runs-on: windows-2025
     timeout-minutes: 12
     environment:
@@ -40,15 +71,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts
-            keys
+            /scripts/winget*.mjs
+            /scripts/update-index.mjs
+            /keys/software.pub
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-      - name: Test version selection and manifest updates
-        run: node --test scripts/winget.test.mjs
-      - name: Check the official catalog, open PRs and signed stable release
+      - name: Recheck the catalog and recreate the candidate locally
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}

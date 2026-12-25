@@ -1,35 +1,46 @@
 name: Device support requests
 on:
   issues:
-    types: [opened, edited, labeled]
+    # The issue template applies device-request and emits labeled on creation.
+    types: [edited, labeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: device-request-${{ github.event.issue.number || github.run_id }}
-  cancel-in-progress: false
-
 jobs:
   review:
+    concurrency:
+      group: device-request-${{ github.event.issue.number || github.run_id }}-${{ github.event.label.name == 'prepare-patch' && 'patch' || 'review' }}
+      cancel-in-progress: false
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.sender.type != 'Bot' &&
+      (github.event.sender.type != 'Bot' && github.event.issue.state == 'open' &&
        contains(github.event.issue.labels.*.name, 'device-request') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'device-request' || github.event.label.name == 'prepare-patch'))
+       ((github.event.action == 'edited' && github.event.changes.body != null) ||
+        github.event.label.name == 'device-request' || github.event.label.name == 'prepare-patch'))
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Reuse the exact classifier and matching bundled rules
+        id: classifier
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: device-request-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: |
+            target/debug/examples/device_request.exe
+            target/debug/device-library
       - name: Build the offline classifier against the Windows drivers
+        if: steps.classifier.outputs.cache-hit != 'true'
         run: cargo build --locked --example device_request
       - name: Check request handling without posting
+        if: steps.classifier.outputs.cache-hit != 'true' || github.event_name == 'workflow_dispatch'
         run: node --test scripts/device-request.test.mjs
       - name: Review the request
         if: github.event.label.name != 'prepare-patch'
@@ -59,7 +70,7 @@ jobs:
         if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
         shell: pwsh
         run: git apply --check candidate.patch
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event.action == 'labeled' && github.event.label.name == 'prepare-patch'
         with:
           name: candidate-${{ github.event.issue.number }}
