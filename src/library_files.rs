@@ -69,6 +69,37 @@ pub(crate) fn part(offset: usize) -> io::Result<String> {
 pub fn verify_metadata() -> io::Result<()> {
     part(0).map(drop)
 }
+// Keep only the discovery dependencies and compact directory in memory.
+// OnceLock is populated only on success so an explicit repair can retry.
+pub(crate) fn routing() -> io::Result<&'static [u8]> {
+    static ROUTES: OnceLock<Vec<u8>> = OnceLock::new();
+    if let Some(v) = ROUTES.get() {
+        return Ok(v);
+    }
+    let metadata = part(0)?;
+    let mut doc = metadata
+        .strip_suffix('}')
+        .ok_or(io::ErrorKind::InvalidData)?
+        .to_string();
+    doc.push_str(",\"rules\":[");
+    let rows: Vec<&serde_json::value::RawValue> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/library.routes")))?;
+    if rows.len() + 1 != PARTS.len() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    for (i, r) in rows.iter().enumerate() {
+        if i > 0 {
+            doc.push(',');
+        }
+        if r.get() == "null" {
+            doc.push_str(&part(i + 1)?);
+        } else {
+            doc.push_str(r.get());
+        }
+    }
+    doc.push_str("]}");
+    Ok(ROUTES.get_or_init(|| doc.into_bytes()))
+}
 fn recovery_root() -> PathBuf {
     crate::monitor::data_dir().join("updates/device-library/bundled")
 }

@@ -44,13 +44,31 @@ pub(super) struct Config {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Deferred {
-    raw: std::borrow::Cow<'static, str>,
+    source: PlanSource,
     count: usize,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum PlanSource {
+    Inline(std::borrow::Cow<'static, str>),
+    File(usize),
+}
+#[derive(Default, Deserialize)]
+struct Decoded {
+    #[serde(default)]
+    config: Arc<Config>,
+    #[serde(default)]
+    templates: Protocols,
+}
 impl Config {
+    pub fn defer_file(&mut self, offset: usize, count: usize) {
+        self.deferred = Some(Arc::new(Deferred {
+            source: PlanSource::File(offset),
+            count,
+        }));
+    }
     pub fn compact(&mut self, raw: std::borrow::Cow<'static, str>) {
         self.deferred = Some(Arc::new(Deferred {
-            raw,
+            source: PlanSource::Inline(raw),
             count: self.flows.len(),
         }));
         self.flows = Vec::new();
@@ -158,7 +176,7 @@ pub(super) struct Adapter {
 #[derive(Default)]
 pub(super) struct ConfigIndex {
     entries: BTreeMap<String, Arc<Config>>,
-    decoded: Cache<Config, Arc<Config>>,
+    decoded: Cache<Config, Arc<Decoded>>,
 }
 
 impl std::ops::Deref for ConfigIndex {
@@ -173,11 +191,38 @@ impl ConfigIndex {
         let Some(deferred) = &entry.deferred else {
             return Some(entry.clone());
         };
+        Some(self.decode(entry, deferred)?.config.clone())
+    }
+    fn decode(&self, entry: &Arc<Config>, deferred: &Deferred) -> Option<Arc<Decoded>> {
         self.decoded.read(entry, || {
-            let mut cfg = (**entry).clone();
-            cfg.flows = serde_json::from_str(&deferred.raw).ok()?;
-            cfg.deferred = None;
-            Some(Arc::new(cfg))
+            let decoded = match &deferred.source {
+                PlanSource::Inline(raw) => {
+                    let mut cfg = (**entry).clone();
+                    cfg.flows = serde_json::from_str(raw).ok()?;
+                    cfg.deferred = None;
+                    Decoded {
+                        config: Arc::new(cfg),
+                        ..Default::default()
+                    }
+                }
+                PlanSource::File(offset) => {
+                    let raw = crate::library_files::part(*offset).ok()?;
+                    let decoded: Decoded = serde_json::from_str(&raw).ok()?;
+                    if !decoded.config.valid()
+                        || decoded.config.flows.len() != deferred.count
+                        || decoded.config.reports.len() != decoded.templates.len()
+                        || !decoded
+                            .config
+                            .reports
+                            .iter()
+                            .all(|k| decoded.templates.contains_key(k))
+                    {
+                        return None;
+                    }
+                    decoded
+                }
+            };
+            Some(Arc::new(decoded))
         })
     }
     pub fn shared(&self, id: &str) -> Option<&Arc<Config>> {
@@ -303,12 +348,52 @@ impl Snapshot {
             self.per_device.insert(id.to_owned(), refs);
         }
     }
+    pub fn register_headers(
+        &mut self,
+        id: &str,
+        collections: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let mut refs = BTreeMap::new();
+        for (name, pair) in collections {
+            let source = WireSource {
+                collection: super::models::pair(&pair).ok_or("设备库格式无效")?,
+                encoded: Arc::from([]),
+            };
+            self.protocols
+                .entry(name.clone())
+                .or_insert_with(|| source.clone());
+            refs.insert(name, source);
+        }
+        if !refs.is_empty() {
+            self.per_device.insert(id.to_owned(), refs);
+        }
+        Ok(())
+    }
     pub fn wire(&self, id: &str, name: &str) -> Option<Wire> {
-        Some(self.wires.load(self.per_device.get(id)?.get(name)?))
+        let source = self.per_device.get(id)?.get(name)?;
+        if source.encoded.is_empty() {
+            let entry = self.configs.shared(id)?;
+            let data = self.configs.decode(entry, entry.deferred.as_ref()?)?;
+            return data
+                .templates
+                .get(name)
+                .filter(|w| w.collection == source.collection)
+                .cloned();
+        }
+        Some(self.wires.load(source))
     }
     #[cfg(test)]
     pub fn fallback(&self, name: &str) -> Wire {
-        self.wires.load(&self.protocols[name])
+        let src = &self.protocols[name];
+        let (id, _) = self
+            .per_device
+            .iter()
+            .find(|(_, m)| {
+                m.get(name)
+                    .is_some_and(|v| Arc::ptr_eq(&v.encoded, &src.encoded))
+            })
+            .unwrap();
+        self.wire(id, name).unwrap()
     }
     pub fn insert(
         &mut self,
@@ -521,6 +606,8 @@ mod tests {
             id: Option<String>,
             product: Option<String>,
             config: Option<Config>,
+            #[serde(default)]
+            templates: Protocols,
         }
         #[derive(Deserialize)]
         struct Document<'a> {
@@ -541,8 +628,10 @@ mod tests {
             assert_eq!(header.flow_count(), original.flows.len(), "{id}");
             let loaded = configs.load(&id).unwrap();
             assert_eq!(*loaded, original, "{id}");
-            if let Some(source) = &header.deferred {
-                assert!(matches!(source.raw, std::borrow::Cow::Borrowed(_)));
+            for (name, wire) in entry.templates {
+                assert_eq!(BASE.wire(&id, &name), Some(wire), "{id}/{name}");
+            }
+            if header.deferred.is_some() {
                 assert!(Arc::ptr_eq(&loaded, &configs.load(&id).unwrap()));
                 first.get_or_insert((id, loaded));
             }
