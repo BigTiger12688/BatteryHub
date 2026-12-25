@@ -1620,6 +1620,7 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
             Duration::from_millis(1800),
             super::discovery::api,
             move |api| {
+                let stamp = super::discovery::ReadStamp::capture();
                 // The 1.75s batch must still fit a complete 1.4s query plan
                 // plus handle setup. Passive reads share this worker too.
                 super::traffic::inventory(deadline, Duration::from_millis(1500));
@@ -1632,12 +1633,19 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                     &known_for_worker,
                 );
                 for job in work_order(&due, library) {
-                    if Instant::now() >= deadline {
+                    if !stamp.current() || Instant::now() >= deadline {
                         break;
                     }
                     let r = match job {
                         Work::Library(rule) => {
-                            catalog::poll_one(api, rule, started, deadline, &known_for_worker);
+                            catalog::poll_one(
+                                api,
+                                rule,
+                                started,
+                                deadline,
+                                &known_for_worker,
+                                stamp,
+                            );
                             continue;
                         }
                         Work::Personal(r) => r,
@@ -1659,6 +1667,8 @@ pub fn poll_known(plan: &QueryPlan, force: bool, known: BTreeSet<String>) -> Vec
                         deadline,
                     );
                     with_state(|s| {
+                        let (result, denied) = stamp
+                            .reconcile(super::discovery::ReadStamp::capture(), (result, denied));
                         s.record_poll(r, started, result, denied);
                         Ok(())
                     })?;

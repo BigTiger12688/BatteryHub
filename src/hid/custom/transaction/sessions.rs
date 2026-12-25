@@ -3,6 +3,7 @@
 use super::*;
 
 pub(in crate::hid::custom) struct Session {
+    stamp: crate::hid::discovery::ReadStamp,
     profile: Profile,
     path: Vec<u8>,
     release: u16,
@@ -60,8 +61,10 @@ impl Profile {
         let limit = p.layout().session_polls().ok_or(MISMATCH)?;
         let _guard = profile_policy::pause(p.ids())?;
         let path = info.path().to_bytes();
+        let stamp = crate::hid::discovery::ReadStamp::capture();
         let previous = old.filter(|s| {
-            s.profile == *p
+            s.stamp == stamp
+                && s.profile == *p
                 && s.path == path
                 && s.release == desc.release
                 && s.polls < limit
@@ -100,12 +103,21 @@ impl Profile {
             &Capabilities::from_descriptor(desc, true),
             &mut transport,
             deadline,
-            || !blocked(info) && info.release_number() == desc.release && current(),
+            || {
+                stamp.current()
+                    && !blocked(info)
+                    && info.release_number() == desc.release
+                    && current()
+            },
             ack.as_deref().map(|a| (a, polls)),
         )?;
+        if !stamp.current() {
+            return Err(MISMATCH.into());
+        }
         let d = p.decode_set(id, &frames)?;
         if polls + 1 < limit && d.connected && Instant::now() < deadline {
             let next = Session {
+                stamp,
                 profile: p.clone(),
                 path: path.to_vec(),
                 release: desc.release,

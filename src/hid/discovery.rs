@@ -283,6 +283,29 @@ pub(super) fn session(info: &DeviceInfo, api: &HidApi) -> Option<super::session:
     Some(inventory.sessions.slot(index))
 }
 
+// A reused device path and release number do not prove continuity across
+// unplug, suspend or a rule replacement. Compare at dispatch and completion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReadStamp {
+    inventory: u64,
+    hardware: u64,
+    rules: u64,
+}
+impl ReadStamp {
+    pub fn capture() -> Self {
+        Self {
+            inventory: generation(),
+            hardware: hotplug_revision(),
+            rules: super::custom::native::revision(),
+        }
+    }
+    pub fn current(self) -> bool {
+        self == Self::capture()
+    }
+    pub fn reconcile<T>(self, now: Self, attempted: (Option<T>, bool)) -> (Option<T>, bool) {
+        if self == now { attempted } else { (None, true) }
+    }
+}
 pub(super) fn generation() -> u64 {
     EPOCH.load(Ordering::Acquire)
 }
@@ -320,6 +343,33 @@ pub(crate) fn identity(path: &str) -> Option<((u16, u16), (u16, u16))> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn late_reports_and_timeouts_cannot_cross_inventory_or_decoder_changes() {
+        let initial = ReadStamp {
+            inventory: 5,
+            hardware: 9,
+            rules: 3,
+        };
+        for changed in [
+            ReadStamp {
+                inventory: 6,
+                ..initial
+            },
+            ReadStamp {
+                hardware: 10,
+                ..initial
+            },
+            ReadStamp {
+                rules: 4,
+                ..initial
+            },
+        ] {
+            for value in [Some(0), Some(79), Some(100), None] {
+                assert_eq!(initial.reconcile(changed, (value, false)), (None, true));
+                assert_eq!(initial.reconcile(initial, (value, false)), (value, false));
+            }
+        }
+    }
     fn known(paths: &Paths) -> BTreeMap<String, Entry> {
         paths
             .iter()

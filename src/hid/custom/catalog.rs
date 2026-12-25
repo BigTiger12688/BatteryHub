@@ -728,8 +728,9 @@ pub(super) fn poll_one(
     started: Instant,
     deadline: Instant,
     known_ids: &BTreeSet<String>,
+    stamp: crate::hid::discovery::ReadStamp,
 ) {
-    if !available(rule) {
+    if !stamp.current() || !available(rule) {
         return;
     }
     let policy = super::native::power_policy(&rule.id)
@@ -753,6 +754,10 @@ pub(super) fn poll_one(
     let seen = !standard && known_ids.contains(&rule.id);
     let preference = denied && !standard && (seen || crate::hid::traffic::has_preference(&key));
     let _ = locked(|lib| {
+        let (result, denied) = stamp.reconcile(
+            crate::hid::discovery::ReadStamp::capture(),
+            (result, denied),
+        );
         let result = observed_row(rule, result, seen, denied);
         lib.record_poll(rule, started, result, denied, preference);
         Ok(())
