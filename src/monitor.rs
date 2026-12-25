@@ -871,29 +871,28 @@ impl Monitor {
             if crate::hid::distinct_identity(&old, current) {
                 continue;
             }
-            if old.live()
-                && pending.contains(&old.key)
+            if pending.contains(&old.key)
                 && current.connected
                 && !current.live()
+                && !current.asleep
                 && let Some(last) = self.last.get(&old.key)
                 && let Some(time) = last.time
                 && (0..=i64::from(current.grace_sec)).contains(&now.saturating_sub(time))
                 && current.grace_sec > 0
+                && let Some(until) = old
+                    .pending_until
+                    .or_else(|| old.live().then_some(now.saturating_add(SLEEP_HOLD_SEC)))
             {
                 last.restore(current);
-                current.pending_until = Some(
-                    now.saturating_add(SLEEP_HOLD_SEC)
-                        .min(time.saturating_add(current.grace_sec.into())),
-                );
+                current.pending_until =
+                    Some(until.min(time.saturating_add(current.grace_sec.into())));
             }
             // Only a transition from a real reading may arm this grace period.
             // Repeated sleep reports, partial feeds and input won't restart it.
-            let deadline = if current.connected && !current.live() {
+            let deadline = if current.connected && current.asleep {
                 old.sleep_hold_until.or_else(|| {
-                    (old.live()
-                        && current.asleep
-                        && (sleep_reports.contains(&old.key) || current.input_id.is_some()))
-                    .then_some(now.saturating_add(SLEEP_HOLD_SEC))
+                    (old.live() && (sleep_reports.contains(&old.key) || current.input_id.is_some()))
+                        .then_some(now.saturating_add(SLEEP_HOLD_SEC))
                 })
             } else {
                 None
@@ -1593,6 +1592,45 @@ mod tests {
                 1_760_000_205,
             );
             assert!(!m.devices[0].holding());
+        }
+    }
+
+    #[test]
+    fn positive_link_without_gauge_ends_sleep_and_repeats_cannot_extend_pending() {
+        for (feed, key) in [(Feed::Standard, "wake"), (Feed::Custom, "custom:wake")] {
+            let mut m = Monitor::default();
+            let fresh = Device {
+                key: key.into(),
+                percent: 12,
+                grace_sec: 300,
+                ..Default::default()
+            };
+            let waiting = Device {
+                percent: -1,
+                ..fresh.clone()
+            };
+            let asleep = Device {
+                asleep: true,
+                ..waiting.clone()
+            };
+            m.receive(feed, vec![fresh.clone()], 100);
+            for t in [105, 108] {
+                m.receive(feed, vec![asleep.clone()], t);
+            }
+            assert_eq!(m.minimum(), Some(12));
+            m.receive(feed, vec![waiting.clone()], 110);
+            assert_eq!(m.minimum(), None);
+            assert!(!m.devices[0].asleep && !m.devices[0].holding());
+            assert_eq!(m.devices[0].cached_at, Some(100));
+            m.receive(feed, vec![fresh], 120);
+            for t in [130, 140, 189] {
+                m.receive(feed, vec![waiting.clone()], t);
+                assert_eq!(m.devices[0].pending_until, Some(190));
+                assert_eq!(m.devices[0].cached_at, Some(120));
+                assert_eq!(m.minimum(), None);
+            }
+            m.receive(feed, vec![waiting], 190);
+            assert_eq!(m.devices[0].pending_until, None);
         }
     }
 
