@@ -341,7 +341,7 @@ pub fn normalize(devices: Vec<Device>) -> Vec<Device> {
                 }
                 if d.live() {
                     return matches!((&prior.reception, &d.reception), (Some(a), Some(b))
-                        if a.entirely_older_than(b));
+                        if b.dominates(a));
                 }
                 let dated = |row: &Device| row.cached_at.filter(|_| row.percent >= 0);
                 dated(&d).is_some() && prior.cached_at.is_some() && dated(&d) > dated(prior)

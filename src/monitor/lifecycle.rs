@@ -793,3 +793,30 @@ fn full_scans_merge_independent_clocks_like_partial_events() {
         assert_eq!(m.devices[0].batteries[1].percent, 80);
     }
 }
+
+#[test]
+fn same_batch_equal_clocks_cannot_hide_fresher_fields() {
+    for (level_time, status_time) in [(0, 1), (1, 0), (1, 1)] {
+        let mut old = row(KEYS[0], 0, START, 60);
+        stamp(&mut old, 0, START, false);
+        let mut next = row(KEYS[0], 0, START + level_time, 60 - level_time as i32);
+        stamp(&mut next, 0, START + status_time, status_time > 0);
+        for batch in [
+            vec![old.clone(), next.clone()],
+            vec![next.clone(), old.clone()],
+        ] {
+            let d = &normalize(batch)[0];
+            assert_eq!((d.percent, d.charging), (next.percent, next.charging));
+        }
+    }
+    let mut a = row(KEYS[0], 0, START, 70);
+    cells(&mut a, &[70, 34]);
+    let mut b = a.clone();
+    b.reception.as_mut().unwrap().samples[1].at += 1;
+    b.reception.as_mut().unwrap().samples[1].raw = 33;
+    b.batteries[1].percent = 33;
+    b.summarize_batteries();
+    for batch in [vec![a.clone(), b.clone()], vec![b, a]] {
+        assert_eq!(normalize(batch)[0].percent, 33);
+    }
+}

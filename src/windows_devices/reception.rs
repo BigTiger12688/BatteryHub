@@ -115,6 +115,32 @@ impl crate::Device {
 }
 
 impl Reception {
+    // A duplicate from the same batch can advance just one clock or one
+    // component. Require every previously observed field to be preserved.
+    pub(crate) fn dominates(&self, old: &Self) -> bool {
+        let mut newer = false;
+        for p in &old.samples {
+            let Some(s) = self
+                .samples
+                .iter()
+                .find(|s| s.name == p.name && s.source == p.source && s.step == p.step)
+            else {
+                return false;
+            };
+            let status = s.status_at.unwrap_or(s.at);
+            let previous = p.status_at.unwrap_or(p.at);
+            if s.at < p.at
+                || status < previous
+                || (s.at == p.at && s.raw != p.raw)
+                || (status == previous && s.charging != p.charging)
+            {
+                return false;
+            }
+            newer |= s.at > p.at || status > previous;
+        }
+        newer
+    }
+
     // Notification delivery can lag behind a full scan. Only discard a patch
     // proven older for every part, never a new source, finer replacement,
     // newer charging flag or a change inside the same timestamp second.
