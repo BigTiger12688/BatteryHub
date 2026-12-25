@@ -336,6 +336,7 @@ impl Slot {
         });
         if let Some(feed) = &self.feed {
             if feed.stopped() {
+                self.trend = Trend::default();
                 self.last = None;
                 return;
             }
@@ -383,9 +384,29 @@ impl Slot {
             if let Some(trend) = self.policy.trend
                 && let Reading::Whole(device) = &mut result
             {
-                (device.percent, device.charging) = self.trend.sample(device.percent, trend);
-                if device.charging {
-                    device.detail = "Charging inferred from trend".into()
+                // The median and the charging inference are one continuous
+                // observation window. An explicit hardware state wins outright.
+                let continuous = self.last.as_ref().is_some_and(|(prev, sample)| {
+                    matches!(sample, Reading::Whole(d) if d.library_id==device.library_id && d.key == device.key)
+                    && at.checked_duration_since(*prev).is_some_and(|gap|gap < self.policy.expiry())
+                });
+                let eligible = device.live()
+                    && !device.replayed
+                    && !device.status_only()
+                    && device.level.is_empty()
+                    && device.batteries.is_empty()
+                    && !device.charging
+                    && !device.low_signal
+                    && !device.full
+                    && !device.inferred_full;
+                if !continuous || !eligible {
+                    self.trend = Trend::default();
+                }
+                if eligible {
+                    (device.percent, device.charging) = self.trend.sample(device.percent, trend);
+                    if device.charging {
+                        device.detail = "Charging inferred from trend".into()
+                    }
                 }
             }
             self.failures = 0;
@@ -393,6 +414,7 @@ impl Slot {
         } else {
             self.failures = self.failures.saturating_add(1);
             if self.policy.clear_on_failure {
+                self.trend = Trend::default();
                 self.last = None
             }
         }
@@ -1133,6 +1155,75 @@ mod tests {
                 .as_secs()),
             [300, 300, 600, 1200, 1800, 1800, 1800]
         );
+    }
+    #[test]
+    fn trend_window_cannot_cross_expiry_invalid_readings_or_source_changes() {
+        let revision = crate::hid::system::revision();
+        for boundary in 0..4 {
+            let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
+            let feed = Arc::new(Feed::new(revision, &slot.policy, "GATT"));
+            slot.feed = Some(feed.clone());
+            let publish = |slot: &mut Slot, pct, rule| {
+                feed.whole(
+                    Device {
+                        percent: pct,
+                        ..Default::default()
+                    },
+                    rule,
+                );
+                slot.ready();
+            };
+            for _ in 0..5 {
+                publish(&mut slot, 21, "one");
+            }
+            match boundary {
+                0 => slot.last.as_mut().unwrap().0 = Instant::now() - slot.policy.expiry(),
+                1 => publish(&mut slot, -1, "one"),
+                2 => publish(&mut slot, 255, "one"),
+                _ => (),
+            }
+            publish(&mut slot, 86, if boundary == 3 { "other" } else { "one" });
+            let Some((_, Reading::Whole(d))) = &slot.last else {
+                panic!()
+            };
+            assert_eq!((d.percent, d.charging), (86, false), "boundary {boundary}");
+            assert_eq!(slot.trend.raw.len(), 1);
+        }
+    }
+    #[test]
+    fn explicit_charge_and_low_status_are_not_replaced_by_trend_inference() {
+        let revision = crate::hid::system::revision();
+        let mut slot = Slot::new(Job::Scanned("armorx".into()).policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, "GATT"));
+        slot.feed = Some(feed.clone());
+        for i in 0..6 {
+            feed.whole(
+                Device {
+                    percent: 41,
+                    charging: i == 5,
+                    ..Default::default()
+                },
+                "one",
+            );
+            slot.ready();
+        }
+        let Some((_, Reading::Whole(d))) = &slot.last else {
+            panic!()
+        };
+        assert!(d.charging);
+        feed.whole(
+            Device {
+                percent: 3,
+                low_signal: true,
+                ..Default::default()
+            },
+            "one",
+        );
+        slot.ready();
+        let Some((_, Reading::Whole(d))) = &slot.last else {
+            panic!()
+        };
+        assert_eq!((d.percent, d.charging), (3, false));
     }
     #[test]
     fn controller_trend_requires_a_rise_across_four_medians() {
