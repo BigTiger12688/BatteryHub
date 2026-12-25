@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { Button, Input, Label, Modal, TextField } from "@heroui/react"
 import { call } from "./model"
 import { localizeMessage, t } from "./i18n"
@@ -165,7 +166,8 @@ function Conditions({
     </details>
   )
 }
-function Parameters({ file, change }: { file: FileRule; change: (next: FileRule) => void }) {
+type ParameterProps = { file: FileRule; change: (next: FileRule) => void }
+function Parameters({ file, change }: ParameterProps) {
   const c = file.config
   const set = (patch: Partial<Settings>) => change({ ...file, config: { ...c, ...patch } })
   const names = Object.keys(file.templates)
@@ -216,6 +218,16 @@ function Parameters({ file, change }: { file: FileRule; change: (next: FileRule)
         )}
       </div>
       <CalibrationEditor base={(file.source as {curve?:number[]})?.curve} value={c.calibration} change={calibration=>set({calibration})} />
+    </>
+  )
+}
+
+function ProtocolParameters({ file, change }: ParameterProps) {
+  const c = file.config
+  const set = (patch: Partial<Settings>) => change({ ...file, config: { ...c, ...patch } })
+  const names = Object.keys(file.templates)
+  return (
+    <>
       <ProtocolEditor
         data={c}
         keys={["endpoints", "wireless", "radio", "notification", "transactions"]}
@@ -396,6 +408,8 @@ export function RuleDialog({
   advanced: (p: Profile) => void
 }) {
   const [choice, pick] = useState("")
+  const [protocol, setProtocol] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
   const exact = /^[\dA-F]{4}:[\dA-F]{4}$/.test(rule.id)
   const [name, setName] = useState(rule.name)
   const [icon, setIcon] = useState(rule.icon ?? undefined)
@@ -455,15 +469,47 @@ export function RuleDialog({
       <Modal.Container scroll="inside">
         <Modal.Dialog className="sm:max-w-[620px]">
           <Modal.Header>
-            <Modal.Heading>
-              {rule.imported ? t("导入配置") : t("编辑")} · {t("设备库规则")}
-            </Modal.Heading>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Modal.Heading>
+                {rule.imported ? t("导入配置") : t("编辑")} · {t("设备库规则")}
+              </Modal.Heading>
+              <div role="group" aria-label={t("设备库规则")} className="mode-buttons">
+                {[false, true].map((value) => (
+                  <Button
+                    key={String(value)}
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={protocol === value}
+                    isDisabled={busy || !params}
+                    onPress={() => {
+                      if (protocol === value) return
+                      setProtocol(value)
+                      body.current?.scrollTo(0, 0)
+                    }}
+                  >
+                    {value && <SlidersHorizontal size={14} aria-hidden />}
+                    {value ? t("高级设置") : t("常规")}
+                  </Button>
+                ))}
+              </div>
+            </div>
           </Modal.Header>
-          <Modal.Body>
+          <Modal.Body ref={body}>
             <form
               ref={form}
               id="library-rule-form"
               className="flex flex-col gap-4"
+              onInvalidCapture={(event) => {
+                // Keep drafts mounted across modes. Reveal the first invalid control
+                // before the browser tries to focus it, including nested conditions.
+                const field = event.target as HTMLElement
+                if (field !== form.current?.querySelector(":invalid")) return
+                const panel = field.closest("[data-rule-panel]")
+                if (panel) flushSync(() => setProtocol(panel.getAttribute("data-rule-panel") === "protocol"))
+                for (let parent = field.closest("details"); parent; parent = parent.parentElement?.closest("details") ?? null)
+                  parent.open = true
+              }}
               onSubmit={(e) => {
                 e.preventDefault()
                 if (!rule.imported) void submit("ruleEdit")
@@ -484,44 +530,51 @@ export function RuleDialog({
                 </>}
                 <div><ExportProfile disabled={busy} source={() => ({rule:rule.id})}/></div>
               </section>}
-              <TextField value={name} onChange={setName} isDisabled={busy} maxLength={96}>
-                <Label>{t("设备名称")}</Label>
-                <Input />
-              </TextField>
-              <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
-              {params && <PowerEditor value={params.powerPolicy} disabled={busy} channel={queryChannel(rule.engine, params)}
-                change={powerPolicy => setParams(old => old && ({ ...old, powerPolicy }))} />}
-              {exact && params && (!params.config.flows?.length || params.config.reports.length > 0) && (
-                <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
-                  {params.config.reports.length > 1 && (
-                    <div className="flex-1 min-w-32">
-                      <RuleChoice
-                        label={t("电量报告")}
-                        value={choice || params.config.reports[0]}
-                        options={params.config.reports.map((k) => [k, k])}
-                        change={pick}
-                      />
-                    </div>
-                  )}
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    isDisabled={busy || !name.trim()}
-                    onPress={() => {
-                      advanced(
-                        libraryDraft(rule, params, choice || params.config.reports[0], name.trim(), icon),
-                      )
-                    }}
-                  >
-                    <SlidersHorizontal size={16} />
-                    {t("高级设置")}
-                  </Button>
-                  <p className="basis-full text-xs leading-5 text-muted">
-                    {t("保存为个人规则，试读并启用后生效。")}
-                  </p>
-                </div>
-              )}
-              {params && <Parameters file={params} change={setParams} />}
+              <div data-rule-panel="general" className={protocol ? "hidden" : "flex flex-col gap-4"}>
+                <TextField value={name} onChange={setName} isDisabled={busy} maxLength={96}>
+                  <Label>{t("设备名称")}</Label>
+                  <Input />
+                </TextField>
+                <IconPicker value={icon} kind={rule.defaultIcon ?? "other"} change={setIcon} disabled={busy} />
+                {params && <PowerEditor value={params.powerPolicy} disabled={busy} channel={queryChannel(rule.engine, params)}
+                  change={powerPolicy => setParams(old => old && ({ ...old, powerPolicy }))} />}
+                {params && <Parameters file={params} change={setParams} />}
+              </div>
+              <div data-rule-panel="protocol" className={protocol ? "flex flex-col gap-4" : "hidden"}>
+                {/* Only the optional personal draft needs a HID template. Always edit
+                    the native protocol in place, preserving all steps and variants. */}
+                {exact && params && params.config.reports.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 p-3 bg-surface-secondary rounded-xl">
+                    {params.config.reports.length > 1 && (
+                      <div className="flex-1 min-w-32">
+                        <RuleChoice
+                          label={t("电量报告")}
+                          value={choice || params.config.reports[0]}
+                          options={params.config.reports.map((k) => [k, k])}
+                          change={pick}
+                        />
+                      </div>
+                    )}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      isDisabled={busy || !name.trim()}
+                      onPress={() => {
+                        advanced(
+                          libraryDraft(rule, params, choice || params.config.reports[0], name.trim(), icon),
+                        )
+                      }}
+                    >
+                      <SlidersHorizontal size={16} />
+                      {t("个人规则")}
+                    </Button>
+                    <p className="basis-full text-xs leading-5 text-muted">
+                      {t("保存为个人规则，试读并启用后生效。")}
+                    </p>
+                  </div>
+                )}
+                {params && <ProtocolParameters file={params} change={setParams} />}
+              </div>
             </form>
             <Feedback message={error} />
           </Modal.Body>

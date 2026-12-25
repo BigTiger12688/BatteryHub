@@ -239,7 +239,7 @@ export function FlowEditor({ flows, change }: {flows:Flow[];change:(v:Flow[])=>v
     const slots = audio ? 1 : flow.steps.length
     const simple = !sys && flow.steps.every(s=>["input","output","feature","get","send"].includes(s.op)&&!s.fragments)
     const patch = (p:Partial<Flow>)=>change(replace(flows,i,p))
-    return <details key={i} className="rounded-2xl bg-surface-secondary p-4">
+    return <details key={i} open={i === 0} className="rounded-2xl bg-surface-secondary p-4">
       <summary className="cursor-pointer text-sm font-medium wrap-anywhere">
         {t("电量报告")} {i+1} · {flow.aliases?.length ? flow.aliases.map(a=>a[1]).join(" / ") : flow.name} · <bdi dir="ltr">{sys?.transport}{(flow.page!=null || !!flow.pages?.length) && (flow.page!=null?hex(flow.page,4):flow.pages!.map(p=>hex(p,4)).join("/"))+":"+(flow.usages.map(u=>hex(u,4)).join("/")||"*")}{flow.interface != null && " IF "+flow.interface}{flow.bluetooth!=null && (flow.bluetooth?" Bluetooth":" USB")}</bdi>
       </summary>

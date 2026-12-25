@@ -55,7 +55,10 @@ const done = () => {}
 window.__TAURI_INTERNALS__ = {invoke:async (cmd,data) => {
   if (cmd==="phrases") return data.labels.map(([,en])=>window.translations[en]??en)
   if (cmd==="profiles" && data.action==="ruleFile") {
-    const flows = win ? [{name:"Test", steps:[], fields:[], usages:[], system:{transport:win}}] : undefined
+    const flow = {name:"Test", steps:[], fields:[], usages:[]}
+    const flows = win ? [{...flow, system:{transport:win}}] : p.has("flow") ? [{...flow,
+      steps:[{op:"output", request:[1,2], min:2, timeout:400, delay:0, attempts:1, accept:[]}]
+    }] : undefined
     const config = {reports:[], transactions:[], flows}
     return {revision:1, json:JSON.stringify({name:"Test", config, powerPolicy:policy, templates:{}})}
   }
@@ -67,7 +70,7 @@ await prepare(p.get("lang")||"zh-CN")
 createRoot(document.getElementById("root")).render(<>
   <Toast.Provider />
   {view==="personal" ? <ProfileEditor profile={profile} disabled={false} onSave={async data=>{window.sent=data}} />
-   : view==="library" ? <RuleDialog rule={{id:"test",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
+   : view==="library" ? <RuleDialog rule={{id:win?"test":"1234:ABCD",name:"Test",engine:win?"Windows":"test",product:"PRIVATE"}}
        close={done} done={done} />
    : <Details d={device} snap={snap} close={done} history={done} />}
 </>)
@@ -195,8 +198,38 @@ try {
   await open("view=library&win=batteryClass")
   await button("空闲时的主动查询").waitFor()
   assert.equal(await button("通信策略").count(),0)
+  await button("高级设置").click()
+  await page.getByText(/batteryClass/).first().waitFor()
+
+  // A flow without report templates must be editable without converting it to a personal rule.
+  await open("view=library&flow&dark")
+  await button("高级设置").click()
+  const request = page.getByRole("textbox",{name:/HEX/})
+  assert.equal(await request.inputValue(),"01 02")
+  await request.fill("01")
+  await button("常规").click()
+  await button("保存").click()
+  await request.waitFor()
+  assert.equal(await page.evaluate(() => !!window.sent),false)
+  await request.fill("01 03")
+  await button("常规").click()
+  await select("低干扰")
+  await button("高级设置").click()
+  assert.equal(await request.inputValue(),"01 03")
+  const edited = (await save()).data
+  assert.equal(edited.action,"ruleEdit")
+  assert.equal(edited.data.file.powerPolicy.interaction,"gentle")
+  assert.deepEqual(edited.data.file.config.flows[0].steps[0].request,[1,3])
 
   for (const dark of [true, false]) for (const [i, lang] of locales.entries()) {
+    await open("view=library&flow&lang="+lang+(dark ? "&dark" : ""))
+    const modes = page.locator('[role="dialog"] .mode-buttons button')
+    await modes.nth(1).click()
+    assert.equal(await modes.nth(1).getAttribute("aria-pressed"),"true")
+    await page.locator('[data-rule-panel="protocol"] details[open] input').first().waitFor()
+    assert.ok(await modes.evaluateAll(items => items.length === 2 && items.every(el =>
+      el.innerText.trim() && el.scrollWidth <= el.clientWidth + 2 && el.getBoundingClientRect().right <= innerWidth
+    )),lang+" rule mode switch")
     await details("mode=passive&lang="+lang+(dark ? "&dark" : ""))
     const label = i===0 ? "复制脱敏诊断" : labels.find(row => row[0]==="Copy redacted diagnostics")[i-1]
     await button(label).waitFor()
