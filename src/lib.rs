@@ -124,6 +124,10 @@ pub struct Device {
     /// Consumed by the monitor. Never part of a stored or exported reading.
     #[serde(skip)]
     pub replayed: bool,
+    /// The poll was due but no transfer could run. Keep the previous link
+    /// decision and mark its last measurement stale, even without I/O stats.
+    #[serde(skip)]
+    pub poll_deferred: bool,
     /// Physical HID product, independent of the logical model or slot ID.
     #[serde(skip)]
     pub input_id: Option<(u16, u16)>,
@@ -185,6 +189,7 @@ impl Default for Device {
             reception: None,
             cached_at: None,
             replayed: false,
+            poll_deferred: false,
             input_id: None,
             battery_identity: None,
             usb_id: None,
@@ -223,6 +228,16 @@ pub mod windows_devices;
 pub mod monitor;
 
 impl Device {
+    pub(crate) fn deferred(key: String) -> Self {
+        Self {
+            key,
+            connected: false,
+            replayed: true,
+            poll_deferred: true,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn with_product(mut self, id: (u16, u16)) -> Self {
         self.usb_id = Some(id);
         self.library_id

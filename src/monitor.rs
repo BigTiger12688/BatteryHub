@@ -705,6 +705,7 @@ impl Monitor {
         }
         let before = self.devices.clone();
         let mut replayed = HashSet::new();
+        let mut deferred = HashSet::new();
         input.retain_mut(|d| {
             // Connection and diagnostics may change independently of the
             // sample. Do not learn, notify or lengthen grace from cached data.
@@ -734,6 +735,9 @@ impl Monitor {
                 return true;
             }
             if self.devices.iter().any(|old| old.key == d.key) {
+                if d.poll_deferred {
+                    deferred.insert(d.key.clone());
+                }
                 // Bare scheduler placeholders and absent siblings of a partial
                 // event are not actual reads from the measurement cache.
                 if !d.name.is_empty() {
@@ -748,8 +752,9 @@ impl Monitor {
         for old in self.devices.iter_mut().filter(|d| Feed::of(&d.key) == feed) {
             // On Standard, a replayed sibling can come from an unrelated
             // input event. Other feeds replay a denied query explicitly.
-            if (feed != Feed::Standard || !replayed.contains(&old.key))
-                && crate::hid::traffic::skipped(&old.key)
+            if (deferred.contains(&old.key)
+                || ((feed != Feed::Standard || !replayed.contains(&old.key))
+                    && crate::hid::traffic::skipped(&old.key)))
                 && !input.iter().any(|row| row.key == old.key)
             {
                 replayed.insert(old.key.clone());

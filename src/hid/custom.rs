@@ -735,12 +735,7 @@ impl Profile {
         if !published {
             return self.offline_row(id);
         }
-        Device {
-            key: format!("custom:{id}"),
-            replayed: true,
-            connected: false,
-            ..Default::default()
-        }
+        Device::deferred(format!("custom:{id}"))
     }
 
     fn cached_row(
@@ -756,7 +751,9 @@ impl Profile {
             && !device.replayed
             && started.saturating_duration_since(*at) >= self.cadence(id, plan)
         {
-            return None;
+            // An expired success here means the worker ran out of time
+            // before reaching this rule. Real failures replace the entry.
+            return Some(Device::deferred(format!("custom:{id}")));
         }
         let mut row = device.clone();
         row.replayed |= *at != started;
@@ -1685,6 +1682,42 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../docs/custom-device.example.json");
     fn sample() -> Profile {
         parse_profile(&json!({"json":EXAMPLE})).unwrap()
+    }
+
+    #[test]
+    fn missed_batch_budget_neither_disconnects_nor_renews_a_receivers_sample() {
+        use crate::monitor::{Feed, Monitor};
+        let profile = sample();
+        let key = "custom:overdue";
+        let mut m = Monitor::default();
+        let row = Device {
+            key: key.into(),
+            percent: 78,
+            ..Default::default()
+        };
+        m.receive(Feed::Custom, vec![row.clone()], 100);
+        let at = Instant::now();
+        let entry = (at, row);
+        for gap in [3600, 7200] {
+            let marker = profile
+                .cached_row(
+                    "overdue",
+                    &entry,
+                    at + Duration::from_secs(gap),
+                    &QueryPlan::default(),
+                )
+                .unwrap();
+            assert!(marker.poll_deferred && marker.replayed);
+            assert!(
+                m.receive(Feed::Custom, vec![marker], 100 + gap as i64)
+                    .is_empty()
+            );
+            assert!(m.devices[0].connected && !m.devices[0].live());
+            assert_eq!(m.devices[0].cached_at, Some(100));
+            assert_eq!(m.minimum(), None);
+        }
+        m.receive(Feed::Custom, vec![entry.1], 7400);
+        assert_eq!(m.minimum(), Some(78));
     }
 
     #[test]
