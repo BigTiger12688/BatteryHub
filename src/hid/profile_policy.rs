@@ -93,7 +93,14 @@ pub(super) static SHARED: LazyLock<Vec<SharedInput>> = LazyLock::new(|| {
 });
 
 pub(super) fn shared(pair: (u16, u16)) -> Option<&'static SharedInput> {
-    SHARED.iter().find(|d| d.product == pair)
+    static INDEX: LazyLock<std::collections::BTreeMap<(u16, u16), usize>> = LazyLock::new(|| {
+        SHARED
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.product, i))
+            .collect()
+    });
+    INDEX.get(&pair).map(|&i| &SHARED[i])
 }
 
 pub(super) fn pause(pair: (u16, u16)) -> Result<Option<MutexGuard<'static, ()>>, String> {
@@ -110,10 +117,12 @@ pub(super) fn reserved(pair: (u16, u16)) -> bool {
     super::safety::blocked_product(pair) || excluded(pair)
 }
 pub(super) fn excluded(pair: (u16, u16)) -> bool {
-    SHARED.iter().any(|d| {
-        d.spec
-            .exclude
+    static EXCLUDED: LazyLock<std::collections::BTreeSet<(u16, u16)>> = LazyLock::new(|| {
+        SHARED
             .iter()
-            .any(|s| super::models::pair(s) == Some(pair))
-    })
+            .flat_map(|d| &d.spec.exclude)
+            .filter_map(|s| super::models::pair(s))
+            .collect()
+    });
+    EXCLUDED.contains(&pair)
 }

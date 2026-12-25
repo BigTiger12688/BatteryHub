@@ -245,6 +245,12 @@ impl ReceiverSchedule {
         self.attempts.insert(key.into(), (now, base));
         true
     }
+    fn interrupted(&mut self, key: String) -> Device {
+        // A busy interface is not proof of disconnection. Keep the deadline
+        // so a sharing violation cannot spin up a tight retry loop.
+        self.links.remove(&key);
+        Device::deferred(key)
+    }
     fn unavailable(&mut self) -> Vec<Device> {
         // Discovery failed. There is no evidence of removal and no usable
         // handle until enumeration recovers. Keep the last poll deadlines.
@@ -264,19 +270,29 @@ impl ReceiverSchedule {
         self.links
             .retain(|_, link| link.current() && std::ptr::eq(link.api.as_ptr(), &*api));
         let mut out = vec![];
-        for input in SHARED.iter() {
-            let (vid, pid) = input.product;
+        // Walk the current inventory once. Unattached products need no
+        // template, transaction lock or policy lookup.
+        let mut attached = BTreeMap::new();
+        for info in api.device_list() {
+            let pair = (info.vendor_id(), info.product_id());
+            let Some(input) = super::profile_policy::shared(pair) else {
+                continue;
+            };
+            if (info.usage_page(), info.usage()) == input.collection
+                && !super::safety::blocked(info)
+            {
+                attached
+                    .entry(pair)
+                    .or_insert_with(|| (input, Vec::new()))
+                    .1
+                    .push(info);
+            }
+        }
+        for ((vid, pid), (input, receivers)) in attached {
             if ignored(vid, pid) || super::custom::replaced(input.product) {
                 continue;
             }
-            let receivers = api
-                .device_list()
-                .filter(|c| {
-                    (c.vendor_id(), c.product_id()) == input.product
-                        && (c.usage_page(), c.usage()) == input.collection
-                        && !super::safety::blocked(c)
-                })
-                .collect::<Vec<_>>();
+            let stamp = super::discovery::ReadStamp::capture();
             let custom = if receivers.len() == 1 {
                 super::custom::override_for(input)
             } else {
@@ -357,11 +373,15 @@ impl ReceiverSchedule {
                     });
                     continue;
                 }
-                let Some(size) = lengths(info) else { continue };
+                let Some(size) = lengths(info) else {
+                    out.push(self.interrupted(key));
+                    continue;
+                };
                 if !input.accepts(vid, pid, (info.usage_page(), info.usage()), size) {
                     continue;
                 }
-                if ignored(vid, pid) {
+                if !stamp.current() || ignored(vid, pid) {
+                    out.push(self.interrupted(key));
                     continue;
                 }
                 let _batch = super::traffic::known(input.product, &key, policy);
@@ -380,6 +400,7 @@ impl ReceiverSchedule {
                     }
                     _ => {
                         let Ok(device) = crate::hid::access::open(info, &api) else {
+                            out.push(self.interrupted(key));
                             continue;
                         };
                         Receiver {
@@ -397,17 +418,24 @@ impl ReceiverSchedule {
                         }
                     }
                 };
+                if !stamp.current() || !receiver.current() {
+                    out.push(self.interrupted(key));
+                    continue;
+                }
                 receiver.wake = false;
                 crate::energy::observe(&key, crate::energy::Event::Query);
-                if let Some(reading) =
-                    query(&receiver.device, request, timeout, |r| match &custom {
-                        Some(rule) => rule.decode(r, &key).map(|mut d| {
-                            input.detail(r, &mut d);
-                            d
-                        }),
-                        None => input.decode(r, &key),
-                    })
-                {
+                let reply = query(&receiver.device, request, timeout, |r| match &custom {
+                    Some(rule) => rule.decode(r, &key).map(|mut d| {
+                        input.detail(r, &mut d);
+                        d
+                    }),
+                    None => input.decode(r, &key),
+                });
+                if !stamp.current() || !receiver.current() || ignored(vid, pid) {
+                    out.push(self.interrupted(key));
+                    continue;
+                }
+                if let Some(reading) = reply {
                     super::traffic::finish(Some(&key), true);
                     receiver.last = levels(&reading);
                     let urgent = receiver
@@ -441,6 +469,42 @@ impl ReceiverSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn indexed_receivers_and_exclusions_match_all_schedules() {
+        for item in SHARED.iter() {
+            assert!(std::ptr::eq(
+                item,
+                super::super::profile_policy::shared(item.product).unwrap()
+            ));
+            for pair in &item.spec.exclude {
+                assert!(super::super::profile_policy::excluded(
+                    super::super::models::pair(pair).unwrap()
+                ));
+            }
+        }
+        assert!(super::super::profile_policy::shared((0, 0)).is_none());
+    }
+    #[test]
+    fn busy_collection_preserves_age_and_does_not_retry_until_due() {
+        use crate::monitor::{Feed, Monitor};
+        let mut schedule = ReceiverSchedule::default();
+        let mut m = Monitor::default();
+        let key = format!("{}busy", target().spec.identity);
+        let at = Instant::now();
+        let gap = Duration::from_secs(30);
+        let plan = QueryPlan::default();
+        m.receive(Feed::Scheduled, vec![decode(&sample(), &key).unwrap()], 100);
+        assert!(schedule.due(&key, at, gap, &plan, false));
+        m.receive(
+            Feed::Scheduled,
+            vec![schedule.interrupted(key.clone())],
+            130,
+        );
+        assert_eq!(m.devices[0].cached_at, Some(100));
+        assert!(!m.devices[0].live());
+        assert!(!schedule.due(&key, at + Duration::from_secs(1), gap, &plan, false));
+        assert!(schedule.due(&key, at + gap, gap, &plan, false));
+    }
     #[test]
     fn expired_inventory_does_not_bypass_poll_deadlines() {
         let mut schedule = ReceiverSchedule::default();
