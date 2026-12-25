@@ -172,17 +172,27 @@ impl Receiver {
     }
 }
 impl ReceiverSchedule {
+    // A discarded inventory (including uncached enumeration on systems without
+    // a HID watcher) invalidates handles, not the previous poll deadline.
+    // Hotplug, manual refresh and configuration changes already supply force.
+    fn wake_due(
+        current: bool,
+        wake: bool,
+        attempt: Option<&(Instant, Duration)>,
+        now: Instant,
+    ) -> bool {
+        current
+            && wake
+            && attempt.is_some_and(|(at, base)| now.saturating_duration_since(*at) >= *base)
+    }
+
     pub fn wake_requested(&mut self) -> bool {
         let now = Instant::now();
         self.links.iter_mut().any(|(key, link)| {
             // Do not turn a stream of duplicate inputs or a noisy composite
             // interface into a 200 ms query loop. Latch hints until eligible.
             link.hint(key);
-            link.wake
-                && self
-                    .attempts
-                    .get(key)
-                    .is_some_and(|(at, base)| now.saturating_duration_since(*at) >= *base)
+            Self::wake_due(link.current(), link.wake, self.attempts.get(key), now)
         })
     }
     fn gap(&self, key: &str, base: Duration, plan: &QueryPlan) -> Duration {
@@ -248,6 +258,8 @@ impl ReceiverSchedule {
         let Ok(api) = super::discovery::api() else {
             return self.unavailable();
         };
+        self.links
+            .retain(|_, link| link.current() && std::ptr::eq(link.api.as_ptr(), &*api));
         let mut out = vec![];
         for input in SHARED.iter() {
             let (vid, pid) = input.product;
@@ -301,17 +313,9 @@ impl ReceiverSchedule {
                 let adaptive = limit.is_some();
                 let mut hinted = false;
                 if let Some(link) = self.links.get_mut(&key) {
-                    hinted = !link.current()
-                        || (link.wake
-                            && self.attempts.get(&key).is_some_and(|(at, base)| {
-                                start.saturating_duration_since(*at) >= *base
-                            }));
-                    if !adaptive
-                        || force
-                        || hinted
-                        || link.personal != custom.is_some()
-                        || !std::ptr::eq(link.api.as_ptr(), &*api)
-                    {
+                    hinted =
+                        Self::wake_due(link.current(), link.wake, self.attempts.get(&key), start);
+                    if !adaptive || force || hinted || link.personal != custom.is_some() {
                         link.gap = interval;
                         link.stable = Default::default();
                     }
@@ -434,6 +438,28 @@ impl ReceiverSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_inventory_does_not_bypass_poll_deadlines() {
+        let mut schedule = ReceiverSchedule::default();
+        let plan = QueryPlan::default();
+        let start = Instant::now();
+        let period = Duration::from_secs(60);
+        assert!(schedule.due("rx", start, period, &plan, false));
+        for second in 1..60 {
+            let now = start + Duration::from_secs(second);
+            let hint = ReceiverSchedule::wake_due(false, true, schedule.attempts.get("rx"), now);
+            assert!(!schedule.due("rx", now, period, &plan, hint));
+        }
+        let at = start + period;
+        let last = schedule.attempts.get("rx");
+        assert!(!ReceiverSchedule::wake_due(false, true, last, at));
+        assert!(!ReceiverSchedule::wake_due(true, false, last, at));
+        assert!(ReceiverSchedule::wake_due(true, true, last, at));
+        assert!(schedule.due("rx", at, period, &plan, false));
+        // A real reinsertion still reads immediately.
+        assert!(schedule.due("rx", at + Duration::from_secs(1), period, &plan, true));
+    }
+
     #[test]
     fn failed_discovery_is_not_an_empty_inventory_or_a_new_sample() {
         use crate::monitor::{Feed, Monitor};
