@@ -51,6 +51,8 @@ pub(super) struct Details {
     models: Arc<models::Index>,
     snapshot: Arc<engine::Snapshot>,
     meta: Value,
+    by_id: Arc<HashMap<String, usize>>,
+    by_product: Arc<HashMap<Product, Vec<usize>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -275,6 +277,15 @@ fn decode<'a>(
     }) {
         return Err("设备库目标冲突".into());
     }
+    // Index only the ordinary rule records. Bindings and adapters already
+    // have their own maps. Each snapshot owns its offsets across activation.
+    for (i, r) in rules.iter().enumerate() {
+        Arc::make_mut(&mut details.by_id).insert(r.id.clone(), i);
+        Arc::make_mut(&mut details.by_product)
+            .entry(r.profile.ids())
+            .or_default()
+            .push(i);
+    }
     details.models = Arc::new(models);
     details.meta["protocols"] = json!(snapshot.protocols.len());
     details.snapshot = Arc::new(snapshot);
@@ -354,12 +365,23 @@ impl Catalog {
                 .collect(),
         )
     }
+    fn rule(&self, id: &str) -> Option<&Rule> {
+        self.details.by_id.get(id).and_then(|i| self.rules.get(*i))
+    }
+    fn product_rules(&self, pair: Product) -> impl Iterator<Item = &Rule> {
+        self.details
+            .by_product
+            .get(&pair)
+            .into_iter()
+            .flatten()
+            .map(|i| &self.rules[*i])
+    }
     fn active(&self, rule: &Rule) -> bool {
         let (vid, pid) = rule.profile.ids();
         !self.disabled.contains(&rule.id)
             && !super::native::deleted(&rule.id)
             && !super::super::ignored(vid, pid)
-            && self.rules.contains(rule)
+            && self.rule(&rule.id) == Some(rule)
     }
 
     fn select_active(
@@ -395,7 +417,7 @@ impl Catalog {
     // Unplugging a known receiver is not deletion of its rule. Releasing
     // the timer lets the same path be read immediately on reattachment.
     fn detached(&mut self, rule: &Rule, started: Instant, known: bool) {
-        if self.superseded(&rule.id, started) || !self.rules.contains(rule) {
+        if self.superseded(&rule.id, started) || self.rule(&rule.id) != Some(rule) {
             return;
         }
         self.attempted.remove(&rule.id);
@@ -503,11 +525,11 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
         } else {
             lib.rules.len() + lib.details.snapshot.configs.len()
         });
-        for r in lib
-            .rules
-            .iter()
-            .filter(|r| only.is_none_or(|id| r.id == id))
-        {
+        let selected = match only {
+            None => lib.rules.as_slice(),
+            Some(id) => lib.rule(id).map_or(&[][..], std::slice::from_ref),
+        };
+        for r in selected {
             let (v, p) = r.profile.ids();
             rows.push(json!({
                 "name":r.profile.name,"product":format!("{v:04X}:{p:04X}"),"id":r.id,
@@ -548,13 +570,9 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
 pub(super) fn next_due(started: Instant, fallback: Instant, plan: &QueryPlan) -> Instant {
     locked(|lib| {
         Ok(lib
-            .rules
+            .attempted
             .iter()
-            .filter_map(|r| {
-                lib.attempted
-                    .get(&r.id)
-                    .map(|at| *at + r.profile.cadence(&r.id, plan))
-            })
+            .filter_map(|(id, at)| lib.rule(id).map(|r| *at + r.profile.cadence(id, plan)))
             .filter(|due| *due > started)
             .fold(fallback, Instant::min))
     })
@@ -567,7 +585,7 @@ pub(super) fn toggle(data: &Value) -> Result<Value> {
     let id = data["id"].as_str().ok_or("请选择设备库规则")?;
     let enabled = data["enabled"].as_bool().ok_or("请指定要启用还是停用")?;
     let list = locked(|lib| {
-        if !lib.rules.iter().any(|rule| rule.id == id) {
+        if lib.rule(id).is_none() {
             return Err("设备库规则不存在".into());
         }
         let mut disabled = lib.disabled.clone();
@@ -594,7 +612,7 @@ pub(super) fn toggle(data: &Value) -> Result<Value> {
 
 // Disabled rules remain excluded from experimental probing.
 pub(super) fn reserved(pair: Product) -> bool {
-    locked(|lib| Ok(lib.rules.iter().any(|r| r.profile.ids() == pair))).unwrap_or(true)
+    locked(|lib| Ok(lib.details.by_product.contains_key(&pair))).unwrap_or(true)
 }
 
 fn active_products(records: &[Record]) -> BTreeSet<Product> {
@@ -616,6 +634,20 @@ fn unbound_products(records: &[Record]) -> BTreeSet<Product> {
 
 fn personal() -> Result<BTreeSet<Product>> {
     with_state(|s| Ok(active_products(&s.records)))
+}
+
+pub(super) fn matching(pair: Product, matches: impl Fn(&Rule) -> bool) -> Option<Rule> {
+    if personal().ok()?.contains(&pair) {
+        return None;
+    }
+    locked(|lib| {
+        Ok(lib
+            .product_rules(pair)
+            .find(|r| lib.active(r) && matches(r))
+            .cloned())
+    })
+    .ok()
+    .flatten()
 }
 
 pub(super) fn enabled() -> Vec<Rule> {
@@ -830,6 +862,30 @@ mod tests {
     }
     fn doc(rules: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({"version":1,"schema":1,"rules":rules})).unwrap()
+    }
+    #[test]
+    fn rule_indexes_keep_shared_product_revisions_separate_after_reordering() {
+        let first = rule();
+        let mut other = rule();
+        other["id"] = json!("rev-b");
+        other["release"] = json!(257);
+        for batch in [json!([first, other]), json!([other, first])] {
+            let (rules, details) = parse(&doc(batch)).unwrap();
+            let pair = rules[0].profile.ids();
+            let lib = Catalog {
+                rules,
+                details,
+                sessions: Default::default(),
+                disabled: Default::default(),
+                cache: Default::default(),
+                attempted: Default::default(),
+            };
+            assert_eq!(lib.product_rules(pair).count(), 2);
+            assert_eq!(lib.product_rules((0, 0)).count(), 0);
+            assert_eq!(lib.rule("official-rev-b").unwrap().release, 257);
+            assert_eq!(lib.rule("official-test-only").unwrap().release, 256);
+            assert!(lib.rule("missing").is_none());
+        }
     }
     #[test]
     fn all_bundled_views_use_the_same_validated_index() {
@@ -1169,12 +1225,14 @@ mod tests {
     }
     #[test]
     fn disabled_rules_and_replaced_revisions_cannot_publish_stale_results() {
-        let (mut rules, _) = parse(&doc(json!([rule()]))).unwrap();
-        let previous = rules[0].clone();
+        let (old, _) = parse(&doc(json!([rule()]))).unwrap();
+        let previous = old[0].clone();
         assert_eq!(previous.id, "official-test-only");
-        rules[0].release += 1;
+        let mut next = rule();
+        next["release"] = json!(previous.release + 1);
+        let (rules, details) = parse(&doc(json!([next]))).unwrap();
         let mut lib = Catalog {
-            details: Details::default(),
+            details,
             sessions: BTreeMap::new(),
             rules,
             disabled: BTreeSet::new(),

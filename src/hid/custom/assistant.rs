@@ -246,10 +246,9 @@ impl Inventory {
                 .any(|r| r.enabled && r.profile.ids() == pair))
         })? {
             found.status = "personal";
-        } else if let Some(rule) = catalog::enabled()
-            .into_iter()
-            .find(|rule| found.reports.iter().any(|r| matches_rule(r, rule)))
-        {
+        } else if let Some(rule) = catalog::matching(pair, |rule| {
+            found.reports.iter().any(|r| matches_rule(r, rule))
+        }) {
             found.status = "official";
             found.rule = Some(rule);
         }
