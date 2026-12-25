@@ -71,7 +71,7 @@ struct Traffic {
     scanning: bool,
     finished: Option<Instant>,
 }
-pub(super) struct Scan(Arc<Channel>);
+pub(super) struct Scan(Arc<Channel>, Instant);
 pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
     let id = (info.vendor_id(), info.product_id());
     let channel = CHANNELS.lock().ok()?.get(&id)?.clone();
@@ -79,7 +79,7 @@ pub(super) fn begin(info: &DeviceInfo) -> Option<Scan> {
         return None;
     }
     channel.traffic.lock().ok()?.scanning = true;
-    Some(Scan(channel))
+    Some(Scan(channel, Instant::now()))
 }
 impl Scan {
     pub(super) fn identify(&self, key: &str, rule: &str) {
@@ -87,6 +87,12 @@ impl Scan {
             return;
         };
         rule.clone_into(&mut traffic.rule);
+        // identify() runs only after a validated foreground response.
+        // Discard mail predating that scan, or addressed to a former peer.
+        let rebound = traffic.key.as_deref().is_some_and(|old| old != key);
+        if let Ok(mut sample) = self.0.sample.lock() {
+            sample.take_if(|(received, _)| rebound || *received < self.1);
+        }
         if traffic.key.as_deref() == Some(key) {
             return;
         }
@@ -394,6 +400,13 @@ fn watch(
                     }
                     continue;
                 }
+                // Don't initiate another exchange while a foreground query
+                // is in flight or its answer may still be queued. Keep any
+                // already admitted two-step exchange intact.
+                if state.ready(now) && state.waiting.is_none() && worker.independent(now).is_none()
+                {
+                    continue;
+                }
                 if state.ready(now) && state.waiting.is_none() && crate::activity::busy(id) {
                     let source = worker
                         .traffic
@@ -549,6 +562,8 @@ fn refresh(d: &Device, reading: Reading) -> Device {
         radio_silent: false,
         cached_at: None,
         sleep_hold_until: None,
+        pending_until: None,
+        poll_deferred: false,
         replayed: false,
         detail: String::new(),
         charging: reading.charging,
@@ -585,6 +600,10 @@ pub fn power_events(devices: &[Device]) -> Vec<Device> {
         });
         let Some(d) = matches.next() else { continue };
         if matches.next().is_some()
+            || !w
+                .traffic
+                .lock()
+                .is_ok_and(|t| t.key.as_ref().is_none_or(|k| k == &d.key))
             || !d.batteries.is_empty()
             || !d.level.is_empty()
             || w.identity != d.battery_identity
@@ -791,12 +810,15 @@ mod tests {
             inferred_full: true,
             low_signal: true,
             sleep_hold_until: Some(12),
+            pending_until: Some(9),
+            poll_deferred: true,
             replayed: true,
             ..Default::default()
         };
         let normal = refresh(&prev, Reading::new(41, false).unwrap());
         assert!(!normal.full && !normal.inferred_full && !normal.full_signal && !normal.low_signal);
         assert!(normal.live() && normal.sleep_hold_until.is_none() && !normal.replayed);
+        assert!(!normal.poll_deferred && normal.pending_until.is_none());
         let mut low = Reading::new(6, false).unwrap();
         low.low = true;
         let d = refresh(&normal, low);
@@ -1022,15 +1044,25 @@ mod tests {
                 ..Default::default()
             }),
         });
-        let scan = Scan(channel.clone());
+        let now = Instant::now();
+        let scan = Scan(channel.clone(), now);
+        let put =
+            |time| *channel.sample.lock().unwrap() = Some((time, Reading::new(70, false).unwrap()));
+        put(now - Duration::from_millis(5));
         scan.identify("final:key", "test");
+        assert!(channel.sample.lock().unwrap().is_none());
+        put(now + Duration::from_millis(5));
+        scan.identify("final:key", "test");
+        assert!(channel.sample.lock().unwrap().is_some());
+        scan.identify("next:key", "test");
+        assert!(channel.sample.lock().unwrap().is_none());
         assert!(channel.independent(Instant::now()).is_none());
         drop(scan);
         let t = channel.traffic.lock().unwrap().finished.unwrap();
         assert!(channel.independent(t).is_none());
         assert_eq!(
             channel.independent(t + Duration::from_secs(66)).as_deref(),
-            Some("final:key")
+            Some("next:key")
         );
     }
     #[test]
