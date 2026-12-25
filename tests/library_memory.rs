@@ -110,7 +110,19 @@ fn sparse_install_lists_every_rule_and_reads_only_the_selected_file() {
         let exe = std::env::current_exe().unwrap();
         let root = exe.parent().unwrap();
         assert!(root.starts_with(std::env::temp_dir()) && root.join("isolated").exists());
-        library_files::verify_startup().unwrap();
+        let dependency = root
+            .join("device-library")
+            .join(std::fs::read_to_string(root.join("dependency")).unwrap());
+        let backup = std::fs::read(&dependency).unwrap();
+        std::fs::write(&dependency, b"{}").unwrap();
+        assert!(library_files::verify_startup().is_err());
+        std::fs::write(&dependency, backup).unwrap();
+        let tasks: Vec<_> = (0..8)
+            .map(|_| std::thread::spawn(library_files::verify_startup))
+            .collect();
+        for task in tasks {
+            task.join().unwrap().unwrap();
+        }
         let status = library::load().unwrap();
         let rows = command("ruleIndex", json!({})).unwrap();
         assert_eq!(rows.as_array().unwrap().len(), status.count);
@@ -141,6 +153,9 @@ fn sparse_install_lists_every_rule_and_reads_only_the_selected_file() {
     let mut id = None;
     for (name, row) in files.lines().skip(1).zip(&routes) {
         if row.is_null() {
+            if !dir.join("dependency").exists() {
+                std::fs::write(dir.join("dependency"), name).unwrap();
+            }
             std::fs::copy(source.join(name), lib.join(name)).unwrap();
         } else if id.is_none() && row[1].as_u64().unwrap() > 0 && row[0]["id"].is_string() {
             id = row[0]["id"].as_str();

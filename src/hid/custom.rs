@@ -34,7 +34,7 @@ pub(crate) mod sequence;
 mod support_trial;
 mod transaction;
 pub use catalog::validate_library;
-pub(crate) use catalog::{activate_library, validate_snapshot};
+pub(crate) use catalog::{activate_library, prepare_index, validate_snapshot};
 use layout::{Battery, Connection, Flag};
 use transaction::{ExtraReport, Query};
 

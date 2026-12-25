@@ -67,7 +67,7 @@ pub(crate) fn part(offset: usize) -> io::Result<String> {
 }
 /// Check the catalog identity without opening unrelated product files.
 pub fn verify_startup() -> io::Result<()> {
-    routing().map(drop)
+    crate::hid::custom::prepare_index().map_err(io::Error::other)
 }
 pub(crate) fn identity() -> (u32, usize, usize, &'static str) {
     let version = env!("BATTERYHUB_CATALOG_VERSION").parse().unwrap();
@@ -88,13 +88,8 @@ pub(crate) fn is_bundle(bytes: &[u8]) -> bool {
     let (_, _, size, hash) = identity();
     bytes.len() == size && files::digest(bytes) == hash
 }
-// Keep only the discovery dependencies and compact directory in memory.
-// OnceLock is populated only on success so an explicit repair can retry.
-pub(crate) fn routing() -> io::Result<&'static [u8]> {
-    static ROUTES: OnceLock<Vec<u8>> = OnceLock::new();
-    if let Some(v) = ROUTES.get() {
-        return Ok(v);
-    }
+// Temporary input to the typed index. Do not retain both representations.
+pub(crate) fn routing() -> io::Result<Vec<u8>> {
     let metadata = part(0)?;
     let mut doc = metadata
         .strip_suffix('}')
@@ -117,7 +112,7 @@ pub(crate) fn routing() -> io::Result<&'static [u8]> {
         }
     }
     doc.push_str("]}");
-    Ok(ROUTES.get_or_init(|| doc.into_bytes()))
+    Ok(doc.into_bytes())
 }
 fn recovery_root() -> PathBuf {
     crate::monitor::data_dir().join("updates/device-library/bundled")

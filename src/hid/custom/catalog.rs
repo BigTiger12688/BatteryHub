@@ -5,7 +5,7 @@ use super::*;
 use crate::hid::{engine, models};
 use std::{
     collections::HashMap,
-    sync::{Arc, LazyLock, OnceLock},
+    sync::{Arc, OnceLock},
 };
 
 #[cfg(test)]
@@ -66,23 +66,30 @@ pub(super) struct Rule {
 // Build the trusted reference index without looking up its own drivers.
 // Other snapshots must pass the same checks against this immutable baseline.
 type Library = (Vec<Rule>, Details);
-static BASE: LazyLock<Result<Library>> = LazyLock::new(|| {
-    decode(
-        crate::library_files::routing().map_err(|e| e.to_string())?,
-        true,
-        std::borrow::Cow::Borrowed,
-    )
-});
-
+// Do not cache an I/O failure. A repair, including recovery of a
+// discovery provider, must be usable in this same process.
+fn base() -> Result<&'static Library> {
+    static BASE: OnceLock<Library> = OnceLock::new();
+    static BUILD: Mutex<()> = Mutex::new(());
+    if let Some(index) = BASE.get() {
+        return Ok(index);
+    }
+    let _guard = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(index) = BASE.get() {
+        return Ok(index);
+    }
+    let bytes = crate::library_files::routing().map_err(|e| e.to_string())?;
+    let index = decode(&bytes, true, |s| std::borrow::Cow::Owned(s.to_owned()))?;
+    Ok(BASE.get_or_init(|| index))
+}
+pub(crate) fn prepare_index() -> Result<()> {
+    base().map(drop)
+}
 pub(in crate::hid) fn base_models() -> Arc<models::Index> {
-    BASE.as_ref().expect("embedded bindings").1.models.clone()
+    base().expect("embedded bindings").1.models.clone()
 }
 pub(in crate::hid) fn base_snapshot() -> Arc<engine::Snapshot> {
-    BASE.as_ref()
-        .expect("embedded configuration")
-        .1
-        .snapshot
-        .clone()
+    base().expect("embedded configuration").1.snapshot.clone()
 }
 
 fn check((rules, details): &Library) -> Result<()> {
@@ -115,7 +122,7 @@ fn check((rules, details): &Library) -> Result<()> {
 pub(super) fn parse(bytes: &[u8]) -> Result<Library> {
     if crate::library_files::is_bundle(bytes) {
         static CHECK: OnceLock<Result<()>> = OnceLock::new();
-        let base = BASE.as_ref().map_err(Clone::clone)?;
+        let base = base()?;
         CHECK.get_or_init(|| check(base)).clone()?;
         return Ok(base.clone());
     }
@@ -304,7 +311,7 @@ impl Catalog {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
             Err(e) => return Err(e.to_string()),
         };
-        let (rules, details) = BASE.as_ref().map_err(Clone::clone)?.clone();
+        let (rules, details) = base()?.clone();
         Ok(Self {
             rules,
             details,
