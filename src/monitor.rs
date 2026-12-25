@@ -1044,6 +1044,15 @@ impl Monitor {
             }
             d.connected = true;
             d.asleep = false;
+            // Input ends a sleep hold, but cannot validate the held battery
+            // for tray ranking or carry old radio/charge flags into a wake.
+            d.sleep_hold_until = None;
+            d.pending_until = None;
+            d.radio_silent = false;
+            d.full_signal = false;
+            d.full = false;
+            d.inferred_full = false;
+            d.low_signal = false;
             d.detail.clear();
             d.charging = false;
             d.millivolts = 0;
@@ -1779,6 +1788,28 @@ mod tests {
         assert_eq!(m.minimum(), Some(61));
         assert!(!m.needs_link_retry());
         assert!(!m.apply_activity(&keys));
+    }
+
+    #[test]
+    fn waking_during_sleep_hold_does_not_rank_cached_charge() {
+        let mut m = Monitor::default();
+        m.devices.push(Device {
+            key: "receiver".into(),
+            percent: 7,
+            cached_at: Some(100),
+            sleep_hold_until: Some(160),
+            asleep: true,
+            radio_silent: true,
+            low_signal: true,
+            ..Default::default()
+        });
+        assert_eq!(m.minimum(), Some(7));
+        assert!(m.apply_activity(&HashSet::from(["receiver".into()])));
+        let d = &m.devices[0];
+        assert!(d.connected && !d.asleep && !d.radio_silent && !d.low_signal);
+        assert_eq!((d.percent, d.cached_at), (7, Some(100)));
+        assert_eq!(m.minimum(), None);
+        assert!(m.needs_link_retry());
     }
 
     #[test]
