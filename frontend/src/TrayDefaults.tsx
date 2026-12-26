@@ -196,7 +196,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
               <Switch.Control><Switch.Thumb /></Switch.Control>
             </Switch.Content>
           </Switch>}
-      {!single && s.tray_auto_show && preview?.visibility === "unavailable" &&
+      {!single && s.tray_auto_show !== false && preview?.visibility === "unavailable" &&
         <p className="display-caption" role="status">{t("Windows 未确认全部图标可见。可从隐藏图标菜单拖到通知区域。")}</p>}
       <div className="tray-preview">
         <div className="display-field">
@@ -209,9 +209,12 @@ function Profile({ snap, names: labels, change, save }: Props) {
         <div className="tray-current" role="group" aria-label={t("当前托盘")}
           data-slots={tray.length ? single ? 1 : tray.length : 0}>
           {tray.length === 0 ? <span className="display-caption">{t("当前仅保留应用菜单图标。")}</span>
-            : single ? <span role="img" aria-label={describe(source)} title={describe(source)}>
-              <Meter pixels={preview?.icons[0]?.[1]} size={large ? 32 : 16} />
-            </span> : preview?.page === page && preview.icons.map(([key, pixels]) => {
+            : single ? <Button size="sm" variant="ghost" isIconOnly
+              aria-label={t("设计合并图标") + " · " + describe(source)} onPress={() => open(common)}>
+              <span role="img" aria-label={describe(source)} title={describe(source)}>
+                <Meter pixels={preview?.icons[0]?.[1]} size={large ? 32 : 16} />
+              </span>
+            </Button> : preview?.page === page && preview.icons.map(([key, pixels]) => {
               const device = tray.find(d => d.key === key)
               return device && <Button size="sm" variant="ghost" isIconOnly key={key}
                 aria-label={t("设计托盘图标") + " · " + targetName(device)}
