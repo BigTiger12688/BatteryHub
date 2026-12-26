@@ -311,10 +311,10 @@ impl Slot {
         let pref = s.devices.get(&d.key);
         let style = pref
             .and_then(|p| p.tray_style.as_deref())
-            .unwrap_or(&s.tray_style);
+            .unwrap_or(&s.device_tray_style);
         let color = pref
             .and_then(|p| p.tray_color.as_deref())
-            .unwrap_or(&s.tray_color);
+            .unwrap_or(&s.device_tray_color);
         // Do not let an Explorer tooltip obscure the WebView preview.
         let tooltip = if s.hover && !s.pinned {
             String::new()
@@ -346,6 +346,11 @@ impl Slot {
         let s = &m.settings;
         let source = m.tray_source();
         let selected = source.map(|(d, _)| d);
+        let composition = s.single_tray_layout.as_ref().and_then(|_| {
+            selected
+                .or_else(|| m.visible().find(|d| s.in_tray(d)))
+                .and_then(|d| Composition::from_group(d, s))
+        });
         let meter = Meter {
             pct: selected.map(|d| d.percent as u8),
             severity: source.map_or(Severity::Normal, |(_, severity)| severity),
@@ -354,7 +359,7 @@ impl Slot {
             // A click on the group opens the overview, even if a single
             // device remains. Only a dedicated slot opens a device's page.
             key: None,
-            composition: None,
+            composition,
             artwork: None,
             tooltip: String::new(),
             light: false,
@@ -364,7 +369,13 @@ impl Slot {
                 &s.tray_style,
                 &s.tray_color,
                 selected.is_some_and(|d| !d.level.is_empty()),
-                selected.map(|d| Self::symbol(d, s)),
+                selected.map(|d| {
+                    s.devices
+                        .get(&d.key)
+                        .and_then(|p| p.display_icon)
+                        .or(d.icon)
+                        .unwrap_or_else(|| symbol(&d.kind))
+                }),
             ),
         }
     }
@@ -379,19 +390,20 @@ impl Slot {
     }
 
     fn image(&self) -> Image<'static> {
+        self.raster(NATIVE_SIDE)
+    }
+
+    fn raster(&self, side: usize) -> Image<'static> {
         if let Some(composition) = &self.composition {
-            let side = NATIVE_SIDE as u32;
-            let pixels = composition.render(side, side);
-            if pixels.len() == NATIVE_SIDE * NATIVE_SIDE * 4 {
-                return Image::new_owned(pixels, side, side);
+            let pixels = composition.render(side as u32, side as u32);
+            if pixels.len() == side * side * 4 {
+                return Image::new_owned(pixels, side as u32, side as u32);
             }
         }
         self.artwork
             .as_ref()
-            .and_then(|(source, meter)| {
-                super::artwork::image(source, NATIVE_SIDE, *meter, self.light)
-            })
-            .unwrap_or_else(|| self.face.on_light(self.light).image(NATIVE_SIDE))
+            .and_then(|(source, meter)| super::artwork::image(source, side, *meter, self.light))
+            .unwrap_or_else(|| self.face.on_light(self.light).image(side))
     }
 
     fn install(&self, app: &AppHandle, id: &str, old: Option<&Self>) -> tauri::Result<()> {
@@ -421,6 +433,20 @@ impl Slot {
 }
 
 impl TrayState {
+    /// Show the actual slot set, including inherited layouts and individual
+    /// overrides. The settings panel only needs a small sample of large fleets.
+    pub(crate) fn samples(self, light: bool) -> Vec<(Option<String>, Vec<u8>)> {
+        self.slots
+            .into_iter()
+            .take(8)
+            .map(|mut slot| {
+                slot.light = light;
+                let pixels = slot.raster(32).rgba().to_vec();
+                (slot.key, pixels)
+            })
+            .collect()
+    }
+
     pub(crate) fn from_monitor(m: &Monitor) -> Self {
         let s = &m.settings;
         let layouts = Layouts::read(&s.card_layouts);
@@ -634,34 +660,43 @@ mod tests {
             super::super::dock::Badge::new(&m.devices[0], &m.settings),
             before
         );
-        let tray = slots(&m, None);
-        assert_eq!(tray.len(), 2);
+        let grouped = slots(&m, None);
+        assert_eq!(grouped.len(), 1);
+        assert!(grouped[ID].artwork.is_none());
+        m.settings.tray_mode = "device".into();
+        let tray = slots(&m, Some("demo:keyboard"));
+        assert_eq!(tray.len(), m.devices.len());
         let separate = &tray[&format!("{ID}:{key}")];
         assert!(tray[ID].artwork.is_none());
         assert_eq!(separate.artwork.as_ref().unwrap().0, image);
         m.settings.edit(&key).dock_image = Some("880000ff".repeat(4096).into());
-        assert_eq!(slots(&m, None), tray);
+        assert_eq!(slots(&m, Some("demo:keyboard")), tray);
         assert_ne!(
             super::super::dock::Badge::new(&m.devices[0], &m.settings),
             before
         );
         m.settings.edit(&key).tray_image = None;
-        assert_eq!(slots(&m, None).len(), 1);
+        assert!(slots(&m, None).values().all(|s| s.artwork.is_none()));
+        m.settings.tray_mode = "single".into();
+        assert_eq!(slots(&m, None), grouped);
     }
 
     #[test]
-    fn tray_canvas_splits_a_device_and_repaints_when_edited_or_readings_change() {
+    fn device_canvas_repaints_its_own_slot_without_splitting_the_combined_icon() {
         use crate::shell_tray::dock::example_layout;
         let mut m = Monitor::default();
         m.devices = batteryhub::demo();
         let key = "demo:mouse";
-        let id = format!("{ID}:{key}");
+        let id = ID.to_owned();
         m.settings.edit(key).dock_layout = Some(example_layout(112, 34, "shape"));
         assert_eq!(slots(&m, None).len(), 1);
         m.settings.edit(key).tray_layout = Some(example_layout(64, 64, "shape"));
+        assert_eq!(slots(&m, None).len(), 1);
+        assert!(slots(&m, None)[ID].composition.is_none());
+        m.settings.tray_mode = "device".into();
         let split = slots(&m, None);
-        assert_eq!(split.len(), 2);
-        assert!(split[ID].composition.is_none());
+        assert_eq!(split.len(), m.devices.len());
+        assert_eq!(split[ID].key.as_deref(), Some(key));
         let first = &split[&id];
         let pixels = first.image();
         let at = (NATIVE_SIDE / 2 * NATIVE_SIDE + NATIVE_SIDE / 2) * 4;
@@ -677,16 +712,17 @@ mod tests {
         assert!(updated[&id].needs_icon(Some(live)));
         assert_ne!(updated[&id].image().rgba(), live.image().rgba());
         m.settings.edit(key).tray_layout = None;
-        assert_eq!(slots(&m, None).len(), 1);
+        assert!(slots(&m, None)[ID].composition.is_none());
+        assert_eq!(slots(&m, None).len(), m.devices.len());
     }
 
     #[test]
-    fn each_tray_override_splits_one_device_and_other_preferences_still_inherit() {
+    fn individual_overrides_only_apply_in_separate_mode_and_resume_after_switching_back() {
         let mut m = Monitor::default();
         m.devices = batteryhub::demo();
         m.devices[2].percent = 87;
         m.settings.tray_style = "device".into();
-        m.settings.tray_color = "#112233".into();
+        m.settings.device_tray_color = "#112233".into();
         m.settings.edit("demo:mouse").tray_style = Some("ring".into());
         m.settings.edit("demo:headset").tray_color = Some("#Fa608C".into());
         m.settings.edit("demo:keyboard").tray_icon = Some(DeviceIcon::Microphone);
@@ -695,9 +731,16 @@ mod tests {
         pad.dock_style = Some("number".into());
         pad.dock_icon = Some(DeviceIcon::Laptop);
         pad.dock_color = Some("#775533".into());
-        let split = slots(&m, Some("demo:mouse"));
+        let grouped = slots(&m, Some("demo:mouse"));
+        assert_eq!(grouped.len(), 1);
+        assert!(matches!(
+            grouped[ID].face,
+            Face::Device(_, _, DeviceIcon::Headset)
+        ));
+        m.settings.tray_mode = "device".into();
+        let split = slots(&m, Some("demo:gamepad"));
         assert_eq!(split.len(), 4);
-        assert_eq!(split[ID].key, None);
+        assert_eq!(split[ID].key.as_deref(), Some("demo:gamepad"));
         assert!(matches!(
             split[ID].face,
             Face::Device(Meter { pct: Some(100), .. }, _, DeviceIcon::Phone)
@@ -715,15 +758,79 @@ mod tests {
                 Face::new(Slot::meter(d, &m.settings), style, color, false, Some(icon))
             );
         }
+        m.settings.tray_mode = "single".into();
+        assert_eq!(slots(&m, Some("demo:gamepad")), grouped);
+        m.settings.tray_mode = "device".into();
+        assert_eq!(slots(&m, Some("demo:gamepad")), split);
         m.settings.edit("demo:keyboard").tray_icon = None;
         m.settings.edit("demo:headset").tray_color = None;
         m.settings.edit("demo:mouse").tray_style = None;
+        m.settings.tray_mode = "single".into();
         let combined = slots(&m, Some("demo:mouse"));
         assert_eq!(combined.len(), 1);
         assert!(matches!(
             combined[ID].face,
             Face::Device(_, _, DeviceIcon::Headset)
         ));
+    }
+
+    #[test]
+    fn tray_templates_bind_to_one_source_or_each_matching_device_and_render_native_samples() {
+        use crate::shell_tray::dock::example_layout;
+        let mut m = Monitor::default();
+        m.devices = batteryhub::demo();
+        m.settings.single_tray_layout = Some(example_layout(64, 64, "shape"));
+        m.settings.device_tray_layout = Some(example_layout(64, 64, "bar"));
+        m.settings.edit("demo:keyboard").tray_icon = Some(DeviceIcon::Speaker);
+        m.settings.edit("demo:mouse").tray_layout = Some(example_layout(64, 64, "ring"));
+        m.settings.edit("demo:gamepad").display_location = DisplayLocation::Taskbar;
+        let combined = slots(&m, None);
+        let group = combined[ID].composition.as_ref().unwrap();
+        assert_eq!(group.layout.items[0].kind, "shape");
+        assert_eq!(group.icon, DeviceIcon::Keyboard);
+        assert_eq!(group.pct, Some(18));
+        let sample = TrayState::from_monitor(&m).samples(false);
+        assert_eq!(sample.len(), 1);
+        assert_eq!(sample[0].0, None);
+        assert_eq!(sample[0].1, combined[ID].raster(32).rgba());
+        m.settings.tray_focus = Some("demo:mouse".into());
+        let preferred = slots(&m, None);
+        assert_eq!(
+            preferred[ID].composition.as_ref().unwrap().icon,
+            DeviceIcon::Mouse
+        );
+        m.settings.tray_mode = "device".into();
+        let separate = slots(&m, None);
+        assert_eq!(separate.len(), 3);
+        assert_eq!(
+            separate[ID].composition.as_ref().unwrap().layout.items[0].kind,
+            "ring"
+        );
+        assert_eq!(
+            separate[&format!("{ID}:demo:headset")]
+                .composition
+                .as_ref()
+                .unwrap()
+                .layout
+                .items[0]
+                .kind,
+            "bar"
+        );
+        let keyboard = &separate[&format!("{ID}:demo:keyboard")];
+        assert!(keyboard.composition.is_none());
+        assert!(matches!(
+            keyboard.face,
+            Face::Device(_, _, DeviceIcon::Speaker)
+        ));
+        let samples = TrayState::from_monitor(&m).samples(true);
+        assert_eq!(samples.len(), 3);
+        assert!(
+            samples
+                .iter()
+                .all(|(key, pixels)| key.is_some() && pixels.len() == 4096)
+        );
+        m.settings.tray_mode = "single".into();
+        assert_eq!(slots(&m, None), preferred);
     }
 
     #[test]
@@ -812,9 +919,8 @@ mod tests {
         m.settings.tray_style = "device".into();
         let single = TrayState::from_monitor(&m);
         assert_eq!(single.list_height, 62 + 95);
-        assert_eq!(single.slots.len(), 2);
+        assert_eq!(single.slots.len(), 1);
         assert_eq!(single.slots[0].key, None);
-        assert_eq!(single.slots[1].key.as_deref(), Some("demo:headset"));
         assert!(matches!(
             single.slots[0].face,
             Face::Device(_, _, DeviceIcon::Keyboard)
@@ -825,6 +931,8 @@ mod tests {
             Face::Glyph(_, DeviceIcon::Keyboard)
         ));
         m.settings.edit("demo:keyboard").display_location = DisplayLocation::Tray;
+        assert_eq!(slots(&m, None).len(), 1);
+        m.settings.tray_mode = "device".into();
         let split = slots(&m, Some("demo:mouse"));
         assert_eq!(split.len(), 2);
         assert_eq!(split[ID].key.as_deref(), Some("demo:headset"));
@@ -834,7 +942,6 @@ mod tests {
             split[&format!("{ID}:demo:keyboard")].hover_size,
             Framed(95 + DETAIL_HEIGHT)
         );
-        m.settings.tray_mode = "device".into();
         assert_eq!(slots(&m, Some("demo:mouse")), split);
     }
 
@@ -968,7 +1075,7 @@ mod tests {
             ..Device::default()
         };
         m.settings.hover = false;
-        m.settings.tray_style = "number".into();
+        m.settings.device_tray_style = "number".into();
         m.settings.edit(&d.key).alias = "Desk mouse".into();
         m.settings.edit(&d.key).levels = Some([50, 44, 10]);
         let live = Slot::device(&d, &m.settings);
@@ -1011,6 +1118,8 @@ mod tests {
             )
         ));
         m.devices.push(d);
+        assert_ne!(slots(&m, None)[ID].face, named.face);
+        m.settings.tray_mode = "device".into();
         assert_eq!(slots(&m, None)[ID].face, named.face);
     }
 
@@ -1037,6 +1146,9 @@ mod tests {
         assert_eq!(device_key(ID), None);
         assert_eq!(focus(Source::Tray(ID)), Some((Framed(list_height), true)));
         assert_eq!(hover_target(), None);
+        m.settings.tray_mode = "device".into();
+        let state = TrayState::from_monitor(&m);
+        ICONS.set(slots(&m, None));
         assert_eq!(device_key(&id).as_deref(), Some(key));
         assert_eq!(focus(Source::Tray(&id)), Some((Framed(184), true)));
         assert_eq!(focus(Source::Tray(&id)), Some((Framed(184), false)));
@@ -1061,6 +1173,7 @@ mod tests {
         assert_eq!(hover_target(), None);
         m.settings.pinned = false;
         focus(Source::Tray(&id));
+        m.settings.tray_mode = "single".into();
         m.settings.edit(key).display_location = DisplayLocation::Default;
         let grouped = TrayState::from_monitor(&m);
         assert_eq!(grouped.preview_size(true), (Framed(list_height), true));
@@ -1185,6 +1298,8 @@ mod tests {
         ICONS.set(slots(&m, None));
         clear_focus();
         assert_eq!(focus(Source::Tray(ID)), Some((list, true)));
+        m.settings.tray_mode = "device".into();
+        ICONS.set(slots(&m, None));
         assert_eq!(focus(Source::Taskbar(mouse)), Some((shared, true)));
         assert_eq!(
             focus(Source::Tray(&format!("{ID}:{key}"))),
@@ -1248,6 +1363,10 @@ mod tests {
         let state = TrayState::from_monitor(&m);
         let list = 2 * 80 + 113;
         assert_eq!(state.size_for(&Target::Group), Some(Framed(list)));
+        assert_eq!(state.size_for(&Target::Tray(keyboard.into())), None);
+        m.settings.tray_mode = "device".into();
+        let state = TrayState::from_monitor(&m);
+        assert_eq!(state.size_for(&Target::Group), None);
         assert_eq!(
             state.size_for(&Target::Tray(keyboard.into())),
             Some(Framed(388))
@@ -1381,9 +1500,11 @@ mod tests {
         );
         m.settings.edit("row8").tray_style = Some("glyph".into());
         let mixed = slots(&m, Some("row8"));
-        assert_eq!(mixed.len(), 3);
+        assert_eq!(mixed.len(), 1);
         assert_eq!(mixed[ID].key, None);
         assert_eq!(mixed[ID].hover_size, Framed(head + 108));
+        m.settings.tray_mode = "device".into();
+        let mixed = slots(&m, None);
         assert_eq!(
             mixed[&format!("{ID}:row7")].hover_size,
             Framed(108 + DETAIL_HEIGHT)

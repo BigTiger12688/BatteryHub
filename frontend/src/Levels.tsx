@@ -69,7 +69,8 @@ export function LevelEditor({ levels, onChange, deviceName, settings, kind, comp
     return () => {
       ignore = true
     }
-  }, [a, b, c, kind, settings.tray_style, settings.tray_color])
+  }, [a, b, c, kind, settings.tray_mode, settings.tray_style, settings.tray_color,
+    settings.device_tray_style, settings.device_tray_color])
   const fields = (
     <div className="level-fields">
       {stages.map((label, i) => {

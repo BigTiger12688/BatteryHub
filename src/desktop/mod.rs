@@ -388,6 +388,10 @@ fn view_settings<'a>(
     };
     if hover {
         view.card_layouts = crate::shell_tray::popup_layouts(&settings.card_layouts, focused, keys);
+        view.single_tray_layout = None;
+        view.single_tray_image = None;
+        view.device_tray_layout = None;
+        view.device_tray_image = None;
     }
     view
 }
@@ -587,9 +591,15 @@ fn preview_meters(
     batteryhub::alerts::validate_levels(levels)?;
     let (style, color) = {
         let m = state.guard();
+        let s = &m.settings;
+        let defaults = if s.tray_mode == "device" {
+            (&s.device_tray_style, &s.device_tray_color)
+        } else {
+            (&s.tray_style, &s.tray_color)
+        };
         (
-            style.unwrap_or_else(|| m.settings.tray_style.clone()),
-            color.unwrap_or_else(|| m.settings.tray_color.clone()),
+            style.unwrap_or_else(|| defaults.0.clone()),
+            color.unwrap_or_else(|| defaults.1.clone()),
         )
     };
     Ok(crate::shell_tray::preview_meters_on(
@@ -600,6 +610,25 @@ fn preview_meters(
         kind.as_deref(),
         light.unwrap_or(true),
     ))
+}
+
+#[derive(serde::Serialize)]
+struct TraySamples {
+    source: Option<String>,
+    icons: Vec<(Option<String>, Vec<u8>)>,
+}
+
+#[tauri::command]
+async fn preview_tray_slots(state: State<'_, Runtime>, light: bool) -> Result<TraySamples, String> {
+    let (source, tray) = {
+        let monitor = state.guard();
+        let source = monitor.tray_source().map(|(d, _)| d.key.clone());
+        (source, crate::shell_tray::TrayState::from_monitor(&monitor))
+    };
+    let icons = tauri::async_runtime::spawn_blocking(move || tray.samples(light))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(TraySamples { source, icons })
 }
 
 #[derive(serde::Deserialize)]
@@ -709,16 +738,11 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         obj[k] = v.clone();
     }
     let mut s: Settings = serde_json::from_value(obj).map_err(|e| e.to_string())?;
-    if !matches!(s.tray_mode.as_str(), "single" | "device")
-        || !matches!(
-            s.tray_style.as_str(),
-            "classic" | "battery" | "ring" | "number" | "device" | "glyph"
-        )
+    if !s.valid_tray_defaults()
+        || (!patch["single_tray_layout"].is_null() && s.single_tray_layout.is_none())
+        || (!patch["device_tray_layout"].is_null() && s.device_tray_layout.is_none())
         || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
-        || s.tray_color.len() != 7
-        || !s.tray_color.starts_with('#')
-        || !s.tray_color[1..].bytes().all(|b| b.is_ascii_hexdigit())
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
         || s.card_layouts.len() > 2 * 1024 * 1024
@@ -1276,6 +1300,7 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         profiles,
         assistant,
         preview_meters,
+        preview_tray_slots,
         preview_icon_layout,
         desk_bar::taskbars,
         window_lifecycle::window_ready,
@@ -1585,7 +1610,8 @@ mod personalization_tests {
         let patch = json!({
             "card_layouts": layouts, "game_mode":"auto", "theme_light":"lagoon",
             "dock_position":{"monitor":"Display 2","x":7500,"y":10000},
-            "tray_mode":"device", "tray_style":"ring", "tray_color":"#ff8cb1"
+            "tray_mode":"device", "tray_style":"ring", "tray_color":"#ff8cb1",
+            "device_tray_style":"device", "device_tray_color":"#22acc8", "tray_focus":"demo:mouse"
         });
         patch_settings(&mut m, &patch).unwrap();
         let stored: Settings = serde_json::from_value(json!(m.settings)).unwrap();
@@ -1600,6 +1626,13 @@ mod personalization_tests {
         }
         for invalid in [
             json!({"tray_mode":"device2"}),
+            json!({"device_tray_style":"invalid"}),
+            json!({"device_tray_color":"#123"}),
+            json!({"tray_focus":""}),
+            json!({"single_tray_layout":{"items":[]}}),
+            json!({"device_tray_layout":{"items":[]}}),
+            json!({"single_tray_image":"ff"}),
+            json!({"device_tray_image":"ff"}),
             json!({"card_layouts":"{}"}),
             json!({"game_mode":"on","tray_color":"yellow"}),
             json!({"dock_size":"tiny"}),

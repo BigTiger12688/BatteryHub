@@ -974,7 +974,7 @@ export function SettingsPage({
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
-    ["tray", t("托盘"), <TraySettings snap={snap} change={change} inspect={inspect}
+    ["tray", t("托盘"), <TraySettings snap={snap} change={change} save={save} inspect={inspect}
       focusDevice={taskbarTarget} designHover={designHover} />],
     ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} session={cards} hoverDevice={hoverDevice} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],

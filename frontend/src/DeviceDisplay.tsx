@@ -10,7 +10,7 @@ import { IconStudio } from "./IconStudio"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
 import { Meter } from "./Levels"
-import { call, iconsVisible, type Device, type Preference, type Settings } from "./model"
+import { call, hasTrayDesign, iconsVisible, type Device, type Preference, type Settings } from "./model"
 import { IconPicker } from "./ProfileEditor"
 import { deviceIcon } from "./Devices"
 import { useDarkMode } from "./useAppTheme"
@@ -119,14 +119,15 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   const { settings, d, patch, disabled } = props
   const [editing, edit] = useState(false)
   const p = d.pref
-  const layout = dock ? p.dock_layout : p.tray_layout
+  const inherited = !dock && !hasTrayDesign(p) && !!settings.device_tray_layout
+  const layout = dock ? p.dock_layout : inherited ? settings.device_tray_layout : p.tray_layout
   const dark = useDarkMode(settings.dark)
   const base = p.display_icon ?? d.icon ?? d.kind
   const icon = dock ? p.dock_icon : p.tray_icon
-  const image = dock ? p.dock_image : p.tray_image
+  const image = dock ? p.dock_image : inherited ? settings.device_tray_image : p.tray_image
   const kind = icon ?? base
-  const style = (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.tray_style) || "classic"
-  const color = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.tray_color) || iconColors[0]
+  const style = (dock ? p.dock_style ?? "glyph" : p.tray_style ?? settings.device_tray_style) || "device"
+  const color = (dock ? p.dock_color ?? "#58a6ff" : p.tray_color ?? settings.device_tray_color) || "#58a6ff"
   const size = p.dock_size ?? settings.dock_size ?? "normal"
   const label = p.dock_label ?? "value"
   const location = p.display_location ?? "default"
@@ -167,7 +168,8 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
   return <section className="channel-design" data-icon-channel={dock ? "taskbar" : "tray"} aria-label={title}>
     <div className="display-field">
       <strong className="flex items-center gap-2"><SectionIcon size={16} />{title}</strong>
-      {layout ? <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复默认外观")}
+      {inherited ? <span className="display-caption">{t("使用逐台默认设计")}</span>
+        : layout ? <ConfirmAction title={t("清除这份图层设计？")} accept={t("恢复默认外观")}
         description={d.title + " · " + title} onConfirm={reset} disabled={disabled}>
         <Button variant="ghost" size="sm" isDisabled={disabled}>{resetLabel}</Button>
       </ConfirmAction> : <Button variant="ghost" size="sm" isDisabled={disabled || !custom} onPress={reset}>{resetLabel}</Button>}
@@ -193,19 +195,23 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
     <Button className="channel-open-studio" variant="secondary" isDisabled={disabled} onPress={() => edit(true)}>
       <PencilRuler size={16} />{openLabel}
     </Button>
-    {editing && <IconStudio d={d} settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
+    {editing && <IconStudio d={inherited ? { ...d, pref: { ...p, tray_layout: layout, tray_image: image } } : d}
+        settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
         onSave={async (next, artwork) => {
           const changes = dock ? { dock_layout: next, dock_image: artwork } : { tray_layout: next, tray_image: artwork }
           await (props.applyDesign ?? patch)(changes)
           edit(false)
         }} />}
     {!active && <p className="display-caption">{t(dock ? "当前未显示在任务栏。" : "当前未显示在系统托盘。")}</p>}
-    {!layout && <>
-    <ImageImport key={[style, kind, color, !!image].join("/")} image={image} disabled={disabled}
+    {active && !dock && settings.tray_mode !== "device" && <p className="display-caption">
+      {t("当前使用合并图标。这份设计会在切换到每台设备一个图标后生效。")}
+    </p>}
+    {(!layout || inherited) && <>
+    <ImageImport key={[style, kind, color, !!image].join("/")} image={inherited ? null : image} disabled={disabled}
       change={value => patch(dock ? { dock_image: value } : { tray_image: value })} />
     <div className="channel-faces" role="group" aria-label={t("图标样式")}>
       {faces.map(([face, name]) => <button key={face} type="button" disabled={disabled}
-        aria-pressed={!image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
+        aria-pressed={!inherited && !image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
         {preview(face, 23)}<span>{t(name)}</span>
       </button>)}
     </div>

@@ -13,6 +13,59 @@
 .personal-panel .mode-buttons .button { flex: 1 1 auto }
 .personal-panel .settings-title { padding: 0 }
 .personal-panel > .text-muted, .game-note { font-size: 13px }
+.tray-defaults, .taskbar-defaults { grid-column: 1 / -1; container-type: inline-size }
+.tray-profiles {
+  display: grid;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
+  gap: clamp(20px, 3cqw, 36px);
+}
+.tray-logic, .tray-design-profile, .tray-ink {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+}
+.tray-logic { gap: 16px }
+.tray-logic .tray-design { width: 100%; white-space: normal; height: auto; min-height: 36px; padding-block: 7px }
+.tray-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.tray-source p { max-width: 18ch; overflow-wrap: anywhere }
+.tray-current {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 68px;
+  padding: 12px 14px;
+  border-radius: var(--field-radius);
+  background: var(--surface-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.tray-current canvas { flex-shrink: 0 }
+[data-tray-mode=device] .tray-current { flex-wrap: wrap }
+.tray-ink { gap: 6px }
+.tray-design-profile { border-left: 1px solid var(--separator); padding-left: clamp(18px, 3cqw, 36px) }
+.tray-design-profile > .display-field { min-height: 30px }
+.tray-design-profile .tray-faces button { min-height: 68px; padding: 8px 3px; gap: 5px; overflow-wrap: anywhere }
+.tray-design-profile .tray-faces[data-single=true] { grid-template-columns: repeat(3, minmax(0,1fr)) }
+.tray-design-profile .tray-faces .tray-device-face {
+  min-height: 46px;
+  flex-direction: row-reverse;
+  padding-inline: 12px;
+  order: -1;
+}
+@container (max-width: 645px) {
+  .tray-profiles { grid-template-columns: minmax(0,1fr) }
+  .tray-design-profile { border: none; padding: 14px 0 0; border-top: 1px solid var(--separator) }
+  .tray-logic { gap: 12px }
+}
+@container (max-width: 366px) {
+  .tray-source { grid-template-columns: minmax(0,1fr); gap: 6px }
+  .tray-design-profile .tray-faces:not([data-single=true]) { grid-template-columns: repeat(2, minmax(0,1fr)) }
+}
 .tray-faces { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(74px,100%),1fr)); gap: 8px }
 .tray-faces button {
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px;

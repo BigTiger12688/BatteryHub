@@ -3,6 +3,7 @@
 Run with Python 3 and a built BatteryHub.exe path. The default check uses
 UI Automation only. Pass --map to check per-display placement without
 moving the pointer, or --drag for a real window and cross-screen drag.
+Add --tray to verify native tray handles and independent defaults.
 Run on an unlocked Chinese or English desktop.
 """
 import argparse
@@ -34,6 +35,18 @@ def hosts():
     result = []
     gui.EnumWindows(lambda h, _: result.append(h) if gui.GetClassName(h) in host_classes else None, 0)
     return sorted(result, key=lambda h: (gui.GetClassName(h) != host_classes[0], gui.GetWindowRect(h)))
+
+
+def tray_icons(pid):
+    """tray-icon owns one hidden top-level window per live notification icon."""
+    handles = set()
+
+    def inspect(hwnd, _):
+        if owner(hwnd) == pid and gui.GetClassName(hwnd) == "tray_icon_app":
+            handles.add(hwnd)
+
+    gui.EnumWindows(inspect, 0)
+    return handles
 
 
 def badges(pid):
@@ -163,7 +176,7 @@ def check_popup(pid, expected, other):
     print("Single device", expected, gui.GetWindowRect(popup))
 
 
-def check(pid, move, layout):
+def check(pid, move, layout, tray=False):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
 
@@ -203,13 +216,44 @@ def check(pid, move, layout):
         if index and title in ("仅系统托盘", "Tray only"):
             names.append(buttons[index - 1])
     taskbar = "^(仅任务栏|Taskbar only)$"
+    if tray:
+        single = "^(单个图标|Single icon)$"
+        individual = "^(每台设备一个图标|One per device)$"
+        total = len(names)
+        assert total > 2, names
+        wait(lambda: len(tray_icons(pid)) == 1, "initial combined tray")
+        original_icon = tray_icons(pid)
+
+        def count(expected, reason):
+            wait(lambda: len(tray_icons(pid)) == expected, reason)
+            current = tray_icons(pid)
+            assert original_icon <= current, "permanent menu entry was replaced"
+            print("Tray", reason, len(current), sorted(current))
+
+        invoke("^(数字|Digits)$")
+        invoke(individual)
+        count(total, "separate icons")
+        invoke("^(圆环|Ring)$")
+        invoke(single)
+        count(1, "back to combined")
+        invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
+        count(1, "explicit tray membership")
+        invoke(individual)
+        count(total, "individual again")
     invoke(taskbar, index=names.index(pointer))
     wait(lambda: pointer in badges(pid), "first badge")
+    if tray:
+        count(total - 1, "exclude mouse")
     invoke(taskbar, index=names.index(keyboard))
     primary = gui.FindWindow(host_classes[0], None)
     wait(lambda: all(badges(pid).get(k, (None,))[0] == primary for k in (pointer, keyboard)),
          "two native taskbar children")
     original = badges(pid)
+    if tray:
+        count(total - 2, "exclude keyboard")
+        invoke(single)
+        count(1, "only remaining tray devices combined")
+        assert badges(pid) == original
     print("Primary", original)
     other = primary
     if layout:
@@ -249,6 +293,8 @@ def check(pid, move, layout):
             window["user"].SetCursorPos(*previous)
     invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
     wait(lambda: set(badges(pid)) == {pointer}, "taskbar to tray")
+    if tray:
+        count(1, "keyboard rejoins combined tray")
     invoke(taskbar, index=names.index(keyboard))
     wait(lambda: badges(pid).get(keyboard, (None,))[0] == other,
          "restored saved taskbar")
@@ -261,6 +307,7 @@ def run():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--drag", action="store_true")
     mode.add_argument("--map", action="store_true")
+    parser.add_argument("--tray", action="store_true")
     args = parser.parse_args()
     if controller():
         raise RuntimeError("An isolated test demo is already running")
@@ -270,7 +317,7 @@ def run():
                                             WEBVIEW2_USER_DATA_FOLDER=profile))
         try:
             wait(lambda: owner(controller()) == process.pid, "test controller")
-            check(process.pid, args.drag, args.map)
+            check(process.pid, args.drag, args.map, args.tray)
         finally:
             if process.poll() is None and owner(controller()) == process.pid:
                 window["user"].PostMessageW(controller(), 0x8003, 0, 0)

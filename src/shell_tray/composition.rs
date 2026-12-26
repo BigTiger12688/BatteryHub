@@ -2,11 +2,12 @@
 //! monitor lock. Native taskbar and notification icons share the same rules.
 use super::{Severity, canvas::Composition, icons::symbol};
 use batteryhub::{
-    Device,
+    Device, DeviceIcon,
     alerts::Alert,
     localize,
-    monitor::{Settings, hardware_warning, valid_icon_image},
+    monitor::{IconLayout, Settings, hardware_warning, valid_icon_image},
 };
+use std::sync::Arc;
 
 pub(super) fn single_line(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(96).collect()
@@ -31,13 +32,45 @@ pub(super) fn reading(d: &Device, s: &Settings) -> String {
 }
 
 impl Composition {
+    pub(super) fn from_group(d: &Device, s: &Settings) -> Option<Self> {
+        Self::compose(
+            d,
+            s,
+            false,
+            &s.single_tray_layout,
+            &s.single_tray_image,
+            None,
+        )
+    }
+
     pub(super) fn from_device(d: &Device, s: &Settings, dock: bool) -> Option<Self> {
+        if !dock && s.devices.get(&d.key).is_none_or(|p| !p.has_tray_design()) {
+            return Self::compose(
+                d,
+                s,
+                false,
+                &s.device_tray_layout,
+                &s.device_tray_image,
+                None,
+            );
+        }
         let pref = s.devices.get(&d.key)?;
         let (layout, artwork, icon) = if dock {
             (&pref.dock_layout, &pref.dock_image, pref.dock_icon)
         } else {
             (&pref.tray_layout, &pref.tray_image, pref.tray_icon)
         };
+        Self::compose(d, s, dock, layout, artwork, icon)
+    }
+
+    fn compose(
+        d: &Device,
+        s: &Settings,
+        dock: bool,
+        layout: &Option<Arc<IconLayout>>,
+        artwork: &Option<Arc<str>>,
+        icon: Option<DeviceIcon>,
+    ) -> Option<Self> {
         let layout = layout.as_ref().filter(|layout| layout.valid(dock))?;
         let image = if layout.needs_image() {
             Some(
@@ -54,7 +87,7 @@ impl Composition {
             layout: layout.clone(),
             image,
             icon: icon
-                .or(pref.display_icon)
+                .or_else(|| s.devices.get(&d.key).and_then(|p| p.display_icon))
                 .or(d.icon)
                 .unwrap_or_else(|| symbol(&d.kind)),
             name: single_line(s.name(d)),

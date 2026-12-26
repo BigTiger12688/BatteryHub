@@ -1,24 +1,18 @@
-import { useEffect, useState } from "react"
 import { Button, Card, Switch } from "@heroui/react"
 import {
-  Battery, Check, Gamepad2, Keyboard, Mouse, Mic, PanelBottom, RefreshCw, SlidersHorizontal,
+  Gamepad2, Keyboard, Mouse, Mic, PanelBottom, RefreshCw, SlidersHorizontal,
   ShieldCheck, Zap, type LucideIcon,
 } from "lucide-react"
 import { t } from "./i18n"
-import { DeviceRow, IconVisibilityDefaults, Options, iconColors as colors } from "./DeviceDisplay"
+import { DeviceRow, IconVisibilityDefaults, Options } from "./DeviceDisplay"
+import { TrayDefaults } from "./TrayDefaults"
 import { call, type Settings, type Snapshot } from "./model"
-import { Meter } from "./Levels"
 import { deviceIcon } from "./Devices"
 import { formatReading, lowReading } from "./reading"
 import { deviceLevels } from "./thresholds"
-import { useDarkMode } from "./useAppTheme"
 import "./personalization.css"
 
 type Props = { snap: Snapshot; change: (patch: Partial<Settings>) => void }
-const faces = [["classic", "经典"], ["battery", "彩色电池"], ["ring", "圆环"], ["number", "数字"]] as const
-const examples = ["mouse", "keyboard", "microphone", "headset", "gamepad"]
-const symbols = [["device", "设备图标"], ["glyph", "彩色线稿"]] as const
-
 function Title({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
   return <Card.Title className="settings-title flex items-center gap-2">
     <Icon size={17} aria-hidden />{label}
@@ -39,77 +33,8 @@ function Setting({ label, hint, value, set }: {
   </div>
 }
 
-function StylePicker({ snap, change }: Props) {
-  const dark = useDarkMode(snap.settings.dark)
-  const { tray_color = colors[0], tray_style = "classic" } = snap.settings
-  const [samples, setSamples] = useState<number[][]>([])
-  const [color, setColor] = useState(tray_color)
-  useEffect(() => { setColor(tray_color) }, [tray_color])
-  useEffect(() => {
-    if (color === tray_color) return
-    const timer = setTimeout(() => change({ tray_color: color }), 220)
-    return () => clearTimeout(timer)
-  }, [color, tray_color])
-  useEffect(() => {
-    let canceled = false
-    const timer = setTimeout(() => {
-      const sample = async (style: string, kind?: string) =>
-        (await call<number[][]>("preview_meters", { levels: [20, 10, 5], style, color, kind, percent: 76, light: !dark }))[0]
-      void Promise.all([
-        ...faces.map(([style]) => sample(style)),
-        ...symbols.flatMap(([style]) => examples.map(kind => sample(style, kind))),
-      ]).then(data => { if (!canceled) setSamples(data) }).catch(() => {
-        if (!canceled) setSamples([])
-      })
-    }, 45)
-    return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark])
-  return <>
-    <div>
-      <p className="mb-2 font-medium">{t("图标样式")}</p>
-      <div className="tray-faces" role="group" aria-label={t("图标样式")}>
-        {faces.map(([style, name], i) => <button key={style} aria-pressed={tray_style === style}
-          onClick={() => change({ tray_style: style })}>
-          {samples[i] ? <Meter pixels={samples[i]} size={28} /> : <Battery size={25} />}
-          <span>{t(name)}</span>
-        </button>)}
-        {symbols.map(([style, label], row) => <button key={style} className="tray-device-face" aria-pressed={tray_style === style}
-          onClick={() => change({ tray_style: style })}>
-          <span>{t(label)}</span>
-          <span className="flex flex-wrap items-center justify-center gap-3" aria-hidden>
-            {samples.length ? examples.map((kind, i) =>
-              <Meter key={kind} pixels={samples[i + faces.length + row * examples.length]} size={24} />
-            ) : <><Mouse /><Keyboard /><Mic /></>}
-          </span>
-        </button>)}
-      </div>
-      {tray_style === "device" && <p className="mt-2 text-xs leading-5 text-muted">
-        {snap.settings.tray_mode === "device" ? t("每台设备按类型显示图标，底部短线表示电量。")
-          : t("显示电量最低的设备图标，底部短线表示电量。")}
-      </p>}
-      {tray_style === "glyph" && <p className="mt-2 text-xs leading-5 text-muted">
-        {t("仅显示设备轮廓，低电时变色。悬停查看电量。")}
-      </p>}
-    </div>
-    {tray_style !== "classic" && <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <p className="font-medium">{t("图标颜色")}</p>
-        <span className="font-mono text-xs text-muted">{color.toUpperCase()}</span>
-      </div>
-      <div className="tray-swatches" role="group" aria-label={t("图标颜色")}>
-        {colors.map(c => <button key={c} aria-label={c} aria-pressed={color === c}
-          style={{background: c}} onClick={() => { setColor(c); change({ tray_color: c }) }}>
-          {color === c && <Check size={15} color="#14181b" strokeWidth={3} />}
-        </button>)}
-        <input type="color" value={color} aria-label={t("自定义颜色")} title={t("自定义颜色")}
-          onChange={e => setColor(e.target.value)} />
-      </div>
-      <p className="text-xs leading-5 text-muted">{t("低电量时自动改用黄、橙、红三档警示色。")}</p>
-    </div>}
-  </>
-}
-
-export function TraySettings({ snap, change, inspect, focusDevice, designHover }: Props & {
+export function TraySettings({ snap, change, save, inspect, focusDevice, designHover }: Props & {
+  save: (patch: Partial<Settings>) => Promise<void>
   inspect: (key: string) => void
   designHover: (key: string) => void
   focusDevice?: { key: string }
@@ -117,6 +42,7 @@ export function TraySettings({ snap, change, inspect, focusDevice, designHover }
   const s = snap.settings
   const visible = snap.devices.filter(d => !d.pref.hidden)
   return <>
+    <TrayDefaults snap={snap} change={change} save={save} />
     <Card className="personal-panel display-panel">
       <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
       <IconVisibilityDefaults settings={s} change={change} />
@@ -126,17 +52,7 @@ export function TraySettings({ snap, change, inspect, focusDevice, designHover }
           focused={d.key === focusDevice?.key ? focusDevice : undefined} />)}
       </div> : <p className="display-caption">{t("未找到设备")}</p>}
     </Card>
-    <Card className="personal-panel">
-      <Title icon={Battery} label={t("托盘默认样式")} />
-      <Options label={t("托盘模式")} value={s.tray_mode ?? "single"}
-        choices={[["single", "单个图标"], ["device", "每台设备一个图标"]]}
-        select={tray_mode => change({ tray_mode })} />
-      <p className="text-muted">{s.tray_mode === "device"
-        ? t("点击图标查看对应设备。新图标可能会收进 Windows 的隐藏图标菜单。")
-        : t("单独指定系统托盘或自定义托盘外观的设备仍有独立图标，其余设备共用一个图标显示最低电量。")}</p>
-      <StylePicker snap={snap} change={change} />
-    </Card>
-    <Card className="personal-panel">
+    <Card className="personal-panel taskbar-defaults">
       <Title icon={PanelBottom} label={t("任务栏默认设置")} />
       <Setting label={t("默认显示在任务栏")} value={!!s.dock_enabled}
         hint={t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}

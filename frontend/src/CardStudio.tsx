@@ -9,9 +9,10 @@ import {
   Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { sampleDevice } from "./StudioSample"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
-import type { Device, Snapshot } from "./model"
+import type { Snapshot } from "./model"
 import {
   designs, equal, hasEdits, histories, targets,
   type CardSession, type Draft, type History, type Revision,
@@ -47,20 +48,6 @@ const name = (kind: Kind, target: Target) => target === "hover" && kind === "con
 const materials = kinds.filter(k => k !== "batteryInfo" && k !== "lowAlert" && !hoverControls.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
 const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
-
-function sample(): Device {
-  return {
-    key: "", name: "Aura", title: tr("无线耳机", "Wireless headphones"), kind: "headset", via: "Bluetooth",
-    connected: true, live: true, charging: false, asleep: false, level: "", detail: "", percent: 76,
-    graceSec: 0, idleSupported: false, health: 98, millivolts: 3960,
-    batteries: ["Left", "Right"].map((name, i) => ({
-      name, percent: i ? 82 : 76, full: false, online: true, muted: false, charging: false,
-    })),
-    pref: {
-      hidden: false, levels: null, alias: "", charge_limit: 0, order: 0, keep_connected: false,
-    },
-  }
-}
 
 function Tool({ title, icon: Icon, run, disabled, active, danger }: {
   title: string; icon: LucideIcon; run: () => void; disabled?: boolean; active?: boolean; danger?: boolean
@@ -318,7 +305,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
     setGhost(undefined)
   })
   const last = useRef({ key: "", at: 0 })
-  const demo = useMemo(sample, [snap.locale])
+  const demo = useMemo(sampleDevice, [snap.locale])
   const devices = snap.devices.filter(d => !d.pref.hidden)
   const choices = new Map(snap.devices.map(v => [v.key, v.title]))
   for (const key of [...Object.keys(saved.byDevice || {}), ...drafts.keys(), ...(scope ? [scope] : [])]) {

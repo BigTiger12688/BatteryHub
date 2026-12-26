@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn dock_layout_preserves_shared_tray_but_tray_layout_opts_out() {
+    fn editing_either_layout_leaves_tray_membership_unchanged() {
         let mut settings = Settings::default();
         let mouse = Device {
             key: "mouse".into(),
@@ -247,7 +247,7 @@ mod tests {
         p.dock_layout = Some(Arc::new(layout(84, 32, &["name", "reading"])));
         assert!(settings.shares_tray_icon(&mouse));
         settings.edit(&mouse.key).tray_layout = Some(Arc::new(layout(64, 64, &["ring"])));
-        assert!(!settings.shares_tray_icon(&mouse));
+        assert!(settings.shares_tray_icon(&mouse));
         assert!(settings.shares_tray_icon(&board));
         settings.edit(&mouse.key).tray_layout = None;
         assert!(settings.shares_tray_icon(&mouse));

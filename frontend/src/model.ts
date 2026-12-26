@@ -50,6 +50,13 @@ export type Settings = {
   show_sleeping_icons: boolean
   tray_style: "classic" | "battery" | "ring" | "number" | "device" | "glyph"
   tray_color: string
+  tray_focus?: string | null
+  single_tray_layout?: IconLayout | null
+  single_tray_image?: string | null
+  device_tray_style: Settings["tray_style"]
+  device_tray_color: string
+  device_tray_layout?: IconLayout | null
+  device_tray_image?: string | null
   dock_enabled: boolean
   dock_size: "compact" | "normal" | "large"
   dock_position: { monitor: string; x: number; y: number } | null
@@ -242,6 +249,10 @@ export function iconsVisible(d: Device, settings: Settings): boolean {
   if (!d.connected) return d.pref.show_offline_icons ?? settings.show_offline_icons ?? true
   if (d.asleep && !d.holding) return d.pref.show_sleeping_icons ?? settings.show_sleeping_icons ?? true
   return true
+}
+
+export function hasTrayDesign(p: Preference) {
+  return !!(p.tray_style || p.tray_color || p.tray_icon || p.tray_image || p.tray_layout)
 }
 export type UpdateResult = {
   state?: "unpublished" | "current" | "available" | "installed" | "error"

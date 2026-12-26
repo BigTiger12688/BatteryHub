@@ -56,6 +56,7 @@ function installMock() {
       }
       if (cmd==="settings") {
         if (window.rejectCards && "card_layouts" in args.patch) throw new Error("Card save failed")
+        if (window.rejectDesign && (args.patch.single_tray_layout || args.patch.device_tray_layout)) throw new Error("Save failed")
         Object.assign(window.preferences, args.patch)
         window.fire("changed")
         return
@@ -63,6 +64,14 @@ function installMock() {
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
         return Array(args.percent == null ? 3 : 1).fill(new Array(4096).fill(128))
+      }
+      if (cmd==="preview_tray_slots") {
+        const s=window.preferences
+        const rows=devices.filter(d=>!d.pref.hidden && d.pref.display_location!=="taskbar")
+        const live=rows.filter(d=>d.live || d.holding)
+        const source=live.find(d=>d.key===s.tray_focus) || live.sort((a,b)=>a.percent-b.percent)[0]
+        const slots=s.tray_mode==="device" ? rows.slice(0,8).map(d=>d.key) : [null]
+        return {source:source?.key??null,icons:slots.map(key=>[key,new Array(4096).fill(128)])}
       }
       if (cmd==="preview_icon_layout") {
         const s = args.sample
@@ -103,7 +112,8 @@ function installMock() {
         const value = {
           devices:structuredClone(devices), updated:window.sampleTime ?? window.snapshots.length, hoverKey,
           settings:{levels:[30,20,10], low_alerts:true, record:true, hover_percent:true, dark:!!window.darkView,
-            tray_style:"classic", tray_mode:"single", tray_color:"#22c55e", game_mode:"off", game_hide:true,
+            tray_style:"classic", tray_mode:"single", tray_color:"#22c55e",
+            device_tray_style:"device", device_tray_color:"#58a6ff", game_mode:"off", game_hide:true,
             ignored:[], experimental:[], ...window.preferences},
           gameActive:window.preferences.game_mode==="on",
           demo:!window.fakeCapture, version:"test", locale:"zh-CN", languages:[], startupStatus:"off",
@@ -255,6 +265,77 @@ async function checkInterruptedDrag(page, layer) {
     },{nodeClass:await layer.getAttribute("class"),kind:await layer.getAttribute("data-layer-kind"),left:start.x})
     assert.equal(await page.getByRole("alertdialog").count(),0,reason)
   }
+}
+
+async function checkTrayModes(page) {
+  const root = page.locator(".tray-defaults")
+  const icon = page.locator(".icon-studio")
+  const tray = root.locator(".tray-current")
+  const press = (name, area=root) => area.getByRole("button",{name,exact:true}).click()
+  const active = name => root.getByRole("button",{name,exact:true,pressed:true}).waitFor()
+  const prefs = () => page.evaluate(()=>window.preferences)
+  const focus = async name => {
+    await root.locator(".tray-source button").click()
+    await page.getByRole("option",{name,exact:true}).click()
+  }
+  const reset = async () => {
+    await press("恢复预设")
+    await press("恢复预设",page.getByRole("alertdialog"))
+    await root.locator(".tray-faces").waitFor()
+  }
+  await active("单个图标")
+  await tray.getByText("Test 17",{exact:true}).waitFor()
+  assert.equal(await tray.locator("canvas").count(),1)
+  await focus("Test 2")
+  await tray.getByText("Test 2",{exact:true}).waitFor()
+  await page.evaluate(()=>window.setDeviceState(2,{live:false,connected:false}))
+  await tray.getByText("Test 17",{exact:true}).waitFor()
+  await page.evaluate(()=>window.setDeviceState(2,{live:true,connected:true}))
+  await tray.getByText("Test 2",{exact:true}).waitFor()
+  await press("数字")
+  await root.locator('input[type=color]').fill("#ae532a")
+  await press("每台设备一个图标")
+  await active("设备图标")
+  await tray.locator("canvas").nth(7).waitFor()
+  await press("彩色线稿")
+  await press("#34d4cf")
+  await press("设计逐台默认图标")
+  await icon.locator("[data-add=bar]").click()
+  await press("保存设计",icon)
+  await root.locator(".channel-result").waitFor()
+  const device = (await prefs()).device_tray_layout
+  assert.equal(device.items.at(-1).kind,"bar")
+  await press("单个图标")
+  await active("数字")
+  assert.equal(await root.locator('input[type=color]').inputValue(),"#ae532a")
+  assert.equal((await prefs()).tray_focus,"k2")
+  await press("设计合并图标")
+  await icon.locator("[data-add=text]").click()
+  await page.evaluate(()=>window.rejectDesign=true)
+  await press("保存设计",icon)
+  await icon.getByText(/Save failed/).waitFor()
+  assert.equal((await prefs()).single_tray_layout,undefined)
+  await page.evaluate(()=>window.rejectDesign=false)
+  await press("保存设计",icon)
+  await root.locator(".channel-result").waitFor()
+  const single = (await prefs()).single_tray_layout
+  assert.equal(single.items.at(-1).kind,"text")
+  await press("每台设备一个图标")
+  await press("设计逐台默认图标")
+  assert.equal(await icon.locator("[data-layer-kind=bar]").count(),1)
+  assert.equal(await icon.locator("[data-layer-kind=text]").count(),0)
+  await press("取消设计",icon)
+  await icon.waitFor({state:"detached"})
+  assert.deepEqual((await prefs()).device_tray_layout,device)
+  await reset()
+  await active("彩色线稿")
+  assert.equal((await prefs()).device_tray_color,"#34d4cf")
+  assert.deepEqual((await prefs()).single_tray_layout,single)
+  await press("单个图标")
+  await reset()
+  await active("数字")
+  await focus("自动显示最低电量")
+  assert.equal((await prefs()).tray_focus,null)
 }
 
 async function checkZoomedIcon(page, studio) {
@@ -683,16 +764,17 @@ async function personalization(page) {
   await page.locator(".theme-swatches").last().getByText("极光").click()
   await page.locator('html[data-palette="aurora"]').waitFor()
   await tab("托盘")
+  await checkTrayModes(page)
   await button("每台设备一个图标").click()
   await button("圆环").click()
   await button("#58a6ff").click()
-  await page.waitForFunction(()=>window.preferences.tray_color==="#58a6ff")
+  await page.waitForFunction(()=>window.preferences.device_tray_color==="#58a6ff")
   assert.equal(await page.evaluate(()=>window.preferences.tray_mode),"device")
   await button("设备图标").click()
   await page.locator('.tray-device-face[aria-pressed="true"]').waitFor()
   assert.equal(await page.locator('.tray-device-face[aria-pressed="true"] canvas').count(),5)
   await button("彩色线稿").click()
-  await page.waitForFunction(()=>window.preferences.tray_style==="glyph")
+  await page.waitForFunction(()=>window.preferences.device_tray_style==="glyph")
   const row = key => page.locator('[data-device-placement="' + key + '"]')
   const device = row("k1")
   const click = (area, name) => area.getByRole("button", {name, exact:true}).click()

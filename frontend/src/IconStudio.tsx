@@ -16,6 +16,7 @@ import "./IconStudio.css"
 
 type Props = {
   d: Device
+  channelTitle?: string
   dock: boolean
   deferred: boolean
   settings: Settings
@@ -209,8 +210,9 @@ function Properties({ item, layout, image, baseIcon, update, picture }: {
   </div>
 }
 
-export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Props) {
-  const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.tray_color ?? "#22c55e"
+export function IconStudio({ d, dock, channelTitle, settings, deferred, onClose, onSave }: Props) {
+  const color = dock ? d.pref.dock_color ?? "#58a6ff" : d.pref.tray_color ?? settings.device_tray_color ?? "#58a6ff"
+  const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
   const [draft, setDraft] = useState<Draft>(() => {
     const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
@@ -480,7 +482,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
           <Modal.Header className="icon-head">
             <div>
               <Modal.Heading>{t("图标设计器")}</Modal.Heading>
-              <span><PanelBottom size={14} />{t(dock ? "任务栏图标" : "系统托盘图标")} · {d.title}</span>
+              <span><PanelBottom size={14} />{channel} · {d.title}</span>
             </div>
             <div className="icon-tools" onKeyDown={shortcut}>
               <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
@@ -608,7 +610,7 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
                 </AlertDialog.Header>
                 <AlertDialog.Body>
                   <p className="text-sm leading-6 text-muted [overflow-wrap:anywhere]">
-                    {d.title} · {t(dock ? "任务栏图标" : "系统托盘图标")}
+                    {d.title} · {channel}
                   </p>
                 </AlertDialog.Body>
                 <AlertDialog.Footer>

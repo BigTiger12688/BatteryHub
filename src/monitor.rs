@@ -102,14 +102,23 @@ pub struct Preference {
     pub order: i32,
 }
 
+fn valid_icon_style(style: &str) -> bool {
+    matches!(
+        style,
+        "classic" | "battery" | "ring" | "number" | "device" | "glyph"
+    )
+}
+
 impl Preference {
+    pub fn has_tray_design(&self) -> bool {
+        self.tray_style.is_some()
+            || self.tray_icon.is_some()
+            || self.tray_color.is_some()
+            || self.tray_image.is_some()
+            || self.tray_layout.is_some()
+    }
+
     pub fn valid_appearance(&self) -> bool {
-        let style = |s: &str| {
-            matches!(
-                s,
-                "classic" | "battery" | "ring" | "number" | "device" | "glyph"
-            )
-        };
         use icon_layout::color;
         self.tray_image.as_deref().is_none_or(valid_icon_image)
             && self.dock_image.as_deref().is_none_or(valid_icon_image)
@@ -119,8 +128,8 @@ impl Preference {
             && self.dock_layout.as_ref().is_none_or(|layout| {
                 layout.valid(true) && (!layout.needs_image() || self.dock_image.is_some())
             })
-            && self.tray_style.as_deref().is_none_or(style)
-            && self.dock_style.as_deref().is_none_or(style)
+            && self.tray_style.as_deref().is_none_or(valid_icon_style)
+            && self.dock_style.as_deref().is_none_or(valid_icon_style)
             && self.tray_color.as_deref().is_none_or(color)
             && self.dock_color.as_deref().is_none_or(color)
             && self
@@ -176,8 +185,22 @@ pub struct Settings {
     pub theme_light: String,
     pub card_layouts: String,
     pub tray_mode: String,
+    /// The original fields belong to the single, combined slot.
     pub tray_style: String,
     pub tray_color: String,
+    pub tray_focus: Option<String>,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub single_tray_layout: Option<std::sync::Arc<IconLayout>>,
+    pub single_tray_image: Option<std::sync::Arc<str>>,
+    /// Missing on disk means the old version used one appearance in both
+    /// modes. Materialize a separate copy once in read_from.
+    #[serde(default)]
+    pub device_tray_style: String,
+    #[serde(default)]
+    pub device_tray_color: String,
+    #[serde(deserialize_with = "icon_layout::tray")]
+    pub device_tray_layout: Option<std::sync::Arc<IconLayout>>,
+    pub device_tray_image: Option<std::sync::Arc<str>>,
     pub show_offline_icons: bool,
     pub show_sleeping_icons: bool,
     pub dock_enabled: bool,
@@ -222,6 +245,13 @@ impl Default for Settings {
             tray_mode: "single".into(),
             tray_style: "classic".into(),
             tray_color: "#22c55e".into(),
+            tray_focus: None,
+            single_tray_layout: None,
+            single_tray_image: None,
+            device_tray_style: "device".into(),
+            device_tray_color: "#58a6ff".into(),
+            device_tray_layout: None,
+            device_tray_image: None,
             show_offline_icons: true,
             show_sleeping_icons: true,
             dock_enabled: false,
@@ -283,19 +313,34 @@ impl Settings {
         self.icons_visible(d) && self.location(d) != DisplayLocation::Taskbar
     }
 
-    /// A dedicated tray placement or appearance opts out of the shared
-    /// icon. Device-wide and taskbar overrides alone do not split the group.
+    /// Placement decides membership. Only the selected mode decides the
+    /// number of icons, regardless of any saved per-device artwork.
     pub fn shares_tray_icon(&self, d: &Device) -> bool {
-        self.tray_mode != "device"
-            && self.icons_visible(d)
-            && self.devices.get(&d.key).is_none_or(|p| {
-                p.display_location == DisplayLocation::Default
-                    && p.tray_style.is_none()
-                    && p.tray_color.is_none()
-                    && p.tray_icon.is_none()
-                    && p.tray_image.is_none()
-                    && p.tray_layout.is_none()
+        self.tray_mode != "device" && self.in_tray(d)
+    }
+
+    pub fn valid_tray_defaults(&self) -> bool {
+        let design = |layout: Option<&IconLayout>, image: Option<&str>| {
+            image.is_none_or(valid_icon_image)
+                && layout.is_none_or(|l| l.valid(false))
+                && layout.is_some_and(IconLayout::needs_image) == image.is_some()
+        };
+        matches!(self.tray_mode.as_str(), "single" | "device")
+            && valid_icon_style(&self.tray_style)
+            && valid_icon_style(&self.device_tray_style)
+            && icon_layout::color(&self.tray_color)
+            && icon_layout::color(&self.device_tray_color)
+            && self.tray_focus.as_deref().is_none_or(|k| {
+                !k.trim().is_empty() && k.len() <= 4096 && !k.chars().any(char::is_control)
             })
+            && design(
+                self.single_tray_layout.as_deref(),
+                self.single_tray_image.as_deref(),
+            )
+            && design(
+                self.device_tray_layout.as_deref(),
+                self.device_tray_image.as_deref(),
+            )
     }
 
     pub fn on_taskbar(&self, d: &Device) -> bool {
@@ -317,8 +362,49 @@ impl Settings {
             .unwrap_or(self.levels)
     }
 
+    fn read_from(dir: &Path) -> io::Result<Self> {
+        let mut s: Self = load(&dir.join("settings.json"))?;
+        let defaults = Self::default();
+        if !valid_icon_style(&s.tray_style) {
+            s.tray_style = defaults.tray_style.clone();
+        }
+        if !icon_layout::color(&s.tray_color) {
+            s.tray_color = defaults.tray_color.clone();
+        }
+        let migrate = s.tray_mode == "device"
+            || s.tray_style != defaults.tray_style
+            || s.tray_color != defaults.tray_color;
+        if !valid_icon_style(&s.device_tray_style) {
+            s.device_tray_style = if migrate {
+                s.tray_style.clone()
+            } else {
+                defaults.device_tray_style
+            };
+        }
+        if !icon_layout::color(&s.device_tray_color) {
+            s.device_tray_color = if migrate {
+                s.tray_color.clone()
+            } else {
+                defaults.device_tray_color
+            };
+        }
+        // Skip an incomplete template without blocking edits to the other
+        // mode or discarding an unrelated per-device design.
+        for (layout, image) in [
+            (&mut s.single_tray_layout, &mut s.single_tray_image),
+            (&mut s.device_tray_layout, &mut s.device_tray_image),
+        ] {
+            if !layout.as_ref().is_some_and(|l| l.needs_image()) {
+                *image = None;
+            } else if !image.as_deref().is_some_and(valid_icon_image) {
+                *layout = None;
+                *image = None;
+            }
+        }
+        Ok(s)
+    }
     pub fn load_current() -> Self {
-        load(&data_dir().join("settings.json")).unwrap_or_default()
+        Self::read_from(&data_dir()).unwrap_or_default()
     }
     /// The installer runs after the monitor has stopped. Merge just the
     /// selected language into the latest file, including unknown settings.
@@ -772,7 +858,7 @@ impl Monitor {
     }
 
     fn from_dir(dir: PathBuf) -> io::Result<Self> {
-        let mut settings: Settings = load(&dir.join("settings.json"))?;
+        let mut settings = Settings::read_from(&dir)?;
         settings.interval = settings.interval.clamp(5, 3600);
         let mut history: History = load(&dir.join("history.json"))?;
         let model_path = dir.join("runtime-learning.json");
@@ -1452,18 +1538,17 @@ impl Monitor {
             .min()
     }
 
-    /// In combined mode only shared devices contribute to the aggregate.
-    /// Keep the source device so the icon and reading always agree on ties.
+    /// A preferred source only participates in the combined slot. If its
+    /// reading disappears, use the lowest available one until it returns.
     pub fn tray_source(&self) -> Option<(&Device, Severity)> {
+        let preferred = if self.settings.tray_mode == "single" {
+            self.settings.tray_focus.as_deref()
+        } else {
+            None
+        };
         self.visible()
             .filter(|d| d.live() || d.holding())
-            .filter(|d| {
-                if self.settings.tray_mode == "device" {
-                    self.settings.in_tray(d)
-                } else {
-                    self.settings.shares_tray_icon(d)
-                }
-            })
+            .filter(|d| self.settings.in_tray(d))
             .map(|d| {
                 let levels = self.settings.display_levels(&d.key);
                 (
@@ -1471,7 +1556,13 @@ impl Monitor {
                     Severity::measured(&d.level, d.percent, levels, hardware_warning(d)),
                 )
             })
-            .min_by_key(|&(d, severity)| (d.percent, std::cmp::Reverse(severity)))
+            .min_by_key(|&(d, severity)| {
+                (
+                    preferred != Some(&d.key),
+                    d.percent,
+                    std::cmp::Reverse(severity),
+                )
+            })
     }
 
     pub fn tray_reading(&self) -> (Option<i32>, [i32; 3]) {
@@ -1494,6 +1585,9 @@ impl Monitor {
         }
         crate::hid::traffic::forget(Some(key));
         crate::energy::forget(Some(key));
+        if self.settings.tray_focus.as_deref() == Some(key) {
+            self.settings.tray_focus = None;
+        }
         self.devices.retain(|d| d.key != key);
         self.dirty |= self.history.pause_device(key);
         self.initial_zeros.remove(key);
@@ -1885,7 +1979,7 @@ mod tests {
                 d.connected = true;
                 d.asleep = false;
                 assert_eq!((s.in_tray(&d), s.on_taskbar(&d)), (tray, bar));
-                assert_eq!(s.shares_tray_icon(&d), location == DisplayLocation::Default);
+                assert_eq!(s.shares_tray_icon(&d), tray);
                 let p = &s.devices[&d.key];
                 assert!(p.dock_floating);
                 assert_eq!(p.dock_position.as_ref(), Some(&pos));
@@ -1937,7 +2031,7 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_tray_readings_exclude_dedicated_devices_without_changing_the_overview() {
+    fn combined_source_ignores_individual_artwork_and_tracks_an_optional_preferred_device() {
         let mut m = Monitor {
             devices: crate::demo(),
             ..Default::default()
@@ -1947,16 +2041,58 @@ mod tests {
         m.settings.edit("demo:headset").levels = Some([70, 60, 20]);
         m.settings.edit("demo:gamepad").display_location = DisplayLocation::Taskbar;
         assert_eq!(m.minimum(), Some(18));
+        assert_eq!(m.tray_source().unwrap().0.key, "demo:keyboard");
+        m.settings.tray_focus = Some("demo:headset".into());
         assert_eq!(m.tray_reading(), (Some(58), [70, 60, 20]));
         assert_eq!(m.tray_meter(), (Some(58), Severity::Critical));
         assert_eq!(m.tray_source().unwrap().0.key, "demo:headset");
         m.settings.edit("demo:headset").display_location = DisplayLocation::Both;
-        assert_eq!(m.tray_meter(), (Some(58), Severity::Normal));
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Critical));
         m.settings.edit("demo:mouse").display_location = DisplayLocation::Tray;
-        assert_eq!(m.tray_meter(), (None, Severity::Normal));
+        m.settings.tray_focus = Some("demo:mouse".into());
+        assert_eq!(m.tray_meter(), (Some(58), Severity::Normal));
+        m.devices[0].connected = false;
+        assert_eq!(m.tray_meter().0, Some(18));
+        m.devices[0].connected = true;
+        assert_eq!(m.tray_meter().0, Some(58));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Taskbar;
+        assert_eq!(m.tray_meter().0, Some(18));
+        m.settings.edit("demo:mouse").display_location = DisplayLocation::Both;
         assert_eq!(m.minimum(), Some(18));
         m.settings.tray_mode = "device".into();
         assert_eq!(m.tray_meter().0, Some(18));
+        m.settings.tray_mode = "single".into();
+        assert_eq!(m.tray_meter().0, Some(58));
+    }
+
+    #[test]
+    fn legacy_tray_appearance_is_copied_once_then_modes_persist_independently() {
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-tray-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let path = dir.join("settings.json");
+        fs::create_dir_all(&dir).unwrap();
+        save(
+            &path,
+            &serde_json::json!({"tray_mode":"device","tray_style":"glyph","tray_color":"#ffaa33"}),
+        )
+        .unwrap();
+        let mut old = Settings::read_from(&dir).unwrap();
+        assert_eq!(old.device_tray_style, "glyph");
+        assert_eq!(old.device_tray_color, "#ffaa33");
+        old.tray_mode = "single".into();
+        old.tray_style = "number".into();
+        old.tray_color = "#48b4ac".into();
+        save(&path, &old).unwrap();
+        let saved = Settings::read_from(&dir).unwrap();
+        assert_eq!(saved.tray_style, "number");
+        assert_eq!(saved.tray_color, "#48b4ac");
+        assert_eq!(saved.device_tray_style, "glyph");
+        assert_eq!(saved.device_tray_color, "#ffaa33");
+        assert!(saved.valid_tray_defaults());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
