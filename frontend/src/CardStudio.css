@@ -162,6 +162,10 @@
   scroll-margin: 22px 8px;
   cursor: grab;
 }
+/* A frame can surround another layer without blocking the centre. */
+.studio-art .studio-hit[data-layer-kind=corners] {
+  clip-path: polygon(evenodd, 0 0,100% 0,100% 100%,0 100%,0 0, 8% 18%,8% 82%,92% 82%,92% 18%,8% 18%);
+}
 .studio-art .studio-hit:active {
   cursor: grabbing;
 }
@@ -310,17 +314,6 @@
 .studio-inspector .studio-slider :is(.label, output) {
   font-size: 13px;
   line-height: 1.4;
-}
-.studio-shapes .button {
-  min-width: 36px;
-  flex: 1;
-  padding: 6px;
-}
-.studio-shapes .button span {
-  display: block;
-  background: currentColor;
-  width: 26px;
-  height: 15px;
 }
 .studio-paint {
   min-height: 32px;

@@ -392,7 +392,7 @@ impl Settings {
         if !s.normal_sound.valid() {
             s.normal_sound = Default::default();
         }
-        if !s.game_sound.valid() {
+        if !s.game_sound.valid_game() {
             s.game_sound = sounds::SoundProfile::game();
         }
         for pref in s.devices.values_mut() {

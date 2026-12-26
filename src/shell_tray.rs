@@ -201,19 +201,9 @@ pub(super) fn preview_meters(
     )
 }
 
-/// Give Windows and the settings canvases the same high-DPI source.
-pub(super) fn preview_meters_on(
-    levels: [i32; 3],
-    style: &str,
-    color: &str,
-    percent: Option<i32>,
-    kind: Option<&str>,
-    light: bool,
-) -> Vec<Vec<u8>> {
-    preview_meters_at(levels, style, color, percent, kind, light, tray_side())
-}
-
-fn preview_meters_at(
+// Only the actual shell preview uses tray_side(). The style chooser lives
+// in a different window and can be on a monitor with another scale factor.
+pub(super) fn preview_meters_at(
     levels: [i32; 3],
     style: &str,
     color: &str,
@@ -222,6 +212,7 @@ fn preview_meters_at(
     light: bool,
     side: usize,
 ) -> Vec<Vec<u8>> {
+    let side = side.clamp(16, 128);
     let symbol = icons::symbol(kind.unwrap_or("mouse"));
     let sample = |pct| {
         let meter = Meter::from_level(Some(pct), levels);
@@ -730,7 +721,7 @@ fn hover(app: &AppHandle) -> Option<HWND> {
 }
 
 // Let WM_DPICHANGED settle before rechecking the current target. A pinned
-// panel follows the user's drag, so only its size can be corrected here.
+// panel follows the user's drag, so only its size is corrected during a drag.
 fn watch_scale(window: &tauri::WebviewWindow) {
     let app = window.app_handle().clone();
     window.on_window_event(move |event| {
@@ -741,57 +732,79 @@ fn watch_scale(window: &tauri::WebviewWindow) {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(Duration::from_millis(120)).await;
             let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                let panel = PANEL.get();
-                let Some(hwnd) = hover(&handle) else { return };
-                if panel.popup.blocks(panel.pinned) || unsafe { IsWindowVisible(hwnd) } == 0 {
-                    return;
-                }
-                let Some(old) = window_bounds(hwnd) else {
-                    return;
-                };
-                let anchor = if panel.pinned {
-                    old
-                } else {
-                    panel.anchor.unwrap_or(old)
-                };
-                let Some((work, dpi)) = display(anchor.center()) else {
-                    return;
-                };
-                let r = placement(
-                    overflow::placement_anchor(anchor),
-                    work,
-                    dpi,
-                    panel.size,
-                    panel.pinned.then_some(old),
-                );
-                let width = r.right - r.left;
-                let height = r.bottom - r.top;
-                if r == old
-                    || (panel.pinned
-                        && (width, height) == (old.right - old.left, old.bottom - old.top))
-                {
-                    return;
-                }
-                let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
-                if panel.pinned {
-                    flags |= SWP_NOMOVE;
-                }
-                // SAFETY: the visible preview HWND belongs to this UI thread.
-                unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        r.left,
-                        r.top,
-                        width,
-                        height,
-                        flags,
-                    );
-                }
-            });
+            let _ = app.run_on_main_thread(move || reflow(&handle, true));
         });
     });
+}
+
+fn recovered_panel(old: Bounds, work: Bounds, target: Bounds, pinned: bool) -> Bounds {
+    // Keep a manually chosen edge position if it is still usable. Unplugging
+    // a monitor or moving a taskbar can change the work area without a DPI event.
+    if pinned
+        && old.left >= work.left
+        && old.top >= work.top
+        && old.left + (target.right - target.left) <= work.right
+        && old.top + (target.bottom - target.top) <= work.bottom
+    {
+        return Bounds {
+            left: old.left,
+            top: old.top,
+            right: old.left + (target.right - target.left),
+            bottom: old.top + (target.bottom - target.top),
+        };
+    }
+    target
+}
+
+// UI thread only. Reflow existing panels without creating, raising or showing one.
+pub(super) fn display_changed(app: &AppHandle) {
+    reflow(app, false);
+}
+
+fn reflow(app: &AppHandle, may_be_dragging: bool) {
+    let panel = PANEL.get();
+    let Some(hwnd) = hover(app) else { return };
+    if panel.popup.blocks(panel.pinned) || unsafe { IsWindowVisible(hwnd) } == 0 {
+        return;
+    }
+    let Some(old) = window_bounds(hwnd) else {
+        return;
+    };
+    let anchor = if panel.pinned {
+        old
+    } else {
+        panel.anchor.unwrap_or(old)
+    };
+    let Some((work, dpi)) = display(anchor.center()) else {
+        return;
+    };
+    let target = placement(
+        overflow::placement_anchor(anchor),
+        work,
+        dpi,
+        panel.size,
+        panel.pinned.then_some(old),
+    );
+    let r = recovered_panel(old, work, target, panel.pinned);
+    if r == old {
+        return;
+    }
+    let mut flags = SWP_NOACTIVATE | SWP_NOZORDER;
+    // SAFETY: the visible preview HWND belongs to this UI thread.
+    unsafe {
+        if may_be_dragging && panel.pinned && GetAsyncKeyState(VK_LBUTTON as i32) < 0 {
+            flags |= SWP_NOMOVE;
+        }
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            flags,
+        );
+    }
 }
 
 fn create_hover(app: &AppHandle) {
@@ -1473,6 +1486,42 @@ mod tests {
     }
 
     #[test]
+    fn chooser_redraws_each_style_at_its_own_physical_size() {
+        let meter = Meter::from_level(Some(76), DEFAULT_LEVELS);
+        for (requested, side) in [
+            (0, 16),
+            (26, 26),
+            (33, 33),
+            (39, 39),
+            (52, 52),
+            (usize::MAX, 128),
+        ] {
+            for style in ["device", "glyph", "number", "classic", "battery", "ring"] {
+                let actual = preview_meters_at(
+                    DEFAULT_LEVELS,
+                    style,
+                    "#7049cd",
+                    Some(76),
+                    Some("keyboard"),
+                    false,
+                    requested,
+                );
+                let expected = icons::Face::new(
+                    meter,
+                    style,
+                    "#7049cd",
+                    false,
+                    Some(icons::symbol("keyboard")),
+                )
+                .on_light(false)
+                .image(side);
+                assert_eq!(actual[0].len(), side * side * 4);
+                assert!(actual[0] == expected.rgba(), "{style} at {side}px");
+            }
+        }
+    }
+
+    #[test]
     fn previews_use_the_actual_distinct_grayscale_icons() {
         let levels = [35, 16, 7];
         let previews = preview_meters(levels, "classic", "", None, None);
@@ -1524,6 +1573,29 @@ mod tests {
         assert_eq!(center_rows.last(), Some(&27));
     }
 
+    #[test]
+    fn pinned_panel_returns_to_work_area_even_if_dpi_and_dimensions_are_unchanged() {
+        let work = Bounds {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        for left in [-1000, 1800, 0, 1450] {
+            let old = Bounds {
+                left,
+                top: 40,
+                right: left + 344,
+                bottom: 244,
+            };
+            let target = placement(old, work, 96, PopupSize::Framed(100), Some(old));
+            let next = recovered_panel(old, work, target, true);
+            assert!(next.left >= 0 && next.right <= work.right);
+            assert_eq!(next.right - next.left, 344);
+            assert_eq!(next == old, matches!(left, 0 | 1450));
+            assert_eq!(recovered_panel(old, work, target, false), target);
+        }
+    }
     #[test]
     fn negative_monitor_origin_and_dpi() {
         let icon = bounds(-40, 1030, -16, 1054);

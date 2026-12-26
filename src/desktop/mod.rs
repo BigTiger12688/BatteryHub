@@ -3,6 +3,7 @@
 mod alert_placement;
 mod battery_alerts;
 mod card_media;
+mod design_files;
 mod desk_bar;
 mod display;
 mod fonts;
@@ -718,13 +719,19 @@ async fn preview_alert_icons(
     key: Option<String>,
     levels: [i32; 3],
     draft: Option<batteryhub::monitor::Preference>,
+    side: Option<usize>,
 ) -> Result<tauri::ipc::Response, String> {
     batteryhub::alerts::validate_levels(levels)?;
     if draft.as_ref().is_some_and(|p| !p.valid_appearance()) {
         return Err("无效的设备设置".into());
     }
-    let render =
-        crate::shell_tray::TrayState::alert_icons(&state.guard(), key.as_deref(), levels, draft);
+    let render = crate::shell_tray::TrayState::alert_icons(
+        &state.guard(),
+        key.as_deref(),
+        levels,
+        draft,
+        side,
+    );
     let bytes = tauri::async_runtime::spawn_blocking(render)
         .await
         .map_err(|e| e.to_string())?;
@@ -732,6 +739,7 @@ async fn preview_alert_icons(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn preview_meters(
     state: State<'_, Runtime>,
     levels: [i32; 3],
@@ -740,6 +748,7 @@ async fn preview_meters(
     percent: Option<i32>,
     kind: Option<String>,
     light: Option<bool>,
+    side: usize,
 ) -> Result<tauri::ipc::Response, String> {
     batteryhub::alerts::validate_levels(levels)?;
     let (style, color) = {
@@ -758,13 +767,14 @@ async fn preview_meters(
     // Several palettes are visible at once. Pass contiguous RGBA bytes
     // directly to WebView2 rather than serializing every pixel to JSON.
     let pixels = tauri::async_runtime::spawn_blocking(move || {
-        crate::shell_tray::preview_meters_on(
+        crate::shell_tray::preview_meters_at(
             levels,
             &style,
             &color,
             percent,
             kind.as_deref(),
             light.unwrap_or(true),
+            side,
         )
         .concat()
     })
@@ -1078,7 +1088,7 @@ fn patch_settings(m: &mut Monitor, patch: &Value) -> Result<(), String> {
         || !matches!(s.game_mode.as_str(), "off" | "auto" | "on")
         || !s.game_overlay.valid()
         || !s.normal_sound.valid()
-        || !s.game_sound.valid()
+        || !s.game_sound.valid_game()
         || !matches!(s.dock_size.as_str(), "compact" | "normal" | "large")
         || s.theme_dark.len() > 64
         || s.theme_light.len() > 64
@@ -1142,7 +1152,10 @@ async fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Re
     } else {
         "normal_sound"
     };
-    if patch.get(active_sound).is_some() || patch.get("low_alerts").is_some() {
+    if [active_sound, "low_alerts", "full", "warn_today", "record"]
+        .iter()
+        .any(|k| patch.get(k).is_some())
+    {
         app.state::<sounds::Sounds>().alert_changed(None);
     }
     present(&app);
@@ -1204,7 +1217,7 @@ fn device(
     } else {
         "normal_sound"
     };
-    if [active_sound, "hidden", "levels"]
+    if [active_sound, "hidden", "levels", "charge_limit"]
         .iter()
         .any(|k| patch.get(k).is_some())
     {
@@ -1676,6 +1689,9 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         desk_bar::taskbars,
         desk_bar::game_overlay_action,
         desk_bar::preview_game_overlay,
+        design_files::export_design_file,
+        design_files::pick_design_file,
+        design_files::import_design_assets,
         card_media::pick_card_media,
         card_media::card_media_bytes,
         sounds::sound_library,
@@ -1972,6 +1988,51 @@ mod personalization_tests {
         assert!(!saved.game_overlay.enabled && !saved.game_overlay.includes("b"));
         assert_eq!(saved.game_overlay.edge_devices.unwrap(), ["b"]);
         assert_eq!((saved.game_overlay.opacity, saved.game_overlay.x), (83, 47));
+    }
+
+    #[test]
+    fn sound_profile_patches_can_set_and_clear_event_choices_without_resetting_other_controls() {
+        let mut m = Monitor::open(true);
+        assert_eq!(json!(m.settings.normal_sound)["event_tones"], json!({}));
+        patch_settings(&mut m, &json!({
+            "normal_sound":{"event_tones":{"critical":"glass","likely_full":"mute"},"loop_enabled":true},
+            "game_sound":{"event_tones":{"low":"click"}}
+        })).unwrap();
+        patch_settings(&mut m, &json!({"normal_sound":{"volume":52}})).unwrap();
+        let prior = m.settings.normal_sound.clone();
+        assert_eq!(prior.event_tones["critical"], "glass");
+        assert_eq!(prior.event_tones["likely_full"], "mute");
+        assert!(prior.playback.loop_enabled);
+        for invalid in [
+            json!({"life":"pulse"}),
+            json!({"full":"../a.wav"}),
+            json!({"low":"local-1"}),
+            json!({"emergency":null}),
+            json!({"today":12}),
+            json!(null),
+            json!(["air"]),
+        ] {
+            assert!(
+                patch_settings(
+                    &mut m,
+                    &json!({"normal_sound":{"event_tones":invalid,"volume":10}})
+                )
+                .is_err()
+            );
+            assert_eq!(m.settings.normal_sound, prior);
+        }
+        assert!(
+            patch_settings(
+                &mut m,
+                &json!({"game_sound":{"event_tones":{"full":"air"}}})
+            )
+            .is_err()
+        );
+        patch_settings(&mut m, &json!({"normal_sound":{"event_tones":{}}})).unwrap();
+        assert!(m.settings.normal_sound.event_tones.is_empty());
+        assert_eq!(m.settings.normal_sound.volume, 52);
+        assert!(m.settings.normal_sound.playback.loop_enabled);
+        assert_eq!(m.settings.game_sound.event_tones["low"], "click");
     }
 
     #[test]

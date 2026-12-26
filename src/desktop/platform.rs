@@ -19,6 +19,7 @@ const EXIT: u32 = WM_APP + 3;
 const ACTIVATE: u32 = WM_APP + 2;
 const REFRESH: u32 = WM_APP + 5;
 const DEVICES_CHANGED: u32 = WM_APP + 6;
+const DISPLAY_TIMER: usize = 0x42484450;
 /// Keep the whole window, including the drag and resize areas, in one
 /// native clipping region. Older Windows versions ignore these DWM hints.
 pub(super) fn style_frame(window: &tauri::WebviewWindow) {
@@ -379,6 +380,15 @@ pub(super) fn active(demo: bool, background: bool, history: bool) -> bool {
 
 /// Window activation, --quit and device arrival work even with the UI hidden.
 unsafe extern "system" fn controller(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Display broadcasts arrive synchronously, often in a burst while Explorer
+    // is rebuilding taskbars. Coalesce them on our existing control window.
+    if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED)
+        || (msg == WM_SETTINGCHANGE && w == SPI_SETWORKAREA as usize)
+        || (msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize)
+    {
+        // SAFETY: an HWND-scoped timer carries no borrowed pointer or callback.
+        unsafe { SetTimer(hwnd, DISPLAY_TIMER, 180, None) };
+    }
     if msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize {
         batteryhub::hid::invalidate_inventory();
         batteryhub::hid::device_broadcast();
@@ -591,6 +601,19 @@ pub(super) fn listen(app: AppHandle, demo: bool) {
                     break;
                 }
                 ACTIVATE => tray_action(&app, if msg.wParam == 1 { "history" } else { "open" }),
+                WM_TIMER if msg.hwnd == window && msg.wParam == DISPLAY_TIMER => {
+                    KillTimer(window, DISPLAY_TIMER);
+                    // Recalculate only presentation. No HID scan or window creation.
+                    desk_bar::display_changed(&app);
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if let Some(main) = handle.get_webview_window("main") {
+                            let _ = display::display_changed(&main);
+                        }
+                        crate::shell_tray::display_changed(&handle);
+                        battery_alerts::display_changed(&handle);
+                    });
+                }
                 DEVICES_CHANGED => {
                     // Device broadcasts also cover unrelated Windows hardware.
                     // They must not override backoff or force a fresh HID sweep.

@@ -3,6 +3,7 @@
 use super::Settings;
 use crate::alerts::Alert;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const BUILTIN_SOUNDS: [&str; 6] = ["drop", "glass", "wood", "pulse", "air", "click"];
 
@@ -18,6 +19,30 @@ pub fn valid(id: &str) -> bool {
 }
 pub fn override_ok(id: &str) -> bool {
     id == "mute" || valid(id)
+}
+
+// Keep real alert events distinct even when two events share a notification
+// layout (for example, reported and inferred charge completion).
+const EVENTS: [Alert; 7] = [
+    Alert::Low,
+    Alert::Critical,
+    Alert::Emergency,
+    Alert::Today,
+    Alert::Full,
+    Alert::LikelyFull,
+    Alert::ChargeLimit,
+];
+
+fn event_key(event: Alert) -> &'static str {
+    match event {
+        Alert::Low => "low",
+        Alert::Critical => "critical",
+        Alert::Emergency => "emergency",
+        Alert::Today => "today",
+        Alert::Full => "full",
+        Alert::LikelyFull => "likely_full",
+        Alert::ChargeLimit => "charge_limit",
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +75,9 @@ pub struct SoundProfile {
     pub enabled: bool,
     pub volume: u8,
     pub tone: String,
+    // An empty object is part of the settings schema: the desktop patch
+    // handler accepts only fields present in the serialized profile.
+    pub event_tones: BTreeMap<String, String>,
     pub charge: bool,
     #[serde(flatten)]
     pub playback: Playback,
@@ -61,6 +89,7 @@ impl Default for SoundProfile {
             enabled: true,
             volume: 35,
             tone: "drop".into(),
+            event_tones: BTreeMap::new(),
             charge: true,
             playback: Playback::default(),
         }
@@ -73,12 +102,30 @@ impl SoundProfile {
             enabled: false,
             volume: 18,
             tone: "wood".into(),
+            event_tones: BTreeMap::new(),
             charge: false,
             playback: Playback::default(),
         }
     }
     pub fn valid(&self) -> bool {
-        self.volume <= 100 && valid(&self.tone) && self.playback.valid()
+        self.volume <= 100
+            && valid(&self.tone)
+            && self.playback.valid()
+            && self.event_tones.iter().all(|(key, tone)| {
+                EVENTS.iter().any(|event| key == event_key(*event))
+                    && (tone.is_empty() || override_ok(tone))
+            })
+    }
+    pub fn valid_game(&self) -> bool {
+        self.valid()
+            && self.event_tones.keys().all(|key| {
+                [Alert::Low, Alert::Critical, Alert::Emergency]
+                    .into_iter()
+                    .any(|event| key == event_key(event))
+            })
+    }
+    pub fn references(&self, id: &str) -> bool {
+        self.tone == id || self.event_tones.values().any(|tone| tone == id)
     }
     pub fn choose<'a>(
         &'a self,
@@ -95,7 +142,14 @@ impl SoundProfile {
             Alert::Full | Alert::LikelyFull | Alert::ChargeLimit if !game && self.charge => {}
             _ => return None,
         }
-        let tone = specific.unwrap_or(&self.tone);
+        // Only an unset event inherits. "mute" is an explicit selection
+        // at either level and must never fall through to another sound.
+        let tone = specific.unwrap_or_else(|| {
+            self.event_tones
+                .get(event_key(event))
+                .filter(|tone| !tone.is_empty())
+                .unwrap_or(&self.tone)
+        });
         valid(tone).then_some((tone, self.volume))
     }
 }
@@ -113,18 +167,16 @@ impl Settings {
                 device.and_then(|d| d.normal_sound.as_deref()),
             )
         };
-        // Respect the existing alert preferences even on the sound path.
-        if device.is_some_and(|d| {
-            d.hidden
-                || (d.levels == Some([0; 3])
-                    && matches!(
-                        event,
-                        Alert::Low | Alert::Critical | Alert::Emergency | Alert::Today
-                    ))
-        }) {
-            return None;
-        }
-        if matches!(event, Alert::Low | Alert::Critical | Alert::Emergency) && !self.low_alerts {
+        // A queued event can outlive a settings change. Recheck the
+        // notification policy before resolving any explicit tone.
+        let low = self.low_alerts && device.is_none_or(|d| d.levels != Some([0; 3]));
+        let allowed = match event {
+            Alert::Low | Alert::Critical | Alert::Emergency => low,
+            Alert::Today => low && self.warn_today && self.record,
+            Alert::Full | Alert::LikelyFull => self.full,
+            Alert::ChargeLimit => device.is_some_and(|d| (1..100).contains(&d.charge_limit)),
+        };
+        if !allowed || device.is_some_and(|d| d.hidden) {
             return None;
         }
         profile.choose(tone, event, game)
@@ -165,10 +217,98 @@ mod tests {
         assert!(s.alert_sound("kbd", Alert::Low, true).is_none());
     }
     #[test]
+    fn every_notification_resolves_its_own_sound_and_game_only_plays_low_battery_alerts() {
+        let mut s = Settings {
+            warn_today: true,
+            ..Default::default()
+        };
+        let local = format!("local-{}", "a".repeat(64));
+        s.edit("mic").charge_limit = 80;
+        s.normal_sound.event_tones = serde_json::from_value(serde_json::json!({
+            "low":"glass", "critical":"click", "emergency":local, "today":"air",
+            "full":"pulse", "likely_full":"wood", "charge_limit":"drop"
+        }))
+        .unwrap();
+        assert!(s.normal_sound.valid());
+        s.game_sound.enabled = true;
+        s.game_sound.event_tones = s.normal_sound.event_tones.clone();
+        assert!(!s.game_sound.valid_game());
+        s.game_sound
+            .event_tones
+            .retain(|key, _| matches!(key.as_str(), "low" | "critical" | "emergency"));
+        assert!(s.game_sound.valid_game());
+        for (event, tone, in_game) in [
+            (Alert::Low, "glass", true),
+            (Alert::Critical, "click", true),
+            (Alert::Emergency, local.as_str(), true),
+            (Alert::Today, "air", false),
+            (Alert::Full, "pulse", false),
+            (Alert::LikelyFull, "wood", false),
+            (Alert::ChargeLimit, "drop", false),
+        ] {
+            assert_eq!(s.alert_sound("mic", event, false), Some((tone, 35)));
+            assert_eq!(
+                s.alert_sound("mic", event, true),
+                in_game.then_some((tone, 18))
+            );
+        }
+    }
+
+    #[test]
+    fn device_overrides_event_tone_but_never_bypasses_disabled_notifications() {
+        let mut s = Settings::default();
+        s.normal_sound.event_tones = serde_json::from_value(serde_json::json!({
+            "low":"mute", "critical":"", "emergency":"pulse", "full":"air"
+        }))
+        .unwrap();
+        assert!(s.normal_sound.valid());
+        assert!(s.alert_sound("kbd", Alert::Low, false).is_none());
+        assert_eq!(
+            s.alert_sound("kbd", Alert::Critical, false),
+            Some(("drop", 35))
+        );
+        s.edit("kbd").normal_sound = Some("glass".into());
+        assert_eq!(s.alert_sound("kbd", Alert::Low, false), Some(("glass", 35)));
+        assert_eq!(
+            s.alert_sound("kbd", Alert::Emergency, false),
+            Some(("glass", 35))
+        );
+        assert!(s.alert_sound("kbd", Alert::Today, false).is_none());
+        s.warn_today = true;
+        s.record = false;
+        assert!(s.alert_sound("kbd", Alert::Today, false).is_none());
+        assert!(s.alert_sound("kbd", Alert::ChargeLimit, false).is_none());
+        s.edit("kbd").charge_limit = 75;
+        s.normal_sound.charge = false;
+        assert!(s.alert_sound("kbd", Alert::ChargeLimit, false).is_none());
+        s.normal_sound.charge = true;
+        s.full = false;
+        assert!(s.alert_sound("kbd", Alert::Full, false).is_none());
+        assert!(s.alert_sound("kbd", Alert::LikelyFull, false).is_none());
+        assert_eq!(
+            s.alert_sound("kbd", Alert::ChargeLimit, false),
+            Some(("glass", 35))
+        );
+        s.normal_sound.enabled = false;
+        assert!(s.alert_sound("kbd", Alert::Emergency, false).is_none());
+        s.normal_sound.enabled = true;
+        s.edit("kbd").normal_sound = Some("mute".into());
+        assert!(s.alert_sound("kbd", Alert::Emergency, false).is_none());
+        s.edit("kbd").normal_sound = None;
+        s.edit("kbd").hidden = true;
+        assert!(s.alert_sound("kbd", Alert::Emergency, false).is_none());
+    }
+
+    #[test]
     fn older_sound_preferences_play_once_and_timing_survives_partial_edits() {
         let mut s: SoundProfile =
             serde_json::from_value(serde_json::json!({"tone":"air","volume":64})).unwrap();
         assert_eq!(s.playback, Playback::default());
+        assert!(s.event_tones.is_empty());
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["event_tones"],
+            serde_json::json!({})
+        );
         s.playback.loop_enabled = true;
         s.playback.play_count = 8;
         let mut next = serde_json::to_value(&s).unwrap();

@@ -47,14 +47,19 @@ Right-click a Dashboard card, or focus it and press Shift + F10, then choose **D
 
 Select a covered layer from the layer list. Choose **Move to free space** when available. If **Move below and grow** appears, the number shows how much height will be added. Press Ctrl + Z to undo and Ctrl + Y to redo.
 
-### Add artwork, dividers and timers to a card
+### Change the card outline and add decorations
 
-In the card designer, drag a layer from **Decorations** onto the card. Select the layer to move or resize it, then press Ctrl + S to apply the design.
+Click an empty area of the canvas in **Card designer** to see the outlines. Choose **Rectangle** and adjust **Radius** to round the corners, or select **Pill**, **Cut corners**, **Ticket**, **Callout**, **Tag** or **Folder**. To draw your own shape, choose **Custom outline** and drag the points along the edge.
+
+Drag a layer from **Decorations** onto the card. Select the layer to move or resize it, then press Ctrl + S to apply the design.
 
 - **Image** accepts PNG, JPEG and WebP. Use **Animated GIF** for GIFs and **SVG image** for vector artwork. Choose a local file when the file picker opens. Images and GIFs can be up to 8 MB each, and SVG files up to 1 MB. If an import fails, try a lower resolution or export a static SVG without scripts, animation or external links.
 - **Image fit** controls how artwork fills the layer. **Fit entire image** preserves the whole picture and may leave margins. **Crop to fill** trims the edges to fill the frame. **Stretch** matches the frame and may change the proportions.
 - **Divider** supports solid, dashed and dotted lines. Turn on **Vertical line** to separate two columns.
-- **Clock** uses system time and can show seconds or use a 12-hour clock. **Countdown** and **Hourglass** use a fixed **End time**. For example, start at 5:30 PM and set the end time to 6 PM. Reopen the card at 5:45 PM and it has 15 minutes left. Select **Restart timer** to begin a fresh 30-minute countdown. These timers are independent of battery life estimates.
+- **Status light** uses symbols to show device status. A lightning bolt means charging, a moon means asleep and a warning triangle means low battery.
+- **Battery scale** marks the current percentage with a pointer. With low battery alerts enabled for this device, extra ticks show the alert thresholds. The pointer disappears when the device is asleep, disconnected or reports only levels such as high, medium and low.
+- **Text badge** adds a short label such as “Work” or “Spare”. Select the layer, enter the text and choose a color under **Badge background**.
+- **Corner frame** draws four corner marks. Drag the frame over a reading, resize it to surround the number and adjust **Border width**.
 
 Use **Copy from…** to reuse a layout and its artwork for another device on this computer. BatteryHub stores artwork locally in the `card-media` folder under its app data directory. Layouts contain only references to those files. If an image is missing, use **Change image** to select it again. Animations respect the reduced motion setting.
 
@@ -73,19 +78,38 @@ Use **Copy from…** to reuse a layout and its artwork for another device on thi
 
 Choose **Add a device state** for charging, full, asleep or disconnected designs. A matching state takes priority over percentage ranges. Unmatched readings use the default design. Devices reporting low, medium or high levels can use those states. Select an icon layer to switch between **Outline** and **Pixel**.
 
+### Export a style to another computer
+
+1. Open the settings you want to copy and choose **Export style** to save a JSON file. To export a single card or icon, use its editor. The file includes the default design, all conditional designs and their media.
+2. Copy the file to the other computer, open the matching page, tab or editor and choose **Import style**. For example, import a Dashboard card on the Dashboard canvas. If the file is incompatible, check both the page and the canvas.
+3. Preview the style and choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Other settings take effect when you confirm.
+
+Each file covers a specific set of settings.
+
+- **Tray icons** exports the combined icon in **Single icon** mode and the shared style in **One per device** mode. Import in the same mode to keep the other mode and individual device designs intact. Export the default switch and size in **Taskbar and displays** separately from the defaults in **Visibility**.
+- **Device settings** has separate files for **Tray appearance**, **Taskbar appearance**, **Position and size** and **Sleep and offline**. To copy the mouse’s taskbar style to the keyboard, export from the mouse’s **Taskbar appearance** tab and import on the same tab for the keyboard. The keyboard keeps its tray style. **Position and size** saves relative coordinates and omits the source display ID. The position applies to the destination device’s display, or the primary display if none is set.
+- **Themes** includes both color palettes, the light or dark mode preference and motion settings. **Low battery alert** saves the three global thresholds in a separate file.
+- **Game mode** saves the appearance of the in-game overlay and low-battery strip. The destination computer keeps its display, device and shortcut settings.
+- **Alert sounds** saves the default sound, sounds by alert type, switches, volume and playback settings for normal and game modes. The file includes any local audio clips used by those settings. The destination computer keeps its device-specific sound and mute settings.
+
 ### Themes and motion
 
 **Snow** is the default theme. Open **Settings → Themes** and select a theme to switch immediately. There are 25 light and 25 dark themes, with five pixel art themes in each group. Device artwork and sidebar scenes react to battery changes. USB capture stays black and green. **Interface motion** can follow Windows, use full or reduced motion, or turn off. Choose **Try a battery change** to see the result.
 
 ## Alert sounds and game mode
 
-### Different sounds for a mouse and keyboard
+### Choose sounds by alert type and device
 
-1. Open **Settings → Alert sounds**. Normal mode and game mode have independent switches, default sounds and volume controls. In normal mode you can also play a sound at full charge or when a charge target is reached.
-2. Under **Device sounds**, open the keyboard’s **Normal mode** menu. Choose **Import and use** to assign a file directly. Set the mouse to the built-in **Glass tap**. Use the play button to listen or **Use default** to restore the mode’s default sound.
-3. Game sounds start off. Enable them if needed, set a low volume and choose a sound or **Mute** for each device in the game mode column. BatteryHub plays sounds only for new low-battery alerts during a game. Mode switches, device mutes and low-battery settings still apply.
+1. Open **Settings → Alert sounds**. Normal mode and game mode have separate switches, default sounds and volume controls. In normal mode you can also play a sound at full charge or when you reach a charge target. Game sounds are off by default.
+2. Under **Sounds by alert type**, choose **Droplet** for **Low battery**, **Glass tap** for **Battery critical** and a more distinctive sound for **Almost empty**. For each alert type, you can choose **Import and use** to assign a local file, press play to listen, or select **Mute** or **Use default**.
+3. Normal mode also supports **Less than 8 hours of battery life remaining**, **Fully charged**, **Likely fully charged** and **Charge target reached**. Game mode plays sounds only for new alerts at the three low-battery levels.
+4. Under **Device sounds**, open the keyboard’s **Normal mode** menu and select **Mute**. For the mouse, select **Use alert type settings**. When the battery runs low, the keyboard stays silent and the mouse plays the sound for the current alert type.
 
-**Repeat playback** is off by default. Set it separately for normal mode and game mode. Choose 2 to 99 plays per alert and a gap of 0 to 7.9 seconds between plays. A sound assigned to an individual device uses the count and gap for the current mode.
+Notification settings, the mode switch and volume still control whether you hear an alert. BatteryHub checks the device’s sound or mute setting first, then the alert type, then the mode’s default sound. If you haven’t customized any alert types for that mode, the device menu shows **Use default** in place of **Use alert type settings**.
+
+If you can preview a sound but don’t hear the alert, check that the corresponding notification is on. The eight-hour warning also requires battery history and low-battery notifications. For charging alerts, enable **Also play when full or at the charge target**. If a sound in the library is marked **In use**, change it in the relevant mode, alert type or device settings before deleting the copy.
+
+**Repeat playback** is off by default. Set it separately for normal mode and game mode. Choose 2 to 99 plays per alert and a gap of 0 to 7.9 seconds between plays. Sounds assigned to alert types or devices use the current mode’s volume, count and gap.
 
 Each alert lasts up to 8 seconds, including gaps. For example, a 1-second sound played 3 times with a 0.5-second gap takes 4 seconds. If the final play would go past the limit, it fades out and stops.
 
@@ -96,7 +120,8 @@ The library includes six short sounds. Import WAV, MP3, FLAC, OGG and other supp
 **Settings → Game mode** is off by default. **Auto on full screen** also detects full-screen videos. Monitoring continues. BatteryHub pauses pop-ups, hover details and automatic update checks, even when a battery is almost empty. On exit, it restores the desktop layout and shows at most one pending alert, the most urgent one that still applies.
 
 - **Low-battery strip** is on by default. Choose which devices trigger it independently of the overlay. Muted devices are excluded. Place it on any screen edge and adjust its position, length and thickness. The three alert levels default to yellow, orange and red. Change each color separately and use **Test strip** to check the result.
-- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity or reuse taskbar designs. Colors follow the theme by default. Choose light, dark or custom text and background colors to override it. Clicks pass through during play. Exclusive full screen may hide the overlay.
+- **Edge indicator displays** controls where the low-battery strip appears. Choose **Follow game overlay** to use the same screen as the overlay, or **All displays** to show it on every screen. To show it only on two secondary monitors, choose **Select displays**, select both and deselect any others. If all selected displays are disconnected, the strip appears on the primary display until a selected display reconnects.
+- **In-game battery overlay** can stay visible or appear on demand. Choose **On shortcut** and tap Ctrl + Alt + B to show it briefly. Tap again to dismiss. Customize the shortcut, devices, monitor, position and opacity. Under **Overlay appearance**, try **Ring gauge**, **Battery bar**, **Segmented bar** or **Minimal digits**, or reuse taskbar designs. Colors follow the theme by default. Choose light, dark or custom text and background colors to override it. Clicks pass through during play. Exclusive full screen may hide the overlay.
 - **Background polling** offers **Balanced** and **Low interference** to space out requests to stable devices when adaptive polling is enabled. Low batteries, charging and manual refreshes take priority. Refresh before a game and check each device’s battery change afterwards.
 
 ## AirPods and Beats battery levels

@@ -32,6 +32,11 @@
 .game-tabs .tabs__panel { padding: 12px 0 0; min-width: 0 }
 .game-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px }
 .game-field { display: flex; flex-direction: column; min-width: 0; gap: 12px; font-size: 13px }
+.game-looks .mode-buttons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.game-looks .mode-buttons .button:last-child { grid-column:1 / -1 }
+.game-looks .mode-buttons .button { min-width:0; overflow-wrap:anywhere }
+.game-outputs .game-picker .button { grid-template-columns:auto minmax(0,1fr) auto; height:auto; min-height:38px }
+.game-outputs .game-picker .button span { white-space:normal; overflow-wrap:anywhere }
 .game-field strong { font-weight: 600 }
 .game-field p, .game-foot { font-size: 13px; line-height: 1.55; color: var(--muted) }
 .game-field .mode-buttons { width: 100%; align-items: stretch }

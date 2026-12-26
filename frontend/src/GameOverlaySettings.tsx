@@ -17,13 +17,15 @@ import { matches } from "./displayLayout"
 import { badgeData, NativeBadgePreview } from "./NativeBadgePreview"
 import { cellName, iconReading } from "./reading"
 import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
+import { StyleFiles } from "./StyleFiles"
+import { gameFile } from "./styleDocument"
 import "./game-overlay.css"
 
 const defaults: GameOverlay = {
   enabled: false, mode: "always", style: "compact", vertical: false, opacity: 92,
   appearance: "theme", background: "#1B1B1B", foreground: "#FFFFFF",
   edge: true, edge_length: 72, edge_thickness: 4, edge_side: "top", edge_offset: 5000,
-  edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
+  edge_monitors: null, edge_devices: null, edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"],
   scale: 100, monitor: "", x: 9850, y: 200, devices: null, shortcut: null, seconds: 6,
 }
 type Patch = (p: Partial<GameOverlay>) => void
@@ -139,6 +141,39 @@ function lowContrast(background: string, foreground: string) {
 const spots = [
   ["左上角","顶部居中","右上角"], ["左侧居中","屏幕中央","右侧居中"], ["左下角","底部居中","右下角"],
 ]
+function EdgeDisplays({ c, patch }: Pane) {
+  const screens = useDisplays()
+  const ids = c.edge_monitors
+  const mode = !ids ? "follow" : !ids.length ? "all" : "choose"
+  const missing = screens && ids?.filter(id => !screens.some(d => matches(d,id)))
+  const visible = screens?.filter(d => ids?.some(id=>matches(d,id))) ?? []
+  const change = (next:string[]) => patch({edge_monitors:next.length ? next : null})
+  return <div className="game-field game-outputs">
+    <Options label={t("指示条显示器")} value={mode}
+      choices={[["follow","跟随游戏浮窗"],["all","所有显示器"],["choose","选择显示器"]]}
+      select={next=>{
+        if (mode === next) return
+        const initial = screens?.find(d=>matches(d,c.monitor)) ?? screens?.find(d=>d.primary) ?? screens?.[0]
+        if (next!=="choose") patch({edge_monitors:next==="follow" ? null : []})
+        else if(initial) change([initial.monitor])
+      }} />
+    {mode==="choose" && ids && <div className="game-picker">
+      {screens?.map(screen=>{
+        const selected = visible.includes(screen)
+        const title = describe(screen)
+        return <Button key={screen.monitor} aria-label={title} aria-pressed={selected} variant="ghost"
+          onPress={()=>change(selected ? ids.filter(id=>!matches(screen,id)) : [...ids,screen.monitor])}>
+          <Monitor size={16} aria-hidden /><span>{title}</span>{selected && <Check size={15} aria-hidden />}
+        </Button>
+      })}
+      {missing?.map((id,i)=><Button key={id} variant="ghost" aria-pressed="true"
+        onPress={()=>change(ids.filter(key=>key!==id))}><Monitor size={16} aria-hidden />
+        <span>{t("已保存的显示器暂未连接")} · {i+1}</span><X size={15} aria-hidden /></Button>)}
+    </div>}
+    {!!missing?.length && !visible.length && <p role="status">{t("已切换到主屏，重新连接后自动恢复。")}</p>}
+  </div>
+}
+
 function Placement({ c, patch }: Pane) {
   const displays = useDisplays()
   const current = displays?.find(m => matches(m, c.monitor))
@@ -169,9 +204,12 @@ function Placement({ c, patch }: Pane) {
     </div>
     <div className="game-field">
       <strong>{t("浮窗外观")}</strong>
-      <Options label={t("浮窗外观")} value={c.style}
-        choices={[["compact","图标和电量"],["name","带名称"],["dock","沿用任务栏设计"]]}
-        select={style => patch({style})} />
+      <div className="game-looks">
+        <Options label={t("浮窗外观")} value={c.style}
+          choices={[["compact","图标和电量"],["name","带名称"],["ring","环形仪表"],["bar","横条电量"],
+            ["segments","分段电量"],["minimal","极简数字"],["dock","沿用任务栏设计"]]}
+          select={style => patch({style})} />
+      </div>
       {c.style !== "dock" && <>
         <strong>{t("浮窗配色")}</strong>
         <Options label={t("浮窗配色")} value={c.appearance}
@@ -237,12 +275,13 @@ function Devices({ c, patch, devices, edge = false }: Pane & { devices: Device[]
 function statusText(snap: Snapshot, c: GameOverlay, count: number) {
   const s = snap.gameOverlay
   if (s?.failed) return t("无法创建浮窗，请重试。")
-  if (s?.edge && s.visible && !s.shown) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + s.display
+  const outputs = s?.edge_displays?.join(", ") || s?.display
+  if (s?.edge && s.visible && !s.shown) return t(s.preview ? "正在试显低电指示条" : "低电指示条已亮起") + " · " + t("显示器") + " " + outputs
   if (!count) return t(c.devices?.length === 0 ? "尚未选择设备" : "所选设备暂无实时读数")
   if (s?.editing) return t("拖动蓝框，松手保存。按 Esc 或右键取消，30 秒后自动退出。")
   if (s?.visible) {
     const totals = s.shown < s.total ? " · " + s.shown + " / " + s.total : ""
-    const edge = s.edge ? " · " + t("低电指示条已亮起") : ""
+    const edge = s.edge ? " · " + t("低电指示条已亮起") + " · " + t("显示器") + " " + outputs : ""
     return t(s.preview ? "正在试显" : "正在显示") + " · " + t("显示器") + " " + s.display + totals + edge
   }
   if (!c.enabled) return t("浮窗已关闭，仍可试显和定位。")
@@ -283,10 +322,13 @@ export function GameOverlaySettings({ snap, save }: { snap: Snapshot; save: (p: 
       <Card.Title className="settings-title flex items-center gap-2">
         <Scan size={17} aria-hidden />{t("游戏电量浮窗")}
       </Card.Title>
+      <div className="flex flex-wrap gap-3 items-center">
+      <StyleFiles kind="game" parse={gameFile} data={c} disabled={status?.editing}
+        apply={game_overlay => save({game_overlay})} />
       <Switch aria-label={t("游戏电量浮窗")} isSelected={c.enabled} onChange={enabled => patch({enabled})}>
         <Switch.Content><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
       </Switch>
-    </div>
+    </div></div>
     <div className="game-stage">
       {selected.length > 0 ? <div className="game-demo" style={{ opacity:c.opacity/100 }} aria-hidden>
         <NativeBadgePreview command="preview_game_overlay"
@@ -362,7 +404,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
       <span aria-hidden style={{flexGrow:offset}} />
       <div className="game-demo" aria-hidden>
         <NativeBadgePreview command="preview_game_overlay" args={{ severity }}
-          data={[current.monitor,status?.display,status?.fallback,current.edge_length,current.edge_thickness,current.edge_side,current.edge_colors]} />
+          data={[current.monitor,current.edge_monitors,status?.edge_displays,status?.edge_fallback,current.edge_length,current.edge_thickness,current.edge_side,current.edge_colors]} />
       </div>
       <span aria-hidden style={{flexGrow:100-offset}} />
     </div>
@@ -379,6 +421,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
       <Tabs.ListContainer>
         <Tabs.List aria-label={t("低电指示条")}>
           <Tabs.Tab id="layout"><Palette size={15} aria-hidden /><span>{t("位置和颜色")}</span><Tabs.Indicator /></Tabs.Tab>
+          <Tabs.Tab id="screens"><Monitor size={15} aria-hidden /><span>{t("指示条显示器")}</span><Tabs.Indicator /></Tabs.Tab>
           <Tabs.Tab id="triggers"><CircleDot size={15} aria-hidden /><span>{t("触发设备")}</span><Tabs.Indicator /></Tabs.Tab>
         </Tabs.List>
       </Tabs.ListContainer>
@@ -413,6 +456,7 @@ function EdgeSettings({ c, current, patch, devices, status, action, alerts }: Pa
           </div>
         </div>
       </Tabs.Panel>
+      <Tabs.Panel id="screens"><EdgeDisplays c={c} patch={patch} /></Tabs.Panel>
       <Tabs.Panel id="triggers"><Devices c={c} patch={patch} devices={devices} edge /></Tabs.Panel>
     </Tabs>
     <p className="game-foot">{t(alerts ? "只提醒最紧急的设备，静音设备除外。" : "低电量通知已关闭，指示条不会自动亮起。")}</p>

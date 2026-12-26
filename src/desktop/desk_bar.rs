@@ -221,13 +221,22 @@ pub(super) async fn preview_game_overlay(
 }
 
 const WAKE: u32 = WM_APP + 81;
+const DISPLAYS_CHANGED: u32 = WM_APP + 82;
 
 fn wake(bar: &Bar) {
+    post(bar, WAKE);
+}
+
+pub(super) fn display_changed(app: &AppHandle) {
+    post(&app.state::<Bar>(), DISPLAYS_CHANGED);
+}
+
+fn post(bar: &Bar, message: u32) {
     let id = bar.thread.load(Ordering::Acquire);
     if id != 0 && id != u32::MAX {
         // SAFETY: simple wake-up. No borrowed data crosses threads.
         unsafe {
-            PostThreadMessageW(id, WAKE, 0, 0);
+            PostThreadMessageW(id, message, 0, 0);
         }
     }
 }
@@ -321,6 +330,17 @@ impl Drag {
             f64::from(self.origin.y - self.source.y) / f64::from(self.source.h),
         )
     }
+}
+
+// The drag deliberately freezes layout. Never write a preference for an old
+// monitor when a display switch and button-up arrive in the same burst.
+fn same_drop_target(old: &Screen, current: &Screen) -> bool {
+    old.id == current.id
+        && old.area == current.area
+        && old.work == current.work
+        && old.dpi == current.dpi
+        && old.host.as_ref().map(|h| (h.hwnd, h.area))
+            == current.host.as_ref().map(|h| (h.hwnd, h.area))
 }
 
 #[derive(Default)]
@@ -520,6 +540,12 @@ impl Desktop {
         }
 
         // Fit, avoid controls and resolve collisions only once, at release.
+        if !screens::list(false)
+            .iter()
+            .any(|s| same_drop_target(screen, s))
+        {
+            return true;
+        }
         let floating = !screen.host.as_ref().is_some_and(|h| h.area.contains(pt));
         let taken: Vec<_> = self
             .entries
@@ -633,7 +659,13 @@ fn run(app: AppHandle) {
                 continue;
             }
             match msg.message {
-                WAKE | WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => notified = true,
+                DISPLAYS_CHANGED | WM_DISPLAYCHANGE => {
+                    desktop.drag = None;
+                    desktop.scanned = None;
+                    hud.display_changed();
+                    notified = true;
+                }
+                WAKE | WM_SETTINGCHANGE | WM_DPICHANGED => notified = true,
                 WM_QUIT => return,
                 WM_LBUTTONDOWN if desktop.drag.is_none() => {
                     desktop.press(&app, msg.hwnd, Some(msg.pt))
@@ -703,6 +735,36 @@ fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_uses_a_current_monitor_and_matching_dpi_and_work_area() {
+        let area = Bounds {
+            x: -1920,
+            y: -200,
+            w: 1920,
+            h: 1080,
+        };
+        let saved = Screen {
+            id: "panel".into(),
+            name: "DISPLAY2".into(),
+            primary: false,
+            dpi: 144,
+            area,
+            work: area,
+            host: None,
+        };
+        let mut changed = saved.clone();
+        changed.name = "DISPLAY3".into();
+        assert!(same_drop_target(&saved, &changed));
+        changed.dpi = 96;
+        assert!(!same_drop_target(&saved, &changed));
+        changed = saved.clone();
+        changed.work.h -= 48;
+        assert!(!same_drop_target(&saved, &changed));
+        changed = saved.clone();
+        changed.id = "replacement".into();
+        assert!(!same_drop_target(&saved, &changed));
+    }
 
     #[test]
     fn residents_keep_their_positions_when_a_canvas_grows_or_a_display_disappears() {

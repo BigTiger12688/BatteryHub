@@ -81,6 +81,15 @@ function installMock() {
         if (args.id && window.delaySound) await new Promise(resolve => window.completeSound = resolve)
         return 420
       }
+      if (cmd==="export_design_file") {
+        window.designFile=args
+        return true
+      }
+      if (cmd==="pick_design_file") return window.designFile?.json ?? null
+      if (cmd==="import_design_assets") {
+        window.restored=args
+        return {}
+      }
       if (cmd==="pick_card_media") {
         if (window.cancelMedia) return null
         const id = {image:"a",gif:"b",svg:"c"}[args.kind].repeat(64)
@@ -118,16 +127,16 @@ function installMock() {
       }
       if (cmd==="preview_alert_icons") {
         window.levelSample=args
-        const image = new Uint8Array(8*16*16*4)
+        const stride=(args.side ?? 16)**2*4, image = new Uint8Array(8*stride)
         for (let i=0;i<8;i++) {
           const color=[...args.levels,100][i%4]
-          for(let j=i*1024;j<(i+1)*1024;j+=4) image.set([color,i,0,255],j)
+          for(let j=i*stride;j<(i+1)*stride;j+=4) image.set([color,i,0,255],j)
         }
         return image.buffer
       }
       if (cmd==="preview_meters") {
         window.previewRequests.push(args)
-        return new Uint8Array((args.percent == null ? 3 : 1)*16*16*4).fill(128).buffer
+        return new Uint8Array((args.percent == null ? 3 : 1)*(args.side ?? 16)**2*4).fill(128).buffer
       }
       if (cmd==="preview_tray_slots") {
         const s=window.preferences
@@ -494,7 +503,8 @@ async function checkTrayModes(page) {
   assert.equal((await tray.locator("canvas").boundingBox()).width,16)
   await page.waitForFunction(()=>[".tray-current",".tray-faces"].every(s=>{
     const canvas=document.querySelector(s+" canvas")
-    return canvas?.width===16 && canvas.height===16 && canvas.getContext("2d").getImageData(15,15,1,1).data[3]===128
+    const n=s===".tray-current"?16:Math.round(26*devicePixelRatio)
+    return canvas?.width===n && canvas.height===n && canvas.getContext("2d").getImageData(15,15,1,1).data[3]===128
   }))
   const original=await tray.locator("canvas").evaluate(c=>c.toDataURL())
   await press("放大至两倍")
@@ -1809,6 +1819,41 @@ async function alertSounds(page,tab,button) {
    assert(overflow<=1,"sounds at "+w)
   }
   await pickTone(0,"水滴")
+  const events=page.locator(".sound-events")
+  const eventRow=id=>events.locator('[data-event="'+id+'"]')
+  const chooseEvent=async(id,name)=>{
+    await eventRow(id).locator(".select__trigger").click()
+    await page.getByRole("option",{name,exact:typeof name==="string"}).click()
+  }
+  assert.equal(await events.locator(".sound-event").count(),7)
+  await chooseEvent("low","轻扣")
+  await chooseEvent("emergency","静音")
+  await chooseEvent("charge_limit",fname)
+  await page.waitForFunction(()=>window.preferences.normal_sound.event_tones.charge_limit===window.sounds[0].id)
+  assert.equal(await eventRow("emergency").locator("button.button").isDisabled(),true)
+  // The imported tone is referenced by one event only.
+  assert.equal(await page.locator(".sound-import button[aria-label*='从声音库删除']").isDisabled(),true)
+  await eventRow("charge_limit").locator("button.button").click()
+  await page.waitForFunction(()=>window.lastSound?.id===window.sounds[0].id)
+  await events.getByRole("button",{name:"游戏模式",exact:true}).click()
+  assert.equal(await events.locator(".sound-event").count(),3)
+  await chooseEvent("low","微风")
+  await eventRow("low").locator("button.button").click()
+  await page.waitForFunction(()=>window.lastSound?.id==="air")
+  assert.equal(await page.evaluate(()=>window.lastSound.playback.interval_ms),200)
+  await events.getByRole("button",{name:"普通模式",exact:true}).click()
+  const transfer=page.locator('[data-style-files="sounds"]')
+  await transfer.getByRole("button",{name:"导出样式"}).click()
+  await page.waitForFunction(()=>window.designFile?.kind==="sounds")
+  assert.deepEqual(await page.evaluate(()=>window.designFile.sounds),["local-"+"e".repeat(64)])
+  await chooseEvent("low","玻璃轻响")
+  await transfer.getByRole("button",{name:"导入样式"}).click()
+  await page.getByRole("alertdialog").getByRole("button",{name:"导入样式"}).click()
+  await page.waitForFunction(()=>window.preferences.normal_sound.event_tones.low==="click")
+  await chooseEvent("charge_limit",/^跟随默认/)
+  await page.waitForFunction(()=>!window.preferences.normal_sound.event_tones.charge_limit)
+  assert.deepEqual(await page.evaluate(()=>window.preferences.normal_sound.event_tones),{low:"click",emergency:"mute"})
+  assert.deepEqual(await page.evaluate(()=>window.preferences.game_sound.event_tones),{low:"air"})
   await page.locator(".sound-import button[aria-label*='从声音库删除']").click()
   await button("删除").click()
   await page.locator(".sound-import").waitFor({state:"detached"})
@@ -1828,6 +1873,8 @@ async function alertSounds(page,tab,button) {
     n=>n.getContext("2d").getImageData(0,0,1,1).data[0]))
   await example.locator(".ba-example").waitFor()
   await page.waitForFunction(()=>window.levelSample?.key)
+  await page.waitForFunction(()=>[...document.querySelectorAll(".level-row canvas")].every(c=>c.width===Math.round(28*devicePixelRatio))
+    && [...document.querySelectorAll(".level-preview .tray-sample canvas")].every((c,i)=>c.width===(i%2?16:Math.round(44*devicePixelRatio))))
   await example.getByRole("button",{name:"已充满",exact:true}).click()
   await example.locator('[data-stage=full]').waitFor()
   assert.deepEqual(await previewReading(),[100,100,100,100])
@@ -2216,6 +2263,7 @@ async function personalization(page) {
   await page.waitForFunction(()=>window.previewRequests.some(x=>x.kind==="gamepad"&&x.style==="device"&&x.color==="#9a16df"))
   await device.locator(".channel-faces canvas").nth(5).waitFor()
   assert.equal(await device.locator(".channel-faces canvas").count(),6)
+  await page.waitForFunction(()=>[...document.querySelectorAll(".channel-faces canvas")].every(c=>c.width===Math.round(26*devicePixelRatio)))
   await importIcons(page,device,tray,dock,pref)
   await click(device,"位置与大小")
   const position=device.locator(".display-position")
@@ -2358,6 +2406,34 @@ async function personalization(page) {
   await page.waitForFunction(()=>window.preferences.game_overlay.devices===null)
   assert.deepEqual((await config()).edge_devices,selectedTriggers)
   assert.equal((await config()).edge_side,"left")
+  await tab("指示条显示器")
+  await button("所有显示器").click()
+  assert.deepEqual((await config()).edge_monitors,[])
+  await button("选择显示器").click()
+  await edge.getByRole("button",{name:/显示器 1/}).click()
+  assert.deepEqual((await config()).edge_monitors,["second","main"])
+  await button("跟随游戏浮窗").click()
+  assert.equal((await config()).edge_monitors,null)
+  await tab("位置和外观")
+  for (const [name,id] of [["环形仪表","ring"],["横条电量","bar"],["分段电量","segments"],["极简数字","minimal"]]) {
+    await game.getByRole("button",{name,exact:true}).click()
+    assert.equal((await config()).style,id)
+  }
+  await game.getByRole("button",{name:"导出样式"}).click()
+  await page.waitForFunction(()=>window.designFile?.kind==="game")
+  const exported=await page.evaluate(()=>JSON.parse(window.designFile.json))
+  assert.equal(exported.data.style,"minimal")
+  assert(!("monitor" in exported.data) && !("devices" in exported.data))
+  await button("带名称").click()
+  await game.getByRole("button",{name:"导入样式"}).click()
+  const confirm=page.getByRole("alertdialog")
+  await confirm.getByRole("button",{name:"取消"}).click()
+  assert.equal((await config()).style,"name")
+  await game.getByRole("button",{name:"导入样式"}).click()
+  await confirm.getByRole("button",{name:"导入样式"}).click()
+  await page.waitForFunction(()=>window.preferences.game_overlay.style==="minimal")
+  assert.equal((await config()).monitor,"second")
+  assert.deepEqual((await config()).edge_devices,selectedTriggers)
   for(const width of [480,875,1120]){
     await page.setViewportSize({width,height:600})
     for (const name of ["显示与快捷键","位置和外观","浮窗设备"]){
@@ -2618,13 +2694,25 @@ async function checkDecorations(page) {
   await studio.locator(".studio-art").waitFor()
   assert.equal(await art.locator("[data-kind]").count(),0)
   await page.evaluate(()=>{window.cancelMedia=false})
-  const kinds=["image","svg","gif","divider","clock","countdown","hourglass"]
+  assert.equal(await studio.locator("[data-contour]").count(),8)
+  assert(await studio.locator(".studio-outline-sample").evaluateAll(nodes=>nodes.every(n=>n.offsetWidth>=20 && n.offsetHeight>=12)))
+  assert.equal(await studio.getByRole("button",{name:"圆角矩形"}).count(),0)
+  await press("票券")
+  const kinds=["image","svg","gif","divider","statusLight","scale","tag","corners"]
   for(const kind of kinds){
     await add(kind)
     const node=art.locator("[data-kind="+kind+"]")
     await node.waitFor()
     if (["image","svg","gif"].includes(kind)) await node.locator("img").evaluate(img=>img.decode())
   }
+  await press("导出样式")
+  await page.waitForFunction(()=>window.designFile?.kind==="card-overview")
+  assert.equal(await page.evaluate(()=>window.designFile.media.length),3)
+  await press("清空画布")
+  await press("导入样式")
+  await art.locator("[data-kind=tag]").waitFor()
+  assert.equal(await art.locator("[data-kind=scale] [data-limit]").count(),3)
+  assert.equal(await art.locator("[data-kind=statusLight] [data-state]").count(),1)
   await press("应用设计")
   await studio.getByRole("button",{name:"已应用",exact:true}).waitFor()
   const saved=await page.evaluate(()=>window.preferences.card_layouts)
@@ -2639,11 +2727,9 @@ async function checkDecorations(page) {
   assert.deepEqual(await tile.locator("[data-kind]").evaluateAll(nodes=>nodes.map(n=>n.dataset.kind)),kinds)
   await tile.locator("img").evaluateAll(images=>Promise.all(images.map(img=>img.decode())))
   assert.equal(await page.evaluate(()=>window.assetReads),3)
-  const clock=tile.locator("[data-kind=countdown]")
-  const before=await clock.innerText()
-  await page.evaluate(()=>window.fire("changed"))
-  await page.waitForFunction(prev=>document.querySelector(".studio-tile [data-kind=countdown]")?.innerText!==prev,before)
-  assert.match(await clock.innerText(),/^\d\d:\d\d:\d\d$/)
+  assert.equal(await tile.locator("[data-kind=scale] [data-limit]").count(),3)
+  await page.evaluate(()=>{window.preferences.low_alerts=false;window.fire("changed")})
+  await tile.locator("[data-kind=scale] [data-limit]").first().waitFor({state:"detached"})
   assert.equal(await page.evaluate(()=>window.assetReads),3)
 }
 

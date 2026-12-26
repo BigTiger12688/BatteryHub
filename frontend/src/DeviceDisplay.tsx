@@ -1,3 +1,5 @@
+import { StyleFiles } from "./StyleFiles"
+import { deviceFile } from "./styleDocument"
 import { useEffect, useId, useRef, useState } from "react"
 import { Button, Switch } from "@heroui/react"
 import {
@@ -14,7 +16,7 @@ import { usePendingAppearance, useSwatch } from "./usePendingAppearance"
 import { meterFaces, symbolFaces } from "./IconPresets"
 import { Position } from "./DisplayPlacement"
 import { ConfirmAction } from "./Feedback"
-import { Meter, previewMeters, type MeterImage } from "./Levels"
+import { Meter, presetSize, previewMeters, useMeterSide, type MeterImage } from "./Levels"
 import {
   call, defaultDockAppearance, followSharedTray, hasDockDesign, hasTrayDesign, iconsVisible,
   type Device, type Preference, type Settings,
@@ -109,6 +111,7 @@ function DeviceVisibility({ d, settings, patch, disabled }: PanelProps) {
 // Render from the same native rasterizer as the Windows notification area.
 // Use one reference level so a low-battery alert never masks a color choice.
 function useSamples(kind: string, color: string, dark: boolean, enabled: boolean) {
+  const side = useMeterSide(presetSize)
   const [samples, setSamples] = useState<Partial<Record<Face, MeterImage>>>({})
   useEffect(() => {
     if (!enabled) return
@@ -116,7 +119,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
     const timer = setTimeout(() => {
       void Promise.all(faces.map(async ([style]) => {
         const [pixels] = await previewMeters({
-          levels: [20, 10, 5], kind, color, style, percent: 76, light: !dark,
+          levels: [20, 10, 5], kind, color, style, percent: 76, light: !dark, side,
         })
         return [style, pixels] as const
       })).then(data => {
@@ -124,7 +127,7 @@ function useSamples(kind: string, color: string, dark: boolean, enabled: boolean
       }).catch(() => { if (!stopped) setSamples({}) })
     }, 60)
     return () => { stopped = true; clearTimeout(timer) }
-  }, [kind, color, dark, enabled])
+  }, [kind, color, dark, enabled, side])
   return samples
 }
 
@@ -249,7 +252,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       {faces.map(([face, name]) => <button key={face} type="button" disabled={disabled}
         title={face === "device" || face === "glyph" ? faceHint(face) : undefined}
         aria-pressed={!inherited && !image && style === face} onClick={() => builtIn(dock ? { dock_style: face } : { tray_style: face })}>
-        {preview(face, 26)}<span>{t(name)}</span>
+        {preview(face, presetSize)}<span>{t(name)}</span>
       </button>)}
     </div>
     <div>
@@ -326,6 +329,17 @@ export function DeviceAppearance({ focused, ...props }: PanelProps & { focused?:
   return <div className="device-appearance" data-device-panel={panel}>
     <div className="device-section-bar">
       <strong title={label} className="truncate">{label}</strong>
+      <StyleFiles kind={"device-"+panel} key={d.key+":"+panel} data={d.pref} parse={v=>deviceFile(v,panel)}
+        compact disabled={disabled} editor={!props.applyDesign}
+        apply={async patch=>{
+          if (patch.dock_position) {
+            const monitor = d.pref.dock_position?.monitor || d.taskbar?.position?.monitor ||
+              (await call<{monitor:string;primary:boolean}[]>("taskbars")).find(x=>x.primary)?.monitor
+            if (!monitor) throw new Error("display")
+            patch.dock_position.monitor=monitor
+          }
+          await (props.applyDesign ?? props.patch)(patch)
+        }} />
       <Options label={label + " · " + t("独立图标设计")} value={panel} disabled={disabled}
         choices={[["tray","托盘外观"],["taskbar","任务栏外观"],["position","位置与大小"],["visibility","休眠与离线"]]}
         select={setPanel} />

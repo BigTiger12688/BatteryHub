@@ -37,6 +37,7 @@ enum Mark {
 pub(crate) struct Badge {
     face: Face,
     game: Option<GamePalette>,
+    gauge: game::Gauge,
     game_dock_light: bool,
     pixel: Option<pixels::Skin>,
     composition: Option<Composition>,
@@ -77,7 +78,13 @@ impl Badge {
         if config.appearance != "theme" {
             badge.pixel = None;
         }
-        if badge.pixel.is_none() {
+        badge.gauge = game::Gauge::select(&config.style, d);
+        if badge.gauge != game::Gauge::None {
+            let mut palette = badge.pixel.map_or(palette, pixels::Skin::palette);
+            palette.ink = icons::fine_stroke(palette.ink, palette.paper);
+            palette.accent = icons::fine_stroke(palette.accent, palette.paper);
+            badge.game = Some(palette);
+        } else if badge.pixel.is_none() {
             badge.game = Some(palette);
         }
         badge
@@ -166,6 +173,7 @@ impl Badge {
             pixel,
             face: Face::new(meter, style, color, named, Some(icon)),
             game: None,
+            gauge: game::Gauge::None,
             game_dock_light: false,
             composition,
             artwork: pref.and_then(|p| p.dock_image.clone()),
@@ -217,6 +225,9 @@ impl Badge {
     fn layout(&self, h: i32) -> Layout {
         let scale = |n: i32| ((n * h + self.height / 2) / self.height).max(1);
         let (side, pad, gap, font) = match self.height {
+            _ if self.gauge == game::Gauge::Minimal => (21, 3, 4, 16),
+            _ if matches!(self.gauge, game::Gauge::Ring(_)) => (28, 4, 5, 14),
+            _ if self.gauge.span(h) > 0 => (22, 5, 6, 14),
             26 => (20, 3, 4, 12),
             42 => (31, 5, 7, 16),
             _ => (26, 4, 5, 14),
@@ -243,7 +254,8 @@ impl Badge {
         } else {
             estimate(&self.name, font).min(12 * font) + gap
         };
-        let text = pad + side + gap;
+        let rail = self.gauge.span(h);
+        let text = pad + side + gap + if rail > 0 { rail + gap } else { 0 };
         Layout {
             width: text + name + value + pad,
             side,
@@ -337,14 +349,33 @@ impl Badge {
             .pixel
             .map(|p| if floating { p } else { p.embedded(light) });
         let light = pixel.map_or(light, |p| p.light);
-        if let Some(skin) = pixel.filter(|_| floating) {
+        if self.gauge == game::Gauge::Minimal {
+            // Preserve the hit target when dragging without a visible plate.
+            for p in image.as_chunks_mut::<4>().0 {
+                p[3] = 1;
+            }
+        } else if let Some(skin) = pixel.filter(|_| floating) {
             skin.plate(&mut image, width, height, hover);
         } else {
             plate(&mut image, width, height, light, hover, floating, self.game);
         }
 
-        let side = layout.side.min(width).min(height);
-        let left = layout.left.min(width - side);
+        let slot = layout.side.min(width).min(height);
+        let start = layout.left.min(width - slot);
+        let inset = if let Some(palette) = self.game {
+            self.gauge.paint(
+                &mut image,
+                width,
+                &layout,
+                palette,
+                self.severity,
+                pixel.is_some(),
+            )
+        } else {
+            0
+        };
+        let side = (slot - 2 * inset).max(1);
+        let left = start + (slot - side) / 2;
         let top = (height - side) / 2;
         let icon = self
             .artwork
@@ -384,7 +415,15 @@ impl Badge {
         if let Some(mark) = self.mark
             && (mark != Mark::Offline || self.value.is_empty())
         {
-            indicator(&mut image, width, height, left + side, top, mark, light);
+            indicator(
+                &mut image,
+                width,
+                height,
+                start + slot,
+                (height - slot) / 2,
+                mark,
+                light,
+            );
         }
         let available = width - layout.text - layout.left;
         if !self.value.is_empty() && available > 0 {
@@ -459,6 +498,11 @@ impl Badge {
                     alpha,
                 );
             }
+        }
+        if self.gauge == game::Gauge::Minimal
+            && let Some(palette) = self.game
+        {
+            game::outline(&mut image, width as usize, palette.paper);
         }
         image
     }

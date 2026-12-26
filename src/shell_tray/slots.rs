@@ -534,6 +534,7 @@ impl TrayState {
         key: Option<&str>,
         levels: [i32; 3],
         draft: Option<batteryhub::monitor::Preference>,
+        preview_side: Option<usize>,
     ) -> impl FnOnce() -> Vec<u8> + use<> {
         let source = key.and_then(|key| m.devices.iter().find(|d| d.key == key));
         let mut d = Device {
@@ -554,7 +555,7 @@ impl TrayState {
         let mut pref = draft.unwrap_or_else(|| m.settings.pref(&d.key));
         pref.levels = Some(levels);
         *s.edit(&d.key) = pref;
-        let side = super::tray_side();
+        let side = preview_side.map_or_else(super::tray_side, |size| size.clamp(16, 128));
         let mut slots = [levels[0], levels[1], levels[2], 100].map(|percent| {
             d.percent = percent;
             let mut slot = if s.tray_mode == "device" {
@@ -829,7 +830,9 @@ mod tests {
                 m.settings.single_tray_layout = layered.then(|| example_layout(64, 64, "ring"));
                 m.settings.edit(&key).tray_layout = layered.then(|| example_layout(64, 64, "bar"));
                 m.settings.edit(&key).levels = Some([20, 10, 5]);
-                let raw = TrayState::alert_icons(&m, Some(&key), levels, None)();
+                let raw = TrayState::alert_icons(&m, Some(&key), levels, None, None)();
+                let enlarged = TrayState::alert_icons(&m, Some(&key), levels, None, Some(55))();
+                assert_eq!(enlarged.len(), 8 * 55 * 55 * 4);
                 assert_eq!(m.settings.display_levels(&key), [20, 10, 5]);
                 m.settings.edit(&key).levels = Some(levels);
                 let mut expected = Vec::new();

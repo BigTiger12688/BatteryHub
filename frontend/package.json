@@ -7,7 +7,7 @@
     "dev": "node ../scripts/docs/sponsor/build.mjs --app && vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "node ../scripts/docs/sponsor/build.mjs --app && tsc --noEmit && vite build",
     "check": "tsc --noEmit",
-    "test": "node --test tests/batteryRules.test.mjs tests/card-studio.test.mjs tests/device-search.test.mjs tests/display-layout.test.mjs tests/icon-presets.test.mjs tests/motionPolicy.test.mjs tests/palettes.test.mjs tests/studio-gauges.test.mjs tests/studio-time.test.mjs tests/transfer.test.mjs && node tests/renderer.mjs && node tests/communication.mjs",
+    "test": "node --test tests/batteryRules.test.mjs tests/card-studio.test.mjs tests/device-search.test.mjs tests/display-layout.test.mjs tests/icon-presets.test.mjs tests/motionPolicy.test.mjs tests/palettes.test.mjs tests/studio-gauges.test.mjs tests/studio-outlines.test.mjs tests/icon-file.test.mjs tests/style-files.test.mjs tests/transfer.test.mjs && node tests/renderer.mjs && node tests/communication.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 1421 --strictPort"
   },
   "dependencies": {

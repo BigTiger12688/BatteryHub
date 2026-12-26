@@ -1,3 +1,5 @@
+import { StyleFiles } from "./StyleFiles"
+import { dockFile, visibilityFile } from "./styleDocument"
 import type { ReactNode } from "react"
 import { Button, Card, Switch, Tabs } from "@heroui/react"
 import {
@@ -116,6 +118,8 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
     </Tabs.Panel>
     <Tabs.Panel id="taskbar" className="tray-section">
       <Card className="personal-panel taskbar-defaults">
+        <StyleFiles kind="taskbar" data={{dock_enabled:!!s.dock_enabled,dock_size:s.dock_size ?? "normal"}}
+          parse={dockFile} apply={save} />
         <div className="taskbar-default-controls">
           <Switch className="taskbar-toggle" aria-label={t("默认显示在任务栏")}
             isSelected={!!s.dock_enabled} onChange={dock_enabled => change({ dock_enabled })}>
@@ -155,7 +159,12 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
     </Tabs.Panel>
     <Tabs.Panel id="rules" className="tray-section">
       <Card className="personal-panel">
-        <Title icon={Eye} label={t("默认显示规则")} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Title icon={Eye} label={t("默认显示规则")} />
+          <StyleFiles kind="visibility" data={{show_sleeping_icons:s.show_sleeping_icons ?? true,
+            show_offline_icons:s.show_offline_icons ?? true,hover:s.hover ?? true,pinned:s.pinned ?? false,
+            hover_percent:s.hover_percent ?? true}} parse={visibilityFile} apply={save} />
+        </div>
         <IconVisibilityDefaults settings={s} change={change} />
       </Card>
       {hoverRules}

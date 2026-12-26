@@ -35,6 +35,8 @@ struct Status {
     hotkey: bool,
     conflict: bool,
     display: Option<usize>,
+    edge_displays: Vec<usize>,
+    edge_fallback: bool,
     fallback: bool,
     shown: usize,
     total: usize,
@@ -153,7 +155,14 @@ pub(super) fn preview(
     // Use one output for both the pixel scale and wrapping boundary.
     let outputs = screens::list(false);
     let front = config.monitor.is_empty().then(foreground).flatten();
-    let (dpi, area) = preview_target(&outputs, &config.monitor, front).unwrap_or((dpi, fallback));
+    let (dpi, area) = if signal.is_some() {
+        let (hud, _) = target(&outputs, &config.monitor, front);
+        let (targets, _) = edge_targets(&outputs, config.edge_monitors.as_deref(), hud);
+        targets.first().map(|&i| (outputs[i].dpi, outputs[i].area))
+    } else {
+        preview_target(&outputs, &config.monitor, front)
+    }
+    .unwrap_or((dpi, fallback));
     preview_on(&config, &badges, dpi, area, signal)
 }
 
@@ -217,6 +226,26 @@ fn target(screens: &[Screen], monitor: &str, front: Option<Bounds>) -> (usize, b
     )
 }
 
+// Preserve a disconnected selection and resolve it against a fresh snapshot.
+fn edge_targets(screens: &[Screen], ids: Option<&[String]>, hud: usize) -> (Vec<usize>, bool) {
+    if screens.is_empty() {
+        return (vec![], false);
+    }
+    let Some(ids) = ids else {
+        return (vec![hud], false);
+    };
+    let indexes: Vec<_> = screens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| (ids.is_empty() || ids.iter().any(|id| s.matches(id))).then_some(i))
+        .collect();
+    if indexes.is_empty() {
+        (vec![target(screens, "", None).0], true)
+    } else {
+        (indexes, false)
+    }
+}
+
 struct Drag {
     grab: (f64, f64),
     origin: usize,
@@ -226,7 +255,7 @@ struct Drag {
 #[derive(Default)]
 pub(super) struct Overlay {
     window: Option<Surface>,
-    edge_window: Option<Surface>,
+    edge_windows: std::collections::HashMap<String, Surface>,
     hotkey: Hotkey,
     policy: Policy,
     config: GameOverlay,
@@ -242,6 +271,12 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
+    pub fn display_changed(&mut self) {
+        self.scanned = None;
+        self.changed = true;
+        self.drag = None;
+    }
+
     pub fn handle(&mut self, msg: &MSG) -> bool {
         if self.hotkey.matches(msg) {
             self.policy.key(&self.config, Instant::now());
@@ -249,11 +284,8 @@ impl Overlay {
             self.changed = true;
             return true;
         }
-        if msg.message == WM_DISPLAYCHANGE
-            && self
-                .edge_window
-                .as_ref()
-                .is_some_and(|w| w.handle == msg.hwnd)
+        if matches!(msg.message, WM_DISPLAYCHANGE | WM_DPICHANGED)
+            && self.edge_windows.values().any(|w| w.handle == msg.hwnd)
         {
             self.scanned = None;
             self.changed = true;
@@ -397,24 +429,42 @@ impl Overlay {
         self.display = index;
         status.display = Some(s.number(index));
         status.fallback = fallback;
-        // A user can monitor A in the HUD but request an edge alert for B only.
-        // Keep both surfaces independent, including opacity and positioning.
-        if let Some(edge) = Frame::signal(&self.config, s.dpi, s.area, self.signal) {
-            let rect = layout::place_signal(s.area, edge.size, &self.config);
-            if self.edge_window.is_none() {
-                self.edge_window = Surface::create(false);
-            }
-            status.visible = self
-                .edge_window
-                .as_mut()
-                .is_some_and(|window| window.update(edge, rect, 100));
-            status.edge = status.visible;
-            if !status.visible {
-                self.edge_window = None;
-                status.failed = true;
-            }
+        // Resolve and draw each signal at its actual physical origin and DPI.
+        if self.signal == Severity::Normal {
+            self.edge_windows.clear();
         } else {
-            self.edge_window = None;
+            let (outputs, missing) =
+                edge_targets(&self.screens, self.config.edge_monitors.as_deref(), index);
+            status.edge_fallback = missing || (self.config.edge_monitors.is_none() && fallback);
+            self.edge_windows
+                .retain(|id, _| outputs.iter().any(|&i| &self.screens[i].id == id));
+            for i in outputs {
+                let output = &self.screens[i];
+                let Some(edge) = Frame::signal(&self.config, output.dpi, output.area, self.signal)
+                else {
+                    self.edge_windows.remove(&output.id);
+                    status.failed = true;
+                    continue;
+                };
+                let rect = layout::place_signal(output.area, edge.size, &self.config);
+                if !self.edge_windows.contains_key(&output.id)
+                    && let Some(window) = Surface::create(false)
+                {
+                    self.edge_windows.insert(output.id.clone(), window);
+                }
+                if self
+                    .edge_windows
+                    .get_mut(&output.id)
+                    .is_some_and(|w| w.update(edge, rect, 100))
+                {
+                    status.edge_displays.push(output.number(i));
+                } else {
+                    self.edge_windows.remove(&output.id);
+                    status.failed = true;
+                }
+            }
+            status.edge = !status.edge_displays.is_empty();
+            status.visible = status.edge;
         }
         if self.tiles.is_empty() {
             self.window = None;
@@ -507,6 +557,8 @@ impl Overlay {
                     self.policy.request(Action::Cancel, now);
                 }
                 let changed_display = self.config.monitor != c.monitor;
+                let changed_edges = self.config.edge_monitors != c.edge_monitors;
+                let previous_signal = self.signal;
                 self.config = c.clone();
                 let content = self.policy.content(c, active);
                 self.tiles = if content == Content::All {
@@ -519,9 +571,14 @@ impl Overlay {
                     .policy
                     .signal(c, active, || warnings(&m).max().unwrap_or_default());
                 drop(m);
+                if changed_display
+                    || changed_edges
+                    || (previous_signal == Severity::Normal && self.signal != Severity::Normal)
+                {
+                    self.scanned = None;
+                }
                 if changed_display {
                     self.window = None;
-                    self.edge_window = None;
                 }
                 self.hotkey.update(
                     (active && self.config.enabled).then_some(&self.config),
@@ -541,7 +598,7 @@ impl Overlay {
             }
             if !status.visible {
                 self.window = None;
-                self.edge_window = None;
+                self.edge_windows.clear();
                 if self.policy.testing() {
                     self.policy.request(Action::Cancel, now);
                 }
@@ -655,7 +712,9 @@ mod tests {
             ..Default::default()
         };
         for dpi in [96, 144, 192] {
-            for style in ["compact", "name", "dock"] {
+            for style in [
+                "compact", "name", "dock", "ring", "bar", "segments", "minimal",
+            ] {
                 let mut images = Vec::new();
                 for appearance in ["theme", "light", "dark", "custom"] {
                     let c = GameOverlay {
@@ -720,6 +779,30 @@ mod tests {
             host: None,
         };
         let screens = [left.clone(), primary.clone()];
+        let selected = [left.id.clone(), left.name.clone()];
+        assert_eq!(edge_targets(&screens, None, 1), (vec![1], false));
+        assert_eq!(edge_targets(&screens, Some(&[]), 0), (vec![0, 1], false));
+        assert_eq!(edge_targets(&screens, Some(&selected), 1), (vec![0], false));
+        assert_eq!(
+            edge_targets(&screens[1..], Some(&selected), 0),
+            (vec![0], true)
+        );
+        assert_eq!(edge_targets(&[], Some(&selected), 0), (vec![], false));
+        assert_eq!(
+            edge_targets(&[primary.clone(), left.clone()], Some(&selected), 0),
+            (vec![1], false)
+        );
+        let config = GameOverlay::default();
+        let mut signals = Vec::new();
+        for i in edge_targets(&screens, Some(&[]), 1).0 {
+            let screen = &screens[i];
+            let f = Frame::signal(&config, screen.dpi, screen.area, Severity::Low).unwrap();
+            let rect = layout::place_signal(screen.area, f.size, &config);
+            assert!(rect.x >= screen.area.x && rect.x + rect.w <= screen.area.x + screen.area.w);
+            assert_eq!(rect.y, screen.area.y);
+            signals.push(f.size);
+        }
+        assert!(signals[0].0 > signals[1].0 && signals[0].1 > signals[1].1);
         assert_eq!(
             preview_target(&screens, "", Some(left.area)),
             Some((144, left.area))
@@ -739,5 +822,124 @@ mod tests {
             (0, true)
         );
         assert_eq!(target(&screens, &left.id, None), (0, false));
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows session with an isolated desktop"]
+    fn native_surfaces_fit_every_attached_monitor() {
+        use windows_sys::Win32::{
+            Foundation::RECT,
+            System::StationsAndDesktops::{
+                CloseDesktop, CreateDesktopW, DESKTOP_CREATEMENU, DESKTOP_CREATEWINDOW,
+                DESKTOP_READOBJECTS, DESKTOP_WRITEOBJECTS, SetThreadDesktop,
+            },
+            UI::HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+                SetThreadDpiAwarenessContext,
+            },
+        };
+
+        fn check(surface: &Surface, screen: &Screen) -> Bounds {
+            let mut r = RECT::default();
+            // SAFETY: this test thread owns the live, non-interactive HWND.
+            unsafe {
+                assert_ne!(IsWindowVisible(surface.handle), 0);
+                assert_ne!(GetWindowRect(surface.handle, &mut r), 0);
+                assert_eq!(GetDpiForWindow(surface.handle), screen.dpi);
+            }
+            let actual = Bounds::from(r);
+            let area = screen.area;
+            assert_eq!(actual, surface.rect);
+            assert!(actual.w > 0 && actual.h > 0);
+            assert!(actual.x >= area.x && actual.x + actual.w <= area.x + area.w);
+            assert!(actual.y >= area.y && actual.y + actual.h <= area.y + area.h);
+            actual
+        }
+
+        let name: Vec<_> = format!("BatteryHubOverlayTest-{}\0", std::process::id())
+            .encode_utf16()
+            .collect();
+        let access =
+            DESKTOP_CREATEMENU | DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS;
+        // SAFETY: no switch permission. Neither the user's input desktop nor
+        // its settings are changed. Only the worker below uses this desktop.
+        let desktop = unsafe {
+            CreateDesktopW(
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                access,
+                std::ptr::null(),
+            )
+        };
+        assert!(!desktop.is_null(), "{}", std::io::Error::last_os_error());
+        let handle = desktop as usize;
+        let result = std::thread::spawn(move || {
+            // SAFETY: the worker has no windows. Stop before creating any
+            // if it cannot attach to the isolated desktop in per-monitor mode.
+            unsafe {
+                assert_ne!(SetThreadDesktop(handle as _), 0);
+                assert!(
+                    !SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+                        .is_null()
+                );
+            }
+            let outputs = screens::list(false);
+            assert!(!outputs.is_empty());
+            let mut overlay = Overlay {
+                config: GameOverlay {
+                    edge_monitors: Some(vec![]),
+                    ..Default::default()
+                },
+                tiles: badges(&Monitor::open(true)),
+                signal: Severity::Critical,
+                ..Default::default()
+            };
+            for (i, s) in outputs.iter().enumerate() {
+                overlay.config.monitor = s.id.clone();
+                overlay.display_changed();
+                let mut status = Status::default();
+                assert!(overlay.paint(&mut status, Instant::now()));
+                assert!(!status.failed && !status.fallback && !status.edge_fallback);
+                assert_eq!(status.display, Some(s.number(i)));
+                assert_eq!(status.edge_displays.len(), outputs.len());
+                let hud = check(overlay.window.as_ref().unwrap(), s);
+                eprintln!(
+                    "{} primary={} dpi={} area={:?} work={:?} HUD={hud:?}",
+                    s.name, s.primary, s.dpi, s.area, s.work
+                );
+            }
+            for side in ["top", "bottom", "left", "right"] {
+                overlay.config.edge_side = side.into();
+                let mut status = Status::default();
+                assert!(overlay.paint(&mut status, Instant::now()));
+                assert!(!status.failed);
+                assert_eq!(overlay.edge_windows.len(), outputs.len());
+                for s in &outputs {
+                    let r = check(&overlay.edge_windows[&s.id], s);
+                    let frame =
+                        Frame::signal(&overlay.config, s.dpi, s.area, overlay.signal).unwrap();
+                    assert!(
+                        frame
+                            .draw()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .any(|pixel| pixel[3] > 0)
+                    );
+                    assert_eq!(r, layout::place_signal(s.area, frame.size, &overlay.config));
+                    eprintln!("{} {side} {r:?}", s.name);
+                }
+            }
+            overlay.signal = Severity::Normal;
+            overlay.tiles.clear();
+            assert!(!overlay.paint(&mut Status::default(), Instant::now()));
+            assert!(overlay.edge_windows.is_empty() && overlay.window.is_none());
+        })
+        .join();
+        // SAFETY: the worker exited, dropping all its surfaces even on panic.
+        assert_ne!(unsafe { CloseDesktop(desktop) }, 0);
+        result.unwrap();
     }
 }

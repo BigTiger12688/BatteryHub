@@ -249,6 +249,7 @@ struct Pending {
     notice: Notice,
     reply: Sender<Signal>,
     phase: Phase,
+    height: u32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -434,6 +435,22 @@ pub(super) fn close_current(app: &AppHandle, preview_only: bool) {
     }
 }
 
+pub(super) fn display_changed(app: &AppHandle) {
+    let display = app.state::<Display>();
+    let height = display
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|p| p.phase == Phase::Visible)
+        .map(|p| p.height);
+    if let Some(height) = height
+        && let Some(window) = app.get_webview_window(WINDOW)
+    {
+        alert_placement::place(&window, WIDTH, height, false);
+    }
+}
+
 // Read after subscribing so the very first alert survives a cold WebView2 start.
 // Only the matching card may show, dismiss or navigate to its own device.
 #[tauri::command]
@@ -454,6 +471,7 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
     }
     match name.as_str() {
         "show" if pending.phase == Phase::Loading => {
+            pending.height = height;
             pending.phase = Phase::Presenting;
             drop(guard);
             // A synchronous window call may re-enter an event handler. Check
@@ -470,8 +488,8 @@ pub(super) fn alert_event(window: WebviewWindow, name: String, id: u32, height: 
             if !presenting {
                 return Value::Null;
             }
-            let shown =
-                (90..=300).contains(&height) && alert_placement::show(&window, WIDTH, height);
+            let shown = (90..=300).contains(&height)
+                && alert_placement::place(&window, WIDTH, height, true);
             if quiet(window.app_handle()) {
                 suppress_pending(window.app_handle());
             }
@@ -521,6 +539,7 @@ fn display(app: &AppHandle, mut notice: Notice, id: u32) -> bool {
         notice,
         reply: tx,
         phase: Phase::Loading,
+        height: 0,
     });
     let win = window(app).ok();
     let shown =
@@ -627,6 +646,7 @@ mod tests {
                 notice,
                 phase,
                 reply,
+                height: 170,
             },
             rx,
         )

@@ -46,22 +46,57 @@ async function load(media:CardMedia, freeze:boolean): Promise<Resource> {
     throw e
   }
 }
-type Entry = { users:number; promise:Promise<Resource>; cleanup?:number }
+type Entry = {
+  users:number; promise:Promise<Resource>; cleanup?:number
+  state:"loading"|"restored"|"ready"|"failed"
+  listeners:Set<() => void>
+}
 const cache = new Map<string,Entry>()
-function acquire(media:CardMedia, freeze:boolean) {
-  const key=media.id+"/"+media.mime+"/"+freeze
+const cacheKey = (media:CardMedia, freeze:boolean) => media.id+"/"+media.mime+"/"+freeze
+
+function retryFailed(key:string, entry:Entry) {
+  if (cache.get(key)!==entry) return
+  clearTimeout(entry.cleanup)
+  cache.delete(key)
+  // All visible copies subscribe to the same replacement load. Hidden
+  // layers will acquire it when they become visible again.
+  for (const retry of [...entry.listeners]) retry()
+}
+
+// Importing a missing image restores its bytes under the same ID, so even
+// a mounted layer whose props haven't changed must get another chance.
+export function refreshStudioMedia(media:CardMedia[]) {
+  for (const asset of media) for (const freeze of [false,true]) {
+    const key=cacheKey(asset,freeze)
+    const entry=cache.get(key)
+    if (entry?.state==="failed") retryFailed(key,entry)
+    else if (entry?.state==="loading") entry.state="restored"
+  }
+}
+
+function acquire(media:CardMedia, freeze:boolean, retry?:() => void) {
+  const key=cacheKey(media,freeze)
   let entry=cache.get(key)
   if (!entry) {
-    entry={users:0,promise:load(media,freeze)}
-    cache.set(key,entry)
+    const next:Entry={users:0,promise:load(media,freeze),state:"loading",listeners:new Set()}
+    cache.set(key,next)
+    entry=next
+    void next.promise.then(()=>{next.state="ready"},()=>{
+      // A read started before an import may finish after it. Coalesce
+      // overlapping imports and only retry if that read actually failed.
+      if (next.state==="restored") retryFailed(key,next)
+      else next.state="failed"
+    })
   }
   const resource=entry
   clearTimeout(resource.cleanup)
+  if (retry) resource.listeners.add(retry)
   resource.users++
   return {
     promise:resource.promise,
     release(){
-      if (--resource.users) return
+      if (retry) resource.listeners.delete(retry)
+      if (--resource.users || cache.get(key)!==resource) return
       resource.cleanup=window.setTimeout(()=>{
         if (resource.users || cache.get(key)!==resource) return
         cache.delete(key)
@@ -75,6 +110,7 @@ export async function chooseMedia(kind:MediaKind) {
   const media=await call<CardMedia|null>("pick_card_media",{kind})
   if (!media) return
   if (!validMedia(kind,media)) throw "media_invalid"
+  refreshStudioMedia([media])
   const lease=acquire(media,false)
   try {
     const {width,height}=await lease.promise
@@ -94,10 +130,15 @@ export function StudioMedia({item,editing}:{item:Layer;editing?:boolean}) {
     if (!validMedia(item.kind,media)) {setSrc("");return}
     let lease:ReturnType<typeof acquire>|undefined
     let visible=false
+    const retry=()=>{
+      lease?.release()
+      lease=undefined
+      refresh()
+    }
     const refresh=()=>{
       if (visible && !document.hidden) {
         if (lease) return
-        const pending=lease=acquire(media,freeze)
+        const pending=lease=acquire(media,freeze,retry)
         void pending.promise.then(result=>{
           if (lease===pending) setSrc(result.url)
         },()=>{if(lease===pending) setSrc("")})

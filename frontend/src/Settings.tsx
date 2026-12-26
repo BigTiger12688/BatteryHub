@@ -994,7 +994,7 @@ export function SettingsPage({
   const groups: [string, string, ReactNode][] = [
     ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending}
       openTray={view => { setTrayView(view); setTab("tray") }} />],
-    ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
+    ["themes", t("主题"), <ThemePicker snap={snap} change={change} save={save} />],
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} save={save} inspect={inspect}
       view={trayView} navigate={setTrayView} designHover={designHover}
       hoverRules={<HoverRules snap={snap} change={change} />} />],
@@ -1006,7 +1006,7 @@ export function SettingsPage({
     [
       "levels",
       t("低电提醒"),
-      <LevelSettings
+      <LevelSettings save={save}
         quiet={!!snap.gameActive}
         soundLink={<SoundShortcut field="normal_sound" settings={snap.settings} open={()=>setTab("sounds")} />}
         settings={snap.settings}

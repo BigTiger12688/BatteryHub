@@ -14,7 +14,7 @@ export const kinds = [
   "icon", "name", "status", "connection", "reading", "bar", "ring",
   "cells", "runtime", "health", "voltage", "batteryInfo", "lowAlert", "updated", "text", "shape",
   "history", "historyStats",
-  "image", "gif", "svg", "divider", "clock", "countdown", "hourglass",
+  "image", "gif", "svg", "divider", "statusLight", "scale", "tag", "corners",
   "hoverTitle", "refresh", "pin", "settings", "inspect", "open",
 ] as const
 export type Kind = typeof kinds[number]
@@ -24,7 +24,7 @@ export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAl
 export const mediaKinds = ["image","gif","svg"] as const
 export type MediaKind = typeof mediaKinds[number]
 export const isMedia = (kind: Kind): kind is MediaKind => kind === "image" || kind === "gif" || kind === "svg"
-export const decorations: readonly Kind[] = [...mediaKinds, "divider", "clock", "countdown", "hourglass"]
+export const decorations: readonly Kind[] = [...mediaKinds, "divider", "statusLight", "scale", "tag", "corners"]
 export type CardMedia = { id:string; mime:string }
 export function validMedia(kind:Kind, value:unknown): value is CardMedia {
   if (!object(value) || typeof value.id !== "string" || !/^[a-f0-9]{64}$/.test(value.id)) return false
@@ -39,10 +39,6 @@ export type Layer = {
   mediaFit?: "contain" | "cover" | "fill"
   lineStyle?: "solid" | "dashed" | "dotted"
   vertical?: boolean
-  seconds?: boolean
-  twelve?: boolean
-  started?: number
-  deadline?: number
   cell?: string
   cellView?: "name" | "value" | "state"
   icon?: string
@@ -97,7 +93,7 @@ const sizes: Record<Kind, [number, number, number]> = {
   batteryInfo: [220, 22, 12], lowAlert: [148, 22, 12],
   text: [108, 24, 15], shape: [80, 36, 12],
   image: [84,60,0], gif: [64,64,0], svg: [52,52,0], divider: [154,8,1],
-  clock: [110,26,18], countdown: [132,26,17], hourglass: [32,42,14],
+  statusLight: [22,22,0], scale: [180,22,0], tag: [78,24,12], corners: [104,46,2],
   history: [196, 62, 12], historyStats: [158, 22, 12],
   hoverTitle: [172, 32, 14], refresh: [32, 32, 15], pin: [32, 32, 15],
   settings: [88, 32, 13], inspect: [128, 32, 13], open: [124, 32, 13],
@@ -135,7 +131,7 @@ export function layer(kind: Kind, x: number, y: number, patch: Partial<Layer> = 
     align: hoverControls.includes(kind) && kind !== "hoverTitle" ? "center" : "left",
     color: "", opacity: kind === "shape" ? 25 : 100, text: "",
     ...(kind === "divider" && {lineStyle:"solid" as const,vertical:false}),
-    ...(kind === "clock" && {seconds:false,twelve:false}),
+    ...(kind === "tag" && {align:"center" as const,bold:true}),
     ...(isMedia(kind) && {mediaFit:"contain" as const}),
     ...(kind === "history" || kind === "historyStats" ? { chart: baseChart } : {}),
     ...(kind === "ring" || kind === "bar" ? { gauge: baseGauge } : {}),
@@ -209,15 +205,15 @@ export function cardSpot(design: Design, target: Target, item: Layer, others = d
     const dy = Math.max(0, r - y, y + item.h - (h - r))
     return dx * dx + dy * dy <= r * r
   }
-  return openSpot(item, w, h, others, 4, points || r ? inside : undefined)
+  return openSpot(item, w, h, others.filter(l=>l.kind !== "corners"), 4, points || r ? inside : undefined)
 }
 
 // Offer a single undoable move for a covered field. Never enlarge a popup
 // or move existing artwork just because a layer was added or dragged.
 export function separateLayer(design: Design, target: Target, index: number, reserveCells: boolean) {
   const item = design.items[index]
-  if (!item || item.kind === "shape") return
-  const others = design.items.filter((l, i) => i !== index && l.kind !== "shape" &&
+  if (!item || item.kind === "shape" || item.kind === "corners") return
+  const others = design.items.filter((l, i) => i !== index && l.kind !== "shape" && l.kind !== "corners" &&
     (reserveCells || l.kind !== "cells") && l.opacity)
   const collision = others.some(l => {
     // The default popup intentionally centres a reading inside the ring.
@@ -425,14 +421,7 @@ function decoration(kind:Kind, value:Record<string,unknown>): Partial<Layer> {
     lineStyle:value.lineStyle==="dotted" || value.lineStyle==="dashed" ? value.lineStyle : "solid",
     vertical:value.vertical===true,
   }
-  if(kind==="clock") return {seconds:value.seconds===true,twelve:value.twelve===true}
-  if(kind==="countdown" || kind==="hourglass") {
-    const stamp = (v:unknown) => typeof v==="number" && Number.isSafeInteger(v) && v>=0 && v<=253402300799999
-    return {
-      ...(stamp(value.started) && {started:value.started as number}),
-      ...(stamp(value.deadline) && {deadline:value.deadline as number}),
-    }
-  }
+  if(kind==="tag" && color(value.track)) return {track:color(value.track)}
   return {}
 }
 
@@ -466,7 +455,7 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
         ...(value.trackOpacity != null && { trackOpacity: clamp(number(value.trackOpacity, 16), 0, 100) }),
       }),
       ...(item.kind === "historyStats" && chartMetrics.some(m => m === value.metric) ? { metric: value.metric as ChartMetric } : {}),
-      size: clamp(number(value.size, item.size), item.kind==="divider"?1:0, 64),
+      size: clamp(number(value.size, item.size), item.kind==="divider" || item.kind==="corners" ? 1 : 0, 64),
       align: value.align === "center" || value.align === "right" ? value.align : "left",
       bold: value.bold === true, color: color(value.color),
       opacity: clamp(number(value.opacity, 100), 5, 100),

@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 use windows_sys::Win32::{
     Foundation::HWND,
     Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT},
@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     },
 };
 
-const MAX_IMAGE: usize = 8 * 1024 * 1024;
+pub(super) const MAX_IMAGE: usize = 8 * 1024 * 1024;
 const MAX_SVG: usize = 1024 * 1024;
 const INVALID: &str = "media_invalid";
 const SIZE: &str = "media_size";
@@ -34,10 +34,21 @@ const MISSING: &str = "media_missing";
 const WRITE: &str = "media_write";
 const PICKER: &str = "media_picker";
 
-#[derive(serde::Serialize, Debug)]
+#[derive(serde::Deserialize, serde::Serialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Asset {
-    id: String,
-    mime: &'static str,
+    pub(super) id: String,
+    pub(super) mime: String,
+}
+
+// The hover webview has its own object-URL cache. Never create it just
+// for a notification, or send file paths or image bytes through events.
+pub(super) fn notify_hover(window: &WebviewWindow, assets: &[Asset]) {
+    if !assets.is_empty()
+        && let Some(hover) = window.get_webview_window("hover")
+    {
+        let _ = hover.emit_to("hover", "studio-media-restored", assets);
+    }
 }
 
 pub(super) enum Store {
@@ -45,11 +56,11 @@ pub(super) enum Store {
     Demo(Mutex<HashMap<String, Vec<u8>>>),
 }
 
-fn digest(data: &[u8]) -> String {
+pub(super) fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
+pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>, &'static str> {
     let file = File::options()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -90,15 +101,23 @@ impl Store {
         let bytes = read(path, if kind == "svg" { MAX_SVG } else { MAX_IMAGE })?;
         let mime = validate(kind, path, &bytes)?;
         let id = digest(&bytes);
+        self.store(&id, bytes, true)?;
+        Ok(Asset {
+            id,
+            mime: mime.to_owned(),
+        })
+    }
+
+    fn store(&self, id: &str, bytes: Vec<u8>, repair: bool) -> Result<(), &'static str> {
         match self {
             Self::Demo(memory) => {
                 let mut files = memory.lock().unwrap_or_else(|e| e.into_inner());
-                if !files.contains_key(&id) {
+                if !files.contains_key(id) {
                     if files.values().map(Vec::len).sum::<usize>() + bytes.len() > 64 * 1024 * 1024
                     {
                         return Err(SIZE);
                     }
-                    files.insert(id.clone(), bytes);
+                    files.insert(id.to_owned(), bytes);
                 }
             }
             Self::Local(root) => {
@@ -106,7 +125,7 @@ impl Store {
                 if !directory(root) {
                     return Err(WRITE);
                 }
-                let dest = root.join(&id);
+                let dest = root.join(id);
                 if !read(&dest, MAX_IMAGE).is_ok_and(|old| old == bytes) {
                     // A crash must not leave a partial file under a valid ID.
                     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -115,17 +134,37 @@ impl Store {
                     let mut file = File::create_new(&tmp).map_err(|_| WRITE)?;
                     let saved = file.write_all(&bytes).and_then(|_| file.sync_all());
                     drop(file);
-                    if saved.and_then(|_| fs::rename(&tmp, &dest)).is_err() {
+                    let publish = || {
+                        if repair {
+                            return fs::rename(&tmp, &dest);
+                        }
+                        // A design file must never replace existing local artwork,
+                        // including a damaged file or a racing concurrent import.
+                        use std::os::windows::ffi::OsStrExt;
+                        use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+                        let wide =
+                            |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+                        // SAFETY: both paths are NUL-terminated and live through the call.
+                        if unsafe { MoveFileW(wide(&tmp).as_ptr(), wide(&dest).as_ptr()) } == 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                        Ok(())
+                    };
+                    if saved.and_then(|_| publish()).is_err() {
                         let _ = fs::remove_file(tmp);
                         return Err(WRITE);
                     }
                 }
             }
         }
-        Ok(Asset { id, mime })
+        Ok(())
     }
 
-    fn load(&self, id: &str) -> Result<Vec<u8>, &'static str> {
+    pub(super) fn restore(&self, bytes: Vec<u8>) -> Result<(), &'static str> {
+        self.store(&digest(&bytes), bytes, false)
+    }
+
+    pub(super) fn load(&self, id: &str) -> Result<Vec<u8>, &'static str> {
         if id.len() != 64
             || !id
                 .bytes()
@@ -150,6 +189,23 @@ impl Store {
             _ => Err(MISSING),
         }
     }
+}
+
+// Validate content with the same type-specific rules as the manual picker.
+// Names are fixed locally; a design file can never supply a path.
+pub(super) fn validate_design(mime: &str, bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() > MAX_IMAGE || (mime == "image/svg+xml" && bytes.len() > MAX_SVG) {
+        return Err(SIZE);
+    }
+    let (kind, name) = match mime {
+        "image/png" => ("image", "media.png"),
+        "image/jpeg" => ("image", "media.jpg"),
+        "image/webp" => ("image", "media.webp"),
+        "image/gif" => ("gif", "media.gif"),
+        "image/svg+xml" => ("svg", "media.svg"),
+        _ => return Err(INVALID),
+    };
+    validate(kind, Path::new(name), bytes).map(|_| ())
 }
 
 // Reject outsize image canvases before asking WebView2 to decode a frame.
@@ -406,14 +462,17 @@ fn svg(data: &[u8]) -> bool {
 }
 
 fn pick(owner: HWND, kind: &str) -> Result<Option<PathBuf>, &'static str> {
-    let filter: Vec<u16> = match kind {
+    let filter = match kind {
         "image" => "PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0",
         "gif" => "GIF\0*.gif\0\0",
         "svg" => "SVG\0*.svg\0\0",
         _ => return Err(INVALID),
-    }
-    .encode_utf16()
-    .collect();
+    };
+    pick_file(owner, filter)
+}
+
+pub(super) fn pick_file(owner: HWND, filter: &str) -> Result<Option<PathBuf>, &'static str> {
+    let filter: Vec<u16> = filter.encode_utf16().collect();
     let mut file = vec![0u16; 32768];
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -451,10 +510,11 @@ pub(super) async fn pick_card_media(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let owner = window.hwnd().map_err(|_| PICKER)?;
-        pick(owner.0, &kind)?
+        let asset = pick(owner.0, &kind)?
             .map(|path| window.state::<Store>().save(&kind, &path))
-            .transpose()
-            .map_err(str::to_owned)
+            .transpose()?;
+        notify_hover(&window, asset.as_slice());
+        Ok::<_, String>(asset)
     })
     .await
     .map_err(|_| PICKER)?

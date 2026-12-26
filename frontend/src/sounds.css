@@ -1,4 +1,4 @@
-.sound-profile, .sound-devices, .sound-library {
+.sound-profile, .sound-devices, .sound-library, .sound-events {
   gap: 12px; min-width: 0; container: sounds / inline-size;
 }
 .settings-page.sounds { align-items: stretch }
@@ -6,7 +6,7 @@
 .alert-toggle .sound-shortcut { margin-top:10px }
 .sound-shortcut svg { flex:none }
 .sound-profile .settings-title, .sound-devices .settings-title, .sound-library .settings-title,
-.sound-heading, .sound-name, .sound-assign, .sound-clip > span:first-child {
+.sound-events .settings-title, .sound-heading, .sound-name, .sound-assign, .sound-clip > span:first-child {
   display: flex; gap: 8px; align-items: center;
 }
 .sound-heading { justify-content: space-between; flex-wrap: wrap; font-size: 13px }
@@ -67,6 +67,18 @@
 .sound-name { min-width: 0; overflow-wrap:anywhere; font-size: 13px }
 .sound-name svg { flex: none; color: var(--accent-ink) }
 .sound-cell { min-width:0 }
+.sound-events { grid-column: 1 / -1 }
+.sound-events .mode-buttons { max-width:100%; flex-wrap:wrap }
+.sound-events-list {
+  display: grid; gap: 0 28px; grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));
+}
+.sound-event { min-width:0; display:grid; align-items:center; gap:8px;
+  grid-template-columns: minmax(0,.75fr) minmax(0,1.25fr); padding-block:9px;
+  border-top:1px solid var(--separator); font-size:13px; overflow-wrap:anywhere }
+.sound-event small { font-size:12px; color:var(--muted) }
+@container sounds (max-width: 325px) {
+  .sound-event { grid-template-columns:minmax(0,1fr); gap:5px }
+}
 .sound-cell > span { display:none }
 @container sounds (max-width: 710px) {
   .sound-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }

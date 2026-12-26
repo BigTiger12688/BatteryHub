@@ -18,7 +18,7 @@ struct Activation {
     history_selection: Option<String>,
     reopen: bool,
     last_recovery: Option<Instant>,
-    placement: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
+    placement: Option<display::Placement>,
 }
 
 impl Activation {
@@ -98,7 +98,7 @@ pub(super) fn window_release(window: WebviewWindow, page: String, selected: Opti
     {
         return;
     }
-    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+    let Ok(placement) = display::Placement::remember(&window) else {
         return;
     };
     let main = window.state::<Main>();
@@ -108,7 +108,7 @@ pub(super) fn window_release(window: WebviewWindow, page: String, selected: Opti
             return;
         }
         state.retiring = true;
-        state.placement = Some((position, size));
+        state.placement = Some(placement);
         // Retain only an opaque device key, in memory, until the next WebView
         // subscribes. Never persist searches, drafts or captured packets.
         state.history_selection = selected.filter(|key| !key.is_empty());
@@ -149,10 +149,7 @@ fn build(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .build()?;
     platform::style_frame(&window);
     let placement = app.state::<Main>().lock().placement.take();
-    if let Some((position, size)) = placement {
-        let _ = window.set_position(position);
-        let _ = window.set_size(size);
-    } else {
+    if !placement.is_some_and(|saved| saved.restore(&window).is_ok()) {
         let _ = display::fit(&window);
     }
     let app = app.clone();

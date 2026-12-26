@@ -14,6 +14,8 @@ import {
   readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
 } from "./IconPresets"
 import { IconCopy } from "./IconCopy"
+import { iconDraftFile } from "./iconFile"
+import { StyleFiles } from "./StyleFiles"
 import { PixelContext } from "./PixelMark"
 import { newRule } from "./DesignTransfer"
 import { ImageImport } from "./IconImage"
@@ -611,9 +613,13 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
               <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
               <Tool label={t("重做")} icon={Redo2} disabled={saving || !history.current.redo.length} onPress={() => undo(true)} />
               <Tool label={t("重置设计")} icon={RotateCcw} disabled={saving} onPress={() => loadPreset()} />
+              <StyleFiles kind="icon" editor disabled={saving || !!preview || !!confirmClose}
+                data={{ layout: draft.layout, image: hasImage(draft.layout) ? draft.image : null }}
+                parse={value => iconDraftFile(value, dock, draft.layout.height)}
+                apply={loaded => copyFrom(loaded, true)} />
               <Dropdown>
                 <Button size="sm" variant="secondary" isDisabled={saving}>
-                  {t("载入预设")}<ChevronDown size={14} aria-hidden />
+                  <span title={t("载入预设")}>{t("载入预设")}</span><ChevronDown size={14} aria-hidden />
                 </Button>
                 <Dropdown.Popover>
                   <Dropdown.Menu aria-label={t("载入预设")} onAction={id => loadPreset(id as Settings["tray_style"])}>
@@ -622,9 +628,9 @@ export function IconStudio({ d, dock, taskbarLight, channelTitle, targets, sourc
                   </Dropdown.Menu>
                 </Dropdown.Popover>
               </Dropdown>
-              <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}>{t("取消设计")}</Button>
+              <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}><span title={t("取消设计")}>{t("取消设计")}</span></Button>
               <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={() => void save()}>
-                <Check size={15} />{t(deferred ? "应用到详情" : "保存设计")}
+                <Check size={15} /><span title={t(deferred ? "应用到详情" : "保存设计")}>{t(deferred ? "应用到详情" : "保存设计")}</span>
               </Button>
             </div>
           </Modal.Header>

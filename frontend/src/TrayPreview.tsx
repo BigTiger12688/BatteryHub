@@ -5,6 +5,8 @@ import { PixelContext } from "./PixelMark"
 import { MotionContext, useAppMotion } from "./useMotion"
 import { listen } from "@tauri-apps/api/event"
 import { Hover } from "./Devices"
+import type { CardMedia } from "./CardStudioLayout"
+import { refreshStudioMedia } from "./StudioMedia"
 import { prepare } from "./i18n"
 import { action, call, type Snapshot } from "./model"
 import { shareSnapshot } from "./snapshot"
@@ -80,6 +82,9 @@ function usePopupSnapshot(page: "hover") {
     }
     window.addEventListener("keydown", shortcut)
     const subscription = listen("changed", () => schedule())
+    const media = listen<CardMedia[]>("studio-media-restored", ({ payload }) => {
+      if (!closed) refreshStudioMedia(payload)
+    })
     const target = listen<string | null>("hover-target", ({ payload }) => {
       if (closed) return
       if (targetKey === payload) {
@@ -93,7 +98,7 @@ function usePopupSnapshot(page: "hover") {
       void update()
     })
     document.addEventListener("visibilitychange", visibility)
-    void Promise.all([subscription, target]).then(update)
+    void Promise.all([subscription, target, media]).then(update)
     return () => {
       closed = true
       cancelTimer()
@@ -101,6 +106,7 @@ function usePopupSnapshot(page: "hover") {
       document.removeEventListener("visibilitychange", visibility)
       void subscription.then(stop => stop())
       void target.then(stop => stop())
+      void media.then(stop => stop())
     }
   }, [page])
 

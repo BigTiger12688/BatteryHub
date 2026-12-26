@@ -85,6 +85,15 @@ impl Skin {
         }
     }
 
+    pub(super) fn palette(self) -> super::GamePalette {
+        super::GamePalette {
+            paper: self.paper,
+            accent: self.accent,
+            ink: self.ink,
+            light: self.light,
+        }
+    }
+
     pub(super) fn text(self, current: bool, severity: Severity) -> Rgb {
         if !current {
             icons::fine_stroke(mix(self.paper, self.ink, 78), self.paper)

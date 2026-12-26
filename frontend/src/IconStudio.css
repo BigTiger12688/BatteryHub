@@ -342,7 +342,12 @@
   .icon-head .modal__heading { font-size: 15px; white-space: nowrap }
   .icon-design-target { flex: 1 }
   .icon-design-target:has(.icon-follow) > span { display: none }
-  .icon-head .icon-tools { width: 100% }
+  .icon-head .icon-tools { width: 100%; flex-wrap: nowrap }
+  .icon-head .icon-tools .button { min-width:30px; padding-inline:5px; height:32px; font-size:12px }
+  .icon-head .icon-tools .button:has(> span) { flex-shrink:1; min-width:52px }
+  .icon-head .icon-tools .button > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
+  .icon-head [data-style-files] { flex-wrap: nowrap }
+  .icon-head .icon-tools .button:not(:has(> span)) { width:30px }
   .icon-head .icon-tools > button:nth-last-child(2) { margin-left: auto }
   .icon-space-tools .icon-tools { gap: 0 }
   .icon-space-tools .button { min-width: 30px; width: 30px; height: 30px }

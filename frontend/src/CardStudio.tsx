@@ -1,3 +1,5 @@
+import { StyleFiles } from "./StyleFiles"
+import { cardFile } from "./styleDocument"
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { AlertDialog, Button, Card, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
@@ -7,10 +9,11 @@ import {
   BatteryFull, BellRing, Mouse, MousePointer2, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
   AppWindow, ChevronsDownUp, Heading, MoveDiagonal2, Pin, RefreshCw, Settings2, SquareMousePointer,
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
-  Clock3, Timer, Hourglass, Image as ImageIcon, Images, PenTool, Minus,
+  CircleDot, Ruler, Tag, Scan, Image as ImageIcon, Images, PenTool, Minus,
 } from "lucide-react"
 import { CardFace } from "./Devices"
-import { TimeTools } from "./StudioTime"
+import { DividerTools } from "./StudioDecorations"
+import { StudioOutlines } from "./StudioOutlines"
 import { chooseMedia, mediaMessage, MediaTools } from "./StudioMedia"
 import { CellTools } from "./StudioCellTools"
 import { cellName } from "./reading"
@@ -51,7 +54,8 @@ const names: Record<Kind, [LucideIcon, string]> = {
   cells: [BatteryCharging, "分电池"], runtime: [Gauge, "续航"],
   health: [HeartPulse, "健康度"], voltage: [Zap, "电压"],
   image: [ImageIcon, "图片"], gif: [Images, "GIF 动图"], svg: [PenTool, "SVG 矢量图"],
-  clock: [Clock3, "时钟"], countdown: [Timer, "倒计时"], hourglass: [Hourglass, "沙漏"], divider: [Minus, "分割线"],
+  statusLight: [CircleDot, "状态指示灯"], scale: [Ruler, "低电刻度尺"], tag: [Tag, "文字标签"],
+  corners: [Scan, "边角框"], divider: [Minus, "分割线"],
   history: [ChartArea, "历史电量图"], historyStats: [ArrowLeftRight, "历史统计"],
   batteryInfo: [BatteryFull, "电池信息"], lowAlert: [BellRing, "低电提醒"],
   updated: [Clock, "更新时间"], text: [Type, "文字"], shape: [Square, "图形"],
@@ -68,8 +72,6 @@ const name = (kind: Kind, target: Target) => target === "hover" && kind === "con
   ? t("连接方式") : t(names[kind][1])
 const materials = kinds.filter(k => !hoverControls.includes(k) && !decorations.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
-const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
-
 function Tool({ title, icon: Icon, run, disabled, active, danger }: {
   title: string; icon: LucideIcon; run: () => void; disabled?: boolean; active?: boolean; danger?: boolean
 }) {
@@ -176,7 +178,7 @@ function Inspector({ design, separated, index, target, update, select, scale, se
     update({ ...design, items })
     select(to)
   }
-  const typography = item && !isMedia(item.kind) && !["icon", "bar", "ring", "shape", "history", "hourglass", "divider"].includes(item.kind)
+  const typography = item && !isMedia(item.kind) && !["icon", "bar", "ring", "shape", "history", "statusLight", "scale", "corners", "divider"].includes(item.kind)
   const layerTitle = (layer: Layer, i: number) => (i + 1) + " · " +
     (layer.kind === "shape" ? shapeLabel(layer.geometry?.type) : layer.text || name(layer.kind, target)) +
     (layer.cell ? " · " + cellName(layer.cell,source.d.kind) : "")
@@ -206,19 +208,7 @@ function Inspector({ design, separated, index, target, update, select, scale, se
       </div>
       {!item ? <>
         {target === "hover" && <PopupDimensions design={design} update={update} scale={scale} setScale={setScale} />}
-        <div className="studio-line studio-shapes">
-          {[
-            [t("矩形"), 0], [t("圆角矩形"), 16],
-            [t("胶囊"), 140], [t("自定义轮廓"), -1],
-          ].map(([title, radius]) => (
-            <Button key={title} size="sm" aria-label={String(title)}
-              variant={outline ? radius === -1 ? "secondary" : "ghost" : radius === design.radius ? "secondary" : "ghost"}
-              onPress={() => update({ ...design, outline: radius === -1 ? cut : undefined, radius: Math.max(0, +radius) })}>
-              <span title={String(title)} style={{ borderRadius: Number(radius) / 3, clipPath: radius === -1 ?
-                "polygon(20% 0,80% 0,100% 30%,100% 70%,80% 100%,20% 100%,0 70%,0 30%)" : undefined }} />
-            </Button>
-          ))}
-        </div>
+        <StudioOutlines design={design} target={target} update={update} />
         {outline ? <p>{t("拖动卡片边缘的圆点塑形。")}</p> :
           <Range title={t("圆角")} min={0} max={140} value={design.radius}
             set={radius => update({ ...design, radius }, "radius")} />}
@@ -254,10 +244,11 @@ function Inspector({ design, separated, index, target, update, select, scale, se
             : t("移至空位")}
         </Button>}
         {isMedia(item.kind) && <MediaTools item={item} patch={edit} replace={replaceMedia} />}
-        {decorations.includes(item.kind) && !isMedia(item.kind) &&
-          <TimeTools key={index+"-"+item.kind} item={item} patch={edit} />}
-        {item.kind === "text" && <Input aria-label={t("文字内容")} maxLength={96} value={item.text}
+        {item.kind === "divider" && <DividerTools item={item} patch={edit} />}
+        {(item.kind === "text" || item.kind === "tag") && <Input aria-label={t("文字内容")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
+        {item.kind === "tag" && <Paint title={t("标签背景")} value={item.track ?? ""}
+          set={track => edit({track:track || undefined}, "track")} />}
         {item.kind === "cells" && <CellTools item={item} d={source.d} edit={edit}
           capacity={layerLimit(target)-items.length+1} split={layers=>{
             items.splice(index,1,...layers)
@@ -317,10 +308,10 @@ function Inspector({ design, separated, index, target, update, select, scale, se
           <Range title={t("轨道不透明度")} min={0} max={100} value={item.trackOpacity ?? 16}
             set={trackOpacity => edit({ trackOpacity }, "trackOpacity")} />
         </>}
-        {!isMedia(item.kind) && item.kind !== "hourglass" && item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
+        {!isMedia(item.kind) && item.kind !== "scale" && item.kind !== "statusLight" && item.kind !== "icon" && item.kind !== "history" && (item.kind !== "shape" || (item.geometry?.type ?? "rect") === "rect") &&
           <Range title={hoverControls.includes(item.kind) ? t("图标与字号") : typography ? t("字号") :
-          item.kind === "divider" ? t("线宽") : item.kind === "ring" ? t("环宽") : t("圆角")}
-          min={typography ? 8 : item.kind === "ring" || item.kind === "divider" ? 1 : 0} max={item.kind === "ring" ? 46 : 64}
+          item.kind === "corners" ? t("边框粗细") : item.kind === "divider" ? t("线宽") : item.kind === "ring" ? t("环宽") : t("圆角")}
+          min={typography ? 8 : item.kind === "ring" || item.kind === "divider" || item.kind === "corners" ? 1 : 0} max={item.kind === "ring" ? 46 : item.kind === "corners" ? 12 : 64}
           value={item.size} set={size => edit(typography ? { size, h: Math.max(item.h, size * 1.2) } : { size })} />}
         <Range title={t("不透明度")} min={5} max={100} value={item.opacity}
           set={opacity => edit({ opacity })} />
@@ -564,11 +555,7 @@ export function CardStudio({ snap, session, entry }: {
   function add(base: Design, kind: Kind, x?: number, y?: number, shape?: Shape) {
     const item = target === "hover" && detailKinds.includes(kind)
       ? hoverField(kind)
-      : layer(kind, 0, 0, { text: kind === "text" ? t("自定义文字") : "" })
-    if (kind==="countdown" || kind==="hourglass") {
-      item.started = Math.floor(Date.now()/1000)*1000
-      item.deadline = item.started+3600000
-    }
+      : layer(kind, 0, 0, { text: kind === "text" ? t("自定义文字") : kind === "tag" ? t("文字标签") : "" })
     if (shape) {
       item.geometry = changeShape(shape)
       item.opacity = 100
@@ -777,6 +764,10 @@ export function CardStudio({ snap, session, entry }: {
           })}
         </div>
         <div className="studio-line">
+          <StyleFiles key={target+":"+scope} kind={"card-"+target} editor data={root}
+            parse={value=>cardFile(target,value)}
+            disabled={picking || session.saving || !!preview}
+            apply={loaded=>{ changeRule(-1); updateRoot(loaded) }} />
           <Tool title={t("撤销")} icon={Undo2} run={() => undo()} disabled={!current.before.length} />
           <Tool title={t("重做")} icon={Redo2} run={() => undo(true)} disabled={!current.after.length} />
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>

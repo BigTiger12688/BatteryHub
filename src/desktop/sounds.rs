@@ -6,6 +6,7 @@ mod picker_test;
 mod voice;
 use super::Runtime;
 use bank::{Item, Library, RATE};
+pub(super) use bank::{MAX_PCM, valid_pcm};
 use batteryhub::{
     alerts::Alert,
     monitor::{
@@ -53,7 +54,14 @@ impl Sounds {
         }
     }
 
-    fn samples(&self, id: &str) -> Result<Vec<u8>, String> {
+    pub(super) fn restore(&self, id: &str, pcm: &[u8]) -> Result<String, String> {
+        self.library
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .restore(id, pcm)
+    }
+
+    pub(super) fn samples(&self, id: &str) -> Result<Vec<u8>, String> {
         if let Some(data) = voice::builtin(id) {
             return Ok(data);
         }
@@ -131,8 +139,8 @@ impl Sounds {
 }
 
 fn referenced(s: &Settings, id: &str) -> bool {
-    s.normal_sound.tone == id
-        || s.game_sound.tone == id
+    s.normal_sound.references(id)
+        || s.game_sound.references(id)
         || s.devices
             .values()
             .any(|d| d.normal_sound.as_deref() == Some(id) || d.game_sound.as_deref() == Some(id))
@@ -381,5 +389,18 @@ mod tests {
         s.edit("wireless").game_sound = None;
         s.normal_sound.tone = id.clone();
         assert!(referenced(&s, &id));
+        s.normal_sound.tone = "drop".into();
+        s.normal_sound
+            .event_tones
+            .insert("likely_full".into(), id.clone());
+        s.normal_sound.enabled = false;
+        assert!(referenced(&s, &id));
+        s.normal_sound.event_tones.clear();
+        s.game_sound
+            .event_tones
+            .insert("critical".into(), id.clone());
+        assert!(referenced(&s, &id));
+        s.game_sound.event_tones.clear();
+        assert!(!referenced(&s, &id));
     }
 }

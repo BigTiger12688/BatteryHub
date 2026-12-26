@@ -74,9 +74,293 @@ impl Palette {
     }
 }
 
+// Percentages are stored only for measurable levels. A qualitative
+// "Low" or "Medium" has a sort weight, never a charge fraction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gauge {
+    None,
+    Ring(u8),
+    Bar(u8),
+    Segments(u8),
+    Minimal,
+}
+
+impl Gauge {
+    pub(super) fn select(style: &str, device: &batteryhub::Device) -> Self {
+        if style == "minimal" {
+            return Self::Minimal;
+        }
+        if !device.live() || !device.level.is_empty() || !(0..=100).contains(&device.percent) {
+            return Self::None;
+        }
+        let percent = device.percent as u8;
+        match style {
+            "ring" => Self::Ring(percent),
+            "bar" => Self::Bar(percent),
+            "segments" => Self::Segments(percent),
+            _ => Self::None,
+        }
+    }
+
+    pub(super) fn span(self, height: i32) -> i32 {
+        let units = match self {
+            Self::Bar(_) => 56,
+            Self::Segments(_) => 68,
+            _ => return 0,
+        };
+        (height * units + 17) / 34
+    }
+
+    // Draw only within the meter's footprint. The caller owns the device
+    // glyph, charging mark and localized text. Return the glyph inset.
+    pub(super) fn paint(
+        self,
+        image: &mut [u8],
+        width: i32,
+        layout: &super::Layout,
+        palette: Palette,
+        severity: super::Severity,
+        pixel: bool,
+    ) -> i32 {
+        let height = image.len() as i32 / (width * 4);
+        let ink = if severity == super::Severity::Normal {
+            palette.accent
+        } else {
+            icons::alert_text(severity, palette.paper)
+        };
+        let rail = icons::pixel::mix(palette.paper, palette.ink, 24);
+        let mut dot = |x: i32, y: i32, coverage: f32, fill: f32| {
+            let i = ((y * width + x) * 4) as usize;
+            let alpha = if pixel {
+                if coverage < 0.5 {
+                    return;
+                }
+                255
+            } else {
+                (coverage.clamp(0., 1.) * 255.).round() as u8
+            };
+            let color = icons::pixel::mix(rail, ink, (fill.clamp(0., 1.) * 100.).round() as u8);
+            super::over(&mut image[i..i + 4], color, alpha);
+        };
+        match self {
+            Self::Ring(percent) => {
+                let side = layout.side.min(height);
+                if side < 8 || layout.left + side > width {
+                    return 0;
+                }
+                let top = (height - side) / 2;
+                let center = side as f32 * 0.5;
+                let stroke = (side as f32 / 10.).max(1.);
+                let radius = center - stroke / 2.;
+                let angle = f32::from(percent) * std::f32::consts::TAU / 100.;
+                for y in 0..side {
+                    for x in 0..side {
+                        let dx = x as f32 + 0.5 - center;
+                        let dy = y as f32 + 0.5 - center;
+                        let coverage = stroke * 0.5 + 0.5 - (dx.hypot(dy) - radius).abs();
+                        if coverage <= 0. {
+                            continue;
+                        }
+                        // Clockwise from noon; leave an empty rail at 0%.
+                        let theta = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
+                        let fill = if percent == 100 || theta < angle {
+                            1.
+                        } else {
+                            0.
+                        };
+                        dot(layout.left + x, top + y, coverage, fill);
+                    }
+                }
+                (side * 6 + 14) / 28
+            }
+            Self::Bar(percent) | Self::Segments(percent) => {
+                let span = self.span(height);
+                if layout.text > width || span < 2 {
+                    return 0;
+                }
+                let left = (layout.text + layout.left + layout.side - span) / 2;
+                let segmented = matches!(self, Self::Segments(_));
+                let cells = if segmented { 10.min(span / 2) } else { 1 };
+                let gap = if segmented {
+                    ((height + 8) / 17).max(1)
+                } else {
+                    0
+                };
+                let thick = ((height * if segmented { 13 } else { 6 } + 17) / 34).max(1);
+                let top = (height - thick) / 2;
+                for cell in 0..cells {
+                    let from = cell * (span + gap) / cells;
+                    let to = (cell + 1) * (span + gap) / cells - gap;
+                    let w = (to - from) as f32;
+                    // Fill the last cell proportionally, not just whole deciles.
+                    let filled =
+                        (f32::from(percent) * cells as f32 / 100. - cell as f32).clamp(0., 1.) * w;
+                    let radius = if pixel {
+                        0.
+                    } else if segmented {
+                        w.min(thick as f32) * 0.22
+                    } else {
+                        thick as f32 / 2.
+                    };
+                    for y in 0..thick {
+                        for x in from..to {
+                            let dx = (radius - (x - from).min(to - 1 - x) as f32 - 0.5).max(0.);
+                            let dy = (radius - y.min(thick - 1 - y) as f32 - 0.5).max(0.);
+                            let coverage = radius + 0.5 - dx.hypot(dy);
+                            dot(left + x, top + y, coverage, filled - (x - from) as f32);
+                        }
+                    }
+                }
+                0
+            }
+            _ => 0,
+        }
+    }
+}
+
+// Underlay a narrow stroke behind the actual glyphs, leaving the game
+// visible through the rest of the badge. Work in premultiplied BGRA.
+pub(super) fn outline(image: &mut [u8], width: usize, [red, green, blue]: Rgb) {
+    let height = image.len() / 4 / width;
+    let radius = ((height + 17) / 34).clamp(1, 4);
+    let pixels = image.as_chunks_mut::<4>().0;
+    let mut horizontal = vec![0u8; pixels.len()];
+    for (row, mask) in pixels
+        .chunks_exact(width)
+        .zip(horizontal.chunks_exact_mut(width))
+    {
+        for (x, a) in mask.iter_mut().enumerate() {
+            *a = row[x.saturating_sub(radius)..(x + radius + 1).min(width)]
+                .iter()
+                .map(|p| p[3])
+                .max()
+                .unwrap_or_default();
+        }
+    }
+    for (i, p) in pixels.iter_mut().enumerate() {
+        let (x, y) = (i % width, i / width);
+        let coverage = (y.saturating_sub(radius)..(y + radius + 1).min(height))
+            .map(|row| horizontal[row * width + x])
+            .max()
+            .unwrap_or_default();
+        if coverage <= 1 {
+            continue;
+        }
+        let a = (u16::from(coverage) * (255 - u16::from(p[3])) + 127) / 255;
+        for (dst, c) in p.iter_mut().zip([blue, green, red, 255]) {
+            *dst += ((u16::from(c) * a + 127) / 255) as u8;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_gauges_keep_the_exact_reading_distinguish_styles_and_never_draw_sort_weights() {
+        use super::super::Badge;
+        let mut m = batteryhub::monitor::Monitor::default();
+        m.settings.language = Some("zh-CN".into());
+        m.settings.dark = Some(false);
+        for theme in ["snow", "mint-sprout"] {
+            m.settings.theme_light = theme.into();
+            let palette = Palette::resolve(&m.settings);
+            let mut pictures = Vec::new();
+            for style in ["compact", "ring", "bar", "segments", "minimal"] {
+                m.settings.game_overlay.style = style.into();
+                let mut d = batteryhub::Device {
+                    kind: "keyboard".into(),
+                    percent: 76,
+                    ..Default::default()
+                };
+                let start = Badge::game(&d, &m, palette);
+                let size = start.size(96, 128);
+                let frame = start.render_game(size.0, size.1);
+                assert!(!pictures.contains(&frame));
+                let clear = frame
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|p| p[3] == 1)
+                    .count();
+                assert_eq!(clear > (size.0 * size.1 / 3) as usize, style == "minimal");
+                pictures.push(frame);
+                for value in [0, 1, 8, 75, 99, 100] {
+                    d.percent = value;
+                    let badge = Badge::game(&d, &m, palette);
+                    assert_eq!(badge.value, format!("{value}%"));
+                    assert_eq!(badge.size(96, 128), size);
+                    for dpi in [72, 96, 120, 144, 192] {
+                        let (w, h) = badge.size(dpi, 128);
+                        let rgba = badge.render_game(w, h);
+                        assert_eq!(rgba.len(), (w * h * 4) as usize);
+                        assert!(
+                            rgba.as_chunks::<4>()
+                                .0
+                                .iter()
+                                .all(|p| p[..3].iter().all(|v| *v <= p[3]))
+                        );
+                    }
+                    assert_eq!(badge.render_game(1, 1).len(), 4);
+                }
+                d.level = "Low".into();
+                let named = Badge::game(&d, &m, palette);
+                assert!(!named.value.contains('%'));
+                assert!(matches!(named.gauge, Gauge::Minimal | Gauge::None));
+                d.percent = 5;
+                assert_eq!(named, Badge::game(&d, &m, palette));
+                d.level.clear();
+                d.connected = false;
+                assert!(matches!(
+                    Badge::game(&d, &m, palette).gauge,
+                    Gauge::Minimal | Gauge::None
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn game_meter_fills_track_monotonically_including_partial_segments() {
+        use super::super::Badge;
+        let mut m = batteryhub::monitor::Monitor::default();
+        let palette = Palette {
+            paper: [0; 3],
+            ink: [255; 3],
+            accent: [255; 3],
+            light: false,
+        };
+        for style in ["ring", "bar", "segments"] {
+            m.settings.game_overlay.style = style.into();
+            let mut previous = 0u32;
+            for percent in [0, 1, 10, 46, 47, 49, 50, 99, 100] {
+                let d = batteryhub::Device {
+                    kind: "mouse".into(),
+                    percent,
+                    ..Default::default()
+                };
+                let badge = Badge::game(&d, &m, palette);
+                let (w, h) = badge.size(144, 128);
+                let mut frame = vec![0u8; (w * h * 4) as usize];
+                badge.gauge.paint(
+                    &mut frame,
+                    w,
+                    &badge.layout(h),
+                    palette,
+                    super::super::Severity::Normal,
+                    false,
+                );
+                let ink = frame
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| u32::from(p[0]))
+                    .sum::<u32>();
+                assert!(ink > previous, "{style} did not increase at {percent}%");
+                previous = ink;
+            }
+        }
+    }
 
     #[test]
     fn game_defaults_to_actual_desktop_colors_and_custom_is_independent() {

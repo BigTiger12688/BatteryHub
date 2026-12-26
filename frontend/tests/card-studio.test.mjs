@@ -11,22 +11,26 @@ import {
   cardOnly, cardSpot, editablePopup, hoverControls, resizePopup, ringLabels, separateLayer,
 } from "../src/CardStudioLayout.ts"
 
-test("decorations persist in each target without embedding paths or restarting a timer", () => {
-  const started=1786105050000, deadline=started+450000
+test("decorations persist in each target without embedding local paths", () => {
   const items=[
     layer("image",6,0,{media:{id:"a".repeat(64),mime:"image/png"},mediaFit:"cover"}),
     layer("gif",6,0,{media:{id:"b".repeat(64),mime:"image/gif"}}),
     layer("svg",6,0,{media:{id:"c".repeat(64),mime:"image/svg+xml"},mediaFit:"fill"}),
-    layer("clock",4,0,{seconds:true,twelve:true}),
+    layer("statusLight",4,0),
     layer("divider",0,0,{lineStyle:"dotted",vertical:true,size:4}),
-    layer("countdown",4,0,{started,deadline}),
-    layer("hourglass",4,0,{started,deadline}),
+    layer("tag",4,0,{text:"Desk",track:"#456789"}),
+    layer("scale",4,0),
+    layer("corners",4,0,{size:3}),
   ]
   const config={overview:{...template("overview"),items},tray:{...template("tray"),items},
     byDevice:{k1:{overview:{...template("overview"),items}}}}
   const saved=readLayouts(writeLayouts(config))
   for(const design of [saved.overview,saved.tray,saved.byDevice.k1.overview])
     assert.deepEqual(design.items,items)
+  const legacy={...template("overview"),radius:19,items:[items[0],{kind:"clock"},{kind:"hourglass"},{kind:"countdown"},items[4]]}
+  const loaded=readLayouts(writeLayouts({overview:legacy})).overview
+  assert.equal(loaded.radius,19)
+  assert.deepEqual(loaded.items,[items[0],items[4]])
   const rejected=[
     layer("svg",0,0,{media:{id:"../private.svg",mime:"image/svg+xml"}}),
     layer("gif",0,0,{media:{id:"b".repeat(64),mime:"image/svg+xml"}}),

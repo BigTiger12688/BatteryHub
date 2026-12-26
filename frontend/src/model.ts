@@ -34,7 +34,11 @@ export type Preference = {
   order: number
 }
 export type SoundPlayback = { loop_enabled: boolean; play_count: number; interval_ms: number }
-export type SoundProfile = SoundPlayback & { enabled: boolean; volume: number; tone: string; charge: boolean }
+export type SoundEvent = "low" | "critical" | "emergency" | "today" | "full" | "likely_full" | "charge_limit"
+export type SoundTones = Partial<Record<SoundEvent, string>>
+export type SoundProfile = SoundPlayback & {
+  enabled: boolean; volume: number; tone: string; charge: boolean; event_tones?: SoundTones
+}
 export type GameOverlay = {
   enabled: boolean
   edge: boolean
@@ -43,9 +47,10 @@ export type GameOverlay = {
   edge_side: "top" | "bottom" | "left" | "right"
   edge_offset: number
   edge_devices: string[] | null
+  edge_monitors: string[] | null
   edge_colors: [string, string, string]
   mode: "always" | "shortcut"
-  style: "compact" | "name" | "dock"
+  style: "compact" | "name" | "dock" | "ring" | "bar" | "segments" | "minimal"
   vertical: boolean
   appearance: "theme" | "light" | "dark" | "custom"
   background: string
@@ -331,6 +336,7 @@ export type Snapshot = {
     visible: boolean; preview: boolean; editing: boolean; suppressed: boolean; edge: boolean
     hotkey: boolean; conflict: boolean; display: number | null; fallback: boolean
     shown: number; total: number; failed: boolean
+    edge_displays?: number[]; edge_fallback?: boolean
   }
   gameSession?: {
     seconds: number; active: boolean

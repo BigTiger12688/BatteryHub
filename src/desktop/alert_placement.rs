@@ -67,7 +67,7 @@ fn placement(work: RECT, dpi: u32, width: u32, height: u32, hover: Option<RECT>)
 }
 
 /// Called on the UI thread. All Win32 coordinates below are physical pixels.
-pub(super) fn show(window: &WebviewWindow, width: u32, height: u32) -> bool {
+pub(super) fn place(window: &WebviewWindow, width: u32, height: u32, show: bool) -> bool {
     let Ok(hwnd) = window.hwnd() else {
         return false;
     };
@@ -125,6 +125,9 @@ pub(super) fn show(window: &WebviewWindow, width: u32, height: u32) -> bool {
         {
             return false;
         }
+        // Repositioning must never redisplay a notice dismissed during a
+        // display switch, or bring it above another topmost window again.
+        let flags = if show { SWP_SHOWWINDOW } else { SWP_NOZORDER };
         SetWindowPos(
             hwnd.0,
             HWND_TOPMOST,
@@ -132,7 +135,7 @@ pub(super) fn show(window: &WebviewWindow, width: u32, height: u32) -> bool {
             r.top,
             w,
             h,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE | flags,
         ) != 0
     }
 }
@@ -145,7 +148,7 @@ pub(super) fn hide(window: &WebviewWindow) -> bool {
     window
         .run_on_main_thread(move || {
             let hidden = w.hwnd().is_ok_and(|h| {
-                // SAFETY: same live notification HWND and UI thread as show().
+                // SAFETY: same live notification HWND and UI thread as place().
                 unsafe {
                     ShowWindow(h.0, SW_HIDE);
                     IsWindowVisible(h.0) == 0

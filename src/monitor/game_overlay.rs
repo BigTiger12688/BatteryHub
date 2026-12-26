@@ -15,6 +15,9 @@ pub struct GameOverlay {
     pub edge_colors: [String; 3],
     /// Selection for automatic signals, independent of the full overlay.
     pub edge_devices: Option<Vec<String>>,
+    /// None inherits the HUD output. An empty list tracks all connected
+    /// outputs, otherwise only the chosen persistent display IDs are used.
+    pub edge_monitors: Option<Vec<String>>,
     pub mode: String,
     pub style: String,
     pub vertical: bool,
@@ -45,6 +48,7 @@ impl Default for GameOverlay {
             edge_offset: 5000,
             edge_colors: ["#FFD935", "#FF8C2D", "#FF4C5B"].map(String::from),
             edge_devices: None,
+            edge_monitors: None,
             mode: "always".into(),
             style: "compact".into(),
             vertical: false,
@@ -100,7 +104,10 @@ impl GameOverlay {
             )
             && super::icon_layout::color(&self.background)
             && super::icon_layout::color(&self.foreground)
-            && matches!(self.style.as_str(), "compact" | "name" | "dock")
+            && matches!(
+                self.style.as_str(),
+                "compact" | "name" | "dock" | "ring" | "bar" | "segments" | "minimal"
+            )
             && (20..=100).contains(&self.opacity)
             && (60..=200).contains(&self.scale)
             && (2..=30).contains(&self.seconds)
@@ -108,6 +115,16 @@ impl GameOverlay {
             && self.y <= 10000
             && self.monitor.len() <= 512
             && !self.monitor.contains('\0')
+            && self.edge_monitors.as_ref().is_none_or(|ids| {
+                let mut seen = std::collections::HashSet::new();
+                ids.len() <= 64
+                    && ids.iter().all(|id| {
+                        !id.trim().is_empty()
+                            && id.len() <= 512
+                            && !id.contains('\0')
+                            && seen.insert(id.to_ascii_lowercase())
+                    })
+            })
             && (self.mode != "shortcut" || self.shortcut.is_some())
             && self
                 .shortcut
@@ -185,6 +202,9 @@ mod tests {
         for v in [
             json!({"edge_side":"centre"}),
             json!({"edge_offset":10001}),
+            json!({"edge_monitors":[""]}),
+            json!({"edge_monitors":["abc","ABC"]}),
+            json!({"edge_monitors":["x".repeat(513)]}),
             json!({"edge_devices":["k","k"]}),
             json!({"edge_devices":[""]}),
             json!({"edge_colors":["#123456", "#000", "#000000"]}),

@@ -1,3 +1,5 @@
+import { StyleFiles } from "./StyleFiles"
+import { themeFile } from "./styleDocument"
 import { Button, Card, Radio, RadioGroup } from "@heroui/react"
 import { Blocks, Check, Moon, Palette, Sun, Activity, Play } from "lucide-react"
 import { useState, type CSSProperties } from "react"
@@ -51,7 +53,7 @@ function MotionOptions({ snap, change }: Props) {
   </>
 }
 
-export function ThemePicker({ snap, change }: Props) {
+export function ThemePicker({ snap, change, save }: Props & {save:(p:Partial<Settings>)=>Promise<void>}) {
   const { settings } = snap
   const dark = useDarkMode(settings.dark)
   // Outline the OS default without preselecting a radio. Choosing that
@@ -82,6 +84,8 @@ export function ThemePicker({ snap, change }: Props) {
           {t("主题配色")}
           <span className="text-xs font-normal text-muted">{palettes.length}</span>
         </Card.Title>
+        <StyleFiles kind="theme" data={{...settings,theme_light:settings.theme_light || "snow",
+          theme_dark:settings.theme_dark || "onyx",motion:settings.motion ?? "auto"}} parse={themeFile} apply={save} />
       </div>
       <MotionOptions snap={snap} change={change} />
       <RadioGroup className="theme-choices" aria-label={t("主题配色")} orientation="horizontal"

@@ -1,3 +1,5 @@
+import { StyleFiles } from "./StyleFiles"
+import { trayFile } from "./styleDocument"
 import { useEffect, useState } from "react"
 import { Autocomplete, Button, Card, Dropdown, Label, ListBox, Select, Switch } from "@heroui/react"
 import { deviceMatcher } from "./deviceMatcher"
@@ -9,7 +11,7 @@ import { ConfirmAction } from "./Feedback"
 import { IconPreview } from "./IconLayout"
 import { activeRule } from "./batteryRules"
 import { IconStudio } from "./IconStudio"
-import { Meter, previewMeters, type MeterImage } from "./Levels"
+import { Meter, presetSize, previewMeters, useMeterSide, type MeterImage } from "./Levels"
 import { sampleDevice } from "./StudioSample"
 import { common, deviceId, template, useSavedDesigns, type Design } from "./useIconDesigns"
 import { localizeMessage, t } from "./i18n"
@@ -62,13 +64,14 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   style: Face; color: string; kind?: string; dark: boolean
   setStyle: (next: Face) => void; setColor: (next: string) => void
 }) {
+  const side = useMeterSide(presetSize)
   const [samples, setSamples] = useState<MeterImage[]>([])
   const [color, paint, flush] = useSwatch(committed, setColor)
   useEffect(() => {
     let canceled = false
     const timer = setTimeout(() => {
       const sample = async (style: Face, symbol?: string) =>
-        (await previewMeters({ levels: [20, 10, 5], style, color, kind: symbol, percent: 76, light: !dark }))[0]
+        (await previewMeters({ levels: [20, 10, 5], style, color, kind: symbol, percent: 76, light: !dark, side }))[0]
       void Promise.all([
         ...faces.map(([style]) => sample(style)),
         ...symbols.flatMap(([style]) => (kind ? [kind] : examples).map(icon => sample(style, icon))),
@@ -77,21 +80,21 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
       })
     }, 45)
     return () => { canceled = true; clearTimeout(timer) }
-  }, [color, dark, kind])
+  }, [color, dark, kind, side])
   const single = !!kind
   const colorTitle = t(style === "device" ? "电量条颜色" : "图标颜色")
   return <>
     <div className="tray-faces" role="group" aria-label={t("图标样式")} data-single={single}>
       {faces.map(([face, name], i) => <button key={face} aria-pressed={style === face}
         onClick={() => setStyle(face)}>
-        {samples[i] ? <Meter pixels={samples[i]} size={26} /> : <Battery size={25} />}
+        {samples[i] ? <Meter pixels={samples[i]} size={presetSize} /> : <Battery size={25} />}
         <span>{t(name)}</span>
       </button>)}
       {symbols.map(([face, label], row) => <button key={face} className={single ? undefined : "tray-device-face"}
         title={faceHint(face)} aria-pressed={style === face} onClick={() => setStyle(face)}>
         <span className="flex flex-wrap items-center justify-center gap-3" aria-hidden>
           {samples.length ? (kind ? [kind] : examples).map((name, i, list) =>
-            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={26} />
+            <Meter key={name} pixels={samples[i + faces.length + row * list.length]} size={presetSize} />
           ) : <Mouse size={24} />}
         </span>
         <span>{t(label)}</span>
@@ -321,9 +324,14 @@ function Profile({ snap, names: labels, change, save }: Props) {
 export function TrayDefaults(props: Props) {
   const mode = props.snap.settings.tray_mode ?? "single"
   return <Card className="personal-panel tray-defaults" data-tray-mode={mode}>
-    <Card.Title className="settings-title flex items-center gap-2">
-      <Battery size={17} aria-hidden />{t("托盘默认样式")}
-    </Card.Title>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Card.Title className="settings-title flex items-center gap-2">
+        <Battery size={17} aria-hidden />{t("托盘默认样式")}
+      </Card.Title>
+      <StyleFiles key={mode} kind={"tray-"+mode}
+        data={{...props.snap.settings,tray_auto_show:props.snap.settings.tray_auto_show ?? true}}
+        parse={value=>trayFile(value,mode==="single")} apply={props.save} />
+    </div>
     <div className="tray-profiles"><Profile key={mode} {...props} /></div>
   </Card>
 }

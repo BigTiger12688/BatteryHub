@@ -52,6 +52,30 @@ unsafe extern "system" fn choose(owner: HWND, _: u32, timer: usize, _: u32) {
                     edit = FindWindowExW(child, null_mut(), windows_sys::core::w!("Edit"), null());
                 }
             }
+            if edit.is_null() {
+                // The modern Save dialog nests its filename Edit inside DirectUI.
+                // Look only among descendants of our isolated, owned dialog.
+                use windows_sys::Win32::UI::WindowsAndMessaging::{
+                    EnumChildWindows, GetClassNameW, GetDlgCtrlID,
+                };
+                unsafe extern "system" fn filename(child: HWND, state: isize) -> i32 {
+                    // SAFETY: the enumeration is synchronous; state points to
+                    // this caller's live HWND variable for its entire duration.
+                    unsafe {
+                        let mut class = [0u16; 16];
+                        if GetDlgCtrlID(child) == 1001
+                            && IsWindowVisible(child) != 0
+                            && GetClassNameW(child, class.as_mut_ptr(), 16) == 4
+                            && class[..4].iter().copied().eq("Edit".encode_utf16())
+                        {
+                            *(state as *mut HWND) = child;
+                            return 0;
+                        }
+                        1
+                    }
+                }
+                EnumChildWindows(dialog, Some(filename), (&mut edit as *mut HWND) as isize);
+            }
             if edit.is_null() || SetWindowTextW(edit, file.as_ptr()) == 0 {
                 return 0;
             }
@@ -68,12 +92,16 @@ unsafe extern "system" fn choose(owner: HWND, _: u32, timer: usize, _: u32) {
     }
 }
 
-fn open(owner: HWND, path: Option<&Path>) -> Vec<u8> {
+fn drive<T: std::fmt::Debug>(
+    owner: HWND,
+    path: Option<&Path>,
+    show: impl FnOnce(HWND) -> Result<T, String>,
+) -> T {
     FILE.replace(path.map(|path| path.as_os_str().encode_wide().chain([0]).collect()));
     CLICKED.set(false);
     // SAFETY: this test owns the window and runs its modal loop on this same thread.
     assert_ne!(unsafe { SetTimer(owner, 7, 200, Some(choose)) }, 0);
-    let result = pick_audio(owner);
+    let result = show(owner);
     unsafe {
         KillTimer(owner, 7);
     }
@@ -84,9 +112,7 @@ fn open(owner: HWND, path: Option<&Path>) -> Vec<u8> {
     result.unwrap()
 }
 
-#[test]
-#[ignore = "requires a Windows session that can create an isolated desktop"]
-fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
+fn isolated(test: impl FnOnce(HWND, &Path) + Send + 'static) {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -101,12 +127,8 @@ fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
     let handle = desktop as usize;
     let folder = std::env::temp_dir().join(id);
     fs::create_dir(&folder).unwrap();
-    let filename = "低电量 提醒.wav";
-    let path = folder.join(filename);
-    let bytes = b"RIFF\0\0\0\0WAVE\xff\0";
-    fs::write(&path, bytes).unwrap();
     let (tx, rx) = mpsc::channel();
-    let file = path.clone();
+    let dir = folder.clone();
     let worker = thread::spawn(move || {
         // SAFETY: no window is created before switching this worker to the
         // isolated desktop. The desktop handle remains open until it exits.
@@ -127,18 +149,16 @@ fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
                 null(),
             );
             assert!(!owner.is_null());
-            let selected = open(owner, Some(&file));
-            let cancelled = open(owner, None);
+            test(owner, &dir);
             DestroyWindow(owner);
-            let _ = tx.send((selected, cancelled));
+            let _ = tx.send(());
         }
     });
-    let result = rx.recv_timeout(Duration::from_secs(15));
-    fs::remove_file(path).unwrap();
+    let result = rx.recv_timeout(Duration::from_secs(25));
     fs::remove_dir(folder).unwrap();
     assert!(
         !matches!(result, Err(mpsc::RecvTimeoutError::Timeout)),
-        "isolated audio picker timed out"
+        "isolated file picker timed out"
     );
     let done = worker.join();
     // SAFETY: the thread using the desktop has finished.
@@ -146,9 +166,44 @@ fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
         CloseDesktop(desktop);
     }
     done.unwrap();
-    let (selected, cancelled) = result.unwrap();
-    let len = u16::from_le_bytes(selected[..2].try_into().unwrap()) as usize;
-    assert_eq!(&selected[2..2 + len], filename.as_bytes());
-    assert_eq!(&selected[2 + len..], bytes);
-    assert!(cancelled.is_empty());
+    result.unwrap();
+}
+
+#[test]
+#[ignore = "requires a Windows session that can create an isolated desktop"]
+fn native_audio_picker_returns_utf8_basename_bytes_and_empty_on_cancel() {
+    isolated(|owner, folder| {
+        let filename = "低电量 提醒.wav";
+        let path = folder.join(filename);
+        let bytes = b"RIFF\0\0\0\0WAVE\xff\0";
+        fs::write(&path, bytes).unwrap();
+        let selected = drive(owner, Some(&path), pick_audio);
+        let cancelled = drive(owner, None, pick_audio);
+        fs::remove_file(path).unwrap();
+        let len = u16::from_le_bytes(selected[..2].try_into().unwrap()) as usize;
+        assert_eq!(&selected[2..2 + len], filename.as_bytes());
+        assert_eq!(&selected[2 + len..], bytes);
+        assert!(cancelled.is_empty());
+    })
+}
+
+#[test]
+#[ignore = "requires a Windows session that can create an isolated desktop"]
+fn native_design_picker_saves_and_opens_with_owner_and_cancels_both_dialogs() {
+    use crate::desktop::design_files::{open_dialog, save_dialog};
+    isolated(|owner, folder| {
+        let path = folder.join("主题 设计.json");
+        let text =
+            r#"{"format":"BatteryHub.Design","version":1,"kind":"theme","data":{},"assets":[]}"#;
+        let save = |hwnd| save_dialog(hwnd, "theme", text);
+        assert!(drive(owner, Some(&path), save));
+        assert_eq!(
+            drive(owner, Some(&path), open_dialog).as_deref(),
+            Some(text)
+        );
+        assert!(!drive(owner, None, save));
+        assert_eq!(drive(owner, None, open_dialog), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        fs::remove_file(path).unwrap();
+    })
 }
