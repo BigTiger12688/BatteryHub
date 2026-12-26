@@ -352,8 +352,8 @@ export function IconStudio({ d, dock, settings, deferred, onClose, onSave }: Pro
     else proceed()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
-    if (!begin(e, { x: e.clientX, y: e.clientY, ...changes })) return
-    stage.current?.focus({ preventScroll: true })
+    if (!stage.current || !begin(e, { x: e.clientX, y: e.clientY, ...changes }, stage.current)) return
+    stage.current.focus({ preventScroll: true })
     if (changes.move) select(changes.move.id)
   }
   // Pointer events and getBoundingClientRect share logical coordinates.

@@ -434,6 +434,41 @@ async function iconCanvas(page, device, pref) {
   assert.deepEqual((await pref()).dock_layout,{...dock,width:138})
 }
 
+async function checkLayerCapture(page, studio, art) {
+  const press = (name, area=studio) => area.getByRole("button",{name,exact:true}).click()
+  await press("清空画布")
+  const text = studio.locator("[data-add=text]")
+  await text.click()
+  await text.click()
+  await studio.locator(".studio-layers button").click()
+  await page.getByRole("option").last().click()
+  await art.scrollIntoViewIfNeeded()
+  const grip = art.locator(".studio-grip")
+  await grip.hover()
+  const box = await grip.boundingBox()
+  const x = box.x + box.width/2, y = box.y + box.height/2
+  const bottom = art.locator("[data-layer-kind=text]").first()
+  const position = () => bottom.evaluate(el=>el.style.cssText)
+  const initial = await position()
+  await page.mouse.down()
+  try {
+    // The temporary grip disappears as soon as the two layers separate.
+    await page.mouse.move(x, y + 58, {steps:6})
+    await grip.waitFor({state:"detached"})
+    await page.mouse.move(x, 5, {steps:4})
+  } finally {
+    await page.mouse.up()
+  }
+  const dropped = await position()
+  assert.notEqual(dropped,initial)
+  await page.mouse.move(x + 42, y)
+  assert.equal(await position(),dropped,"releasing off the canvas must finish the drag")
+  await press("撤销")
+  assert.equal(await position(),initial,"one undo restores the original position")
+  await press("放弃草稿")
+  await press("放弃草稿",page.getByRole("alertdialog"))
+}
+
 async function checkCardDrafts(page) {
   const studio = page.locator(".card-studio")
   const art = studio.locator(".studio-art")
@@ -445,6 +480,7 @@ async function checkCardDrafts(page) {
   const releases = await page.evaluate(()=>window.releases.length)
   await press("所有设备")
   await press("悬停详情")
+  await checkLayerCapture(page, studio, art)
   await press("只保留卡片")
   await studio.locator("[data-add=text]").click()
   await studio.getByLabel("文字内容").fill("My draft")

@@ -434,7 +434,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
     if (!stage.current || !begin(e, {
       origin: [e.clientX, e.clientY], top: stage.current.getBoundingClientRect().top,
       base: design, ...action,
-    })) return
+    }, stage.current)) return
     stage.current.focus({ preventScroll: true })
     if (action.at != null) select(action.at)
   }

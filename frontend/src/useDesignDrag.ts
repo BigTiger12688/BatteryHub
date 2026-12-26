@@ -1,14 +1,13 @@
 import { useEffect, useEffectEvent, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react"
 
-// The capture target may be a palette item, a corner or the selected layer.
-// Never let another pointer's cancellation end the active gesture.
+// Capture on a stable surface. A resize handle or an overlap grip can
+// disappear mid-drag, sending lostpointercapture to document instead.
 export function useDesignDrag<T>(reset: () => void) {
   const drag = useRef<(T & { id: number; handle: Element }) | null>(null)
-  function begin(event: PointerEvent, gesture: T) {
+  function begin(event: PointerEvent, gesture: T, handle: Element = event.currentTarget) {
     if (event.button || !event.isPrimary || drag.current) return false
     event.preventDefault()
     event.stopPropagation()
-    const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
     drag.current = { ...gesture, id: event.pointerId, handle }
     return true
