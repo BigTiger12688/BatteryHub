@@ -10,6 +10,7 @@ import { TrayDefaults } from "./TrayDefaults"
 import { TaskbarDevices } from "./TaskbarDevices"
 import { call, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon } from "./Devices"
+import { designNames } from "./designNames"
 import { formatReading, lowReading } from "./reading"
 import { deviceLevels } from "./thresholds"
 import "./personalization.css"
@@ -47,8 +48,8 @@ const areas = [
   ["rules", Eye, "显示规则"],
 ] as const
 
-function VisibilityLinks({ devices, open }: {
-  devices: Device[]; open: (target: DeviceFocus) => void
+function VisibilityLinks({ devices, names, open }: {
+  devices: Device[]; names: Map<string,string>; open: (target: DeviceFocus) => void
 }) {
   if (!devices.length) return null
   return <Card className="personal-panel tray-device-links">
@@ -56,16 +57,17 @@ function VisibilityLinks({ devices, open }: {
     <div>
       {devices.map(d => {
         const Icon = deviceIcon(d)
+        const label = names.get(d.key) ?? d.title
         const state = (v?: boolean | null) => t(v == null ? "跟随全局" : v ? "显示" : "隐藏")
         const summary = t("未连接时") + " " + state(d.pref.show_offline_icons) + " · " +
           t("休眠时") + " " + state(d.pref.show_sleeping_icons)
         return <div className="tray-device-link" key={d.key}>
           <Icon size={18} aria-hidden />
           <div className="min-w-0">
-            <strong className="block truncate" title={d.title}>{d.title}</strong>
+            <strong className="block truncate" title={label}>{label}</strong>
             <p className="display-caption">{summary}</p>
           </div>
-          <Button variant="secondary" size="sm" aria-label={d.title + " · " + t("休眠与离线")}
+          <Button variant="secondary" size="sm" aria-label={label + " · " + t("休眠与离线")}
             onPress={() => open({ key: d.key, panel: "visibility" })}>
             {t("修改规则")}<ChevronRight size={14} />
           </Button>
@@ -85,6 +87,7 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
 }) {
   const s = snap.settings
   const visible = snap.devices.filter(d => !d.pref.hidden)
+  const names = designNames(snap.devices)
   const open = (focus?: DeviceFocus) => navigate({section:"devices", focus})
   return <Tabs className="tray-sections" selectedKey={view.section}
       onSelectionChange={key => {
@@ -102,7 +105,7 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
       </Tabs.List>
     </Tabs.ListContainer>
     <Tabs.Panel id="icons" className="tray-section">
-      <TrayDefaults snap={snap} change={change} save={save} />
+      <TrayDefaults snap={snap} names={names} change={change} save={save} />
     </Tabs.Panel>
     <Tabs.Panel id="taskbar" className="tray-section">
       <Card className="personal-panel taskbar-defaults">
@@ -126,14 +129,14 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
           ? t("游戏模式已暂时隐藏浮窗和任务栏图标。")
           : t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}</p>
       </Card>
-      <TaskbarDevices snap={snap} open={open} />
+      <TaskbarDevices snap={snap} names={names} open={open} />
     </Tabs.Panel>
     <Tabs.Panel id="devices" className="tray-section">
       <Card className="personal-panel display-panel">
         <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
         <p className="display-caption">{t("显示位置、外观与悬停卡片仅影响对应设备。跟随全局时使用默认位置。")}</p>
         {visible.length ? <div className="device-placements">
-          {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect} designHover={designHover}
+          {visible.map(d => <DeviceRow key={d.key} d={d} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
             focused={d.key === view.focus?.key ? view.focus : undefined} expand={open} />)}
         </div> : <p className="display-caption">{t("未找到设备")}</p>}
       </Card>
@@ -144,7 +147,7 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
         <IconVisibilityDefaults settings={s} change={change} />
       </Card>
       {hoverRules}
-      <VisibilityLinks devices={visible} open={open} />
+      <VisibilityLinks devices={visible} names={names} open={open} />
     </Tabs.Panel>
   </Tabs>
 }

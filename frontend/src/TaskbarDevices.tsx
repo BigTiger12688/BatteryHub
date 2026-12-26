@@ -80,17 +80,19 @@ function BadgePreview({ d, settings, light }: { d: Device; settings: Settings; l
   </span>
 }
 
-export function TaskbarDevices({ snap, open }: { snap: Snapshot; open: (target: DeviceFocus) => void }) {
+export function TaskbarDevices({ snap, names, open }: {
+  snap: Snapshot; names: Map<string,string>; open: (target: DeviceFocus) => void
+}) {
   const { devices, settings, saveDevice } = useSavedDesigns(snap, true)
   const dark = useDarkMode(settings.dark)
   const available = devices.filter(d => !d.pref.hidden)
   const [query, search] = useState("")
   const term = query.trim().toLowerCase()
   const shown = term ? available.filter(d =>
-    [d.title, d.name, d.via, d.kind].join(" ").toLowerCase().includes(term)) : available
+    [names.get(d.key), d.name, d.via, d.kind].join(" ").toLowerCase().includes(term)) : available
   const [editing, edit] = useState<Device>()
   const live = editing && (available.find(d => d.key === editing.key) ?? editing)
-  const choices = available.map(d => ({ id: deviceId(d), label: t("任务栏图标") + " · " + d.title }))
+  const choices = available.map(d => ({ id: deviceId(d), label: t("任务栏图标") + " · " + names.get(d.key) }))
   if (live && !choices.some(c => c.id === deviceId(live))) {
     choices.push({ id: deviceId(live), label: t("任务栏图标") + " · " + live.title })
   }
@@ -112,21 +114,22 @@ export function TaskbarDevices({ snap, open }: { snap: Snapshot; open: (target: 
     <div>
       {shown.map(d => {
         const Icon = deviceIcon(d)
+        const label = names.get(d.key) ?? d.title
         const location = d.taskbar
           ? t(d.taskbar.floating ? "桌面悬浮" : "任务栏") + " · " + t("显示器") + " " + d.taskbar.display
           : t("当前未显示在任务栏。")
         return <div className="tray-device-link taskbar-device" key={d.key}>
           <Icon size={18} aria-hidden />
           <div className="min-w-0">
-            <strong className="block truncate" title={d.title}>{d.title}</strong>
+            <strong className="block truncate" title={label}>{label}</strong>
             <p className="display-caption">{location}</p>
           </div>
           <Button variant="ghost" className="taskbar-design" data-taskbar-design={d.key}
-            aria-label={t("设计任务栏图标") + " · " + d.title} onPress={() => edit(d)}>
+            aria-label={t("设计任务栏图标") + " · " + label} onPress={() => edit(d)}>
             <BadgePreview d={d} settings={settings} light={!dark} />
             <span><PencilRuler size={14} aria-hidden />{t("设计图标")}</span>
           </Button>
-          <Button variant="secondary" size="sm" aria-label={d.title + " · " + t("位置与大小")}
+          <Button variant="secondary" size="sm" aria-label={label + " · " + t("位置与大小")}
             onPress={() => open({ key: d.key, panel: "position" })}>
             {t("调整位置")}<ChevronRight size={14} />
           </Button>
@@ -140,6 +143,7 @@ export function TaskbarDevices({ snap, open }: { snap: Snapshot; open: (target: 
         if (d) edit(d)
       }, follow: hasDockDesign(live.pref) ? () => saveDevice(deviceId(live), { layout:null, image:null }) : undefined }}
       sources={available.filter(d => d.key !== live.key)}
+      names={names}
       onClose={() => edit(undefined)}
       onSave={(layout,image) => saveDevice(deviceId(live), { layout, image })} />}
   </Card>

@@ -29,6 +29,7 @@ type Props = {
   d: Device
   channelTitle?: string
   sources?: Device[]
+  names?: Map<string, string>
   targets?: {
     value: string
     choices: { id: string; label: string }[]
@@ -226,7 +227,7 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
   </div>
 }
 
-export function IconStudio({ d, dock, channelTitle, targets, sources, settings, deferred, onClose, onSave }: Props) {
+export function IconStudio({ d, dock, channelTitle, targets, sources, names, settings, deferred, onClose, onSave }: Props) {
   const color = iconColor(d, settings, dock)
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
@@ -553,7 +554,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, settings, 
                   </ListBox></Select.Popover>
                 </Select>
                 {targets.follow && <ConfirmAction title={t(dock ? "恢复任务栏默认外观？" : "恢复跟随通用样式？")}
-                    accept={t(dock ? "恢复默认外观" : "恢复跟随")} description={d.title + " · " + t(dock
+                    accept={t(dock ? "恢复默认外观" : "恢复跟随")} description={(names?.get(d.key) ?? d.title) + " · " + t(dock
                       ? "将恢复此设备的任务栏图标和默认大小，放弃未保存的修改。位置、托盘和卡片保持不变。"
                       : "将清除此设备的独立托盘图标及未保存的修改。任务栏和卡片保持不变。")}
                     disabled={saving} onConfirm={() => { if (targets.follow) void persist(targets.follow) }}>
@@ -618,8 +619,9 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, settings, 
                         <Header>{t("复制到当前画布，保存后生效。")}</Header>
                         {sources.map(source => {
                           const saved = dock ? source.pref.dock_layout : source.pref.tray_layout
-                          return <Dropdown.Item key={source.key} id={source.key} textValue={source.title}>
-                            <Label className="min-w-0 truncate" title={source.title}>{source.title}</Label>
+                          const name = names?.get(source.key) ?? source.title
+                          return <Dropdown.Item key={source.key} id={source.key} textValue={name}>
+                            <Label className="min-w-0 truncate" title={name}>{name}</Label>
                             {saved && <span className="text-xs text-muted shrink-0">{t("图层")} · {saved.items.length}</span>}
                           </Dropdown.Item>
                         })}

@@ -9,6 +9,7 @@ import {
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { designNames } from "./designNames"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
 import { ChartTools } from "./ChartTools"
 import { GaugeTools } from "./GaugeTools"
@@ -328,7 +329,8 @@ export function CardStudio({ snap, session, hoverDevice }: {
   const last = useRef({ key: "", at: 0 })
   const demo = useMemo(sampleDevice, [snap.locale])
   const devices = snap.devices.filter(d => !d.pref.hidden)
-  const choices = new Map(snap.devices.map(v => [v.key, v.title]))
+  const labels = useMemo(() => designNames(snap.devices), [snap.devices])
+  const choices = new Map(labels)
   for (const key of [...Object.keys(saved.byDevice || {}), ...drafts.keys(), ...(scope ? [scope] : [])]) {
     if (!choices.has(key)) choices.set(key, key)
   }
@@ -656,13 +658,13 @@ export function CardStudio({ snap, session, hoverDevice }: {
         <div className="studio-editor">
           <div className="studio-preview">
             {scope != null ? <span className="studio-preview-owner">
-              {d.key ? tr("预览", "Preview") + " · " + d.title : tr("示例数据", "Sample data")}
+              {d.key ? tr("预览", "Preview") + " · " + (labels.get(d.key) ?? d.title) : tr("示例数据", "Sample data")}
             </span> : <Select className="studio-example" aria-label={tr("预览设备", "Preview device")}
               value={d.key || "#sample"} onChange={k => setDevice(k === "#sample" ? "" : String(k))}>
               <Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger>
               <Select.Popover><ListBox>
                 <ListBox.Item id="#sample" textValue={tr("示例数据", "Sample data")}>{tr("示例数据", "Sample data")}</ListBox.Item>
-                {devices.map(v => <ListBox.Item key={v.key} id={v.key} textValue={v.title}>{v.title}</ListBox.Item>)}
+                {devices.map(v => <ListBox.Item key={v.key} id={v.key} textValue={labels.get(v.key)}>{labels.get(v.key)}</ListBox.Item>)}
               </ListBox></Select.Popover>
             </Select>}
             <div className="studio-size">

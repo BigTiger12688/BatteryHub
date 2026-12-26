@@ -653,6 +653,45 @@ async function checkTaskbarDesigner(page) {
   await page.setViewportSize(original)
 }
 
+async function checkSameNames(page) {
+  const tab = name => page.getByRole("tab",{name,exact:true}).click()
+  const btn = name => page.getByRole("button",{name,exact:true})
+  const studio = page.locator(".icon-studio")
+  await page.evaluate(()=>{
+    window.devicePrefs.k9.display_location="taskbar"
+    window.setDeviceState(8,{via:"USB",title:"Twins"})
+    window.setDeviceState(9,{via:"BLE",title:"Twins"})
+  })
+  await tab("托盘图标")
+  await btn("选择设备设计").click()
+  await page.getByRole("menuitem",{name:/#1 · USB · Twins 跟随通用/}).waitFor()
+  await page.getByRole("menuitem",{name:/#2 · BLE · Twins 仅任务栏/}).click()
+  await studio.getByRole("button",{name:/设计对象$/}).filter({hasText:"#2 · BLE · Twins · 仅任务栏"}).waitFor()
+  await studio.locator("[data-add=text]").click()
+  await studio.getByLabel("文字内容",{exact:true}).fill("unique")
+  await btn("保存设计").click()
+  await studio.waitFor({state:"detached"})
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k9.tray_layout.items.at(-1).text),"unique")
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k9.display_location),"taskbar")
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k8.tray_layout),undefined)
+  await tab("设备设置")
+  await btn("#2 · BLE · Twins · 设置此设备").waitFor()
+  await tab("任务栏与屏幕")
+  await btn("设计任务栏图标 · #1 · USB · Twins").click()
+  await btn("从设备复制").click()
+  await page.getByRole("menuitem",{name:/^#2 · BLE · Twins/}).waitFor()
+  await page.keyboard.press("Escape")
+  await btn("取消设计").click()
+  await studio.waitFor({state:"detached"})
+  await page.evaluate(()=>{
+    delete window.devicePrefs.k9.tray_layout
+    delete window.devicePrefs.k9.tray_image
+    delete window.devicePrefs.k9.display_location
+    window.setDeviceState(8,{title:"Test 8",via:"HID"})
+    window.setDeviceState(9,{title:"Test 9",via:"HID"})
+  })
+}
+
 async function checkZoomedIcon(page, studio) {
   const press = name => studio.getByRole("button",{name,exact:true}).click()
   const port = studio.locator(".icon-stage")
@@ -1329,6 +1368,7 @@ async function personalization(page) {
   await page.waitForFunction(()=>window.preferences.show_sleeping_icons===true)
   await tab("任务栏与屏幕")
   await checkTaskbarDesigner(page)
+  await checkSameNames(page)
   await button("Test 1 · 位置与大小").click()
   await selected(device,"位置与大小")
   assert.equal(await device.locator(".channel-design:visible").count(),0)

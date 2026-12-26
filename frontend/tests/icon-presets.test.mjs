@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { designNames } from "../src/designNames.ts"
 import { denseGauge, fitToCanvas, fresh, rotatePresetBar, starter, meterFaces, symbolFaces } from "../src/IconPresets.ts"
 
 const color = "#cc529a"
@@ -10,6 +11,20 @@ const types = {
 }
 const make = (pref, dock = false, picture = null, face) =>
   starter({ pref }, settings, dock, color, picture, face)
+
+test("same-model editor targets remain distinguishable without changing aliases or exposing device identifiers", () => {
+  const devices = [
+    {title:"Board",via:"BLE",key:"private-b"},
+    {title:"BOARD",via:"USB",key:"private-a"},
+    {title:"Mouse",via:"USB",key:"private-c"},
+  ]
+  const labels = designNames(devices)
+  assert.equal(labels.get("private-b"),"#2 · BLE · Board")
+  assert.equal(labels.get("private-a"),"#1 · USB · BOARD")
+  assert.equal(labels.get("private-c"),"Mouse")
+  assert.deepEqual(labels,designNames(devices.toReversed()))
+  assert.deepEqual(devices.map(d=>d.title),["Board","BOARD","Mouse"])
+})
 
 test("each built-in tray design opens as matching editable layers", () => {
   for (const [style] of [...meterFaces,...symbolFaces]) {

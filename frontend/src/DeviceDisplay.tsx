@@ -23,6 +23,7 @@ import "./personalization.css"
 
 type PanelProps = {
   d: Device
+  deviceLabel?: string
   settings: Settings
   patch: (changes: Partial<Preference>) => void
   applyDesign?: (changes: Partial<Preference>) => Promise<void>
@@ -202,6 +203,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       <PencilRuler size={16} />{openLabel}
     </Button>
     {editing && <IconStudio d={inherited ? { ...d, pref: { ...p, tray_layout: layout, tray_image: image } } : d}
+        channelTitle={props.deviceLabel ? title + " · " + props.deviceLabel : undefined}
         settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
         onSave={async (next, artwork) => {
           const changes = dock ? { dock_layout: next, dock_image: artwork } : { tray_layout: next, tray_image: artwork }
@@ -291,10 +293,11 @@ export function DeviceAppearance({ focused, ...props }: PanelProps & { focused?:
     }
   }, [taskbar])
   const inactive = taskbar === "tray" || (taskbar === "default" && !settings.dock_enabled)
+  const label = props.deviceLabel ?? d.title
   return <div className="device-appearance" data-device-panel={panel}>
     <div className="device-section-bar">
-      <strong title={d.title} className="truncate">{d.title}</strong>
-      <Options label={d.title + " · " + t("独立图标设计")} value={panel} disabled={disabled}
+      <strong title={label} className="truncate">{label}</strong>
+      <Options label={label + " · " + t("独立图标设计")} value={panel} disabled={disabled}
         choices={[["tray","托盘外观"],["taskbar","任务栏外观"],["position","位置与大小"],["visibility","休眠与离线"]]}
         select={setPanel} />
     </div>
@@ -313,8 +316,8 @@ function positionKey(pref: Partial<Preference>) {
   return JSON.stringify([point?.monitor, point?.x, point?.y, !!pref.dock_floating])
 }
 
-export function DeviceRow({ d, settings, inspect, focused, expand, designHover }: {
-  d: Device; settings: Settings; inspect: (key: string) => void; focused?: DeviceFocus
+export function DeviceRow({ d, label = d.title, settings, inspect, focused, expand, designHover }: {
+  d: Device; label?: string; settings: Settings; inspect: (key: string) => void; focused?: DeviceFocus
   expand: (focus?: DeviceFocus) => void
   designHover: (key: string) => void
 }) {
@@ -368,17 +371,17 @@ export function DeviceRow({ d, settings, inspect, focused, expand, designHover }
   }
   return <div className="display-device" data-device-placement={d.key} ref={row}>
     <div className="display-row">
-      <Button size="sm" variant="ghost" className="display-name" aria-label={d.title} onPress={() => inspect(d.key)}>
+      <Button size="sm" variant="ghost" className="display-name" aria-label={label} onPress={() => inspect(d.key)}>
         <Icon size={18} className="shrink-0" />
         <span className="grid min-w-0 text-left">
-          <span className="truncate" title={d.title}>{d.title}</span>
+          <span className="truncate" title={label}>{label}</span>
           {!iconsVisible(shown, settings) ? <span className="display-icons-hidden truncate font-normal text-xs text-muted">
             {t(d.connected ? "休眠" : "未连接")} · {t("图标已隐藏")}
           </span> : <span className="truncate font-normal text-xs text-muted" title={where}>{where}</span>}
         </span>
       </Button>
       <Button size="sm" variant="secondary" className="display-design-toggle" aria-expanded={open}
-        aria-label={d.title + " · " + t("设置此设备")} aria-controls={id}
+        aria-label={label + " · " + t("设置此设备")} aria-controls={id}
         onPress={() => expand(open ? undefined : { key: d.key })}>
         <PencilRuler size={14} />{t("设置此设备")}<ChevronDown size={14} />
       </Button>
@@ -392,7 +395,7 @@ export function DeviceRow({ d, settings, inspect, focused, expand, designHover }
           <MousePointer2 size={14} />{t("悬停设计")}
         </Button>
       </div>
-      <DeviceAppearance d={preview} settings={settings} patch={patch} focused={focused}
+      <DeviceAppearance d={preview} deviceLabel={label} settings={settings} patch={patch} focused={focused}
       positionDraft={preview !== shown}
       applyDesign={async changes => {
         setError("")

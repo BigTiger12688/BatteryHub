@@ -17,6 +17,7 @@ import { useDarkMode } from "./useAppTheme"
 
 type Props = {
   snap: Snapshot
+  names: Map<string,string>
   change: (patch: Partial<Settings>) => void
   save: (patch: Partial<Settings>) => Promise<void>
 }
@@ -25,8 +26,8 @@ const sampleCount = 8
 type Preview = { source: string | null; icons: [string | null, number[]][]; visibility?: string }
 const examples = ["mouse", "keyboard", "microphone", "headset", "gamepad"]
 
-function Source({ devices, focus, set }: {
-  devices: Device[]; focus?: string | null; set: (key: string | null) => void
+function Source({ devices, labels, focus, set }: {
+  devices: Device[]; labels: Map<string,string>; focus?: string | null; set: (key: string | null) => void
 }) {
   const options = devices.filter(d => d.pref.display_location !== "taskbar" && !d.pref.hidden)
   const absent = !!focus && !options.some(d => d.key === focus)
@@ -45,8 +46,8 @@ function Source({ devices, focus, set }: {
           {absent && <ListBox.Item id={"device:" + focus} textValue={t("优先设备暂不可用")} isDisabled>
             {t("优先设备暂不可用")}
           </ListBox.Item>}
-          {options.map(d => <ListBox.Item key={d.key} id={"device:" + d.key} textValue={d.title}>
-            <span className="min-w-0 break-words">{d.title}</span><ListBox.ItemIndicator />
+          {options.map(d => <ListBox.Item key={d.key} id={"device:" + d.key} textValue={labels.get(d.key)}>
+            <span className="min-w-0 break-words">{labels.get(d.key)}</span><ListBox.ItemIndicator />
           </ListBox.Item>)}
         </ListBox>
       </Select.Popover>
@@ -111,7 +112,7 @@ function Presets({ style, color: committed, kind, dark, setStyle, setColor }: {
   </>
 }
 
-function Profile({ snap, change, save }: Props) {
+function Profile({ snap, names: labels, change, save }: Props) {
   const { devices, settings, remember, saveDevice } = useSavedDesigns(snap, false)
   const [s, stage] = usePendingAppearance(settings)
   const [error, fail] = useState("")
@@ -136,7 +137,11 @@ function Profile({ snap, change, save }: Props) {
   const layout = single ? s.single_tray_layout : s.device_tray_layout
   const image = single ? s.single_tray_image : s.device_tray_image
   const tray = devices.filter(d => iconsVisible(d, s) && d.pref.display_location !== "taskbar")
-  const available = devices.filter(d => !d.pref.hidden && d.pref.display_location !== "taskbar")
+  const selectable = devices.filter(d => !d.pref.hidden)
+  const available = selectable.filter(d => d.pref.display_location !== "taskbar")
+  const inactive = (d: Device) => d.pref.display_location === "taskbar" ? t("仅任务栏")
+    : !iconsVisible(d, s) ? t("图标已隐藏") : ""
+  const targetName = (d: Device) => (labels.get(d.key) ?? d.title) + (inactive(d) ? " · " + inactive(d) : "")
   const pages = single ? 1 : Math.max(1, Math.ceil(tray.length / sampleCount))
   const page = Math.min(requested, pages - 1)
   const source = tray.find(d => d.key === preview?.source)
@@ -152,7 +157,7 @@ function Profile({ snap, change, save }: Props) {
   const individual = !!editing && editing.id !== common
   const custom = individual && live && hasTrayDesign(live.pref)
   function open(id: string) {
-    const device = id === common ? example : available.find(item => deviceId(item) === id)
+    const device = id === common ? example : selectable.find(item => deviceId(item) === id)
     if (device) edit({ id, device })
   }
   async function write(id: string, design: Design) {
@@ -162,12 +167,12 @@ function Profile({ snap, change, save }: Props) {
   }
   const choices = [
     { id: common, label: t("通用样式（跟随默认的设备）") },
-    ...available.map(d => ({ id: deviceId(d), label: t("仅此设备") + " · " + d.title })),
+    ...selectable.map(d => ({ id: deviceId(d), label: t("仅此设备") + " · " + targetName(d) })),
   ]
   if (editing && !choices.some(c => c.id === editing.id)) {
     choices.push({ id: editing.id, label: t("仅此设备") + " · " + editing.device.title })
   }
-  const describe = (d?: Device) => d ? d.title + " · " + iconReading(d) : t("暂无实时读数")
+  const describe = (d?: Device) => d ? targetName(d) + " · " + iconReading(d) : t("暂无实时读数")
   const heading = t(single ? "合并图标" : "通用样式")
   useEffect(() => {
     let disposed = false
@@ -183,7 +188,7 @@ function Profile({ snap, change, save }: Props) {
       <Options label={t("托盘模式")} value={s.tray_mode ?? "single"}
         choices={[["single", "单个图标"], ["device", "每台设备一个图标"]]}
         select={tray_mode => { if (tray_mode !== s.tray_mode) change({ tray_mode }) }} />
-      {single ? <Source devices={devices} focus={s.tray_focus} set={tray_focus => change({ tray_focus })} />
+      {single ? <Source devices={devices} labels={labels} focus={s.tray_focus} set={tray_focus => change({ tray_focus })} />
         : <Switch className="w-full" aria-label={t("自动显示托盘图标")} isSelected={s.tray_auto_show ?? true}
             onChange={tray_auto_show => void choose({ tray_auto_show })}>
             <Switch.Content className="w-full justify-between gap-2">
@@ -209,7 +214,7 @@ function Profile({ snap, change, save }: Props) {
             </span> : preview?.page === page && preview.icons.map(([key, pixels]) => {
               const device = tray.find(d => d.key === key)
               return device && <Button size="sm" variant="ghost" isIconOnly key={key}
-                aria-label={t("设计托盘图标") + " · " + device.title}
+                aria-label={t("设计托盘图标") + " · " + targetName(device)}
                 data-device-icon={key} onPress={() => open(deviceId(device))}>
                 <span title={describe(device)}><Meter pixels={pixels} size={large ? 32 : 16} /></span>
               </Button>
@@ -234,17 +239,17 @@ function Profile({ snap, change, save }: Props) {
         : t("点图标单独设计。修改通用样式会保留独立设计。")}</p>
       <div className="tray-actions">
         {!single && <Dropdown>
-          <Button className="tray-design" isDisabled={!available.length}>
+          <Button className="tray-design" isDisabled={!selectable.length}>
             {t("选择设备设计")}<ChevronDown size={15} />
           </Button>
           <Dropdown.Popover className="tray-device-menu">
             <Dropdown.Menu aria-label={t("选择设备设计")} onAction={id => open(String(id))}>
-              {available.map(d => {
+              {selectable.map(d => {
                 const Icon = deviceIcon(d)
-                return <Dropdown.Item key={d.key} id={deviceId(d)} textValue={d.title}>
+                return <Dropdown.Item key={d.key} id={deviceId(d)} textValue={targetName(d)}>
                   <Icon size={16} className="shrink-0" aria-hidden />
-                  <Label className="min-w-0 truncate">{d.title}</Label>
-                  <span className="text-xs text-muted shrink-0">{t(hasTrayDesign(d.pref) ? "独立设计" : "跟随通用")}</span>
+                  <Label className="min-w-0 truncate" title={targetName(d)}>{labels.get(d.key)}</Label>
+                  <span className="text-xs text-muted shrink-0">{inactive(d) || t(hasTrayDesign(d.pref) ? "独立设计" : "跟随通用")}</span>
                 </Dropdown.Item>
               })}
             </Dropdown.Menu>
@@ -283,7 +288,8 @@ function Profile({ snap, change, save }: Props) {
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
     </div>
     {editing && live && <IconStudio key={editing.id} d={custom ? live : shared(live)}
-      sources={individual ? available.filter(d => d.key !== live.key).map(d => hasTrayDesign(d.pref) ? d : shared(d)) : undefined}
+      sources={individual ? selectable.filter(d => d.key !== live.key).map(d => hasTrayDesign(d.pref) ? d : shared(d)) : undefined}
+      names={labels}
       targets={single ? undefined : { value: editing.id, choices, select: open,
         follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}
       channelTitle={individual ? t("系统托盘图标") : heading} settings={s} dock={false} deferred={false}
