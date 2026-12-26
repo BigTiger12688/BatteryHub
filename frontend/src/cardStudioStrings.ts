@@ -119,4 +119,13 @@ export const cardStudioStrings: Record<string, string> = {
   "仅有 1 次记录": "Only one reading",
   "无线耳机": "Wireless headphones",
   "添加{item}": "Add {item}",
+  "电池部件": "Battery component",
+  "全部部件": "All components",
+  "名称和读数": "Name and reading",
+  "仅名称": "Name only",
+  "仅读数": "Reading only",
+  "仅状态": "Status only",
+  "按部件拆分": "Split by component",
+  "图层数量已达上限，请先删除一些图层。": "Remove layers to make room for these components.",
+  "当前设备未上报这个部件。可切换部件或等待它重新连接。": "This device did not report that component. Choose another or wait for it to reconnect.",
 }

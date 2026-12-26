@@ -269,6 +269,20 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     const outside = (e: Event) => {
       if (!box.contains(e.target as Node)) close()
     }
+    // WebView2 can deliver a scroll queued by focus/scrollIntoView *after*
+    // the menu is open. Dismiss only if the owner has actually scrolled
+    // since opening, not when receiving a delayed notification or scrolling
+    // another panel (including the menu itself).
+    const offsets = new Map<Element, [number,number]>()
+    for (let el: Element | null = owner; el; el = el.parentElement) {
+      offsets.set(el,[el.scrollLeft,el.scrollTop])
+    }
+    const scroll = (e:Event) => {
+      const scroller = e.target === document ? document.scrollingElement : e.target
+      if (!(scroller instanceof Element)) return
+      const start = offsets.get(scroller)
+      if (start && (start[0] !== scroller.scrollLeft || start[1] !== scroller.scrollTop)) close()
+    }
     // WebView2 can stay blurred after an accessibility focus handoff.
     // Only check native activation while this menu is open and blurred.
     let blurTimer: number | undefined
@@ -311,7 +325,7 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
       } else if (!box.contains(document.activeElement) && !["Shift", "Control", "Alt"].includes(e.key)) close()
     }
     document.addEventListener("pointerdown", outside, true)
-    document.addEventListener("scroll", outside, true)
+    document.addEventListener("scroll", scroll, true)
     document.addEventListener("keydown", key, true)
     document.addEventListener("visibilitychange", visibility)
     window.addEventListener("blur", blur)
@@ -321,7 +335,7 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
       anchor?.classList.remove("bh-context-target")
       box.hidePopover?.()
       document.removeEventListener("pointerdown", outside, true)
-      document.removeEventListener("scroll", outside, true)
+      document.removeEventListener("scroll", scroll, true)
       document.removeEventListener("keydown", key, true)
       refocus()
       document.removeEventListener("visibilitychange", visibility)

@@ -52,7 +52,8 @@
 | 🧩 **[Custom devices](docs/custom-devices.en.md) and [profile sharing](https://github.com/BigTiger12688/BatteryHub/discussions/categories/show-and-tell)** | Import a profile for your receiver, test it on your hardware or create one with your local AI client. Share the working file with other owners. |
 | 🔋 **Tray and taskbar icons** | Design separate icons for each device and drag them individually to any display's taskbar or desktop. |
 | 🎨 **Card designer and 50 themes** | Design separate dashboard and tray cards for all devices or just one. USB capture keeps its black and green palette. |
-| 🎮 **Game mode** | Turn it on manually or when an app goes full screen. Monitoring continues while ordinary alerts and automatic update checks are paused. |
+| 🎮 **Game mode** | Keep monitoring with pop-ups paused. See a low-battery strip, check levels on demand or opt into a quiet sound. |
+| 🔊 **Alert sounds** | Choose built-in or imported sounds for each device and mode, or mute individual devices. |
 | 🎧 **Individual batteries** | Track earbuds and their case, a keyboard and mouse on one receiver, or multiple wireless transmitters. Name and arrange up to eight parts in a custom profile. |
 | 🔍 **[Learning and calibration](#-battery-analysis-adaptive-learning-and-smart-calibration)** | Compare raw, calibrated and displayed levels. Check the sample log to see what changed and why. |
 | 📈 **[History and runtime](#-alerts-and-battery-life)** | Compare discharge curves over up to 30 days. Once the estimate has enough evidence, check time remaining on the Dashboard and in the tray panel. |
@@ -198,13 +199,19 @@ In **Device settings**, click **Configure device** and select **Tray only**, **T
 ### Customize one device card
 
 1. Right-click a Dashboard card and choose **Design this card**. You can also open **Settings → Card designer**, choose **Dashboard**, **Tray popup** or **Hover details**, then **Specific device**. In **All devices**, the selected device supplies sample readings for your shared design.
-2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag corners to resize a layer or use **Card → Custom outline** to reshape the card. **Copy from device** reuses another device’s design for the same view with readings from your selected device.
+2. Drag a segmented battery ring onto a mouse card or a history chart onto a headset card. Clicking an element looks for free space. Drag corners to resize a layer or use **Card → Custom outline** to reshape the card. On a **Cells** layer, choose **Split by component** to position each earbud, the case or each microphone independently.
 3. In **Hover details**, move or delete the title, buttons, connection type, battery information, low alert and update time. Choose **Card only** to remove the title and all controls. Drag the bottom right handle or enter a width and height to resize the whole popup. Enable hover and unpin the panel to see it on the device's own icon.
 4. Switching devices, tabs or pages retains drafts and undo history for the current session. Choose **Apply designs** or press Ctrl + S to save all edits. To remove one override, select its device and view, choose **Use shared**, then apply.
 
-**Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites.
+### Reusing designs, alert sounds and game mode
 
-**Settings → Game mode** is off by default. Automatic mode also detects full-screen video. You can allow emergency alerts and temporarily hide the pinned panel and taskbar devices. On exit, the panels return and only the most urgent pending alert that still applies is delivered.
+**Copy from…** can start from a built-in or shared design, another device or a single condition. New battery ranges and states start with the default design. Try adding a 0–15% range for the keyboard and changing the reading’s color. To reuse the whole set, choose **Include all conditions** on the destination’s default design. Cards can be copied between Dashboard, Tray popup and Hover details. Icons can be copied between the tray and taskbar. The destination keeps its readings, display and alert settings.
+
+**Settings → Themes** remembers one light and one dark palette. Each mode offers 25 palettes. The collection includes [28 Ferloom palettes](https://ferloom.lol/batteryhub/), 12 additional palettes and 10 pixel art themes with individual sprites. Use **Interface motion** to follow Windows, reduce motion or disable it. USB capture stays black and green.
+
+**Settings → Alert sounds** provides separate default sounds and volume controls for normal and game modes. Each device can be muted, use one of six built-in sounds or use **Import and use** to assign a file. BatteryHub keeps a complete copy in `%LOCALAPPDATA%\BatteryHub-Rust\sounds` so you can move the original file.
+
+**Settings → Game mode** is off by default. Automatic mode also detects full-screen videos. BatteryHub stops all pop-ups, hover details and automatic update checks during a game. A small strip at the screen edge signals low batteries. You can enable in-game sounds or a click-through overlay, choose a shortcut and monitor, reduce polling and check battery changes for the session. The desktop layout returns afterwards and at most one pending alert is shown, the most urgent one that still applies.
 
 ## 🚀 Getting started
 

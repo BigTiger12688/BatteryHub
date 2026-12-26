@@ -263,6 +263,12 @@
 .studio-inspector .studio-line {
   justify-content: space-between;
 }
+.studio-cell-tools { display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr) }
+.studio-cell-tools .select { min-width:0; width:100% }
+.studio-cell-tools :is(.label,.select__value,.button) { font-size:13px }
+.studio-cell-tools .select__value { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.studio-cell-tools .button { min-height:32px; height:auto; white-space:normal; padding-block:6px }
+.studio-cell-tools p { margin:0; color:var(--muted); font-size:12px; line-height:1.55 }
 .studio-inspector .rule-icons { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px }
 .studio-inspector .rule-icons .button { height: 32px; padding: 0 }
 .studio-layer-choice > .button { padding-inline: 6px }

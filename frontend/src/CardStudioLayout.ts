@@ -22,6 +22,10 @@ export type Target = "overview" | "tray" | "hover"
 export const detailKinds: readonly Kind[] = ["connection", "batteryInfo", "lowAlert", "updated"]
 export type Layer = {
   kind: Kind
+  // Match the component's stable name, never its array position. A missing
+  // left earbud must not turn a left-only layer into a right-ear reading.
+  cell?: string
+  cellView?: "name" | "value" | "state"
   icon?: string
   pixel?: boolean
   stroke?: number
@@ -101,6 +105,30 @@ export function fit(item: Layer, target: Target, height: number, canvasWidth = w
     x: clamp(item.x, 0, canvasWidth - w),
     y: clamp(item.y, 0, height - h),
   }
+}
+
+export function cellKey(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 96 &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+}
+
+// Keep every new component inside the original layer's rectangle. Choose
+// rows when the author has already made a tall, narrow component list.
+export function splitCells(item: Layer, names: string[]): Layer[] | undefined {
+  if (item.kind !== "cells" || item.cell || names.length < 2 ||
+      names.some(name => !cellKey(name)) || new Set(names).size !== names.length) return
+  const gap = 4, count = names.length
+  const vertical = item.h >= count * (item.size * 1.2 + gap) && item.w < item.h * 2
+  const length = vertical ? item.h : item.w
+  const usable = length - gap * (count - 1)
+  if (usable < count * (vertical ? 4 : 8)) return
+  return names.map((cell,i) => {
+    const start = Math.round(i * usable / count)
+    const size = Math.round((i+1) * usable / count) - start
+    const offset = start + gap*i
+    const axis = vertical ? { y:item.y+offset,h:size } : { x:item.x+offset,w:size }
+    return { ...item,cell,...axis }
+  })
 }
 
 // Match the CSS polygon's nonzero winding rule. Even when all four corners
@@ -197,6 +225,47 @@ export function template(target: Target): Design {
 }
 
 type HoverSettings = { hover_percent: boolean; record: boolean; hover_runtime: boolean }
+
+// The built-in card adapts its optional fields to the device. Turn its visible
+// parts into real layers rather than an image, so even a small edit is possible.
+export function builtInCard(target: Target, settings: HoverSettings & { card_runtime: boolean },
+  device?: Pick<Device,"batteries"|"health"|"millivolts">, pixel = false): Design {
+  const artwork = pixel ? {pixel:true} : {}
+  if (target === "hover") {
+    const popup = editablePopup(hoverTemplate(undefined, settings))
+    return { ...popup, items:popup.items.map(l => l.kind === "icon" ? {...l,...artwork} : l) }
+  }
+  const cells = !!device?.batteries?.length
+  const base = template(target)
+  if (target === "tray") {
+    const runtime = settings.record && settings.hover_runtime
+    return { ...base, items:[
+      layer("shape",10,16,{w:36,h:36,opacity:9,size:9}),
+      layer("icon",17,23,{...artwork,w:22,h:22}),
+      layer("name",56,cells && runtime ? 4 : 10,{w:194,h:22,size:14}),
+      layer(cells ? "cells" : "status",56,cells && runtime ? 26 : 36,
+        { w:runtime && !cells ? 98 : 194,h:18,size:12 }),
+      ...(runtime ? [cells ? layer("runtime",56,45,{w:194,h:18,size:11})
+        : layer("runtime",157,36,{ w:95,h:20,size:11,align:"right" })] : []),
+      ...base.items.filter(l => l.kind === "ring" || (l.kind === "reading" && settings.hover_percent !== false)),
+    ]}
+  }
+  const runtime = settings.record && settings.card_runtime
+  const extra = cells ? "cells" : device?.health != null ? "health" : (device?.millivolts ?? 0)>0 ? "voltage" : "cells"
+  return { ...base, height:160, items:[
+    layer("shape",22,20,{w:48,h:48,opacity:9,size:12}),
+    layer("icon",pixel ? 30 : 33,pixel ? 28 : 31,{...artwork,w:pixel ? 32 : 26,h:pixel ? 32 : 26}),
+    layer("name",84,20,{w:250,size:16}),
+    layer("connection",84,48,{w:90,size:12}),
+    layer("status",180,48,{w:158,size:12}),
+    layer("reading",22,89,{w:100,h:34,size:28,bold:false}),
+    ...(runtime ? [layer("runtime",128,extra === "cells" ? 77 : 96,
+      {w:extra === "cells" ? 210 : 98,h:22,size:11,align:extra === "cells" ? "right" : "left"})] : []),
+    extra === "cells" ? layer("cells",128,runtime ? 101 : 96,{w:210,size:12,align:"right"})
+      : layer(extra,runtime ? 230 : 146,96,{w:runtime ? 108 : 192,size:12,align:"right"}),
+    layer("bar",22,134,{w:316,h:6,size:3}),
+  ]}
+}
 
 export function hoverField(kind: Kind) {
   return layer(kind, 0, 0, { w: 294, h: 24, size: 12, align: "right" })
@@ -315,6 +384,9 @@ function parseDesign(input: unknown, target: Target, allowRules = true): Design 
     const font = fontName(value.font)
     items.push(fit({
       ...item, w: number(value.w, item.w), h: number(value.h, item.h),
+      ...(item.kind === "cells" && cellKey(value.cell) && { cell:value.cell }),
+      ...(item.kind === "cells" && (value.cellView === "name" || value.cellView === "value" ||
+        value.cellView === "state") && { cellView:value.cellView }),
       ...(icon && { icon }),
       ...(item.kind === "icon" && value.stroke != null && { stroke: clamp(number(value.stroke, 1.75)*4, 3, 16) / 4 }),
       ...(item.kind === "icon" && value.pixel === true && { pixel: true }),

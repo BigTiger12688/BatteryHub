@@ -80,7 +80,15 @@ Check the device’s placement and **Sleep and offline** rules under **Settings 
 
 ### Why did I miss a low-battery notification?
 
-Confirm the reading is current. Check **Settings → Low battery alert**, the device’s mute state and thresholds, and Windows notifications and Do not disturb. Game mode postpones regular alerts. On exit, only the most urgent alert that still applies is delivered. BatteryHub avoids repeating the same alert on each poll.
+Confirm the reading is current. Check **Settings → Low battery alert**, the device’s mute state and thresholds, and Windows notifications and Do not disturb. Even an almost-empty battery cannot trigger a pop-up in game mode. Check the low-battery strip or enable game sounds under **Settings → Alert sounds**. On exit, only the most urgent pending alert that still applies is delivered. BatteryHub avoids repeating the same alert on each poll.
+
+### Why can I hear a sound when testing but not when the battery is low?
+
+Listening tests the sound and volume. Check the switch and volume for the current mode, the device’s sound in that column and the low-battery notification switch. Game mode plays only new low-battery alerts. Leaving a game does not replay the sound.
+
+### Can I move the original file after importing a sound?
+
+Yes. During normal use BatteryHub saves a complete copy in its app data folder. Find its location under **Settings → Alert sounds → Sound library**. To repair a damaged copy, import a file with the same contents again. Change every mode or device that uses a sound before removing it from the library.
 
 ### How should I choose the three warning levels?
 

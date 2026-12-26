@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react"
-import { Button, Dropdown, Input, Label, Popover } from "@heroui/react"
+import { useLayoutEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from "react"
+import { Button, Dropdown, Input, Label, Popover, Tooltip } from "@heroui/react"
 import {
   BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, ChevronDown, Pencil, Plus, Trash2,
   Unplug, Zap, Moon, CircleHelp, Percent, Radio, type LucideIcon,
@@ -27,6 +27,8 @@ type Props = {
   add: (condition: Condition) => void
   edit: (condition: Band) => void
   remove: () => void
+  copy: ReactNode
+  onKeyDown?: KeyboardEventHandler<HTMLElement>
   disabled?: boolean
 }
 
@@ -51,10 +53,13 @@ function RangeEditor({ rules, value, index, save, disabled }: {
     }
     setOpen(v)
   }}>
-    <Button size="sm" variant={index < 0 ? "secondary" : "ghost"} aria-label={title}
-      isIconOnly={index >= 0} isDisabled={!value || disabled}>
-      {index < 0 ? <><Plus size={14} /><span>{t("电量区间")}</span><Percent size={13} className="rule-mini" /></> : <Pencil size={14} />}
-    </Button>
+    <Tooltip delay={320}>
+      <Button size="sm" variant={index < 0 ? "secondary" : "ghost"} aria-label={title}
+        isIconOnly={index >= 0} isDisabled={!value || disabled}>
+        {index < 0 ? <><Plus size={14} /><span>{t("电量区间")}</span><Percent size={13} className="rule-mini" /></> : <Pencil size={14} />}
+      </Button>
+      <Tooltip.Content>{title}</Tooltip.Content>
+    </Tooltip>
     <Popover.Content placement="bottom" className="rule-popover">
       <Popover.Dialog className="rule-dialog">
         <Popover.Heading>{title}</Popover.Heading>
@@ -68,7 +73,7 @@ function RangeEditor({ rules, value, index, save, disabled }: {
                 onFocus={e => e.target.select()} onChange={e => set(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))} />%</span>
             </label>)}
         </div>
-        {valid ? <p>{index < 0 ? t("包含两端数值。复制当前设计后，可单独调整这段电量的所有图层。")
+        {valid ? <p>{index < 0 ? t("包含两端数值。先复制默认设计，再单独调整图层，也可以从其他设计复制。")
           : t("包含两端数值。修改区间会保留这份设计。")}</p> :
           <p role="alert">{!min || !max || range.max > 100 || range.min > range.max ?
             t("请输入 0 到 100，最低值不能超过最高值。") : t("与已有电量区间重叠，请调整范围。")}</p>}
@@ -81,7 +86,7 @@ function RangeEditor({ rules, value, index, save, disabled }: {
   </Popover>
 }
 
-export function BatteryRuleEditor({ rules = [], selected, change, add, remove, edit, disabled }: Props) {
+export function BatteryRuleEditor({ rules = [], selected, change, add, remove, edit, copy, disabled, onKeyDown }: Props) {
   const condition = rules[selected]?.condition
   const choices = batteryStates.filter(kind => accepts(rules, { kind }))
   const strip = useRef<HTMLDivElement>(null)
@@ -95,7 +100,7 @@ export function BatteryRuleEditor({ rules = [], selected, change, add, remove, e
   const sorted = rules.map(({ condition }, id) => ({ condition, id }))
     .sort((a, b) => (a.condition.kind === "range" ? a.condition.min : 101) -
       (b.condition.kind === "range" ? b.condition.min : 101))
-  return <section className="battery-rules" aria-label={t("按电量切换设计")} inert={disabled}>
+  return <section className="battery-rules" aria-label={t("按电量切换设计")} inert={disabled} onKeyDown={onKeyDown}>
     <div className="rule-row">
       <div className="rule-chips" ref={strip} role="group" data-many={rules.length > 1} aria-label={t("按电量切换设计")}>
         {[{ condition: undefined, id: -1 }, ...sorted].map(({ condition, id }) => {
@@ -116,11 +121,15 @@ export function BatteryRuleEditor({ rules = [], selected, change, add, remove, e
       {condition && <Button size="sm" isIconOnly variant="ghost" className="text-danger"
         aria-label={t("删除条件设计")} onPress={remove}><Trash2 size={14} /></Button>}
       <div className="rule-buttons">
+        {copy}
         <RangeEditor rules={rules} value={nextBand(rules)} index={-1} save={add} />
         <Dropdown>
-          <Button size="sm" variant="secondary" aria-label={t("添加设备状态")} isDisabled={!choices.length}>
-            <Plus size={14} /><span>{t("设备状态")}</span><Radio size={14} className="rule-mini" />
-          </Button>
+          <Tooltip delay={320}>
+            <Button size="sm" variant="secondary" aria-label={t("添加设备状态")} isDisabled={!choices.length}>
+              <Plus size={14} /><span>{t("设备状态")}</span><Radio size={14} className="rule-mini" />
+            </Button>
+            <Tooltip.Content>{t("添加设备状态")}</Tooltip.Content>
+          </Tooltip>
           <Dropdown.Popover><Dropdown.Menu aria-label={t("添加设备状态")} onAction={id => add({ kind: id as State })}>
             {choices.map(kind => {
               const [Icon, name] = states[kind]

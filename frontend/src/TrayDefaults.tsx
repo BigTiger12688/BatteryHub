@@ -306,7 +306,7 @@ function Profile({ snap, names: labels, change, save }: Props) {
         setColor={ink => void choose(single ? { tray_color: ink } : { device_tray_color: ink })} />}
     </div>
     {editing && live && <IconStudio key={editing.id} d={custom ? live : shared(live)}
-      sources={individual ? selectable.filter(d => d.key !== live.key).map(d => hasTrayDesign(d.pref) ? d : shared(d)) : undefined}
+      sources={selectable} scope={single ? "single" : individual ? "device" : "shared"}
       names={labels}
       targets={single ? undefined : { value: editing.id, choices, select: open,
         follow: custom ? () => write(editing.id, { layout: null, image: null }) : undefined }}

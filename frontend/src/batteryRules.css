@@ -25,7 +25,7 @@
 .rule-limits .input { min-width: 0; width: 100%; height: 34px; font-variant-numeric: tabular-nums }
 .rule-dialog p[role=alert] { color: var(--danger) }
 .rule-dialog footer { justify-content: flex-end }
-@container (max-width: 520px) {
+@container (max-width: 600px) {
   .rule-row { flex-wrap: wrap }
   .rule-chips { flex: 1 1 120px }
   .rule-buttons { flex-basis: 100%; margin: 0 }
@@ -44,8 +44,16 @@
   .icon-studio .rule-buttons .button { max-width: 26cqw; text-overflow: ellipsis; overflow: hidden }
   .icon-studio .rule-buttons svg { flex-shrink: 0 }
 }
-@container iconstudio (max-height: 630px) and (max-width: 420px) {
+@container iconstudio (max-height: 630px) and (max-width: 540px) {
   .icon-studio .rule-buttons .button { gap: 0; width: 40px; min-width: 40px }
-  .icon-studio .rule-buttons .button > span { display: none }
+  .icon-studio .rule-buttons .button:not(.copy-trigger) > span { display: none }
+  .icon-studio .rule-buttons .copy-trigger { width:auto; min-width:30px; gap:3px; max-width:80px }
   .icon-studio .rule-buttons .rule-mini { display: inline-block }
+}
+@container iconstudio (max-height: 630px) and (max-width: 380px) {
+  .icon-studio .rule-buttons .copy-trigger > span { display:none }
+  .icon-studio .rule-buttons .button { width:32px; min-width:32px }
+}
+@container (max-width: 360px) {
+  .rule-buttons .button { padding-inline:6px }
 }

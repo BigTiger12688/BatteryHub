@@ -201,6 +201,31 @@ function installMock() {
 }
 
 const browser = await chromium.launch()
+async function copyDesign(page, title, options={}) {
+  const modal = page.locator(".design-copy")
+  await modal.waitFor()
+  if (options.area) await modal.getByRole("button",{name:options.area,exact:true}).click()
+  if (options.search) await modal.getByRole("searchbox").fill(options.search)
+  const source = modal.locator(".copy-row").filter({has:page.getByText(title,{exact:true})})
+  if (options.dirty) assert.match(await source.innerText(),/草稿/)
+  await source.click()
+  if (options.variant) {
+    await modal.locator(".select__trigger").click()
+    await page.getByRole("option",{name:options.variant,exact:true}).click()
+  }
+  if (options.all) {
+    await modal.locator(".copy-switch .switch__control").click()
+    if (options.preview) {
+      await modal.locator(".select__trigger").click()
+      await page.getByRole("option",{name:options.preview,exact:true}).click()
+      assert.equal(await modal.locator(".select__trigger").innerText(),options.preview)
+      await modal.getByRole("button",{name:"复制整套设计",exact:true}).waitFor()
+    }
+  }
+  if (options.cancel) await page.keyboard.press("Escape")
+  else await modal.getByRole("button",{name:options.all?"复制整套设计":"复制到当前画布",exact:true}).click()
+  await modal.waitFor({state:"detached"})
+}
 // Use a fresh document for each entry. Once Profiles had loaded, reopening
 // either editor used to hide the first-open regression.
 async function checkStudioHelp(page) {
@@ -218,6 +243,14 @@ async function checkStudioHelp(page) {
     await input.fill(query.replaceAll(" ","  "))
     await article.getByRole("heading",{name:heading,exact:true}).waitFor()
     assert((await article.innerText()).includes(query))
+    assert((await article.innerText()).includes(locale==="en"?"Copy from…":locale==="zh-TW"?"從…複製":"从…复制"))
+    const title = locale==="en"?"Alert sounds and game mode":locale==="zh-TW"?"提示聲音與遊戲模式":"提示声音和游戏模式"
+    await input.fill(locale==="en"?"Import and use":locale==="zh-TW"?"匯入並使用":"导入并使用")
+    await article.getByRole("heading",{name:title,exact:true}).waitFor()
+    const sounds=await article.innerText()
+    assert(sounds.includes("%LOCALAPPDATA%\\BatteryHub-Rust\\sounds"))
+    assert(sounds.includes("Ctrl + Alt + B"))
+    await input.fill("")
   }
   await page.locator(".help-tree button").filter({hasText:"Frequently asked questions"}).click()
   await article.getByRole("heading",{name:"Frequently asked questions",exact:true}).waitFor()
@@ -252,10 +285,10 @@ async function checkEditorEntry(page, target) {
   await visiblePage()
 }
 
-async function importIcons(page, device, tray, dock, pref) {
+function imageFixture(page) {
   // In-memory fixtures only. No file path or original encoded image should
   // reach the preferences sent to the native shell.
-  const fixture = async (type, fill) => {
+  return async (type, fill) => {
     const data = await page.evaluate(({type, fill}) => {
       const canvas=document.createElement("canvas")
       canvas.width=120
@@ -269,6 +302,10 @@ async function importIcons(page, device, tray, dock, pref) {
     }, {type,fill})
     return {name:"fixture."+type,mimeType:"image/"+type,buffer:Buffer.from(data,"base64")}
   }
+}
+
+async function importIcons(page, device, tray, dock, pref) {
+  const fixture = imageFixture(page)
   const button=(area,name)=>area.getByRole("button",{name,exact:true})
   const choose = async (area, file) => {
     const chooser = page.waitForEvent("filechooser")
@@ -603,8 +640,8 @@ async function checkTrayModes(page) {
   await page.getByRole("menuitem",{name:/^Test 17 跟随通用/}).click()
   await target.filter({hasText:"Test 17"}).waitFor()
   assert.deepEqual(await layers(),["icon","bar"])
-  await press("从设备复制",icon)
-  await page.getByRole("menuitem",{name:/^Test 16 图层/}).click()
+  await press("从…复制",icon)
+  await copyDesign(page,"Test 16")
   assert.deepEqual(await layers(),["icon","bar","ring"])
   await press("撤销",icon)
   assert.deepEqual(await layers(),["icon","bar"])
@@ -691,8 +728,8 @@ async function checkTaskbarDesigner(page) {
   await btn("保存并切换",page.getByRole("alertdialog")).click()
   await target.filter({hasText:"Test 17"}).waitFor()
   assert.deepEqual(await marks(),["icon","reading"])
-  await btn("从设备复制").click()
-  await page.getByRole("menuitem",{name:/^Test 16 图层/}).click()
+  await btn("从…复制").click()
+  await copyDesign(page,"Test 16",{search:"Test 16"})
   assert.deepEqual(await marks(),["text"])
   assert.deepEqual(await pref("k17"),b)
   await btn("撤销").click()
@@ -770,9 +807,8 @@ async function checkSameNames(page) {
   await devices.fill("")
   await tab("任务栏与屏幕")
   await btn("设计任务栏图标 · #1 · USB · Twins").click()
-  await btn("从设备复制").click()
-  await page.getByRole("menuitem",{name:/^#2 · BLE · Twins/}).waitFor()
-  await page.keyboard.press("Escape")
+  await btn("从…复制").click()
+  await copyDesign(page,"#2 · BLE · Twins",{search:"BLE Twins",cancel:true})
   await btn("取消设计").click()
   await studio.waitFor({state:"detached"})
   await page.evaluate(()=>{
@@ -1317,31 +1353,40 @@ async function checkDirectCards(page) {
   }
   await btn("撤销").click()
   await studio.locator("[data-add=history]").click()
+  // With no cell readings, the built-in layout has room for the first
+  // chart. A second chart should still offer the undoable height increase.
+  const firstChart=await art.locator("[data-layer-kind=history]").boundingBox()
+  const initialBar=await art.locator("[data-layer-kind=bar]").boundingBox()
+  assert(firstChart.y+firstChart.height<=initialBar.y+0.1)
+  await studio.locator("[data-add=history]").click()
   const h=async()=>(await art.boundingBox()).height
   const originalHeight=await h()
-  await btn("移至底部并增高 +61").click()
+  await studio.getByRole("button",{name:/^移至底部并增高 \+\d+$/}).click()
   assert(await h()>originalHeight)
-  const chart=await art.locator("[data-layer-kind=history]").boundingBox()
+  const chart=await art.locator("[data-layer-kind=history]").last().boundingBox()
   const bar=await art.locator("[data-layer-kind=bar]").boundingBox()
   assert(chart.y>bar.y+bar.height)
   await btn("撤销").click()
   assert.equal(await h(),originalHeight)
+  await btn("撤销").click()
   await btn("撤销").click()
   await add.click()
   await content.fill("From 1")
   await overview()
   await enter(2,true)
   await btn("托盘弹窗").click()
-  assert.equal(await btn("从设备复制").count(),0,"never mix surfaces")
+  await btn("从…复制").click()
+  const inherited = page.locator(".copy-row[data-source=device]").filter({has:page.getByText("Test 1",{exact:true})})
+  assert.match(await inherited.innerText(),/跟随默认/,"inherited tray cards are valid sources")
+  assert.doesNotMatch(await inherited.innerText(),/草稿/,"start on the active surface")
+  await copyDesign(page,"Test 1",{area:"设备总览",dirty:true,cancel:true})
   await btn("设备总览").click()
   for (const width of [480,875,1120]) {
     await page.setViewportSize({width,height:width===480?395:758})
     assert(await page.locator(".studio-scope").evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   }
-  await btn("从设备复制").click()
-  const source=page.getByRole("menuitem",{name:/Test 1/})
-  assert.match(await source.innerText(),/草稿/)
-  await source.click()
+  await btn("从…复制").click()
+  await copyDesign(page,"Test 1",{dirty:true})
   await art.getByText("From 1").waitFor()
   await btn("撤销").click()
   assert.equal(await art.getByText("From 1").count(),0)
@@ -1361,8 +1406,8 @@ async function checkDirectCards(page) {
   assert.equal(await tile(2).locator("[data-kind=cells]").isVisible(),false)
   // The menu must work on both built-in and completely redesigned cards.
   await enter(1)
-  await btn("从设备复制").click()
-  await page.getByRole("menuitem",{name:/Test 2/}).click()
+  await btn("从…复制").click()
+  await copyDesign(page,"Test 2")
   await art.getByText("To 2").waitFor()
   await art.locator("[data-layer-kind=text]").click()
   await content.fill("—")
@@ -1370,6 +1415,78 @@ async function checkDirectCards(page) {
   assert.deepEqual(next.byDevice.k2,layouts.byDevice.k2)
   await overview()
   await tile(1).locator("[data-kind=text]").getByText("—",{exact:true}).waitFor()
+}
+
+async function checkCellLayers(page) {
+  const studio=page.locator(".card-studio")
+  const art=studio.locator(".studio-art")
+  const lines=art.locator(".studio-cell-text")
+  const btn=name=>studio.getByRole("button",{name,exact:true})
+  const parts=["Left","Right","Case"].map((name,i)=>({
+    name,percent:[100,76,85][i],charging:i===1,full:i===0,online:true,muted:false,
+  }))
+  const set=cells=>page.evaluate(batteries=>window.setDeviceState(6,{kind:"headset",batteries}),cells)
+  await set(parts)
+  const tile=page.locator('[data-device-key=k6]').first()
+  const menu=page.getByRole("menuitem",{name:"设计这张卡片"})
+  await tile.click({button:"right"})
+  await menu.waitFor()
+  // A queued scrollIntoView event with no movement should not close it.
+  await page.locator("main").evaluate(el=>el.dispatchEvent(new Event("scroll")))
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve())))
+  assert(await menu.isVisible())
+  await page.locator("main").evaluate(el=>el.scrollTop+=el.scrollTop>25?-20:20)
+  await menu.waitFor({state:"detached"})
+  await tile.click({button:"right"})
+  await menu.click()
+  await studio.locator(".studio-owner button").getByText("Test 6",{exact:true}).waitFor()
+  const fits=async () => {
+    await page.waitForFunction(()=>document.querySelector(".studio-art .studio-cell-text")?.textContent)
+    assert(await lines.evaluateAll(list=>list.every(el=>el.offsetWidth<=el.parentElement.clientWidth)))
+    const text=(await lines.allTextContents()).join(" ")
+    for (const word of ["左耳","右耳","充电盒","100%","76%","85%"]) assert(text.includes(word),text)
+  }
+  await fits()
+  await art.locator('[data-layer-kind=cells]').click()
+  await btn("按部件拆分").click()
+  await fits()
+  assert.equal(await lines.count(),3)
+  await btn("撤销").click()
+  assert.equal(await lines.count(),1)
+  await btn("重做").click()
+  await fits()
+  await set([{...parts[2],percent:84},parts[1],parts[0]])
+  await lines.last().filter({hasText:"84%"}).waitFor()
+  assert.match(await lines.first().innerText(),/左耳 100%/)
+  await set(parts.slice(1))
+  await art.getByText("左耳 —",{exact:true}).waitFor()
+  assert.deepEqual(await lines.allTextContents(),["左耳 —","右耳 76%","充电盒 85%"])
+  await art.locator('[data-layer-kind=cells]').first().click()
+  await studio.locator(".studio-cell-tools .select__trigger").last().click()
+  await page.getByRole("option",{name:"仅读数",exact:true}).click()
+  assert.equal(await lines.first().innerText(),"—")
+  await set([...parts].reverse())
+  await lines.first().filter({hasText:/^100%$/}).waitFor()
+  assert.equal(await lines.first().innerText(),"100%")
+  await btn("托盘弹窗").click()
+  await fits()
+  await btn("悬停详情").click()
+  await fits()
+  await btn("应用设计").click()
+  // Saving while browsing the unedited hover template must only persist
+  // the device's edited overview, never turn this template into an override.
+  await btn("使用模板").waitFor()
+  await btn("设备总览").click()
+  await btn("已应用").waitFor()
+  const pair=await page.evaluate(()=>JSON.parse(window.preferences.card_layouts).byDevice.k6)
+  assert.deepEqual(Object.keys(pair),["overview"])
+  const saved=pair.overview.items
+  const split=saved.filter(l=>l.kind==="cells")
+  assert.deepEqual(split.map(l=>l.cell),["Left","Right","Case"])
+  assert.equal(split[0].cellView,"value")
+  await page.evaluate(()=>window.fire("route","overview"))
+  await page.locator('[data-device-key=k6] .studio-cell-text').first().waitFor()
+  assert.equal(await page.locator('[data-device-key=k6] .studio-cell-text').first().innerText(),"100%")
 }
 
 async function checkCardDrafts(page) {
@@ -1620,6 +1737,9 @@ async function conditionalDesigns(page, tab) {
   }
   const clear = await page.evaluate(() => window.preferences.card_layouts)
   await tab("卡片设计")
+  const kinds = () => card.locator(".studio-hit").evaluateAll(els=>els.map(el=>el.dataset.layerKind))
+  const initial = await kinds()
+  assert(initial.includes("icon") && initial.includes("shape"),"stock layers are immediately editable")
   await addBand(card)
   await card.locator('.studio-art [data-layer-kind=icon]').click()
   await click(card, "像素")
@@ -1637,6 +1757,15 @@ async function conditionalDesigns(page, tab) {
   await click(box, "取消")
   await click(card, "添加设备状态")
   await page.getByRole("menuitem", { name: "充电中", exact: true }).click()
+  assert.deepEqual(await kinds(),initial,"start every new condition from the default")
+  await click(card,"从…复制")
+  await copyDesign(page,"0–10%")
+  await card.locator(".studio-art").getByText("only 0 to 10").waitFor()
+  await click(card,"从…复制")
+  await copyDesign(page,"默认设计")
+  assert.deepEqual(await kinds(),initial)
+  await click(card,"撤销")
+  await card.locator(".studio-art").getByText("only 0 to 10").waitFor()
   await fill(card, "only charging")
   await click(card, "应用设计")
   await card.getByRole("button", {name:"已应用", exact:true}).waitFor()
@@ -1666,6 +1795,11 @@ async function conditionalDesigns(page, tab) {
   await click(icon, "麦克风")
   await icon.locator('[aria-label="图案风格"] [data-pixel-device=microphone]').waitFor()
   await fill(icon, "conditional icon")
+  await click(icon,"从…复制")
+  await copyDesign(page,"默认设计")
+  await icon.locator(".icon-hit[data-layer-kind=reading]").waitFor()
+  await click(icon,"撤销")
+  await icon.locator(".icon-hit[data-layer-kind=text]").waitFor()
   await click(icon, "删除条件设计")
   await click(icon, "撤销")
   await click(icon, "0–10%")
@@ -1682,7 +1816,66 @@ async function conditionalDesigns(page, tab) {
   assert.equal(await icon.getByLabel("文字内容",{ exact: true }).inputValue(), "conditional icon")
   await click(icon, "取消设计")
   await icon.waitFor({ state: "detached" })
+  await open(1)
+  await click(icon,"从…复制")
+  await copyDesign(page,"Test 2",{all:true,preview:"0–10%"})
+  await click(icon,"0–10%")
+  await icon.locator(".icon-hit[data-layer-kind=text]").waitFor()
+  await click(icon,"从…复制")
+  await copyDesign(page,"内置默认设计",{area:"独立托盘图标"})
+  await icon.locator(".icon-hit[data-layer-kind=bar]").waitFor()
+  await icon.locator(".copy-trigger:focus").waitFor()
+  await page.keyboard.press("Control+z")
+  await icon.locator(".icon-hit[data-layer-kind=text]").waitFor()
+  await page.keyboard.press("Control+y")
+  await icon.locator(".icon-hit[data-layer-kind=bar]").waitFor()
+  await page.keyboard.press("Control+s")
+  await icon.waitFor({state:"detached"})
+  const [from,to] = await page.evaluate(()=>["k2","k1"].map(k=>window.devicePrefs[k].dock_layout))
+  assert.equal(from.rules[0].design.items[0].text,"conditional icon")
+  assert.deepEqual(from.rules[0].condition,to.rules[0].condition)
+  assert.deepEqual(from.items,to.items)
+  assert.equal(to.rules[0].design.width,to.rules[0].design.height)
+  // A range can keep different artwork from the default. Both must survive
+  // whole-design copying, and a subsequent edit must be local to one device.
+  const fixture = imageFixture(page)
+  const picture = async color => {
+    await icon.locator(".image-import input[type=file]").setInputFiles(await fixture("png",color))
+    await click(icon,"确认导入")
+  }
+  const finish = async () => {
+    await click(icon,"保存设计")
+    await icon.waitFor({state:"detached"})
+    return page.evaluate(()=>[window.devicePrefs.k1,window.devicePrefs.k2])
+  }
+  await open(1)
+  await icon.locator("[data-add=image]").click()
+  await picture("#1144bb")
+  await click(icon,"0–10%")
+  await click(icon,"从…复制")
+  await copyDesign(page,"默认设计")
+  await icon.locator(".icon-hit[data-layer-kind=image]").click()
+  await picture("#ef4700")
+  const [original]=await finish()
+  const low = original.dock_layout.rules[0].image
+  assert(original.dock_image.includes("1144bbff") && low.includes("ef4700ff"))
+  await open(2)
+  await click(icon,"从…复制")
+  await copyDesign(page,"Test 1",{all:true,preview:"0–10%"})
+  const [,copy]=await finish()
+  assert.equal(copy.dock_image,original.dock_image)
+  assert.deepEqual(copy.dock_layout,original.dock_layout)
+  await open(2)
+  await click(icon,"0–10%")
+  await icon.locator(".icon-hit[data-layer-kind=image]").click()
+  await picture("#aacb62")
+  const [unchanged,revised]=await finish()
+  assert.deepEqual(unchanged,original)
+  assert.equal(revised.dock_image,original.dock_image)
+  assert(revised.dock_layout.rules[0].image.includes("aacb62ff"))
   await page.evaluate(() => {
+    delete window.devicePrefs.k1.dock_layout
+    delete window.devicePrefs.k1.dock_image
     delete window.devicePrefs.k2.dock_layout
     delete window.devicePrefs.k2.dock_image
     window.fire("changed")
@@ -2528,6 +2721,7 @@ async function measure(folder, alert, check, previewScale=0) {
       await page.locator(".settings-page").waitFor()
       await personalization(page)
       await checkDirectCards(page)
+      await checkCellLayers(page)
       await checkEditorEntry(page,"profiles")
       await checkEditorEntry(page,"library")
       await checkStudioHelp(page)

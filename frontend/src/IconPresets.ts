@@ -1,4 +1,5 @@
-import type { IconKind, IconLayer, IconLayout } from "./IconLayout"
+import type { IconKind, IconLayer, IconLayout, PreviewReading } from "./IconLayout"
+import type { Condition } from "./batteryRules"
 import type { Device, Settings } from "./model"
 import { baseChart, baseGauge, baseShape, type GaugeStyle } from "./StudioLayers.ts"
 import { defaultIconFont } from "./StudioFonts.ts"
@@ -15,10 +16,25 @@ export function iconColor(d: Device, settings: Settings, dock: boolean) {
 
 // A design carries no device ID or data. Dynamic icon, name, charge and
 // history layers will be evaluated against the destination device.
-export function readIconDesign(d: Device, settings: Settings, dock: boolean) {
+export function readIconDesign(d: Device, settings: Settings, dock: boolean, pixel = false) {
   const image = (dock ? d.pref.dock_image : d.pref.tray_image) ?? null
   const saved = dock ? d.pref.dock_layout : d.pref.tray_layout
-  return { layout: saved ?? starter(d, settings, dock, iconColor(d, settings, dock), image), image }
+  if (saved) return { layout:saved, image }
+  const layout = starter(d,settings,dock,iconColor(d,settings,dock),image)
+  if (pixel && dock && !image && !d.pref.dock_style && !d.pref.dock_color) {
+    layout.items = layout.items.map(l=>l.kind === "icon" ? {...l,pixel:true} : l)
+  }
+  return { layout, image }
+}
+
+export function iconExample(c?: Condition, reading:PreviewReading = "sample", percent?:number) {
+  const state = c?.kind
+  const band = c?.kind === "range" ? c : undefined
+  const level = !state ? reading : state === "sleep" ? "unknown" :
+    state === "range" || state === "charging" || state === "full" ? "sample" : state
+  const pct = state === "full" ? 100 : band ?
+    clamp(percent ?? (band.min+band.max)/2,band.min,band.max) : percent ?? 76
+  return {state,band,level,pct} as const
 }
 
 export function fit(frame: Frame, item: IconLayer): IconLayer {

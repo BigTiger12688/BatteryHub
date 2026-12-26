@@ -147,7 +147,7 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
         </div>
         <p className="display-caption">{t("显示位置、外观与悬停卡片仅影响对应设备。跟随全局时使用默认位置。")}</p>
         {shown.length ? <div className="device-placements">
-          {shown.map(d => <DeviceRow key={d.key} d={d} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
+          {shown.map(d => <DeviceRow key={d.key} d={d} devices={visible} label={names.get(d.key)} settings={s} inspect={inspect} designHover={designHover}
             focused={d.key === view.focus?.key ? view.focus : undefined} expand={open} />)}
         </div> : <p className="display-caption">{t("未找到设备")}</p>}
       </Card>

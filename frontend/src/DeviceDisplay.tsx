@@ -25,6 +25,7 @@ import "./personalization.css"
 
 type PanelProps = {
   d: Device
+  devices: Device[]
   deviceLabel?: string
   settings: Settings
   patch: (changes: Partial<Preference>) => void
@@ -208,6 +209,7 @@ function Channel({ dock, ...props }: PanelProps & { dock: boolean }) {
       <PencilRuler size={16} />{openLabel}
     </Button>
     {editing && <IconStudio d={inherited ? { ...d, pref: { ...p, tray_layout: layout, tray_image: image } } : d}
+        sources={props.devices.map(device=>device.key === d.key ? d : device)}
         channelTitle={props.deviceLabel ? title + " · " + props.deviceLabel : undefined}
         settings={settings} dock={dock} deferred={!props.applyDesign} onClose={() => edit(false)}
         onSave={async (next, artwork) => {
@@ -321,7 +323,8 @@ function positionKey(pref: Partial<Preference>) {
   return JSON.stringify([point?.monitor, point?.x, point?.y, !!pref.dock_floating])
 }
 
-export function DeviceRow({ d, label = d.title, settings, inspect, focused, expand, designHover }: {
+export function DeviceRow({ d, devices, label = d.title, settings, inspect, focused, expand, designHover }: {
+  devices: Device[]
   d: Device; label?: string; settings: Settings; inspect: (key: string) => void; focused?: DeviceFocus
   expand: (focus?: DeviceFocus) => void
   designHover: (key: string) => void
@@ -400,7 +403,7 @@ export function DeviceRow({ d, label = d.title, settings, inspect, focused, expa
           <MousePointer2 size={14} />{t("悬停设计")}
         </Button>
       </div>
-      <DeviceAppearance d={preview} deviceLabel={label} settings={settings} patch={patch} focused={focused}
+      <DeviceAppearance d={preview} devices={devices} deviceLabel={label} settings={settings} patch={patch} focused={focused}
       positionDraft={preview !== shown}
       applyDesign={async changes => {
         setError("")

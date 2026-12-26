@@ -204,7 +204,7 @@ export function Details({
                   </Button>
                   {designing && <>
                     <p className="text-xs text-muted">{t("图标设置随设备详情一起保存。隐藏图标不影响监控，设备重新连接或唤醒后会自动恢复显示。")}</p>
-                    <DeviceAppearance d={{ ...d, pref }} settings={snap.settings} patch={patch} disabled={busy}
+                    <DeviceAppearance d={{ ...d, pref }} devices={snap.devices} settings={snap.settings} patch={patch} disabled={busy}
                       positionDraft={"dock_position" in edits || "dock_floating" in edits} />
                   </>}
                 </div>

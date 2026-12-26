@@ -61,6 +61,11 @@
 .studio-detail-value {
   flex: 1;
 }
+.studio-cell-text {
+  display: inline-block;
+  white-space: nowrap;
+  vertical-align: middle;
+}
 .studio-history-empty { text-align: center; opacity: .78 }
 
 /* A custom popup draws its entire surface, including caption and actions.

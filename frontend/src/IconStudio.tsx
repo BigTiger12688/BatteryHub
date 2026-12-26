@@ -1,5 +1,5 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
-import { AlertDialog, Button, Dropdown, Header, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
+import { useContext, useEffectEvent, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { AlertDialog, Button, Dropdown, Input, Label, ListBox, Modal, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
   ChartArea, ChevronDown, Copy, Image as ImageIcon, Layers, Maximize, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
@@ -10,9 +10,12 @@ import { iconReading } from "./reading"
 import { BatteryRuleEditor, ruleTitle } from "./BatteryRuleEditor"
 import { baseOnly, editVariant, withRules, type Rule } from "./batteryRules"
 import {
-  clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, maxItems, meterFaces, nextId,
+  clamp, denseGauge, fit, fitToCanvas, fresh, iconColor, iconExample, maxItems, meterFaces, nextId,
   readIconDesign, rotatePresetBar, starter, symbolFaces, words, type Frame,
 } from "./IconPresets"
+import { IconCopy } from "./IconCopy"
+import { PixelContext } from "./PixelMark"
+import { newRule } from "./DesignTransfer"
 import { ImageImport } from "./IconImage"
 import { ConfirmAction } from "./Feedback"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
@@ -33,6 +36,7 @@ type Props = {
   d: Device
   channelTitle?: string
   sources?: Device[]
+  scope?: "device" | "shared" | "single"
   names?: Map<string, string>
   targets?: {
     value: string
@@ -230,11 +234,12 @@ function Properties({ item, layout, image, baseIcon, update, picture, d, record 
   </div>
 }
 
-export function IconStudio({ d, dock, channelTitle, targets, sources, names, settings, deferred, onClose, onSave }: Props) {
+export function IconStudio({ d, dock, channelTitle, targets, sources, names, scope="device", settings, deferred, onClose, onSave }: Props) {
   const color = iconColor(d, settings, dock)
   const channel = channelTitle ?? t(dock ? "任务栏图标" : "系统托盘图标")
   const baseIcon = (dock ? d.pref.dock_icon : d.pref.tray_icon) ?? d.pref.display_icon ?? d.icon ?? d.kind
-  const [draft, setDraft] = useState<Draft>(() => readIconDesign(d, settings, dock))
+  const pixel = useContext(PixelContext)
+  const [draft, setDraft] = useState<Draft>(() => readIconDesign(d, settings, dock, pixel))
   const [chosen, choose] = useState(-1)
   const [selected, selectLayer] = useState<string>()
   const [panel, showPanel] = useState<typeof panels[number][0]>("library")
@@ -341,8 +346,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     select(undefined)
     setZoom(1)
     setReading("sample")
-    const condition = list[id]?.condition
-    setPercent(condition?.kind === "range" ? Math.round((condition.min + condition.max) / 2) : 76)
+    setPercent(iconExample(list[id]?.condition).pct)
     history.current.last = ""
   }
   function changeRules(next: Rule<IconLayout>[], id: number) {
@@ -389,15 +393,10 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     showPanel("stack")
     setZoom(1)
   }
-  function copyFrom(key: string) {
-    const source = sources?.find(s => s.key === key)
-    if (!source || source.key === d.key) return
-    const design = readIconDesign(source, settings, dock)
-    if (sameDesignData(design, draft)) return
-    changeRule(-1)
-    commitAll(structuredClone(design.layout), "", design.image)
-    select(undefined)
-    setZoom(1)
+  function copyFrom(next: Draft, all: boolean) {
+    changeRule(all ? -1 : variant)
+    if (all) commitAll(next.layout, "", next.image)
+    else commit(next.layout, "", next.image)
     showPanel("stack")
   }
   function resize(frame: Frame) {
@@ -526,7 +525,17 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     } else setPreview(next)
   }
   function shortcut(e: KeyboardEvent) {
-    return saveShortcut(e, saveButton, !!drag.current || saving || !!confirmClose)
+    // A modal or menu rendered through a portal must never edit the canvas
+    // underneath it. Focus returns to the copy button when that modal closes.
+    if (!e.currentTarget.contains(e.target as Node)) return true
+    const blocked = !!drag.current || saving || !!confirmClose
+    if (saveShortcut(e,saveButton,blocked)) return true
+    const key = e.key.toLowerCase()
+    if (blocked || !e.ctrlKey || (key !== "z" && key !== "y") ||
+        (e.target as Element).closest("input,textarea,[role=slider]")) return false
+    e.preventDefault()
+    undo(key === "y" || e.shiftKey)
+    return true
   }
   function keys(e: KeyboardEvent) {
     if (shortcut(e)) return
@@ -538,10 +547,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     }
     if (drag.current || (e.target as HTMLElement).closest("input,textarea,[role=slider]")) return
     const key = e.key.toLowerCase()
-    if (e.ctrlKey && (key === "z" || key === "y")) {
-      e.preventDefault()
-      undo(key === "y" || e.shiftKey)
-    } else if (item) {
+    if (item) {
       if (key === "delete" || key === "backspace") {
         e.preventDefault()
         remove()
@@ -560,11 +566,7 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
     }
   }
   const c = rule?.condition
-  const state = c?.kind
-  const band = c?.kind === "range" ? c : undefined
-  const level = !state ? reading : state === "sleep" ? "unknown" :
-    state === "range" || state === "charging" || state === "full" ? "sample" : state
-  const pct = state === "full" ? 100 : band ? clamp(percent, band.min, band.max) : percent
+  const {state,band,level,pct} = iconExample(c,reading,percent)
   const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={pct} reading={level} light={light} />
   return <Modal>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || !!confirmClose}
@@ -620,9 +622,12 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
               </Button>
             </div>
           </Modal.Header>
-          <BatteryRuleEditor rules={rules} selected={variant} change={changeRule} disabled={saving}
-            add={condition => changeRules([...rules, { condition, design: structuredClone(layout),
-              ...(hasImage(layout) && image ? { image } : {}) }], rules.length)}
+          <BatteryRuleEditor rules={rules} selected={variant} change={changeRule} disabled={saving} onKeyDown={shortcut}
+            copy={<IconCopy d={d} dock={dock} settings={settings} devices={sources} names={names} scope={scope}
+              draft={draft} saved={initial.current} variant={variant} height={height} percent={pct}
+              light={light} reading={level} apply={copyFrom} />}
+            add={condition => changeRules([...rules, newRule({layout:draft.layout,
+              image:hasImage(draft.layout) ? draft.image : null},condition)], rules.length)}
             edit={condition => changeRules(rules.map((r, i) => i === variant ? { ...r, condition } : r), variant)}
             remove={() => changeRules(rules.filter((_, i) => i !== variant), -1)} />
           {(error || problem) && <div role="alert" className="icon-save-error">{error || problem}</div>}
@@ -649,26 +654,6 @@ export function IconStudio({ d, dock, channelTitle, targets, sources, names, set
                 </div>
                 <ShapeShelf disabled={full} start={(e, shape) => start(e, { add: "shape", shape })}
                   insert={shape => insert(add("shape", undefined, undefined, shape))} />
-                {!!sources?.length && <Dropdown>
-                  <Button className="icon-copy-from" size="sm" variant="secondary" isDisabled={saving}>
-                    <Copy size={14} aria-hidden />{t("从设备复制")}<ChevronDown size={14} aria-hidden />
-                  </Button>
-                  <Dropdown.Popover className="tray-device-menu">
-                    <Dropdown.Menu aria-label={t("从设备复制")} onAction={id => copyFrom(String(id))}>
-                      <Dropdown.Section>
-                        <Header>{t("复制到当前画布，保存后生效。")}</Header>
-                        {sources.map(source => {
-                          const saved = dock ? source.pref.dock_layout : source.pref.tray_layout
-                          const name = names?.get(source.key) ?? source.title
-                          return <Dropdown.Item key={source.key} id={source.key} textValue={name}>
-                            <Label className="min-w-0 truncate" title={name}>{name}</Label>
-                            {saved && <span className="text-xs text-muted shrink-0">{t("图层")} · {saved.items.length}</span>}
-                          </Dropdown.Item>
-                        })}
-                      </Dropdown.Section>
-                    </Dropdown.Menu>
-                  </Dropdown.Popover>
-                </Dropdown>}
               </section>
               <section className="icon-stack">
                 <div className="icon-stack-head">

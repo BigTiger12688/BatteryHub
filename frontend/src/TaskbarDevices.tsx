@@ -75,7 +75,7 @@ export function TaskbarDevices({ snap, names, open }: {
         const d = available.find(d => deviceId(d) === id)
         if (d) edit(d)
       }, follow: hasDockDesign(live.pref) ? () => saveDevice(deviceId(live), { layout:null, image:null }) : undefined }}
-      sources={available.filter(d => d.key !== live.key)}
+      sources={available}
       names={names}
       onClose={() => edit(undefined)}
       onSave={(layout,image) => saveDevice(deviceId(live), { layout, image })} />}

@@ -2,6 +2,7 @@ import { RuntimeEstimate, runtimeValue } from "./RuntimeEstimate"
 import { StudioShape } from "./StudioShape"
 import { StudioGauge } from "./StudioGauge"
 import { StudioHistory } from "./StudioHistory"
+import { cellCaptions, CellLine } from "./StudioCells"
 import { baseChart } from "./StudioLayers"
 import { type Design, type Layer, type Target, displayDesign, position, readLayouts, width } from "./CardStudioLayout"
 import "./CardStudioFace.css"
@@ -296,23 +297,6 @@ function detailLabel(kind: Layer["kind"]) {
   }
 }
 
-export function hasCellReadings(d: Device) {
-  return d.connected && !d.asleep && !d.pendingReading && !!d.batteries?.length &&
-    (d.cachedAt == null || d.holding)
-}
-
-function cellSummary(d: Device, percent: boolean) {
-  if (!d.batteries || !hasCellReadings(d)) return ""
-  const parts = d.batteries.map(cell => {
-    const hasReading = cell.online && cell.percent >= 0 && cell.percent <= 100 && (percent || stateLabel(cell.level))
-    const level = hasReading ? formatReading(cell) : formatCellStatus(cell)
-    const state = hasReading && (cell.full || cell.charging || cell.inferred_full) && formatCellStatus(cell)
-    return [cellName(cell.name, d.kind), level, state !== level && state, cell.muted && t("已静音")]
-      .filter(Boolean).join(" ")
-  })
-  return (d.holding ? t("上次电量") + " " : "") + parts.join(" · ")
-}
-
 // The editor preview and live surfaces share the same data formatting
 // and geometry. Drag handles live outside this clipped drawing.
 export function CardFace({ d, design, target, settings, updated, popup, editing }: FaceProps) {
@@ -340,13 +324,10 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
       // Explicit reading layers always show the chosen measurement. A
       // standalone cached reading must be identifiable even without a label.
       case "reading": return !known ? "—" : current ? reading : "↺ " + formatReading(d)
-      case "cells": return cellSummary(d, true)
       case "health": return health
       case "voltage": return voltage
       case "batteryInfo": {
         const percent = target === "overview" || settings.hover_percent !== false
-        const cells = cellSummary(d, percent)
-        if (cells) return cells
         let level = known && (percent || stateLabel(d.level)) ? reading : ""
         if (!level && current && known) {
           level = d.charging || d.full || d.inferredFull || d.hardwareLow || lowReading(d, limits[0])
@@ -409,7 +390,10 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
         if (control) return <PopupLayer key={i} item={item} control={control} deviceKey={d.key} popup={popup}
           style={{ ...style, color: item.color || design.ink || (item.kind === "inspect" || item.kind === "open"
             ? "var(--accent-ink)" : "var(--foreground)") }} />
-        const result = value(item)
+        const cells = item.kind === "cells" || item.kind === "batteryInfo"
+          ? cellCaptions(d,item,item.kind === "cells" || target === "overview" || settings.hover_percent !== false)
+          : undefined
+        const result = cells?.full ?? value(item)
         const output = result || "—"
         // Optional layers without content remain selectable in the editor.
         // A user-written dash is real content and must stay visible.
@@ -425,9 +409,10 @@ export function CardFace({ d, design, target, settings, updated, popup, editing 
             {label && item.showLabel !== false && typeof output === "string" ? (
               <span className="studio-detail" title={label + " · " + output}>
                 <span className="studio-detail-label">{label}</span>
-                <span className="studio-detail-value">{output}</span>
+                {cells ? <CellLine captions={cells} item={item} detail /> : <span className="studio-detail-value">{output}</span>}
               </span>
-            ) : typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
+            ) : cells ? <CellLine captions={cells} item={item} /> :
+              typeof output === "string" ? <span title={item.kind === "reading" ? reading : output}>{output}</span> : output}
           </span>
         )
       })}

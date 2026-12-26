@@ -1,14 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
 import { createPortal } from "react-dom"
-import { AlertDialog, Button, Card, Dropdown, Header, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Card, Input, Label, ListBox, Select, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, BatteryCharging, BatteryMedium, Bluetooth,
-  Bold, CaseSensitive, Check, ChevronDown, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
+  Bold, CaseSensitive, Check, CircleGauge, Clock, Copy, Gauge, HeartPulse, Layers, LayoutGrid,
   BatteryFull, BellRing, Mouse, MousePointer2, PanelBottom, PencilRuler, Percent, Plus, Redo2, RotateCcw, Square, Trash2, Type, Undo2,
   AppWindow, ChevronsDownUp, Heading, MoveDiagonal2, Pin, RefreshCw, Settings2, SquareMousePointer,
   ChartArea, ArrowLeftRight, Wifi, Zap, type LucideIcon,
 } from "lucide-react"
-import { CardFace, hasCellReadings } from "./Devices"
+import { CardFace } from "./Devices"
+import { CellTools } from "./StudioCellTools"
+import { cellName } from "./reading"
+import { PixelContext } from "./PixelMark"
 import { IconPicker } from "./ProfileEditor"
 import { designNames } from "./designNames"
 import { ShapeInspector, ShapeShelf } from "./ShapeTools"
@@ -19,6 +22,8 @@ import type { Source } from "./StudioHistory"
 import { shapeLabel } from "./StudioShape"
 import { changeShape, gaugeBounds, type Shape } from "./StudioLayers"
 import { sampleDevice } from "./StudioSample"
+import { DesignCopy, type CopySource } from "./DesignCopy"
+import { newRule, transferCard } from "./DesignTransfer"
 import { BatteryRuleEditor } from "./BatteryRuleEditor"
 import { baseOnly, editVariant, example, withRules, type Rule } from "./batteryRules"
 import { edgeStep, revealLayer, saveShortcut, useDesignDrag } from "./useDesignDrag"
@@ -29,9 +34,9 @@ import {
   type CardSession, type Draft, type History, type Revision,
 } from "./CardStudioSession"
 import {
-  cardOnly, cardSpot, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
+  builtInCard, cardOnly, cardSpot, clamp, detailKinds, devicePair, editablePopup, fit, heights, hoverControls, hoverField,
   hoverTemplate, kinds, layer, layerLimit, layoutByteLimit, popupBounds, position, readLayouts, resizePopup,
-  separateLayer, template, width, writeLayouts,
+  separateLayer, width, writeLayouts,
   type Design, type Kind, type Layer, type Point, type Target,
 } from "./CardStudioLayout"
 import "./CardStudio.css"
@@ -56,7 +61,7 @@ const titles: Record<Target, [LucideIcon, string]> = {
 }
 const name = (kind: Kind, target: Target) => target === "hover" && kind === "connection"
   ? t("连接方式") : t(names[kind][1])
-const materials = kinds.filter(k => k !== "batteryInfo" && k !== "lowAlert" && !hoverControls.includes(k))
+const materials = kinds.filter(k => !hoverControls.includes(k))
 const hoverMaterials = [...materials.filter(k => !detailKinds.includes(k)), ...detailKinds]
 const cut: Point[] = [[6, 0], [94, 0], [100, 15], [100, 85], [94, 100], [6, 100], [0, 85], [0, 15]]
 
@@ -167,7 +172,8 @@ function Inspector({ design, separated, index, target, update, select, scale, se
   }
   const typography = item && !["icon", "bar", "ring", "shape", "history"].includes(item.kind)
   const layerTitle = (layer: Layer, i: number) => (i + 1) + " · " +
-    (layer.kind === "shape" ? shapeLabel(layer.geometry?.type) : layer.text || name(layer.kind, target))
+    (layer.kind === "shape" ? shapeLabel(layer.geometry?.type) : layer.text || name(layer.kind, target)) +
+    (layer.cell ? " · " + cellName(layer.cell,source.d.kind) : "")
   return (
     <aside className="studio-inspector">
       <div className="studio-line studio-layer-choice">
@@ -243,9 +249,12 @@ function Inspector({ design, separated, index, target, update, select, scale, se
         </Button>}
         {item.kind === "text" && <Input aria-label={t("文字内容")} maxLength={96} value={item.text}
           onChange={e => edit({ text: e.target.value })} />}
-        {item.kind === "cells" && !hasCellReadings(source.d) && <p className="text-xs text-muted leading-5">
-          {t("设备暂未提供分电池数据。收到读数后会在这里显示。")}
-        </p>}
+        {item.kind === "cells" && <CellTools item={item} d={source.d} edit={edit}
+          capacity={layerLimit(target)-items.length+1} split={layers=>{
+            items.splice(index,1,...layers)
+            update({...design,items})
+            select(index)
+          }} />}
         {item.kind === "icon" && <>
           <IconPicker layer value={item.icon} kind={source.d.pref.display_icon ?? source.d.icon ?? source.d.kind}
             pixel={item.pixel} setPixel={pixel => edit({ pixel: pixel || undefined })}
@@ -327,6 +336,7 @@ export function CardStudio({ snap, session, entry }: {
   entry?: CardEntry
 }) {
   const saved = useMemo(() => readLayouts(snap.settings.card_layouts), [snap.settings.card_layouts])
+  const pixel = useContext(PixelContext)
   const [target, setTarget] = useState<Target>(() => entry?.target ?? session.resume()?.target ?? "overview")
   const [global, setGlobal] = useState(() => session.resume()?.global ?? histories(saved))
   const [drafts, setDrafts] = useState(() => session.resume()?.drafts ?? new Map<string, Draft>())
@@ -359,9 +369,12 @@ export function CardStudio({ snap, session, entry }: {
   const edits = scope == null ? global : drafts.get(scope) ?? histories(devicePair(saved, scope))
   const current = edits[target]
   const base = current.now ?? global[target].now
-  const root = useMemo(() => target === "hover"
-    ? editablePopup(base ?? hoverTemplate(edits.tray.now ?? global.tray.now, snap.settings))
-    : base ?? template(target), [target, base, edits.tray.now, global.tray.now, snap.settings])
+  const root = useMemo(() => {
+    if (base) return target === "hover" ? editablePopup(base) : base
+    const tray = edits.tray.now ?? global.tray.now
+    if (target === "hover" && tray) return editablePopup(hoverTemplate(tray,snap.settings))
+    return builtInCard(target,snap.settings,scope == null ? undefined : d,pixel)
+  }, [target, base, edits.tray.now, global.tray.now, snap.settings, d, scope, pixel])
   const rules = root.rules ?? []
   const variant = rules[chosen] ? chosen : -1
   const rule = rules[variant]
@@ -385,15 +398,66 @@ export function CardStudio({ snap, session, entry }: {
     return changed
   }, [saved, drafts])
   const changed = modified.size > 0 || hasEdits(saved, global)
-  // Only independent designs on this surface are useful sources. A draft
-  // that was reset to shared must not resurrect its previous saved layout.
-  const copies = useMemo(() => scope == null ? [] : [...choices].flatMap(([key, title]) => {
-    if (key === scope) return []
-    const original = devicePair(saved, key)?.[target]
-    const draft = drafts.get(key)
-    const layout = draft ? draft[target].now : original
-    return layout ? [{ key, title, layout, dirty: !equal(layout, original) }] : []
-  }), [choices, scope, saved, drafts, target])
+  function copyAreas() {
+    const byKey = new Map(snap.devices.map(device => [device.key, device]))
+    return [target, ...targets.filter(key => key !== target)].map(from => {
+      const sources: CopySource<Design>[] = []
+      const draftsFor = (key: string, surface = from) => {
+        const original = devicePair(saved, key)?.[surface]
+        const draft = drafts.get(key)
+        const layout = draft ? draft[surface].now : original
+        return { layout, dirty: !equal(layout, original) }
+      }
+      // A device following the common layout is still a valid source.
+      // Its hover window can also inherit the device's own tray card.
+      function deviceSource(key:string): CopySource<Design> | undefined {
+        const device = byKey.get(key)
+        const title = choices.get(key) ?? key
+        const own = draftsFor(key)
+        const common = {kind:"device" as const, title, device}
+        if (own.layout) return {...common,layout:own.layout,dirty:own.dirty,
+          detail:key === scope ? t("当前设备") : undefined}
+        if (!device || device.pref.hidden) return
+        const shared = global[from].now
+        const detail = t("跟随默认")
+        if (shared) return {...common,detail,layout:shared,dirty:own.dirty || !equal(shared,saved[from])}
+        if (from === "hover") {
+          const tray = draftsFor(key,"tray")
+          const layout = tray.layout ?? global.tray.now
+          if (layout) return {...common,detail:t("沿用托盘卡片"),layout:hoverTemplate(layout,snap.settings),
+            dirty:own.dirty || tray.dirty || (!tray.layout && !equal(layout,saved.tray))}
+        }
+        return {...common,detail,layout:builtInCard(from,snap.settings,device,pixel),dirty:own.dirty}
+      }
+      const active: CopySource<Design> = { kind:"current", title:t("当前设计"), layout:root, omit:variant }
+      if (from === target && rule) sources.push(active)
+      if (scope != null && from !== target) {
+        const own = deviceSource(scope)
+        if (own) sources.push(own)
+      }
+      const shared = global[from].now
+      if (shared && (scope != null || from !== target)) {
+        sources.push({kind:"shared", title:t("通用设计"), layout:shared, dirty:!equal(shared,saved[from])})
+      }
+      if (savedPair?.[from] && !equal(savedPair[from],edits[from].now)) {
+        sources.push({kind:"saved", title:t("已保存的设计"), layout:savedPair[from]})
+      }
+      const builtin = builtInCard(from,snap.settings,scope == null ? undefined : d,pixel)
+      sources.push({kind:"builtin", title:t("内置默认设计"), layout:builtin})
+      if (from === target && !rule && rules.length) sources.push(active)
+      const following:CopySource<Design>[] = []
+      for (const key of choices.keys()) {
+        if (key === scope) continue
+        const item = deviceSource(key)
+        if (item) (item.detail ? following : sources).push(item)
+      }
+      sources.push(...following)
+      // Legacy and inherited hover layouts gain editable window controls.
+      // Count those layers in the source list as well as the preview.
+      if (from === "hover") for (const source of sources) source.layout = editablePopup(source.layout)
+      return {title:t(titles[from][1]), sources, convert:(base:Design)=>transferCard(base,from,target)}
+    })
+  }
   const { retain } = session
   useLayoutEffect(() => {
     retain(changed ? { target, global, drafts, device, scope, variant, index, scale } : null)
@@ -601,6 +665,7 @@ export function CardStudio({ snap, session, entry }: {
     } else setPreview(next)
   }
   function keys(e: KeyboardEvent) {
+    if ((e.target as Element).closest(".design-copy")) return
     if (saveShortcut(e, applyButton, !!drag.current || session.saving || !!(e.target as Element).closest("[role=alertdialog]"))) return
     if ((e.target as Element).closest("input, textarea, [role=listbox], [role=menu]")) return
     const key = e.key.toLowerCase()
@@ -702,34 +767,6 @@ export function CardStudio({ snap, session, entry }: {
             ))}
           </ListBox></Select.Popover>
         </Select>}
-        {!!copies.length && <Dropdown>
-          <Button variant="secondary" size="sm" isDisabled={session.saving}>
-            <Copy size={14} aria-hidden />{t("从设备复制")}<ChevronDown size={14} aria-hidden />
-          </Button>
-          <Dropdown.Popover className="tray-device-menu">
-            <Dropdown.Menu aria-label={t("从设备复制")} onAction={key => {
-              const item = copies.find(item => item.key === key)
-              if (!item) return
-              cancel()
-              changeRule(-1)
-              updateRoot(structuredClone(item.layout))
-              select(-1)
-            }}>
-              <Dropdown.Section>
-                <Header>{t("只复制布局，设备数据不变。")}</Header>
-                {copies.map(({ key, title, layout, dirty }) =>
-                  <Dropdown.Item key={key} id={key} textValue={title}>
-                    <Label className="min-w-0 truncate" title={title}>{title}</Label>
-                    <span className="ms-auto text-xs text-muted shrink-0">
-                      {dirty && t("草稿") + " · "}
-                      {t("{n} 个图层").replace("{n}", String(layout.items.length))}
-                    </span>
-                  </Dropdown.Item>
-                )}
-              </Dropdown.Section>
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown>}
         {scope == null && scopeNote}
         {changed && <AlertDialog>
           <Button className="ms-auto" variant="ghost" size="sm" isDisabled={session.saving}>{t("放弃草稿")}</Button>
@@ -754,7 +791,17 @@ export function CardStudio({ snap, session, entry }: {
         </AlertDialog>}
       </div>
       <BatteryRuleEditor rules={rules} selected={variant} change={changeRule} disabled={session.saving}
-        add={condition => changeRules([...rules, { condition, design: structuredClone(source) }], rules.length)}
+        copy={<DesignCopy<Design> areas={copyAreas} width={width[target]} disabled={session.saving}
+          destination={scope == null ? t("所有设备") : choices.get(scope) ?? scope}
+          condition={rule?.condition}
+          render={(copy,condition)=><CardFace design={copy.layout} target={target} settings={snap.settings}
+            d={condition ? example(d,condition) : sample} updated={snap.updated} editing />}
+          apply={(copy,all)=>{
+            changeRule(all ? -1 : variant)
+            if (all) updateRoot(copy.layout)
+            else update(copy.layout)
+          }} />}
+        add={condition => changeRules([...rules, newRule({layout:root},condition)], rules.length)}
         edit={condition => changeRules(rules.map((r, i) => i === variant ? { ...r, condition } : r), variant)}
         remove={() => changeRules(rules.filter((_, i) => i !== variant), -1)} />
       {session.error && <p role="alert">{localizeMessage(session.error)}</p>}
@@ -783,7 +830,8 @@ export function CardStudio({ snap, session, entry }: {
               <CardFace design={design} target={target} settings={snap.settings} d={sample} updated={snap.updated} editing />
               {design.items.map((item, i) => (
                 <button type="button" key={i} className="studio-hit" style={position(item, target, design.height, design.width)}
-                  data-layer-kind={item.kind} aria-label={name(item.kind, target) + " " + (i + 1)} aria-pressed={i === index}
+                  data-layer-kind={item.kind} aria-label={name(item.kind, target) + " " + (i + 1) +
+                    (item.cell ? " · " + cellName(item.cell,d.kind) : "")} aria-pressed={i === index}
                   onPointerDown={e => start(e, { at: i })}
                   onClick={e => { if (e.detail === 0) select(i) }} />
               ))}
