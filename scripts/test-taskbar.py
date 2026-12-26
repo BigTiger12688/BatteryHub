@@ -6,6 +6,8 @@ moving the pointer, or --drag for a real window and cross-screen drag.
 Add --tray to verify native tray handles and independent defaults.
 Use --visible-tray on Windows 11 with room for all six demo icons to
 also verify their actual notification-area positions.
+Use --game for manual quiet mode, or --fullscreen to also exercise automatic
+activation on each display with a transparent test window owned by the demo.
 Run on an unlocked Chinese or English desktop.
 """
 import argparse
@@ -24,6 +26,7 @@ from pywinauto import Desktop, mouse
 from pywinauto.uia_defines import NoPatternInterfaceError
 import win32gui as gui
 import win32api
+import win32con as con
 
 window = runpy.run_path(str(Path(__file__).with_name("test-window-memory.py")))
 owner, wait = window["owner"], window["wait_until"]
@@ -213,7 +216,52 @@ def check_popup(pid, expected, other):
     print("Single device", expected, gui.GetWindowRect(popup))
 
 
-def check_game(pid, invoke):
+def check_fullscreen(pid, main, positions, before):
+    """Cover real monitor rectangles without drawing over the desktop or moving the pointer."""
+    if owner(main) != pid or gui.GetForegroundWindow() != main:
+        raise RuntimeError("The test demo must be in front for --fullscreen")
+    dialog = gui.CreateWindowEx(
+        con.WS_EX_LAYERED | con.WS_EX_TRANSPARENT | con.WS_EX_TOOLWINDOW,
+        "Static", "BatteryHub fullscreen test", con.WS_POPUP, 0, 0, 90, 76, main, 0, 0, None)
+
+    def active():
+        gui.PumpWaitingMessages()
+        if gui.GetForegroundWindow() != dialog or owner(main) != pid:
+            raise RuntimeError("Test window lost focus during --fullscreen")
+        return positions()
+
+    try:
+        gui.SetLayeredWindowAttributes(dialog, 0, 0, con.LWA_ALPHA)
+        gui.ShowWindow(dialog, con.SW_SHOWNORMAL)
+        if gui.GetForegroundWindow() == main:
+            gui.SetActiveWindow(dialog)
+        wait(lambda: gui.GetForegroundWindow() == dialog, "activate test dialog", 2)
+        for monitor, _, _ in win32api.EnumDisplayMonitors():
+            left, top, right, bottom = win32api.GetMonitorInfo(monitor)["Monitor"]
+
+            def resize(gap):
+                active()
+                gui.SetWindowPos(dialog, 0, left, top, right - left, bottom - top - gap,
+                                 con.SWP_NOACTIVATE | con.SWP_NOZORDER)
+                assert gui.GetWindowRect(dialog) == (left, top, right, bottom - gap)
+
+            resize(10)
+            # Allow a complete detector cycle to rule out false positives.
+            deadline = time.monotonic() + 1.25
+            while time.monotonic() < deadline:
+                assert active() == before, "near-fullscreen incorrectly entered quiet mode"
+                time.sleep(.05)
+            resize(0)
+            wait(lambda: active() == ({}, []), "hide overlays on fullscreen", 5)
+            resize(10)
+            wait(lambda: active() == before, "restore original placements on fullscreen exit", 5)
+            print("Automatic fullscreen and restore", (left, top, right, bottom))
+    finally:
+        if gui.IsWindow(dialog):
+            gui.DestroyWindow(dialog)
+
+
+def check_game(pid, invoke, main, fullscreen):
     """Verify both per-device placements and the pinned panel across quiet mode."""
     def positions():
         panels = []
@@ -242,9 +290,13 @@ def check_game(pid, invoke):
     invoke("^(不开启|Off)$")
     wait(lambda: positions() == before, "restore original positions on exit")
     print("Restored after game mode", before)
+    if fullscreen:
+        invoke("^(全屏自动|Auto on full screen)$")
+        check_fullscreen(pid, main, positions, before)
+        invoke("^(不开启|Off)$")
 
 
-def check(pid, move, layout, tray=False, verify_visibility=False, game=False):
+def check(pid, move, layout, tray=False, verify_visibility=False, game=False, fullscreen=False):
     main = wait(lambda: window["main_window"](pid), "demo UI")
     app = Desktop(backend="uia").window(handle=main)
 
@@ -405,8 +457,8 @@ def check(pid, move, layout, tray=False, verify_visibility=False, game=False):
     invoke(taskbar)
     wait(lambda: badges(pid).get(keyboard, (None,))[0] == other,
          "restored saved taskbar")
-    if game:
-        check_game(pid, invoke)
+    if game or fullscreen:
+        check_game(pid, invoke, main, fullscreen)
     print("PASS")
 
 
@@ -420,6 +472,8 @@ def run():
     parser.add_argument("--visible-tray", action="store_true")
     parser.add_argument("--game", action="store_true",
                         help="Check game mode hiding and restoring all overlays at the same positions")
+    parser.add_argument("--fullscreen", action="store_true",
+                        help="Also check automatic quiet mode on all monitors (requires foreground)")
     args = parser.parse_args()
     if controller():
         raise RuntimeError("An isolated test demo is already running")
@@ -435,7 +489,7 @@ def run():
                                             WEBVIEW2_USER_DATA_FOLDER=profile))
         try:
             wait(lambda: owner(controller()) == process.pid, "test controller")
-            check(process.pid, args.drag, args.map, tray, args.visible_tray, args.game)
+            check(process.pid, args.drag, args.map, tray, args.visible_tray, args.game, args.fullscreen)
         finally:
             if process.poll() is None and owner(controller()) == process.pid:
                 window["user"].PostMessageW(controller(), 0x8003, 0, 0)
