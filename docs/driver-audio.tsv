@@ -16,10 +16,13 @@ fractal	src/hid/flow.rs	ported	Scape 有线及无线，先检查接收器链路
 gamesir	src/hid/flow.rs	ported	Nova、Cyclone 2 和 3、G7 Pro 与 N3S
 gamesir_sapjoy	src/hid/flow.rs	ported	SAPJOY USB 和接收器，按设备标识去重
 gamesir_sapjoy_protocol	src/hid/flow.rs	ported	SAPJOY 报告号、长度及应答校验
+graphite	src/hid/flow.rs	ported	按固件、集合和模块地址分离 Graphite 2 Pro 与 G435
 headset_chips	src/hid/flow.rs	ported	XIBERIA ACT 与状态读取，仅供受限自动识别
+hecate_g5m_pro	src/hid/flow_sample.rs	ported	Dual 8K 充电状态、无线重连首次满电复读
 hecate_mojhon	src/hid/flow.rs	ported	墨将手柄命令与校验和
 hub_5565_headsets	src/hid/flow.rs	ported	迈从、ATK、VXE、Havit 和 Dark Project 分支
 hyperx	src/hid/flow.rs	ported	Cloud、Flight、Stinger 及 Pulsefire，含控制管道预读和退避
+ikf	src/hid/flow.rs	ported	五个耳机编号，异步状态帧校验
 jabra	src/hid/flow.rs	ported	Link 与 USB GNP 地址、离线和充电状态
 jbl	src/hid/flow.rs	ported	Quantum 接收器及 USB 有线协议
 logitech_centurion	src/hid/headsets.rs	ported	G321、G325、G522、PRO X 2、ASTRO A20 X
@@ -35,11 +38,12 @@ mchose_v9turbo	src/hid/flow.rs	ported	V9 Turbo 及 Turbo+ 电源状态
 moondrop	src/hid/flow.rs	ported	GM01 Pro 控制报告描述符校验与有线充电
 nzxt	src/hid/flow.rs	ported	Lift Elite 有线及无线
 plantronics	src/hid/flow.rs	ported	Poly 握手、应答地址及分档电量
-playstation	src/hid/flow.rs	ported	DualShock 4、DualSense 与 Edge 的被动输入报告
+playstation	src/hid/playstation.rs	ported	DualShock 4、DualSense 与 Edge 默认被动读取，完整蓝牙报告需主动开启
 playstation_link	src/hid/flow.rs	ported	PULSE Explore 配对名称与左右耳分档电量
 razer	src/hid/vendor/razer.rs	ported	独立鼠标、键盘通道，HyperSpeed 共享接收器槽位与子设备
 razer_headset	src/hid/vendor/razer.rs	ported	BlackShark、Nari、Barracuda X，含 PA 查询和易断连型号限频
 rog	src/hid/vendor/rog.rs	ported	ROG 外设、Omni 配对和 Pelta 耳机协议
+scuf	src/hid/flow_scuf.rs	ported	SCUF 会话、电量和未配对接收器状态
 sony_inzone	src/hid/headsets.rs	ported	H5、H9 II 和 Buds，H7 与 H9 串口见 windows_devices/atk_serial.rs
 sony_pulse3d	src/hid/flow.rs	ported	PULSE 3D、Gold 和 Platinum 监听状态通知
 steam_controller	src/hid/flow.rs	ported	初代与新版 Steam 手柄被动电量帧
@@ -49,3 +53,4 @@ switch_pro	src/hid/flow.rs	ported	Switch Pro 完整模式被动输入报告
 turtlebeach	src/hid/flow.rs	ported	Stealth 700 Gen 3 无线和有线的 GSI 数据
 vgn	src/hid/flow.rs	ported	ZHOU 接收器控制报告
 xiberia	src/hid/flow.rs	ported	K03S Wireless 7.1 充电时不虚报百分比
+zhuaudio	src/hid/flow.rs	ported	耳机订阅与状态帧

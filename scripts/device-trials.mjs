@@ -6,6 +6,7 @@ const digest=value=>createHash("sha256").update(JSON.stringify(value)).digest("h
 const marker="<!-- batteryhub-request-v1 -->"
 const statePattern=/^<!-- trial-v1 ([a-f0-9]{64}) ([a-f0-9]{64}) ([a-f0-9]{40}) ([01]) -->$/m
 const messages={
+  builtin:["当前设备库已收录这一接口。请停用旧试读配置，使用包含该规则的版本核对电量和充电状态。","The current library includes this interface. Disable the old trial profile and compare readings and charging state on a build containing the rule."],
   wait:["请对照同一时刻的独立读数，至少测两个不同电量，并分别验证配置中列出的状态。","Compare two different battery levels against an independent source and test each mapped state."],
   retry:["上次读取超时，仅将等待时间增加到 1 秒。请重新导入下方配置，仍超时请停止试读。","The read timed out. Only the timeout changed to one second. Import the revised profile below. Stop if it still times out."],
   mismatch:["读数与对照不符。请暂停使用，核对接收器、连接方式和厂商读数，等待维护者复核。","Readings disagree. Stop testing and check the receiver, connection and vendor reading with a maintainer."],
@@ -104,6 +105,8 @@ export async function automate({github,context,issue,data,result,old,comments,of
   const binding=digest([issue.number,data.key,data.release,data.layouts,data.type,data.model,data.product,data.connection])
   const zh=/[\u3400-\u9fff]/.test([data.model,data.connection,issue.body.split(/^### Readings and symptoms.*$/mi)[1]?.split(/^### /m)[0]].join(" "))
   const reply=(status,step,extra={})=>render({status,step,zh,data,binding,...extra})
+  // A native rule supersedes a managed profile only on the original, unchanged form.
+  if (managed && previous?.[1]===binding && result.status==="layout-match") return reply("layout-match","builtin")
   if (managed && (!previous || previous[1]!==binding || !template)) return reply("needs-review","review")
   if (!template) return
   if (!managed && offered && !template.automatic) return

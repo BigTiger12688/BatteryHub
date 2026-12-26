@@ -1,0 +1,47 @@
+{
+  "adapter": "SoundPad",
+  "id": "1B1C:3A40",
+  "name": "SCUF Nemesis Pro",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "scuf:3a40",
+        "name": "SCUF Nemesis Pro",
+        "kind": "gamepad",
+        "page": 65346,
+        "usages": [1],
+        "sizes": [
+          [0,64,1024],
+          [1,64,1024]
+        ],
+        "steps": [
+          {
+            "op": "blitzwave",
+            "request": [2],
+            "min": 2,
+            "timeout": 1000,
+            "accept": [
+              [0,0,0,100,255],
+              [0,1,0,2,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ],
+            "full": [
+              [0,1,2,2,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 1800,
+        "fullSignal": true
+      }
+    ]
+  }
+}

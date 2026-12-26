@@ -11,6 +11,14 @@ mod ack;
 mod audio;
 #[path = "flow_bus.rs"]
 pub(super) mod bus;
+#[path = "flow_cache.rs"]
+mod cache;
+#[cfg(test)]
+#[path = "flow_headsets_tests.rs"]
+mod headsets_tests;
+#[cfg(test)]
+#[path = "flow_known_receivers.rs"]
+mod known_receivers;
 #[path = "flow_merge.rs"]
 mod merge;
 #[path = "flow_peer.rs"]
@@ -19,6 +27,8 @@ mod peer;
 mod probe;
 #[path = "flow_sample.rs"]
 mod sample;
+#[path = "flow_scuf.rs"]
+mod scuf;
 #[path = "flow_signature.rs"]
 mod signature;
 #[path = "flow_windows.rs"]
@@ -26,6 +36,9 @@ pub(crate) mod system;
 type AckThen = (Vec<Vec<Condition>>, u16, u8, u16, u8, u16);
 #[path = "flow_packets.rs"]
 pub(super) mod packets;
+#[cfg(test)]
+#[path = "flow_peripherals_tests.rs"]
+mod peripherals_tests;
 #[path = "flow_control.rs"]
 mod pipes;
 #[path = "flow_sessions.rs"]
@@ -60,6 +73,7 @@ fn timeout() -> u16 {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 enum Op {
+    Blitzwave,
     Serial,
     Notify,
     Present,
@@ -167,6 +181,12 @@ pub(super) struct Step {
     nonzero: bool,
     #[serde(default)]
     echo: Vec<[u16; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    masked_echo: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payload_end: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    xor_report_id_optional: bool,
     #[serde(default)]
     request_xor: Option<[u16; 3]>,
     #[serde(default)]
@@ -294,6 +314,18 @@ impl RecordLayout {
     }
 }
 impl Step {
+    // Windows HIDAPI pads feature writes to the collection maximum. Some
+    // numbered status reports are shorter than the configuration report.
+    fn control_size(&self, feature: u16) -> Option<u16> {
+        let size = if self.size == 0 { feature } else { self.size };
+        (size <= feature && self.request.len() <= usize::from(size)).then_some(size)
+    }
+
+    fn vendor_matches(&self, r: &[u8], vid: u16) -> bool {
+        self.vendor_at
+            .is_none_or(|n| r.get(n as usize..n as usize + 2) == Some(vid.to_le_bytes().as_slice()))
+    }
+
     fn valid(&self, index: usize) -> bool {
         self.merge.as_ref().is_none_or(merge::Merge::valid)
             && match (&self.record_layout, self.record) {
@@ -302,6 +334,11 @@ impl Step {
                 _ => false,
             }
             && self.request.len() <= 1024
+            && (self.op != Op::Blitzwave || matches!(self.request.as_slice(), [2 | 3]))
+            && self
+                .masked_echo
+                .is_none_or(|[src, _, mask]| usize::from(src) < self.request.len() && mask != 0)
+            && (!self.xor_report_id_optional || self.xor && self.sum.is_some_and(|s| s[0] == 1))
             && (self.op == Op::Pipe) == self.pipe.is_some()
             && self.pipe.as_ref().is_none_or(|p| p.valid())
             && self
@@ -495,6 +532,13 @@ impl Step {
         {
             return false;
         }
+        if let Some([len, base, marker]) = self.payload_end
+            && r.get(usize::from(len))
+                .and_then(|n| r.get(usize::from(*n) + usize::from(base)))
+                != Some(&marker)
+        {
+            return false;
+        }
         if !self.ranges.is_empty()
             && !self.ranges.iter().any(|&[pos, lo, hi]| {
                 r.get(pos as usize)
@@ -542,10 +586,14 @@ impl Step {
                 };
                 expected.is_some_and(|v| {
                     r.get(a as usize..end).is_some_and(|s| {
-                        s.iter().fold(
-                            0u8,
-                            |a, b| if self.xor { a ^ *b } else { a.wrapping_add(*b) },
-                        ) == v
+                        let sum =
+                            s.iter().fold(
+                                0u8,
+                                |a, b| if self.xor { a ^ *b } else { a.wrapping_add(*b) },
+                            );
+                        sum == v
+                            || self.xor_report_id_optional
+                                && r.first().is_some_and(|id| sum ^ id == v)
                     })
                 })
             })
@@ -954,8 +1002,16 @@ pub(crate) struct Flow {
     strip_suffix: Option<String>,
     #[serde(default)]
     cache: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_attempts: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) detect_keyboard: bool,
     #[serde(default)]
     sleep_on_timeout: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recheck_full_ms: Option<u16>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fixed_steps: bool,
     #[serde(default)]
     backoff: Option<u16>,
     #[serde(default)]
@@ -1103,8 +1159,17 @@ impl Flow {
                 |b| b.valid(&self.steps),
             )
             && self.interval.unwrap_or_default() >= self.min_interval
+            && self.first_attempts.is_none_or(|n| {
+                (1..=10).contains(&n)
+                    && self
+                        .cache
+                        .is_some_and(|[hit, miss]| hit <= 3600 && (1..=3600).contains(&miss))
+            })
             && self.interval.is_none_or(|v| (1..=3600).contains(&v))
             && self.deadline_ms.is_none_or(|ms| (1..=5000).contains(&ms))
+            && self
+                .recheck_full_ms
+                .is_none_or(|ms| (1..=2000).contains(&ms))
             && self.identity_from.is_none_or(|i| (i as usize) < n)
             && self
                 .steps
@@ -1153,6 +1218,11 @@ impl Flow {
         }
     }
     pub fn compatible(&self, base: &Self) -> bool {
+        // The Graphite battery mailbox relies on an exact ordered set of
+        // identity checks and fixed, read-only battery fields.
+        if base.fixed_steps && self.steps != base.steps {
+            return false;
+        }
         let mut copy = self.clone();
         copy.fields.clone_from(&base.fields);
         if let (Some(v), Some(b)) = (&mut copy.bus, &base.bus) {
@@ -1309,15 +1379,70 @@ impl Flow {
             .as_ref()
             .is_some_and(|a| !a.exclude.iter().any(|&[x, y]| (x..=y).contains(&pid)))
     }
+    fn matches_layout(&self, iface: i32, page: u16, usage: u16, sizes: [u16; 3]) -> bool {
+        (self.equal_io.is_empty() || sizes[0] == sizes[1] && self.equal_io.contains(&sizes[0]))
+            && (self.pages.is_empty() || self.pages.contains(&page))
+            && (page >= self.min_page || self.extra_page == Some(page))
+            && self.page.is_none_or(|x| x == page)
+            && (self.usages.is_empty() || self.usages.contains(&usage))
+            && self.interface.is_none_or(|x| x == iface)
+            && self
+                .sizes
+                .iter()
+                .all(|&[i, a, b]| sizes.get(i as usize).is_some_and(|v| (a..=b).contains(v)))
+    }
+
+    /// The request form contains only numeric collection data. A match cannot
+    /// establish a product string, sibling report, or bidirectional report ID.
+    pub(super) fn request_layout(&self, c: &super::RequestInterface) -> Option<bool> {
+        let page = self.page?;
+        if (page < 0xff00 && page != 0x008c)
+            || self.usages.is_empty()
+            || !self.sizes.iter().any(|&[_, lo, _]| lo > 0)
+            || self.sizes.iter().any(|[_, lo, hi]| lo != hi)
+            || self.used_for_discovery()
+            || self.external()
+        {
+            return None;
+        }
+        let (input, output, feature) = c.sizes;
+        if !self.matches_layout(c.iface, c.page, c.usage, [input, output, feature]) {
+            return Some(false);
+        }
+        (self.require_name.is_none()
+            && self.exclude_name.is_none()
+            && self.aliases.is_empty()
+            && self.release.is_none()
+            && self.path_contains.is_none()
+            && self.bluetooth.is_none()
+            && self.descriptor.is_none()
+            && self.keyboard.is_none()
+            && self.directory.is_none()
+            && self.probe.is_none()
+            && self.presence.is_none()
+            && self.power_peer.is_none()
+            && self.audio_gate.is_none()
+            && self
+                .steps
+                .iter()
+                .all(|s| s.send_on.is_none() && s.output_on.is_none() && s.burst.is_none()))
+        .then_some(true)
+    }
+
     fn accepts(&self, api: &HidApi, info: &DeviceInfo, sizes: [u16; 3]) -> bool {
+        if !self.matches_layout(
+            info.interface_number(),
+            info.usage_page(),
+            info.usage(),
+            sizes,
+        ) {
+            return false;
+        }
         if self
             .exclude_name
             .as_ref()
             .is_some_and(|v| super::product(info, "").to_ascii_lowercase().contains(v))
-            || !self.equal_io.is_empty()
-                && (sizes[0] != sizes[1] || !self.equal_io.contains(&sizes[0]))
             || !self.aliases.is_empty() && self.alias(&super::product(info, "")).is_none()
-            || !self.pages.is_empty() && !self.pages.contains(&info.usage_page())
             || self
                 .require_name
                 .as_ref()
@@ -1329,17 +1454,9 @@ impl Flow {
                     .to_ascii_lowercase()
                     .contains(&format!("&col{:02}#", v.collection))
             })
-            || info.usage_page() < self.min_page && self.extra_page != Some(info.usage_page())
-            || self.page.is_some_and(|x| x != info.usage_page())
-            || !self.usages.is_empty() && !self.usages.contains(&info.usage())
-            || self.interface.is_some_and(|x| x != info.interface_number())
             || self.bluetooth.is_some_and(|x| {
                 x != (matches!(info.bus_type(), hidapi::BusType::Bluetooth) || sizes[0] > 64)
             })
-            || !self
-                .sizes
-                .iter()
-                .all(|&[i, a, b]| (a..=b).contains(&sizes[i as usize]))
         {
             return false;
         }
@@ -1470,7 +1587,17 @@ impl Flow {
             }
             let q = step.build(&slots)?;
             let last = i + 1 == self.steps.len();
-            let accept = |raw: &[u8]| {
+            let accept = |sent: &[u8], raw: &[u8]| {
+                // Nibble substitution maps a zero-filled command echo to
+                // nonzero data. Filter the wire payload before decoding.
+                if step.high_nibbles.is_some()
+                    && step.nonzero_from.is_some_and(|i| {
+                        raw.get(i as usize..)
+                            .is_none_or(|b| b.iter().all(|x| *x == 0))
+                    })
+                {
+                    return false;
+                }
                 let transformed;
                 let r = if step.window.is_some()
                     || step.tlv.is_some()
@@ -1484,8 +1611,16 @@ impl Flow {
                 } else {
                     raw
                 };
+                if let Some([src, dest, mask]) = step.masked_echo
+                    && !sent
+                        .get(usize::from(src))
+                        .zip(r.get(usize::from(dest)))
+                        .is_some_and(|(q, a)| q & mask == a & mask)
+                {
+                    return false;
+                }
                 if !step.echo.iter().all(|&[src, dest, len]| {
-                    q.get(src as usize..src as usize + len as usize)
+                    sent.get(src as usize..src as usize + len as usize)
                         .is_some_and(|bytes| {
                             r.get(dest as usize..dest as usize + len as usize) == Some(bytes)
                         })
@@ -1501,31 +1636,31 @@ impl Flow {
                         })
             };
             let mut send = |packet: &[u8]| {
-                if !step.retry_on.is_empty() {
-                    for a in 0..step.attempts {
-                        if crate::hid::traffic::denied() {
-                            return None;
-                        }
-                        if a > 0 {
-                            crate::hid::traffic::retry();
-                        }
-                        let retry = |r: &[u8]| matches(&[r.to_vec()], &step.retry_on);
-                        let packet = exchange(step, packet, a, &|r| retry(r) || accept(r))?;
-                        if !retry(&packet) {
-                            return Some(packet);
-                        }
-                    }
-                    return None;
-                }
-                (0..step.attempts).find_map(|a| {
+                let retry =
+                    |r: &[u8]| !step.retry_on.is_empty() && matches(&[r.to_vec()], &step.retry_on);
+                for a in 0..step.attempts {
                     if crate::hid::traffic::denied() {
                         return None;
                     }
                     if a > 0 {
                         crate::hid::traffic::retry();
                     }
-                    exchange(step, packet, a, &accept)
-                })
+                    // A renewed request ID must also be the one checked by the echo gate.
+                    let revised;
+                    let sent = if step.renew_sequence && a > 0 {
+                        revised = step.build(&slots)?;
+                        revised.as_slice()
+                    } else {
+                        packet
+                    };
+                    match exchange(step, sent, a, &|r| retry(r) || accept(sent, r)) {
+                        Some(r) if !retry(&r) => return Some(r),
+                        // An explicit retry predicate permits only matching replies.
+                        None if !step.retry_on.is_empty() => return None,
+                        _ => {}
+                    }
+                }
+                None
             };
             let r = if step.alternate.is_empty() || self.signature.is_some() {
                 send(&q)
@@ -1728,8 +1863,8 @@ fn start_control(
         .or_else(|| attempt(0))?;
     let mut buf = vec![0; usize::from(size)];
     buf.get_mut(..q.len())?.copy_from_slice(q);
-    // SAFETY: the verified HID descriptor gives the complete padded feature
-    // size, the handle and buffer outlive each synchronous call. On a shared
+    // SAFETY: the feature buffer covers the selected report size and stays
+    // alive with the handle across each synchronous call. On a shared
     // keyboard/mouse receiver only a feature-only handle may be available.
     super::meter::active();
     crate::hid::traffic::io(true).then_some(())?;
@@ -1744,7 +1879,7 @@ fn start_control(
     }
     Some(handle)
 }
-fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, size: u16) -> Option<Device> {
+fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, feature: u16) -> Option<Device> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Devices::HumanInterfaceDevice::HidD_GetFeature;
     if !super::traffic::reserve() {
@@ -1753,6 +1888,7 @@ fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, size: u16) -> Option<De
     super::session::control(info, api, |handle| {
         let mut failed = false;
         let result = flow.execute(|s, q, attempt, accept| {
+            let size = s.control_size(feature)?;
             if attempt == 0 {
                 *handle = start_control(info, handle.take(), q, size);
             }
@@ -1760,14 +1896,14 @@ fn control(api: &HidApi, info: &DeviceInfo, flow: &Flow, size: u16) -> Option<De
             thread::sleep(Duration::from_millis(s.delay.into()));
             let mut buf = vec![0; size.into()];
             buf[0] = *q.first()?;
-            // SAFETY: descriptor length and allocation agree, h lives across all retries.
+            // SAFETY: selected report size and allocation agree, h lives across all retries.
             crate::hid::traffic::io(false).then_some(())?;
             if !unsafe { HidD_GetFeature(h.as_raw_handle(), buf.as_mut_ptr().cast(), size.into()) }
             {
                 failed = true;
                 return None;
             }
-            accept(&buf).then_some(buf)
+            (s.vendor_matches(&buf, info.vendor_id()) && accept(&buf)).then_some(buf)
         });
         if failed {
             handle.take();
@@ -1810,6 +1946,26 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
                 && !v.external()
                 && v.accepts(api, info, [i, o, f])
         })?;
+    if super::playstation::bluetooth_pad(info)
+        && flow.steps.len() == 1
+        && flow.steps[0].op == Op::Input
+    {
+        let mut d = super::playstation::poll(api, info, f, |r| flow.receive(r)).unwrap_or_else(
+            |connected| Device {
+                key: flow.key.clone(),
+                name: flow.name.clone(),
+                kind: flow.kind.clone(),
+                via: "Bluetooth".into(),
+                connected,
+                grace_sec: flow.grace.unwrap_or_default(),
+                ..Device::default()
+            },
+        );
+        if flow.path {
+            d.key.push_str(&super::opaque(info.path().to_bytes()))
+        }
+        return Some(d);
+    }
     if let Some(v) = &flow.signature {
         return v.run(api, info, flow);
     }
@@ -1840,51 +1996,36 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
     if let Some(sec) = flow.backoff {
         return super::vendor::scheduled(info, sec.into(), || run(api, info, flow, o, f));
     }
-    if let Some([success, miss]) = flow.cache {
-        let path = super::identity::cache_key(info);
-        if let Some((t, saved, value)) = CACHE.lock().ok()?.get(&path)
-            && saved == flow
-            && t.elapsed().as_secs()
-                < u64::from(if value.as_ref().is_some_and(|d| d.percent >= 0) {
-                    success
-                } else {
-                    miss
-                })
-        {
-            return value.clone().map(|mut d| {
-                d.replayed = true;
-                d
-            });
-        }
-        let value = run(api, info, flow, o, f);
-        CACHE.lock().ok()?.insert(
-            path,
-            (std::time::Instant::now(), flow.clone(), value.clone()),
-        );
-        return value;
+    let read = || {
+        run(api, info, flow, o, f).or_else(|| {
+            flows
+                .iter()
+                .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
+                .find_map(|other| run(api, info, other, o, f))
+        })
+    };
+    if flow.cache.is_some() {
+        cache::poll(super::identity::cache_key(info), flow, read)
+    } else {
+        read()
     }
-    run(api, info, flow, o, f).or_else(|| {
-        flows
-            .iter()
-            .filter(|other| other.fallback && other.accepts(api, info, [i, o, f]))
-            .find_map(|other| run(api, info, other, o, f))
-    })
 }
-type Cached = (std::time::Instant, Flow, Option<Device>);
-static CACHE: std::sync::Mutex<std::collections::BTreeMap<String, Cached>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub(super) fn sync_receivers(api: &HidApi) {
     audio::sync_receivers(api);
-    if let Ok(mut cache) = CACHE.lock()
-        && !cache.is_empty()
-    {
-        let present: std::collections::BTreeSet<_> = api
-            .device_list()
-            .filter(|c| !super::blocked(c))
-            .map(super::identity::cache_key)
-            .collect();
-        cache.retain(|p, _| present.contains(p));
+    cache::sync(api);
+    sample::sync(api);
+}
+
+fn keyboard_only(collections: impl Iterator<Item = (u16, u16)>) -> bool {
+    let mut keyboard = false;
+    for pair in collections {
+        match pair {
+            (1, 6) => keyboard = true,
+            (1, 2 | 4 | 5) | (0x0d, 5) => return false,
+            _ => {}
+        }
     }
+    keyboard
 }
 // Certain receivers temporarily forward commands. Never leave the route open on a timeout.
 struct RouteGuard<'a> {
@@ -2010,6 +2151,11 @@ fn run(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<D
     if let Some(opts) = &flow.audio_gate {
         return audio::gate(info, flow, opts, || transaction(api, info, flow, o, f));
     }
+    if let Some(ms) = flow.recheck_full_ms {
+        return sample::recheck_full(super::identity::cache_key(info), flow, ms, || {
+            transaction(api, info, flow, o, f)
+        });
+    }
     transaction(api, info, flow, o, f)
 }
 fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> Option<Device> {
@@ -2030,6 +2176,12 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     }
     if flow.steps[0].op == Op::Present {
         return flow.execute(|_, _, _, _| Some(vec![1]));
+    }
+    if flow.steps[0].op == Op::Blitzwave {
+        let dev = crate::hid::access::open(info, api).ok()?;
+        return flow.execute(|step, q, _, accept| {
+            scuf::read(&dev, o, q[0], step.timeout).filter(|r| accept(r))
+        });
     }
     if flow.listen {
         let mut confirm = sample::Confirm::default();
@@ -2115,6 +2267,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 kind: flow.kind.clone(),
                 via: super::WIRELESS.into(),
                 asleep: true,
+                no_response: true,
                 grace_sec: flow.grace.unwrap_or(1800),
                 detail: flow.busy_detail.clone()?,
                 ..Device::default()
@@ -2377,13 +2530,6 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                 }
                 return None;
             }
-            let revised;
-            let q = if step.renew_sequence && a > 0 {
-                revised = step.build(&[])?;
-                revised.as_slice()
-            } else {
-                q
-            };
             let mut padded;
             let q = if let Some(fill) = step.fill_feature {
                 if usize::from(f) < q.len() || f > 1024 {
@@ -2440,10 +2586,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
                     && (a > 0
                         || step.first_reject.is_empty()
                         || !matches(&[r.to_vec()], &step.first_reject))
-                    && step.vendor_at.is_none_or(|n| {
-                        r.get(n as usize..n as usize + 2)
-                            == Some(info.vendor_id().to_le_bytes().as_slice())
-                    })
+                    && step.vendor_matches(r, info.vendor_id())
                     || a + 1 == step.attempts
                         && !step.stale.is_empty()
                         && matches(&[r.to_vec()], &step.stale)
@@ -2451,6 +2594,7 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
         })
         .or_else(|| {
             (asleep || (flow.sleep_on_timeout && !super::traffic::denied())).then(|| Device {
+                no_response: !asleep,
                 key: flow.key.clone(),
                 name: flow.name.clone(),
                 kind: flow.kind.clone(),
@@ -2485,6 +2629,17 @@ fn transaction(api: &HidApi, info: &DeviceInfo, flow: &Flow, o: u16, f: u16) -> 
     }
     if d.asleep && flow.wired {
         d.via = super::CABLE.into();
+    }
+    if flow.detect_keyboard
+        && keyboard_only(
+            api.device_list()
+                .filter(|c| {
+                    c.vendor_id() == info.vendor_id() && c.product_id() == info.product_id()
+                })
+                .map(|c| (c.usage_page(), c.usage())),
+        )
+    {
+        d.kind = "keyboard".into();
     }
     if !flow.aliases.is_empty() {
         d.name = flow.alias(&super::product(info, ""))?.into();

@@ -1,0 +1,67 @@
+{
+  "adapter": "Gaming",
+  "id": "248D:5B5F",
+  "name": "AULA SC580 SE",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:248D:5B5F",
+        "name": "AULA SC580 SE",
+        "kind": "mouse",
+        "page": 65280,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [12,1,32,0,0],
+            "min": 20,
+            "timeout": 700,
+            "accept": [
+              [0,0,12,12,255],
+              [0,2,32,32,255],
+              [0,19,0,2,255],
+              [0,18,0,100,255]
+            ],
+            "descriptorSize": true,
+            "fillFeature": 0,
+            "sequence": [4,0,255],
+            "renewSequence": true,
+            "delay": 20,
+            "attempts": 2,
+            "firstReject": [
+              [0,6,0,0,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,18],
+            "scale": 0,
+            "add": 100,
+            "full": [
+              [0,19,2,2,255]
+            ],
+            "when": [
+              [0,19,2,2,255]
+            ]
+          },
+          {
+            "from": [0,18],
+            "charging": [
+              [0,19,1,1,255]
+            ],
+            "when": [
+              [0,18,1,100,255]
+            ]
+          }
+        ],
+        "wired": false,
+        "fullSignal": true,
+        "sizes": [
+          [2,33,1024]
+        ]
+      }
+    ]
+  }
+}

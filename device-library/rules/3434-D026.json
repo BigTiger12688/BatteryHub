@@ -171,6 +171,10 @@
           [
             53405,
             "Keychron G6 HE 8K"
+          ],
+          [
+            53344,
+            "Keychron M6"
           ]
         ],
         "usbOnly": true,
@@ -223,7 +227,8 @@
           "bigEndian": false,
           "allow": [
             53346,
-            53348
+            53348,
+            53344
           ],
           "deny": [
             16388,

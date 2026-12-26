@@ -31,6 +31,7 @@ mod power;
 mod scheduled;
 pub(crate) use power::conserve_power;
 pub use power::{enable_power_events, power_events, take_link_changes};
+pub(crate) mod playstation;
 mod profile_policy;
 mod rapoo;
 mod receivers;
@@ -404,7 +405,8 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
                 let rank = |d: &Device| (d.live() && !d.replayed, d.live(), d.connected);
                 if rank(&incoming) > rank(previous)
                     || rank(&incoming) == rank(previous)
-                        && incoming.battery_identity < previous.battery_identity
+                        && (&incoming.battery_identity, &incoming.kind)
+                            < (&previous.battery_identity, &previous.kind)
                 {
                     *previous = incoming;
                 }
@@ -413,8 +415,13 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
             // A second collection can still have a live reading even when
             // the first reported a sleeping or disconnected radio.
             if incoming.connected
+                && !incoming.asleep
+                && !incoming.replayed
                 && (!previous.connected
+                    || previous.asleep
+                    || previous.replayed
                     || incoming.via == CABLE
+                        && (incoming.live() || incoming.charging && incoming.cached_at.is_none())
                     || (previous.via != CABLE && !previous.live() && incoming.live()))
             {
                 std::mem::swap(previous, &mut incoming);
@@ -575,6 +582,40 @@ mod tests {
     }
 
     #[test]
+    fn incompatible_kinds_and_sleeping_cables_cannot_overwrite_a_live_radio() {
+        let mouse = Device {
+            key: "shared".into(),
+            kind: "mouse".into(),
+            percent: 31,
+            via: WIRELESS.into(),
+            ..Default::default()
+        };
+        for other in [
+            Device {
+                key: "shared".into(),
+                kind: "headset".into(),
+                charging: true,
+                via: CABLE.into(),
+                ..Default::default()
+            },
+            Device {
+                key: "shared".into(),
+                kind: "mouse".into(),
+                asleep: true,
+                via: CABLE.into(),
+                ..Default::default()
+            },
+        ] {
+            for pair in [[other.clone(), mouse.clone()], [mouse.clone(), other]] {
+                let mut out = BTreeMap::new();
+                for d in pair {
+                    combine(&mut out, d)
+                }
+                assert_eq!(out["shared"], mouse);
+            }
+        }
+    }
+    #[test]
     fn distinct_units_never_combine_charge_state_and_level() {
         let level = Device {
             key: "unit".into(),
@@ -646,6 +687,51 @@ mod tests {
         assert_eq!(Reading::new(0, false).unwrap().percent, 0);
         assert!(Reading::new(101, false).is_none());
         assert!(Reading::new(255, false).is_none());
+    }
+
+    #[test]
+    fn wdbm_20261226_every_audited_id_has_an_executable_route() {
+        // The first three columns contain the scope, source and unquoted ID.
+        let csv = include_str!("../../docs/audits/wdbm-20261226/devices.csv");
+        let mut seen = std::collections::BTreeSet::new();
+        let mut counts = [0; 3];
+        let mut serials = 0;
+        for row in csv.lines().skip(1) {
+            let mut fields = row.split(',');
+            let source = fields.next().unwrap();
+            counts[match source {
+                "两批申请" => 0,
+                "表内单独追加" => 1,
+                "表外补充" => 2,
+                _ => panic!("{source}"),
+            }] += 1;
+            let id = fields.nth(1).unwrap();
+            let (v, p) = models::pair(id).unwrap();
+            assert!(seen.insert((v, p)), "duplicate {id}");
+            assert!(!safety::blocked_product((v, p)), "blocked {id}");
+            if row.contains(",atk_serial.cpp,") {
+                let (rule, f) = system::serial(p).unwrap();
+                assert_eq!(rule, "atk-serial");
+                assert_eq!(f.serial_product(), Some([v, p]));
+                serials += 1;
+                continue;
+            }
+            assert!(matched(v, p), "{id}");
+            let cfg = engine::BASE
+                .configs
+                .load(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(cfg.valid(), "{id}");
+            assert!(
+                !cfg.flows.is_empty()
+                    || !cfg.endpoints.is_empty()
+                    || cfg.notification.is_some()
+                    || cfg.wireless.is_some()
+                    || cfg.radio.is_some(),
+                "empty {id}"
+            );
+        }
+        assert_eq!((counts, serials, seen.len()), ([456, 1, 30], 3, 487));
     }
 
     #[test]

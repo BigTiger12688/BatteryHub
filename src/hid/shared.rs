@@ -448,9 +448,19 @@ mod tests {
                 .values()
                 .filter(|f| f.as_str() == "Rongyuan")
                 .count(),
-            86
+            88
         );
-        assert_eq!(super::super::engine::snapshot().shared.len(), 235);
+        let snapshot = super::super::engine::snapshot();
+        assert_eq!(snapshot.shared.len(), 237);
+        for id in ["374A:A281", "374A:A334"] {
+            assert_eq!(snapshot.shared[id], "Rongyuan");
+            let slots = engine::report_by_id(id, "Slots").unwrap();
+            assert_eq!(slots.collection, (0xffff, 2));
+            assert_eq!(slots.request, [0, 0xf7]);
+            let frame = [0, 0xf7, 48, 75, 0, 1, 1];
+            assert_eq!(slots.frames[0].decode(&frame), Reading::new(48, false));
+            assert!(slots.frames[1].decode(&frame).is_none());
+        }
         assert_eq!(
             decode_slots(&[0, 0xF7, 44, 66, 0, 0, 1]),
             [Reading::new(44, false), Reading::new(66, false)]

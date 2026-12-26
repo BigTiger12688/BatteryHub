@@ -138,7 +138,7 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 
 ### 设备读取依赖
 
-[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 1,569 份规则，包含 20 份 Windows 规则、23 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。这里记录代码依赖，具体硬件批次仍需实测。
+[设备库](../device-library/rules)中的“驱动”通常指 BatteryHub 内部的协议读取代码。按 JSON 文件统计，本次核对 2,033 份规则，包含 22 份 Windows 规则、28 条系统读取流程，覆盖下表全部 11 种 `config.flows[].system.transport`。同一规则可以对应多个产品或多条流程。这里记录代码依赖，具体硬件批次仍需实测。
 
 | 读取方式 | 前提与检查方法 |
 | --- | --- |
@@ -146,9 +146,9 @@ $study.batteries[0].recent | Format-Table time,raw,mv,charging,candidate,display
 | [`hidUsage`、`batteryClass`](../src/windows_devices/generic.rs) | 使用系统 HID 电量字段或电池类接口。电池类规则只匹配 QCY H3 Pro（3654:4A55）。 |
 | [`bluetooth`](../src/windows_devices/bluetooth.rs) | Windows 蓝牙设备属性和[可匹配的广播](../src/windows_devices/earbuds.rs)。先配对并检查系统是否有百分比。 |
 | [`rfcomm`](../src/windows_devices/rfcomm.rs) | Galaxy Buds、华为、摩托罗拉、Nothing、Sony、Soundcore 和 Marshall 的对应型号需要已连接且通过认证的经典蓝牙及相应服务。Marshall 还读取 BLE 电量。[Windows 蓝牙套接字](https://learn.microsoft.com/en-us/windows/win32/bluetooth/bluetooth-and-socket)无需 AAP 桥。 |
-| [`gatt`、`batteryService`](../src/windows_devices/gatt.rs) | Windows BLE 服务。GameSir Cyclone Pro 需配对，JBL Flip 7 需地址匹配。Armor X Pro 需 045E:0B12 接收器和唯一广播目标。 |
+| [`gatt`、`batteryService`](../src/windows_devices/gatt.rs) | Windows BLE 服务。GameSir Cyclone Pro 需配对。G8+ 可使用已配对服务，或在唯一匹配的经典蓝牙主机在线且广播目标唯一时访问未配对服务。JBL Flip 7 和 Charge 6 需型号及地址匹配。Armor X Pro 需 045E:0B12 接收器和唯一广播目标。 |
 | [`gamingInput`、`xInput`](../src/windows_devices/controllers.rs) | Windows 手柄接口。系统只给出高低档位时无法获得逐百分比读数。 |
-| [`serial`](../src/windows_devices/atk_serial.rs) | 需要未被占用的虚拟 COM 口。ATK N9 Pro（373B:11CA、11CB）、N9 Ultra（373B:1203、1204）、Sony INZONE H7/H9（054C:0E53）、Razer Kraken V3 Pro（1532:052C）。Razer 另需 HID，Synapse 运行时跳过。符合条件的 USB CDC 设备可用 [Windows 串口驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)，其他设备依厂商要求。 |
+| [`serial`](../src/windows_devices/atk_serial.rs) | 需要未被占用的虚拟 COM 口。ATK N9 Pro（373B:11CA、11CB）、N9 Ultra（373B:1203、1204）、Fuxi-H6 等（3206:0861、0871、0881）、Sony INZONE H7/H9（054C:0E53）、Razer Kraken V3 Pro（1532:052C）。Razer 另需 HID，Synapse 运行时跳过。符合条件的 USB CDC 设备可用 [Windows 串口驱动](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)，其他设备依厂商要求。 |
 | [`adaptiveCard`](../src/windows_devices/phonelink.rs) | 依赖“手机连接”生成的本地开始菜单卡片。目前识别英文或日文的已连接格式。文件超过三小时未更新时标记为休眠。 |
 | [`accessory`](airpods-aap.md) | 只有 AAP 增强读取需要额外桥接驱动。Apple 的 10% 广播无需该驱动。 |
 | [HeadsetControl](../src/headset.rs)、[USBPcap](../src/hid/custom/assistant/capture/transport.rs) | 前者为可选耳机读取程序，后者为 USB 抓包驱动。常规读取无需 USBPcap。 |

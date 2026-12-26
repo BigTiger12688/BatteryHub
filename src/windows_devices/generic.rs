@@ -78,6 +78,7 @@ impl Collection {
         &self,
         cfg: &Source,
         vid: u16,
+        bluetooth_input: bool,
         mut before_read: impl FnMut() -> bool,
     ) -> Option<(i32, bool)> {
         let caps = &self.caps;
@@ -141,9 +142,16 @@ impl Collection {
                 let Some(raw) = report.value(cap, usage) else {
                     continue;
                 };
-                let charging = report.charging(&values);
-                if let Some(percent) = scale(cfg, vid, raw, cap.LogicalMin, cap.LogicalMax)
-                    && (percent > 0 || charging)
+                let apple = apple_bt_input(vid, bluetooth_input, cap.ReportID);
+                // The 0x90 report can keep Fully Charged set after unplugging.
+                let charging = !apple && report.charging(&values);
+                if let Some(percent) = scale(
+                    cfg,
+                    vid,
+                    raw,
+                    cap.LogicalMin,
+                    if apple { 100 } else { cap.LogicalMax },
+                ) && (percent > 0 || charging)
                 {
                     return Some((percent, charging));
                 }
@@ -174,6 +182,9 @@ fn contains_usage(cap: &HIDP_VALUE_CAPS, usage: u16) -> bool {
     }
 }
 
+fn apple_bt_input(vid: u16, bluetooth_input: bool, report: u8) -> bool {
+    bluetooth_input && vid == 0x004c && report == 0x90
+}
 fn scale(cfg: &Source, vid: u16, raw: u32, min: i32, max: i32) -> Option<i32> {
     // Some devices declare a byte but already report percentages.
     if cfg.values.contains(&u32::from(vid)) || min >= max {
@@ -387,16 +398,22 @@ pub(super) fn scan(
             // Only enter the accounting scope at a real feature/input GET.
             let mut scope = None;
             let value = item
-                .battery(&rule.src, vid, || {
-                    if !monitor {
-                        return true;
-                    }
-                    scope.get_or_insert_with(|| {
-                        let policy = crate::hid::custom::policy_for_id(rule.id).unwrap_or_default();
-                        traffic::known((vid, pid), &key, policy)
-                    });
-                    traffic::io(false)
-                })
+                .battery(
+                    &rule.src,
+                    vid,
+                    bt && matches!(kind, Some("keyboard" | "mouse")),
+                    || {
+                        if !monitor {
+                            return true;
+                        }
+                        scope.get_or_insert_with(|| {
+                            let policy =
+                                crate::hid::custom::policy_for_id(rule.id).unwrap_or_default();
+                            traffic::known((vid, pid), &key, policy)
+                        });
+                        traffic::io(false)
+                    },
+                )
                 .and_then(|(percent, charging)| rule.decode(&[percent as u8, u8::from(charging)]));
             if scope.is_some() && !traffic::denied() {
                 traffic::finish(Some(&key), value.is_some());
@@ -513,6 +530,11 @@ mod tests {
     #[test]
     fn hid_levels_respect_declared_ranges_and_apple_quirk() {
         let cfg = provider("hidUsage").unwrap().src;
+        assert!(apple_bt_input(0x4c, true, 0x90));
+        assert!(!apple_bt_input(0x4c, false, 0x90));
+        assert!(!apple_bt_input(0x4c, true, 0x91));
+        assert_eq!(scale(&cfg, 0x004c, 73, 0, 100), Some(73));
+        assert_eq!(scale(&cfg, 0x004c, 73, 0, 255), Some(28));
         assert_eq!(scale(&cfg, 0x05ac, 85, 0, 255), Some(85));
         assert_eq!(scale(&cfg, 0x1234, 128, 0, 255), Some(50));
         assert_eq!(scale(&cfg, 0x1234, 50, 20, 80), Some(50));

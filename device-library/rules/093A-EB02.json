@@ -1,0 +1,71 @@
+{
+  "adapter": "Special",
+  "id": "093A:EB02",
+  "name": "Ninjutso Sora V3",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:093A:EB02",
+        "name": "Ninjutso Sora V3",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [6,19,0,0,1,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 16,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,19,19,255],
+              [0,8,1,1,255]
+            ],
+            "exact": true,
+            "size": 16,
+            "delay": 60
+          },
+          {
+            "op": "feature",
+            "request": [6,18,0,0,1,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 16,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,18,18,255]
+            ],
+            "exact": true,
+            "size": 16,
+            "delay": 60
+          },
+          {
+            "op": "feature",
+            "request": [6,17,0,0,1,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 16,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,17,17,255]
+            ],
+            "exact": true,
+            "size": 16,
+            "delay": 60
+          }
+        ],
+        "fields": [
+          {
+            "from": [1,8],
+            "charging": [
+              [2,8,1,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [2,16,16]
+        ],
+        "wired": false
+      }
+    ]
+  }
+}

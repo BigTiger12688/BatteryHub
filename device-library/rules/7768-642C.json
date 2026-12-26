@@ -1,0 +1,43 @@
+{
+  "adapter": "Vendor",
+  "id": "7768:642C",
+  "name": "Inphic IN9 SLE",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:7768:642C",
+        "name": "Inphic IN9 SLE",
+        "kind": "mouse",
+        "page": 65458,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "setOutput",
+            "request": [6,5],
+            "min": 14,
+            "timeout": 500,
+            "accept": [
+              [0,0,6,6,255],
+              [0,1,5,5,255],
+              [0,2,38,38,255]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,13]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      }
+    ]
+  }
+}

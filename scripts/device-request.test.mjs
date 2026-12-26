@@ -96,7 +96,7 @@ test("known IDs alone cannot confirm a device, even with generic keyboard and mo
   assert.equal(classify(sameModel).status,"layout-match")
   assert.equal(classify(sameModel.replace("if2","Device type: mouse\nif2")).status,"model-review")
 })
-test("a mouse sharing the EVision keyboard layout needs review (issue #7)",()=>{
+test("the native M220 rule takes precedence over EVision keyboard detection (issue #7)",()=>{
   const report=body("17EF:627F",[
     "HID release: 0110",
     "if1 0001:0080 2/0/0","if1 000C:0001 3/0/0","if1 FF1C:0092 64/64/0",
@@ -105,17 +105,21 @@ test("a mouse sharing the EVision keyboard layout needs review (issue #7)",()=>{
     .replace("Test device","Lenovo Legion M220 Wireless RGB Gaming Mouse")
   const request=report+"\n### Where can you see the battery level? / 在哪里能看到电量？\nNo reading found / 暂未找到"
   const reply=response(classify(request))
-  assert.deepEqual(reply.labels,["device-request","status:model-review","device:17ef-627f"])
-  assert.match(reply.body,/different device type/)
+  assert.deepEqual(reply.labels,["device-request","status:layout-match","device:17ef-627f"])
+  assert.match(reply.body,/awaiting verification/)
   assert.doesNotMatch(reply.body,/try experimental detection|Try a proposed profile|@someone/i)
   assert.throws(()=>candidatePatch(request))
-  // The declared physical type, not a composite collection, establishes a conflict.
+  assert.equal(classify(report.replace("Device type: mouse","Device type: keyboard")).status,"model-review")
+  assert.equal(classify(report.replace("64/64/0","64/63/0")).status,"layout-mismatch")
+  // Unbound mice sharing the keyboard collection still require review.
+  const unknown=report.replace("17EF:627F","1234:5678")
+  assert.equal(classify(unknown).status,"model-review")
+  assert.match(response(classify(unknown)).body,/different device type/)
   for(const type of ["keyboard","other",""]) {
-    const changed=report.replace("Device type: mouse",type ? "Device type: "+type : "")
+    const changed=unknown.replace("Device type: mouse",type ? "Device type: "+type : "")
     assert.equal(classify(changed).status,"auto-detect")
   }
-  assert.equal(classify(report.replace("17EF:627F","1234:5678")).status,"model-review")
-  assert.equal(classify(report.replace("64/64/0","64/63/0")).status,"needs-capture")
+  assert.equal(classify(unknown.replace("64/64/0","64/63/0")).status,"needs-capture")
 })
 test("only unambiguous candidates produce applicable numeric patches",()=>{
   for(const [id,layout] of [["342D:BEEF",sonix],["41E4:BEEF",by]]) {

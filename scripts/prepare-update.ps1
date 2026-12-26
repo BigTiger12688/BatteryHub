@@ -40,7 +40,7 @@ if ($Product -eq 'library') {
     $catalog = ConvertFrom-Json -AsHashtable -InputObject $document
     if ($catalog.schema -ne 1 -or $catalog.version -isnot [long] -or
         $catalog.version -lt 1 -or $catalog.version -gt [uint32]::MaxValue -or
-        $catalog.rules -isnot [array] -or $catalog.rules.Count -gt 2048) {
+        $catalog.rules -isnot [array]) {
         throw 'Invalid library header. Run the Rust library tests before signing.'
     }
     $tag = "device-library-v$($catalog.version)"

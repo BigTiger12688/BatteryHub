@@ -165,9 +165,11 @@ pub struct RequestInterface {
 /// generic keyboard or mouse collections on a composite receiver.
 pub fn request_kind(vid: u16, pid: u16) -> Option<&'static str> {
     let db = engine::snapshot();
-    let cfg = db.configs.get(&engine::key((vid, pid)))?;
+    let id = engine::key((vid, pid));
+    let cfg = db.configs.get(&id)?;
     if shared(vid, pid, cfg)
         || matches!(cfg.radio.as_deref(), Some(super::vendor::Radio::Indexed(_)))
+        || cfg.has_flows() && engine::config(&id).flows.iter().any(|f| f.detect_keyboard)
     {
         return None;
     }
@@ -225,7 +227,21 @@ fn known_layout(
     if let Some(w) = cfg.wireless.as_ref().filter(|w| !w.routes.is_empty()) {
         return Some(w.routes.iter().any(|r| route_matches(r, pid, c, all)));
     }
-    super::endpoints::accepts_layout((vid, pid), c.iface, usage, c.sizes)
+    let endpoint = super::endpoints::accepts_layout((vid, pid), c.iface, usage, c.sizes);
+    if endpoint == Some(true) || cfg.flows.is_empty() {
+        return endpoint;
+    }
+    // A VID:PID can expose a legacy endpoint and a different, equally valid
+    // HID flow. The numeric checks are shared with the runtime selector.
+    let mut result = Some(false);
+    for flow in &cfg.flows {
+        match flow.request_layout(c) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => result = None,
+        }
+    }
+    result.or(endpoint)
 }
 
 fn known_request(
@@ -452,6 +468,37 @@ mod tests {
             usage,
             sizes,
         }
+    }
+    #[test]
+    fn numeric_hid_flows_and_legacy_endpoints_share_the_same_id() {
+        // Raigor's battery collection alone cannot prove mouse vs keyboard.
+        assert_eq!(request_kind(0x32c2, 0x0018), None);
+        let near = |i, o| iface(1, 0xffa0, 2, (i, o, 0));
+        for (i, o) in [(128, 128), (64, 64), (64, 256)] {
+            assert_eq!(
+                request_match(0x363c, 0xed00, &[near(i, o)]).0,
+                "layout-match"
+            );
+        }
+        assert_eq!(
+            request_match(0x363c, 0xed00, &[near(64, 128)]).0,
+            "layout-mismatch"
+        );
+        for (mi, status) in [(0, "layout-mismatch"), (1, "layout-match")] {
+            assert_eq!(
+                request_match(0x258a, 0x0138, &[iface(mi, 0xff02, 2, (8, 0, 520))]).0,
+                status
+            );
+        }
+        // Report D0 or E0 is essential and is absent from a request form.
+        assert_eq!(
+            request_match(0x35bb, 0xa008, &[iface(1, 0xff02, 2, (64, 64, 0))]).0,
+            "id-only"
+        );
+        assert_eq!(
+            request_match(0x320f, 0x22ba, &[iface(1, 0xff1c, 0x92, (64, 64, 0))]).0,
+            "shared-id"
+        );
     }
     #[test]
     fn shared_identifiers_are_selected_by_rule_conditions() {

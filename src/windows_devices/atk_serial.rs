@@ -198,6 +198,31 @@ mod tests {
     use super::*;
     #[test]
     fn serial_scope() {
+        for pid in [0x0861, 0x0871, 0x0881] {
+            assert_eq!(
+                model(&format!(r"USB\VID_3206&PID_{pid:04X}&MI_00\AB")),
+                Some(pid)
+            );
+            assert_eq!(
+                model(&format!(r"USB\VID_373B&PID_{pid:04X}&MI_00\AB")),
+                None
+            );
+            let (_, f) = system::serial(pid).unwrap();
+            let run = |state, level, n| {
+                f.stream(|q, _, parse| {
+                    let mut reply = [0u8; 64];
+                    reply[2] = q[2];
+                    reply[4] = if q[2] == 4 { state } else { level };
+                    parse(&reply[..n])
+                })
+            };
+            let d = run(1, 0x80 | 69, 64).unwrap();
+            assert_eq!((d.percent, d.charging), (69, true));
+            assert!(run(1, 105, 64).is_none_or(|d| !d.live()));
+            assert!(run(0, 91, 64).is_none_or(|d| !d.live()));
+            assert!(run(2, 91, 64).is_none());
+            assert!(run(1, 91, 63).is_none());
+        }
         assert_eq!(model(r"USB\VID_054C&PID_0E53&MI_00\AB"), Some(0x0e53));
         assert_eq!(model(r"USB\VID_+54C&PID_0E53&MI_00\AB"), None);
         assert_eq!(model(r"USB\VID_054C&PID_+E53&MI_00\AB"), None);

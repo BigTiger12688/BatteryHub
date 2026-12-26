@@ -1,0 +1,79 @@
+{
+  "adapter": "Vendor",
+  "id": "35BB:D3F8",
+  "name": "HECATE G5M PRO Dual 8K",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hecate:g5mpro:dual8k",
+        "name": "HECATE G5M PRO Dual 8K",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [160,2],
+            "min": 64,
+            "exact": true,
+            "timeout": 250,
+            "accept": [
+              [0,0,161,161,255],
+              [0,1,2,2,255],
+              [0,26,2,2,255],
+              [0,27,37,37,255],
+              [0,28,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,29],
+            "when": [
+              [0,29,188,188,255],
+              [0,30,2,2,255],
+              [0,31,38,38,255],
+              [0,32,1,1,255],
+              [0,33,3,3,255]
+            ],
+            "unknown": true,
+            "scale": 0,
+            "chargeAlways": true
+          },
+          {
+            "from": [0,29],
+            "when": [
+              [0,29,100,100,255],
+              [0,30,2,2,255],
+              [0,31,38,38,255],
+              [0,32,1,1,255],
+              [0,33,3,3,255]
+            ],
+            "full": [
+              [0,30,2,2,255],
+              [0,31,38,38,255],
+              [0,32,1,1,255],
+              [0,33,3,3,255]
+            ]
+          },
+          {
+            "from": [0,29],
+            "when": [
+              [0,29,0,99,255]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "fullSignal": true,
+        "recheckFullMs": 2000
+      }
+    ]
+  }
+}

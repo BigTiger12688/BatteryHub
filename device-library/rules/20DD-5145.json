@@ -1,0 +1,49 @@
+{
+  "adapter": "SoundPad",
+  "id": "20DD:5145",
+  "name": "BEITONG KP40",
+  "config": {
+    "icon": "gamepad",
+    "flows": [
+      {
+        "key": "beitong:5145",
+        "name": "BEITONG KP40",
+        "kind": "gamepad",
+        "page": 255,
+        "usages": [3],
+        "steps": [
+          {
+            "op": "output",
+            "request": [2,173],
+            "min": 5,
+            "timeout": 600,
+            "accept": [
+              [0,0,2,2,255],
+              [0,1,173,173,255]
+            ],
+            "highNibbles": [0,4,6,9,12,14,2,10,15,7,1,13,5,11,8,3],
+            "substitute": [2,4],
+            "xorLow": 8,
+            "attempts": 5,
+            "nonzeroFrom": 2
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,2],
+            "charging": [
+              [0,4,1,1,15]
+            ]
+          }
+        ],
+        "wired": true,
+        "grace": 1800,
+        "sizes": [
+          [0,5,65535],
+          [1,3,65535]
+        ],
+        "sleepOnTimeout": true
+      }
+    ]
+  }
+}

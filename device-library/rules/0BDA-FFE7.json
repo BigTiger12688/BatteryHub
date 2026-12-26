@@ -1,0 +1,54 @@
+{
+  "adapter": "Shared",
+  "id": "0BDA:FFE7",
+  "name": "AGM535R",
+  "config": {
+    "reports": [
+      "Motospeed"
+    ],
+    "icon": "mouse",
+    "wireless": {
+      "routes": [
+        {
+          "report": "Motospeed",
+          "layouts": [
+            {
+              "sizes": [
+                [0,21,65535],
+                [1,21,65535]
+              ],
+              "minPage": 65280,
+              "interface": 4
+            }
+          ],
+          "key": "hid",
+          "kind": "mouse",
+          "via": "2.4 GHz",
+          "graceSec": 1800,
+          "name": "AGM535R",
+          "timeouts": [1500]
+        }
+      ]
+    }
+  },
+  "templates": {
+    "Motospeed": {
+      "collection": "FF00:0001",
+      "request": [181,6],
+      "frames": [
+        {
+          "length": 21,
+          "percent": 20,
+          "when": [
+            [0,180],
+            [20,1,100,127]
+          ],
+          "charging": [
+            [20,128,128,128]
+          ],
+          "mask": 127
+        }
+      ]
+    }
+  }
+}

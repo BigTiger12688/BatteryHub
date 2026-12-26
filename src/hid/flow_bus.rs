@@ -63,11 +63,14 @@ impl Bus {
     fn identity(&self, d: &mut Device, child: u32, pid: u16, raw: String) {
         let lower = raw.to_ascii_lowercase();
         let (hi, kind, fallback) = &self.category;
+        // Bragi headsets use both 0Axx and 2Axx. A reported child
+        // takes precedence over the physical receiver's product ID.
+        let prefix = if child == 0 { u32::from(pid) } else { child } >> 8;
         if let Some((_, name, kind)) = self.models.iter().find(|m| m.0 == child) {
             d.name = name.clone();
             d.kind = kind.clone()
-        } else if child >> 8 == *hi
-            || child == 0 && u32::from(pid) >> 8 == *hi
+        } else if prefix == *hi
+            || *hi == 0x0a && prefix == 0x2a && kind == "headset"
             || lower.contains(kind)
         {
             d.name = if lower.contains("receiver") {
@@ -221,6 +224,23 @@ pub(in crate::hid) fn poll(api: &HidApi, tx: &std::sync::mpsc::Sender<Device>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bragi_headset_prefix_on_child_or_standalone() {
+        let cfg = engine::config("1B1C:2A08");
+        let bus = cfg.flows[0].bus.as_ref().unwrap();
+        for (child, pid, expected) in [
+            (0, 0x2a08, "headset"),
+            (0x2a02, 0x2b22, "headset"),
+            (0x2b22, 0x2a08, "mouse"),
+        ] {
+            let mut d = Device {
+                kind: "mouse".into(),
+                ..Device::default()
+            };
+            bus.identity(&mut d, child, pid, "Corsair Receiver".into());
+            assert_eq!(d.kind, expected);
+        }
+    }
     #[test]
     fn slot_filter_framing_and_multi_byte_fields() {
         let cfg = engine::config("1B1C:0A3D");

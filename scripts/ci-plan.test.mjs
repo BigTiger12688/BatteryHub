@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
 import {route, plan, verifiedRun, decide} from './ci-plan.mjs'
 
 const tree = 'a'.repeat(40), head = 'b'.repeat(40), base = 'c'.repeat(40)
@@ -132,4 +132,15 @@ test('artifact and installer are package-only and device cache writes are restri
   assert.match(yaml,/actions\/upload-artifact@\w+\s+if: env.MODE == 'package'/)
   assert.match(yaml,/name: Share tested tools only from main\s+if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/)
   assert.doesNotMatch(yaml,/contents: write|gh release|prepare-update\.ps1/)
+})
+
+test('CI registers every automation and browser test', () => {
+  const workflow=readFileSync('.github/workflows/build.yml','utf8')
+  const ui=JSON.parse(readFileSync('frontend/package.json','utf8')).scripts.test
+  assert.match(workflow,/working-directory: frontend[\s\S]*?\n +npm test\b/)
+  const commands=workflow.split('\n').filter(line=>line.includes('node --test')).join(' ')
+  for(const name of readdirSync('scripts').filter(n=>n.endsWith('.test.mjs')))
+    assert(commands.split(/\s+/).includes('scripts/'+name),'unregistered '+name)
+  for(const name of readdirSync('frontend/tests').filter(n=>n.endsWith('.mjs')))
+    assert(ui.split(/\s+/).includes('tests/'+name),'unregistered '+name)
 })

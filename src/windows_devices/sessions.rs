@@ -557,6 +557,17 @@ impl Drop for Slot {
         }
     }
 }
+// An unpaired LE service is eligible only with one connected Classic host.
+// Don't attribute a nearby controller to a generic Switch or DS4 by PID alone.
+fn g8_host(groups: &Groups) -> Option<&String> {
+    let mut hosts = groups.iter().filter(|(_, g)| {
+        g.classic_addr.is_some_and(|a| {
+            a >> 32 == 0xa05a || g.name.to_ascii_lowercase().starts_with("gamesir-g8+")
+        })
+    });
+    let (id, _) = hosts.next()?;
+    hosts.next().is_none().then_some(id)
+}
 fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
     let mut jobs = BTreeMap::new();
     for r in &receivers.devices {
@@ -598,6 +609,18 @@ fn targets(groups: &Groups, receivers: &Receivers) -> BTreeMap<Key, Job> {
                 Job::Paired(r.id.clone(), r.present),
             );
         }
+    }
+    if let Some(r) = receivers.devices.iter().find(|r| r.id == "gamesir-g8")
+        && !jobs
+            .values()
+            .any(|j| matches!(j, Job::Paired(rule,_) if *rule==r.id))
+        && let Some(host) = g8_host(groups)
+    {
+        // Zero is never a Bluetooth address. It requests a fresh, unique advertisement.
+        jobs.insert(
+            Key::Paired(host.clone(), 0),
+            Job::Paired(r.id.clone(), false),
+        );
     }
     jobs
 }
@@ -1028,6 +1051,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unpaired_g8_requires_one_eligible_connected_host() {
+        let mut groups = Groups::new();
+        let mut g = Group::default();
+        g.classic_addr = Some(0x1234abcd0000);
+        groups.insert("other".into(), g.clone());
+        assert_eq!(g8_host(&groups), None);
+        g.classic_addr = Some(0xa05aabcd0000);
+        groups.insert("host".into(), g.clone());
+        assert_eq!(g8_host(&groups).map(String::as_str), Some("host"));
+        g.classic_addr = Some(0xa05aabcd0001);
+        groups.insert("second".into(), g);
+        assert!(g8_host(&groups).is_none());
+    }
     #[test]
     fn monitoring_uses_emitted_device_keys_without_serial_or_address_fallbacks() {
         let paired = Job::Paired("gamesir".into(), false);

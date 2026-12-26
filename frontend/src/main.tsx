@@ -6,7 +6,10 @@ const root = createRoot(document.getElementById("root")!)
 // Battery notifications need only
 // the card, without the application theme, page modules or snapshot listeners.
 async function start() {
-  if (location.hash === "#battery-alert") {
+  if (location.hash === "#battery-overlay") {
+    const { BatteryOverlay } = await import("./BatteryOverlay")
+    root.render(<BatteryOverlay />)
+  } else if (location.hash === "#battery-alert") {
     document.body.classList.add("popup")
     const { AlertWindow } = await import("./BatteryAlert")
     root.render(<AlertWindow />)

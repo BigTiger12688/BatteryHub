@@ -1,5 +1,7 @@
 # 上游 v1.1.5 的设备 ID 与 BatteryHub 设备库 v8 对照
 
+> 本页保留 v8 的历史基线。开发分支接入后的核对结果见 [v9 实施与验证](integration.md)和[逐项绑定表](coverage-v9.csv)。
+
 **结论　两批申请表列出的 456 个唯一 VID:PID 中，BatteryHub 有 21 个精确绑定，435 个没有。** 在这 21 个中，14 个 ATK / VXE 的查询与接口基本对应，另外 7 个缺少上游本次处理的特定情况。最先应修的是同编号下的漏读和误读。新增设备时优先选有机主样本、能验证错误回包也会被拒绝的型号。
 
 [逐项清单（CSV）](devices.csv) · [复核脚本](verify.py) · [上游发布说明](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/releases/tag/v1.1.5) · [BatteryHub 设备库 v8](https://github.com/BigTiger12688/BatteryHub/releases/tag/device-library-v8)

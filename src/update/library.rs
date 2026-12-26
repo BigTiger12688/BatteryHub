@@ -17,7 +17,7 @@ use std::{
 #[cfg(test)]
 use crate::library_files::bundled;
 const PUBLIC_KEY: Option<&str> = option_env!("BATTERYHUB_LIBRARY_PUBLIC_KEY");
-const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
+use crate::library_files::files::MAX_DOCUMENT;
 const MAX_MANIFEST: usize = 2048;
 const HEADER: usize = 4 + 64;
 mod cache;
@@ -111,7 +111,7 @@ impl Manifest {
         let m: Self = serde_json::from_slice(bytes).map_err(|_| "设备库清单格式错误。")?;
         if m.schema != 1
             || m.version == 0
-            || m.count > 2048
+            || m.count > m.length
             || !(1..=MAX_DOCUMENT).contains(&m.length)
             || unhex::<32>(&m.sha256).is_none()
         {
@@ -618,6 +618,62 @@ mod tests {
         assert!(m.ensure_current(Some(&floor), 1).is_err());
         m.version = 8;
         assert!(m.ensure_current(Some(&floor), 7).is_ok());
+    }
+
+    #[test]
+    fn large_signed_catalog_round_trips_without_a_rule_count_ceiling() {
+        let mut doc: serde_json::Value = serde_json::from_slice(&TEST_DOC).unwrap();
+        let mut rows = doc["rules"].take().as_array().unwrap().clone();
+        let template = rows
+            .iter()
+            .find(|r| r["id"] == "1038:230A")
+            .unwrap()
+            .clone();
+        for n in 1..=64 {
+            let mut rule = template.clone();
+            rule["id"] = serde_json::json!(format!("F978:{n:04X}"));
+            rule["config"]["flows"][0]["key"] = serde_json::json!(format!("fixture:{n:04X}"));
+            rows.push(rule);
+        }
+        assert!(rows.len() > 2048);
+        rows.sort_by_cached_key(|r| {
+            r["product"]
+                .as_str()
+                .or(r["id"].as_str())
+                .unwrap()
+                .replace(':', "-")
+                .replace('*', "any")
+                + ".json"
+        });
+        // Only the header precedes the canonical rules array.
+        let mut header = doc.as_object().unwrap().clone();
+        header.remove("rules");
+        let mut text = serde_json::to_string(&header).unwrap();
+        text.pop();
+        let bytes = format!(
+            "{text},\"rules\":{}}}\n",
+            serde_json::to_string(&rows).unwrap()
+        )
+        .into_bytes();
+        let (key, proof) = fixture(7, &bytes);
+        let (mut m, _) = unpack(&proof, &key).unwrap();
+        assert_eq!(m.verify(&bytes).unwrap().count, rows.len());
+        let dir = std::env::temp_dir().join(format!(
+            "batteryhub-large-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        Cache::default().store(&dir, &m, &proof, &bytes).unwrap();
+        assert_eq!(
+            Cache::read(&dir, &key).unwrap().document(&dir).unwrap(),
+            bytes
+        );
+        fs::remove_dir_all(dir).unwrap();
+        m.count -= 1;
+        assert!(m.verify(&bytes).is_err());
     }
 
     #[test]

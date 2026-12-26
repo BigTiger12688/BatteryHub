@@ -1,0 +1,98 @@
+{
+  "adapter": "Special",
+  "id": "41E4:1101",
+  "name": "MCHOSE A5 V2 Ultra",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:3837:100C",
+        "name": "MCHOSE A5 V2 Ultra",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [18,249],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,18,18,255],
+              [0,1,249,249,255],
+              [0,11,155,255,255],
+              [0,2,27,27,255],
+              [0,3,190,190,255]
+            ],
+            "descriptorSize": true,
+            "fillFeature": 255,
+            "delay": 120,
+            "retryDelay": 100,
+            "attempts": 5
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "invert": true,
+            "charging": [
+              [0,12,0,254,255]
+            ]
+          }
+        ],
+        "fallback": false,
+        "sizes": [
+          [2,65,1024]
+        ],
+        "productName": true,
+        "wired": true,
+        "cableCharge": false,
+        "requireName": "MCHOSE A5 V2 Ultra"
+      },
+      {
+        "key": "hid:3837:100C",
+        "name": "MCHOSE A5 V2 Ultra",
+        "kind": "mouse",
+        "page": 65281,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [17,249],
+            "min": 13,
+            "timeout": 700,
+            "accept": [
+              [0,0,17,17,255],
+              [0,1,249,249,255],
+              [0,11,155,255,255],
+              [0,2,27,27,255],
+              [0,3,190,190,255]
+            ],
+            "descriptorSize": true,
+            "fillFeature": 255,
+            "delay": 120,
+            "retryDelay": 100,
+            "attempts": 5
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,11],
+            "invert": true,
+            "charging": [
+              [0,12,0,254,255]
+            ]
+          }
+        ],
+        "fallback": true,
+        "sizes": [
+          [2,65,1024]
+        ],
+        "productName": true,
+        "wired": true,
+        "cableCharge": false,
+        "requireName": "MCHOSE A5 V2 Ultra"
+      }
+    ]
+  }
+}

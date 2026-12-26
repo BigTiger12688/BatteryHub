@@ -156,7 +156,7 @@ function Amount({
   set,
 }: {
   title: string
-  hint: string
+  hint?: string
   value: number
   min: number
   max: number
@@ -255,6 +255,8 @@ function General({
   busy,
 }: GroupProps & { run: Run; busy: boolean }) {
   const s = snap.settings
+  const overlay = s.overlay ?? { enabled: false, low_only: true, opacity: 85, corner: "topRight", excluded: [] }
+  const updateOverlay = (patch: Partial<typeof overlay>) => change({ overlay: { ...overlay, ...patch } })
   const status = snap.startupStatus
   const alternate = status === "other" || status === "duplicate"
   const managed = status === "disabled" || status === "external" || status === "unknown"
@@ -342,8 +344,39 @@ function General({
           set={(pinned) => change({ pinned })}
         />
       </Section>
+      <Section title={t("游戏电量浮层")} icon={Monitor}>
+        <Toggle title={t("全屏时显示电量")}
+          hint={t("在全屏应用上方显示实时读数，鼠标可穿透。独占全屏可能不显示。")}
+          value={overlay.enabled} set={enabled => updateOverlay({ enabled })} />
+        <Row title={t("预览浮层")} hint={t("用示例电量显示 6 秒。")}>
+          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => run("previewOverlay")}>
+            {t("预览浮层")}
+          </Button>
+        </Row>
+        <ChoiceRow corner={overlay.corner} set={corner => updateOverlay({ corner })} />
+        <Amount title={t("不透明度")} unit="%" min={35} max={100} value={overlay.opacity}
+          set={opacity => updateOverlay({ opacity })} />
+        <Toggle title={t("仅显示低电量设备")} value={overlay.low_only} set={low_only => updateOverlay({ low_only })} />
+        <details className="overlay-devices">
+          <summary>{t("选择浮层设备")}</summary>
+          {snap.devices.filter(d => !d.pref.hidden).map(d => (
+            <Toggle key={d.key} title={d.title} value={!overlay.excluded.includes(d.key)}
+              set={yes => updateOverlay({ excluded: yes ? overlay.excluded.filter(k => k !== d.key) : [...overlay.excluded, d.key] })} />
+          ))}
+          {!snap.devices.some(d => !d.pref.hidden) && <p className="text-sm text-muted">{t("没有可用设备")}</p>}
+        </details>
+      </Section>
     </>
   )
+}
+
+function ChoiceRow({ corner, set }: { corner: string; set: (corner: string) => void }) {
+  return <Row title={t("浮层位置")}>
+    <Choice label={t("浮层位置")} value={corner} set={set} options={[
+      ["topLeft", t("左上角")], ["topRight", t("右上角")],
+      ["bottomLeft", t("左下角")], ["bottomRight", t("右下角")],
+    ]} />
+  </Row>
 }
 
 function Monitoring({ snap, change, clear, busy }: GroupProps & { clear: () => void; busy: boolean }) {
@@ -570,6 +603,10 @@ export function Identification({ snap, change }: GroupProps) {
   return (
     <>
       <Section title={t("设备识别")} icon={ScanLine}>
+        <Toggle title={t("PlayStation 蓝牙完整报告")}
+          hint={t("仅在手柄发送精简报告时尝试切换，可能影响游戏兼容性。重新连接手柄可恢复。")}
+          value={!!snap.settings.playstation_full_reports}
+          set={playstation_full_reports => change({ playstation_full_reports })} />
         <Toggle
           title={t("实验性探测")}
           value={experimental}
@@ -940,7 +977,7 @@ export function SettingsPage({
     void save(patch).catch((e) => setError(localizeMessage(e)))
   }
   async function run(name: string, data?: Record<string, unknown>) {
-    if (pending || snap.demo) return
+    if (pending || (snap.demo && name !== "previewOverlay")) return
     setPending(name)
     setError("")
     setStatus("")

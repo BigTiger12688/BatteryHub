@@ -74,6 +74,30 @@
               [
                 "nothing",
                 "buds"
+              ],
+              [
+                "nothing",
+                "headphone"
+              ],
+              [
+                "nothing",
+                "neckband"
+              ],
+              [
+                "nothing",
+                "clip"
+              ],
+              [
+                "cmf",
+                "headphone"
+              ],
+              [
+                "cmf",
+                "neckband"
+              ],
+              [
+                "cmf",
+                "clip"
               ]
             ],
             "requestCheck": {
@@ -102,7 +126,8 @@
                     "slots": [
                       [2,0],
                       [3,1],
-                      [4,2]
+                      [4,2],
+                      [6,3]
                     ],
                     "idAt": 0,
                     "levelAt": 1,

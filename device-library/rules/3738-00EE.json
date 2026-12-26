@@ -1,0 +1,55 @@
+{
+  "adapter": "SoundPad",
+  "id": "3738:00EE",
+  "name": "ENDORFY Viro Wireless",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "endorfy:viro",
+        "name": "ENDORFY Viro Wireless",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,7,128,5,90,3,0,214,12],
+            "min": 9,
+            "timeout": 700,
+            "accept": [
+              [0,0,5,5,255],
+              [0,1,93,93,255],
+              [0,4,214,214,255],
+              [0,5,12,12,255],
+              [0,6,0,0,255],
+              [0,8,0,100,255]
+            ],
+            "delay": 60,
+            "attempts": 1,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 12,
+              "flush": 1,
+              "chunk": [3,1],
+              "frame": [5,2,4],
+              "ack": [],
+              "fresh": true
+            }
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8]
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 180
+      }
+    ]
+  }
+}

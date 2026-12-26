@@ -8,7 +8,7 @@
     "flows": [
       {
         "key": "hid:373B:133F",
-        "name": "Wireless mouse",
+        "name": "VXE R1 SE Plus",
         "kind": "mouse",
         "page": 65285,
         "usages": [1],
@@ -27,7 +27,8 @@
             "optional": false,
             "abort": [
               [0,7,101,255,255]
-            ]
+            ],
+            "padOutput": true
           },
           {
             "op": "output",
@@ -41,7 +42,8 @@
               [0,2,0,254,255]
             ],
             "optional": true,
-            "abort": []
+            "abort": [],
+            "padOutput": true
           }
         ],
         "fields": [
@@ -57,11 +59,12 @@
           }
         ],
         "sizes": [
-          [0,64,64],
-          [1,64,64]
+          [0,8,1024],
+          [1,64,1024]
         ],
         "wired": false,
-        "productName": true
+        "productName": false,
+        "grace": 1800
       }
     ]
   }

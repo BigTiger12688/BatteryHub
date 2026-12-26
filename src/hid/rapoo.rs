@@ -166,6 +166,39 @@ mod tests {
         assert!(cable.charging && cable.percent == -1 && cable.via == CABLE);
     }
     #[test]
+    fn passive_short_receivers_accept_their_own_layouts_without_triggering() {
+        for (pid, key) in [
+            (0x1214, "rapoo:1214"),
+            (0x1423, "rapoo:1423"),
+            (0x4616, "rapoo:1416"),
+        ] {
+            let cfg = engine::config(&engine::key((0x24ae, pid)));
+            let n = cfg.notification.unwrap();
+            assert!(n.trigger.is_none());
+            assert!(n.lengths.contains(&[13, 13]));
+            assert_eq!(n.lengths.contains(&[7, 7]), pid == 0x1214);
+            let wire = engine::report_by_id(&engine::key((0x24ae, pid)), "Push").unwrap();
+            assert_eq!(wire.collection, (0xff00, 2));
+            assert!(wire.request.is_empty());
+            let frame = [7, 2, 0, 0, 0, 0, 0, 2, 71, 0, 0, 0, 0];
+            let row = decode(pid, &frame).unwrap();
+            assert_eq!((row.key.as_str(), row.percent), (key, 71));
+            assert!(row.charging);
+            let legacy = [0xbb, 0xb0, 0, 0, 0, 2, 127];
+            if pid == 0x1214 {
+                let row = decode(pid, &legacy).unwrap();
+                assert!(row.charging && row.percent == -1);
+                assert_eq!(
+                    decode(pid, &[0xbb, 0xb0, 0, 0, 0, 1, 34]).unwrap().percent,
+                    34
+                );
+                assert!(decode(pid, &[0xbb, 0xb1, 0, 0, 0, 1, 34]).is_none());
+            } else {
+                assert!(decode(pid, &legacy).is_none());
+            }
+        }
+    }
+    #[test]
     fn nordic_short_and_long() {
         let mut r = [7, 0x12, 0, 0, 0, 0, 0, 2, 86, 0, 0, 0, 0, 0x17, 0x46];
         let a = decode(0x1417, &r[..13]).unwrap();

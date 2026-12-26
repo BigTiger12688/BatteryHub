@@ -1,0 +1,109 @@
+{
+  "adapter": "Special",
+  "id": "10F5:5017",
+  "name": "Turtle Beach Kone XP Air",
+  "config": {
+    "icon": "battery",
+    "flows": [
+      {
+        "key": "turtlebeach:kone-xp-air",
+        "name": "Turtle Beach Kone XP Air",
+        "kind": "mouse",
+        "page": 65283,
+        "usages": [65280],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [6,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 14,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,2,0,0,255],
+              [0,3,1,255,255]
+            ],
+            "size": 30,
+            "delay": 90,
+            "attempts": 10,
+            "optional": true,
+            "sendOnce": true
+          },
+          {
+            "op": "feature",
+            "request": [6,0,0,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 14,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,2,0,0,255],
+              [0,3,1,255,255]
+            ],
+            "size": 30,
+            "delay": 90,
+            "attempts": 10,
+            "optional": true,
+            "sendOnce": true
+          },
+          {
+            "op": "feature",
+            "request": [6,1,68,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,2,68,68,255],
+              [0,3,8,8,255],
+              [0,6,0,1,255],
+              [0,7,0,100,255]
+            ],
+            "size": 30,
+            "delay": 90,
+            "optional": true,
+            "attempts": 10,
+            "sendOnce": true
+          },
+          {
+            "op": "feature",
+            "request": [6,0,68,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "min": 8,
+            "timeout": 700,
+            "accept": [
+              [0,0,6,6,255],
+              [0,2,68,68,255],
+              [0,3,8,8,255],
+              [0,6,0,1,255],
+              [0,7,0,100,255]
+            ],
+            "size": 30,
+            "delay": 90,
+            "optional": false,
+            "attempts": 10,
+            "sendOnce": true,
+            "skipIf": [
+              [2,0,6,6,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [2,7],
+            "charging": [
+              [2,6,0,0,255]
+            ]
+          },
+          {
+            "from": [3,7],
+            "charging": [
+              [3,6,0,0,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [2,30,30]
+        ],
+        "wired": false,
+        "grace": 1800
+      }
+    ]
+  }
+}

@@ -1,0 +1,201 @@
+{
+  "driver": {
+    "interface": 3,
+    "type": "Sonix"
+  },
+  "name": "WEIKAV NUT21 / GS3108T",
+  "product": "0C45:FEFA",
+  "config": {
+    "reports": [
+      "Sonix",
+      "Sonix65"
+    ],
+    "icon": "keyboard",
+    "endpoints": [
+      {
+        "collection": [65376,97],
+        "sizes": [
+          [0,33,33],
+          [1,33,33]
+        ],
+        "kind": "keyboard",
+        "key": "keyboard:{id}",
+        "name": "WEIKAV NUT21 / GS3108T",
+        "wired": false,
+        "interface": 3,
+        "exclude": [
+          "F99 MAX Dongle"
+        ],
+        "reads": [
+          {
+            "template": "Sonix",
+            "waits": [500,500]
+          }
+        ],
+        "prefix": [32,1,0],
+        "offlineOnInvalid": true,
+        "productName": true,
+        "fallbackWhen": [
+          [3,0,0,255]
+        ],
+        "fallback": [
+          {
+            "request": [0,170,16,24,0,0,0,0],
+            "timeout": 500,
+            "min": 32,
+            "accept": [
+              [0,85,85,255],
+              [1,16,16,255],
+              [2,24,24,255],
+              [3,0,0,255],
+              [4,0,0,255]
+            ]
+          },
+          {
+            "request": [0,170,16,24,24,0,0,1],
+            "timeout": 500,
+            "min": 32,
+            "accept": [
+              [0,85,85,255],
+              [1,16,16,255],
+              [2,24,24,255],
+              [3,24,24,255],
+              [4,0,0,255]
+            ]
+          }
+        ],
+        "branches": [
+          {
+            "percent": 25,
+            "mask": 255,
+            "charging": [
+              [26,1,255,255]
+            ],
+            "accept": [
+              [24,0,3,255],
+              [25,1,100,255]
+            ]
+          }
+        ]
+      },
+      {
+        "collection": [65376,97],
+        "sizes": [
+          [0,65,65],
+          [1,65,65]
+        ],
+        "kind": "keyboard",
+        "key": "keyboard:{id}",
+        "name": "WEIKAV NUT21 / GS3108T",
+        "wired": false,
+        "interface": 3,
+        "exclude": [
+          "F99 MAX Dongle"
+        ],
+        "reads": [
+          {
+            "template": "Sonix65",
+            "waits": [500,500]
+          }
+        ],
+        "prefix": [32,1,0],
+        "offlineOnInvalid": true,
+        "productName": true,
+        "fallbackWhen": [
+          [3,0,0,255]
+        ],
+        "fallback": [
+          {
+            "request": [0,170,16,24,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "timeout": 500,
+            "min": 32,
+            "accept": [
+              [0,85,85,255],
+              [1,16,16,255],
+              [2,24,24,255],
+              [3,0,0,255],
+              [4,0,0,255]
+            ]
+          },
+          {
+            "request": [0,170,16,24,24,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "timeout": 500,
+            "min": 32,
+            "accept": [
+              [0,85,85,255],
+              [1,16,16,255],
+              [2,24,24,255],
+              [3,24,24,255],
+              [4,0,0,255]
+            ]
+          }
+        ],
+        "branches": [
+          {
+            "percent": 25,
+            "mask": 255,
+            "charging": [
+              [26,1,255,255]
+            ],
+            "accept": [
+              [24,0,3,255],
+              [25,1,100,255]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "templates": {
+    "Sonix": {
+      "collection": "FF60:0061",
+      "request": [0,32,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,33],
+      "frames": [
+        {
+          "length": 4,
+          "percent": 3,
+          "when": [
+            [0,32],
+            [1,1],
+            [2,0],
+            [3,1,100]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 33,
+        "shift": 1,
+        "output": 33
+      }
+    },
+    "Sonix65": {
+      "collection": "FF60:0061",
+      "request": [0,32,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,33,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+      "frames": [
+        {
+          "length": 4,
+          "percent": 3,
+          "when": [
+            [0,32],
+            [1,1],
+            [2,0],
+            [3,1,100]
+          ],
+          "charging": [],
+          "mask": 255
+        }
+      ],
+      "transport": {
+        "type": "input",
+        "id": 0,
+        "length": 65,
+        "shift": 1,
+        "output": 65
+      }
+    }
+  }
+}

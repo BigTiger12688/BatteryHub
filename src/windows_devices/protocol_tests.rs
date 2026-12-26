@@ -150,6 +150,16 @@ fn nothing_command_push_and_noise() {
     assert_eq!(nothing(&frame), Some(values));
 }
 #[test]
+fn nothing_body_is_one_battery_with_its_own_charging_flag() {
+    let mut frame = vec![0x55, 0x60, 1, 7, 0xc0, 3, 0, 1, 1, 6, 0x80 | 71];
+    frame.extend(crc16(&frame, true).to_le_bytes());
+    let body = nothing(&frame).unwrap();
+    assert_eq!(body, Parts::single(Level::new(71, true).unwrap(), false));
+    rejects_truncation(&frame, nothing);
+    *frame.last_mut().unwrap() ^= 1;
+    assert!(nothing(&frame).is_none());
+}
+#[test]
 fn moto_validates_envelope_and_crc() {
     assert_eq!(crc32(b"123456789"), 0xcbf43926);
     assert_eq!(moto_query().len(), 22);
@@ -194,6 +204,15 @@ fn flip_requires_both_product_and_address() {
         Level::new(10, true)
     );
     rejects_truncation(&data, |v| jbl(v, addr, 42));
+    let charge = audio("jbl-charge6").stream.unwrap();
+    assert!(charge.addressed(&data, addr, 42).is_none());
+    data[11..13].copy_from_slice(&[0x20, 0xe3]);
+    assert!(jbl(&data, addr, 42).is_none());
+    assert!(charge.addressed(&data, addr + 1, 42).is_none());
+    assert_eq!(
+        charge.addressed(&data, addr, 42).unwrap().levels[0],
+        Level::new(10, true)
+    );
     data[12] = 8;
     assert!(jbl(&data, addr, addr).is_none());
 }

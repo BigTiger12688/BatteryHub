@@ -1,0 +1,59 @@
+{
+  "adapter": "SoundPad",
+  "id": "10F5:223C",
+  "name": "Turtle Beach Stealth 600X Gen 3",
+  "config": {
+    "icon": "headset",
+    "flows": [
+      {
+        "key": "turtlebeach:stealth600",
+        "name": "Turtle Beach Stealth 600X Gen 3",
+        "kind": "headset",
+        "page": 65299,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "pipe",
+            "request": [6,22,0,5,90,18,0,2,153,72,1,66,1,66,97,116,72,117,98,0,1,179,71,83,73],
+            "min": 1,
+            "timeout": 700,
+            "accept": [
+              [0,0,0,100,255]
+            ],
+            "delay": 30,
+            "pipe": {
+              "id": 7,
+              "size": 62,
+              "reads": 20,
+              "flush": 3,
+              "chunk": [3,1],
+              "text": [
+                "\"GSI\"",
+                "\"240\":\""
+              ],
+              "title": "Turtle Beach",
+              "sequencePair": [12,20],
+              "chargingKey": "\"250\":\""
+            },
+            "attempts": 3
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,0],
+            "charging": [
+              [0,1,1,1,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,62,62],
+          [1,62,62]
+        ],
+        "grace": 300,
+        "wired": false,
+        "sleepOnTimeout": true
+      }
+    ]
+  }
+}

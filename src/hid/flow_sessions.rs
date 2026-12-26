@@ -49,6 +49,34 @@ impl Symbols {
         None
     }
 }
+// A receiver that pushes status after setup needs one setup per physical
+// connection, with increasingly sparse retries if no status ever arrives.
+#[derive(Default)]
+struct Startup {
+    initialized: bool,
+    misses: u32,
+}
+impl Startup {
+    fn due(&mut self) -> bool {
+        if self.initialized {
+            return false;
+        }
+        let due = self.misses < 5 || self.misses.is_multiple_of(10);
+        self.misses = self.misses.saturating_add(1);
+        due
+    }
+}
+static STARTUPS: Mutex<BTreeMap<String, Startup>> = Mutex::new(BTreeMap::new());
+
+#[test]
+fn nearlink_setup_stops_after_status_and_throttles_misses() {
+    let mut state = Startup::default();
+    let calls: Vec<_> = (0..=21).filter(|_| state.due()).collect();
+    assert_eq!(calls, [0, 1, 2, 3, 4, 10, 20]);
+    state.initialized = true;
+    assert!((0..24).all(|_| !state.due()));
+}
+
 pub(super) fn pooled(
     api: &HidApi,
     c: &DeviceInfo,
@@ -61,16 +89,62 @@ pub(super) fn pooled(
                 .execute(|s, q, a, accept| s.transfer(d, q, 0, a, accept))
                 .map(Some);
         }
-        let s = &f.steps[0];
-        if fresh {
-            crate::hid::meter::active();
-            d.monitor_write(&s.request).ok()?;
-        } else {
-            crate::hid::meter::listening();
-        }
+        let (s, setup) = f.steps.split_last()?;
+        let path = super::super::identity::cache_key(c);
+        let push = !setup.is_empty() && s.op == Op::Input;
+        let mut asked = false;
         let mut value = None;
         let mut frame = [0; 1024];
-        let decode = |r: &[u8]| f.execute(|_, _, _, accept| accept(r).then(|| r.to_vec()));
+        let decode = |r: &[u8]| {
+            f.execute(|step, _, _, accept| {
+                if std::ptr::eq(step, s) {
+                    accept(r).then(|| r.to_vec())
+                } else {
+                    Some(Vec::new())
+                }
+            })
+        };
+        if push {
+            let due = {
+                let mut sessions = STARTUPS.lock().ok()?;
+                let state = sessions.entry(path.clone()).or_default();
+                if fresh {
+                    *state = Startup::default();
+                }
+                state.due()
+            };
+            if due {
+                crate::hid::meter::active();
+                let control = super::super::sound_pad::Control::open(api, c)?;
+                let size = usize::from(lengths(c)?.1);
+                for command in setup {
+                    if command.op != Op::SetOutput || command.request.len() != size {
+                        return None;
+                    }
+                    control.output(&command.request)?;
+                    let n = d.read_timeout(&mut frame, command.timeout.into()).ok()?;
+                    if n > 0 {
+                        value = decode(&frame[..n]).or(value);
+                    }
+                }
+                asked = true;
+            }
+        }
+        let query = || {
+            crate::hid::meter::active();
+            let mut q = s.request.clone();
+            if s.pad_output {
+                let size = usize::from(lengths(c)?.1);
+                (q.len()..=1024).contains(&size).then_some(())?;
+                q.resize(size, 0);
+            }
+            d.monitor_write(&q).ok()
+        };
+        if !push && fresh {
+            query()?;
+        } else if !asked {
+            crate::hid::meter::listening();
+        }
         for _ in 0..count {
             let n = d.read_timeout(&mut frame, wait.into()).ok()?;
             if n == 0 {
@@ -78,7 +152,23 @@ pub(super) fn pooled(
             }
             value = decode(&frame[..n]).or(value)
         }
-        Some(value.or_else(|| read_until(d, s.timeout.into(), decode)))
+        if value.is_none() && (asked || !push) {
+            // A queued push takes priority. A second attempt on a reused
+            // handle is an explicit refresh for query-capable receivers.
+            if !push && !fresh && s.attempts > 1 {
+                query()?;
+            }
+            let timeout = if fresh {
+                f.listen_ms.unwrap_or(s.timeout).min(5000)
+            } else {
+                s.timeout
+            };
+            value = read_until(d, timeout.into(), decode);
+        }
+        if push && value.is_some() {
+            STARTUPS.lock().ok()?.entry(path).or_default().initialized = true;
+        }
+        Some(value)
     })?
 }
 #[derive(Default)]
@@ -104,6 +194,9 @@ impl Route {
 }
 static ROUTES: Mutex<BTreeMap<String, Route>> = Mutex::new(BTreeMap::new());
 pub(in crate::hid) fn sync(present: impl Fn(&String) -> bool) {
+    if let Ok(mut map) = STARTUPS.lock() {
+        map.retain(|k, _| present(k))
+    }
     if let Ok(mut map) = ROUTES.lock() {
         map.retain(|k, _| present(k))
     }

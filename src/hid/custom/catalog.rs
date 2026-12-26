@@ -170,12 +170,12 @@ fn decode<'a>(
         #[serde(borrow)]
         flows: &'a serde_json::value::RawValue,
     }
-    if bytes.len() > 8 * 1024 * 1024 {
+    if bytes.len() > crate::library_files::files::MAX_DOCUMENT {
         return Err("设备库文件过大".into());
     }
     let doc: Document = serde_json::from_slice(bytes).map_err(|_| "设备库格式无效")?;
-    if doc.schema != 1 || doc.version == 0 || doc.rules.len() > 2048 {
-        return Err("设备库版本或规则数量无效".into());
+    if doc.schema != 1 || doc.version == 0 {
+        return Err("设备库版本无效".into());
     }
     if doc
         .updated
@@ -611,7 +611,19 @@ pub(super) fn info_for(only: Option<&str>) -> Result<Value> {
         };
         let adapter = |id: &str, a: &engine::Adapter| {
             let personal = models::pair(id).is_some_and(|pair| owned.contains(&pair));
-            json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal})
+            let mut row =
+                json!({"id":id,"name":a.name,"engine":a.adapter,"product":id,"personal":personal});
+            // System transports are in the routing index. No lazy per-HID
+            // files need to be opened just to search by serial model or PID.
+            if a.adapter == "Windows"
+                && let Some(cfg) = lib.details.snapshot.configs.get(id)
+            {
+                let models: Vec<_> = cfg.flows.iter().filter_map(|f| f.serial_model()).collect();
+                if !models.is_empty() {
+                    row["serialModels"] = json!(models)
+                }
+            }
+            row
         };
         let adapters = &lib.details.snapshot.adapters;
         if let Some(id) = only {
@@ -1380,6 +1392,14 @@ mod tests {
         assert!(active_products(std::slice::from_ref(&draft)).is_empty());
         draft.enabled = true;
         assert!(active_products(std::slice::from_ref(&draft)).contains(&draft.profile.ids()));
+    }
+    #[test]
+    fn serial_products_are_searchable_under_their_installed_rule() {
+        let data = info_for(Some("atk-serial")).unwrap();
+        let models = data["rows"][0]["serialModels"].as_array().unwrap();
+        for pair in ["3206:0861", "3206:0871", "3206:0881", "373B:11CB"] {
+            assert!(models.iter().any(|v| v.as_str().unwrap().starts_with(pair)));
+        }
     }
     #[test]
     fn empty_library_and_exact_targets() {

@@ -142,7 +142,7 @@ function modelConflict(data,kind,name) {
 }
 
 function nativeConflict(data,binding,kind) {
-  if (!binding) return false
+  if (!binding) return modelConflict(data,kind)
   const driver=binding.driver.type
   const generic=["Sonix","Logitech","RazerMouse","RazerKeyboard"].includes(driver)
   return modelConflict(data,kind,generic ? null : binding.name)
@@ -353,7 +353,7 @@ export async function triage({github,context,light=false,trials=false,store}) {
   const automatic=has(issue,"trial:managed")
   if (has(issue,"trial:hold") || has(issue,"status:awaiting-release")) return
   if (feedback && !automatic && stage!=="awaiting-hardware-test") return
-  if (light && trials && (automatic || (feedback && ["17EF:627F","374A:A337"].includes(key)))) return {native:true}
+  if (light && trials && (automatic || (feedback && key==="374A:A337"))) return {native:true}
   let result, links=[]
   if (stage || automatic) {
     // A maintainer has taken over. Never restore experimental or capture advice.

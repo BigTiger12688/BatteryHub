@@ -54,6 +54,11 @@ pub(super) fn cache_key(info: &DeviceInfo) -> String {
 }
 
 pub(crate) fn distinct(a: &Device, b: &Device) -> bool {
+    // A shared model key does not make a mouse and headset one battery.
+    let specific = |k: &str| !matches!(k, "" | "other" | "battery");
+    if a.kind != b.kind && specific(&a.kind) && specific(&b.kind) {
+        return true;
+    }
     fn scope(d: &Device) -> Option<(&str, &str)> {
         d.battery_identity.as_deref()?.split_once('=')
     }

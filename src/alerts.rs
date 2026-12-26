@@ -175,6 +175,14 @@ pub fn fully_charged(reading: &Device) -> bool {
 }
 
 impl Alerts {
+    pub(crate) fn observe_power(&mut self, d: &Device) {
+        if d.fresh_charge_only()
+            && let Some(group) = self.states.get_mut(&d.key)
+        {
+            group.main.severity = Severity::Normal;
+            group.main.previous = None;
+        }
+    }
     pub(crate) fn forget(&mut self, key: &str) {
         self.states.remove(key);
     }
@@ -206,6 +214,7 @@ impl Alerts {
         if device.key.is_empty() || device.replayed {
             return None;
         }
+        self.observe_power(device);
         if !self.states.contains_key(&device.key) {
             // Restored offline rows have no transitions to remember. They
             // must not evict an active device's once-per-discharge latch.
@@ -448,6 +457,39 @@ mod tests {
         assert_eq!(at(20), None);
     }
 
+    #[test]
+    fn only_a_fresh_charge_signal_rearms_without_a_level() {
+        let mut a = Alerts::default();
+        let mut run = |d: Device| a.evaluate(&d, DEFAULT_LEVELS, true, true, 80, false);
+        assert_eq!(run(reading(1, false)), Some(Alert::Emergency));
+        for d in [
+            Device {
+                via: "USB cable".into(),
+                ..reading(-1, false)
+            },
+            Device {
+                cached_at: Some(20),
+                ..reading(-1, true)
+            },
+            Device {
+                replayed: true,
+                ..reading(-1, true)
+            },
+            Device {
+                asleep: true,
+                ..reading(-1, true)
+            },
+            Device {
+                poll_deferred: true,
+                ..reading(-1, true)
+            },
+        ] {
+            assert_eq!(run(d), None);
+            assert_eq!(run(reading(1, false)), None);
+        }
+        assert_eq!(run(reading(-1, true)), None);
+        assert_eq!(run(reading(1, false)), Some(Alert::Emergency));
+    }
     #[test]
     fn invalid_and_missing_readings_cannot_trigger_or_rearm() {
         let mut alerts = Alerts::default();

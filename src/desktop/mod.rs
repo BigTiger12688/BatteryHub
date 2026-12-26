@@ -4,6 +4,7 @@ mod alert_placement;
 mod battery_alerts;
 #[cfg(not(feature = "ms-store"))]
 pub(crate) mod login;
+mod overlay;
 mod platform;
 mod profile_export;
 #[cfg(not(feature = "ms-store"))]
@@ -73,6 +74,7 @@ fn present(app: &AppHandle) {
             language(&m.settings),
         )
     };
+    overlay::refresh(app, false);
     crate::shell_tray::update(app, min, count, pinned, hover, severity, locale);
     let _ = app.emit("changed", ());
 }
@@ -469,7 +471,7 @@ fn snapshot(state: State<'_, Runtime>, detail_key: Option<String>, page: Option<
             row["live"] = d.live().into();
             row["hardwareLow"] = batteryhub::monitor::hardware_warning(d).into();
             row["holding"] = d.holding().into();
-            row["asleep"] = (d.asleep && !d.holding()).into();
+            m.describe_reading(d, now, &mut row);
             if let Some((v, p)) = d.usb_id.or(d.input_id) {
                 row["captureProduct"] = json!(format!("{v:04X}:{p:04X}"));
             }
@@ -571,6 +573,7 @@ fn settings(app: AppHandle, state: State<'_, Runtime>, patch: Value) -> Result<(
     }
     if [
         "experimental",
+        "playstation_full_reports",
         "ignored",
         "interval",
         "idle_minutes",
@@ -747,6 +750,13 @@ async fn action(
     name: String,
     data: Value,
 ) -> Result<Value, String> {
+    if name == "previewOverlay" {
+        if window.label() != "main" {
+            return Err("请在主窗口操作".into());
+        }
+        overlay::refresh(&app, true);
+        return Ok(Value::Null);
+    }
     if name == "startupSwitch" && window.label() != "main" {
         return Err("请在主窗口操作".into());
     }
@@ -1083,14 +1093,19 @@ pub fn run(demo: bool, tray: bool, launch_history: bool) -> io::Result<()> {
         preview_meters,
         window_lifecycle::window_ready,
         window_lifecycle::window_release,
+        overlay::overlay_data,
         battery_alerts::alert_event
     ];
     desktop_builder()
         .manage(rt)
+        .manage(overlay::Controller::default())
         .manage(window_lifecycle::Main::default())
         .invoke_handler(move |invoke| {
             // The standalone sponsor page has no access to BatteryHub commands.
-            invoke.message.webview_ref().label() != sponsor::WINDOW && commands(invoke)
+            let label = invoke.message.webview_ref().label().to_owned();
+            label != sponsor::WINDOW
+                && (label != overlay::WINDOW || invoke.message.command() == "overlay_data")
+                && commands(invoke)
         })
         .setup(move |app| {
             let handle = app.handle();

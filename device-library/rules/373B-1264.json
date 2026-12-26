@@ -1,14 +1,14 @@
 {
   "adapter": "Shared",
   "id": "373B:1264",
-  "name": "BitMouse",
+  "name": "ATK A9 PRO MAX 2.0 NK",
   "shared": "BitMouse",
   "config": {
     "icon": "mouse",
     "flows": [
       {
         "key": "hid:373B:1264",
-        "name": "Wireless mouse",
+        "name": "ATK A9 PRO MAX 2.0 NK",
         "kind": "mouse",
         "page": 65285,
         "usages": [1],
@@ -22,12 +22,14 @@
               [0,0,8,8,255],
               [0,1,114,114,255],
               [0,5,7,7,255],
-              [0,2,0,254,255]
+              [0,2,0,254,255],
+              [0,7,0,100,255]
             ],
             "optional": false,
             "abort": [
-              [0,7,101,255,255]
-            ]
+              [0,7,0,0,255]
+            ],
+            "padOutput": true
           },
           {
             "op": "output",
@@ -41,7 +43,8 @@
               [0,2,0,254,255]
             ],
             "optional": true,
-            "abort": []
+            "abort": [],
+            "padOutput": true
           }
         ],
         "fields": [
@@ -60,8 +63,10 @@
           [0,64,64],
           [1,64,64]
         ],
-        "wired": false,
-        "productName": true
+        "wired": true,
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
       }
     ]
   }

@@ -1,0 +1,56 @@
+{
+  "adapter": "Vendor",
+  "id": "046A:0133",
+  "name": "CHERRY MW 5500",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:046A:0133",
+        "name": "CHERRY MW 5500",
+        "kind": "mouse",
+        "page": 65296,
+        "usages": [1],
+        "steps": [
+          {
+            "op": "feature",
+            "request": [0,130,0,0,0,0,0,0,0],
+            "min": 10,
+            "timeout": 700,
+            "accept": [
+              [0,0,130,130,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,9],
+            "when": [
+              [0,9,0,0,255]
+            ],
+            "asleep": true
+          },
+          {
+            "from": [0,8],
+            "mask": 127,
+            "when": [
+              [0,9,1,255,255],
+              [0,8,1,100,127]
+            ],
+            "charging": [
+              [0,8,128,255,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,65,65],
+          [1,65,65],
+          [2,9,9]
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5
+      }
+    ]
+  }
+}

@@ -1,9 +1,9 @@
 {
   "changes": {
-    "zh": "支持监听耳机电量变化，近期收到有效通知时减少主动查询。",
-    "en": "Listen for earbud battery changes and reduce queries while valid notifications are fresh."
+    "zh": "扩展键鼠、耳机和手柄协议，修复共用接收器、充电状态和蓝牙电量读取。部分设备仍待实机验证。",
+    "en": "Extend mouse, keyboard, headset and controller support. Fix shared receivers, charging flags and Bluetooth readings. Some models still need hardware verification."
   },
   "schema": 1,
-  "updated": "2026-12-24",
-  "version": 8
+  "updated": "2026-12-26",
+  "version": 9
 }

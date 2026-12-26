@@ -14,6 +14,45 @@ use std::{
 };
 type Product = (u16, u16);
 
+fn master_4(name: &str) -> bool {
+    matches!(
+        name.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+            .as_str(),
+        "mx master 4" | "logitech mx master 4"
+    )
+}
+
+/// Only the complete device-reported name opts a slot into this policy.
+/// Index zero is an explicit unsupported feature. A failed exchange never
+/// permits a fallback to coarse bars, a voltage estimate or another slot.
+fn master_4_battery(
+    device: &mut Device,
+    mut feature: impl FnMut([u8; 2]) -> Option<u8>,
+    mut call: impl FnMut(u8, u8) -> Option<Vec<u8>>,
+) -> Option<()> {
+    let unified = feature([0x10, 4])?;
+    let (data, last_charge_state) = if unified != 0 {
+        if *call(unified, 0)?.get(1)? & 2 == 0 {
+            return None;
+        }
+        (call(unified, 1)?, 3)
+    } else {
+        let legacy = feature([0x10, 0]).filter(|&i| i != 0)?;
+        (call(legacy, 0)?, 4)
+    };
+    let [level @ 0..=100, _, state, ..] = data.as_slice() else {
+        return None;
+    };
+    device.percent = i32::from(*level);
+    device.full_signal = true;
+    device.full = *state == 3;
+    device.charging = !device.full && (1..=last_charge_state).contains(state);
+    Some(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Endpoint {
@@ -390,15 +429,16 @@ impl Session<'_> {
             self.policy.call_ms.into(),
         )
     }
-    fn lookup(&self, slot: u8, id: [u8; 2]) -> Option<u8> {
+    fn feature_index(&self, slot: u8, id: [u8; 2]) -> Option<u8> {
         let p = self.policy;
         let [feature, op] = p.lookup;
         let idx = *self
             .data(slot, feature, op, &id, p.call_ms.into())?
             .get(p.index_offset as usize)?;
-        (p.index_range[0]..=p.index_range[1])
-            .contains(&idx)
-            .then_some(idx)
+        (idx == 0 || (p.index_range[0]..=p.index_range[1]).contains(&idx)).then_some(idx)
+    }
+    fn lookup(&self, slot: u8, id: [u8; 2]) -> Option<u8> {
+        self.feature_index(slot, id).filter(|&v| v != 0)
     }
     fn battery(
         &self,
@@ -420,44 +460,36 @@ impl Session<'_> {
                 self.data(slot, feature, op, &[], ms)
             })
     }
-    fn identify(&self, slot: u8, d: &mut Device) {
+    fn identify(&self, slot: u8, d: &mut Device) -> Option<bool> {
         let p = self.policy;
         let [a, b] = p.unit_bytes.map(usize::from);
         if let Some(f) = self.lookup(slot, p.unit_feature)
             && let Some(data) = self.call(slot, f, p.unit_function, &[])
             && let Some(unit) = data.get(a..b)
             && unit.iter().any(|&x| x != 0)
+            && unit.iter().any(|&x| x != 255)
         {
             d.key = format!("{}:{}", p.unit_key, opaque(unit));
         }
-        let Some(f) = self.lookup(slot, p.info_feature) else {
-            return;
-        };
+        let f = self.lookup(slot, p.info_feature)?;
         if let Some(data) = self.call(slot, f, p.kind_function, &[])
             && let Some(id) = data.get(p.kind_offset as usize)
             && let Some((_, kind)) = p.kinds.iter().find(|(i, _)| i == id)
         {
             d.kind.clone_from(kind)
         }
-        let Some(length) = self.call(slot, f, p.name_length_function, &[]) else {
-            return;
-        };
-        let Some(&len) = length.get(p.name_length_offset as usize) else {
-            return;
-        };
+        let length = self.call(slot, f, p.name_length_function, &[])?;
+        let &len = length.get(p.name_length_offset as usize)?;
         if !(1..=p.max_name).contains(&len) {
-            return;
+            return None;
         }
         let len = usize::from(len);
         let mut bytes = Vec::with_capacity(len);
         while bytes.len() < len {
-            let Some(chunk) = self.call(slot, f, p.name_chunk_function, &[bytes.len() as u8])
-            else {
-                return;
-            };
+            let chunk = self.call(slot, f, p.name_chunk_function, &[bytes.len() as u8])?;
             let count = chunk.len().min(len - bytes.len());
             if count == 0 {
-                return;
+                return None;
             }
             bytes.extend_from_slice(&chunk[..count]);
         }
@@ -468,9 +500,11 @@ impl Session<'_> {
                     name.into()
                 } else {
                     format!("{} {name}", p.prefix)
-                }
+                };
+                return Some(master_4(name));
             }
         }
+        None
     }
 }
 
@@ -614,15 +648,19 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
             } else {
                 continue;
             };
-            if session
-                .battery(slot, pair, register, &cfg.flows, &mut d)
-                .is_none()
-            {
+            let raw_master = !register && session.identify(slot, &mut d) == Some(true);
+            let result = if raw_master {
+                master_4_battery(
+                    &mut d,
+                    |id| session.feature_index(slot, id),
+                    |idx, func| session.call(slot, idx, func, &[]),
+                )
+            } else {
+                session.battery(slot, pair, register, &cfg.flows, &mut d)
+            };
+            if result.is_none() {
                 super::meter::result(info, slot, None);
                 continue;
-            }
-            if !register {
-                session.identify(slot, &mut d)
             }
             if let Some(a) = &attempt {
                 a.success();
@@ -632,7 +670,23 @@ pub(super) fn poll(api: &HidApi, tx: &Sender<Device>) {
                 }
             }
             super::meter::result(info, slot, Some(&d));
-            if tx.send(d.with_hid(info)).is_err() {
+            let mut d = d.with_hid(info);
+            if raw_master {
+                // Preserve the logical unit key across transports. Bind reused
+                // readings to this transport, slot and unit evidence only.
+                d.battery_identity = Some(format!(
+                    "hidpp={}",
+                    opaque(
+                        format!(
+                            "{}:{key}:{slot}:{}",
+                            d.battery_identity.as_deref().unwrap_or(""),
+                            d.key
+                        )
+                        .as_bytes()
+                    )
+                ));
+            }
+            if tx.send(d).is_err() {
                 return;
             }
         }
@@ -674,6 +728,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn master_4_percent_requires_explicit_capability_or_absent_unified_feature() {
+        assert!(master_4("  Logitech MX   Master 4 "));
+        assert!(master_4("MX MASTER 4"));
+        assert!(!master_4("MX Master 4S"));
+        let mut d = Device::default();
+        for (capabilities, percent) in [(0, 35), (2, 101), (2, 0)] {
+            let result = master_4_battery(
+                &mut d,
+                |id| {
+                    assert_eq!(id, [16, 4]);
+                    Some(7)
+                },
+                |idx, op| {
+                    assert_eq!(idx, 7);
+                    Some(if op == 0 {
+                        vec![0, capabilities]
+                    } else {
+                        vec![percent, 8, 3]
+                    })
+                },
+            );
+            assert_eq!(result.is_some(), percent == 0);
+        }
+        assert_eq!((d.percent, d.full, d.charging), (0, true, false));
+        assert!(master_4_battery(&mut d, |_| None, |_, _| unreachable!()).is_none());
+        master_4_battery(
+            &mut d,
+            |id| Some(if id == [16, 4] { 0 } else { 5 }),
+            |idx, op| {
+                assert_eq!((idx, op), (5, 0));
+                Some(vec![64, 0, 4])
+            },
+        )
+        .unwrap();
+        assert_eq!((d.percent, d.full, d.charging), (64, false, true));
+    }
+    #[test]
+    fn wired_collections_do_not_inherit_fixed_superstrike_slots() {
+        for id in ["046D:C0A9", "046D:C0A4", "046D:C36D"] {
+            let cfg = engine::BASE.configs.load(id).unwrap();
+            let p = indexed(&cfg).unwrap();
+            assert!(!p.fixed_slots);
+            for (len, usage) in [(7, 0x0301), (20, 0x0302)] {
+                assert!(
+                    p.endpoints
+                        .iter()
+                        .any(|e| e.length == len && e.usages.contains(&[0xff43, usage]))
+                );
+            }
+            assert_eq!(
+                p.slots(false, false, Some(&Reply::Data(vec![2, 0, 0]))),
+                [255]
+            );
+        }
+    }
     #[test]
     fn catalog_hidpp_legacy_and_dynamic_feature_selection() {
         let plans = &super::super::engine::BASE.configs["046D:C547"].flows;

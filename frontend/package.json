@@ -7,6 +7,7 @@
     "dev": "node ../scripts/docs/sponsor/build.mjs --app && vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "node ../scripts/docs/sponsor/build.mjs --app && tsc --noEmit && vite build",
     "check": "tsc --noEmit",
+    "test": "node tests/renderer.mjs && node tests/communication.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 1421 --strictPort"
   },
   "dependencies": {
@@ -21,10 +22,11 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.0",
-    "tailwindcss": "^4.2.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.0",
+    "playwright": "1.66.1",
+    "tailwindcss": "^4.2.0",
     "typescript": "^5.9.3",
     "vite": "^8.0.0"
   }

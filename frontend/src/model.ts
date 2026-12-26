@@ -12,7 +12,16 @@ export type Preference = {
   charge_limit: number
   order: number
 }
+export type Overlay = {
+  enabled: boolean
+  low_only: boolean
+  opacity: number
+  corner: string
+  excluded: string[]
+}
 export type Settings = {
+  overlay?: Overlay
+  playstation_full_reports?: boolean
   interval: number
   adaptive_poll: boolean
   levels: Levels
@@ -185,6 +194,10 @@ export type Device = {
   charging: boolean
   asleep: boolean
   cachedAt?: number
+  readingState?: "current" | "lastKnown" | "unknown" | "disconnected"
+  readingReason?: "reported" | "noResponse" | "disconnected" | "deferred" | "sleeping" | "charging" | "pending" | "waiting" | "systemCache"
+  lastReadingAt?: number | null
+  readingAgeSeconds?: number | null
   connected: boolean
   millivolts: number
   graceSec: number

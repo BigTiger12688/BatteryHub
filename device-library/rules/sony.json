@@ -108,8 +108,14 @@
                   "capabilities": 1,
                   "query": 2,
                   "variants": [
-                    [0,null],
-                    [8,null],
+                    [
+                      0,
+                      null
+                    ],
+                    [
+                      8,
+                      null
+                    ],
                     [1,10],
                     [9,10]
                   ],
@@ -119,7 +125,10 @@
                   "minBytes": 0,
                   "query": 3,
                   "variants": [
-                    [0,null],
+                    [
+                      0,
+                      null
+                    ],
                     [1,10]
                   ]
                 }
@@ -346,7 +355,12 @@
                   "single": false
                 }
               ]
-            }
+            },
+            "excludeNames": [
+              "wh-1000xm6",
+              "wh1000xm6",
+              "wh 1000xm6"
+            ]
           },
           "polling": {
             "interval": 300,

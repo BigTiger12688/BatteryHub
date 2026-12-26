@@ -1,0 +1,55 @@
+{
+  "adapter": "Vendor",
+  "id": "320F:227C",
+  "name": "EvisionMouse mouse · 320F:227C",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hid:320F:227C",
+        "name": "Wireless mouse",
+        "kind": "mouse",
+        "page": 65308,
+        "usages": [146],
+        "steps": [
+          {
+            "op": "output",
+            "request": [4,0,0,26,2],
+            "min": 10,
+            "timeout": 1000,
+            "accept": [
+              [0,0,4,4,255],
+              [0,3,26,26,255],
+              [0,5,0,0,255],
+              [0,6,0,0,255],
+              [0,8,1,100,255],
+              [0,9,0,2,255]
+            ],
+            "sequence": [1,0,65535],
+            "nonzero": true,
+            "echo": [
+              [1,1,2]
+            ],
+            "padOutput": true
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,8],
+            "charging": [
+              [0,9,1,2,255]
+            ]
+          }
+        ],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "grace": 1800,
+        "cache": [0,600],
+        "firstAttempts": 5,
+        "productName": true
+      }
+    ]
+  }
+}

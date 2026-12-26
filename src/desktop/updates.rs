@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Checks {
     software: Value,
     library: Value,
+    notified: std::collections::BTreeMap<String, String>,
     #[serde(skip)]
     busy: bool,
     #[serde(skip)]
@@ -34,6 +35,34 @@ impl Checks {
     }
     pub fn view(&self) -> Value {
         json!({"software":self.software,"library":self.library,"active":library::status(),"busy":self.busy,"cacheError":self.cache_error})
+    }
+    fn mark_notice(&mut self, software: bool, row: &Value, automatic: bool) -> bool {
+        if !automatic || row["state"] != "available" {
+            return false;
+        }
+        let (key, version) = if software {
+            let Some(v) = row["version"].as_str().filter(|s| !s.trim().is_empty()) else {
+                return false;
+            };
+            (
+                if row["preview"] == true {
+                    "preview"
+                } else {
+                    "stable"
+                },
+                v.to_owned(),
+            )
+        } else {
+            let Some(v) = row["version"].as_u64().filter(|v| *v > 0) else {
+                return false;
+            };
+            ("library", v.to_string())
+        };
+        if self.notified.get(key) == Some(&version) {
+            return false;
+        }
+        self.notified.insert(key.to_owned(), version);
+        true
     }
     fn save(&self) -> Result<(), String> {
         let dir = data_dir();
@@ -115,7 +144,7 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
         Err(e) => json!({"state":"error","error":e}),
     };
     row["checked"] = json!(Utc::now().timestamp());
-    let save = {
+    let (save, notify) = {
         let mut c = rt.checks.lock().unwrap_or_else(|e| e.into_inner());
         c.busy = false;
         if software {
@@ -127,14 +156,19 @@ pub fn run(app: &AppHandle, software: bool, apply: bool, automatic: bool) -> Res
             }
             c.library = row.clone();
         }
-        c.save()
+        let notify = c.mark_notice(
+            software,
+            &row,
+            automatic && !rt.stopped.load(Ordering::Relaxed),
+        );
+        (c.save(), notify)
     };
     if !software && row["state"] == "installed" {
         rt.request();
         let _ = app.emit("device-arrival", ());
     }
     let _ = app.emit("changed", ());
-    if automatic && row["state"] == "available" && !rt.stopped.load(Ordering::Relaxed) {
+    if notify && !rt.stopped.load(Ordering::Relaxed) {
         // A language switch may have completed while the request was in flight.
         let locale = rt.locale();
         let title = if software {
@@ -258,6 +292,26 @@ pub fn schedule(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_toasts_deduplicate_per_channel_across_restarts() {
+        let mut c: Checks = serde_json::from_str("{}").unwrap();
+        let mut row = json!({"state":"available","version":"1.2.3","preview":false});
+        assert!(!c.mark_notice(true, &row, false));
+        assert!(c.mark_notice(true, &row, true));
+        row["preview"] = true.into();
+        assert!(c.mark_notice(true, &row, true));
+        let lib = json!({"state":"available","version":9});
+        assert!(c.mark_notice(false, &lib, true));
+        let mut c: Checks = serde_json::from_value(json!(c)).unwrap();
+        assert!(!c.mark_notice(false, &lib, true));
+        assert!(!c.mark_notice(true, &row, true));
+        row["preview"] = false.into();
+        assert!(!c.mark_notice(true, &row, true));
+        row["version"] = "1.2.4".into();
+        assert!(c.mark_notice(true, &row, true));
+        assert!(!c.mark_notice(false, &json!({"state":"installed","version":10}), true));
+        assert!(c.mark_notice(false, &json!({"state":"available","version":10}), true));
+    }
     #[test]
     fn both_timers_default_on_but_preserve_an_explicit_opt_out() {
         for s in [

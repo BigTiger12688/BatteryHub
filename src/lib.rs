@@ -153,6 +153,9 @@ pub struct Device {
     /// Receiver replied but cannot distinguish sleeping from powered off.
     #[serde(skip)]
     pub radio_silent: bool,
+    /// The inventory supplied no response. Do not present grace as reported sleep.
+    #[serde(skip)]
+    pub no_response: bool,
     /// Display-only deadline. Does not extend sample freshness or survive restart.
     #[serde(skip)]
     pub sleep_hold_until: Option<i64>,
@@ -207,6 +210,7 @@ impl Default for Device {
             library_base: None,
             library_grace_base: None,
             radio_silent: false,
+            no_response: false,
             sleep_hold_until: None,
             pending_until: None,
             connected: true,
@@ -261,6 +265,7 @@ impl Device {
     /// Internal snapshots and persisted device records keep it for sorting and the tray.
     pub fn external_reading(&self) -> serde_json::Value {
         let mut value = serde_json::json!(self);
+        self.describe_reading(chrono::Utc::now().timestamp(), None, false, &mut value);
         if let Some(row) = value.as_object_mut() {
             row.remove("libraryBase");
             row.remove("libraryId");
@@ -287,6 +292,60 @@ impl Device {
         value
     }
 
+    fn describe_reading(
+        &self,
+        now: i64,
+        last: Option<i64>,
+        confirming: bool,
+        row: &mut serde_json::Value,
+    ) {
+        let d = self;
+        let has_level = (0..=100).contains(&d.percent);
+        let at = d.cached_at.or(last);
+        let state = if !d.connected {
+            "disconnected"
+        } else if d.live() {
+            "current"
+        } else if has_level {
+            "lastKnown"
+        } else {
+            "unknown"
+        };
+        let reason = if !d.connected {
+            "disconnected"
+        } else if d.live() {
+            "reported"
+        } else if d.poll_deferred {
+            "deferred"
+        } else if d.no_response || d.radio_silent {
+            "noResponse"
+        } else if d.asleep {
+            "sleeping"
+        } else if d.charging {
+            "charging"
+        } else if d.pending_until.is_some_and(|t| t > now) || confirming {
+            "pending"
+        } else if d.cached_property {
+            "systemCache"
+        } else if d
+            .reception
+            .as_ref()
+            .is_some_and(|r| matches!(r.state.as_str(), "unavailable" | "missing"))
+        {
+            "noResponse"
+        } else {
+            "waiting"
+        };
+        row["readingState"] = state.into();
+        row["readingReason"] = reason.into();
+        row["lastReadingAt"] = at.into();
+        row["readingAgeSeconds"] = at
+            .filter(|t| *t <= now)
+            .map(|t| now.saturating_sub(t))
+            .into();
+        row["asleep"] = (reason == "sleeping" && !d.holding()).into();
+    }
+
     pub(crate) fn awaiting_level(&self) -> bool {
         self.connected
             && !self.asleep
@@ -310,6 +369,20 @@ impl Device {
     /// A fresh status flag may accompany an unchanged, older gauge.
     pub(crate) fn status_only(&self) -> bool {
         self.reception.as_ref().is_some_and(|r| r.replayed_levels())
+    }
+
+    pub(crate) fn fresh_charge_only(&self) -> bool {
+        self.percent == -1
+            && self.charging
+            && self.connected
+            && !self.asleep
+            && !self.radio_silent
+            && !self.no_response
+            && !self.replayed
+            && !self.poll_deferred
+            && !self.cached_property
+            && self.cached_at.is_none()
+            && self.batteries.is_empty()
     }
 
     pub fn live(&self) -> bool {

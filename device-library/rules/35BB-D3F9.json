@@ -1,0 +1,47 @@
+{
+  "adapter": "Vendor",
+  "id": "35BB:D3F9",
+  "name": "HECATE G5M PRO Dual 8K",
+  "config": {
+    "icon": "mouse",
+    "flows": [
+      {
+        "key": "hecate:g5mpro:dual8k",
+        "name": "HECATE G5M PRO Dual 8K",
+        "kind": "mouse",
+        "page": 65440,
+        "usages": [2],
+        "sizes": [
+          [0,64,64],
+          [1,64,64]
+        ],
+        "steps": [
+          {
+            "op": "output",
+            "request": [160,2],
+            "min": 64,
+            "exact": true,
+            "timeout": 500,
+            "accept": [
+              [0,0,161,161,255],
+              [0,1,2,2,255],
+              [0,26,2,2,255],
+              [0,27,37,37,255],
+              [0,28,1,1,255]
+            ]
+          }
+        ],
+        "fields": [
+          {
+            "from": [0,29]
+          }
+        ],
+        "wired": false,
+        "grace": 1800,
+        "sleepOnTimeout": true,
+        "fullSignal": true,
+        "recheckFullMs": 2000
+      }
+    ]
+  }
+}

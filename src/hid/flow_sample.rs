@@ -1,6 +1,46 @@
 //! Verification across sibling reports, interrupt-aware feature reads and passive confirmation.
 use super::*;
-use std::time::Instant;
+use std::{collections::BTreeMap, sync::Mutex, time::Instant};
+
+static ONLINE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+pub(super) fn sync(api: &HidApi) {
+    if let Ok(mut online) = ONLINE.lock()
+        && !online.is_empty()
+    {
+        online.retain(|path, _| {
+            api.device_list()
+                .any(|i| super::super::identity::cache_key(i) == *path)
+        });
+    }
+}
+
+/// Some receivers briefly answer "full" when a cable is removed or the
+/// peripheral wakes. Never publish that first sample before a second query.
+pub(super) fn recheck_full(
+    path: String,
+    flow: &Flow,
+    ms: u16,
+    mut read: impl FnMut() -> Option<Device>,
+) -> Option<Device> {
+    let mut result = read();
+    let live = |d: &Device| d.connected && !d.asleep && d.percent >= 0;
+    if !flow.wired
+        && result.as_ref().is_some_and(|d| live(d) && d.percent == 100)
+        && ONLINE.lock().ok()?.get(&path) != Some(&flow.key)
+    {
+        thread::sleep(Duration::from_millis(ms.into()));
+        result = read();
+    }
+    let mut online = ONLINE.lock().ok()?;
+    if !flow.wired && result.as_ref().is_some_and(live) {
+        online.insert(path, flow.key.clone());
+    } else if flow.wired {
+        online.retain(|_, key| key != &flow.key);
+    } else {
+        online.remove(&path);
+    }
+    result
+}
 impl Flow {
     pub(super) fn listen_ttl(&self) -> u64 {
         if self.initial_input.is_some() {
