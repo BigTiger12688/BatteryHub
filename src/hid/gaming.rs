@@ -4,13 +4,9 @@ use std::{collections::BTreeMap, sync::Mutex};
 // recreated on every read. Drop it on a failed transaction or unplug.
 static HANDLES: Mutex<BTreeMap<String, HidDevice>> = Mutex::new(BTreeMap::new());
 
-pub(super) fn sync_handles(api: &HidApi) {
-    super::boards::sync(api);
+pub(super) fn sync_handles(present: impl Fn(&String) -> bool) {
     if let Ok(mut handles) = HANDLES.lock() {
-        handles.retain(|key, _| {
-            api.device_list()
-                .any(|i| !super::blocked(i) && super::opaque(i.path().to_bytes()) == *key)
-        });
+        handles.retain(|key, _| present(key));
     }
 }
 
@@ -20,7 +16,7 @@ pub(super) fn pooled<T>(
     drain: Option<[u16; 2]>,
     call: impl FnOnce(&HidDevice, bool) -> Option<T>,
 ) -> Option<T> {
-    let key = super::opaque(info.path().to_bytes());
+    let key = super::identity::cache_key(info);
     let mut handles = HANDLES.lock().ok()?;
     let fresh = !handles.contains_key(&key);
     if fresh {

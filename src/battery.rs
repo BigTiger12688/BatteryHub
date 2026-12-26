@@ -545,10 +545,13 @@ struct Source<'a> {
 impl Source<'_> {
     fn process(&self, r: &mut Option<Reading>, cell: &mut Component, stats: &mut Stats) {
         let now = self.now;
-        if r.as_ref().is_some_and(|o| {
-            unit(&o.value.level) != unit(&cell.level)
-                || !(0..SESSION).contains(&now.saturating_sub(o.time))
-        }) {
+        let changed = stats.change_source(self.voltage_only, self.profile);
+        if changed
+            || r.as_ref().is_some_and(|o| {
+                unit(&o.value.level) != unit(&cell.level)
+                    || !(0..SESSION).contains(&now.saturating_sub(o.time))
+            })
+        {
             *r = None;
         }
         let raw = cell.percent;
@@ -605,7 +608,7 @@ impl Source<'_> {
             base_curve: None,
             local_delta: None,
             hardware_low: cell.low_signal,
-            rebased: false,
+            rebased: changed,
             candidate: cell.percent,
             display: cell.percent,
             reason: Reason::Initial,
@@ -684,7 +687,7 @@ impl Source<'_> {
             sample.phase = learning::Phase::Settling;
         }
         if sample.display == sample.candidate || sample.reason == Reason::Reacquired {
-            sample.rebased = state.accepted.is_some_and(|base| {
+            sample.rebased |= state.accepted.is_some_and(|base| {
                 !sample.charging
                     && !base.charging
                     && !cell.full

@@ -322,6 +322,7 @@ trait Transport {
         Ok(())
     }
     fn prepare_stream(&mut self) -> Result<()>;
+    fn input_snapshot(&mut self, r: Reply<'_>) -> Result<Option<Vec<u8>>>;
     fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>>;
     fn send(&mut self, q: &Query) -> Result<()>;
     fn next_serial(&mut self, pair: Product, q: &Query, seed: u8) -> Result<u8> {
@@ -392,6 +393,16 @@ struct Usb<'a> {
 }
 
 impl Transport for Usb<'_> {
+    fn input_snapshot(&mut self, r: Reply<'_>) -> Result<Option<Vec<u8>>> {
+        super::assistant::capture::snapshot(
+            self.info,
+            self.desc,
+            r.id,
+            r.length,
+            true,
+            self.deadline,
+        )
+    }
     fn prepare_stream(&mut self) -> Result<()> {
         // As for passive capture, never stream mixed keyboard or button input.
         let fields = self.desc.fields(HidP_Input).ok_or(MISMATCH)?;
@@ -641,19 +652,30 @@ impl Profile {
             }
             guard(deadline)?;
             let Some(query) = r.query else {
-                // Multiplexed unsolicited reports must come from the same fresh
-                // stream. GET_INPUT_REPORT could return the same slot repeatedly.
                 if r.mode == ReportMode::Input {
+                    // Keep all prefixes for a multiplexed ID together, even
+                    // across a command. Independent IDs wait for their turn.
+                    let in_batch = |id| {
+                        plan[i..]
+                            .iter()
+                            .take_while(|x| x.query.is_none())
+                            .any(|x| x.mode == r.mode && x.id == id)
+                    };
                     let slots: Vec<_> = plan
                         .iter()
                         .enumerate()
-                        .filter(|(_, x)| x.query.is_none() && x.mode == r.mode && x.id == r.id)
+                        .skip(i)
+                        .filter(|(j, x)| {
+                            frames[*j].is_empty()
+                                && x.query.is_none()
+                                && x.mode == r.mode
+                                && (x.id == 0) == (r.id == 0)
+                                && in_batch(x.id)
+                        })
                         .map(|(j, _)| j)
                         .collect();
                     if slots.len() > 1 {
-                        let end = deadline.min(Instant::now() + Duration::from_millis(1000));
-                        io.prepare_stream()?;
-                        receive_slots(io, &plan, &mut frames, slots, end, guard, None)?;
+                        passive_inputs(io, &plan, &mut frames, &slots, deadline, guard)?;
                         continue;
                     }
                 }
@@ -754,6 +776,47 @@ impl Profile {
     }
 }
 
+fn passive_inputs(
+    io: &mut impl Transport,
+    plan: &[Reply<'_>],
+    frames: &mut [Vec<u8>],
+    slots: &[usize],
+    deadline: Instant,
+    guard: impl Fn(Instant) -> Result<()>,
+) -> Result<()> {
+    // GET_INPUT_REPORT cannot distinguish multiple slots on one ID. Start
+    // their queue first, before a singleton's snapshot can delay a reply.
+    let (mut pending, singles): (Vec<_>, Vec<_>) = slots
+        .iter()
+        .copied()
+        .partition(|&j| slots.iter().any(|&k| k != j && plan[k].id == plan[j].id));
+    if !pending.is_empty() {
+        io.prepare_stream()?;
+    }
+    for j in singles {
+        guard(deadline)?;
+        if let Some(packet) = io.input_snapshot(plan[j])? {
+            if !plan[j].accepts(&packet, None) {
+                return Err(MISMATCH.into());
+            }
+            frames[j] = packet;
+        } else {
+            // A separate fallback queue per ID would discard other early
+            // frames. Open at most one, only when a snapshot is unavailable.
+            if pending.is_empty() {
+                guard(deadline)?;
+                io.prepare_stream()?;
+            }
+            pending.push(j);
+        }
+    }
+    if pending.is_empty() {
+        return guard(deadline);
+    }
+    let end = deadline.min(Instant::now() + Duration::from_millis(1000));
+    receive_slots(io, plan, frames, pending, end, guard, None)
+}
+
 fn receive_slots(
     io: &mut impl Transport,
     plan: &[Reply<'_>],
@@ -774,7 +837,7 @@ fn receive_slots(
         guard(end)?;
         let packet = io.receive(plan[pending[0]].id == 0, end)?;
         if let Some((q, _)) = sent
-            && (q.join || !q.parameters.is_empty())
+            && (q.join || q.sequence.is_some() || !q.parameters.is_empty())
             && frames.iter().enumerate().any(|(j, f)| {
                 !f.is_empty()
                     && plan[j].mode == ReportMode::Input
@@ -847,12 +910,17 @@ mod tests {
     #[derive(Default)]
     struct Mock {
         opens: usize,
+        snapshots: Vec<u8>,
         counters: sequence::Counters,
         sends: Vec<Vec<u8>>,
         incoming: VecDeque<Vec<u8>>,
         passive: VecDeque<Vec<u8>>,
     }
     impl Transport for Mock {
+        fn input_snapshot(&mut self, r: Reply<'_>) -> Result<Option<Vec<u8>>> {
+            self.snapshots.push(r.id);
+            Ok(self.passive.pop_front())
+        }
         fn prepare(&mut self) -> Result<()> {
             self.opens += 1;
             Ok(())
@@ -861,7 +929,7 @@ mod tests {
             Ok(self.counters.next(pair, q, seed))
         }
         fn prepare_stream(&mut self) -> Result<()> {
-            Ok(())
+            self.prepare()
         }
         fn send(&mut self, q: &Query) -> Result<()> {
             self.sends.push(q.bytes.clone());
@@ -870,7 +938,8 @@ mod tests {
         fn receive(&mut self, _: bool, _: Instant) -> Result<Vec<u8>> {
             self.incoming.pop_front().ok_or(TIMEOUT.into())
         }
-        fn fetch(&mut self, _: Reply<'_>) -> Result<Vec<u8>> {
+        fn fetch(&mut self, r: Reply<'_>) -> Result<Vec<u8>> {
+            self.snapshots.push(r.id);
             self.passive.pop_front().ok_or(TIMEOUT.into())
         }
     }
@@ -1222,6 +1291,58 @@ mod tests {
         assert_eq!(io.sends.len(), 3);
     }
 
+    fn sequenced_pair() -> Profile {
+        let query = json!({"type":"output","bytes":[7,32,255,31],"sequence":{
+            "offset":2,"echo":2,"checksum":{"type":"sum8","start":1,"offset":3}
+        }});
+        let v = json!({"name":"Receiver","intervalSec":30,"kind":"other","source":{
+            "vid":4660,"pid":49154,"type":"input","usagePage":65281,"usage":1,
+            "reportId":2,"length":4,"prefix":[161,0],"prefixMask":[255,0],"query":query,
+            "reports":[{"type":"input","reportId":3,"length":4,
+                "prefix":[177,0],"prefixMask":[255,0],"query":query}],
+            "batteries":[
+                {"name":"A","report":0,"offset":3,"mask":255,"min":0,"max":100},
+                {"name":"B","report":1,"offset":3,"mask":255,"min":0,"max":100}
+            ]
+        }});
+        profile(&v.to_string())
+    }
+
+    #[test]
+    fn shared_sequence_replay_requires_a_single_echo_across_all_parts() {
+        let p = sequenced_pair();
+        for seq in [0, 255u8] {
+            let mut parts = [[2, 161, seq, 77], [3, 177, seq, 20]];
+            assert_eq!(p.decode_set("mock", &parts).unwrap().batteries.len(), 2);
+            parts[1][2] = seq.wrapping_add(1);
+            assert!(p.decode_set("mock", &parts).is_err());
+        }
+    }
+
+    #[test]
+    fn sequenced_parts_reject_conflicting_duplicates_without_resending() {
+        let p = sequenced_pair();
+        let mut io = Mock::default();
+        io.incoming.extend([
+            vec![2, 161, 255, 76],
+            vec![2, 161, 255, 12],
+            vec![3, 177, 255, 60],
+        ]);
+        assert!(run(&p, &mut io).is_err());
+        assert_eq!(io.sends.len(), 1);
+        io.incoming.extend([
+            vec![3, 177, 0, 31],
+            vec![3, 177, 0, 31],
+            vec![2, 161, 0, 85],
+        ]);
+        let row = run(&p, &mut io).unwrap();
+        assert_eq!(
+            (row.batteries[0].percent, row.batteries[1].percent),
+            (85, 31)
+        );
+        assert_eq!(io.sends.len(), 2);
+    }
+
     #[test]
     fn sequence_updates_checksum_wraps_and_rejects_stale_echoes() {
         let mut v = json!({"name":"Receiver","intervalSec":30,"kind":"other","source":{
@@ -1345,6 +1466,115 @@ mod tests {
         assert!(parse_profile(&json!({"profile":v})).is_err());
     }
     #[test]
+    fn multiplexed_passive_ids_accept_interleaved_frames_without_reopening() {
+        let mut v = json!(profile(MULTI));
+        let source = &mut v["source"];
+        source["reports"] = json!([
+            {"type":"input","reportId":2,"length":4,"prefix":[162]},
+            {"type":"input","reportId":3,"length":4,"prefix":[177]},
+            {"type":"input","reportId":3,"length":4,"prefix":[178]}
+        ]);
+        source["batteries"] =
+            json!((0..4).map(|i| json!({
+            "name":format!("Cell {i}"),"report":i,"offset":2,"mask":255,"min":0,"max":100
+        })).collect::<Vec<_>>());
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([
+                vec![3, 178, 65, 0],
+                vec![2, 161, 77, 0],
+                vec![3, 177, 0, 0],
+                vec![2, 162, 83, 0],
+            ]),
+            ..Default::default()
+        };
+        let row = run(&p, &mut io).unwrap();
+        assert_eq!(
+            row.batteries.iter().map(|b| b.percent).collect::<Vec<_>>(),
+            [77, 83, 0, 65]
+        );
+        assert!(io.sends.is_empty() && io.passive.is_empty());
+        assert_eq!(io.opens, 1);
+        io.incoming.extend([
+            vec![3, 177, 82, 0],
+            vec![2, 161, 99, 0],
+            vec![2, 162, 90, 0],
+        ]);
+        assert!(run(&p, &mut io).is_err());
+    }
+    #[test]
+    fn reverse_singleton_interrupts_share_a_stream_only_when_snapshots_are_unavailable() {
+        let mut v = json!(profile(MULTI));
+        v["source"]["reports"][0]["type"] = json!("input");
+        let p = profile(&v.to_string());
+        for snapshots in 0..=2 {
+            let mut io = Mock {
+                incoming: VecDeque::from([status(), reply()]),
+                passive: [reply(), status()].into_iter().take(snapshots).collect(),
+                ..Default::default()
+            };
+            assert_eq!(run(&p, &mut io).unwrap().percent, 33);
+            assert_eq!(io.snapshots, [2, 3]);
+            assert_eq!(io.opens, usize::from(snapshots < 2));
+            assert!(io.sends.is_empty());
+            if snapshots == 2 {
+                assert_eq!(io.incoming.len(), 2);
+            }
+        }
+    }
+    #[test]
+    fn multiplexed_input_keeps_an_early_singleton_interrupt_without_extra_reads() {
+        let mut v = json!(profile(MULTI));
+        let source = &mut v["source"];
+        source["reports"] = json!([
+            {"type":"input","reportId":2,"length":4,"prefix":[162]},
+            {"type":"input","reportId":3,"length":4,"prefix":[177]}
+        ]);
+        source["batteries"] =
+            json!((0..3).map(|i| json!({
+            "name":format!("Cell {i}"),"report":i,"offset":2,"mask":255,"min":0,"max":100
+        })).collect::<Vec<_>>());
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([vec![3, 177, 50, 0], vec![2, 162, 34, 0], reply()]),
+            ..Default::default()
+        };
+        let d = run(&p, &mut io).unwrap();
+        assert_eq!(
+            d.batteries.iter().map(|b| b.percent).collect::<Vec<_>>(),
+            [75, 34, 50]
+        );
+        assert_eq!(io.opens, 1);
+        assert_eq!(io.snapshots, [3]);
+        assert!(io.sends.is_empty());
+    }
+    #[test]
+    fn mixed_command_plan_never_snapshots_a_multiplexed_id_or_reorders_queries() {
+        let mut v = json!(profile(MULTI));
+        let source = &mut v["source"];
+        source["reports"] = json!([
+            {"type":"input","reportId":3,"length":4,"prefix":[177],"query":request()},
+            {"type":"input","reportId":2,"length":4,"prefix":[162]}
+        ]);
+        source["batteries"] =
+            json!((0..3).map(|i| json!({
+            "name":format!("Cell {i}"),"report":i,"offset":2,"mask":255,"min":0,"max":100
+        })).collect::<Vec<_>>());
+        let p = profile(&v.to_string());
+        let mut io = Mock {
+            incoming: VecDeque::from([vec![2, 162, 34, 0], reply(), vec![3, 177, 50, 0]]),
+            ..Default::default()
+        };
+        let d = run(&p, &mut io).unwrap();
+        assert_eq!(
+            d.batteries.iter().map(|b| b.percent).collect::<Vec<_>>(),
+            [75, 50, 34]
+        );
+        assert_eq!(io.opens, 2);
+        assert!(io.snapshots.is_empty());
+        assert_eq!(io.sends, [vec![7, 32, 0, 0]]);
+    }
+    #[test]
     fn snapshots_and_interrupt_fallback_have_distinct_activity() {
         let id = "energy-snapshot-fallback";
         let key = format!("custom:{id}");
@@ -1382,6 +1612,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(run(&profile(MULTI), &mut io).unwrap().percent, 33);
+        assert_eq!(io.snapshots, [2, 3]);
+        assert_eq!(io.opens, 0);
         assert!(io.sends.is_empty());
     }
     #[test]

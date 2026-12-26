@@ -2,6 +2,7 @@
 //! All measurements refer to logical monitor operations, not individual USB
 //! packets, radio transmissions, or coulombs. No payloads are retained.
 use crate::Device;
+use crate::battery::options::GaugeKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, sync::Mutex, time::Duration};
@@ -137,11 +138,15 @@ struct Trace {
     last: i64,
     pct: i32,
     level: String,
+    source: GaugeKind,
     stable: u32,
     part: Vec<(String, i32, String)>,
     // Only commit net drops from contiguous runs. A rebound is not
     // evidence of a charge cycle or another full percentage point spent.
     segment: Option<(bool, i64, i32)>,
+    // Retain the just-closed segment only until its endpoint can no
+    // longer be corrected within this timestamp second.
+    closed: Option<(bool, i64, i32, i32)>,
     sleeping: bool,
     probe: Option<i64>,
     changed: Option<i64>,
@@ -248,35 +253,33 @@ impl Meter {
                 .iter()
                 .any(|p| p.reporting() && (p.charging || p.low_signal || p.full || p.inferred_full))
     }
+    #[cfg(test)]
     fn sample(&mut self, d: &Device, t: i64, record: bool) {
-        if d.live() && d.status_only() {
-            if Self::active_status(d) {
-                self.trace.segment = None;
-                self.trace.stable = 0;
-                self.trace.start = t;
-            }
+        self.observe_level(d, t, record, source(d));
+    }
+    fn observe_level(&mut self, d: &Device, t: i64, record: bool, source: GaugeKind) {
+        if d.replayed {
             return;
         }
-        if !d.live() || d.replayed {
-            if !d.replayed {
-                self.trace = Trace {
-                    sleeping: d.asleep || d.radio_silent,
-                    // The same cached broadcast can outlive a link outage.
-                    broadcast: self.trace.broadcast,
-                    ..Default::default()
-                };
-            }
+        if !d.live() {
+            self.trace = Trace {
+                sleeping: d.asleep || d.radio_silent,
+                // The same cached broadcast can outlive a link outage.
+                broadcast: self.trace.broadcast,
+                ..Default::default()
+            };
             return;
         }
-        if self
-            .trace
-            .probe
-            .take()
-            .is_some_and(|at| (0..=3).contains(&(t - at)))
+        let status_only = d.status_only();
+        if !status_only
+            && self
+                .trace
+                .probe
+                .take()
+                .is_some_and(|at| (0..=3).contains(&(t - at)))
         {
             self.increment(t, 5);
         }
-        self.trace.sleeping = false;
         let s = &mut self.trace;
         let gap = t - s.last;
         // Compare live cells by identity, not transport order or residual
@@ -291,29 +294,54 @@ impl Meter {
         let charging = d.charging || d.batteries.iter().any(|p| p.reporting() && p.charging);
         let valid = !Self::active_status(d);
         let continuous = s.last != 0 && (0..=300).contains(&gap);
-        let changed = d.percent != s.pct || d.level != s.level || parts != s.part;
+        let changed =
+            d.percent != s.pct || d.level != s.level || parts != s.part || source != s.source;
         if continuous && (changed || charging) {
             s.changed = Some(t);
         }
         if !continuous || !valid || changed {
             s.stable = 0;
             s.start = t;
-        } else if gap > 0 {
+        } else if gap > 0 && !status_only {
             s.stable = s.stable.saturating_add(1);
+        }
+        if status_only {
+            if !valid || changed {
+                s.segment = None;
+            }
+            return;
+        }
+        s.sleeping = false;
+        let mut previous_pct = s.pct;
+        if let Some((mode, begin, initial, previous)) = s.closed.take()
+            && gap == 0
+            && s.segment.is_some()
+            && let Some(day) = self.days.get_mut(&(t / DAY))
+        {
+            // Re-evaluate the same endpoint from its previous real sample.
+            // A second packet may correct the level or indicate charging.
+            let i = mode as usize;
+            day.seconds[i] = day.seconds[i].saturating_sub((t - begin) as u32);
+            day.loss[i] = day.loss[i].saturating_sub((initial - s.pct) as u32);
+            previous_pct = previous;
+            s.segment = Some((mode, begin, initial));
         }
         // A changing minimum across cells is not one discharging battery.
         // Exclude categorical levels and voltage-only estimates.
         if !record
             || !valid
             || !d.batteries.is_empty()
-            || d.voltage_only
+            || matches!(
+                source,
+                GaugeKind::VoltageOnly | GaugeKind::StatusOnly | GaugeKind::Bars
+            )
             || !d.level.is_empty()
             || self.query.is_none_or(|q| !(0..=300).contains(&(t - q)))
         {
             s.segment = None;
         } else {
             let mode = self.conserving || self.supplement.is_some_and(|v| v.1);
-            let span = if continuous {
+            let span = if continuous && source == s.source {
                 s.segment.filter(|(m, _, _)| *m == mode)
             } else {
                 None
@@ -322,18 +350,20 @@ impl Meter {
             let elapsed = t - begin;
             let drop = initial - d.percent;
             s.segment = Some((mode, begin, initial));
-            if d.percent > s.pct || s.pct - d.percent > 5 || !continuous {
+            if d.percent > previous_pct || previous_pct - d.percent > 5 || !continuous {
                 s.segment = Some((mode, t, d.percent));
             } else if elapsed >= 1800 {
                 let day = self.days.entry(t / DAY).or_default();
                 let i = mode as usize;
                 day.seconds[i] = day.seconds[i].saturating_add(elapsed as u32);
                 day.loss[i] = day.loss[i].saturating_add(drop as u32);
+                s.closed = Some((mode, begin, initial, previous_pct));
                 s.segment = Some((mode, t, d.percent));
             }
         }
         s.last = t;
         s.pct = d.percent;
+        s.source = source;
         s.level.clone_from(&d.level);
         s.part = parts;
     }
@@ -431,15 +461,27 @@ pub(crate) fn broadcast(key: &str, at: std::time::Instant) {
         m.event(Event::Passive, now());
     }
 }
+fn source(d: &Device) -> GaugeKind {
+    if !d.live() || d.replayed {
+        GaugeKind::Unknown
+    } else if d.voltage_only {
+        GaugeKind::VoltageOnly
+    } else if let Some(options) = &d.calibration {
+        options.reported_level
+    } else {
+        crate::hid::models::device_power(d).settings.reported_level
+    }
+}
 pub(crate) fn sample(d: &Device, t: i64) {
     let rule = crate::hid::custom::power_rule(d);
+    let source = source(d);
     let mut b = book();
     let record = b.recording;
     if let Some(m) = b.entry(&d.key) {
         if rule.is_some() {
             m.rule = rule;
         }
-        m.sample(d, t, record)
+        m.observe_level(d, t, record, source)
     }
 }
 /// Input collections can be polled via GET_INPUT_REPORT or be entirely
@@ -637,6 +679,115 @@ mod tests {
             key: "trace".into(),
             percent,
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn changing_voltage_source_at_an_equal_display_value_breaks_stability() {
+        let mut meter = Meter::default();
+        for i in 0..=30 {
+            let at = DAY + i * 30;
+            meter.event(Event::Passive, at);
+            meter.sample(&raw(55), at, true);
+        }
+        assert_eq!(meter.learned(DAY + 900, PowerPolicy::default()), 60);
+        let estimate = Device {
+            voltage_only: true,
+            ..raw(55)
+        };
+        meter.sample(&estimate, DAY + 930, true);
+        assert_eq!(meter.learned(DAY + 930, PowerPolicy::default()), 30);
+        assert_eq!(meter.trace.changed, Some(DAY + 930));
+        meter.sample(&raw(55), DAY + 960, true);
+        assert_eq!(meter.trace.stable, 0);
+    }
+
+    #[test]
+    fn removing_a_component_on_a_status_only_packet_invalidates_adaptive_cadence() {
+        let mut meter = Meter::default();
+        let mut d = raw(55);
+        for name in ["A", "B"] {
+            d.batteries.push(crate::Component {
+                name: name.into(),
+                percent: 55,
+                ..Default::default()
+            });
+        }
+        for i in 0..=30 {
+            let at = DAY + i * 30;
+            meter.event(Event::Passive, at);
+            meter.sample(&d, at, true);
+        }
+        assert_eq!(meter.learned(DAY + 900, PowerPolicy::default()), 60);
+        let mut r: crate::windows_devices::Reception = serde_json::from_value(json!({
+            "state":"received",
+            "samples":[{"name":"A","source":"BLE","raw":55,"at":DAY+900}]
+        }))
+        .unwrap();
+        assert!(r.mark_repeats(&r.clone()));
+        d.reception = Some(r);
+        d.batteries.pop();
+        meter.sample(&d, DAY + 930, true);
+        assert_eq!(meter.learned(DAY + 930, PowerPolicy::default()), 30);
+        assert_eq!(meter.trace.last, DAY + 900);
+        assert_eq!(meter.trace.changed, Some(DAY + 930));
+    }
+
+    #[test]
+    fn communication_comparison_excludes_declared_non_percentage_inputs() {
+        use crate::battery::options::{GaugeKind, Options};
+        for kind in [
+            GaugeKind::Bars,
+            GaugeKind::StatusOnly,
+            GaugeKind::VoltageOnly,
+        ] {
+            let mut meter = Meter::default();
+            let mut d = raw(60);
+            d.calibration = Some(
+                Options {
+                    reported_level: kind,
+                    ..Default::default()
+                }
+                .into(),
+            );
+            for i in 0..=30 {
+                meter.event(Event::Query, DAY + 60 * i);
+                meter.sample(&d, DAY + 60 * i, true);
+            }
+            let report = meter.report(DAY + 1800).unwrap();
+            assert_eq!(report["active"], 31);
+            assert_eq!(report["comparison"]["normalHours"], 0.0, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn same_second_correction_replaces_only_the_latest_discharge_endpoint() {
+        for charged in [false, true] {
+            let mut meter = Meter::default();
+            for i in 0..=60 {
+                meter.event(Event::Query, DAY + 60 * i);
+                meter.sample(
+                    &raw(if i < 30 {
+                        62
+                    } else if i == 60 {
+                        57
+                    } else {
+                        60
+                    }),
+                    DAY + 60 * i,
+                    true,
+                );
+            }
+            assert_eq!(meter.days[&1].loss[0], 5);
+            let correction = Device {
+                charging: charged,
+                ..raw(60)
+            };
+            for _ in 0..2 {
+                meter.sample(&correction, DAY + 3600, true);
+                assert_eq!(meter.days[&1].loss[0], 2);
+                assert_eq!(meter.days[&1].seconds[0], if charged { 1800 } else { 3600 });
+            }
         }
     }
 

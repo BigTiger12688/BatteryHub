@@ -696,6 +696,30 @@ mod tests {
     }
 
     #[test]
+    fn direct_legacy_upgrade_preserves_a_verified_recovery_generation() {
+        let (key, proof) = fixture(7, &TEST_DOC);
+        let dir =
+            std::env::temp_dir().join(format!("batteryhub-upgrade-{}", getrandom::u64().unwrap()));
+        replace(
+            &dir.join("library.bin"),
+            &[proof.as_slice(), TEST_DOC.as_slice()].concat(),
+        )
+        .unwrap();
+        let old = Cache::read(&dir, &key).unwrap();
+        let next = fixture_document(8);
+        let (_, proof8) = fixture(8, &next);
+        let m = unpack(&proof8, &key).unwrap().0;
+        old.store(&dir, &m, &proof8, &next).unwrap();
+        let loaded = Cache::read(&dir, &key).unwrap();
+        let current = loaded.floor.as_ref().unwrap().version;
+        replace(&m.folder(&dir).join("metadata.json"), b"{}").unwrap();
+        assert!(loaded.read_document(&dir, false).is_none());
+        let previous = cache::previous_data(&dir, &key, 6, current).map(|v| v.version);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(current, 8);
+        assert_eq!(previous, Some(7));
+    }
+    #[test]
     fn verified_legacy_cache_is_split_offline() {
         let (key, proof) = fixture(7, &TEST_DOC);
         let dir =

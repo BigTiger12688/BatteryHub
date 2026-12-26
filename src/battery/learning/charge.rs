@@ -54,6 +54,14 @@ impl Stats {
         let limit = (cadence * 4).clamp(90, 600);
         if let Some(old) = self.previous {
             if s.time == old.time && s.charging == old.charging && s.raw == old.raw {
+                // A corrected status can withdraw a hardware indication or
+                // identify a dedicated sensor after a provisional estimate.
+                if old.phase == Confirmed
+                    || (self.has_full_signal && matches!(old.phase, Settling | Likely))
+                {
+                    self.run = None;
+                    return if s.charging { Charging } else { Idle };
+                }
                 return old.phase;
             }
             if self.asleep || !(1..=limit).contains(&s.time.saturating_sub(old.time)) {

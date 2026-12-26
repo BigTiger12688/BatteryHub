@@ -43,13 +43,13 @@ impl Card {
             return Some(());
         }
         if let Some(reading) = self.tooltip.as_ref().and_then(|s| tooltip(s, ja))
-            && self
+            && (self
                 .text
                 .as_ref()
-                .is_none_or(|text| *text == format!("{}%", reading.0))
-            && result
-                .replace(reading)
-                .is_some_and(|previous| previous != reading)
+                .is_some_and(|text| *text != format!("{}%", reading.0))
+                || result
+                    .replace(reading)
+                    .is_some_and(|previous| previous != reading))
         {
             return None;
         }
@@ -119,7 +119,9 @@ fn observe(
         *previous = None;
         return None;
     };
-    device.asleep = now.duration_since(modified).unwrap_or_default().as_secs() > 3 * 3600;
+    device.asleep = !now
+        .duration_since(modified)
+        .is_ok_and(|age| age <= std::time::Duration::from_secs(3 * 3600));
     // Do not suppress the transition into sleep, or the reconnect after a
     // missing card. A newly written card is a new observation even at 50% twice.
     // A filesystem can give two writes the same timestamp. Include the
@@ -276,5 +278,71 @@ mod tests {
         assert_eq!(parse(card).unwrap().percent, 5);
         assert!(parse(&card.replace("バッテリー 残量 5%", "Battery 5% remaining")).is_none());
         assert!(parse(&card.replace(r#""speak""#, r#""speak":"other","speak""#)).is_none());
+    }
+
+    #[test]
+    fn future_phone_timestamp_does_not_publish_or_acknowledge_a_live_gauge() {
+        super::super::test_revision();
+        let now = SystemTime::now();
+        let future = now + std::time::Duration::from_secs(86400);
+        let mut previous = None;
+        let card = || {
+            Some((
+                future,
+                Device {
+                    percent: 7,
+                    ..Default::default()
+                },
+            ))
+        };
+        let anomaly = observe(&mut previous, card(), now).unwrap();
+        assert!(!anomaly.live() && !anomaly.replayed && previous.is_none());
+        let valid = observe(&mut previous, card(), future).unwrap();
+        assert!(valid.live() && !valid.replayed);
+    }
+
+    #[test]
+    fn phone_age_does_not_round_extra_milliseconds_down_to_the_limit() {
+        let now = SystemTime::now();
+        let edge = now + std::time::Duration::from_secs(3 * 3600);
+        let card = || {
+            Some((
+                now,
+                Device {
+                    percent: 79,
+                    ..Default::default()
+                },
+            ))
+        };
+        let mut previous = None;
+        assert!(observe(&mut previous, card(), edge).unwrap().live());
+        let d = observe(
+            &mut previous,
+            card(),
+            edge + std::time::Duration::from_millis(1),
+        )
+        .unwrap();
+        assert!(d.asleep && !d.replayed);
+    }
+
+    #[test]
+    fn conflicting_phone_battery_text_invalidates_an_otherwise_valid_card() {
+        let good = r#"{"text":"60%","tooltip":"Battery 60% remaining"}"#;
+        let bad = r#"{"text":"4%","tooltip":"Battery 5% remaining"}"#;
+        for nodes in [format!("{good},{bad}"), format!("{bad},{good}")] {
+            assert!(
+                parse(&format!(
+                    r#"{{"speak":"Phone - Connected to your PC","items":[{nodes}]}}"#
+                ))
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_phone_widgets_must_agree_on_charge_even_at_equal_percent() {
+        let same = r#"{"speak":"Phone - Connected to your PC","body":[{"tooltip":"Battery 60% remaining"},{"tooltip":"Battery 60% remaining"}]}"#;
+        assert_eq!(parse(same).unwrap().percent, 60);
+        assert!(parse(&same.replacen("remaining", "remaining, charging", 1)).is_none());
     }
 }

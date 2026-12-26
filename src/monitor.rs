@@ -310,9 +310,12 @@ impl ScanGauges {
                 && !d.replayed
                 && !initial::confirms_low(d, Some(pending))
                 && let (Some(prev), Some(new)) = (&before.reception, &d.reception)
-                && new.no_new_gauge(&prev.samples)
             {
-                d.replayed = true;
+                if new.no_new_gauge(&prev.samples) {
+                    d.replayed = true;
+                } else if d.live() && d.batteries.len() > 1 {
+                    d.merge_interrupted_parts(prev, false);
+                }
             }
             if !d.replayed
                 && let Some((before, ..)) = old.as_mut()
@@ -328,6 +331,10 @@ impl ScanGauges {
                     let deferred = d.poll_deferred;
                     if deferred && !state.0.poll_deferred {
                         tracker.interrupt(&state.0);
+                        if state.0.live() {
+                            state.0.cached_at = Some(state.2);
+                            clear_deferred_telemetry(&mut state.0);
+                        }
                         state.0.poll_deferred = true;
                     }
                     d.clone_from(&state.0);
@@ -502,7 +509,15 @@ fn normalize_rows(devices: Vec<Device>, from_disk: bool) -> Vec<Device> {
                 let dated = |row: &Device| row.cached_at.filter(|_| row.percent >= 0);
                 dated(&d).is_some() && prior.cached_at.is_some() && dated(&d) > dated(prior)
             };
-            if rank(&d) > rank(prior) || (rank(&d) == rank(prior) && fresher()) {
+            if rank(&d) > rank(prior)
+                || (rank(&d) == rank(prior)
+                    && (fresher()
+                        || (d.live()
+                            && !d.replayed
+                            && same_route(&d, prior)
+                            && d.battery_identity == prior.battery_identity
+                            && d.join_crossed_clocks(prior))))
+            {
                 out[i] = d;
             }
         } else {
@@ -674,6 +689,12 @@ fn disconnect(mut d: Device) -> Device {
     d
 }
 
+fn clear_deferred_telemetry(d: &mut Device) {
+    d.batteries.clear();
+    d.detail.clear();
+    clear_telemetry(d);
+}
+
 fn clear_telemetry(d: &mut Device) {
     if !d.connected
         && let Some(r) = &mut d.reception
@@ -753,6 +774,8 @@ pub struct Monitor {
     // Only retain a comparison marker across interruptions, never copy the
     // entire device on each poll. This also covers unconfirmed initial zeros.
     interrupted: BTreeMap<String, crate::windows_devices::Reception>,
+    // Keep this bounded cutoff after one part returns. Another may still
+    // deliver a callback from before Forget.
     retired_at: BTreeMap<String, i64>,
     pub settings: Settings,
     pub devices: Vec<Device>,
@@ -1025,46 +1048,35 @@ impl Monitor {
                 && let Some(new) = &d.reception
                 && !new.samples.is_empty()
             {
+                let old = known.find(&self.devices, &d.key).map(|i| &self.devices[i]);
                 if self
                     .retired_at
                     .get(&d.key)
                     .is_some_and(|cutoff| new.samples.iter().all(|s| s.at <= *cutoff))
                 {
+                    if old.is_some() {
+                        replayed.insert(d.key.clone());
+                    }
                     return false;
                 }
-                if new
-                    .samples
-                    .iter()
-                    .all(|s| s.at < now || s.status_at.is_some() || s.repeated)
-                    && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
+                if let Some(old) = old
                     && !old.live()
-                    && old.library_id == d.library_id
-                    && old.input_id == d.input_id
-                    && old.usb_id == d.usb_id
-                    && !crate::hid::distinct_identity(old, d)
+                    && same_route(old, d)
                     && !initial::confirms_low(d, self.initial_zeros.get(&d.key))
                     && old
                         .reception
                         .iter()
                         .chain(self.interrupted.get(&d.key))
-                        .any(|r| new.no_new_gauge(&r.samples))
+                        .any(|r| {
+                            new.replays_interrupted(
+                                r,
+                                now,
+                                old.poll_deferred && !d.low_signal && !d.full_signal,
+                            )
+                        })
                 {
                     d.replayed = true;
                 }
-            }
-            // A worker failure may leave only the aggregate and reception
-            // clocks. A new sibling does not remeasure the other cells.
-            if d.live()
-                && d.batteries.len() > 1
-                && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
-                && old.cached_at.is_some()
-                && same_route(old, d)
-                && let (Some(previous), Some(next)) = (&old.reception, &d.reception)
-                && !next.no_new_gauge(&previous.samples)
-                && d.merge_power_patch(old)
-                && let Some(next) = &mut d.reception
-            {
-                next.mark_repeats(previous);
             }
             // Connection and diagnostics may change independently of the
             // sample. Do not learn, notify or lengthen grace from cached data.
@@ -1123,14 +1135,8 @@ impl Monitor {
                     self.history.interrupt_charge_rate(&old.key);
                     self.charge.interrupt(old);
                     last.restore(old);
-                    old.full_signal = false;
-                    old.low_signal = false;
-                    old.detail.clear();
-                    old.charging = false;
-                    old.full = false;
-                    old.inferred_full = false;
-                    old.batteries.clear();
-                    old.millivolts = 0;
+                    old.poll_deferred = true;
+                    clear_deferred_telemetry(old);
                 }
             }
         }
@@ -1153,6 +1159,30 @@ impl Monitor {
         let mut sleep_reports = HashSet::new();
         let mut pending = HashSet::new();
         for d in &mut input {
+            // Join complementary packets before removing their stale halves.
+            if feed == Feed::Standard
+                && d.live()
+                && let Some(&cutoff) = self.retired_at.get(&d.key)
+            {
+                d.discard_retired_parts(cutoff);
+            }
+            // A worker failure may leave only the aggregate and reception
+            // clocks. A new sibling does not remeasure the other cells.
+            if d.live()
+                && d.batteries.len() > 1
+                && let Some(old) = known.find(&self.devices, &d.key).map(|i| &self.devices[i])
+                && !old.live()
+                && same_route(old, d)
+            {
+                for previous in old.reception.iter().chain(self.interrupted.get(&d.key)) {
+                    if d.reception
+                        .as_ref()
+                        .is_some_and(|next| !next.no_new_gauge(&previous.samples))
+                    {
+                        d.merge_interrupted_parts(previous, !old.connected);
+                    }
+                }
+            }
             d.sleep_hold_until = None;
             d.pending_until = None;
             if d.awaiting_level() {
@@ -1334,7 +1364,6 @@ impl Monitor {
                     continue;
                 }
                 self.interrupted.remove(&d.key);
-                self.retired_at.remove(&d.key);
                 self.last.insert(
                     d.key.clone(),
                     LastReading {
@@ -3614,8 +3643,20 @@ mod tests {
             }
             assert_eq!(normalize(batch)[0].percent, 60);
         }
+        let crossed = row(101, 99, "BLE", 60);
+        for batch in [
+            vec![prev.clone(), crossed.clone()],
+            vec![crossed, prev.clone()],
+        ] {
+            let joined = normalize(batch).remove(0);
+            let sample = &joined.reception.as_ref().unwrap().samples[0];
+            assert_eq!(
+                (joined.percent, sample.at, sample.status_at),
+                (60, 101, Some(100))
+            );
+        }
         for other in [
-            row(101, 99, "BLE", 60),
+            row(100, 99, "BLE", 60),
             row(101, 101, "HID", 60),
             Device {
                 library_id: Some("other".into()),

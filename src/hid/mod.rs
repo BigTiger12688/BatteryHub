@@ -259,6 +259,26 @@ fn single(api: &HidApi, info: &DeviceInfo) -> Option<Device> {
     None
 }
 
+fn sync_transports(api: &HidApi, hardware: u64) {
+    // A remove and reattach can reuse the exact same path between polls.
+    // Keep the previous scan's revision until enumeration has succeeded.
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let before = LAST.swap(hardware, Ordering::AcqRel);
+    let paths = std::cell::LazyCell::new(|| {
+        Refresh::since(false, before, hardware).stable_transports(
+            api.device_list()
+                .filter(|c| !blocked(c))
+                .map(|c| ((c.vendor_id(), c.product_id()), identity::cache_key(c))),
+        )
+    });
+    let present = |key: &String| paths.contains(key);
+    endpoints::sync(present);
+    flow::sessions::sync(present);
+    vendor::sync(present);
+    gaming::sync_handles(present);
+    flow::sync_receivers(api, present);
+}
+
 fn poll(tx: mpsc::Sender<Device>) -> bool {
     let hardware = hotplug_revision();
     let Ok(api) = discovery::api() else {
@@ -267,8 +287,7 @@ fn poll(tx: mpsc::Sender<Device>) -> bool {
     let excluded = safety::inventory(&api);
     events::sync_receivers(&api);
     power::sync(&api);
-    gaming::sync_handles(&api);
-    flow::sync_receivers(&api);
+    sync_transports(&api, hardware);
     mice::track_disconnect(&api, &tx);
     mice::poll_families(&api, &tx);
     for info in api.device_list() {
@@ -406,6 +425,14 @@ fn combine(devices: &mut BTreeMap<String, Device>, device: Device) {
                     || rank(&incoming) == rank(previous)
                         && incoming.battery_identity < previous.battery_identity
                 {
+                    *previous = incoming;
+                }
+                return;
+            }
+            // Never promote an older level by splicing it onto a current
+            // charging indication, or let a replay mask a fresh observation.
+            if previous.replayed != incoming.replayed {
+                if previous.replayed {
                     *previous = incoming;
                 }
                 return;
@@ -572,6 +599,62 @@ mod tests {
                 assert_eq!(devices["mouse"], active);
             }
         }
+    }
+
+    fn assert_current_wins(active: Device, stale: Device) {
+        for pair in [[active.clone(), stale.clone()], [stale, active.clone()]] {
+            let mut out = BTreeMap::new();
+            for d in pair {
+                combine(&mut out, d);
+            }
+            assert_eq!(out[&active.key], active);
+        }
+    }
+
+    #[test]
+    fn fresh_hid_gauges_beat_replayed_cables_and_receivers_in_either_order() {
+        for percent in [0, 37, 100] {
+            let active = Device {
+                key: "unit".into(),
+                via: WIRELESS.into(),
+                battery_identity: Some("1234:5678:s=a".into()),
+                percent,
+                ..Default::default()
+            };
+            for via in [CABLE, WIRELESS] {
+                assert_current_wins(
+                    active.clone(),
+                    Device {
+                        via: via.into(),
+                        charging: true,
+                        percent: 73,
+                        replayed: true,
+                        ..active.clone()
+                    },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_charge_only_cable_cannot_restamp_a_replayed_radio_gauge() {
+        let cable = Device {
+            key: "unit".into(),
+            via: CABLE.into(),
+            charging: true,
+            battery_identity: Some("1234:5678:s=a".into()),
+            ..Default::default()
+        };
+        assert_current_wins(
+            cable.clone(),
+            Device {
+                via: WIRELESS.into(),
+                charging: false,
+                percent: 73,
+                replayed: true,
+                ..cable
+            },
+        );
     }
 
     #[test]

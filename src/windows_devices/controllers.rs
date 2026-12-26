@@ -140,20 +140,47 @@ fn coarse(
 }
 
 impl super::spec::Dedup {
-    fn existing(&self, devices: &[Device]) -> Vec<[u16; 2]> {
-        self.aliases
+    fn bluetooth_count(&self, devices: &[Device]) -> usize {
+        devices
             .iter()
-            .filter_map(|(key, name, via, pair)| {
-                devices
-                    .iter()
-                    .any(|d| {
-                        (key.is_empty() || *key == d.key)
-                            && (name.is_empty() || *name == d.name)
-                            && d.via.starts_with(via)
-                    })
+            .filter(|d| {
+                d.live()
+                    && !d.replayed
+                    && d.kind == "gamepad"
+                    && d.via == "Bluetooth"
+                    && d.name.to_ascii_lowercase().contains(&self.bluetooth_name)
+            })
+            .count()
+    }
+    fn existing(&self, devices: &[Device]) -> Vec<[u16; 2]> {
+        // One current device occupies one slot even when several selectors
+        // match it. Multiple devices can share a single product selector.
+        devices
+            .iter()
+            .filter(|d| {
+                d.connected
+                    && !d.asleep
+                    && !d.replayed
+                    && d.cached_at.is_none()
+                    && !d.cached_property
+            })
+            .filter_map(|d| {
+                self.aliases.iter().find_map(|(key, name, via, pair)| {
+                    ((key.is_empty() || *key == d.key)
+                        && (name.is_empty() || *name == d.name)
+                        && d.via.starts_with(via))
                     .then_some(*pair)
+                })
             })
             .collect()
+    }
+}
+fn consume_alias(aliases: &mut Vec<[u16; 2]>, pair: [u16; 2]) -> bool {
+    if let Some(i) = aliases.iter().position(|p| *p == pair) {
+        aliases.swap_remove(i);
+        true
+    } else {
+        false
     }
 }
 pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&super::Targets>) {
@@ -170,15 +197,7 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
     let users: Vec<_> = (0..XUSER_MAX_COUNT)
         .filter(|user| unsafe { XInputGetState(*user, &mut XINPUT_STATE::default()) == 0 })
         .collect();
-    let bt_count = devices
-        .iter()
-        .filter(|d| {
-            d.connected
-                && d.percent >= 0
-                && d.via == "Bluetooth"
-                && d.name.to_ascii_lowercase().contains(&dedup.bluetooth_name)
-        })
-        .count();
+    let bt_count = dedup.bluetooth_count(devices);
     let measured = if winrt && measurement.enabled() {
         precise(&measurement, !users.is_empty(), targets)
     } else {
@@ -189,10 +208,10 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
             .iter()
             .all(|([vid, _], _)| *vid != dedup.manufacturer);
     let mut to_skip = bt_count;
-    let aliases = dedup.existing(devices);
+    let mut aliases = dedup.existing(devices);
     let mut accounted_for = bt_count + aliases.len();
     for (pair, device) in measured {
-        if aliases.contains(&pair) {
+        if consume_alias(&mut aliases, pair) {
             continue;
         }
         if pair[0] == dedup.manufacturer && to_skip > 0 {
@@ -239,6 +258,107 @@ pub(super) fn append(devices: &mut Vec<Device>, winrt: bool, targets: Option<&su
 mod tests {
     use super::*;
 
+    #[test]
+    fn bluetooth_headset_cannot_consume_a_gamepad_slot() {
+        let cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        let sample = |kind: &str| Device {
+            name: format!("Xbox Wireless {kind}"),
+            kind: kind.into(),
+            via: "Bluetooth".into(),
+            percent: 52,
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.bluetooth_count(&[sample("headset"), sample("gamepad")]),
+            1
+        );
+    }
+    #[test]
+    fn retained_bluetooth_gauges_do_not_hide_fresh_capacity() {
+        let cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        let sample = || Device {
+            name: "Xbox Wireless Controller".into(),
+            kind: "gamepad".into(),
+            via: "Bluetooth".into(),
+            percent: 52,
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.bluetooth_count(&[
+                Device {
+                    asleep: true,
+                    ..sample()
+                },
+                Device {
+                    replayed: true,
+                    ..sample()
+                },
+                Device {
+                    cached_property: true,
+                    ..sample()
+                },
+                Device {
+                    cached_at: Some(1),
+                    ..sample()
+                },
+                sample(),
+            ]),
+            1
+        );
+    }
+    #[test]
+    fn stale_alias_cannot_hide_measured_controller() {
+        let cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        let sample = || Device {
+            key: "armorx".into(),
+            percent: 1,
+            ..Default::default()
+        };
+        assert!(
+            cfg.existing(&[
+                Device {
+                    connected: false,
+                    ..sample()
+                },
+                Device {
+                    asleep: true,
+                    ..sample()
+                },
+                Device {
+                    replayed: true,
+                    ..sample()
+                },
+                Device {
+                    cached_at: Some(0),
+                    ..sample()
+                },
+            ])
+            .is_empty()
+        );
+    }
+    #[test]
+    fn alias_is_spent_once_across_identical_products() {
+        let pair = [2, 3];
+        let mut aliases = vec![pair, [4, 5]];
+        assert!(!consume_alias(&mut aliases, [1, 3]));
+        assert!(consume_alias(&mut aliases, pair));
+        assert!(!consume_alias(&mut aliases, pair));
+        assert!(consume_alias(&mut aliases, [4, 5]));
+    }
+    #[test]
+    fn overlapping_rules_count_actual_alias_rows_once_each() {
+        let mut cfg = provider("gamingInput").unwrap().src.dedup.unwrap();
+        let alias = (String::new(), "Controller".into(), String::new(), [2, 3]);
+        cfg.aliases = vec![alias.clone(), alias];
+        let sample = |k: &str| Device {
+            key: k.into(),
+            name: "Controller".into(),
+            percent: 1,
+            ..Default::default()
+        };
+        assert_eq!(cfg.existing(&[sample("a")]), [[2, 3]]);
+        assert_eq!(cfg.existing(&[sample("a"), sample("b")]), [[2, 3], [2, 3]]);
+    }
     #[test]
     fn configured_alias_suppresses_only_the_matching_product() {
         let mut cfg = provider("gamingInput").unwrap().src.dedup.unwrap();

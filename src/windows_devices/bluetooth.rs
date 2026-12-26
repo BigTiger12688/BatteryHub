@@ -83,6 +83,14 @@ pub(super) struct Group {
 }
 
 impl Group {
+    #[cfg(test)]
+    pub(super) fn audio_fixture(name: &str, addr: u64, percent: u8) -> Self {
+        let mut group = Self::default();
+        group.main(name.to_owned(), Some(true), Some("headset"));
+        group.classic_addr = Some(addr);
+        group.reading(name.to_owned(), Some(true), percent);
+        group
+    }
     pub(super) fn audio_target(&self) -> bool {
         self.connected() == Some(true)
             && (self.broadcast_model.is_some()

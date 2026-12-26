@@ -280,6 +280,8 @@ pub(super) struct Model {
     tops: VecDeque<(i64, i32)>,
     tails: VecDeque<(i64, i32)>,
     span: Option<(i32, i32)>,
+    #[serde(skip)]
+    span_before: Option<(i64, Option<(i32, i32)>)>,
     voltage: bool,
     charging: bool,
     full: bool,
@@ -355,6 +357,14 @@ impl Model {
     }
     fn endpoints(&mut self, s: Sample, previous: Option<Sample>) {
         let l = &mut self.live;
+        if s.hardware_low {
+            // A low warning contradicts a high plateau. Require a new
+            // observation period before accepting another top candidate.
+            l.charge_start = None;
+            l.plateau = None;
+            l.unplug = None;
+            return;
+        }
         if s.charging {
             let (at, v) = *l.charge_start.get_or_insert((s.time, s.raw));
             if let Some(t) = l.tail {
@@ -471,6 +481,13 @@ impl Stats {
             i32::from(cap),
         )
     }
+    pub(super) fn observe_flags(&mut self, charging: bool, full: bool, low: bool) {
+        if self.configured.learning && self.numeric() {
+            self.adaptive.charging |= charging;
+            self.adaptive.full |= full;
+            self.adaptive.low |= low;
+        }
+    }
     pub(in crate::battery) fn adapt(
         &mut self,
         s: &mut Sample,
@@ -479,10 +496,26 @@ impl Stats {
         full: bool,
         full_signal: bool,
     ) {
-        if !self.configured.learning
-            || !self.numeric()
-            || self.previous.is_some_and(|o| s.time == o.time)
+        self.observe_flags(s.charging, full_signal && full, s.hardware_low);
+        if !self.configured.learning || !self.numeric() {
+            return;
+        }
+        self.adaptive.voltage |= s.mv > 0;
+        if s.voltage_only {
+            return;
+        }
+        // Same-second replacements amend the range, never the clocks.
+        let model = &mut self.adaptive;
+        if let Some((time, span)) = model.span_before
+            && time == s.time
         {
+            model.span = span;
+        } else {
+            model.span_before = Some((s.time, model.span));
+        }
+        let (lo, hi) = model.span.unwrap_or((s.raw, s.raw));
+        model.span = Some((lo.min(s.raw), hi.max(s.raw)));
+        if self.previous.is_some_and(|o| s.time == o.time) {
             return;
         }
         let (n, cap) = self.limit();
@@ -498,13 +531,7 @@ impl Stats {
         {
             model.pause(true)
         }
-        let (lo, hi) = model.span.unwrap_or((s.raw, s.raw));
-        model.span = Some((lo.min(s.raw), hi.max(s.raw)));
-        model.voltage |= s.mv > 0;
-        model.charging |= s.charging;
-        model.full |= full_signal && full;
-        model.low |= s.hardware_low;
-        if self.configured.learn_endpoints != Some(false) && !s.voltage_only {
+        if self.configured.learn_endpoints != Some(false) {
             model.endpoints(*s, self.previous)
         } else {
             model.tops.clear();
@@ -525,11 +552,7 @@ impl Stats {
             l.settle_until = s.time + 120;
             return;
         }
-        let curve = if s.mv > 0 && !s.voltage_only {
-            p.estimate(s.mv)
-        } else {
-            None
-        };
+        let curve = if s.mv > 0 { p.estimate(s.mv) } else { None };
         s.base_curve = curve;
         if s.time < l.settle_until {
             return;

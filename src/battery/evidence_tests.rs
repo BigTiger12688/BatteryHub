@@ -20,6 +20,227 @@ fn profile_sample(t: &mut Tracker, now: i64, p: i32, mv: i32, ch: bool) -> i32 {
 }
 
 #[test]
+fn reconnecting_inside_one_second_replaces_the_previous_observation_once() {
+    for part in [false, true] {
+        let mut t = Tracker::default();
+        for p in [72, -1, 4] {
+            let mut d = device("x", p);
+            if part {
+                d.batteries.push(Component {
+                    name: "slot".into(),
+                    percent: p,
+                    ..Default::default()
+                });
+            }
+            t.adjust(&mut d, 100);
+        }
+        let data = t.study.report();
+        let s = &data["batteries"][0];
+        assert_eq!(s["samples"], 1);
+        assert_eq!(s["recent"].as_array().unwrap().len(), 1);
+        assert_eq!(s["recent"][0]["raw"], 4);
+        assert_eq!(t.study.replay_inputs("x", 100)[0]["reported"], 4);
+    }
+}
+
+#[test]
+fn voltage_only_steps_cannot_supply_a_raw_gauge_resolution_or_interval_model() {
+    let mut t = Tracker::default();
+    for i in 0..=15 {
+        let mut d = Device {
+            voltage_only: true,
+            ..device("v", 89 - i / 2)
+        };
+        t.adjust(&mut d, 100 + i64::from(i) * 30);
+    }
+    assert_eq!(t.study.runtime_hint("v", ""), (None, None));
+    let data = t.study.report();
+    let s = &data["batteries"][0];
+    assert_eq!(s["gauge"], "voltageOnly");
+    assert!(s["adaptive"]["bands"].as_array().unwrap().is_empty());
+    assert!(s["adaptive"]["observed"].is_null());
+}
+
+#[test]
+fn reported_and_voltage_gauges_do_not_share_a_display_floor_or_rate_model() {
+    for voltage in [false, true] {
+        let mut t = Tracker::default();
+        for i in 0..=12 {
+            let mut d = Device {
+                voltage_only: voltage,
+                ..device("swap", 60 - i / 2)
+            };
+            t.adjust(&mut d, 100 + i64::from(i) * 30);
+        }
+        let mut next = Device {
+            voltage_only: !voltage,
+            ..device("swap", 87)
+        };
+        t.adjust(&mut next, 475);
+        assert_eq!(next.percent, 87);
+        assert_eq!(t.study.runtime_hint("swap", ""), (None, None));
+        assert_eq!(t.study.gauge("swap", "", 475), voltage.then_some(87));
+    }
+}
+
+#[test]
+fn sensor_estimates_never_become_a_verified_gauge_on_a_cold_scan() {
+    for voltage in [false, true] {
+        let mut t = Tracker::default();
+        let mut d = Device {
+            usb_id: Some((0xab12, 0x1234)),
+            battery_identity: Some("rx:s=test".into()),
+            voltage_only: voltage,
+            ..device("x", 52)
+        };
+        t.adjust(&mut d, 100);
+        d.voltage_only = false;
+        assert_eq!(
+            t.study.last_verified(&d, 101),
+            (!voltage).then_some((52, 100))
+        );
+        assert_eq!(
+            t.study.accepted_before_restart("x", 52, 100).is_some(),
+            !voltage
+        );
+    }
+}
+
+#[test]
+fn non_percentage_gauges_record_cable_edges_without_percentage_jumps() {
+    for (low, high) in [("1/4", "3/4"), ("Low", "High"), ("~25%", "~75%")] {
+        let mut t = Tracker::default();
+        for n in 0..10 {
+            let mut d = Device {
+                level: if n % 2 == 0 { low } else { high }.into(),
+                charging: n % 2 == 1,
+                ..device("x", if n % 2 == 0 { 25 } else { 75 })
+            };
+            t.adjust(&mut d, 100 + n * 30);
+        }
+        let data = t.study.report();
+        let s = &data["batteries"][0];
+        assert_eq!(s["plugged"], 5);
+        assert!(s["medianPlugJump"].is_null() && s["medianUnplugShift"].is_null());
+    }
+}
+
+#[test]
+fn same_second_low_correction_updates_what_the_device_actually_reported() {
+    let mut t = Tracker::default();
+    let mut d = device("x", 65);
+    t.adjust(&mut d, 100);
+    d.low_signal = true;
+    d.percent = 3;
+    t.adjust(&mut d, 100);
+    let data = t.study.report();
+    let s = &data["batteries"][0];
+    assert_eq!(s["samples"], 1);
+    assert_eq!(s["adaptive"]["hardwareLow"], true);
+    assert_eq!(s["adaptive"]["observed"], serde_json::json!([3, 3]));
+    assert_eq!(s["recent"][0]["hardwareLow"], true);
+    assert_eq!(s["recent"][0]["raw"], 3);
+}
+
+#[test]
+fn same_second_retracted_dips_cannot_train_a_step_size() {
+    let mut t = Tracker::default();
+    for i in 0..=10 {
+        let at = 100 + i * 30;
+        if i != 0 {
+            t.adjust(&mut device("x", 78), at);
+        }
+        t.adjust(&mut device("x", 80), at);
+    }
+    let data = t.study.report();
+    let s = &data["batteries"][0];
+    assert_eq!(s["samples"], 11);
+    assert!(s["medianDrop"].is_null());
+    assert_eq!(s["adaptive"]["observed"], serde_json::json!([80, 80]));
+}
+
+#[test]
+fn same_second_revisions_account_for_the_final_hold_once() {
+    for (first, last, held) in [(92, 77, 0), (78, 94, 1)] {
+        let mut t = Tracker::default();
+        t.adjust(&mut device("x", 78), 100);
+        for p in [first, last, last] {
+            t.adjust(&mut device("x", p), 110);
+        }
+        let data = t.study.report();
+        let s = &data["batteries"][0];
+        assert_eq!(s["samples"], 2);
+        assert_eq!(s["recent"][1]["raw"], last);
+        assert_eq!(s["held"], held, "{first} to {last}");
+    }
+}
+
+#[test]
+fn status_only_flags_record_observed_sensor_capabilities_without_retiming_a_sample() {
+    let mut t = Tracker::default();
+    t.adjust(&mut device("x", 50), 100);
+    for (i, (charging, full, low)) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut d = Device {
+            charging,
+            full,
+            full_signal: true,
+            low_signal: low,
+            ..device("x", 50)
+        };
+        let mut r: crate::windows_devices::Reception = serde_json::from_value(serde_json::json!({
+            "state":"received",
+            "samples":[{"name":"","source":"BLE","raw":50,"at":100,"statusAt":110+i}]
+        }))
+        .unwrap();
+        assert!(r.mark_repeats(&r.clone()));
+        d.reception = Some(r);
+        t.adjust(&mut d, 110 + i as i64);
+    }
+    let data = t.study.report();
+    let s = &data["batteries"][0];
+    assert_eq!(s["lastSeen"], 100);
+    assert_eq!(s["samples"], 1);
+    for field in ["charging", "hardwareFull", "hardwareLow"] {
+        assert_eq!(s["adaptive"][field], true, "{field}");
+    }
+}
+
+#[test]
+fn held_charge_and_discharge_votes_do_not_cross_a_physical_slot_replacement() {
+    for charging in [false, true] {
+        let rise = if charging { 100 } else { 90 };
+        let mut t = Tracker::default();
+        for (at, id, raw, want) in [
+            (100, 1, 55, 55),
+            (110, 1, rise, 55),
+            (125, 1, rise, 55),
+            (140, 2, 85, 85),
+            (140, 2, 2, 2),
+        ] {
+            let mut d = Device {
+                charging,
+                battery_identity: Some(format!("slot:s={id}")),
+                ..device("slot", raw)
+            };
+            t.adjust(&mut d, at);
+            assert_eq!(d.percent, want);
+        }
+        let data = t.study.report();
+        let s = &data["batteries"][0];
+        assert_eq!(s["samples"], 1);
+        assert_eq!(s["recent"][0]["display"], 2);
+        assert_eq!(s["baselineChangedAt"], 140);
+    }
+}
+
+#[test]
 fn calibration_is_an_input_and_does_not_own_a_session() {
     for pair in [(0x3554, 0xfb56), (0x391d, 0x1005), (0x3554, 0xf505)] {
         let c = calibration::lookup(Some(pair));

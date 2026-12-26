@@ -888,7 +888,21 @@ pub(in crate::hid::custom) fn read_passive(
     input: bool,
     deadline: Instant,
 ) -> Result<Vec<u8>> {
-    desc.read_id(id, length, input, || {
+    if let Some(frame) = snapshot(info, desc, id, length, input, deadline)? {
+        return Ok(frame);
+    }
+    input_event(api, info, desc, id, length, deadline)
+}
+
+pub(in crate::hid::custom) fn snapshot(
+    info: &DeviceInfo,
+    desc: &Descriptor,
+    id: u8,
+    length: u16,
+    input: bool,
+    deadline: Instant,
+) -> Result<Option<Vec<u8>>> {
+    let frame = desc.read_id(id, length, input, || {
         if !input
             || blocked(info)
             || Instant::now() >= deadline
@@ -897,8 +911,10 @@ pub(in crate::hid::custom) fn read_passive(
             return Err(NO_SNAPSHOT.into());
         }
         super::super::transaction::interrupt_fallback();
-        input_event(api, info, desc, id, length, deadline)
-    })
+        // Valid snapshots always include a report ID byte.
+        Ok(Vec::new())
+    })?;
+    Ok((!frame.is_empty()).then_some(frame))
 }
 
 // Some vendor devices implement interrupt input only. Use a fresh, short-lived

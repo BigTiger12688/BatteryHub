@@ -92,7 +92,8 @@ impl Route {
     fn miss(&mut self) {
         self.misses = self.misses.saturating_add(1);
         if self.misses >= 6 {
-            self.selected = None
+            self.selected = None;
+            self.paired = None;
         }
         let secs = if self.selected.is_some() {
             20
@@ -197,12 +198,29 @@ pub(super) fn select(
         }
         return Some(dev);
     }
-    state.miss();
+    if !crate::hid::traffic::denied() {
+        state.miss();
+    }
     None
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exhausted_route_selection_releases_the_previous_child_identity() {
+        let mut route = Route {
+            selected: Some(2),
+            paired: Some(17),
+            ..Default::default()
+        };
+        for _ in 0..5 {
+            route.miss();
+            assert_eq!((route.selected, route.paired), (Some(2), Some(17)));
+        }
+        route.miss();
+        assert_eq!((route.selected, route.paired), (None, None));
+        assert!(route.next.is_some());
+    }
     #[test]
     fn cleanup_after_timeout_and_dynamic_length() {
         let cfg = engine::config("36B0:3002");

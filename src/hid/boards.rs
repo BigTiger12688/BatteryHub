@@ -2,7 +2,7 @@
 //! receiver selects exactly one protocol, except the shared VIA/PMO ID.
 #[cfg(test)]
 use super::Reading;
-use super::{DeviceInfo, HidApi, identity::cache_key};
+use super::{DeviceInfo, identity::cache_key};
 use std::{
     collections::BTreeMap,
     sync::Mutex,
@@ -30,14 +30,6 @@ fn sonix_reply(r: &[u8], flow: bool) -> Option<Reading> {
     super::engine::report((0, 0), if flow { "Flow" } else { "Sonix" }).decode(r)
 }
 
-pub(super) fn sync(api: &HidApi) {
-    let present = |key: &String| {
-        api.device_list()
-            .any(|i| !super::blocked(i) && cache_key(i) == *key)
-    };
-    super::endpoints::sync(present);
-    super::flow::sessions::sync(present);
-}
 pub(super) fn due(info: &DeviceInfo, seconds: u64) -> bool {
     due_key(cache_key(info), seconds)
 }

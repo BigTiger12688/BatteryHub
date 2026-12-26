@@ -165,7 +165,18 @@ impl Layout {
     }
 
     pub(in crate::hid::custom) fn verify_echoes(&self, packets: &[impl AsRef<[u8]>]) -> Result<()> {
-        for (r, packet) in self.plan(ReportMode::Input).iter().zip(packets) {
+        let plan = self.plan(ReportMode::Input);
+        for (i, (r, packet)) in plan.iter().zip(packets).enumerate() {
+            // Offline replay has no outgoing counter. Replies to the same
+            // command still have to agree, including across a counter wrap.
+            if let Some(s) = r.query.and_then(|q| q.sequence)
+                && plan[..i].iter().zip(packets).any(|(prior, frame)| {
+                    prior.query == r.query
+                        && frame.as_ref().get(s.echo) != packet.as_ref().get(s.echo)
+                })
+            {
+                return Err(MISMATCH.into());
+            }
             if let Some(q) = r.query
                 && !q.parameters.is_empty()
             {

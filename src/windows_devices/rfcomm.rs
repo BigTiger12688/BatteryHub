@@ -15,7 +15,7 @@ use crate::hid::system::{self, Source};
 pub struct Model {
     id: String,
     pub transport: String,
-    name: String,
+    scale: (u8, u8),
     product: Option<u16>,
     services: Vec<u128>,
     single: bool,
@@ -49,13 +49,18 @@ pub fn identify(group: &Group) -> Option<Model> {
         }
         let services: Vec<u128> = if let Some((prefix, bits)) = &a.service_mask {
             let target = uuid(prefix)?.checked_shr(*bits)?;
-            group
+            let mut matches: Vec<_> = group
                 .services
                 .iter()
                 .copied()
                 .filter(|v| v.checked_shr(*bits) == Some(target))
-                .take(4)
-                .collect()
+                .collect();
+            // PnP enumeration order is unstable. Limit the same set of
+            // service UUIDs on every poll, including when more than four match.
+            matches.sort_unstable();
+            matches.dedup();
+            matches.truncate(4);
+            matches
         } else {
             vec![]
         };
@@ -82,7 +87,13 @@ pub fn identify(group: &Group) -> Option<Model> {
         Some(Model {
             id: id.clone(),
             transport: src.transport.clone(),
-            name: name.clone(),
+            // Keep only the conversion selected by the name. A rename can
+            // leave the decoder entirely unchanged.
+            scale: if a.codec == "scaled" {
+                codec::Scale::parameters(&name, a)
+            } else {
+                (0, 0)
+            },
             services,
             product: group.broadcast_model,
             single: a.single.iter().any(|v| name.contains(v)),
@@ -327,7 +338,7 @@ impl Socket {
             self.receive(end)?;
         }
     }
-    fn scaled(&mut self, name: &str, src: &Source, steps: &[Command]) -> Option<Parts> {
+    fn scaled(&mut self, parameters: (u8, u8), src: &Source, steps: &[Command]) -> Option<Parts> {
         let plan = src.audio.as_ref()?.reading.as_ref()?;
         let packet = src.audio.as_ref()?.packets.first()?;
         let mut ask = |i: usize| {
@@ -335,7 +346,7 @@ impl Socket {
             let id = *q.get(plan.command_at)?;
             self.query(q, *ms, |d| packet.body(d, id))
         };
-        let mut scale = codec::Scale::configured(name, src.audio.as_ref()?);
+        let mut scale = codec::Scale::configured(parameters, src.audio.as_ref()?);
         if let Some(id) = ask(plan.identity) {
             scale.identify(&id)
         }
@@ -430,7 +441,7 @@ pub fn read(address: u64, model: Model, feed: &super::sessions::Feed) -> Option<
                     a.stream.as_ref()?.decode(p).battery
                 })
             }
-            "scaled" => socket.scaled(&model.name, src, &steps),
+            "scaled" => socket.scaled(model.scale, src, &steps),
             "streamGatt" => {
                 let le = socket.query(q, *ms, |bytes| {
                     let info = a.stream.as_ref()?.decode(bytes);

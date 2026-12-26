@@ -20,6 +20,98 @@ fn sample(time: i64) -> Device {
     }
 }
 #[test]
+fn same_second_withdrawn_full_flag_cannot_survive_in_diagnostics() {
+    for on in [false, true] {
+        let mut t = Tracker::default();
+        for full in [true, false] {
+            let mut d = Device {
+                charging: on,
+                full,
+                full_signal: true,
+                ..sample(0)
+            };
+            t.adjust(&mut d, 100);
+            assert_eq!(d.full, full);
+        }
+        let report = t.study.report();
+        let s = &report["batteries"][0];
+        assert_eq!(s["samples"], 1);
+        assert_eq!(
+            s["recent"][0]["phase"],
+            if on { "charging" } else { "idle" }
+        );
+    }
+}
+
+#[test]
+fn hardware_capability_supersedes_an_inferred_full_in_the_same_second() {
+    let mut t = Tracker::default();
+    for at in (0..=480).step_by(15) {
+        let mut d = sample(at);
+        t.adjust(&mut d, at);
+        assert_eq!(d.inferred_full, at == 480);
+    }
+    let mut correction = Device {
+        full_signal: true,
+        ..sample(480)
+    };
+    t.adjust(&mut correction, 480);
+    assert!(!correction.inferred_full && !correction.full);
+    let data = t.study.report();
+    let s = &data["batteries"][0];
+    assert_eq!(s["samples"], 33);
+    assert_eq!(
+        s["recent"].as_array().unwrap().last().unwrap()["phase"],
+        "idle"
+    );
+}
+
+#[test]
+fn full_sensor_capability_survives_unit_fallback_but_not_physical_replacement() {
+    for swapped in [false, true] {
+        let mut t = Tracker::default();
+        for (at, level) in [(1, ""), (2, "High"), (3, "3/4")] {
+            let mut d = Device {
+                battery_identity: Some("unit:s=1".into()),
+                full_signal: at == 1,
+                level: level.into(),
+                ..sample(0)
+            };
+            t.adjust(&mut d, at);
+        }
+        for at in (0..=510).step_by(15) {
+            let mut d = sample(at);
+            d.battery_identity = Some(if swapped { "unit:s=2" } else { "unit:s=1" }.into());
+            t.adjust(&mut d, 100 + at);
+            assert_eq!(d.inferred_full, swapped && at >= 480, "{swapped} at {at}");
+        }
+        assert_eq!(t.study.report()["batteries"][0]["fullSignal"], !swapped);
+    }
+}
+
+#[test]
+fn explicit_low_prevents_training_a_charge_plateau_as_a_usable_endpoint() {
+    for low_at in [None, Some(400), Some(680)] {
+        let mut t = Tracker::default();
+        for at in (0..=800).step_by(20) {
+            let mut d = Device {
+                percent: if at >= 320 { 98 } else { 90 },
+                charging: at <= 600,
+                low_signal: low_at == Some(at),
+                ..sample(0)
+            };
+            t.adjust(&mut d, 1000 + at);
+        }
+        let data = t.study.report();
+        assert_eq!(
+            data["batteries"][0]["adaptive"]["plateauCount"],
+            usize::from(low_at.is_none()),
+            "{low_at:?}"
+        );
+    }
+}
+
+#[test]
 fn stable_top_needs_corroboration_and_is_never_reported_as_hardware_full() {
     let mut tracker = Tracker::default();
     let mut alerts = Alerts::default();

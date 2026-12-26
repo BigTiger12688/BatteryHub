@@ -84,6 +84,15 @@ impl Refresh {
     pub(super) fn includes(&self, pair: Product) -> bool {
         self.all || self.products.contains(&pair)
     }
+    pub(super) fn stable_transports(
+        &self,
+        current: impl Iterator<Item = (Product, String)>,
+    ) -> BTreeSet<String> {
+        current
+            .filter(|(pair, _)| !self.includes(*pair))
+            .map(|(_, key)| key)
+            .collect()
+    }
 }
 impl Changes {
     fn record(&mut self, seq: u64, pair: Option<Product>) {
@@ -522,6 +531,20 @@ mod tests {
         assert!(events.since(4, 74).all);
         assert!(!events.since(70, 74).all);
         assert!(Refresh::since(true, 3, 3).all);
+    }
+    #[test]
+    fn rapid_reattach_discards_reused_transport_paths_only_for_changed_products() {
+        let mut events = Changes::default();
+        let current = || [((1, 2), "reused".into()), ((1, 3), "sibling".into())].into_iter();
+        assert_eq!(events.since(0, 0).stable_transports(current()).len(), 2);
+        events.record(1, Some((1, 2)));
+        events.record(2, Some((1, 2)));
+        assert_eq!(
+            events.since(0, 2).stable_transports(current()),
+            BTreeSet::from(["sibling".into()])
+        );
+        assert_eq!(events.since(2, 2).stable_transports(current()).len(), 2);
+        assert!(events.since(2, 3).stable_transports(current()).is_empty());
     }
     fn known(paths: &Paths) -> BTreeMap<String, Entry> {
         paths

@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, VecDeque};
 #[serde(transparent)]
 struct Window(VecDeque<u16>);
 impl Window {
+    const LIMIT: usize = 17;
     fn push(&mut self, x: u16) {
-        while self.0.len() >= 17 {
+        while self.0.len() >= Self::LIMIT {
             self.0.pop_front();
         }
         self.0.push_back(x);
@@ -94,6 +95,10 @@ pub(super) struct Stats {
     scale: String,
     intervals: Window,
     steps: Window,
+    // A later packet in the same second can invalidate the most recent
+    // drop. Keep only the item it displaced, not a copy of the window.
+    #[serde(skip)]
+    latest_drop: Option<(i64, Option<u16>)>,
     rebounds: Window,
     wake_rises: Window,
     plug_jumps: Window,
@@ -191,6 +196,28 @@ impl Policy {
     }
 }
 impl Stats {
+    // A reported percentage and a converted voltage may use the same
+    // transport, label and range. Keep hardware identity, never transfer
+    // a learned step size, timing model or a display hold between them.
+    pub(super) fn change_source(&mut self, voltage_only: bool, profile: &Profile) -> bool {
+        use super::options::GaugeKind::{Bars, StatusOnly};
+        let ordinal = |kind| matches!(kind, Bars | StatusOnly);
+        if self.samples == 0
+            || (self.voltage_source == voltage_only
+                && ordinal(self.configured.reported_level)
+                    == ordinal(profile.settings.reported_level))
+        {
+            return false;
+        }
+        *self = Self {
+            hardware: self.hardware,
+            identity: std::mem::take(&mut self.identity),
+            scale: std::mem::take(&mut self.scale),
+            has_full_signal: self.has_full_signal,
+            ..Default::default()
+        };
+        true
+    }
     pub(super) fn identify(&mut self, identity: Option<&str>, now: i64) -> bool {
         let Some((domain, token)) = identity.and_then(|v| v.split_once('=')) else {
             return false;
@@ -292,25 +319,67 @@ impl Stats {
                 .unwrap_or(self.charge_edges > 0 && self.unplug_edges > 0),
         }
     }
+    fn record_drop(&mut self, at: i64, step: u16) {
+        let prior = if self.steps.0.len() >= Window::LIMIT {
+            self.steps.0.front().copied()
+        } else {
+            None
+        };
+        self.latest_drop = Some((at, prior));
+        self.steps.push(step);
+    }
+    fn count_decision(&mut self, s: Sample, add: bool) {
+        let update = |n: &mut u64| {
+            *n = if add {
+                n.saturating_add(1)
+            } else {
+                n.saturating_sub(1)
+            };
+        };
+        match s.reason {
+            Reason::Reacquired => update(&mut self.correction_count),
+            Reason::ConfirmDip => update(&mut self.voltage_dips),
+            Reason::SourceChange => update(&mut self.source_holds),
+            _ => {}
+        }
+        if s.display != s.candidate {
+            update(&mut self.held);
+        }
+    }
     pub fn record(&mut self, s: Sample, raw_level: String, level: String) {
-        if let Some(old) = self.previous.filter(|old| s.time == old.time) {
+        // A missing packet can clear the transition baseline inside the
+        // same second. Deduplicate against the recorded gauge itself.
+        if let Some(last) = self.recent.back_mut().filter(|e| e.sample.time == s.time) {
+            let old = last.sample;
             // A second notification may correct the gauge inside the same
             // timestamp second. Keep one observation and no zero-length step.
-            if let Some(last) = self.recent.back_mut()
-                && (s.raw != old.raw
-                    || s.mv != old.mv
-                    || s.charging != old.charging
-                    || s.hardware_low != old.hardware_low
-                    || s.display != old.display
-                    || s.phase != old.phase
-                    || last.raw_level != raw_level
-                    || last.level != level)
+            if self.previous.is_none()
+                || s.raw != old.raw
+                || s.mv != old.mv
+                || s.charging != old.charging
+                || s.hardware_low != old.hardware_low
+                || s.candidate != old.candidate
+                || s.display != old.display
+                || s.phase != old.phase
+                || last.raw_level != raw_level
+                || last.level != level
             {
                 *last = Entry {
                     sample: s,
                     raw_level,
                     level,
                 };
+                self.count_decision(old, false);
+                self.count_decision(s, true);
+                if (old.raw != s.raw || s.charging || s.phase == Phase::Confirmed)
+                    && let Some((at, prior)) = self.latest_drop.take()
+                    && at == s.time
+                {
+                    self.steps.0.pop_back();
+                    if let Some(value) = prior {
+                        self.steps.0.push_front(value);
+                    }
+                }
                 self.previous = Some(s);
                 self.before = None;
                 self.rates.pause();
@@ -322,15 +391,8 @@ impl Stats {
         }
         self.samples = self.samples.saturating_add(1);
         self.last_seen = s.time;
-        match s.reason {
-            Reason::Reacquired => self.correction_count = self.correction_count.saturating_add(1),
-            Reason::ConfirmDip => self.voltage_dips = self.voltage_dips.saturating_add(1),
-            Reason::SourceChange => self.source_holds = self.source_holds.saturating_add(1),
-            _ => {}
-        }
-        if s.display != s.candidate {
-            self.held = self.held.saturating_add(1);
-        }
+        self.count_decision(s, true);
+        let measured = self.numeric() && !s.voltage_only;
         let old = self.previous.replace(s);
         let wake = std::mem::take(&mut self.asleep);
         self.rates
@@ -353,19 +415,23 @@ impl Stats {
             let show = s.display - o.display;
             if wake {
                 self.wake_samples = self.wake_samples.saturating_add(1);
-                if !o.charging && !s.charging {
+                if measured && !o.charging && !s.charging {
                     self.wake_rises.push(change.max(0) as u16);
                 }
             } else {
                 self.intervals.push((s.time - o.time) as u16);
                 if s.charging && !o.charging {
                     self.charge_edges = self.charge_edges.saturating_add(1);
-                    self.plug_jumps.push(change.max(0) as u16);
+                    if measured {
+                        self.plug_jumps.push(change.max(0) as u16);
+                    }
                 } else if !s.charging && o.charging {
                     self.unplug_edges = self.unplug_edges.saturating_add(1);
-                    self.charge_stops.push(change.unsigned_abs() as u16);
+                    if measured {
+                        self.charge_stops.push(change.unsigned_abs() as u16);
+                    }
                 } else if !s.charging
-                    && self.numeric()
+                    && measured
                     && s.phase != Phase::Confirmed
                     && o.phase != Phase::Confirmed
                 {
@@ -377,7 +443,7 @@ impl Stats {
                         && !b.charging
                         && (1..=50).contains(&(b.raw - o.raw))
                     {
-                        self.steps.push((b.raw - o.raw) as u16);
+                        self.record_drop(s.time, (b.raw - o.raw) as u16);
                     }
                     // The return from a transient rise is not a discharge step.
                     if (-50..0).contains(&change)
@@ -386,7 +452,7 @@ impl Stats {
                             .before
                             .is_some_and(|b| !b.charging && o.raw > b.raw && s.raw <= b.raw)
                     {
-                        self.steps.push((-change) as u16);
+                        self.record_drop(s.time, (-change) as u16);
                     }
                     if s.mv > 0 && o.mv > 0 && change == 0 {
                         self.voltage_changes
@@ -401,7 +467,7 @@ impl Stats {
                     }
                 }
             }
-            if !o.charging && !s.charging {
+            if measured && !o.charging && !s.charging {
                 if change > 0 {
                     self.raw_rises = self.raw_rises.saturating_add(1);
                 }
@@ -473,7 +539,8 @@ impl Study {
             && stats.hardware == d.input_id.or(d.usb_id)
             && d.batteries.is_empty()
             && d.level.is_empty()
-            && stats.scale == "Percent"
+            && stats.numeric()
+            && s.voltage_only == d.voltage_only
             && e.level.is_empty()
             && e.raw_level.is_empty()
             && (0..=100).contains(&s.display)
@@ -510,7 +577,7 @@ impl Study {
         seen: i64,
     ) -> Option<Sample> {
         let stats = self.0.get(key)?.get("")?;
-        if stats.scale != "Percent" {
+        if !stats.numeric() {
             return None;
         }
         let raw = stats.recent.back()?.sample.raw;
@@ -524,6 +591,7 @@ impl Study {
                     && e.raw_level.is_empty()
                     && (0..=120).contains(&seen.saturating_sub(s.time))
                     && !s.charging
+                    && !s.voltage_only
                     && s.display == display
                     && s.raw == raw
                     && (0..=100).contains(&s.raw)
@@ -585,6 +653,7 @@ impl Study {
     pub(super) fn status_only(&mut self, key: &str, c: &crate::Component, interrupted: bool) {
         if let Some(stats) = self.0.get_mut(key).and_then(|parts| parts.get_mut(&c.name)) {
             stats.has_full_signal |= c.full_signal || c.full;
+            stats.observe_flags(c.charging, c.full && c.full_signal, c.low_signal);
             if interrupted {
                 stats.reset(false);
             }
@@ -636,6 +705,8 @@ impl Study {
             let preserve = stats.scale == scale && stats.adaptive.current(now);
             stats.adaptive.pause(true);
             *stats = Stats {
+                has_full_signal: stats.has_full_signal
+                    && (0..30 * 86400).contains(&now.saturating_sub(stats.last_seen)),
                 adaptive: if preserve {
                     std::mem::take(&mut stats.adaptive)
                 } else {

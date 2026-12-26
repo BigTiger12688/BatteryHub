@@ -37,11 +37,13 @@ impl Broadcast {
         while let Some((&header, tail)) = rest.split_first() {
             let (field, next) = tail.split_at_checked(usize::from(header >> length_shift))?;
             rest = next;
-            if tags.contains(&(header & ((1 << length_shift) - 1))) && !field.is_empty() {
-                return Parts::buds(std::array::from_fn(|i| {
+            if tags.contains(&(header & ((1 << length_shift) - 1)))
+                && let Some(parts) = Parts::buds(std::array::from_fn(|i| {
                     let v = *field.get(i)?;
                     Level::new(v & level_mask, v & charge_mask != 0)
-                }));
+                }))
+            {
+                return Some(parts);
             }
         }
         None
@@ -270,9 +272,17 @@ impl AdvertCache {
     }
     #[cfg(test)]
     fn best(&self, model: u16, connected: bool, now: Instant) -> Option<Parts> {
-        self.latest(model, connected, now, 10).map(|v| v.value)
+        self.latest(model, connected, now, 10, None)
+            .map(|v| v.value)
     }
-    fn latest(&self, model: u16, connected: bool, now: Instant, factor: u8) -> Option<Observed> {
+    fn latest(
+        &self,
+        model: u16,
+        connected: bool,
+        now: Instant,
+        factor: u8,
+        minimum: Option<Instant>,
+    ) -> Option<Observed> {
         let age = Duration::from_secs(if connected { 300 } else { 90 });
         let threshold = if connected { -90 } else { -80 };
         self.rotating
@@ -280,7 +290,8 @@ impl AdvertCache {
             .filter(|((pid, _), sample)| {
                 *pid == model
                     && sample.signal >= threshold
-                    && now.saturating_duration_since(sample.at) <= age
+                    && now.saturating_duration_since(sample.at) < age
+                    && minimum.is_none_or(|time| sample.at >= time)
             })
             .max_by_key(|(_, sample)| {
                 let recent = now.saturating_duration_since(sample.at) < Duration::from_secs(10);
@@ -321,6 +332,13 @@ pub(super) fn shutdown() -> bool {
 }
 impl AdvertCache {
     fn acknowledge(&mut self, id: &str, at: Instant, parts: Parts, focus: Option<&super::Targets>) {
+        if self
+            .delivered
+            .get(id)
+            .is_some_and(|(previous, _)| at < *previous)
+        {
+            return;
+        }
         let key = format!("bt:{id}");
         if focus.is_some_and(|keys| !keys.contains_key(&key)) {
             // The shared watcher was drained, but this device won't be in
@@ -333,7 +351,7 @@ impl AdvertCache {
     }
     fn should_send(&self, id: &str, at: Instant, parts: Parts) -> bool {
         self.delivered.get(id).is_none_or(|(old, previous)| {
-            at > *old && (parts != *previous || at.duration_since(*old) >= Duration::from_secs(30))
+            at >= *old && (parts != *previous || at.duration_since(*old) >= Duration::from_secs(30))
         })
     }
     fn take_events(&mut self, wait: Option<Instant>) -> bool {
@@ -357,28 +375,41 @@ impl AdvertCache {
             .retain(|_, r| r.at.elapsed() < Duration::from_secs(300));
         changed
     }
-    fn find(&self, g: &Group) -> Option<Observed> {
+    fn find(&self, id: &str, g: &Group) -> Option<Observed> {
         let factor = match self.watcher.as_ref()?.targets.manufacturer.as_ref() {
             Some(Broadcast::Manufacturer { factor, .. }) => *factor,
             _ => 1,
         };
+        // Apply the delivery time before ranking addresses. A delayed packet
+        // may be stronger than the broadcaster that already supplied the UI.
+        let minimum = self.delivered.get(id).map(|v| v.0);
         g.addresses
             .iter()
             .filter_map(|addr| self.exact.get(addr))
-            .filter(|(t, _)| t.elapsed() < Duration::from_secs(300))
+            .filter(|(t, _)| {
+                t.elapsed() < Duration::from_secs(300) && minimum.is_none_or(|time| *t >= time)
+            })
             .max_by_key(|(at, _)| *at)
             .map(|&(at, p)| Observed::new(p, at, "BLE", Some(1)))
-            .or_else(|| self.latest(g.broadcast_model?, g.audio_target(), Instant::now(), factor))
+            .or_else(|| {
+                self.latest(
+                    g.broadcast_model?,
+                    g.audio_target(),
+                    Instant::now(),
+                    factor,
+                    minimum,
+                )
+            })
     }
 }
 /// A stream notification must see the same broadcast data as a full scan,
 /// even when unchanged advertisements are throttled for UI delivery.
-pub(super) fn cached(group: &Group, revision: u64) -> Option<Observed> {
+pub(super) fn cached(id: &str, group: &Group, revision: u64) -> Option<Observed> {
     let cache = CACHE.try_lock().ok()?;
     if cache.revision != revision {
         return None;
     }
-    cache.find(group)
+    cache.find(id, group)
 }
 pub(super) fn updates() -> BTreeMap<String, Group> {
     let Ok(mut cache) = CACHE.try_lock() else {
@@ -398,7 +429,9 @@ pub(super) fn updates() -> BTreeMap<String, Group> {
     let mut rows = BTreeMap::new();
     let mut changed = Vec::new();
     for (id, g) in &cache.paired {
-        let Some(parts) = cache.find(g) else { continue };
+        let Some(parts) = cache.find(id, g) else {
+            continue;
+        };
         let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max() else {
             continue;
         };
@@ -484,7 +517,6 @@ pub(super) fn read(
     cache.pending = false;
     cache.delivered.retain(|id, _| {
         continuous
-            && focus.is_some()
             && groups
                 .get(id)
                 .is_some_and(|g| g.audio_target() || g.paired_model())
@@ -496,7 +528,7 @@ pub(super) fn read(
         if continuous {
             cache.paired.insert(id.clone(), group.clone());
         }
-        group.parts = cache.find(group);
+        group.parts = cache.find(id, group);
         if continuous
             && let Some(parts) = group.parts
             && let Some(at) = parts.stamps.iter().flatten().map(|s| s.time).max()
@@ -732,5 +764,132 @@ mod tests {
         assert_eq!(device.percent, 90);
         assert!(device.charging);
         assert!(device.detail.is_empty());
+    }
+
+    #[test]
+    fn fast_pair_unknown_field_does_not_mask_the_next_valid_battery_field() {
+        let data = [0x2c, 0xfe, 0, 0x33, 127, 127, 255, 0x34, 0x81, 82, 63];
+        let v = fast_pair(&data).unwrap();
+        assert_eq!(
+            v.levels,
+            [
+                Level::new(1, true),
+                Level::new(82, false),
+                Level::new(63, false)
+            ]
+        );
+        assert!(fast_pair(&data[..data.len() - 1]).is_none());
+    }
+
+    #[test]
+    fn rotating_observations_expire_at_the_connection_specific_boundary() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let data = Parts::single(Level::new(87, false).unwrap(), false);
+        cache.remember(Match::Model(2, 1, -42, data), t);
+        for (connected, seconds) in [(false, 90), (true, 300)] {
+            let edge = t + Duration::from_secs(seconds);
+            assert_eq!(
+                cache.best(2, connected, edge - Duration::from_millis(1)),
+                Some(data)
+            );
+            assert_eq!(cache.best(2, connected, edge), None);
+        }
+    }
+
+    #[test]
+    fn broadcast_acknowledgement_never_moves_backwards_during_inventory() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let data = |p| Parts::single(Level::new(p, false).unwrap(), false);
+        cache.acknowledge("reorder", t, data(82), None);
+        cache.acknowledge("reorder", t - Duration::from_secs(2), data(4), None);
+        assert_eq!(cache.delivered["reorder"], (t, data(82)));
+        assert!(!cache.should_send("reorder", t, data(82)));
+    }
+
+    #[test]
+    fn same_tick_charge_transition_is_distinct_from_an_identical_repeat() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let data = |c| Parts::single(Level::new(44, c).unwrap(), false);
+        cache.delivered.insert("same-tick".into(), (t, data(false)));
+        assert!(cache.should_send("same-tick", t, data(true)));
+        assert!(!cache.should_send("same-tick", t, data(false)));
+        assert!(!cache.should_send("same-tick", t - Duration::from_millis(1), data(true)));
+    }
+
+    #[test]
+    fn rotated_broadcasters_never_exchange_missing_ears_or_charge_flags() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let left = Parts::buds([Level::new(4, false), None, None]).unwrap();
+        let right = Parts::buds([None, Level::new(77, true), None]).unwrap();
+        cache.remember(Match::Model(11, 1, -50, left), t);
+        cache.remember(Match::Model(11, 2, -45, right), t + Duration::from_secs(1));
+        assert_eq!(
+            cache.best(11, true, t + Duration::from_secs(2)),
+            Some(right)
+        );
+        cache.remember(Match::Model(11, 1, -82, right), t + Duration::from_secs(2));
+        assert_eq!(cache.rotating[&(11, 1)].parts, right);
+    }
+
+    #[test]
+    fn stronger_old_rotating_address_cannot_undo_a_delivered_switch() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        let fresh = Parts::single(Level::new(83, true).unwrap(), false);
+        let stale = Parts::single(Level::new(9, false).unwrap(), false);
+        cache.remember(Match::Model(11, 1, -65, fresh), t);
+        cache.remember(Match::Model(11, 2, -45, stale), t - Duration::from_secs(2));
+        assert_eq!(cache.latest(11, true, t, 10, Some(t)).unwrap().value, fresh);
+        assert_eq!(cache.best(11, true, t), Some(stale));
+        assert!(
+            cache
+                .latest(11, true, t, 10, Some(t + Duration::from_secs(1)))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn alternating_case_and_ear_preserve_individual_receipt_times() {
+        let t = Instant::now();
+        let mut cache = AdvertCache::default();
+        for (i, levels) in [
+            [Level::new(40, true), None, None],
+            [None, None, Level::new(99, false)],
+            [None, Level::new(22, false), None],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cache.remember(
+                Match::Model(11, 1, -51, Parts::buds(levels).unwrap()),
+                t + Duration::from_secs(i as u64 * 6),
+            );
+        }
+        let current = |s| {
+            cache
+                .latest(11, true, t + Duration::from_secs(s), 10, None)
+                .unwrap()
+        };
+        let all = current(13);
+        assert_eq!(
+            all.stamps.map(|s| s.map(|v| v.time)),
+            [
+                Some(t),
+                Some(t + Duration::from_secs(12)),
+                Some(t + Duration::from_secs(6))
+            ]
+        );
+        assert_eq!(
+            current(16).value.levels,
+            [None, Level::new(22, false), Level::new(99, false)]
+        );
+        assert_eq!(
+            current(22).value.levels,
+            [None, Level::new(22, false), None]
+        );
     }
 }

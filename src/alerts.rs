@@ -126,12 +126,20 @@ impl Severity {
 }
 
 #[derive(Default)]
+enum Completion {
+    #[default]
+    None,
+    Unscaled,
+    Percent(i32),
+}
+
+#[derive(Default)]
 struct State {
     // A sorting weight for a state or bar gauge cannot establish a
     // percentage crossing, but is valid presence for a hardware full bit.
     previous: Option<(i32, bool)>,
     severity: Severity,
-    full_at: Option<i32>,
+    completion: Completion,
     notified_limit: Option<i32>,
 }
 
@@ -293,8 +301,13 @@ impl State {
             if charged || device.inferred_full {
                 // An explicit full signal can arrive after a long plateau at
                 // the top bar or 100%. Stay quiet on startup and reconnection.
-                let notify = !hidden && full && self.full_at.is_none() && previous.is_some();
-                self.full_at = Some(level);
+                let first = matches!(self.completion, Completion::None);
+                let notify = !hidden && full && first && previous.is_some();
+                if device.level.is_empty() {
+                    self.completion = Completion::Percent(level);
+                } else if first {
+                    self.completion = Completion::Unscaled;
+                }
                 return notify.then_some(if charged {
                     Alert::Full
                 } else {
@@ -303,8 +316,10 @@ impl State {
             }
             // A device can discharge while disconnected and reconnect already
             // charging. Require an observed drop beyond top-off jitter.
-            if self.full_at.is_some_and(|at| level < at - 5) {
-                self.full_at = None;
+            if device.level.is_empty()
+                && matches!(self.completion, Completion::Percent(at) if level < at - 5)
+            {
+                self.completion = Completion::None;
             }
             if limit_enabled {
                 if level < charge_limit - 5 {
@@ -321,13 +336,14 @@ impl State {
             return None;
         }
 
-        self.full_at = None;
+        self.completion = Completion::None;
         self.notified_limit = None;
         let severity = Severity::measured(&device.level, level, levels, device.low_signal);
-        if !low_enabled
-            || (severity == Severity::Normal
-                && (level > levels[0] + 10 || !device.level.is_empty()))
-        {
+        // Estimates oscillate at the same thresholds as measured percentages.
+        // A named hardware state can instead report recovery directly.
+        let estimate = device.level.starts_with('~') && device.level.ends_with('%');
+        let ordinal = !device.level.is_empty() && !estimate;
+        if !low_enabled || (severity == Severity::Normal && (level > levels[0] + 10 || ordinal)) {
             self.severity = Severity::Normal;
             return None;
         }
@@ -524,6 +540,63 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn switching_to_a_coarse_charging_gauge_does_not_rearm_full() {
+        for label in ["2/4", "Medium", "~50%"] {
+            let mut alerts = Alerts::default();
+            let mut poll = |pct, level: &str, full| {
+                let d = Device {
+                    full,
+                    level: level.into(),
+                    ..reading(pct, true)
+                };
+                alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
+            };
+            assert_eq!(poll(90, "", false), None);
+            assert_eq!(poll(100, "", true), Some(Alert::Full));
+            assert_eq!(poll(50, label, false), None);
+            assert_eq!(poll(100, "", true), None);
+            assert_eq!(poll(75, "", false), None);
+            assert_eq!(poll(100, "", true), Some(Alert::Full));
+        }
+    }
+
+    #[test]
+    fn ordinal_full_refresh_cannot_erase_a_numeric_discharge_reference() {
+        let mut alerts = Alerts::default();
+        let mut poll = |pct, level: &str, full| {
+            let mut d = multi(pct, 40);
+            let cell = &mut d.batteries[0];
+            cell.level = level.into();
+            cell.charging = true;
+            cell.full = full;
+            alerts.evaluate(&d, DEFAULT_LEVELS, true, true, 0, false)
+        };
+        assert_eq!(poll(98, "", true), None);
+        assert_eq!(poll(75, "High", true), None);
+        assert_eq!(poll(89, "", false), None);
+        assert_eq!(poll(98, "", true), Some(Alert::Full));
+    }
+
+    #[test]
+    fn estimated_percentage_noise_uses_the_same_low_warning_hysteresis() {
+        let mut alerts = Alerts::default();
+        let mut poll = |p| {
+            let d = Device {
+                level: format!("~{p}%"),
+                ..reading(p, false)
+            };
+            alerts.evaluate(&d, [20, 10, 5], true, true, 0, false)
+        };
+        assert_eq!(poll(20), Some(Alert::Low));
+        for p in [21, 20, 30, 19] {
+            assert_eq!(poll(p), None);
+        }
+        assert_eq!(poll(31), None);
+        assert_eq!(poll(20), Some(Alert::Low));
+        assert_eq!(poll(10), Some(Alert::Critical));
     }
 
     #[test]

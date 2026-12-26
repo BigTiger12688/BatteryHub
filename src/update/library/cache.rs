@@ -211,7 +211,12 @@ impl Cache {
         let mut retire = None;
         if let Some(old) = &self.floor
             && old.version < m.version
-            && old.reassemble(&old.folder(dir)).is_ok()
+            // A direct upgrade can precede migration of a valid legacy
+            // packet. Keep that generation before retiring its only copy.
+            && (old.reassemble(&old.folder(dir)).is_ok()
+                || self.legacy.as_ref().is_some_and(|bytes| {
+                    stage_files(dir, &old.folder(dir), old, bytes).is_ok()
+                }))
         {
             if let Some(key) = key() {
                 retire = previous(dir, &key).filter(|prev| prev.version < old.version);

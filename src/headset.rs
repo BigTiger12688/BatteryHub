@@ -143,30 +143,52 @@ fn parse_inventory(data: &[u8]) -> Option<(Vec<Device>, bool)> {
 }
 
 fn merge(devices: &mut Vec<Device>, found: Vec<Device>) {
-    for headset in found {
+    // Resolve interfaces before checking native aliases. A nameless offline
+    // interface must not revive a helper product already supplied by HID.
+    let quality = |d: &Device| (d.live(), d.connected, d.charging);
+    let mut helpers: Vec<Device> = Vec::new();
+    for row in found {
+        if let Some(old) = helpers.iter_mut().find(|d| d.key == row.key) {
+            if quality(&row) > quality(old) {
+                *old = row;
+            }
+        } else {
+            helpers.push(row);
+        }
+    }
+    for headset in helpers {
         let Some(id) = headset.key.strip_prefix("hsc:") else {
             continue;
         };
-        // A helper can list several interfaces for one product. Keep the best
-        // observation even if the unavailable interface was enumerated first.
         if let Some(old) = devices.iter_mut().find(|d| d.key == headset.key) {
-            let quality = |d: &Device| (d.live(), d.connected, d.charging);
-            if !old.live() && quality(&headset) > quality(old) {
+            if old.replayed
+                || old.poll_deferred
+                || (!old.live() && quality(&headset) > quality(old))
+            {
                 *old = headset;
             }
             continue;
         }
         let duplicate = devices.iter().any(|d| {
-            d.kind == "headset"
-                && d.live()
-                // Helper rows already have a product identity. Distinct
-                // products may share a name, especially the "Headset" fallback.
-                && !d.key.starts_with("hsc:")
-                && (d.name.eq_ignore_ascii_case(&headset.name)
-                    || d.key.to_ascii_lowercase().match_indices(id).any(|(i, _)| {
-                        (i == 0 || d.key.as_bytes()[i - 1] == b':')
-                            && matches!(d.key.as_bytes().get(i + id.len()), None | Some(b':'))
-                    }))
+            // CLI fallback clones the previous row before ScanGauges sets
+            // cached_at. That row is not evidence of a fresh native reading.
+            if d.kind != "headset"
+                || !d.live()
+                || d.replayed
+                || d.poll_deferred
+                || d.key.starts_with("hsc:")
+            {
+                return false;
+            }
+            // Native keys may be opaque and product names are not unique.
+            if let Some((vid, pid)) = d.usb_id {
+                return id == format!("{vid:04x}:{pid:04x}");
+            }
+            d.name.eq_ignore_ascii_case(&headset.name)
+                || d.key.to_ascii_lowercase().match_indices(id).any(|(i, _)| {
+                    (i == 0 || d.key.as_bytes()[i - 1] == b':')
+                        && matches!(d.key.as_bytes().get(i + id.len()), None | Some(b':'))
+                })
         });
         if !duplicate {
             devices.push(headset);
@@ -391,5 +413,134 @@ mod tests {
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].percent, 20);
         assert_eq!(devices[1].key, "hsc:1234:aaaa");
+    }
+
+    #[test]
+    fn helper_and_native_renamed_rows_share_the_same_physical_product() {
+        let mut rows = vec![Device {
+            key: "native:custom-name".into(),
+            name: "Studio".into(),
+            kind: "headset".into(),
+            usb_id: Some((0x1b1c, 0x0a6b)),
+            percent: 54,
+            ..Default::default()
+        }];
+        merge(&mut rows, vec![parse(FIXTURE).remove(0)]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].percent, 54);
+    }
+
+    #[test]
+    fn identical_headset_names_do_not_override_different_known_usb_products() {
+        let mut rows = vec![Device {
+            key: "native:opaque".into(),
+            name: "Demo".into(),
+            kind: "headset".into(),
+            usb_id: Some((0x1b1c, 0x0a6c)),
+            percent: 16,
+            ..Default::default()
+        }];
+        merge(&mut rows, vec![parse(FIXTURE).remove(0)]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].percent, 82);
+    }
+
+    #[test]
+    fn multiple_helper_interfaces_cannot_resurrect_a_native_alias() {
+        let live = parse(FIXTURE).remove(0);
+        let offline = Device {
+            name: "Headset".into(),
+            percent: -1,
+            connected: false,
+            charging: false,
+            ..live.clone()
+        };
+        for helpers in [
+            vec![offline.clone(), live.clone()],
+            vec![live.clone(), offline.clone()],
+        ] {
+            let mut rows = vec![Device {
+                key: "native:legacy".into(),
+                name: live.name.clone(),
+                kind: "headset".into(),
+                percent: 73,
+                ..Default::default()
+            }];
+            merge(&mut rows, helpers);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].percent, 73);
+        }
+    }
+
+    #[test]
+    fn charging_only_headset_preserves_link_without_fabricating_a_gauge() {
+        for p in [
+            serde_json::Value::Null,
+            serde_json::json!(-1),
+            serde_json::json!(255),
+        ] {
+            let d = parse_row(&serde_json::json!({"id_vendor":1234,"id_product":4321,"battery":{"status":"BATTERY_CHARGING","level":p}})).unwrap();
+            assert!(d.connected && d.charging && !d.live());
+            assert_eq!(d.percent, -1);
+        }
+    }
+
+    #[test]
+    fn watch_hid_failure_never_hides_a_current_helper_reading() {
+        let start = 1_791_000_000;
+        for (key, name, usb_id, source) in [
+            (
+                "opaque",
+                "Renamed",
+                Some((0x1b1c, 0x0a6b)),
+                crate::InventorySource::Hid,
+            ),
+            (
+                "usb:1b1c:0a6b",
+                "Renamed",
+                None,
+                crate::InventorySource::Windows,
+            ),
+            ("bt:demo", "Demo", None, crate::InventorySource::Windows),
+        ] {
+            let mut watch = crate::monitor::ScanGauges::default();
+            let mut tracker = Default::default();
+            let mut native = Device {
+                key: key.into(),
+                name: name.into(),
+                usb_id,
+                kind: "headset".into(),
+                percent: 3,
+                ..Default::default()
+            };
+            watch.apply(std::slice::from_mut(&mut native), start, &mut tracker);
+            let mut rows = watch.deferred_inventory(source);
+            assert!(rows[0].replayed && rows[0].poll_deferred && rows[0].cached_at.is_none());
+            merge(&mut rows, vec![parse(FIXTURE).remove(0)]);
+            watch.apply(&mut rows, start + 60, &mut tracker);
+            assert_eq!(rows.len(), 2, "{key}");
+            assert_eq!(rows[0].cached_at, Some(start));
+            assert!(!rows[0].live() && rows[1].live());
+            assert_eq!(rows[1].percent, 82);
+            let mut recovered = vec![native];
+            merge(&mut recovered, vec![parse(FIXTURE).remove(0)]);
+            assert_eq!(recovered.len(), 1);
+            assert_eq!(recovered[0].key, key);
+        }
+    }
+
+    #[test]
+    fn current_helper_reply_beats_same_key_replay_including_explicit_offline() {
+        for reply in parse(FIXTURE) {
+            let mut rows = vec![Device {
+                percent: 8,
+                connected: true,
+                replayed: true,
+                poll_deferred: true,
+                ..reply.clone()
+            }];
+            merge(&mut rows, vec![reply.clone()]);
+            assert_eq!(rows, [reply]);
+        }
     }
 }

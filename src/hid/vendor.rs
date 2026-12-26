@@ -76,6 +76,11 @@ struct Gate {
     policy: (u64, engine::Config),
 }
 static GATES: Mutex<BTreeMap<String, Gate>> = Mutex::new(BTreeMap::new());
+pub(super) fn sync(present: impl Fn(&String) -> bool) {
+    if let Ok(mut gates) = GATES.lock() {
+        gates.retain(|key, _| present(key));
+    }
+}
 pub(super) fn scheduled(
     info: &DeviceInfo,
     minimum: u64,
@@ -103,12 +108,27 @@ pub(super) fn scheduled(
     if g.policy.0 != minimum || g.policy.1 != cfg {
         *g = init();
     }
+    poll_gate(g, now, minimum, retry_sec, read)
+}
+
+fn poll_gate(
+    g: &mut Gate,
+    now: Instant,
+    minimum: u64,
+    retry_sec: &[u16],
+    read: impl FnOnce() -> Option<Device>,
+) -> Option<Device> {
     if now >= g.next {
         if let Some(d) = read() {
             g.next = now + Duration::from_secs(minimum);
             g.failures = 0;
             g.last = Some(d.clone());
             return Some(d);
+        }
+        // The transport did not run. Leave both the deadline and the
+        // previous result untouched until the first admitted query.
+        if super::traffic::denied() {
+            return None;
         }
         let sec = retry_sec.get(g.failures).or_else(|| retry_sec.last())?;
         g.next = now + Duration::from_secs(u64::from(*sec).max(minimum));
@@ -148,6 +168,60 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, usage: (u16, u16)) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn passive_vendor_poll_preserves_retry_budget_and_resumes_on_the_first_eligible_scan() {
+        use crate::{
+            energy::{Interaction, PowerPolicy},
+            hid::traffic,
+        };
+        let now = Instant::now();
+        let active = Device {
+            key: "test:gate-resume".into(),
+            percent: 39,
+            ..Default::default()
+        };
+        let mut gate = Gate {
+            next: now,
+            failures: 0,
+            last: Some(active.clone()),
+            policy: (30, Default::default()),
+        };
+        {
+            let _pause = traffic::known(
+                (0xbeef, 0xc123),
+                &active.key,
+                PowerPolicy {
+                    interaction: Interaction::Passive,
+                    ..Default::default()
+                },
+            );
+            let result = poll_gate(&mut gate, now, 30, &[180], || {
+                assert!(!traffic::io(true));
+                assert!(traffic::denied());
+                None
+            });
+            assert_eq!((gate.failures, gate.next), (0, now));
+            assert!(result.is_none());
+        }
+        let resumed = Device {
+            percent: 41,
+            ..active
+        };
+        assert_eq!(
+            poll_gate(&mut gate, now, 30, &[180], || Some(resumed.clone())),
+            Some(resumed)
+        );
+        let next = now + Duration::from_secs(30);
+        assert!(
+            poll_gate(&mut gate, next, 30, &[180], || None)
+                .unwrap()
+                .asleep
+        );
+        assert_eq!(
+            (gate.failures, gate.next),
+            (1, next + Duration::from_secs(180))
+        );
+    }
     #[test]
     fn each_radio_file_resolves_locally_and_round_trips() {
         let doc: serde_json::Value =

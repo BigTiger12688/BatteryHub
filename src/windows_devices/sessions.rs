@@ -50,7 +50,7 @@ impl Key {
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Job {
     Audio(Model),
     Paired(String, bool),
@@ -59,6 +59,13 @@ enum Job {
 }
 use super::spec::Polling;
 impl Job {
+    fn compatible(&self, next: &Self) -> bool {
+        match (self, next) {
+            // Receiver attachment only changes the transport label.
+            (Self::Paired(old, _), Self::Paired(new, _)) => old == new,
+            _ => self == next,
+        }
+    }
     fn source(&self) -> &'static str {
         match self {
             Self::Audio(m) if m.transport == "accessory" => "AAP",
@@ -319,8 +326,8 @@ struct Slot {
     trend: Trend,
     feed: Option<Arc<Feed>>,
     unread: bool,
-    dongle: bool,
-    context: Option<(String, Group)>,
+    binding: Option<Job>,
+    context: Option<Group>,
     latest: [Option<Instant>; 3],
     policy: Polling,
 }
@@ -335,13 +342,16 @@ impl Slot {
             trend: Trend::default(),
             feed: None,
             unread: false,
-            dongle: false,
+            binding: None,
             context: None,
             latest: [None; 3],
             policy,
         }
     }
     fn has_notification(&self) -> bool {
+        if self.feed.as_ref().is_some_and(|f| f.stopped()) {
+            return false;
+        }
         self.unread
             || self.feed.as_ref().is_some_and(|f| {
                 f.mail
@@ -352,12 +362,38 @@ impl Slot {
             })
     }
     fn update_inventory(&mut self, key: &Key, job: &Job, groups: &Groups) {
+        if self.feed.as_ref().is_some_and(|f| f.stopped()) {
+            return;
+        }
         // Transport reflects the current inventory, not the attachment
         // state captured when a long-lived notification worker started.
-        self.dongle = matches!(job, Job::Paired(_, true));
-        if let (Key::Classic(id, _), Job::Audio(model)) = (key, job) {
-            self.context = groups.get(id).map(|g| (model.rule().to_owned(), g.clone()));
+        self.binding = Some(job.clone());
+        if let (Key::Classic(id, _), Job::Audio(_)) = (key, job) {
+            self.context = groups.get(id).cloned();
         }
+    }
+    fn retain_session(&mut self, revision: u64, job: Option<&Job>) -> bool {
+        self.ready();
+        if self.revision == revision
+            && self
+                .binding
+                .as_ref()
+                .zip(job)
+                .is_some_and(|(old, next)| old.compatible(next))
+            && self.feed.as_ref().is_none_or(|f| !f.stopped())
+        {
+            return true;
+        }
+        if let Some(feed) = &self.feed {
+            feed.cancelled.store(true, Ordering::Release)
+        }
+        self.last = None;
+        self.binding = None;
+        self.context = None;
+        self.unread = false;
+        // A retiring worker still counts toward the concurrency limit. It
+        // cannot be rebound even if the same address reappears immediately.
+        self.pending.is_some()
     }
     fn ready(&mut self) {
         let done = self.pending.as_ref().is_some_and(|j| j.is_finished());
@@ -519,7 +555,7 @@ impl Slot {
         if let Key::Paired(id, _) = key {
             groups.remove(id);
             device.key = format!("bt:{id}");
-            if self.dongle {
+            if matches!(self.binding, Some(Job::Paired(_, true))) {
                 device.via = crate::hid::WIRELESS.into()
             }
         }
@@ -721,21 +757,7 @@ pub fn collect(
     // This is only called by the single guarded poll thread. A worker never
     // needs to take CACHE, even if its result arrives after this poll ends.
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.retain(|k, slot| {
-        slot.ready();
-        if slot.revision == revision
-            && jobs.contains_key(k)
-            && slot.feed.as_ref().is_none_or(|f| !f.stopped())
-        {
-            return true;
-        }
-        if let Some(feed) = &slot.feed {
-            feed.cancelled.store(true, Ordering::Release)
-        }
-        slot.last = None;
-        slot.context = None;
-        slot.pending.is_some()
-    });
+    cache.retain(|k, slot| slot.retain_session(revision, jobs.get(k)));
     let mut active = cache.values().filter(|s| s.pending.is_some()).count();
     let mut listening = cache
         .values()
@@ -859,7 +881,18 @@ pub fn pending_events() -> Vec<Device> {
         return rows;
     };
     let revision = crate::hid::system::revision();
-    let mut updates = earbuds::updates();
+    drain_notifications(&mut cache, earbuds::updates(), revision, &mut rows);
+    for d in &mut rows {
+        crate::hid::custom::native::apply(d)
+    }
+    rows
+}
+fn drain_notifications(
+    cache: &mut BTreeMap<Key, Slot>,
+    mut updates: Groups,
+    revision: u64,
+    rows: &mut Vec<Device>,
+) {
     for (key, slot) in cache.iter_mut() {
         if slot.revision != revision || slot.feed.as_ref().is_none_or(|f| f.stopped()) {
             continue;
@@ -874,17 +907,20 @@ pub fn pending_events() -> Vec<Device> {
         }
         slot.ready();
         let mut groups = Groups::new();
-        if let (Key::Classic(id, _), Some((_, g))) = (key, &slot.context) {
+        if let (Key::Classic(id, _), Some(g)) = (key, &slot.context) {
             let group = passive.unwrap_or_else(|| {
                 let mut group = g.clone();
-                group.parts = earbuds::cached(g, revision);
+                group.parts = earbuds::cached(id, g, revision);
                 group
             });
             groups.insert(id.clone(), group);
         }
-        slot.apply(key, &mut groups, &mut rows, revision, None);
-        if let (Some((rule, _)), Some((id, g))) = (&slot.context, groups.pop_first())
-            && let Some(d) = super::audio_device(id, g, Some(rule))
+        slot.apply(key, &mut groups, rows, revision, None);
+        // The stored PnP value is inventory context, not a new callback.
+        // If expiry or a newer observation removed all parts, emit nothing.
+        if let (Some(Job::Audio(model)), Some((id, g))) = (&slot.binding, groups.pop_first())
+            && g.parts.is_some()
+            && let Some(d) = super::audio_device(id, g, Some(model.rule()))
         {
             rows.push(d);
         }
@@ -895,16 +931,277 @@ pub fn pending_events() -> Vec<Device> {
             rows.push(d);
         }
     }
-    for d in &mut rows {
-        crate::hid::custom::native::apply(d)
-    }
-    rows
 }
 #[cfg(test)]
 mod tests {
     use super::super::parts::Level;
     use super::super::test_revision;
     use super::*;
+
+    fn audio_slot() -> (Key, Slot, Arc<Feed>) {
+        let revision = test_revision();
+        let group = Group::audio_fixture("Galaxy Buds", 42, 6);
+        let job = Job::Audio(rfcomm::identify(&group).unwrap());
+        let key = Key::Classic("ear".into(), 42);
+        let mut slot = Slot::new(job.policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, job.source()));
+        slot.feed = Some(feed.clone());
+        slot.update_inventory(&key, &job, &Groups::from([("ear".into(), group)]));
+        (key, slot, feed)
+    }
+
+    #[test]
+    fn expired_audio_callback_cannot_republish_an_old_system_property() {
+        let (key, mut slot, _) = audio_slot();
+        let revision = slot.revision;
+        let expired = Instant::now() - slot.policy.expiry();
+        let p = Parts::buds([Level::new(88, false), None, None]).unwrap();
+        slot.last = Some((
+            expired,
+            Reading::Split(Box::new(Observed::new(p, expired, "RFCOMM", None))),
+        ));
+        slot.unread = true;
+        let mut rows = vec![];
+        let mut cache = BTreeMap::from([(key, slot)]);
+        drain_notifications(&mut cache, Groups::new(), revision, &mut rows);
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn superseded_passive_sample_does_not_fall_back_to_a_cached_pnp_percentage() {
+        let (key, mut slot, _) = audio_slot();
+        let revision = slot.revision;
+        let now = Instant::now();
+        slot.latest[0] = Some(now);
+        let p = Parts::buds([Level::new(12, false), None, None]).unwrap();
+        let mut g = Group::audio_fixture("Galaxy Buds", 42, 6);
+        g.parts = Some(Observed::new(
+            p,
+            now - Duration::from_secs(2),
+            "BLE",
+            Some(10),
+        ));
+        let mut rows = vec![];
+        let mut cache = BTreeMap::from([(key, slot)]);
+        drain_notifications(
+            &mut cache,
+            Groups::from([("ear".into(), g)]),
+            revision,
+            &mut rows,
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[test]
+    fn same_address_rule_handoff_cancels_the_old_decoder_before_rebinding() {
+        let (key, mut slot, feed) = audio_slot();
+        let revision = slot.revision;
+        feed.split(Parts::buds([Level::new(13, false), None, None]).unwrap());
+        let other = Group::audio_fixture("Nothing Ear", 42, 76);
+        let new = Job::Audio(rfcomm::identify(&other).unwrap());
+        assert!(!slot.retain_session(revision, Some(&new)));
+        assert!(feed.stopped() && slot.last.is_none() && slot.context.is_none());
+        let mut groups = Groups::from([("ear".into(), other)]);
+        slot.apply(&key, &mut groups, &mut vec![], revision, None);
+        assert!(groups["ear"].parts.is_none());
+    }
+
+    #[test]
+    fn accessory_product_change_on_the_same_profile_requires_new_decoder() {
+        let revision = test_revision();
+        let mut g = Group::audio_fixture("Headphones", 42, 50);
+        let key = Key::Classic("ear".into(), 42);
+        g.broadcast_model = Some(0x2014);
+        let job = Job::Audio(rfcomm::identify(&g).unwrap());
+        let mut slot = Slot::new(job.policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, job.source()));
+        slot.feed = Some(feed.clone());
+        slot.update_inventory(&key, &job, &Groups::from([("ear".into(), g.clone())]));
+        g.broadcast_model = Some(0x200a);
+        let other = Job::Audio(rfcomm::identify(&g).unwrap());
+        assert_eq!(job.bluetooth_rule(), other.bluetooth_rule());
+        assert!(!slot.retain_session(revision, Some(&other)));
+        assert!(feed.stopped());
+    }
+
+    #[test]
+    fn cancelled_feed_cannot_claim_unread_mail_even_before_cache_pruning() {
+        let (_, slot, feed) = audio_slot();
+        feed.split(Parts::buds([None, Level::new(90, false), None]).unwrap());
+        assert!(slot.has_notification());
+        feed.cancelled.store(true, Ordering::Release);
+        assert!(!slot.has_notification());
+    }
+
+    #[test]
+    fn same_decoder_rename_keeps_the_subscription_and_uses_the_latest_name() {
+        let (key, mut slot, feed) = audio_slot();
+        let revision = slot.revision;
+        let other = Group::audio_fixture("Galaxy Buds Pro", 42, 6);
+        let new = Job::Audio(rfcomm::identify(&other).unwrap());
+        assert!(slot.retain_session(revision, Some(&new)));
+        slot.update_inventory(&key, &new, &Groups::from([("ear".into(), other)]));
+        feed.split(Parts::buds([Level::new(74, false), None, None]).unwrap());
+        let mut cache = BTreeMap::from([(key, slot)]);
+        let mut rows = vec![];
+        drain_notifications(&mut cache, Groups::new(), revision, &mut rows);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].name.as_str(), rows[0].percent),
+            ("Galaxy Buds Pro", 74)
+        );
+        assert!(!feed.stopped());
+    }
+
+    fn scaled_slot(name: &str, services: &[u128]) -> (Slot, Arc<Feed>) {
+        let revision = test_revision();
+        let mut group = Group::audio_fixture(name, 42, 50);
+        group.services.extend(services);
+        let job = Job::Audio(rfcomm::identify(&group).unwrap());
+        assert_eq!(job.bluetooth_rule(), Some("soundcore"));
+        let mut slot = Slot::new(job.policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, job.source()));
+        slot.feed = Some(feed.clone());
+        slot.update_inventory(
+            &Key::Classic("ear".into(), 42),
+            &job,
+            &Groups::from([("ear".into(), group)]),
+        );
+        (slot, feed)
+    }
+
+    #[test]
+    fn masked_service_order_does_not_restart_a_live_subscription() {
+        let base = 0x0cf12d31fac34553bd80d6832e700000_u128;
+        let services = |n: u128| (1..=n).map(|i| base + i).collect::<Vec<_>>();
+        for count in [2, 5] {
+            let ids = services(count);
+            let (mut slot, feed) = scaled_slot("Soundcore", &ids);
+            let mut g = Group::audio_fixture("Soundcore", 42, 50);
+            g.services.extend(ids.iter().rev());
+            let next = Job::Audio(rfcomm::identify(&g).unwrap());
+            assert!(slot.retain_session(slot.revision, Some(&next)));
+            assert!(!feed.stopped());
+            g.services = vec![base + 9];
+            let replacement = Job::Audio(rfcomm::identify(&g).unwrap());
+            assert!(!slot.retain_session(slot.revision, Some(&replacement)));
+            assert!(feed.stopped());
+        }
+    }
+
+    #[test]
+    fn scaled_name_changes_only_restart_when_fallback_conversion_differs() {
+        let (mut slot, feed) = scaled_slot("Soundcore Liberty 5", &[]);
+        for name in ["My Soundcore Liberty 5", "Soundcore AeroClip"] {
+            let g = Group::audio_fixture(name, 42, 50);
+            let next = Job::Audio(rfcomm::identify(&g).unwrap());
+            assert!(slot.retain_session(slot.revision, Some(&next)));
+            assert!(!feed.stopped());
+        }
+        let g = Group::audio_fixture("Soundcore Liberty 4 Pro", 42, 50);
+        let replacement = Job::Audio(rfcomm::identify(&g).unwrap());
+        assert!(!slot.retain_session(slot.revision, Some(&replacement)));
+        assert!(feed.stopped());
+    }
+
+    #[test]
+    fn dropped_audio_route_rejects_late_posts_and_clears_unread_state() {
+        let (_, mut slot, feed) = audio_slot();
+        let p = Parts::buds([Level::new(10, true), None, None]).unwrap();
+        feed.split(p);
+        assert!(!slot.retain_session(slot.revision, None));
+        feed.split(p);
+        assert!(feed.stopped());
+        assert!(!slot.has_notification());
+        assert!(slot.last.is_none() && slot.context.is_none());
+    }
+
+    #[test]
+    fn paired_handoff_retires_old_mail_but_keeps_receiver_only_changes() {
+        let revision = test_revision();
+        let job = Job::Paired("gamesir".into(), false);
+        let key = Key::Paired("same-device".into(), 42);
+        let mut slot = Slot::new(job.policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, job.source()));
+        slot.feed = Some(feed.clone());
+        slot.update_inventory(&key, &job, &Groups::new());
+        feed.whole(
+            Device {
+                percent: 33,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        assert!(slot.retain_session(revision, Some(&Job::Paired("gamesir".into(), true))));
+        assert!(slot.has_notification() && !feed.stopped());
+        assert!(!slot.retain_session(revision, Some(&Job::Paired("replacement".into(), true))));
+        assert!(!slot.has_notification() && feed.stopped());
+        assert!(slot.last.is_none());
+    }
+
+    #[test]
+    fn cancelled_worker_reserves_its_slot_until_exit_without_rebinding() {
+        let (key, mut slot, feed) = audio_slot();
+        let revision = slot.revision;
+        let (release, wait) = std::sync::mpsc::channel();
+        slot.pending = Some(thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            (Instant::now(), None)
+        }));
+        let other = Group::audio_fixture("Nothing Ear", 42, 16);
+        let new = Job::Audio(rfcomm::identify(&other).unwrap());
+        assert!(slot.retain_session(revision, Some(&new)));
+        slot.update_inventory(&key, &new, &Groups::from([("ear".into(), other)]));
+        let unbound = feed.stopped() && slot.context.is_none();
+        release.send(()).unwrap();
+        slot.pending.take().unwrap().join().unwrap();
+        assert!(unbound);
+        assert!(!slot.retain_session(revision, Some(&new)));
+    }
+
+    #[test]
+    fn expired_gatt_event_preserves_other_devices_and_fresh_recovery() {
+        let revision = test_revision();
+        let job = Job::Paired("gamesir".into(), false);
+        let key = Key::Paired("same-device".into(), 42);
+        let mut slot = Slot::new(job.policy().unwrap(), revision);
+        let feed = Arc::new(Feed::new(revision, &slot.policy, job.source()));
+        slot.feed = Some(feed.clone());
+        slot.update_inventory(&key, &job, &Groups::new());
+        let stale = Instant::now() - slot.policy.expiry();
+        slot.last = Some((
+            stale,
+            Reading::Whole(Box::new(Device {
+                percent: 5,
+                ..Default::default()
+            })),
+        ));
+        slot.unread = true;
+        let mut cache = BTreeMap::from([(key, slot)]);
+        let mut rows = vec![Device {
+            key: "other".into(),
+            percent: 20,
+            ..Default::default()
+        }];
+        drain_notifications(&mut cache, Groups::new(), revision, &mut rows);
+        assert_eq!(rows.len(), 1);
+        feed.whole(
+            Device {
+                percent: 82,
+                ..Default::default()
+            },
+            "gamesir",
+        );
+        for _ in 0..2 {
+            drain_notifications(&mut cache, Groups::new(), revision, &mut rows);
+        }
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].key.as_str(), rows[0].percent), ("other", 20));
+        assert_eq!(
+            (rows[1].key.as_str(), rows[1].percent),
+            ("bt:same-device", 82)
+        );
+    }
 
     #[test]
     fn already_pending_sibling_cannot_delay_the_requested_inventory() {

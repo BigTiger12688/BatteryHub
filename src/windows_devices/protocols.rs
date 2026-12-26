@@ -370,20 +370,19 @@ impl Default for Scale {
 impl Scale {
     #[cfg(test)]
     pub fn by_name(name: &str) -> Self {
-        Self::configured(
-            name,
-            &crate::hid::system::source("soundcore")
-                .unwrap()
-                .audio
-                .unwrap(),
-        )
+        let config = crate::hid::system::source("soundcore")
+            .unwrap()
+            .audio
+            .unwrap();
+        Self::configured(Self::parameters(name, &config), &config)
     }
-    pub fn configured(name: &str, a: &crate::hid::system::Audio) -> Self {
-        let (factor, offset) = a
-            .scales
+    pub(super) fn parameters(name: &str, a: &crate::hid::system::Audio) -> (u8, u8) {
+        a.scales
             .iter()
             .find(|(names, _, _)| names.iter().any(|n| name.contains(n)))
-            .map_or((0, 0), |(_, f, o)| (*f, *o));
+            .map_or((0, 0), |(_, f, o)| (*f, *o))
+    }
+    pub fn configured((factor, offset): (u8, u8), a: &crate::hid::system::Audio) -> Self {
         Self {
             factor,
             offset,

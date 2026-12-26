@@ -112,6 +112,21 @@ impl Config {
             && self.transactions.len() <= 8
             && self.reports.len() <= 8
     }
+    fn same_endpoints(&self, base: &Self) -> bool {
+        if self.endpoints.len() != base.endpoints.len() {
+            return false;
+        }
+        // One physical collection cannot stand in for a missing sibling.
+        // Keep independent endpoint order irrelevant to compatibility.
+        let mut remaining: Vec<_> = base.endpoints.iter().collect();
+        for endpoint in &self.endpoints {
+            let Some(index) = remaining.iter().position(|e| endpoint.compatible(e)) else {
+                return false;
+            };
+            remaining.swap_remove(index);
+        }
+        true
+    }
     pub fn compatible(&self, b: &Self) -> bool {
         self.valid()
             && match (&self.wireless, &b.wireless) {
@@ -129,11 +144,7 @@ impl Config {
                 (None, None) => true,
                 _ => false,
             }
-            && self
-                .endpoints
-                .iter()
-                .all(|e| b.endpoints.iter().any(|base| e.compatible(base)))
-            && self.endpoints.is_empty() == b.endpoints.is_empty()
+            && self.same_endpoints(b)
             && self.flows.len() == b.flows.len()
             && self
                 .flows
@@ -611,6 +622,21 @@ pub(super) fn timeout(pair: (u16, u16), fallback: u64) -> u64 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn multi_collection_updates_preserve_each_distinct_receiver_route_once() {
+        let base = BASE.configs.load("3434:08A0").unwrap();
+        assert_eq!(base.endpoints.len(), 2);
+        let mut next = (*base).clone();
+        next.endpoints.reverse();
+        assert!(next.compatible(&base));
+        next.endpoints[1] = next.endpoints[0].clone();
+        assert!(!next.compatible(&base));
+        next.endpoints.pop();
+        assert!(!next.compatible(&base));
+        next.endpoints = base.endpoints.clone();
+        next.endpoints.push(next.endpoints[0].clone());
+        assert!(!next.compatible(&base));
+    }
     #[test]
     fn unavailable_base_rule_cannot_be_reclassified_as_a_new_extension() {
         let mut proposed = Snapshot::default();

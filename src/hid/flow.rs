@@ -1857,6 +1857,9 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
             });
         }
         let value = run(api, info, flow, o, f);
+        if super::traffic::denied() {
+            return value;
+        }
         CACHE.lock().ok()?.insert(
             path,
             (std::time::Instant::now(), flow.clone(), value.clone()),
@@ -1873,17 +1876,10 @@ pub(super) fn poll(api: &HidApi, info: &DeviceInfo, flows: &[Flow]) -> Option<De
 type Cached = (std::time::Instant, Flow, Option<Device>);
 static CACHE: std::sync::Mutex<std::collections::BTreeMap<String, Cached>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
-pub(super) fn sync_receivers(api: &HidApi) {
+pub(super) fn sync_receivers(api: &HidApi, present: impl Fn(&String) -> bool) {
     audio::sync_receivers(api);
-    if let Ok(mut cache) = CACHE.lock()
-        && !cache.is_empty()
-    {
-        let present: std::collections::BTreeSet<_> = api
-            .device_list()
-            .filter(|c| !super::blocked(c))
-            .map(super::identity::cache_key)
-            .collect();
-        cache.retain(|p, _| present.contains(p));
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.retain(|p, _| present(p));
     }
 }
 // Certain receivers temporarily forward commands. Never leave the route open on a timeout.

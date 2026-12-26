@@ -30,9 +30,115 @@ pub struct Sample {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_source: Option<String>,
 }
+fn unknown_part(c: &mut crate::Component) -> crate::Component {
+    crate::Component {
+        name: std::mem::take(&mut c.name),
+        percent: -1,
+        status: "unknown".into(),
+        ..Default::default()
+    }
+}
+
 impl crate::Device {
+    // Two providers can deliver different slices of the same observation
+    // in one scan. Only join packets with the exact same set of live gauges.
+    // A tie with different values is ambiguous at second resolution.
+    pub(crate) fn join_crossed_clocks(&mut self, old: &Self) -> bool {
+        let (Some(new), Some(prev)) = (&self.reception, &old.reception) else {
+            return false;
+        };
+        if self.battery_summary != old.battery_summary
+            || self.voltage_only != old.voltage_only
+            || new.samples.is_empty()
+            || new.samples.len() != prev.samples.len()
+            || new.samples.len() != self.batteries.len().max(1)
+            || self.batteries.len() != old.batteries.len()
+        {
+            return false;
+        }
+        let mut ahead = false;
+        let mut behind = false;
+        for (i, s) in new.samples.iter().enumerate() {
+            let mut matches = prev.samples.iter().filter(|p| p.name == s.name);
+            let Some(p) = matches.next() else {
+                return false;
+            };
+            let status = s.status_at.unwrap_or(s.at);
+            let before = p.status_at.unwrap_or(p.at);
+            let reports = |d: &Self| {
+                if d.batteries.is_empty() {
+                    s.name.is_empty()
+                } else {
+                    d.batteries
+                        .iter()
+                        .any(|c| c.name == s.name && c.reporting())
+                }
+            };
+            if matches.next().is_some()
+                || new.samples[..i].iter().any(|x| x.name == s.name)
+                || !reports(self)
+                || !reports(old)
+                || p.source != s.source
+                || p.step != s.step
+                || (s.at == p.at && s.raw != p.raw)
+                || (status == before && s.charging != p.charging)
+            {
+                return false;
+            }
+            ahead |= s.at > p.at || status > before;
+            behind |= s.at < p.at || status < before;
+        }
+        ahead && behind && self.merge_power_patch(old)
+    }
+
+    // A newly measured sibling may accompany bytes queued before Forget.
+    // Keep the fresh part without ever storing the deleted readings again.
+    pub(crate) fn discard_retired_parts(&mut self, cutoff: i64) {
+        let Some(r) = &mut self.reception else { return };
+        let count = r.samples.len();
+        r.samples.retain(|s| s.at > cutoff);
+        if count != r.samples.len() && !self.batteries.is_empty() {
+            for c in &mut self.batteries {
+                if c.reporting() && !r.samples.iter().any(|s| s.name == c.name) {
+                    *c = unknown_part(c);
+                }
+            }
+            self.summarize_batteries();
+        }
+    }
+
     /// A patch may contain a new level for one part and delayed bytes for
     /// another. Never promote a stale value just because a sibling changed.
+    pub(crate) fn merge_interrupted_parts(&mut self, previous: &Reception, disconnected: bool) {
+        let Some(new) = &mut self.reception else {
+            return;
+        };
+        let mut changed = false;
+        for s in &mut new.samples {
+            let Some(p) = previous
+                .samples
+                .iter()
+                .find(|p| p.name == s.name && p.source == s.source && p.step == s.step)
+            else {
+                continue;
+            };
+            if (s.at < p.at || (disconnected && s.at == p.at && s.raw == p.raw))
+                && let Some(c) = self
+                    .batteries
+                    .iter_mut()
+                    .find(|c| c.name == s.name && c.reporting())
+            {
+                *c = unknown_part(c);
+                s.clone_from(p);
+                changed = true;
+            }
+            s.repeated |= s.at == p.at && s.raw == p.raw;
+        }
+        if changed {
+            self.summarize_batteries();
+        }
+    }
+
     pub(crate) fn merge_power_patch(&mut self, old: &Self) -> bool {
         let (Some(new), Some(previous)) = (&mut self.reception, &old.reception) else {
             return true;
@@ -54,6 +160,24 @@ impl crate::Device {
             };
             let at = s.status_at.unwrap_or(s.at);
             let old_at = prior.status_at.unwrap_or(prior.at);
+            // A previously rejected cell remains unknown while its cached
+            // sample is carried by subsequent updates to the other cells.
+            if prior.repeated
+                && s.at == prior.at
+                && s.raw == prior.raw
+                && old
+                    .batteries
+                    .iter()
+                    .any(|c| c.name == s.name && c.percent < 0 && c.status == "unknown")
+                && let Some(c) = self
+                    .batteries
+                    .iter_mut()
+                    .find(|c| c.name == s.name && c.reporting())
+            {
+                *c = unknown_part(c);
+                changed = true;
+                continue;
+            }
             if s.at >= prior.at && at >= old_at {
                 continue;
             }
@@ -97,12 +221,7 @@ impl crate::Device {
                 // A failed worker left the comparison clock but no verified
                 // cell to restore. Keep the clock to reject further late
                 // packets, without presenting the low byte as a new reading.
-                *c = crate::Component {
-                    name: std::mem::take(&mut c.name),
-                    percent: -1,
-                    status: "unknown".into(),
-                    ..Default::default()
-                };
+                *c = unknown_part(c);
                 s.clone_from(prior);
                 changed = true;
                 continue;
@@ -121,6 +240,9 @@ impl crate::Device {
                 s.charging = prior.charging;
             }
             if s.at < prior.at {
+                // An implicit status clock originally belonged to the packet,
+                // not to the newer gauge restored above.
+                s.status_at.get_or_insert(at);
                 s.at = prior.at;
                 s.raw = prior.raw;
             }
@@ -187,6 +309,23 @@ impl Reception {
                         && (s.at < p.at || (s.at == p.at && s.raw == p.raw))
                 })
             })
+    }
+
+    // Some providers report the cable and the level together. A cable flip
+    // after a deferral cannot restore the old gauge, even in the same second.
+    pub(crate) fn replays_interrupted(&self, previous: &Self, now: i64, deferred: bool) -> bool {
+        self.no_new_gauge(&previous.samples)
+            && (self
+                .samples
+                .iter()
+                .all(|s| s.at < now || s.status_at.is_some() || s.repeated)
+                || (deferred
+                    && self.samples.iter().any(|s| {
+                        previous
+                            .samples
+                            .iter()
+                            .any(|p| p.name == s.name && p.charging != s.charging)
+                    })))
     }
 
     pub(crate) fn mark_repeats(&mut self, previous: &Self) -> bool {

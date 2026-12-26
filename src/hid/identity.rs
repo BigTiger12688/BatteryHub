@@ -46,8 +46,16 @@ pub(super) fn signature(info: &DeviceInfo) -> Option<String> {
 // Short-lived transport caches are endpoint-specific. A recycled Windows
 // path must not revive an old report after a unit or revision change.
 pub(super) fn cache_key(info: &DeviceInfo) -> String {
-    let mut path = super::opaque(info.path().to_bytes());
-    if let Some(id) = signature(info) {
+    transport_key(
+        info.path().to_bytes(),
+        signature(info),
+        info.release_number(),
+    )
+}
+
+fn transport_key(endpoint: &[u8], id: Option<String>, release: u16) -> String {
+    let mut path = format!("{}:{release:04X}", super::opaque(endpoint));
+    if let Some(id) = id {
         path.push_str(&id);
     }
     path
@@ -99,6 +107,15 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transport_keys_distinguish_firmware_even_when_calibration_identity_is_stable() {
+        let signature = |release| fingerprint((12, 34), Some("a-private-serial"), release);
+        let key = |path: &[u8], release| transport_key(path, signature(release), release);
+        assert_eq!(signature(1), signature(2));
+        assert_ne!(key(b"path", 1), key(b"path", 2));
+        assert_ne!(key(b"path", 1), key(b"other", 1));
+        assert!(!key(b"path", 1).contains("a-private-serial"));
+    }
     #[test]
     fn evidence_is_private_and_does_not_depend_on_a_port_or_firmware_when_serial_available() {
         let id = (0x1234, 0x5678);

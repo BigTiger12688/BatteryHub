@@ -2018,3 +2018,5 @@ fn watch_bare_defer_does_not_erase_route_or_reactivate_a_cable_only_report() {
         assert!(!packet.live());
     }
 }
+
+mod compound;
