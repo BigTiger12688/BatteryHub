@@ -1183,6 +1183,23 @@ async function checkDirectCards(page) {
     await btn("已应用").waitFor()
     return page.evaluate(()=>JSON.parse(window.preferences.card_layouts))
   }
+  const menu=page.getByRole("menuitem",{name:"设计这张卡片"})
+  await tile(1).click({button:"right"})
+  await menu.waitFor()
+  await page.evaluate(()=>{
+    // Native accessibility focus can transiently leave and reenter WebView2.
+    window.dispatchEvent(new Event("blur"))
+    window.dispatchEvent(new Event("focus"))
+  })
+  await menu.focus()
+  await page.waitForTimeout(130)
+  assert(await menu.isVisible())
+  await page.keyboard.press("Escape")
+  await menu.waitFor({state:"detached"})
+  await tile(1).press("Shift+F10")
+  await menu.waitFor()
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")))
+  await menu.waitFor({state:"detached"})
   await enter(1)
   assert.equal(await art.locator("[data-kind=cells]").isVisible(),false)
   await art.locator("[data-layer-kind=cells]").click()

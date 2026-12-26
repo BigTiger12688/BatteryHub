@@ -263,6 +263,19 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     const outside = (e: Event) => {
       if (!box.contains(e.target as Node)) close()
     }
+    // WebView2 can briefly blur the whole window when accessibility focus
+    // moves to a menu item. Let that handoff finish before dismissing it.
+    let blurTimer: number | undefined
+    function refocus() {
+      window.clearTimeout(blurTimer)
+    }
+    function blur() {
+      refocus()
+      blurTimer = window.setTimeout(close, 90)
+    }
+    function visibility() {
+      if (document.hidden) close()
+    }
     const key = (e: KeyboardEvent) => {
       if (["Escape", "Tab", "ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
         e.stopPropagation()
@@ -285,7 +298,9 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
     document.addEventListener("pointerdown", outside, true)
     document.addEventListener("scroll", outside, true)
     document.addEventListener("keydown", key, true)
-    window.addEventListener("blur", close)
+    document.addEventListener("visibilitychange", visibility)
+    window.addEventListener("blur", blur)
+    window.addEventListener("focus", refocus)
     window.addEventListener("resize", close)
     return () => {
       anchor?.classList.remove("bh-context-target")
@@ -293,7 +308,10 @@ function Popup({ menu, close, error }: { menu: Target; close: () => void; error:
       document.removeEventListener("pointerdown", outside, true)
       document.removeEventListener("scroll", outside, true)
       document.removeEventListener("keydown", key, true)
-      window.removeEventListener("blur", close)
+      refocus()
+      document.removeEventListener("visibilitychange", visibility)
+      window.removeEventListener("blur", blur)
+      window.removeEventListener("focus", refocus)
       window.removeEventListener("resize", close)
     }
   }, [menu])
