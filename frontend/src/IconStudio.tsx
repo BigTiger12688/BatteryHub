@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react"
-import { Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
+import { AlertDialog, Button, Input, Label, Modal, Slider, Switch, Tooltip } from "@heroui/react"
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, CaseSensitive, Check, CircleGauge,
   Copy, Image as ImageIcon, Layers, Minus, Moon, Mouse, PanelBottom, Percent, Redo2,
@@ -7,6 +7,7 @@ import {
 } from "lucide-react"
 import { IconPreview, type IconLayout, type IconLayer, type IconKind } from "./IconLayout"
 import { ImageImport } from "./IconImage"
+import { saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { IconPicker } from "./ProfileEditor"
 import { localizeMessage, t } from "./i18n"
 import type { Device, Settings } from "./model"
@@ -22,7 +23,7 @@ type Props = {
 type Draft = { layout: IconLayout; image: string | null }
 type Frame = Pick<IconLayout, "width" | "height">
 type Drag = {
-  pointer: number; x: number; y: number
+  x: number; y: number
   add?: IconKind; move?: IconLayer; edge?: string
 }
 const labels: Record<IconKind, [LucideIcon, string]> = {
@@ -215,6 +216,9 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
     return { layout: saved ?? starter(d, dock, color, image), image }
   })
   const [selected, select] = useState<string>()
+  const initial = useRef(draft)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const saveButton = useRef<HTMLButtonElement>(null)
   const [percent, setPercent] = useState(76)
   const [saving, setSaving] = useState(false)
   const [error, fail] = useState("")
@@ -223,7 +227,10 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
   const [preview, setPreview] = useState<IconLayout>()
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: IconKind }>()
   const stage = useRef<HTMLDivElement>(null)
-  const drag = useRef<Drag | null>(null)
+  const { drag, begin, cancel: cancelDrag } = useDesignDrag<Drag>(() => {
+    setPreview(undefined)
+    setGhost(undefined)
+  })
   const history = useRef({ undo: [] as Draft[], redo: [] as Draft[], last: "", time: 0 })
   const { layout, image } = draft
   const { items, width, height } = layout
@@ -286,6 +293,7 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
     h.last = ""
     setDraft(next)
     if (!next.layout.items.some(l => l.id === selected)) select(undefined)
+    stage.current?.focus({ preventScroll: true })
   }
   function update(patch: Partial<IconLayer>) {
     const layer = fit(layout, { ...item, ...patch })
@@ -301,6 +309,7 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
     if (!item) return
     commit({ ...layout, items: items.filter(l => l.id !== selected) })
     select(undefined)
+    stage.current?.focus({ preventScroll: true })
   }
   function reorder(to: number, duplicate = false) {
     if (!item || (duplicate && full)) return
@@ -310,6 +319,7 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
     next.splice(to, 0, layer)
     commit({ ...layout, items: next })
     select(layer.id)
+    stage.current?.focus({ preventScroll: true })
   }
   function add(kind: IconKind, x = width / 2, y = height / 2) {
     const layer = fresh(layout, kind, dock, color)
@@ -322,18 +332,19 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
     select(next.items.at(-1)?.id)
     stage.current?.focus({ preventScroll: true })
   }
-  function cancelDrag() {
-    drag.current = null
-    setPreview(undefined)
-    setGhost(undefined)
+  function close() {
+    if (saving) return
+    if (drag.current) {
+      cancelDrag()
+      return
+    }
+    const old = initial.current
+    if (old.image !== image || JSON.stringify(old.layout) !== JSON.stringify(layout)) setConfirmClose(true)
+    else onClose()
   }
   function start(e: PointerEvent, changes: Partial<Drag>) {
-    if (!e.isPrimary || e.button || drag.current) return
-    e.preventDefault()
-    e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    if (!begin(e, { x: e.clientX, y: e.clientY, ...changes })) return
     stage.current?.focus({ preventScroll: true })
-    drag.current = { pointer: e.pointerId, x: e.clientX, y: e.clientY, ...changes }
     if (changes.move) select(changes.move.id)
   }
   // Pointer events and getBoundingClientRect share logical coordinates.
@@ -341,7 +352,7 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
   function move(e: PointerEvent, done: boolean) {
     const g = drag.current
     const rect = stage.current?.getBoundingClientRect()
-    if (!g || g.pointer !== e.pointerId || !rect?.width || !rect.height) return
+    if (!g || g.id !== e.pointerId || !rect?.width || !rect.height) return
     const dx = e.clientX - g.x, dy = e.clientY - g.y
     let next: IconLayout | undefined
     if (g.add) {
@@ -374,7 +385,11 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
       else if (next && JSON.stringify(next) !== JSON.stringify(layout)) commit(next)
     } else setPreview(next)
   }
+  function shortcut(e: KeyboardEvent) {
+    return saveShortcut(e, saveButton, !!drag.current || saving || confirmClose)
+  }
   function keys(e: KeyboardEvent) {
+    if (shortcut(e)) return
     if (e.key === "Escape" && drag.current) {
       e.preventDefault()
       e.stopPropagation()
@@ -405,8 +420,8 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
   }
   const render = <IconPreview d={d} dock={dock} layout={active} image={image} percent={percent} />
   return <Modal>
-    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving}
-      onOpenChange={value => { if (!value && !saving) onClose() }}>
+    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={saving || confirmClose}
+      onOpenChange={value => { if (!value && !confirmClose) close() }}>
       <Modal.Container placement="center" size="cover" scroll="inside" className="icon-studio-container">
         <Modal.Dialog className="icon-studio">
           <Modal.Header className="icon-head">
@@ -414,15 +429,15 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
               <Modal.Heading>{t("图标设计器")}</Modal.Heading>
               <span><PanelBottom size={14} />{t(dock ? "任务栏图标" : "系统托盘图标")} · {d.title}</span>
             </div>
-            <div className="icon-tools">
+            <div className="icon-tools" onKeyDown={shortcut}>
               <Tool label={t("撤销")} icon={Undo2} disabled={saving || !history.current.undo.length} onPress={() => undo()} />
               <Tool label={t("重做")} icon={Redo2} disabled={saving || !history.current.redo.length} onPress={() => undo(true)} />
               <Tool label={t("重置设计")} icon={RotateCcw} disabled={saving} onPress={() => {
                 commit(starter(d, dock, color, image))
                 select(undefined)
               }} />
-              <Button variant="ghost" size="sm" isDisabled={saving} onPress={onClose}>{t("取消设计")}</Button>
-              <Button size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
+              <Button variant="ghost" size="sm" isDisabled={saving} onPress={close}>{t("取消设计")}</Button>
+              <Button ref={saveButton} size="sm" isDisabled={!!problem || saving} isPending={saving} onPress={save}>
                 <Check size={15} />{t("保存设计")}
               </Button>
             </div>
@@ -449,7 +464,13 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
                 <div className="icon-stack-head">
                   <h3><Layers size={14} />{t("图层")} · {items.length}</h3>
                   <Button size="sm" variant="ghost" isDisabled={!items.length}
-                    onPress={() => { commit({ ...layout, items: [] }); select(undefined) }}>{t("清空画布")}</Button>
+                    onPress={() => {
+                      commit({ ...layout, items: [] })
+                      select(undefined)
+                      // The clear button becomes disabled on this render.
+                      // Keep Escape and undo routed to the designer.
+                      stage.current?.focus({ preventScroll: true })
+                    }}>{t("清空画布")}</Button>
                 </div>
                 <div className="icon-stack-items">
                   {items.map((l, i) => {
@@ -525,6 +546,24 @@ export function IconStudio({ d, dock, settings, onClose, onSave }: Props) {
               {ghost && <div className="icon-ghost" style={{ left: ghost.x, top: ghost.y }}>{nameOf(ghost.kind)}</div>}
             </div>
           </Modal.Body>
+          <AlertDialog.Backdrop isOpen={confirmClose} onOpenChange={setConfirmClose} isKeyboardDismissDisabled={false}>
+            <AlertDialog.Container>
+              <AlertDialog.Dialog className="max-w-md">
+                <AlertDialog.Header>
+                  <AlertDialog.Heading>{t("放弃未保存的图标设计？")}</AlertDialog.Heading>
+                </AlertDialog.Header>
+                <AlertDialog.Body>
+                  <p className="text-sm leading-6 text-muted [overflow-wrap:anywhere]">
+                    {d.title} · {t(dock ? "任务栏图标" : "系统托盘图标")}
+                  </p>
+                </AlertDialog.Body>
+                <AlertDialog.Footer>
+                  <Button slot="close" variant="tertiary">{t("继续编辑")}</Button>
+                  <Button slot="close" variant="danger" onPress={onClose}>{t("放弃修改")}</Button>
+                </AlertDialog.Footer>
+              </AlertDialog.Dialog>
+            </AlertDialog.Container>
+          </AlertDialog.Backdrop>
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>

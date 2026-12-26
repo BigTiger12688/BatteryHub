@@ -227,6 +227,32 @@ async function importIcons(page, tray, dock, pref) {
   assert.equal((await pref()).dock_image,null)
 }
 
+async function checkInterruptedDrag(page, layer) {
+  for (const reason of ["Escape","blur","hidden","cancel"]) {
+    await layer.scrollIntoViewIfNeeded()
+    const start=await layer.boundingBox()
+    const x=start.x+start.width/2, y=start.y+start.height/2
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    try {
+      await page.mouse.move(x+34,y+16,{steps:4})
+      const moved=await layer.boundingBox()
+      assert(moved.x>start.x+5,"preview follows pointer")
+      if (reason==="Escape") await page.keyboard.press("Escape")
+      if (reason==="blur") await page.evaluate(()=>window.dispatchEvent(new Event("blur")))
+      if (reason==="hidden") await page.evaluate(()=>{window.hide(true);window.hide(false)})
+      if (reason==="cancel") await layer.dispatchEvent("pointercancel",{pointerId:1})
+    } finally {
+      await page.mouse.up()
+    }
+    await page.waitForFunction(({nodeClass,kind,left})=>{
+      const node = document.querySelector("." + nodeClass + '[data-layer-kind="' + kind + '"]')
+      return node && Math.abs(node.getBoundingClientRect().left-left)<1
+    },{nodeClass:await layer.getAttribute("class"),kind:await layer.getAttribute("data-layer-kind"),left:start.x})
+    assert.equal(await page.getByRole("alertdialog").count(),0,reason)
+  }
+}
+
 async function iconCanvas(page, device, pref) {
   const studio = page.locator(".icon-studio")
   const stage = studio.locator(".icon-studio-art")
@@ -257,6 +283,7 @@ async function iconCanvas(page, device, pref) {
   await add("text").dragTo(stage,{targetPosition:{x:Math.round(frame.width*.43),y:Math.round(frame.height*.45)}})
   const text = layer("text")
   await text.waitFor()
+  await checkInterruptedDrag(page,text)
   await studio.getByLabel("文字内容",{exact:true}).fill("Mouse QA")
   await studio.getByLabel("字体",{exact:true}).fill("Consolas")
   await studio.getByLabel("图层颜色",{exact:true}).fill("#ac72ef")
@@ -314,9 +341,20 @@ async function iconCanvas(page, device, pref) {
   assert(!(await pref("k2")).tray_layout && !(await pref("k2")).dock_layout)
   await click(device,"设计任务栏图标")
   await tool("清空画布").click()
+  await page.keyboard.press("Escape")
+  const confirm = page.getByRole("alertdialog")
+  await click(confirm,"继续编辑")
+  await confirm.waitFor({state:"detached"})
+  assert(await tool("保存设计").isDisabled())
   await tool("取消设计").click()
+  await click(confirm,"放弃修改")
   await closed()
   assert.deepEqual((await pref()).dock_layout,dock)
+  await click(device,"设计任务栏图标")
+  await studio.getByLabel("画布宽度",{exact:true}).fill("138")
+  await page.keyboard.press("Control+s")
+  await closed()
+  assert.equal((await pref()).dock_layout.width,138)
   // A nested designer must apply edits only to the device dialog's draft.
   await click(device,"Test 1")
   const dialog=page.locator(".device-dialog")
@@ -333,7 +371,7 @@ async function iconCanvas(page, device, pref) {
   await click(page.getByRole("alertdialog"),"恢复默认外观")
   await device.locator('[data-icon-channel="tray"] .channel-faces').waitFor()
   assert.equal((await pref()).tray_layout,null)
-  assert.deepEqual((await pref()).dock_layout,dock)
+  assert.deepEqual((await pref()).dock_layout,{...dock,width:138})
 }
 
 async function checkCardDrafts(page) {
@@ -350,6 +388,8 @@ async function checkCardDrafts(page) {
   await press("只保留卡片")
   await studio.locator("[data-add=text]").click()
   await studio.getByLabel("文字内容").fill("My draft")
+  await checkInterruptedDrag(page,art.locator('[data-layer-kind=text]'))
+  await art.locator('[data-layer-kind=text]').click()
   await tab("托盘")
   await page.locator("[data-card-draft]").waitFor()
   await tab("卡片设计")

@@ -9,6 +9,7 @@ import {
   Wifi, Zap, type LucideIcon,
 } from "lucide-react"
 import { CardFace } from "./Devices"
+import { saveShortcut, useDesignDrag } from "./useDesignDrag"
 import { t, localeCode, localizeMessage } from "./i18n"
 import type { Device, Snapshot } from "./model"
 import {
@@ -288,7 +289,7 @@ function Inspector({ design, index, target, update, select, scale, setScale }: {
 }
 
 type Gesture = {
-  id: number; origin: Point; base: Design
+  origin: Point; base: Design
   top: number
   resize?: { zoom: number; minHeight: number; stageTop: number }
   add?: Kind; at?: number; corner?: string; point?: number
@@ -311,8 +312,13 @@ export function CardStudio({ snap, session, hoverDevice }: {
   const [device, setDevice] = useState(() => hoverDevice ?? session.resume()?.device ?? "")
   const [ghost, setGhost] = useState<{ x: number; y: number; kind: Kind }>()
   const stage = useRef<HTMLDivElement>(null)
-  const drag = useRef<Gesture | null>(null)
+  const applyButton = useRef<HTMLButtonElement>(null)
   const scrollFrame = useRef(0)
+  const { drag, begin, cancel } = useDesignDrag<Gesture>(() => {
+    cancelAnimationFrame(scrollFrame.current)
+    setPreview(undefined)
+    setGhost(undefined)
+  })
   const last = useRef({ key: "", at: 0 })
   const demo = useMemo(sample, [snap.locale])
   const devices = snap.devices.filter(d => !d.pref.hidden)
@@ -382,6 +388,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
     replace(next)
     last.current.key = ""
     select(-1)
+    stage.current?.focus({ preventScroll: true })
   }
   function save() {
     if (session.saving) return
@@ -424,22 +431,12 @@ export function CardStudio({ snap, session, hoverDevice }: {
     stage.current?.focus({ preventScroll: true })
   }
   function start(e: PointerEvent, action: Partial<Gesture>) {
-    if (e.button || !e.isPrimary || drag.current || !stage.current) return
-    e.preventDefault()
-    e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    stage.current.focus({ preventScroll: true })
-    drag.current = {
-      id: e.pointerId, origin: [e.clientX, e.clientY], top: stage.current.getBoundingClientRect().top,
+    if (!stage.current || !begin(e, {
+      origin: [e.clientX, e.clientY], top: stage.current.getBoundingClientRect().top,
       base: design, ...action,
-    }
+    })) return
+    stage.current.focus({ preventScroll: true })
     if (action.at != null) select(action.at)
-  }
-  function cancel() {
-    cancelAnimationFrame(scrollFrame.current)
-    drag.current = null
-    setPreview(undefined)
-    setGhost(undefined)
   }
   // A tall design and its palette need not fit in the same viewport. Scroll
   // the settings pane while a captured pointer rests at its vertical edges.
@@ -520,11 +517,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
     } else setPreview(next)
   }
   function keys(e: KeyboardEvent) {
-    if (e.ctrlKey && e.key.toLowerCase() === "s") {
-      e.preventDefault()
-      if (!e.repeat && !drag.current && changed) save()
-      return
-    }
+    if (saveShortcut(e, applyButton, !!drag.current || session.saving || !!(e.target as Element).closest("[role=alertdialog]"))) return
     if ((e.target as Element).closest("input, textarea, [role=listbox]")) return
     const key = e.key.toLowerCase()
     if (e.key === "Escape") {
@@ -588,7 +581,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
           <Button variant="ghost" size="sm" isDisabled={!current.now} onPress={() => { update(undefined); select(-1) }}>
             <RotateCcw size={14} />{scope == null ? tr("恢复内置", "Use default") : tr("恢复跟随", "Use shared design")}
           </Button>
-          <Button size="sm" isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
+          <Button ref={applyButton} size="sm" isPending={session.saving} isDisabled={session.saving || (!changed && !!base)} onPress={save}>
             <Check size={15} />{starter ? tr("使用模板", "Apply template") :
               changed ? tr("应用设计", "Apply designs") : tr("已应用", "Applied")}
           </Button>
@@ -623,7 +616,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
         </span>
         {changed && <AlertDialog>
           <Button variant="ghost" size="sm" isDisabled={session.saving}>{tr("放弃草稿", "Discard drafts")}</Button>
-          <AlertDialog.Backdrop>
+          <AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
             <AlertDialog.Container>
               <AlertDialog.Dialog className="max-w-md">
                 <AlertDialog.Header>
@@ -703,12 +696,14 @@ export function CardStudio({ snap, session, hoverDevice }: {
               isDisabled={!design.items.some(l => hoverControls.includes(l.kind))} onPress={() => {
                 update(cardOnly(design))
                 select(-1)
+                stage.current?.focus({ preventScroll: true })
               }}>
               <ChevronsDownUp size={15} />{tr("只保留卡片", "Card only")}
             </Button>}
             <Button variant="ghost" size="sm" isDisabled={!design.items.length} onPress={() => {
               update({ ...design, items: [] })
               select(-1)
+              stage.current?.focus({ preventScroll: true })
             }}>{tr("清空画布", "Clear canvas")}</Button>
           </div>
           <div className="studio-tools" data-hover-fields={target === "hover"}>
