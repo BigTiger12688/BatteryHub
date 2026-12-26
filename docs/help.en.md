@@ -82,7 +82,7 @@ Choose **Add a device state** for charging, full, asleep or disconnected designs
 
 1. Open the settings you want to copy and choose **Export style** to save a JSON file. To export a single card or icon, use its editor. The file includes the default design, all conditional designs and their media.
 2. Copy the file to the other computer, open the matching page, tab or editor and choose **Import style**. For example, import a Dashboard card on the Dashboard canvas. If the file is incompatible, check both the page and the canvas.
-3. Preview the style and choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Other settings take effect when you confirm.
+3. Check the design, then choose **Apply designs** in the card editor or **Save design** in the icon editor. If you opened the icon editor from device details, choose **Apply to details** and then save the device details. Other settings take effect when you confirm.
 
 Each file covers a specific set of settings.
 
@@ -107,7 +107,7 @@ Each file covers a specific set of settings.
 
 Notification settings, the mode switch and volume still control whether you hear an alert. BatteryHub checks the device’s sound or mute setting first, then the alert type, then the mode’s default sound. If you haven’t customized any alert types for that mode, the device menu shows **Use default** in place of **Use alert type settings**.
 
-If you can preview a sound but don’t hear the alert, check that the corresponding notification is on. The eight-hour warning also requires battery history and low-battery notifications. For charging alerts, enable **Also play when full or at the charge target**. If a sound in the library is marked **In use**, change it in the relevant mode, alert type or device settings before deleting the copy.
+If a sound plays in Settings but you don’t hear it during an alert, check that the corresponding notification is on. The eight-hour warning also requires battery history and low-battery notifications. For charging alerts, enable **Also play when full or at the charge target**. If a sound in the library is marked **In use**, change it in the relevant mode, alert type or device settings before deleting the copy.
 
 **Repeat playback** is off by default. Set it separately for normal mode and game mode. Choose 2 to 99 plays per alert and a gap of 0 to 7.9 seconds between plays. Sounds assigned to alert types or devices use the current mode’s volume, count and gap.
 
