@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Button, Card, NumberField, Switch, Tooltip } from "@heroui/react"
 import { Eye, Monitor, RotateCcw } from "lucide-react"
 import { BatteryCard } from "./BatteryAlert"
@@ -230,8 +230,10 @@ export function LevelSettings({
   name,
   change,
   quiet,
+  soundLink,
 }: {
   quiet?: boolean
+  soundLink: ReactNode
   settings: Settings
   name: string
   change: (patch: Partial<Settings>) => void
@@ -243,6 +245,7 @@ export function LevelSettings({
         <div>
           <Card.Title>{t("低电量通知")}</Card.Title>
           <p className="level-note">{t("放电时每档提醒一次。关闭后，托盘图标仍随电量变化。")}</p>
+          {soundLink}
         </div>
         <Switch
           aria-label={t("低电量通知")}

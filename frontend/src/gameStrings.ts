@@ -142,4 +142,8 @@ export const gameStrings = {
   "设备提示音": "Device sounds",
   "每台设备可单独选声音。模式开关和设备静音仍然优先，试听不会更改设置。": "Choose a sound for each device. Mode switches and device mutes still apply. Listening leaves settings unchanged.",
   "声音副本已修复，原有设置已保留": "Sound repaired. Your selections have been kept.",
+  "导入并使用": "Import and use",
+  "正在导入声音…": "Importing sound…",
+  "设置提示声音": "Configure alert sounds",
+  "低电量通知已关闭。若要播放低电提示音，请先在「低电提醒」中开启通知。": "Low-battery alerts are off. Enable notifications in Low battery alerts to hear low-battery sounds.",
 }

@@ -1562,6 +1562,22 @@ async function alertSounds(page,tab,button) {
   assert.equal(await page.evaluate(()=>window.sounds[0].duration),100)
   await page.locator('.sound-profile[data-mode=game_sound] .switch__control').first().click()
   await page.waitForFunction(()=>window.preferences.game_sound.enabled)
+  const second = page.locator('[data-sound-device=k2]')
+  const pickFile = async buffer => {
+    await second.locator(".select__trigger").nth(1).click()
+    const opened = page.waitForEvent("filechooser")
+    await page.getByRole("option",{name:"导入并使用",exact:false}).click()
+    await (await opened).setFiles({name:fname,mimeType:"audio/wav",buffer})
+  }
+  await pickFile(Buffer.from("unreadable"))
+  await second.getByRole("alert").waitFor()
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k2?.game_sound),undefined)
+  await pickFile(wav)
+  await page.waitForFunction(()=>window.devicePrefs.k2?.game_sound===window.sounds[0].id)
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k2.normal_sound),undefined)
+  assert.equal(await page.evaluate(()=>window.devicePrefs.k1.game_sound),"mute")
+  await second.locator(".select__trigger").nth(1).click()
+  await page.getByRole("option",{name:"静音",exact:true}).click()
   for(const w of [1100,840,620,480,418]){
    await page.setViewportSize({width:w,height:765})
    const overflow=await page.locator(".workspace").evaluate(w=>w.scrollWidth-w.clientWidth)
@@ -1579,6 +1595,11 @@ async function alertSounds(page,tab,button) {
   await tab("游戏模式")
   await page.waitForFunction(()=>window.lastSound.id===null)
   await page.evaluate(()=>{window.delaySound=false; window.completeSound()})
+  await button("游戏模式 · 设置提示声音").click()
+  await page.locator(".sound-profile[data-mode=game_sound] .select__trigger:focus").waitFor()
+  await tab("低电提醒")
+  await button("普通模式 · 设置提示声音").click()
+  await page.locator(".sound-profile[data-mode=normal_sound] .select__trigger:focus").waitFor()
 }
 
 async function conditionalDesigns(page, tab) {

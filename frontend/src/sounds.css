@@ -2,6 +2,9 @@
   gap: 12px; min-width: 0; container: sounds / inline-size;
 }
 .settings-page.sounds { align-items: stretch }
+.sound-shortcut.button { align-self: flex-start; max-width:100%; height:auto; white-space:normal; padding-block:8px }
+.alert-toggle .sound-shortcut { margin-top:10px }
+.sound-shortcut svg { flex:none }
 .sound-profile .settings-title, .sound-devices .settings-title, .sound-library .settings-title,
 .sound-heading, .sound-name, .sound-assign, .sound-clip > span:first-child {
   display: flex; gap: 8px; align-items: center;
@@ -15,6 +18,12 @@
 .tone-choice .select, .tone-choice .select__trigger { min-width: 0; width: 100% }
 .tone-choice .select__value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px }
 .sound-options .list-box-item { white-space: normal; overflow-wrap: anywhere }
+.tone-import-option { color: var(--accent-ink); display:flex; align-items:center; gap:8px }
+.tone-import-option svg { flex:none }
+.tone-choice > p, .sound-library [role="alert"], .sound-library [role="status"] {
+  grid-column: 1 / -1; font-size: 13px; overflow-wrap:anywhere
+}
+.sound-head span, .sound-cell > span { overflow-wrap:anywhere }
 .sound-library, .sound-devices { grid-column: 1 / -1 }
 .sound-note, .sound-folder, .sound-head, .sound-cell > span { color: var(--muted); font-size: 13px }
 .sound-folder { user-select: text; overflow-wrap: anywhere; margin-top: -6px }

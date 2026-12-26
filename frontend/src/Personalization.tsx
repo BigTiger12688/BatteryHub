@@ -163,7 +163,10 @@ export function TraySettings({ snap, change, save, inspect, view, navigate, desi
   </Tabs>
 }
 
-export function GameSettings({ snap, change, save }: Props & { save: (p: Partial<Settings>) => Promise<void> }) {
+export function GameSettings({ snap, change, save, soundLink }: Props & {
+  save: (p: Partial<Settings>) => Promise<void>
+  soundLink: ReactNode
+}) {
   const s = snap.settings
   const live = snap.devices.filter(d => d.live && !d.pref.hidden)
   return <>
@@ -194,6 +197,7 @@ export function GameSettings({ snap, change, save }: Props & { save: (p: Partial
       <div className="game-note"><ShieldCheck size={16} aria-hidden />
         <p>{t("游戏中暂停所有通知弹窗、悬停详情和自动更新检查。退出后只补发仍然有效且最紧急的一条提醒。")}</p>
       </div>
+      {soundLink}
     </Card>
     <Card className="personal-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">

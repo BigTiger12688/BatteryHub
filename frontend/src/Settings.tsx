@@ -7,7 +7,7 @@ import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { AppearanceMode, ThemePicker } from "./ThemePicker"
 import { TraySettings, GameSettings, type TrayView } from "./Personalization"
-import { SoundSettings } from "./SoundSettings"
+import { SoundSettings, SoundShortcut } from "./SoundSettings"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -1009,13 +1009,15 @@ export function SettingsPage({
       hoverRules={<HoverRules snap={snap} change={change} />} />],
     ["cards", t("卡片设计"), <CardStudio key={cardEntry && cardEntry.target + ":" + cardEntry.key}
       snap={snap} session={cards} entry={cardEntry} />],
-    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} save={save} />],
+    ["game", t("游戏模式"), <GameSettings snap={snap} change={change} save={save}
+      soundLink={<SoundShortcut field="game_sound" settings={snap.settings} open={()=>setTab("sounds")} />} />],
     ["sounds", t("提示声音"), <SoundSettings snap={snap} save={save} />],
     [
       "levels",
       t("低电提醒"),
       <LevelSettings
         quiet={!!snap.gameActive}
+        soundLink={<SoundShortcut field="normal_sound" settings={snap.settings} open={()=>setTab("sounds")} />}
         settings={snap.settings}
         change={change}
         name={snap.devices.find((d) => !d.pref.hidden && d.live)?.title ?? t("无线键盘")}
