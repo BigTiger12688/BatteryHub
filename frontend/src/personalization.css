@@ -1,4 +1,51 @@
-.settings-page:is(.themes, .cards):not([hidden]) { grid-template-columns: minmax(0, 1fr) }
+.settings-page:is(.themes, .cards, .tray):not([hidden]) { grid-template-columns: minmax(0, 1fr) }
+.tray-sections {
+  width: 100%; min-width: 0; gap: 14px; container: tray-areas / inline-size;
+  --tray-nav-offset: 58px;
+}
+.tray-sections > .tabs__list-container {
+  position: sticky; top: 0; z-index: 4; isolation: isolate;
+}
+.tray-sections > .tabs__list-container::before {
+  position: absolute; inset: -4px 0; z-index: -1; content: "";
+  background: var(--background);
+}
+.tray-sections > .tabs__list-container > .tabs__list-container__scroller {
+  border-radius: var(--radius); background: var(--surface-secondary);
+}
+.tray-sections .tray-section :is(button, input, [tabindex], .display-device) {
+  scroll-margin-block-start: var(--tray-nav-offset);
+}
+.tray-sections .tabs__list[data-orientation="horizontal"] {
+  display: grid; width: 100%; grid-template-columns: repeat(4, minmax(0,1fr));
+  padding: 4px; gap: 4px; height: auto;
+}
+.tray-sections .tabs__tab {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 0; height: auto; gap: 7px; padding: 9px 8px; font-size: 13px;
+}
+.tray-sections .tabs__tab svg { flex: none }
+.tray-sections .tabs__tab span { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: center }
+.tray-section:not([hidden]) {
+  display: grid; align-items: start; grid-template-columns: minmax(0, 1fr);
+  padding: 0; gap: 14px; min-width: 0;
+}
+.tray-device-links { gap: 6px }
+.tray-device-link {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px;
+  align-items: center; padding-block: 12px;
+}
+.tray-device-link > svg { color: var(--accent-ink) }
+.tray-device-link + .tray-device-link { border-top: 1px solid var(--separator) }
+.tray-device-link:last-child { padding-bottom: 0 }
+@container tray-areas (max-width: 590px) {
+  .tray-section { --tray-nav-offset: 96px }
+  .tray-sections .tabs__list[data-orientation="horizontal"] { grid-template-columns: repeat(2, minmax(0,1fr)) }
+}
+@container tray-areas (max-width: 370px) {
+  .tray-device-link { gap: 8px }
+  .tray-sections .tabs__tab { padding: 7px 5px; gap: 4px }
+}
 .personal-panel {
   display: flex;
   flex-direction: column;
@@ -108,7 +155,7 @@
 .display-device + .display-device { border-top: 1px solid var(--separator) }
 .display-row {
   display: grid; align-items: center; gap: 8px 16px;
-  grid-template-columns: minmax(0, 1fr) minmax(336px, min(42%, 480px)) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .display-row .display-name {
   height: auto; min-height: 36px;
@@ -123,18 +170,21 @@
 }
 .display-location .mode-buttons .button { width: 100%; padding-inline: 6px; font-size: 13px }
 .display-location .mode-buttons .button[aria-pressed="true"] { color: var(--accent-ink); font-weight: 600 }
-.display-designs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap }
+.device-destination {
+  display: grid; align-items: center; gap: 10px 16px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  margin-top: 14px; font-size: 13px;
+}
 .display-design-toggle[aria-expanded="true"] > svg:last-child { transform: rotate(180deg) }
 .display-design-toggle[aria-expanded="true"] { color: var(--accent-ink); background: var(--rail) }
-@container placements (max-width: 805px) {
-  .display-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px }
-  .display-row .display-location { grid-row: 2; grid-column: 1 / -1 }
-  .display-row .display-designs { grid-column: 2; grid-row: 1 }
+@container placements (max-width: 610px) {
+  .device-destination { grid-template-columns: minmax(0,1fr) auto; gap: 6px }
+  .device-destination .display-location { grid-row: 2; grid-column: 1 / -1 }
+  .display-row { gap: 8px }
 }
-@container placements (max-width: 455px) {
-  .display-row { grid-template-columns: minmax(0, 1fr) }
-  .display-row .display-designs { grid-column: 1; grid-row: 3 }
-  .display-row .display-designs .button { flex: 1 1 auto }
+@container placements (max-width: 355px) {
+  .display-row .display-design-toggle { max-width: 130px; padding-inline: 7px }
+  .display-row .display-design-toggle svg:first-child { display: none }
 }
 @container placement (max-width: 335px) {
   .display-location .mode-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -142,7 +192,13 @@
 .device-appearance {
   min-width: 0; container: designs / inline-size;
   margin-block: 12px 4px; font-size: 13px; line-height: 1.5;
+  display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr);
+  padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius);
 }
+.device-section-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between }
+.device-section-bar > strong { min-width: 0; color: var(--accent-ink) }
+.device-section-bar .mode-buttons { min-width: 0; max-width: 100%; flex-wrap: wrap }
+.device-section-bar .mode-buttons .button { flex: 1 1 auto }
 .device-visibility {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end;
   gap: 10px 24px; margin-bottom: 12px;
@@ -159,17 +215,10 @@
 }
 .device-visibility .mode-buttons .button { width: 100%; padding-inline: 5px }
 .device-visibility .mode-buttons .button[aria-pressed=true] { color: var(--accent-ink); font-weight: 600 }
-.display-channels {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-areas: "tray dock" "controls controls";
-  gap: 14px 24px; margin-bottom: 12px;
-}
 .channel-design {
   container: channel / inline-size;
   display: flex; flex-direction: column; gap: 12px; min-width: 0;
 }
-.channel-design[data-icon-channel="tray"] { grid-area: tray }
-.channel-design[data-icon-channel="taskbar"] { grid-area: dock }
 .channel-design > div:last-child { margin-top: auto }
 .channel-design .channel-open-studio {
   width: 100%; background: var(--rail); color: var(--accent-ink);
@@ -212,7 +261,7 @@
 .channel-design .tray-swatches { gap: 10px 12px }
 .channel-design legend { font-size: 13px }
 .dock-controls {
-  grid-area: controls; border-top: 1px solid var(--separator); padding-top: 12px;
+  border-top: 1px solid var(--separator); padding-top: 12px;
   display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(225px, 1fr);
   align-items: start; gap: 10px 16px;
 }
@@ -238,11 +287,15 @@
 }
 @container designs (max-width: 645px) {
   .device-visibility { grid-template-columns: minmax(0, 1fr) }
-  .display-channels { grid-template-columns: minmax(0, 1fr); grid-template-areas: "tray" "dock" "controls" }
-  .device-appearance[data-taskbar-first="true"] .display-channels { grid-template-areas: "dock" "controls" "tray" }
   .channel-design { border-top: 1px solid var(--separator); padding-top: 10px }
   .dock-controls { grid-template-columns: minmax(0, 1fr) }
   .display-controls > span { min-height: auto }
+}
+@container designs (max-width: 448px) {
+  .device-section-bar .mode-buttons {
+    display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .device-section-bar .mode-buttons .button { width: 100%; padding-inline: 4px }
 }
 .game-note { background: var(--rail); color: var(--accent-ink); display:flex; gap:8px; padding:12px; border-radius:10px }
 .game-note svg { flex: none; margin-top: 2px }

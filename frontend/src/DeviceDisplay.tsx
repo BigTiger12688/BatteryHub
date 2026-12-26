@@ -263,14 +263,41 @@ function DockControls(props: PanelProps) {
   </div>
 }
 
-export function DeviceAppearance({ taskbarFirst, ...props }: PanelProps & { taskbarFirst?: boolean }) {
-  return <div className="device-appearance" data-taskbar-first={taskbarFirst}>
-    <DeviceVisibility {...props} />
-    <div className="display-channels">
-      <Channel {...props} dock={false} />
-      <Channel {...props} dock />
-      <DockControls {...props} />
+export type DevicePanel = "tray" | "taskbar" | "position" | "visibility"
+export type DeviceFocus = { key: string; panel?: DevicePanel }
+
+export function DeviceAppearance({ focused, ...props }: PanelProps & { focused?: DeviceFocus }) {
+  const { d, settings, disabled } = props
+  const [panel, setPanel] = useState<DevicePanel>(() => focused?.panel ??
+    (d.pref.display_location === "taskbar" ? "taskbar" : "tray"))
+  useEffect(() => { if (focused?.panel) setPanel(focused.panel) }, [focused])
+  const taskbar = d.pref.display_location ?? "default"
+  const previousLocation = useRef(taskbar)
+  useEffect(() => {
+    if (previousLocation.current !== taskbar) {
+      previousLocation.current = taskbar
+      setPanel(current => {
+        if (current === "tray" && taskbar === "taskbar") return "taskbar"
+        if (current === "taskbar" && taskbar === "tray") return "tray"
+        return current
+      })
+    }
+  }, [taskbar])
+  const inactive = taskbar === "tray" || (taskbar === "default" && !settings.dock_enabled)
+  return <div className="device-appearance" data-device-panel={panel}>
+    <div className="device-section-bar">
+      <strong title={d.title} className="truncate">{d.title}</strong>
+      <Options label={d.title + " · " + t("独立图标设计")} value={panel} disabled={disabled}
+        choices={[["tray","托盘外观"],["taskbar","任务栏外观"],["position","位置与大小"],["visibility","休眠与离线"]]}
+        select={setPanel} />
     </div>
+    {panel === "tray" && <Channel key="tray" {...props} dock={false} />}
+    {panel === "taskbar" && <Channel key="taskbar" {...props} dock />}
+    {panel === "position" && <>
+      {inactive && <p className="display-caption">{t("当前未显示在任务栏。")}</p>}
+      <DockControls {...props} />
+    </>}
+    {panel === "visibility" && <DeviceVisibility {...props} />}
   </div>
 }
 
@@ -279,11 +306,12 @@ function positionKey(pref: Partial<Preference>) {
   return JSON.stringify([point?.monitor, point?.x, point?.y, !!pref.dock_floating])
 }
 
-export function DeviceRow({ d, settings, inspect, focused, designHover }: {
-  d: Device; settings: Settings; inspect: (key: string) => void; focused?: { key: string }
+export function DeviceRow({ d, settings, inspect, focused, expand, designHover }: {
+  d: Device; settings: Settings; inspect: (key: string) => void; focused?: DeviceFocus
+  expand: (focus?: DeviceFocus) => void
   designHover: (key: string) => void
 }) {
-  const [open, expand] = useState(!!focused)
+  const open = !!focused
   // The device command can resolve one frame before the changed snapshot.
   // Reopening during that gap must edit the design that was just accepted.
   const [saved, remember] = useState<{ before: Preference; after: Preference }>()
@@ -300,13 +328,20 @@ export function DeviceRow({ d, settings, inspect, focused, designHover }: {
   const row = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!focused) return
-    expand(true)
     const frame = requestAnimationFrame(() => row.current?.scrollIntoView({ block: "start" }))
     return () => cancelAnimationFrame(frame)
   }, [focused])
   const [error, setError] = useState("")
   const id = useId()
   const Icon = deviceIcon(d)
+  const location = d.pref.display_location ?? "default"
+  const bar = location === "taskbar" || location === "both" || (location === "default" && settings.dock_enabled)
+  const where = [
+    location !== "taskbar" && t(settings.tray_mode === "device" ? "系统托盘" : "合并图标"),
+    bar && t(d.taskbar?.floating ? "桌面悬浮" : "任务栏"),
+    bar && d.taskbar && t("显示器") + " " + d.taskbar.display,
+    bar && d.taskbar?.temporary && t("临时"),
+  ].filter(Boolean).join(" · ")
   function patch(changes: Partial<Preference>) {
     setError("")
     if ("dock_position" in changes) {
@@ -328,25 +363,25 @@ export function DeviceRow({ d, settings, inspect, focused, designHover }: {
           <span className="truncate" title={d.title}>{d.title}</span>
           {!iconsVisible(shown, settings) ? <span className="display-icons-hidden truncate font-normal text-xs text-muted">
             {t(d.connected ? "休眠" : "未连接")} · {t("图标已隐藏")}
-          </span> : d.taskbar && <span className="truncate font-normal text-xs text-muted">
-            {t(d.taskbar.floating ? "桌面悬浮" : "任务栏")} · {t("显示器")} {d.taskbar.display}
-            {d.taskbar.temporary && " · " + t("临时")}
-          </span>}
+          </span> : <span className="truncate font-normal text-xs text-muted" title={where}>{where}</span>}
         </span>
       </Button>
-      <Placement d={d} patch={patch} />
-      <div className="display-designs">
-        <Button size="sm" variant="secondary" className="display-design-toggle" aria-expanded={open}
-          aria-controls={id} onPress={() => expand(!open)}>
-          <PencilRuler size={14} />{t("独立图标设计")}<ChevronDown size={14} />
-        </Button>
+      <Button size="sm" variant="secondary" className="display-design-toggle" aria-expanded={open}
+        aria-label={d.title + " · " + t("设置此设备")} aria-controls={id}
+        onPress={() => expand(open ? undefined : { key: d.key })}>
+        <PencilRuler size={14} />{t("设置此设备")}<ChevronDown size={14} />
+      </Button>
+    </div>
+    {error && <p role="alert" className="text-danger">{error}</p>}
+    {open && <div id={id}>
+      <div className="device-destination">
+        <strong>{t("显示位置")}</strong>
+        <Placement d={d} patch={patch} />
         <Button size="sm" variant="ghost" onPress={() => designHover(d.key)}>
           <MousePointer2 size={14} />{t("悬停设计")}
         </Button>
       </div>
-    </div>
-    {error && <p role="alert" className="text-danger">{error}</p>}
-    {open && <div id={id}><DeviceAppearance d={preview} settings={settings} patch={patch} taskbarFirst={!!focused}
+      <DeviceAppearance d={preview} settings={settings} patch={patch} focused={focused}
       positionDraft={preview !== shown}
       applyDesign={async changes => {
         setError("")

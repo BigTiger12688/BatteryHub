@@ -208,13 +208,19 @@ def check(pid, move, layout, tray=False):
         check_window_drag(pid, main)
     invoke("^(设置|Settings)$")
     invoke("^(托盘|Tray)$", tab=True)
-    # The device list is sorted dynamically. Determine its actual order
-    # from the display controls immediately after each device name.
-    names = []
-    buttons = [e.window_text() for e in app.descendants(control_type="Button")]
-    for index, title in enumerate(buttons):
-        if index and title in ("仅系统托盘", "Tray only"):
-            names.append(buttons[index - 1])
+    placements = "^(设备设置|Device settings)$"
+    icons = "^(托盘图标|Tray icons)$"
+    invoke(placements, tab=True)
+    # Only one device is open at a time. Locate it by its full accessible
+    # name, independently of the current order and off-screen controls.
+    suffix = r" · (?:设置此设备|Configure device)$"
+    names = [m.group(1) for item in app.descendants(control_type="Button")
+             if (m := re.match(r"^(.+)" + suffix, item.window_text()))]
+    assert pointer in names and keyboard in names, names
+
+    def configure(name):
+        invoke("^" + re.escape(name) + suffix)
+
     taskbar = "^(仅任务栏|Taskbar only)$"
     if tray:
         single = "^(单个图标|Single icon)$"
@@ -230,38 +236,47 @@ def check(pid, move, layout, tray=False):
             assert original_icon <= current, "permanent menu entry was replaced"
             print("Tray", reason, len(current), sorted(current))
 
+        invoke(icons, tab=True)
         invoke("^(数字|Digits)$")
         invoke(individual)
         count(total, "separate icons")
         invoke("^(圆环|Ring)$")
         invoke(single)
         count(1, "back to combined")
-        invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
+        invoke(placements, tab=True)
+        configure(keyboard)
+        invoke("^(仅系统托盘|Tray only)$")
         count(1, "explicit tray membership")
+        invoke(icons, tab=True)
         invoke(individual)
         count(total, "individual again")
-    invoke(taskbar, index=names.index(pointer))
+        invoke(placements, tab=True)
+    configure(pointer)
+    invoke(taskbar)
     wait(lambda: pointer in badges(pid), "first badge")
     if tray:
         count(total - 1, "exclude mouse")
-    invoke(taskbar, index=names.index(keyboard))
+    configure(keyboard)
+    invoke(taskbar)
     primary = gui.FindWindow(host_classes[0], None)
     wait(lambda: all(badges(pid).get(k, (None,))[0] == primary for k in (pointer, keyboard)),
          "two native taskbar children")
     original = badges(pid)
     if tray:
         count(total - 2, "exclude keyboard")
+        invoke(icons, tab=True)
         invoke(single)
         count(1, "only remaining tray devices combined")
         assert badges(pid) == original
+        invoke(placements, tab=True)
+        configure(keyboard)
     print("Primary", original)
     other = primary
     if layout:
         secondary = [h for h in hosts() if h != primary]
         if not secondary:
             raise RuntimeError("--map requires at least one secondary taskbar")
-        design = "^(独立图标设计|Customize icons)$"
-        invoke(design, index=names.index(keyboard))
+        invoke("^(位置与大小|Position and size)$")
         for other in secondary:
             output = win32api.GetMonitorInfo(win32api.MonitorFromWindow(other, 2))["Device"]
             number = re.search(r"(\d+)$", output).group(1)
@@ -276,7 +291,6 @@ def check(pid, move, layout, tray=False):
         invoke("^(停靠任务栏|Dock on taskbar)$")
         wait(lambda: badges(pid).get(keyboard, (None,))[0] == other, "map back to taskbar")
         assert badges(pid)[pointer] == original[pointer]
-        invoke(design, index=names.index(keyboard))
     if move:
         other = next((h for h in hosts() if h != primary), None)
         if other is None:
@@ -291,11 +305,11 @@ def check(pid, move, layout, tray=False):
             check_popup(pid, keyboard, pointer)
         finally:
             window["user"].SetCursorPos(*previous)
-    invoke("^(仅系统托盘|Tray only)$", index=names.index(keyboard))
+    invoke("^(仅系统托盘|Tray only)$")
     wait(lambda: set(badges(pid)) == {pointer}, "taskbar to tray")
     if tray:
         count(1, "keyboard rejoins combined tray")
-    invoke(taskbar, index=names.index(keyboard))
+    invoke(taskbar)
     wait(lambda: badges(pid).get(keyboard, (None,))[0] == other,
          "restored saved taskbar")
     print("PASS")

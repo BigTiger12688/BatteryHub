@@ -6,7 +6,7 @@ import { CardStudio } from "./CardStudio"
 import type { CardSession } from "./CardStudioSession"
 import { readLayouts } from "./CardStudioLayout"
 import { AppearanceMode, ThemePicker } from "./ThemePicker"
-import { TraySettings, GameSettings } from "./Personalization"
+import { TraySettings, GameSettings, type TrayView } from "./Personalization"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
   Alert,
@@ -23,6 +23,7 @@ import {
 } from "@heroui/react"
 import {
   Bell,
+  ChevronRight,
   CircleHelp,
   Database,
   Download,
@@ -261,9 +262,9 @@ function General({
   change,
   run,
   busy,
-}: GroupProps & { run: Run; busy: boolean }) {
+  openTray,
+}: GroupProps & { run: Run; busy: boolean; openTray: (view: TrayView) => void }) {
   const s = snap.settings
-  const designs = useCardDesigns(s)
   const status = snap.startupStatus
   const alternate = status === "other" || status === "duplicate"
   const managed = status === "disabled" || status === "external" || status === "unknown"
@@ -317,28 +318,46 @@ function General({
           />
         )}
       </Section>
-      <Section title={t("系统托盘")} icon={SlidersHorizontal}>
-        <Toggle
-          title={t("悬停显示电量")}
-          hint={t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。")}
-          value={s.hover}
-          set={(hover) => change({ hover })}
-        />
-        <Toggle
-          title={t("浮窗显示百分比")}
-          hint={designs.tray ? t("当前使用自定义卡片，此项仅影响内置布局。") : t("关闭后，浮窗只用圆环表示电量。")}
-          value={s.hover_percent}
-          disabled={!s.hover && !s.pinned}
-          set={(hover_percent) => change({ hover_percent })}
-        />
-        <Toggle
-          title={t("固定电量列表")}
-          hint={t("移开鼠标后仍保留列表。")}
-          value={s.pinned}
-          set={(pinned) => change({ pinned })}
-        />
+      <Section title={t("托盘与任务栏")} icon={SlidersHorizontal}>
+        {([
+          ["icons", "托盘图标", s.tray_mode === "device" ? "每台设备一个图标" : "单个图标"],
+          ["devices", "设备设置", "设备图标与显示位置"],
+          ["rules", "显示规则", "悬停与固定"],
+        ] as const).map(([section, title, hint]) => <Row key={section} title={t(title)} hint={t(hint)}>
+          <Button size="sm" variant="secondary" onPress={() => openTray({ section })} aria-label={t(title)}>
+            {t("设置")}<ChevronRight size={14} />
+          </Button>
+        </Row>)}
       </Section>
     </>
+  )
+}
+
+function HoverRules({ snap, change }: GroupProps) {
+  const s = snap.settings
+  const designs = useCardDesigns(s)
+  return (
+    <Section title={t("悬停与固定")} icon={SlidersHorizontal}>
+      <Toggle
+        title={t("悬停显示电量")}
+        hint={t("悬停在单设备图标上查看该设备详情。合并图标和固定浮窗显示设备列表。")}
+        value={s.hover}
+        set={(hover) => change({ hover })}
+      />
+      <Toggle
+        title={t("浮窗显示百分比")}
+        hint={designs.tray ? t("当前使用自定义卡片，此项仅影响内置布局。") : t("关闭后，浮窗只用圆环表示电量。")}
+        value={s.hover_percent}
+        disabled={!s.hover && !s.pinned}
+        set={(hover_percent) => change({ hover_percent })}
+      />
+      <Toggle
+        title={t("固定电量列表")}
+        hint={t("移开鼠标后仍保留列表。")}
+        value={s.pinned}
+        set={(pinned) => change({ pinned })}
+      />
+    </Section>
   )
 }
 
@@ -936,10 +955,14 @@ export function SettingsPage({
 }) {
   const [pending, setPending] = useState("")
   const [tab, setTab] = useState(taskbarTarget ? "tray" : "general")
+  const [trayView, setTrayView] = useState<TrayView>(() => taskbarTarget
+    ? { section: "devices", focus: { key: taskbarTarget.key, panel: "position" } }
+    : { section: "icons" })
   const [hoverDevice, setHoverDevice] = useState<string>()
   useEffect(() => {
     if (taskbarTarget) {
       setHoverDevice(undefined)
+      setTrayView({ section: "devices", focus: { key: taskbarTarget.key, panel: "position" } })
       setTab("tray")
     }
   }, [taskbarTarget])
@@ -972,10 +995,12 @@ export function SettingsPage({
     }
   }
   const groups: [string, string, ReactNode][] = [
-    ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending} />],
+    ["general", t("常规"), <General snap={snap} change={change} run={run} busy={!!pending}
+      openTray={view => { setTrayView(view); setTab("tray") }} />],
     ["themes", t("主题"), <ThemePicker snap={snap} change={change} />],
     ["tray", t("托盘"), <TraySettings snap={snap} change={change} save={save} inspect={inspect}
-      focusDevice={taskbarTarget} designHover={designHover} />],
+      view={trayView} navigate={setTrayView} designHover={designHover}
+      hoverRules={<HoverRules snap={snap} change={change} />} />],
     ["cards", t("卡片设计"), <CardStudio key={hoverDevice} snap={snap} session={cards} hoverDevice={hoverDevice} />],
     ["game", t("游戏模式"), <GameSettings snap={snap} change={change} />],
     [

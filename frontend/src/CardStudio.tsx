@@ -697,7 +697,7 @@ export function CardStudio({ snap, session, hoverDevice }: {
           </div>}
           <p className="studio-hint">
             {target === "hover" && (snap.settings.pinned ? tr("取消固定浮窗后可查看单设备悬停详情。", "Unpin the panel to view a device on hover.") :
-              snap.settings.hover === false ? tr("请在常规中打开“悬停显示电量”。", "Enable hover previews in General.") :
+              snap.settings.hover === false ? tr("请在“托盘 → 显示规则”中打开“悬停显示电量”。", "Enable hover previews in Tray → Visibility.") :
               tr("单设备图标使用此画布，合并图标和固定浮窗使用托盘弹窗。", "Individual icons use this canvas. Shared icons and pinned panels use the tray list."))}{" "}
             {!base && target !== "hover" && (
               dirty(target) ? tr("应用后恢复内置卡片。", "Apply to restore built-in cards.") :

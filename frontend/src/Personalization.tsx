@@ -1,12 +1,13 @@
-import { Button, Card, Switch } from "@heroui/react"
+import type { ReactNode } from "react"
+import { Button, Card, Switch, Tabs } from "@heroui/react"
 import {
-  Gamepad2, Keyboard, Mouse, Mic, PanelBottom, RefreshCw, SlidersHorizontal,
+  Battery, ChevronRight, Eye, Gamepad2, Keyboard, Monitor, Mouse, Mic, PanelBottom, RefreshCw, SlidersHorizontal,
   ShieldCheck, Zap, type LucideIcon,
 } from "lucide-react"
 import { t } from "./i18n"
-import { DeviceRow, IconVisibilityDefaults, Options } from "./DeviceDisplay"
+import { DeviceRow, IconVisibilityDefaults, Options, type DeviceFocus } from "./DeviceDisplay"
 import { TrayDefaults } from "./TrayDefaults"
-import { call, type Settings, type Snapshot } from "./model"
+import { call, type Device, type Settings, type Snapshot } from "./model"
 import { deviceIcon } from "./Devices"
 import { formatReading, lowReading } from "./reading"
 import { deviceLevels } from "./thresholds"
@@ -33,43 +34,120 @@ function Setting({ label, hint, value, set }: {
   </div>
 }
 
-export function TraySettings({ snap, change, save, inspect, focusDevice, designHover }: Props & {
+export type TrayView = {
+  section: "icons" | "taskbar" | "devices" | "rules"
+  focus?: DeviceFocus
+}
+
+const areas = [
+  ["icons", Battery, "托盘图标"],
+  ["taskbar", PanelBottom, "任务栏与屏幕"],
+  ["devices", SlidersHorizontal, "设备设置"],
+  ["rules", Eye, "显示规则"],
+] as const
+
+function DeviceLinks({ devices, panel, open }: {
+  devices: Device[]; panel: "position" | "visibility"; open: (target: DeviceFocus) => void
+}) {
+  if (!devices.length) return null
+  return <Card className="personal-panel tray-device-links">
+    <Title icon={panel === "position" ? Monitor : SlidersHorizontal}
+      label={t(panel === "position" ? "各设备的屏幕位置" : "单台设备例外")} />
+    <div>
+      {devices.map(d => {
+        const Icon = deviceIcon(d)
+        const state = (v?: boolean | null) => t(v == null ? "跟随全局" : v ? "显示" : "隐藏")
+        const summary = panel === "position" ? d.taskbar
+          ? t(d.taskbar.floating ? "桌面悬浮" : "任务栏") + " · " + t("显示器") + " " + d.taskbar.display
+          : t("当前未显示在任务栏。")
+          : t("未连接时") + " " + state(d.pref.show_offline_icons) + " · " +
+            t("休眠时") + " " + state(d.pref.show_sleeping_icons)
+        return <div className="tray-device-link" key={d.key}>
+          <Icon size={18} aria-hidden />
+          <div className="min-w-0">
+            <strong className="block truncate" title={d.title}>{d.title}</strong>
+            <p className="display-caption">{summary}</p>
+          </div>
+          <Button variant="secondary" size="sm" aria-label={d.title + " · " + t(panel === "position" ? "位置与大小" : "休眠与离线")}
+            onPress={() => open({ key: d.key, panel })}>
+            {t(panel === "position" ? "调整位置" : "修改规则")}<ChevronRight size={14} />
+          </Button>
+        </div>
+      })}
+    </div>
+  </Card>
+}
+
+export function TraySettings({ snap, change, save, inspect, view, navigate, designHover, hoverRules }: Props & {
   save: (patch: Partial<Settings>) => Promise<void>
   inspect: (key: string) => void
   designHover: (key: string) => void
-  focusDevice?: { key: string }
+  view: TrayView
+  navigate: (view: TrayView) => void
+  hoverRules: ReactNode
 }) {
   const s = snap.settings
   const visible = snap.devices.filter(d => !d.pref.hidden)
-  return <>
-    <TrayDefaults snap={snap} change={change} save={save} />
-    <Card className="personal-panel display-panel">
-      <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
-      <IconVisibilityDefaults settings={s} change={change} />
-      <p className="display-caption">{t("展开“独立图标设计”可更改单台设备的显示规则和外观。悬停时，单设备图标显示详情，合并图标和固定浮窗显示列表。")}</p>
-      {visible.length ? <div className="device-placements">
-        {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect} designHover={designHover}
-          focused={d.key === focusDevice?.key ? focusDevice : undefined} />)}
-      </div> : <p className="display-caption">{t("未找到设备")}</p>}
-    </Card>
-    <Card className="personal-panel taskbar-defaults">
-      <Title icon={PanelBottom} label={t("任务栏默认设置")} />
-      <Setting label={t("默认显示在任务栏")} value={!!s.dock_enabled}
-        hint={t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}
-        set={dock_enabled => change({ dock_enabled })} />
-      <div className="meter-sample" data-size={s.dock_size} aria-hidden>
-        <div><Keyboard size="1.25em" />76%</div>
-        <div><Mouse size="1.25em" />51%</div>
-        <div><Mic size="1.15em" />90%</div>
-      </div>
-      <Options label={t("任务栏图标大小")} value={s.dock_size ?? "normal"}
-        choices={[["compact", "紧凑"], ["normal", "标准"], ["large", "大号"]]}
-        select={dock_size => change({ dock_size })} />
-      <p className="text-muted">{t("拖动单个图标可跨屏移动。松开在任务栏上可嵌入，松开在桌面上可悬浮。")}</p>
-      <p className="text-muted">{t("单击图标打开设备详情，右键打开托盘设置。")}</p>
-      {snap.gameActive && s.game_hide && <p className="text-xs text-muted">{t("游戏模式已暂时隐藏浮窗和任务栏图标。")}</p>}
-    </Card>
-  </>
+  const open = (focus?: DeviceFocus) => navigate({section:"devices", focus})
+  return <Tabs className="tray-sections" selectedKey={view.section}
+      onSelectionChange={key => {
+        const section = areas.find(([id]) => id === key)?.[0]
+        if (section && section !== view.section) {
+          navigate({ section })
+          document.querySelector(".settings-tabs")?.closest(".workspace")?.scrollTo(0, 0)
+        }
+      }}>
+    <Tabs.ListContainer>
+      <Tabs.List aria-label={t("托盘分区")}>
+        {areas.map(([id, Icon, label]) => <Tabs.Tab id={id} key={id}>
+          <Icon size={16} aria-hidden /><span>{t(label)}</span><Tabs.Indicator />
+        </Tabs.Tab>)}
+      </Tabs.List>
+    </Tabs.ListContainer>
+    <Tabs.Panel id="icons" className="tray-section">
+      <TrayDefaults snap={snap} change={change} save={save} />
+    </Tabs.Panel>
+    <Tabs.Panel id="taskbar" className="tray-section">
+      <Card className="personal-panel taskbar-defaults">
+        <Title icon={PanelBottom} label={t("任务栏默认设置")} />
+        <Setting label={t("默认显示在任务栏")} value={!!s.dock_enabled}
+          hint={t("跟随全局的设备默认使用系统托盘，开启后也会显示在任务栏。")}
+          set={dock_enabled => change({ dock_enabled })} />
+        <div className="display-field">
+          <span>{t("任务栏图标大小")}</span>
+          <Options label={t("任务栏图标大小")} value={s.dock_size ?? "normal"}
+            choices={[["compact", "紧凑"], ["normal", "标准"], ["large", "大号"]]}
+            select={dock_size => change({ dock_size })} />
+        </div>
+        <div className="meter-sample" data-size={s.dock_size} aria-hidden>
+          <div><Keyboard size="1.25em" />76%</div>
+          <div><Mouse size="1.25em" />51%</div>
+          <div><Mic size="1.15em" />90%</div>
+        </div>
+        <p className="display-caption">{t("拖动单个图标可跨屏移动。松开在任务栏上可嵌入，松开在桌面上可悬浮。")}</p>
+        {snap.gameActive && s.game_hide && <p className="display-caption">{t("游戏模式已暂时隐藏浮窗和任务栏图标。")}</p>}
+      </Card>
+      <DeviceLinks devices={visible} panel="position" open={open} />
+    </Tabs.Panel>
+    <Tabs.Panel id="devices" className="tray-section">
+      <Card className="personal-panel display-panel">
+        <Title icon={SlidersHorizontal} label={t("设备图标与显示位置")} />
+        <p className="display-caption">{t("显示位置、外观与悬停卡片仅影响对应设备。跟随全局时使用默认位置。")}</p>
+        {visible.length ? <div className="device-placements">
+          {visible.map(d => <DeviceRow key={d.key} d={d} settings={s} inspect={inspect} designHover={designHover}
+            focused={d.key === view.focus?.key ? view.focus : undefined} expand={open} />)}
+        </div> : <p className="display-caption">{t("未找到设备")}</p>}
+      </Card>
+    </Tabs.Panel>
+    <Tabs.Panel id="rules" className="tray-section">
+      <Card className="personal-panel">
+        <Title icon={Eye} label={t("默认显示规则")} />
+        <IconVisibilityDefaults settings={s} change={change} />
+      </Card>
+      {hoverRules}
+      <DeviceLinks devices={visible} panel="visibility" open={open} />
+    </Tabs.Panel>
+  </Tabs>
 }
 
 export function GameSettings({ snap, change }: Props) {
